@@ -5,8 +5,7 @@
 use super::{
     clone_locked, fmt, lock, retain_first_failure, Arc, ComponentCore, ConstructionStatus,
     Dispatcher, LifecycleOperation, Message, MessageHub, ModelHint, Mutex, NullDispatcher,
-    ParentHandle, PropertyChangedStream, RelayCommand, Subscription, TreeNode, VmNode, VmxError,
-    VmxResult,
+    RelayCommand, Subscription, TreeNode, VmNode, VmxError, VmxResult,
 };
 use std::any::Any;
 use std::cell::RefCell;
@@ -585,34 +584,6 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         clone_locked(&self.model)
     }
 
-    /// Returns the local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.core.property_changed_stream()
-    }
-
-    /// Returns the hot error stream for fire-and-forget background lifecycle hooks.
-    pub fn background_errors(&self) -> crate::LifecycleErrorStream {
-        self.core.background_errors()
-    }
-
-    /// Returns the component's injected message hub.
-    pub fn hub(&self) -> MessageHub {
-        self.core.hub()
-    }
-
-    /// Registers cleanup work that runs when the component is disposed.
-    pub fn own<F>(&self, cleanup: F)
-    where
-        F: FnOnce() + Send + 'static,
-    {
-        self.core.own(cleanup);
-    }
-
-    /// Publishes a change for an application-defined property name.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.core.notify_property_changed(property_name);
-    }
-
     /// Publishes a model change without replacing the retained model.
     pub fn republish_model(&self) {
         self.core.notify_property_changed("model");
@@ -824,34 +795,6 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         reconstruct_walking(&self.core, destruct, construct)
     }
 
-    /// Registers `member` for depth-first disposal (spec/02 §7.1, ADR-0162).
-    ///
-    /// [`Self::dispose`] disposes the registered members in registration
-    /// order, each before the component publishes `Disposed`. When a
-    /// construct or destruct hook of the component runs on another thread,
-    /// the component publishes `Disposed` first and the members are disposed
-    /// after that hook returns (spec/02 §2.4, LIFE-015). A member is not
-    /// a container child: registration sets no parent link, adds no selection
-    /// state, and does not construct it; transition members through
-    /// [`Self::on_construct_children`] and [`Self::on_destruct_children`] or
-    /// the one-call walk methods. Clones of the component share the
-    /// registrations, and the component keeps a clone of `member` until it is
-    /// disposed, so a member must not hold the component (#750).
-    ///
-    /// A member registered once the component's disposal began is disposed
-    /// now, and its disposal result is returned. Registering a member twice
-    /// keeps one registration.
-    ///
-    /// # Errors
-    ///
-    /// [`VmxError::OwnershipCycle`] when `member` is this component (the same
-    /// identity); the error of disposing a late member.
-    pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
-        let member = member.clone();
-        self.core
-            .own_member(member.id(), Box::new(move || member.dispose()))
-    }
-
     /// Constructs the component and runs `action` while it is Constructing,
     /// so a container can cascade into its children inside its own legal
     /// transition. A rejected transition runs nothing.
@@ -1029,67 +972,14 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     }
 }
 
-impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> VmNode for ComponentVm<M, D> {
-    fn id(&self) -> usize {
-        ComponentVm::id(self)
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        ComponentVm::construct(self)
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        ComponentVm::destruct(self)
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        ComponentVm::dispose(self)
-    }
-
-    fn status(&self) -> ConstructionStatus {
-        ComponentVm::status(self)
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        self.core.set_parent_id(parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        self.core.parent_id()
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        self.core.set_parent_handle(parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        self.core.parent_handle()
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        self.core.set_current_flag(is_current);
-    }
-
-    fn commit_current_flag(&self, is_current: bool) -> bool {
-        self.core.commit_current_flag(is_current)
-    }
-
-    fn publish_current_flag(&self, _is_current: bool) {
-        self.core.publish_current_flag();
-    }
-
-    fn when_lifecycle_settled(&self, callback: crate::LifecycleSettleCallback) -> bool {
-        self.core.when_settled(callback)
-    }
-
-    fn background_failure_stream(&self) -> Option<crate::LifecycleErrorStream> {
-        Some(self.core.background_errors())
-    }
-
-    fn is_current(&self) -> bool {
-        self.core.is_selected()
+impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
+    /// The component core that the baseline members and the `VmNode` impl forward to.
+    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+        &self.core
     }
 }
+
+impl_component_family!({ M: Clone + PartialEq + Send + 'static, D: Dispatcher } ComponentVm<M, D>);
 
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> TreeNode for ComponentVm<M, D> {}
 
@@ -1175,34 +1065,6 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M
     /// Returns a snapshot of the immutable model.
     pub fn model(&self) -> M {
         self.inner.model()
-    }
-
-    /// Returns the local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.inner.property_changed()
-    }
-
-    /// Returns the hot error stream for fire-and-forget background lifecycle hooks.
-    pub fn background_errors(&self) -> crate::LifecycleErrorStream {
-        self.inner.background_errors()
-    }
-
-    /// Returns the component's injected message hub.
-    pub fn hub(&self) -> MessageHub {
-        self.inner.hub()
-    }
-
-    /// Registers cleanup work that runs when the component is disposed.
-    pub fn own<F>(&self, cleanup: F)
-    where
-        F: FnOnce() + Send + 'static,
-    {
-        self.inner.own(cleanup);
-    }
-
-    /// Publishes a change for an application-defined property name.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.inner.notify_property_changed(property_name);
     }
 
     /// Publishes a model change without exposing model replacement.
@@ -1345,67 +1207,14 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M
     }
 }
 
-impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> VmNode for ReadonlyComponentVm<M, D> {
-    fn id(&self) -> usize {
-        ReadonlyComponentVm::id(self)
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        ReadonlyComponentVm::construct(self)
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        ReadonlyComponentVm::destruct(self)
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        ReadonlyComponentVm::dispose(self)
-    }
-
-    fn status(&self) -> ConstructionStatus {
-        ReadonlyComponentVm::status(self)
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        self.inner.core.set_parent_id(parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        self.inner.parent_id()
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        self.inner.core.set_parent_handle(parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        self.inner.core.parent_handle()
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        self.inner.core.set_current_flag(is_current);
-    }
-
-    fn commit_current_flag(&self, is_current: bool) -> bool {
-        self.inner.core.commit_current_flag(is_current)
-    }
-
-    fn publish_current_flag(&self, _is_current: bool) {
-        self.inner.core.publish_current_flag();
-    }
-
-    fn when_lifecycle_settled(&self, callback: crate::LifecycleSettleCallback) -> bool {
-        self.inner.core.when_settled(callback)
-    }
-
-    fn background_failure_stream(&self) -> Option<crate::LifecycleErrorStream> {
-        Some(self.inner.core.background_errors())
-    }
-
-    fn is_current(&self) -> bool {
-        self.inner.is_selected()
+impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M, D> {
+    /// The component core that the baseline members and the `VmNode` impl forward to.
+    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+        self.inner.node_core()
     }
 }
+
+impl_component_family!({ M: Clone + PartialEq + Send + 'static, D: Dispatcher } ReadonlyComponentVm<M, D>);
 
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> TreeNode for ReadonlyComponentVm<M, D> {}
 

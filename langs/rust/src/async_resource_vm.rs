@@ -4,8 +4,8 @@
 
 use crate::{
     lock, spawn_worker, wait, AsyncRelayCommand, CancellationToken, ComponentVm,
-    ConstructionStatus, Dispatcher, MessageHub, NullDispatcher, ParentHandle,
-    PropertyChangedStream, RelayCommand, TreeNode, VmNode, VmxError, VmxResult,
+    ConstructionStatus, Dispatcher, MessageHub, NullDispatcher, RelayCommand, TreeNode, VmNode,
+    VmxError, VmxResult,
 };
 use std::fmt;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
@@ -358,29 +358,6 @@ where
         lock(&self.inner.machine).state.error().cloned()
     }
 
-    /// Returns the VM-local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.inner.component.property_changed()
-    }
-
-    /// Returns the message hub used for state notifications.
-    pub fn hub(&self) -> MessageHub {
-        self.inner.component.hub()
-    }
-
-    /// Registers cleanup work that runs during component disposal.
-    pub fn own<F>(&self, cleanup: F)
-    where
-        F: FnOnce() + Send + 'static,
-    {
-        self.inner.component.own(cleanup);
-    }
-
-    /// Publishes a change for an application-defined property name.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.inner.component.notify_property_changed(property_name);
-    }
-
     /// Replaces the hook invoked during construction.
     pub fn on_construct<F>(&self, hook: F)
     where
@@ -583,71 +560,14 @@ impl<T, D: Dispatcher> fmt::Debug for AsyncResourceVm<T, D> {
     }
 }
 
-impl<T, D> VmNode for AsyncResourceVm<T, D>
-where
-    T: Clone + Send + 'static,
-    D: Dispatcher,
-{
-    fn id(&self) -> usize {
-        AsyncResourceVm::id(self)
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        AsyncResourceVm::construct(self)
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        AsyncResourceVm::destruct(self)
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        AsyncResourceVm::dispose(self)
-    }
-
-    fn status(&self) -> ConstructionStatus {
-        AsyncResourceVm::status(self)
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        self.inner.component.core.set_parent_id(parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        self.inner.component.core.parent_id()
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        self.inner.component.core.set_parent_handle(parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        self.inner.component.core.parent_handle()
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        self.inner.component.core.set_current_flag(is_current);
-    }
-
-    fn commit_current_flag(&self, is_current: bool) -> bool {
-        self.inner.component.core.commit_current_flag(is_current)
-    }
-
-    fn publish_current_flag(&self, _is_current: bool) {
-        self.inner.component.core.publish_current_flag();
-    }
-
-    fn when_lifecycle_settled(&self, callback: crate::LifecycleSettleCallback) -> bool {
-        self.inner.component.core.when_settled(callback)
-    }
-
-    fn background_failure_stream(&self) -> Option<crate::LifecycleErrorStream> {
-        Some(self.inner.component.core.background_errors())
-    }
-
-    fn is_current(&self) -> bool {
-        self.inner.component.core.is_selected()
+impl<T: Clone + Send + 'static, D: Dispatcher> AsyncResourceVm<T, D> {
+    /// The component core that the baseline members and the `VmNode` impl forward to.
+    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+        self.inner.component.node_core()
     }
 }
+
+impl_component_family!({ T: Clone + Send + 'static, D: Dispatcher } AsyncResourceVm<T, D>);
 
 impl<T, D> TreeNode for AsyncResourceVm<T, D>
 where

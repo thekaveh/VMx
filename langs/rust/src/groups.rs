@@ -8,9 +8,9 @@ use super::{
     retain_parent_transfer_commit, rollback_error, Arc, AtomicBool, ChildOrder, ComponentCore,
     ConstructionStatus, Dispatcher, HashSet, LateStarts, LifecycleOperation,
     MembershipDisposeDisposition, MembershipTransactionControl, MembershipTransactionGuard,
-    MessageHub, Mutex, NullDispatcher, ObservableList, Ordering, ParentHandle, ParentRegistration,
-    ParentTransfer, PropertyChangedStream, RelayCommand, StartAttempt, ViewModelType, VmCollection,
-    VmNode, VmxError, VmxResult,
+    MessageHub, Mutex, NullDispatcher, ObservableList, Ordering, ParentRegistration,
+    ParentTransfer, RelayCommand, StartAttempt, ViewModelType, VmCollection, VmNode, VmxError,
+    VmxResult,
 };
 use crate::components::ComponentCommands;
 use crate::selection_inputs::membership_section;
@@ -228,67 +228,6 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
             membership_transaction_control,
             population,
         }
-    }
-
-    /// Returns this group's property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.core.property_changed_stream()
-    }
-
-    /// Returns the message hub used by the group and its collection.
-    pub fn hub(&self) -> MessageHub {
-        self.core.hub()
-    }
-
-    /// Returns the hot error stream for this container's deferred lifecycle
-    /// failures. It carries every child failure that rolls the container back
-    /// once its walk waits on a child still in flight (a background child, or
-    /// one another thread is transitioning), whether the failure settles
-    /// before or after `construct`/`destruct` returns. It also carries the
-    /// container's own construct failure in a deferred reconstruct. A walk
-    /// that never waits returns its failure to the caller as an `Err`.
-    pub fn background_errors(&self) -> crate::LifecycleErrorStream {
-        self.core.background_errors()
-    }
-
-    /// Registers cleanup work that runs when the group is disposed.
-    pub fn own<F>(&self, cleanup: F)
-    where
-        F: FnOnce() + Send + 'static,
-    {
-        self.core.own(cleanup);
-    }
-
-    /// Registers `member` for depth-first disposal (spec/02 §7.1, ADR-0162).
-    ///
-    /// `dispose()` disposes this group's children first and then the
-    /// registered members in registration order, all before the group
-    /// publishes `Disposed` (ADR-0179). When a construct or destruct hook of
-    /// the group runs on another thread, the group publishes `Disposed`
-    /// first and disposes its children and then its members after that hook
-    /// returns (spec/02 §2.4, LIFE-015). A member is not a child: registration
-    /// sets no parent link, adds no selection state, and does not construct
-    /// it. Clones of the group share the registrations, and the group
-    /// keeps a clone of `member` until it is disposed, so a member must not
-    /// hold the group (#750).
-    ///
-    /// A member registered once the group's disposal began is disposed now,
-    /// and its disposal result is returned. Registering a member twice keeps
-    /// one registration.
-    ///
-    /// # Errors
-    ///
-    /// [`VmxError::OwnershipCycle`] when `member` is this group (the same
-    /// identity); the error of disposing a late member.
-    pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
-        let member = member.clone();
-        self.core
-            .own_member(member.id(), Box::new(move || member.dispose()))
-    }
-
-    /// Publishes a property-change message for `property_name`.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.core.notify_property_changed(property_name);
     }
 
     /// Returns the stable identity of this group.
@@ -1175,71 +1114,14 @@ impl<T: TreeNode, D: Dispatcher> TreeNode for GroupVm<T, D> {
     }
 }
 
-impl<T: VmNode, D: Dispatcher> VmNode for GroupVm<T, D> {
-    fn id(&self) -> usize {
-        GroupVm::id(self)
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        GroupVm::construct(self)
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        GroupVm::destruct(self)
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        GroupVm::dispose(self)
-    }
-
-    fn status(&self) -> ConstructionStatus {
-        GroupVm::status(self)
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        self.core.set_parent_id(parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        self.core.parent_id()
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        self.core.set_parent_handle(parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        self.core.parent_handle()
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        self.core.set_current_flag(is_current);
-    }
-
-    fn commit_current_flag(&self, is_current: bool) -> bool {
-        self.core.commit_current_flag(is_current)
-    }
-
-    fn publish_current_flag(&self, _is_current: bool) {
-        self.core.publish_current_flag();
-    }
-
-    fn when_lifecycle_settled(&self, callback: crate::LifecycleSettleCallback) -> bool {
-        self.core.when_settled(callback)
-    }
-
-    fn background_failure_stream(&self) -> Option<crate::LifecycleErrorStream> {
-        Some(self.core.background_errors())
-    }
-
-    fn lifecycle_publication_pending(&self) -> bool {
-        self.core.publication_pending()
-    }
-
-    fn is_current(&self) -> bool {
-        self.core.is_selected()
+impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
+    /// The component core that the baseline members and the `VmNode` impl forward to.
+    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+        &self.core
     }
 }
+
+impl_component_family!({ T: VmNode, D: Dispatcher } GroupVm<T, D>, publication);
 
 impl<T: VmNode, D: Dispatcher> PartialEq for GroupVm<T, D> {
     fn eq(&self, other: &Self) -> bool {
