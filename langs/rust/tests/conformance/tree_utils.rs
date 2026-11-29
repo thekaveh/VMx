@@ -3,8 +3,9 @@ use std::sync::{Arc, Mutex};
 
 use vmx::{
     find, walk, walk_expanded, AggregateVm3, ComponentVm, CompositeVm, ConstructionStatus,
-    Expandable, ExpandableState, GroupVm, HierarchicalVm, LifecycleSettleCallback, MessageHub,
-    NullDispatcher, ParentHandle, TreeNode, TreeNodeRef, VmNode, VmxError, VmxResult,
+    Expandable, ExpandableState, ForwardingCompositeVm, GroupVm, HierarchicalVm,
+    LifecycleSettleCallback, MessageHub, NullDispatcher, ParentHandle, TreeNode, TreeNodeRef,
+    VmNode, VmxError, VmxResult,
 };
 
 /// A node type for trees that mix VM types. A Rust container holds one child
@@ -462,4 +463,31 @@ fn walks_report_invalid_factory_output_below_the_root() {
         .map(|node| node.downcast::<HierarchicalVm<String>>().unwrap().model())
         .collect::<Vec<_>>();
     assert_eq!(names, vec!["root", "a", "b", "c", "d"]);
+}
+
+/// RS-6 — a forwarding composite is a tree node, so a container of it walks
+/// through the decorator into the composite it wraps and that composite's
+/// children (spec/13 §2, ADR-0207). The decorator keeps the wrapped identity.
+#[test]
+fn forwarding_composite_decorator_is_a_tree_node_whose_children_walk() {
+    let hub = MessageHub::new();
+    let wrapped =
+        CompositeVm::<ComponentVm>::with_services("wrapped", hub.clone(), NullDispatcher::new());
+    let leaf = ComponentVm::new("leaf");
+    wrapped.add(leaf.clone()).unwrap();
+    let decorator = ForwardingCompositeVm::new(wrapped.clone());
+    let outer = CompositeVm::<ForwardingCompositeVm<ComponentVm>>::with_services(
+        "outer",
+        hub.clone(),
+        NullDispatcher::new(),
+    );
+    outer.add(decorator.clone()).unwrap();
+
+    let nodes = walk(&outer).unwrap();
+
+    assert_eq!(nodes.len(), 3);
+    assert_eq!(nodes[0].id(), outer.id());
+    assert_eq!(nodes[1].id(), wrapped.id());
+    assert_eq!(decorator.id(), wrapped.id());
+    assert_eq!(nodes[2].id(), leaf.id());
 }

@@ -372,6 +372,14 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> crate::TreeNode
 {
 }
 
+impl<T: crate::TreeNode, D: Dispatcher> crate::TreeNode for ForwardingCompositeVm<T, D> {
+    /// Lists the wrapped composite's children. The decorator keeps no child list
+    /// of its own, so a walk crosses it into the composite it wraps (ADR-0207).
+    fn try_children_nodes(&self) -> crate::VmxResult<Vec<crate::TreeNodeRef>> {
+        crate::TreeNode::try_children_nodes(&self.inner)
+    }
+}
+
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm<M, D> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
     pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
