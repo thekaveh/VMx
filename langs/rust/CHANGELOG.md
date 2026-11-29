@@ -94,6 +94,11 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Fixed
 
+- `ObservableMultiDictionary::add` and `insert` deliver their Add before they
+  drop the key snapshots that the write displaced (spec/21 §2.5, #1295,
+  #2303). Before, a key whose `Drop` panicked during that drop lost the Add:
+  the change was applied, but neither the local stream nor the hub received it.
+
 - `TokenPagedComposition::with_auto_construct_loader`: a load or refresh whose
   auto-construct fails destructs the items it constructed, in reverse order, and
   returns the construct failure through `execute()` and `execute_async()` (spec/21

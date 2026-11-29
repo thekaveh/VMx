@@ -50,6 +50,7 @@ scenario, flavor, step, and differing value.
 from __future__ import annotations
 
 import argparse
+import ast
 import importlib.util
 import json
 import re
@@ -104,6 +105,13 @@ SCENARIO_ADAPTERS = {
     "python": "test_shared_scenario.py",
     "typescript": "sharedScenario.test.ts",
     "swift": "SharedScenarioTests.swift",
+}
+# Each flavor's comment syntax: its line-comment opener, and whether it has /* */ blocks.
+ADAPTER_COMMENTS = {
+    "csharp": ("//", True),
+    "python": ("#", False),
+    "typescript": ("//", True),
+    "swift": ("//", True),
 }
 SCENARIO_ACTIONS = (
     "construct",
@@ -224,11 +232,42 @@ def _swift_library_marker(text: str, theme_id: str) -> bool:
     return False
 
 
+def _code_matches(text: str, pattern: str, line_comment: str, *, block_comments: bool) -> bool:
+    """Return true when the regex *pattern* matches *text* outside comments.
+
+    A match on a line with *line_comment* before it is inside a line comment.
+    With *block_comments*, the text of C-style block comments is removed first.
+    """
+    cleaned = ccc._BLOCK_COMMENT_RE.sub("", text) if block_comments else text
+    for match in re.finditer(pattern, cleaned):
+        line_start = cleaned.rfind("\n", 0, match.start()) + 1
+        if line_comment not in cleaned[line_start : match.start()]:
+            return True
+    return False
+
+
+def _python_test_named(text: str, underscored: str) -> bool:
+    """Return true when *text* declares a test function named ``test_<underscored>...``.
+
+    The file is parsed, so a comment or a string never matches.
+    """
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return False
+    name = re.compile(rf"test_{underscored}(?:_\w*)?")
+    return any(
+        isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and name.fullmatch(node.name) is not None
+        for node in ast.walk(tree)
+    )
+
+
 def _theme_marker_present(flavor: str, theme_id: str, text: str) -> bool:
     """Return true when ``theme_id`` appears on an executable test declaration.
 
     Each flavor accepts its library marker, the form the coverage tool scrapes,
-    and the name-based form the flagship suites already use.
+    and the name-based form the flagship suites already use. A comment never counts.
     """
     number = theme_id.split("-", 1)[1]
     compact = f"THEME{number}"
@@ -237,22 +276,22 @@ def _theme_marker_present(flavor: str, theme_id: str, text: str) -> bool:
     escaped = re.escape(theme_id)
 
     if flavor == "python":
-        return (
-            re.search(rf"@pytest\.mark\.conformance\(\s*['\"]{escaped}['\"]\s*\)", text) is not None
-            or re.search(rf"def\s+test_{underscored}{suffix}", text) is not None
-        )
+        return theme_id in ccc.python_marker_ids(text) or _python_test_named(text, underscored)
     if flavor == "csharp":
-        return theme_id in ccc.csharp_marker_ids(text) or (
-            re.search(rf"\[Fact[^\]]*\]\s*public\s+void\s+{underscored}{suffix}", text) is not None
+        return theme_id in ccc.csharp_marker_ids(text) or _code_matches(
+            text,
+            rf"\[Fact[^\]]*\]\s*public\s+void\s+{underscored}{suffix}",
+            "//",
+            block_comments=True,
         )
     if flavor == "typescript":
-        return (
-            re.search(rf"\bdescribe\(\s*['\"]{escaped}\b", text) is not None
-            or re.search(rf"\bit\(\s*['\"]{escaped}\b", text) is not None
+        return theme_id in ccc.typescript_marker_ids(text) or any(
+            _code_matches(text, rf"\b{keyword}\(\s*['\"]{escaped}\b", "//", block_comments=True)
+            for keyword in ("describe", "it")
         )
     if flavor == "swift":
-        return _swift_library_marker(text, theme_id) or (
-            re.search(rf"\bfunc\s+test{compact}{suffix}", text) is not None
+        return _swift_library_marker(text, theme_id) or _code_matches(
+            text, rf"\bfunc\s+test{compact}{suffix}", "//", block_comments=True
         )
     return False
 
@@ -419,9 +458,15 @@ def check_shared_scenario(repo_root: Path, roots: dict[str, Path], theme_ids: li
         if not candidates:
             problems.append(f"{flavor}: no shared-scenario adapter '{adapter}' under {root}")
             continue
-        text = "\n".join(candidate.read_text(encoding="utf-8") for candidate in candidates)
+        texts = [candidate.read_text(encoding="utf-8") for candidate in candidates]
+        line_comment, block_comments = ADAPTER_COMMENTS[flavor]
         for relative in (SCENARIO, THEME_SCENARIO):
-            if relative.name not in text:
+            if not any(
+                _code_matches(
+                    text, re.escape(relative.name), line_comment, block_comments=block_comments
+                )
+                for text in texts
+            ):
                 problems.append(f"{flavor}: '{adapter}' does not load {relative.name}")
     if problems:
         for problem in problems:
