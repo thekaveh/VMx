@@ -16,6 +16,16 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `own_member` on `ReadonlyComponentVm`, `ForwardingComponentVm`,
+  `ForwardingCompositeVm`, `AsyncResourceVm` and `HierarchicalVm`; `own` on
+  `AggregateVm1` and `AggregateVm2`; and `background_errors` on
+  `ForwardingComponentVm` and `AsyncResourceVm` (#1955). The nine non-aggregate
+  view-model families emit their baseline members and `VmNode` impl from one
+  crate-internal macro, `impl_component_family!`. Five families (`ComponentVm`,
+  `CompositeVm`, `GroupVm`, `ModeledCompositeVm` and `AsyncResourceVm`) write
+  their own `own_member` or `background_errors` with their contract docs. The
+  aggregates keep their existing macros. The tests are in
+  `tests/conformance/baseline_members.rs`.
 - `HierarchicalVm` exposes the component baseline (ADR-0259, #1853):
   `is_constructed`, `select`, `can_select`, `deselect`, `can_deselect`,
   `is_current`, `background_errors`, and the commands `select_command`,

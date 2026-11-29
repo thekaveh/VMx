@@ -9,8 +9,8 @@ use super::{
     AtomicBool, ChildOrder, ComponentCore, ConstructionStatus, Dispatcher, HashSet, LateStarts,
     LifecycleOperation, MembershipDisposeDisposition, MembershipTransactionControl,
     MembershipTransactionGuard, MessageHub, Mutex, NullDispatcher, ObservableList, Ordering,
-    ParentHandle, ParentRegistration, ParentTransfer, PropertyChangedStream, PublicationLease,
-    RelayCommand, StartAttempt, TreeNode, TreeNodeRef, ViewModelType, VmNode, VmxError, VmxResult,
+    ParentRegistration, ParentTransfer, PublicationLease, RelayCommand, StartAttempt, TreeNode,
+    TreeNodeRef, ViewModelType, VmNode, VmxError, VmxResult,
 };
 use crate::components::ComponentCommands;
 use crate::selection_inputs::membership_section;
@@ -829,67 +829,6 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// Returns the immutable presentation hint.
     pub fn hint(&self) -> String {
         self.core.hint()
-    }
-
-    /// Returns the local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.core.property_changed_stream()
-    }
-
-    /// Returns the injected message hub.
-    pub fn hub(&self) -> MessageHub {
-        self.core.hub()
-    }
-
-    /// Returns the hot error stream for this container's deferred lifecycle
-    /// failures. It carries every child failure that rolls the container back
-    /// once its walk waits on a child still in flight (a background child, or
-    /// one another thread is transitioning), whether the failure settles
-    /// before or after `construct`/`destruct` returns. It also carries the
-    /// container's own construct failure in a deferred reconstruct. A walk
-    /// that never waits returns its failure to the caller as an `Err`.
-    pub fn background_errors(&self) -> crate::LifecycleErrorStream {
-        self.core.background_errors()
-    }
-
-    /// Registers cleanup work that runs on disposal.
-    pub fn own<F>(&self, cleanup: F)
-    where
-        F: FnOnce() + Send + 'static,
-    {
-        self.core.own(cleanup);
-    }
-
-    /// Registers `member` for depth-first disposal (spec/02 §7.1, ADR-0162).
-    ///
-    /// `dispose()` disposes this composite's children first and then the
-    /// registered members in registration order, all before the composite
-    /// publishes `Disposed` (ADR-0179). When a construct or destruct hook of
-    /// the composite runs on another thread, the composite publishes `Disposed`
-    /// first and disposes its children and then its members after that hook
-    /// returns (spec/02 §2.4, LIFE-015). A member is not a child: registration
-    /// sets no parent link, adds no selection state, and does not construct
-    /// it. Clones of the composite share the registrations, and the composite
-    /// keeps a clone of `member` until it is disposed, so a member must not
-    /// hold the composite (#750).
-    ///
-    /// A member registered once the composite's disposal began is disposed now,
-    /// and its disposal result is returned. Registering a member twice keeps
-    /// one registration.
-    ///
-    /// # Errors
-    ///
-    /// [`VmxError::OwnershipCycle`] when `member` is this composite (the same
-    /// identity); the error of disposing a late member.
-    pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
-        let member = member.clone();
-        self.core
-            .own_member(member.id(), Box::new(move || member.dispose()))
-    }
-
-    /// Publishes a change for an application-defined property.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.core.notify_property_changed(property_name);
     }
 
     /// Replaces the hook invoked during composite construction.
@@ -1917,71 +1856,59 @@ impl<T: VmNode, D: Dispatcher> SelectableVmCollection<T> for CompositeVm<T, D> {
     }
 }
 
-impl<T: VmNode, D: Dispatcher> VmNode for CompositeVm<T, D> {
-    fn id(&self) -> usize {
-        CompositeVm::id(self)
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        CompositeVm::construct(self)
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        CompositeVm::destruct(self)
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        CompositeVm::dispose(self)
-    }
-
-    fn status(&self) -> ConstructionStatus {
-        CompositeVm::status(self)
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        self.core.set_parent_id(parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        self.core.parent_id()
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        self.core.set_parent_handle(parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        self.core.parent_handle()
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        self.core.set_current_flag(is_current);
-    }
-
-    fn commit_current_flag(&self, is_current: bool) -> bool {
-        self.core.commit_current_flag(is_current)
-    }
-
-    fn publish_current_flag(&self, _is_current: bool) {
-        self.core.publish_current_flag();
-    }
-
-    fn when_lifecycle_settled(&self, callback: crate::LifecycleSettleCallback) -> bool {
-        self.core.when_settled(callback)
-    }
-
-    fn background_failure_stream(&self) -> Option<crate::LifecycleErrorStream> {
-        Some(self.core.background_errors())
-    }
-
-    fn lifecycle_publication_pending(&self) -> bool {
-        self.core.publication_pending()
-    }
-
-    fn is_current(&self) -> bool {
-        self.core.is_selected()
+impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
+    /// The component core that the baseline members and the `VmNode` impl forward to.
+    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+        &self.core
     }
 }
+
+impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
+    /// Registers `member` for depth-first disposal (spec/02 §7.1, ADR-0162).
+    ///
+    /// `dispose()` disposes this composite's children first and then the
+    /// registered members in registration order, all before the composite
+    /// publishes `Disposed` (ADR-0179). When a construct or destruct hook of
+    /// the composite runs on another thread, the composite publishes `Disposed`
+    /// first and disposes its children and then its members after that hook
+    /// returns (spec/02 §2.4, LIFE-015). A member is not a child: registration
+    /// sets no parent link, adds no selection state, and does not construct
+    /// it. Clones of the composite share the registrations, and the composite
+    /// keeps a clone of `member` until it is disposed, so a member must not
+    /// hold the composite (#750).
+    ///
+    /// A member registered once the composite's disposal began is disposed now,
+    /// and its disposal result is returned. Registering a member twice keeps
+    /// one registration.
+    ///
+    /// # Errors
+    ///
+    /// [`VmxError::OwnershipCycle`] when `member` is this composite (the same
+    /// identity); the error of disposing a late member.
+    pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
+        let member = member.clone();
+        self.core
+            .own_member(member.id(), Box::new(move || member.dispose()))
+    }
+
+    /// Returns the hot error stream for this container's deferred lifecycle
+    /// failures. It carries every child failure that rolls the container back
+    /// once its walk waits on a child still in flight (a background child, or
+    /// one another thread is transitioning), whether the failure settles
+    /// before or after `construct`/`destruct` returns. It also carries the
+    /// container's own construct failure in a deferred reconstruct. A walk
+    /// that never waits returns its failure to the caller as an `Err`.
+    pub fn background_errors(&self) -> crate::LifecycleErrorStream {
+        self.core.background_errors()
+    }
+}
+
+impl_component_family!(
+    { T: VmNode, D: Dispatcher } CompositeVm<T, D>,
+    publication,
+    hand_own_member,
+    hand_background_errors
+);
 
 impl<T: TreeNode, D: Dispatcher> TreeNode for CompositeVm<T, D> {
     /// Returns the children in order (spec/13 §2).
@@ -2667,39 +2594,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         self.inner.items()
     }
 
-    /// Returns the local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.inner.property_changed()
-    }
-
-    /// Returns the injected message hub.
-    pub fn hub(&self) -> MessageHub {
-        self.inner.hub()
-    }
-
     /// Returns the local collection-change stream of the children (see
     /// [`CompositeVm::collection_changed`]).
     pub fn collection_changed(&self) -> MessageHub {
         self.inner.collection_changed()
-    }
-
-    /// Returns the hot error stream for this container's deferred lifecycle
-    /// failures. It carries every child failure that rolls the container back
-    /// once its walk waits on a child still in flight (a background child, or
-    /// one another thread is transitioning), whether the failure settles
-    /// before or after `construct`/`destruct` returns. It also carries the
-    /// container's own construct failure in a deferred reconstruct. A walk
-    /// that never waits returns its failure to the caller as an `Err`.
-    pub fn background_errors(&self) -> crate::LifecycleErrorStream {
-        self.inner.background_errors()
-    }
-
-    /// Registers cleanup work that runs on disposal.
-    pub fn own<F>(&self, cleanup: F)
-    where
-        F: FnOnce() + Send + 'static,
-    {
-        self.inner.own(cleanup);
     }
 
     /// Replaces the hook invoked during construction, including the construct
@@ -2730,22 +2628,6 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         F: FnMut() -> VmxResult<()> + Send + 'static,
     {
         self.inner.on_dispose(hook);
-    }
-
-    /// Registers `member` for depth-first disposal, as
-    /// [`CompositeVm::own_member`] does.
-    ///
-    /// # Errors
-    ///
-    /// [`VmxError::OwnershipCycle`] when `member` is this composite (the same
-    /// identity); the error of disposing a late member.
-    pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
-        self.inner.own_member(member)
-    }
-
-    /// Publishes a change for an application-defined property.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.inner.notify_property_changed(property_name);
     }
 
     /// Returns the child at `index`, if materialized.
@@ -2823,73 +2705,48 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: TreeNode, D: Dispatcher> T
     }
 }
 
-impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher> VmNode
-    for ModeledCompositeVm<M, T, D>
+impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
+    ModeledCompositeVm<M, T, D>
 {
-    fn id(&self) -> usize {
-        self.inner.id()
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        ModeledCompositeVm::construct(self)
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        self.inner.destruct()
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        self.inner.dispose()
-    }
-
-    fn status(&self) -> ConstructionStatus {
-        self.inner.status()
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        self.inner.set_parent_id(parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        self.inner.parent_id()
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        self.inner.core.set_parent_handle(parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        self.inner.core.parent_handle()
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        self.inner.set_current_flag(is_current);
-    }
-
-    fn commit_current_flag(&self, is_current: bool) -> bool {
-        VmNode::commit_current_flag(&self.inner, is_current)
-    }
-
-    fn publish_current_flag(&self, is_current: bool) {
-        VmNode::publish_current_flag(&self.inner, is_current);
-    }
-
-    fn when_lifecycle_settled(&self, callback: crate::LifecycleSettleCallback) -> bool {
-        self.inner.core.when_settled(callback)
-    }
-
-    fn background_failure_stream(&self) -> Option<crate::LifecycleErrorStream> {
-        Some(self.inner.core.background_errors())
-    }
-
-    fn lifecycle_publication_pending(&self) -> bool {
-        self.inner.core.publication_pending()
-    }
-
-    fn is_current(&self) -> bool {
-        self.inner.is_current()
+    /// The component core that the baseline members and the `VmNode` impl forward to.
+    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+        self.inner.node_core()
     }
 }
+
+impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
+    ModeledCompositeVm<M, T, D>
+{
+    /// Registers `member` for depth-first disposal, as
+    /// [`CompositeVm::own_member`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`VmxError::OwnershipCycle`] when `member` is this composite (the same
+    /// identity); the error of disposing a late member.
+    pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
+        self.inner.own_member(member)
+    }
+
+    /// Returns the hot error stream for this container's deferred lifecycle
+    /// failures. It carries every child failure that rolls the container back
+    /// once its walk waits on a child still in flight (a background child, or
+    /// one another thread is transitioning), whether the failure settles
+    /// before or after `construct`/`destruct` returns. It also carries the
+    /// container's own construct failure in a deferred reconstruct. A walk
+    /// that never waits returns its failure to the caller as an `Err`.
+    pub fn background_errors(&self) -> crate::LifecycleErrorStream {
+        self.inner.background_errors()
+    }
+}
+
+impl_component_family!(
+    { M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher } ModeledCompositeVm<M, T, D>,
+    wrapped,
+    publication,
+    hand_own_member,
+    hand_background_errors
+);
 
 impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher> PartialEq
     for ModeledCompositeVm<M, T, D>
