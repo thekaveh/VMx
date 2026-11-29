@@ -204,3 +204,37 @@ def test_base_with_no_common_ancestor_fails_the_rule(repo: Path) -> None:
 
     assert result.returncode == 1, result.stdout
     assert "No merge base" in result.stdout
+
+
+def test_chapter_moved_into_proposals_needs_an_adr(repo: Path) -> None:
+    # A chapter moved into an exempt folder is still a change to the spec text:
+    # the old path disappears from spec/. Rename detection must not hide it.
+    head = _pull_request(
+        repo,
+        {
+            "spec/04-commands.md": None,
+            "spec/proposals/04-commands.md": "commands v1\n",
+        },
+    )
+
+    result = _run(repo, _git(repo, "rev-parse", "develop"), head)
+
+    assert result.returncode == 1, result.stdout
+    assert "no new ADR was added" in result.stdout
+
+
+def test_renamed_adr_with_a_chapter_edit_still_fails(repo: Path) -> None:
+    # Renaming an existing ADR is not a new ADR, so it cannot satisfy the rule.
+    head = _pull_request(
+        repo,
+        {
+            "spec/04-commands.md": "commands v2\n",
+            "spec/ADRs/0001-first.md": None,
+            "spec/ADRs/0001-renamed.md": "adr one\n",
+        },
+    )
+
+    result = _run(repo, _git(repo, "rev-parse", "develop"), head)
+
+    assert result.returncode == 1, result.stdout
+    assert "no new ADR was added" in result.stdout
