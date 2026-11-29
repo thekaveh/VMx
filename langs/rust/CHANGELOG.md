@@ -94,6 +94,11 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Fixed
 
+- With async selection, a delivered `CompositeVm` selection whose publication
+  fails (a deferred dispose that fails) reports the error on
+  `background_errors()`, once. Before, the delivery dropped it, although the
+  synchronous path returns it to the caller (ADR-0200 §2.1, #2298).
+
 - `ObservableMultiDictionary::add` and `insert` deliver their Add before they
   drop the key snapshots that the write displaced (spec/21 §2.5, #1295,
   #2303). Before, a key whose `Drop` panicked during that drop lost the Add:

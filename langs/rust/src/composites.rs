@@ -419,7 +419,15 @@ impl<T: VmNode> CompositeSelection<T> {
                         .and_then(|()| selection.commit_locked(next.clone()))
                 };
                 if let Some(commit) = commit {
-                    let _ = selection.publish(&delivery_core, commit);
+                    // No caller awaits a delivered selection, so a failure of
+                    // its publication (such as a deferred dispose, ADR-0200
+                    // §2.1) reaches `background_errors`, once.
+                    let errors = delivery_core.background_errors();
+                    let emission = errors.begin_emission();
+                    if let Err(error) = selection.publish(&delivery_core, commit) {
+                        errors.send(error);
+                    }
+                    drop(emission);
                 }
             }));
             return Ok(());
@@ -1488,7 +1496,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         *lock(&self.auto_construct_on_add) = enabled;
     }
 
-    /// Controls whether selection assignments use the dispatcher.
+    /// Controls whether selection assignments use the dispatcher. A delivered
+    /// selection has no caller to return to: if its publication fails (a
+    /// deferred dispose that fails), the error arrives on
+    /// [`CompositeVm::background_errors`], once.
     pub fn set_async_selection(&self, enabled: bool) {
         *lock(&self.async_selection) = enabled;
     }
@@ -1897,7 +1908,9 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// one another thread is transitioning), whether the failure settles
     /// before or after `construct`/`destruct` returns. It also carries the
     /// container's own construct failure in a deferred reconstruct. A walk
-    /// that never waits returns its failure to the caller as an `Err`.
+    /// that never waits returns its failure to the caller as an `Err`. With
+    /// async selection, a delivered selection whose publication fails reports
+    /// that failure here, since no caller is waiting for it.
     pub fn background_errors(&self) -> crate::LifecycleErrorStream {
         self.core.background_errors()
     }
