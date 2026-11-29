@@ -9,6 +9,7 @@ import textwrap
 from pathlib import Path
 
 import check_conformance_coverage as ccc
+import conformance_markers as cm
 import pytest
 
 
@@ -36,7 +37,7 @@ def test_parse_catalog_extracts_ids(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    ids = ccc.parse_catalog_ids(catalog)
+    ids = cm.parse_catalog_ids(catalog)
 
     assert ids == {"LIFE-001", "LIFE-002", "CMD-001"}
 
@@ -61,7 +62,7 @@ def test_parse_catalog_ignores_prefix_table(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    ids = ccc.parse_catalog_ids(catalog)
+    ids = cm.parse_catalog_ids(catalog)
 
     assert ids == {"LIFE-001"}
 
@@ -727,7 +728,7 @@ def test_duplicate_catalog_headings_are_reported(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    assert ccc.find_duplicate_catalog_ids(catalog) == ["LIFE-001"]
+    assert cm.find_duplicate_catalog_ids(catalog) == ["LIFE-001"]
 
 
 def test_parse_scenario_ids_is_the_complement_of_catalog_ids(tmp_path: Path) -> None:
@@ -737,8 +738,8 @@ def test_parse_scenario_ids_is_the_complement_of_catalog_ids(tmp_path: Path) -> 
         encoding="utf-8",
     )
 
-    assert ccc.parse_scenario_ids(catalog) == {"THEME-001", "THEME-002"}
-    assert ccc.parse_catalog_ids(catalog) == {"LIFE-001"}
+    assert cm.parse_scenario_ids(catalog) == {"THEME-001", "THEME-002"}
+    assert cm.parse_catalog_ids(catalog) == {"LIFE-001"}
 
 
 def test_print_scenario_prefixes_prints_the_single_source(

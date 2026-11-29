@@ -46,7 +46,9 @@ function _isCollapsed(node: ComponentVMBase): boolean {
  * yielded before its children are read, and a node's children are read only
  * when the walk descends into it, so the factory and error timing matches a
  * recursive walk (spec/13 §6.1, ADR-0170). The stack keeps the walk iterative,
- * so tree depth is not limited by the call stack.
+ * so tree depth is not limited by the call stack. When the walk stops early,
+ * or a child iterator throws, the iterators still on the stack are closed, so
+ * a recursive walk's `yield*` cleanup is kept.
  */
 function* _preOrder(
   root: ComponentVMBase,
@@ -57,18 +59,46 @@ function* _preOrder(
   const stack: Iterator<ComponentVMBase>[] = [
     _children(root)[Symbol.iterator](),
   ];
-  while (stack.length > 0) {
-    const step = (stack[stack.length - 1] as Iterator<ComponentVMBase>).next();
-    if (step.done) {
-      stack.pop();
-      continue;
+  let raised = false;
+  try {
+    while (stack.length > 0) {
+      const step = (stack[stack.length - 1] as Iterator<ComponentVMBase>).next();
+      if (step.done) {
+        stack.pop();
+        continue;
+      }
+      const child = step.value;
+      yield child;
+      if (shouldDescend(child)) {
+        stack.push(_children(child)[Symbol.iterator]());
+      }
     }
-    const child = step.value;
-    yield child;
-    if (shouldDescend(child)) {
-      stack.push(_children(child)[Symbol.iterator]());
+  } catch (error) {
+    raised = true;
+    throw error;
+  } finally {
+    _closeIterators(stack, raised);
+  }
+}
+
+/**
+ * Closes each child iterator still on the stack, top to bottom, so the nearest
+ * open iterator closes first, as a recursive walk unwinds. A close that fails
+ * does not stop the rest. When the walk ended with a thrown error, that error
+ * stays the one reported, as `for...of` does. Otherwise, such as a `break`, the
+ * first close failure is thrown.
+ */
+function _closeIterators(stack: Iterator<ComponentVMBase>[], raised: boolean): void {
+  let failure: { error: unknown } | undefined;
+  while (stack.length > 0) {
+    const iterator = stack.pop() as Iterator<ComponentVMBase>;
+    try {
+      iterator.return?.();
+    } catch (error) {
+      if (failure === undefined) failure = { error };
     }
   }
+  if (failure !== undefined && !raised) throw failure.error;
 }
 
 /**
