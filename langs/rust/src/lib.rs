@@ -18,6 +18,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, Weak};
 use std::task::{Context, Poll};
 use std::thread::{self, ThreadId};
 
+#[macro_use]
+mod component_family;
 mod aggregate_change_stream;
 mod async_resource_vm;
 mod async_value;

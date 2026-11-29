@@ -4,8 +4,8 @@
 
 use crate::{
     lock, spawn_worker, wait, AsyncRelayCommand, CancellationToken, ComponentVm,
-    ConstructionStatus, Dispatcher, MessageHub, NullDispatcher, ParentHandle,
-    PropertyChangedStream, RelayCommand, TreeNode, VmNode, VmxError, VmxResult,
+    ConstructionStatus, Dispatcher, MessageHub, NullDispatcher, RelayCommand, TreeNode, VmNode,
+    VmxError, VmxResult,
 };
 use std::fmt;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
@@ -358,29 +358,6 @@ where
         lock(&self.inner.machine).state.error().cloned()
     }
 
-    /// Returns the VM-local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.inner.component.property_changed()
-    }
-
-    /// Returns the message hub used for state notifications.
-    pub fn hub(&self) -> MessageHub {
-        self.inner.component.hub()
-    }
-
-    /// Registers cleanup work that runs during component disposal.
-    pub fn own<F>(&self, cleanup: F)
-    where
-        F: FnOnce() + Send + 'static,
-    {
-        self.inner.component.own(cleanup);
-    }
-
-    /// Publishes a change for an application-defined property name.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.inner.component.notify_property_changed(property_name);
-    }
-
     /// Replaces the hook invoked during construction.
     pub fn on_construct<F>(&self, hook: F)
     where
@@ -583,71 +560,28 @@ impl<T, D: Dispatcher> fmt::Debug for AsyncResourceVm<T, D> {
     }
 }
 
-impl<T, D> VmNode for AsyncResourceVm<T, D>
-where
-    T: Clone + Send + 'static,
-    D: Dispatcher,
-{
-    fn id(&self) -> usize {
-        AsyncResourceVm::id(self)
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        AsyncResourceVm::construct(self)
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        AsyncResourceVm::destruct(self)
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        AsyncResourceVm::dispose(self)
-    }
-
-    fn status(&self) -> ConstructionStatus {
-        AsyncResourceVm::status(self)
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        self.inner.component.core.set_parent_id(parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        self.inner.component.core.parent_id()
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        self.inner.component.core.set_parent_handle(parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        self.inner.component.core.parent_handle()
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        self.inner.component.core.set_current_flag(is_current);
-    }
-
-    fn commit_current_flag(&self, is_current: bool) -> bool {
-        self.inner.component.core.commit_current_flag(is_current)
-    }
-
-    fn publish_current_flag(&self, _is_current: bool) {
-        self.inner.component.core.publish_current_flag();
-    }
-
-    fn when_lifecycle_settled(&self, callback: crate::LifecycleSettleCallback) -> bool {
-        self.inner.component.core.when_settled(callback)
-    }
-
-    fn background_failure_stream(&self) -> Option<crate::LifecycleErrorStream> {
-        Some(self.inner.component.core.background_errors())
-    }
-
-    fn is_current(&self) -> bool {
-        self.inner.component.core.is_selected()
+impl<T: Clone + Send + 'static, D: Dispatcher> AsyncResourceVm<T, D> {
+    /// The component core that the baseline members and the `VmNode` impl forward to.
+    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+        self.inner.component.node_core()
     }
 }
+
+impl<T: Clone + Send + 'static, D: Dispatcher> AsyncResourceVm<T, D> {
+    /// Returns the hot stream of this resource's background lifecycle failures.
+    ///
+    /// The resource has no background mode: its component never runs a hook in
+    /// the background, so this stream stays silent for the whole life of the
+    /// resource. It completes when the resource is disposed.
+    pub fn background_errors(&self) -> crate::LifecycleErrorStream {
+        self.inner.component.background_errors()
+    }
+}
+
+impl_component_family!(
+    { T: Clone + Send + 'static, D: Dispatcher } AsyncResourceVm<T, D>,
+    hand_background_errors
+);
 
 impl<T, D> TreeNode for AsyncResourceVm<T, D>
 where
@@ -1131,8 +1065,10 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    const LOAD_DURATION: Duration = Duration::from_millis(100);
     const BOUND: Duration = Duration::from_secs(5);
+    // How long a parked waiter is given to block again before its report is
+    // released. It bounds only the no-polling probe, never the block count.
+    const QUIET_PERIOD: Duration = Duration::from_millis(250);
 
     // Runs one load on a helper thread, so a waiter that never wakes fails
     // the bound instead of hanging the test, and returns how often it blocked.
@@ -1159,17 +1095,36 @@ mod tests {
 
     #[test]
     fn a_waiting_load_blocks_until_its_loader_reports_instead_of_polling() {
-        let resource = AsyncResourceVm::new("resource", |_| {
-            thread::sleep(LOAD_DURATION);
+        let (release, released) = mpsc::channel::<()>();
+        let released = Mutex::new(released);
+        let resource = AsyncResourceVm::new("resource", move |_| {
+            let _ = released.lock().unwrap().recv();
             Ok(1)
         });
+        let (blocked, parked) = mpsc::channel();
+        let reporter = thread::spawn(move || {
+            // The loader reports only after the waiter's first block, not
+            // after a wall-clock delay, so the report never precedes the block.
+            parked.recv_timeout(BOUND).expect("the waiter blocked");
+            // Probe for blocks after the first. A waiter parked on its loader
+            // makes none, so the first probe times out. A polling waiter blocks
+            // on every poll and fills both probes, so the report then reaches
+            // it after three or more blocks, which the bound below rejects.
+            for _ in 0..2 {
+                if parked.recv_timeout(QUIET_PERIOD).is_err() {
+                    break;
+                }
+            }
+            release.send(()).unwrap();
+        });
 
-        let waits = waits_for_one_load(&resource, StartIntent::Load, None);
+        let waits = waits_for_one_load(&resource, StartIntent::Load, Some(blocked));
+        reporter.join().unwrap();
 
         assert_eq!(resource.value(), Some(1));
         assert!(
             waits <= 2,
-            "the waiter blocked {waits} times during a {LOAD_DURATION:?} load"
+            "the waiter blocked {waits} times before its loader reported"
         );
     }
 
@@ -1189,18 +1144,31 @@ mod tests {
                 // not after a wall-clock delay, so it never lands before the
                 // waiter has blocked on this load.
                 parked.recv_timeout(BOUND).expect("the waiter blocked");
+                // Probe for blocks after the first, before cancelling. A waiter
+                // parked on its loader makes none, so the first probe times out.
+                // A polling waiter blocks on every poll and fills both probes.
+                let mut further = 0usize;
+                while further < 2 && parked.recv_timeout(QUIET_PERIOD).is_ok() {
+                    further += 1;
+                }
                 resource.cancel();
+                further
             })
         };
 
         let waits = waits_for_one_load(&resource, StartIntent::Load, Some(blocked));
-        canceller.join().unwrap();
+        let further = canceller.join().unwrap();
         release.send(()).unwrap();
 
         assert_eq!(resource.resource_status(), AsyncResourceStatus::Idle);
-        // The cancellation wakes the one block the waiter took. One extra
-        // block is tolerated because a condition variable may wake spuriously
-        // in the short interval between the first block and the cancellation.
+        // One further block is tolerated, as in the sibling test, because a
+        // condition variable may wake spuriously inside the probe. Two further
+        // blocks mean the waiter polls.
+        assert!(
+            further <= 1,
+            "the waiter blocked {further} more times within {QUIET_PERIOD:?} of its first block"
+        );
+        // The first block and the one tolerated spurious wakeup.
         assert!(
             waits <= 2,
             "the waiter blocked {waits} times before its cancellation"

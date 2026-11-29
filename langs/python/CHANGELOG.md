@@ -134,6 +134,12 @@ below for them.
 
 ### Changed
 
+- The development drain bound is opt-in (ADR-0256, #1910). `MessageHub` takes a
+  keyword-only `development_diagnostics` option, and its default `None` enables
+  the bound only under `python -X dev` (`sys.flags.dev_mode`). An ordinary run,
+  with or without `-O`, no longer raises or drops a finite transaction of more
+  than 10,000 messages. Pass `development_diagnostics=True` to keep the bound,
+  for example where a test relies on it to detect a publish cycle.
 - Disposing a live `CompositeCommand`, `DecoratorCommand` or
   `ConfirmationDecoratorCommand` now emits one `can_execute_changed`
   notification to the wrapper's own subscribers, as TypeScript and Swift do
@@ -185,6 +191,11 @@ below for them.
 
 ### Fixed
 
+- `TokenPagedComposition`: a load or refresh whose auto-construct fails raises the
+  construct failure and destructs the items it constructed, in reverse order
+  (spec/21 §6.2, ADR-0261, #1907, `COL-075`). A failed compensation is raised
+  `from` the original failure. Before, the earlier items stayed `CONSTRUCTED`
+  outside `items`.
 - A child-transition walk that lists its own view-model, or that would join a
   child whose walk waits back on it, raises `RuntimeError` and starts no child.
   Before, `construct()` returned and every view-model on the cycle stayed

@@ -665,76 +665,6 @@ impl<T1: VmNode, D: Dispatcher> AggregateVm1<T1, D> {
     }
 }
 
-impl<T1: VmNode, D: Dispatcher> VmNode for AggregateVm1<T1, D> {
-    fn id(&self) -> usize {
-        AggregateVm1::id(self)
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        AggregateVm1::construct(self)
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        AggregateVm1::destruct(self)
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        AggregateVm1::dispose(self)
-    }
-
-    fn status(&self) -> ConstructionStatus {
-        AggregateVm1::status(self)
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        self.core.set_parent_id(parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        self.core.parent_id()
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        self.core.set_parent_handle(parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        self.core.parent_handle()
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        self.core.set_current_flag(is_current);
-    }
-
-    fn commit_current_flag(&self, is_current: bool) -> bool {
-        self.core.commit_current_flag(is_current)
-    }
-
-    fn publish_current_flag(&self, _is_current: bool) {
-        self.core.publish_current_flag();
-    }
-
-    fn when_lifecycle_settled(&self, callback: crate::LifecycleSettleCallback) -> bool {
-        self.core.when_settled(callback)
-    }
-
-    fn background_failure_stream(&self) -> Option<crate::LifecycleErrorStream> {
-        Some(self.core.background_errors())
-    }
-
-    fn is_current(&self) -> bool {
-        self.core.is_selected()
-    }
-}
-
-impl<T1: VmNode, D: Dispatcher> PartialEq for AggregateVm1<T1, D> {
-    fn eq(&self, other: &Self) -> bool {
-        self.id() == other.id()
-    }
-}
-
-impl<T1: VmNode, D: Dispatcher> Eq for AggregateVm1<T1, D> {}
-
 #[derive(Clone)]
 /// A fixed-arity aggregate with typed component slots and coordinated lifecycle.
 pub struct AggregateVm1Builder<T1: VmNode, D: Dispatcher = NullDispatcher> {
@@ -1036,76 +966,6 @@ impl<T1: VmNode, T2: VmNode, D: Dispatcher> AggregateVm2<T1, T2, D> {
     }
 }
 
-impl<T1: VmNode, T2: VmNode, D: Dispatcher> VmNode for AggregateVm2<T1, T2, D> {
-    fn id(&self) -> usize {
-        AggregateVm2::id(self)
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        AggregateVm2::construct(self)
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        AggregateVm2::destruct(self)
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        AggregateVm2::dispose(self)
-    }
-
-    fn status(&self) -> ConstructionStatus {
-        AggregateVm2::status(self)
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        self.core.set_parent_id(parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        self.core.parent_id()
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        self.core.set_parent_handle(parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        self.core.parent_handle()
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        self.core.set_current_flag(is_current);
-    }
-
-    fn commit_current_flag(&self, is_current: bool) -> bool {
-        self.core.commit_current_flag(is_current)
-    }
-
-    fn publish_current_flag(&self, _is_current: bool) {
-        self.core.publish_current_flag();
-    }
-
-    fn when_lifecycle_settled(&self, callback: crate::LifecycleSettleCallback) -> bool {
-        self.core.when_settled(callback)
-    }
-
-    fn background_failure_stream(&self) -> Option<crate::LifecycleErrorStream> {
-        Some(self.core.background_errors())
-    }
-
-    fn is_current(&self) -> bool {
-        self.core.is_selected()
-    }
-}
-
-impl<T1: VmNode, T2: VmNode, D: Dispatcher> PartialEq for AggregateVm2<T1, T2, D> {
-    fn eq(&self, other: &Self) -> bool {
-        self.id() == other.id()
-    }
-}
-
-impl<T1: VmNode, T2: VmNode, D: Dispatcher> Eq for AggregateVm2<T1, T2, D> {}
-
 #[derive(Clone)]
 /// A fixed-arity aggregate with typed component slots and coordinated lifecycle.
 pub struct AggregateVm3<T1: VmNode, T2: VmNode, T3: VmNode, D: Dispatcher = NullDispatcher> {
@@ -1257,11 +1117,6 @@ impl<T1: VmNode, T2: VmNode, T3: VmNode, D: Dispatcher> AggregateVm3<T1, T2, T3,
     /// Returns the aggregate message hub.
     pub fn hub(&self) -> MessageHub {
         self.core.hub()
-    }
-
-    /// Registers an owned cleanup action with the aggregate.
-    pub fn own<F: FnOnce() + Send + 'static>(&self, cleanup: F) {
-        self.core.own(cleanup);
     }
 
     /// Publishes one named aggregate property change.
@@ -1567,11 +1422,6 @@ impl<T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, D: Dispatcher>
     /// Returns the aggregate message hub.
     pub fn hub(&self) -> MessageHub {
         self.core.hub()
-    }
-
-    /// Registers an owned cleanup action with the aggregate.
-    pub fn own<F: FnOnce() + Send + 'static>(&self, cleanup: F) {
-        self.core.own(cleanup);
     }
 
     /// Publishes one named aggregate property change.
@@ -1918,11 +1768,6 @@ impl<T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, T5: VmNode, D: Dispatcher>
     /// Returns the aggregate message hub.
     pub fn hub(&self) -> MessageHub {
         self.core.hub()
-    }
-
-    /// Registers an owned cleanup action with the aggregate.
-    pub fn own<F: FnOnce() + Send + 'static>(&self, cleanup: F) {
-        self.core.own(cleanup);
     }
 
     /// Publishes one named aggregate property change.
@@ -2306,11 +2151,6 @@ impl<T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, T5: VmNode, T6: VmNode, D: 
         self.core.hub()
     }
 
-    /// Registers an owned cleanup action with the aggregate.
-    pub fn own<F: FnOnce() + Send + 'static>(&self, cleanup: F) {
-        self.core.own(cleanup);
-    }
-
     /// Publishes one named aggregate property change.
     pub fn notify_property_changed(&self, property_name: impl Into<String>) {
         self.core.notify_property_changed(property_name);
@@ -2544,6 +2384,8 @@ macro_rules! impl_fixed_aggregate_vm_node {
 impl_fixed_aggregate_vm_node!(AggregateVm3, T1, T2, T3);
 impl_fixed_aggregate_vm_node!(AggregateVm4, T1, T2, T3, T4);
 impl_fixed_aggregate_vm_node!(AggregateVm5, T1, T2, T3, T4, T5);
+impl_fixed_aggregate_vm_node!(AggregateVm1, T1);
+impl_fixed_aggregate_vm_node!(AggregateVm2, T1, T2);
 impl_fixed_aggregate_vm_node!(AggregateVm6, T1, T2, T3, T4, T5, T6);
 
 /// Lists an aggregate's present components in `component_1`,
@@ -2788,6 +2630,11 @@ macro_rules! impl_fixed_aggregate_baseline {
                 let member = member.clone();
                 self.core
                     .own_member(member.id(), Box::new(move || member.dispose()))
+            }
+
+            /// Registers an owned cleanup action with the aggregate.
+            pub fn own<F: FnOnce() + Send + 'static>(&self, cleanup: F) {
+                self.core.own(cleanup);
             }
 
             /// Returns the aggregate name.

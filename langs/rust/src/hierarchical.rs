@@ -5,9 +5,9 @@
 use super::{
     catch_unwind, lock, resume_unwind, thread, Arc, AssertUnwindSafe, ComponentVm, Condvar,
     ConstructionStatus, Dispatcher, Expandable, ExpandableState, Hash, HashMap, HashSet, Message,
-    MessageHub, Mutex, NullDispatcher, OnceLock, ParentHandle, PropertyChangedMessage,
-    PropertyChangedStream, RelayCommand, ThreadId, TreeNode, TreeNodeRef, TreeStructureChange,
-    TreeStructureChangedMessage, VmNode, VmxError, VmxResult, Weak, HIERARCHY_TOPOLOGY_GATE,
+    MessageHub, Mutex, NullDispatcher, OnceLock, PropertyChangedMessage, RelayCommand, ThreadId,
+    TreeNode, TreeNodeRef, TreeStructureChange, TreeStructureChangedMessage, VmNode, VmxError,
+    VmxResult, Weak, HIERARCHY_TOPOLOGY_GATE,
 };
 use crate::components::ComponentCommands;
 use crate::runtime::wait_for_owner;
@@ -238,6 +238,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     {
         Self {
             inner: Arc::new_cyclic(|this| {
+                // Invariant: `HierarchicalVm::hub()` (emitted by
+                // `impl_component_family!`) returns the component core's hub.
+                // That is this `hub` clone, the same hub as `inner.hub`, only
+                // while nothing calls `detach_hub` on this component. Only
+                // `FormVm` detaches a hub, so a hierarchical node must never be
+                // detached.
                 let component =
                     ComponentVm::with_model(name, model, hub.clone(), NullDispatcher::new());
                 let commands = Self::build_commands(&component, this);
@@ -326,29 +332,6 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// Returns this node's hint.
     pub fn hint(&self) -> String {
         self.inner.component.hint()
-    }
-
-    /// Returns this node's message hub.
-    pub fn hub(&self) -> MessageHub {
-        self.inner.hub.clone()
-    }
-
-    /// Registers an owned cleanup action with this node.
-    pub fn own<F>(&self, cleanup: F)
-    where
-        F: FnOnce() + Send + 'static,
-    {
-        self.inner.component.own(cleanup);
-    }
-
-    /// Returns this node's local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.inner.component.property_changed()
-    }
-
-    /// Publishes one named property change from this node.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.inner.component.notify_property_changed(property_name);
     }
 
     /// Replaces the hook invoked during construction (spec/02 §2.2,
@@ -1101,12 +1084,6 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         self.inner.commands.reconstruct()
     }
 
-    /// Returns the hot stream of background lifecycle failures. It completes
-    /// when the node is disposed.
-    pub fn background_errors(&self) -> crate::LifecycleErrorStream {
-        self.inner.component.background_errors()
-    }
-
     /// Detaches materialized children so the factory runs on the next read.
     ///
     /// A disposed node returns without a change (spec/18 §7.1).
@@ -1540,69 +1517,14 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Eq
 {
 }
 
-impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> VmNode
-    for HierarchicalVm<M, N>
-{
-    fn when_lifecycle_settled(&self, callback: crate::LifecycleSettleCallback) -> bool {
-        self.inner.component.core.when_settled(callback)
-    }
-
-    fn background_failure_stream(&self) -> Option<crate::LifecycleErrorStream> {
-        Some(self.inner.component.core.background_errors())
-    }
-
-    fn id(&self) -> usize {
-        HierarchicalVm::id(self)
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        HierarchicalVm::construct(self)
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        HierarchicalVm::destruct(self)
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        HierarchicalVm::dispose(self)
-    }
-
-    fn status(&self) -> ConstructionStatus {
-        HierarchicalVm::status(self)
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        self.inner.component.set_parent_id(parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        self.inner.component.parent_id()
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        self.inner.component.core.set_parent_handle(parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        self.inner.component.core.parent_handle()
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        self.inner.component.core.set_current_flag(is_current);
-    }
-
-    fn commit_current_flag(&self, is_current: bool) -> bool {
-        self.inner.component.core.commit_current_flag(is_current)
-    }
-
-    fn publish_current_flag(&self, _is_current: bool) {
-        self.inner.component.core.publish_current_flag();
-    }
-
-    fn is_current(&self) -> bool {
-        HierarchicalVm::is_current(self)
+impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> HierarchicalVm<M, N> {
+    /// The component core that the baseline members and the `VmNode` impl forward to.
+    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore {
+        self.inner.component.node_core()
     }
 }
+
+impl_component_family!({ M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static } HierarchicalVm<M, N>);
 
 impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> TreeNode
     for HierarchicalVm<M, N>

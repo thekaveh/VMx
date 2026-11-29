@@ -3,8 +3,8 @@
 //! Spec: `spec/09-forwarding.md`; ADR-0124.
 
 use super::{
-    Arc, ComponentVm, CompositeVm, ConstructionStatus, Dispatcher, MessageHub, NullDispatcher,
-    ParentHandle, PropertyChangedStream, RelayCommand, ViewModelType, VmNode, VmxResult,
+    Arc, ComponentVm, CompositeVm, ConstructionStatus, Dispatcher, NullDispatcher, RelayCommand,
+    ViewModelType, VmNode, VmxResult,
 };
 
 #[derive(Clone)]
@@ -365,42 +365,6 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
             ForwardingComponentInner::Forwarding(inner) => inner.is_expanded(),
         }
     }
-
-    /// Returns the wrapped component's local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        match &self.inner {
-            ForwardingComponentInner::Component(inner) => inner.property_changed(),
-            ForwardingComponentInner::Forwarding(inner) => inner.property_changed(),
-        }
-    }
-
-    /// Returns the wrapped component's message hub.
-    pub fn hub(&self) -> MessageHub {
-        match &self.inner {
-            ForwardingComponentInner::Component(inner) => inner.hub(),
-            ForwardingComponentInner::Forwarding(inner) => inner.hub(),
-        }
-    }
-
-    /// Registers a resource cleanup with the wrapped component.
-    pub fn own<F: FnOnce() + Send + 'static>(&self, cleanup: F) {
-        match &self.inner {
-            ForwardingComponentInner::Component(inner) => inner.own(cleanup),
-            ForwardingComponentInner::Forwarding(inner) => inner.own(cleanup),
-        }
-    }
-
-    /// Publishes a property change through the wrapped component.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        match &self.inner {
-            ForwardingComponentInner::Component(inner) => {
-                inner.notify_property_changed(property_name)
-            }
-            ForwardingComponentInner::Forwarding(inner) => {
-                inner.notify_property_changed(property_name)
-            }
-        }
-    }
 }
 
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> crate::TreeNode
@@ -408,67 +372,14 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> crate::TreeNode
 {
 }
 
-impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> VmNode for ForwardingComponentVm<M, D> {
-    fn id(&self) -> usize {
-        self.id()
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        self.construct()
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        self.destruct()
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        self.dispose()
-    }
-
-    fn status(&self) -> ConstructionStatus {
-        self.status()
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        self.inner().set_parent_id(parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        self.parent_id()
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        self.inner().set_parent_handle(parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        self.inner().parent_handle()
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        self.inner().set_current_flag(is_current);
-    }
-
-    fn commit_current_flag(&self, is_current: bool) -> bool {
-        VmNode::commit_current_flag(self.inner(), is_current)
-    }
-
-    fn publish_current_flag(&self, is_current: bool) {
-        VmNode::publish_current_flag(self.inner(), is_current);
-    }
-
-    fn when_lifecycle_settled(&self, callback: crate::LifecycleSettleCallback) -> bool {
-        self.inner().core.when_settled(callback)
-    }
-
-    fn background_failure_stream(&self) -> Option<crate::LifecycleErrorStream> {
-        Some(self.inner().core.background_errors())
-    }
-
-    fn is_current(&self) -> bool {
-        self.is_current()
+impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm<M, D> {
+    /// The component core that the baseline members and the `VmNode` impl forward to.
+    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+        self.inner().node_core()
     }
 }
+
+impl_component_family!({ M: Clone + PartialEq + Send + 'static, D: Dispatcher } ForwardingComponentVm<M, D>);
 
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> PartialEq
     for ForwardingComponentVm<M, D>
@@ -666,31 +577,6 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
         self.inner.parent_id()
     }
 
-    /// Returns the wrapped composite's local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.inner.property_changed()
-    }
-
-    /// Returns the wrapped composite's message hub.
-    pub fn hub(&self) -> MessageHub {
-        self.inner.hub()
-    }
-
-    /// Registers a resource cleanup with the wrapped composite.
-    pub fn own<F: FnOnce() + Send + 'static>(&self, cleanup: F) {
-        self.inner.own(cleanup);
-    }
-
-    /// Publishes a property change through the wrapped composite.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.inner.notify_property_changed(property_name);
-    }
-
-    /// Returns the wrapped composite's deferred lifecycle error stream.
-    pub fn background_errors(&self) -> crate::LifecycleErrorStream {
-        self.inner.background_errors()
-    }
-
     /// Controls construction of additions to the constructed wrapped composite.
     pub fn set_auto_construct_on_add(&self, enabled: bool) {
         self.inner.set_auto_construct_on_add(enabled);
@@ -791,71 +677,14 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
 /// A forwarding composite is a transparent container child: every node method
 /// forwards to the wrapped composite, so the decorator and the composite share
 /// one ownership identity, current flag and lifecycle (spec/09 §2).
-impl<T: VmNode, D: Dispatcher> VmNode for ForwardingCompositeVm<T, D> {
-    fn id(&self) -> usize {
-        VmNode::id(&self.inner)
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        VmNode::construct(&self.inner)
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        VmNode::destruct(&self.inner)
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        VmNode::dispose(&self.inner)
-    }
-
-    fn status(&self) -> ConstructionStatus {
-        VmNode::status(&self.inner)
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        VmNode::set_parent_id(&self.inner, parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        VmNode::parent_id(&self.inner)
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        VmNode::set_parent_handle(&self.inner, parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        VmNode::parent_handle(&self.inner)
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        VmNode::set_current_flag(&self.inner, is_current);
-    }
-
-    fn commit_current_flag(&self, is_current: bool) -> bool {
-        VmNode::commit_current_flag(&self.inner, is_current)
-    }
-
-    fn publish_current_flag(&self, is_current: bool) {
-        VmNode::publish_current_flag(&self.inner, is_current);
-    }
-
-    fn is_current(&self) -> bool {
-        VmNode::is_current(&self.inner)
-    }
-
-    fn when_lifecycle_settled(&self, callback: crate::LifecycleSettleCallback) -> bool {
-        VmNode::when_lifecycle_settled(&self.inner, callback)
-    }
-
-    fn background_failure_stream(&self) -> Option<crate::LifecycleErrorStream> {
-        VmNode::background_failure_stream(&self.inner)
-    }
-
-    fn lifecycle_publication_pending(&self) -> bool {
-        VmNode::lifecycle_publication_pending(&self.inner)
+impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
+    /// The component core that the baseline members and the `VmNode` impl forward to.
+    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+        self.inner.node_core()
     }
 }
+
+impl_component_family!({ T: VmNode, D: Dispatcher } ForwardingCompositeVm<T, D>, publication);
 
 impl<T: VmNode, D: Dispatcher> PartialEq for ForwardingCompositeVm<T, D> {
     fn eq(&self, other: &Self) -> bool {

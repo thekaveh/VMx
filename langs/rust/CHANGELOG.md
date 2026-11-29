@@ -16,6 +16,16 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `own_member` on `ReadonlyComponentVm`, `ForwardingComponentVm`,
+  `ForwardingCompositeVm`, `AsyncResourceVm` and `HierarchicalVm`; `own` on
+  `AggregateVm1` and `AggregateVm2`; and `background_errors` on
+  `ForwardingComponentVm` and `AsyncResourceVm` (#1955). The nine non-aggregate
+  view-model families emit their baseline members and `VmNode` impl from one
+  crate-internal macro, `impl_component_family!`. Five families (`ComponentVm`,
+  `CompositeVm`, `GroupVm`, `ModeledCompositeVm` and `AsyncResourceVm`) write
+  their own `own_member` or `background_errors` with their contract docs. The
+  aggregates keep their existing macros. The tests are in
+  `tests/conformance/baseline_members.rs`.
 - `HierarchicalVm` exposes the component baseline (ADR-0259, #1853):
   `is_constructed`, `select`, `can_select`, `deselect`, `can_deselect`,
   `is_current`, `background_errors`, and the commands `select_command`,
@@ -83,6 +93,15 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   a `VirtualTimeScheduler` instead (ADR-0219, #1265).
 
 ### Fixed
+
+- `TokenPagedComposition::with_auto_construct_loader`: a load or refresh whose
+  auto-construct fails destructs the items it constructed, in reverse order, and
+  returns the construct failure through `execute()` and `execute_async()` (spec/21
+  §6.2, ADR-0261, #1907, `COL-075`). A failed compensation returns
+  `VmxError::ContainerRollback`. Before, the page was committed and the error was
+  dropped. `load_next()` and `refresh()` still discard the failure until #1894
+  decides their route. A page item that is `Disposed` now fails the load too, as it
+  already does in Python (`StatusTransitionError`).
 
 - `walk()`, `walk_expanded()`, `find()`, `HierarchicalVm::depth()` and
   `HierarchicalVm::path()` no longer recurse once per tree level. A tree deeper

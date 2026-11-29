@@ -7,6 +7,7 @@ mod conformance {
     mod auto_construct_during_constructing;
     mod background_child_settle;
     mod background_rollback_compensation;
+    mod baseline_members;
     mod bounded_wait;
     mod builder_population;
     mod builders;
