@@ -2,6 +2,7 @@
 //! it drops the removed items, so an item whose `Drop` panics cannot suppress
 //! the change (spec/21 §2.5, #1295). The panic still reaches the caller.
 
+use std::hash::{Hash, Hasher};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -297,6 +298,20 @@ impl Drop for SnapshotItem {
     }
 }
 
+impl PartialEq for SnapshotItem {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for SnapshotItem {}
+
+impl Hash for SnapshotItem {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
+}
+
 /// Starts a reader that takes a snapshot with `to_vec` and returns its length.
 /// It returns with the snapshot released and phase 4 set.
 fn spawn_snapshot_reader(
@@ -369,4 +384,86 @@ fn observable_list_replace_publishes_its_replace_before_a_drop_panic_with_a_read
     assert_eq!(list.len(), 3);
     assert_eq!(list.get(0).map(|item| item.id), Some(9));
     assert_eq!(recorded(&external), ["Replace"]);
+}
+
+/// Starts a reader that takes a key-pair snapshot with `entries` and returns
+/// its length. It returns with the snapshot released and phase 4 set.
+fn spawn_entries_reader(
+    dictionary: &Arc<ObservableMultiDictionary<SnapshotItem, u32, u32>>,
+    sequence: &Arc<Sequence>,
+) -> thread::JoinHandle<usize> {
+    let dictionary = Arc::clone(dictionary);
+    let sequence = Arc::clone(sequence);
+    thread::spawn(move || {
+        let len = dictionary.entries().len();
+        sequence.set(4);
+        len
+    })
+}
+
+#[test]
+fn observable_multi_dictionary_insert_publishes_its_add_before_a_drop_panic_with_a_reader_snapshot()
+{
+    let sequence = Arc::new(Sequence::default());
+    let armed = Arc::new(AtomicBool::new(false));
+    let unarmed = Arc::new(AtomicBool::new(false));
+    let hub = MessageHub::new();
+    let dictionary: ObservableMultiDictionary<SnapshotItem, u32, u32> =
+        ObservableMultiDictionary::with_hub(1, hub.clone());
+    dictionary
+        .add(SnapshotItem::new(1, &armed, &sequence), 1, 10)
+        .unwrap();
+    let dictionary = Arc::new(dictionary);
+    let (local, _local) = record(&dictionary.collection_changed());
+    let (external, _external) = record(&hub);
+
+    sequence.set(1);
+    let reader = spawn_entries_reader(&dictionary, &sequence);
+    assert!(sequence.wait_for(2), "the reader started its clones");
+
+    assert_panics(&armed, || {
+        dictionary.insert(SnapshotItem::new(1, &unarmed, &sequence), 2, 20);
+    });
+
+    assert_eq!(reader.join().unwrap(), 1);
+    assert!(
+        !sequence.timed_out.load(Ordering::SeqCst),
+        "the sequence ran"
+    );
+    assert_eq!(dictionary.count(), 2);
+    assert_eq!(recorded(&local), ["Add"]);
+    assert_eq!(recorded(&external), ["Add"]);
+}
+
+#[test]
+fn observable_multi_dictionary_add_publishes_its_add_before_a_drop_panic_with_a_reader_snapshot() {
+    let sequence = Arc::new(Sequence::default());
+    let armed = Arc::new(AtomicBool::new(false));
+    let unarmed = Arc::new(AtomicBool::new(false));
+    let hub = MessageHub::new();
+    let dictionary: ObservableMultiDictionary<SnapshotItem, u32, u32> =
+        ObservableMultiDictionary::with_hub(1, hub.clone());
+    dictionary
+        .add(SnapshotItem::new(1, &armed, &sequence), 1, 10)
+        .unwrap();
+    let dictionary = Arc::new(dictionary);
+    let (local, _local) = record(&dictionary.collection_changed());
+    let (external, _external) = record(&hub);
+
+    sequence.set(1);
+    let reader = spawn_entries_reader(&dictionary, &sequence);
+    assert!(sequence.wait_for(2), "the reader started its clones");
+
+    assert_panics(&armed, || {
+        let _ = dictionary.add(SnapshotItem::new(1, &unarmed, &sequence), 2, 20);
+    });
+
+    assert_eq!(reader.join().unwrap(), 1);
+    assert!(
+        !sequence.timed_out.load(Ordering::SeqCst),
+        "the sequence ran"
+    );
+    assert_eq!(dictionary.count(), 2);
+    assert_eq!(recorded(&local), ["Add"]);
+    assert_eq!(recorded(&external), ["Add"]);
 }
