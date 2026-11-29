@@ -7,6 +7,7 @@ import textwrap
 from pathlib import Path
 
 import check_conformance_execution as cce
+import conformance_markers as cm
 import pytest
 
 CATALOG = """\
@@ -731,7 +732,7 @@ def test_marker_without_a_test_function_is_rejected(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("skipped", [False, True], ids=["all-pass", "one-skipped"])
 def test_real_catalog_requires_every_library_id(tmp_path: Path, skipped: bool) -> None:
-    required = sorted(cce.ccc.parse_catalog_ids(cce.REPO_ROOT / cce.CATALOG_REL))
+    required = sorted(cm.parse_catalog_ids(cce.REPO_ROOT / cce.CATALOG_REL))
     assert len(required) > 400
     cases = [
         _pytest_case(f"test_{n}", ident, "<skipped/>" if skipped and n == 0 else "")
