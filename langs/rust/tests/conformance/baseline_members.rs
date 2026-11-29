@@ -1,16 +1,17 @@
 //! #1955 — every Rust view-model family exposes the baseline members `own`,
 //! `own_member`, `background_errors`, `hub`, `property_changed` and
 //! `notify_property_changed`. A leaf that registers a member disposes it
-//! before it publishes `Disposed` (spec/02 §7.1 rule 1), and a wrapper
-//! forwards its background failures to the caller.
+//! before it publishes `Disposed` (spec/02 §7.1 rule 2, publication), and a
+//! wrapper forwards its background failures to the caller.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    AggregateVm1, AggregateVm2, AggregateVm6, AsyncResourceVm, ComponentVm, CompositeVm,
-    ConstructionStatus, ForwardingComponentVm, ForwardingCompositeVm, HierarchicalVm,
-    ManualDispatcher, Message, MessageHub, NullDispatcher, ReadonlyComponentVm, VmxError,
+    AggregateVm1, AggregateVm2, AggregateVm3, AggregateVm4, AggregateVm5, AggregateVm6,
+    AsyncResourceVm, ComponentVm, CompositeVm, ConstructionStatus, ForwardingComponentVm,
+    ForwardingCompositeVm, GroupVm, HierarchicalVm, ManualDispatcher, Message, MessageHub,
+    ModeledCompositeVm, NullDispatcher, ReadonlyComponentVm, VmxError,
 };
 
 fn disposed_order(recorder: &vmx::MessageRecorder) -> Vec<String> {
@@ -30,6 +31,19 @@ fn disposed_order(recorder: &vmx::MessageRecorder) -> Vec<String> {
 
 fn leaf(name: &str, hub: &MessageHub) -> ComponentVm {
     ComponentVm::with_services(name, hub.clone(), NullDispatcher::new())
+}
+
+/// Calls each of the six baseline members on `$vm`, and registers `$member`.
+macro_rules! exercise_baseline {
+    ($vm:expr, $member:expr) => {{
+        let vm = &$vm;
+        vm.own(|| {});
+        vm.own_member(&$member).unwrap();
+        let _ = vm.background_errors();
+        let _ = vm.hub();
+        let _ = vm.property_changed();
+        vm.notify_property_changed("Changed");
+    }};
 }
 
 #[test]
@@ -159,71 +173,91 @@ fn forwarding_component_forwards_background_failures_to_its_caller() {
     );
 }
 
+/// All fifteen family types, the nine view-model families and the six
+/// aggregate arities, expose each baseline member. Each one registers the
+/// same member, so a missing member fails to compile.
 #[test]
 fn every_family_exposes_the_baseline_members() {
     let hub = MessageHub::new();
-    let readonly = ReadonlyComponentVm::new("readonly", (), hub.clone(), NullDispatcher::new());
-    let forwarding = ForwardingComponentVm::new(leaf("forwarding", &hub));
-    let forwarding_composite = ForwardingCompositeVm::new(
-        CompositeVm::<ComponentVm>::with_services("fc", hub.clone(), NullDispatcher::new()),
-    );
-    let async_resource =
-        AsyncResourceVm::with_services("async", hub.clone(), NullDispatcher::new(), |_| Ok(0_u8));
-    let hierarchical = HierarchicalVm::new("hierarchical", ());
-    let aggregate_1 = AggregateVm1::new("a1", leaf("x", &hub));
-    let aggregate_2 = AggregateVm2::new("a2", leaf("x", &hub), leaf("y", &hub));
-    let aggregate_6 = AggregateVm6::new(
-        "a6",
-        leaf("1", &hub),
-        leaf("2", &hub),
-        leaf("3", &hub),
-        leaf("4", &hub),
-        leaf("5", &hub),
-        leaf("6", &hub),
-    );
-
     let member = leaf("member", &hub);
-    readonly.own_member(&member).unwrap();
-    forwarding.own_member(&member).unwrap();
-    forwarding_composite.own_member(&member).unwrap();
-    async_resource.own_member(&member).unwrap();
-    hierarchical.own_member(&member).unwrap();
-    aggregate_1.own_member(&member).unwrap();
-    aggregate_2.own_member(&member).unwrap();
-    aggregate_6.own_member(&member).unwrap();
 
-    let _ = readonly.background_errors();
-    let _ = forwarding.background_errors();
-    let _ = forwarding_composite.background_errors();
-    let _ = async_resource.background_errors();
-    let _ = hierarchical.background_errors();
-    let _ = aggregate_1.background_errors();
-    let _ = aggregate_2.background_errors();
-    let _ = aggregate_6.background_errors();
-
-    let _ = readonly.hub();
-    let _ = forwarding.hub();
-    let _ = forwarding_composite.hub();
-    let _ = async_resource.hub();
-    let _ = aggregate_1.hub();
-    let _ = aggregate_2.hub();
-    let _ = aggregate_6.hub();
-
-    let _ = readonly.property_changed();
-    let _ = forwarding.property_changed();
-    let _ = forwarding_composite.property_changed();
-    let _ = async_resource.property_changed();
-    let _ = hierarchical.property_changed();
-    let _ = aggregate_1.property_changed();
-    let _ = aggregate_2.property_changed();
-    let _ = aggregate_6.property_changed();
-
-    readonly.notify_property_changed("Changed");
-    forwarding.notify_property_changed("Changed");
-    forwarding_composite.notify_property_changed("Changed");
-    async_resource.notify_property_changed("Changed");
-    hierarchical.notify_property_changed("Changed");
-    aggregate_1.notify_property_changed("Changed");
-    aggregate_2.notify_property_changed("Changed");
-    aggregate_6.notify_property_changed("Changed");
+    exercise_baseline!(leaf("component", &hub), member);
+    exercise_baseline!(
+        ReadonlyComponentVm::new("readonly", (), hub.clone(), NullDispatcher::new()),
+        member
+    );
+    exercise_baseline!(ForwardingComponentVm::new(leaf("forwarding", &hub)), member);
+    exercise_baseline!(
+        ForwardingCompositeVm::new(CompositeVm::<ComponentVm>::with_services(
+            "forwarding-composite",
+            hub.clone(),
+            NullDispatcher::new(),
+        )),
+        member
+    );
+    exercise_baseline!(
+        CompositeVm::<ComponentVm>::with_services("composite", hub.clone(), NullDispatcher::new()),
+        member
+    );
+    exercise_baseline!(
+        ModeledCompositeVm::<u8, ComponentVm>::new(
+            "modeled",
+            hub.clone(),
+            NullDispatcher::new(),
+            Vec::new,
+            |_| ComponentVm::new("unused"),
+        ),
+        member
+    );
+    exercise_baseline!(
+        GroupVm::<ComponentVm>::with_services("group", hub.clone(), NullDispatcher::new()),
+        member
+    );
+    exercise_baseline!(
+        AsyncResourceVm::with_services("async", hub.clone(), NullDispatcher::new(), |_| Ok(0_u8)),
+        member
+    );
+    exercise_baseline!(HierarchicalVm::new("hierarchical", ()), member);
+    exercise_baseline!(AggregateVm1::new("a1", leaf("x", &hub)), member);
+    exercise_baseline!(
+        AggregateVm2::new("a2", leaf("x", &hub), leaf("y", &hub)),
+        member
+    );
+    exercise_baseline!(
+        AggregateVm3::new("a3", leaf("1", &hub), leaf("2", &hub), leaf("3", &hub),),
+        member
+    );
+    exercise_baseline!(
+        AggregateVm4::new(
+            "a4",
+            leaf("1", &hub),
+            leaf("2", &hub),
+            leaf("3", &hub),
+            leaf("4", &hub),
+        ),
+        member
+    );
+    exercise_baseline!(
+        AggregateVm5::new(
+            "a5",
+            leaf("1", &hub),
+            leaf("2", &hub),
+            leaf("3", &hub),
+            leaf("4", &hub),
+            leaf("5", &hub),
+        ),
+        member
+    );
+    exercise_baseline!(
+        AggregateVm6::new(
+            "a6",
+            leaf("1", &hub),
+            leaf("2", &hub),
+            leaf("3", &hub),
+            leaf("4", &hub),
+            leaf("5", &hub),
+            leaf("6", &hub),
+        ),
+        member
+    );
 }

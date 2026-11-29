@@ -238,6 +238,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     {
         Self {
             inner: Arc::new_cyclic(|this| {
+                // Invariant: `HierarchicalVm::hub()` (emitted by
+                // `impl_component_family!`) returns the component core's hub.
+                // That is this `hub` clone, the same hub as `inner.hub`, only
+                // while nothing calls `detach_hub` on this component. Only
+                // `FormVm` detaches a hub, so a hierarchical node must never be
+                // detached.
                 let component =
                     ComponentVm::with_model(name, model, hub.clone(), NullDispatcher::new());
                 let commands = Self::build_commands(&component, this);

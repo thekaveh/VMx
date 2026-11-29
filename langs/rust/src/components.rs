@@ -979,7 +979,46 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     }
 }
 
-impl_component_family!({ M: Clone + PartialEq + Send + 'static, D: Dispatcher } ComponentVm<M, D>);
+impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
+    /// Registers `member` for depth-first disposal (spec/02 §7.1, ADR-0162).
+    ///
+    /// [`Self::dispose`] disposes the registered members in registration
+    /// order, each before the component publishes `Disposed`. When a
+    /// construct or destruct hook of the component runs on another thread,
+    /// the component publishes `Disposed` first and the members are disposed
+    /// after that hook returns (spec/02 §2.4, LIFE-015). A member is not
+    /// a container child: registration sets no parent link, adds no selection
+    /// state, and does not construct it; transition members through
+    /// [`Self::on_construct_children`] and [`Self::on_destruct_children`] or
+    /// the one-call walk methods. Clones of the component share the
+    /// registrations, and the component keeps a clone of `member` until it is
+    /// disposed, so a member must not hold the component (#750).
+    ///
+    /// A member registered once the component's disposal began is disposed
+    /// now, and its disposal result is returned. Registering a member twice
+    /// keeps one registration.
+    ///
+    /// # Errors
+    ///
+    /// [`VmxError::OwnershipCycle`] when `member` is this component (the same
+    /// identity); the error of disposing a late member.
+    pub fn own_member<N: VmNode>(&self, member: &N) -> VmxResult<()> {
+        let member = member.clone();
+        self.core
+            .own_member(member.id(), Box::new(move || member.dispose()))
+    }
+
+    /// Returns the hot error stream for fire-and-forget background lifecycle hooks.
+    pub fn background_errors(&self) -> crate::LifecycleErrorStream {
+        self.core.background_errors()
+    }
+}
+
+impl_component_family!(
+    { M: Clone + PartialEq + Send + 'static, D: Dispatcher } ComponentVm<M, D>,
+    hand_own_member,
+    hand_background_errors
+);
 
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> TreeNode for ComponentVm<M, D> {}
 

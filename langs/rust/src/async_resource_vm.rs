@@ -567,7 +567,21 @@ impl<T: Clone + Send + 'static, D: Dispatcher> AsyncResourceVm<T, D> {
     }
 }
 
-impl_component_family!({ T: Clone + Send + 'static, D: Dispatcher } AsyncResourceVm<T, D>);
+impl<T: Clone + Send + 'static, D: Dispatcher> AsyncResourceVm<T, D> {
+    /// Returns the hot stream of this resource's background lifecycle failures.
+    ///
+    /// The resource has no background mode: its component never runs a hook in
+    /// the background, so this stream stays silent for the whole life of the
+    /// resource. It completes when the resource is disposed.
+    pub fn background_errors(&self) -> crate::LifecycleErrorStream {
+        self.inner.component.background_errors()
+    }
+}
+
+impl_component_family!(
+    { T: Clone + Send + 'static, D: Dispatcher } AsyncResourceVm<T, D>,
+    hand_background_errors
+);
 
 impl<T, D> TreeNode for AsyncResourceVm<T, D>
 where
