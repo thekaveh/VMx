@@ -4,9 +4,19 @@
 Enforces the Pure-VM layering of spec §6.1:
 
 * Models → may import Models only.
-* ViewModels → may import Models + ViewModels (and the *adapter sub-layer*
-  of Views, but never plain Views).
+* Messages → may import Models + Messages.
+* ViewModels → may import Models + Messages + ViewModels (and the *adapter
+  sub-layer* of Views, but never plain Views).
 * Views → may import anywhere.
+
+A Models, Messages or ViewModels file may not reference a project module that
+belongs to no layer, such as a root module (``src/composition.ts`` or
+``notes_showcase/__main__.py``) or a C# namespace outside the layers. That module
+can reach the views, so the reference is a violation. Files outside every layer
+(the composition root) are otherwise not scanned. A C# ``global using`` or
+``<Using Include>`` of ``NotesShowcase.Views`` or ``NotesShowcase.ViewModels`` is
+reported wherever it appears, because it makes the namespace visible to every
+layer.
 
 Each flavor is scanned for every reference to another layer, in every form
 the language allows:
@@ -58,34 +68,52 @@ FLAVORS = {
     "csharp": {
         "root": "examples/csharp/avalonia/NotesShowcase",
         "suffixes": {".cs"},
-        "layers": ["Models", "ViewModels", "Views"],
+        "layers": ["Models", "Messages", "ViewModels", "Views"],
         "adapter_segment": "Views.Adapter",
     },
     "python": {
         "root": "examples/python/textual/notes_showcase/src/notes_showcase",
         "suffixes": {".py"},
-        "layers": ["models", "viewmodels", "views"],
+        "layers": ["models", "messages", "viewmodels", "views"],
         "adapter_segment": "views.adapter",
     },
     "typescript": {
         "root": "examples/typescript/react/notes-showcase/src",
         "suffixes": {".ts", ".tsx"},
-        "layers": ["models", "viewmodels", "views"],
+        "layers": ["models", "messages", "viewmodels", "views"],
         "adapter_segment": "views/adapter",
     },
 }
 
 _PY_PACKAGE = "notes_showcase"
 
+# Directories that hold build output, never source.
+_BUILD_DIRS = frozenset({"bin", "obj", "node_modules", "dist", "__pycache__"})
+
 # C#: `Views.Foo` or `NotesShowcase.Views.Foo` (at least one member after the
 # layer). A preceding `.` means a member access on some other object, such as
 # `this.Views.Count`, so it is not a layer reference.
 _CSHARP_QUALIFIED_RE = re.compile(
-    r"(?<![\w.])(?:NotesShowcase\.)?((?:Models|ViewModels|Views)\.\w+(?:\.\w+)*)"
+    r"(?<![\w.])(?:NotesShowcase\.)?((?:Models|Messages|ViewModels|Views)\.\w+(?:\.\w+)*)"
 )
 # C#: the namespace on its own, as in `using NotesShowcase.Views;`.
 _CSHARP_NAMESPACE_RE = re.compile(
-    r"(?<![\w.])NotesShowcase\.((?:Models|ViewModels|Views))(?![\w.])"
+    r"(?<![\w.])NotesShowcase\.((?:Models|Messages|ViewModels|Views))(?![\w.])"
+)
+# C#: a project namespace outside every layer, as in `using NotesShowcase.Infrastructure;`.
+# The head segment is the module name.
+_CSHARP_UNLAYERED_RE = re.compile(
+    r"(?<![\w.])NotesShowcase\.(?!(?:Models|Messages|ViewModels|Views)\b)(\w+)"
+)
+# C#: `global using NotesShowcase.Views;` (also static and alias forms). Such a
+# using makes the Views or ViewModels namespace visible to every layer.
+_CSHARP_GLOBAL_VIEW_USING_RE = re.compile(
+    r"(?m)^[ \t]*global\s+using\s+(?:static\s+)?(?:\w+\s*=\s*)?"
+    r"(NotesShowcase\.(?:Views|ViewModels)\b[\w.]*)\s*;"
+)
+# The project-file form of the same using: `<Using Include="NotesShowcase.Views" />`.
+_CSPROJ_VIEW_USING_RE = re.compile(
+    r"""<Using\s+Include\s*=\s*["'](NotesShowcase\.(?:Views|ViewModels)\b[\w.]*)["']"""
 )
 
 # TypeScript: the module specifier of a static import or re-export (the
@@ -293,7 +321,7 @@ def _refs(flavor: str, src: Path, base: Path, text: str) -> list[tuple[int, str]
     if flavor == "csharp":
         masked = _mask_source(text, keep_strings=False)
         csharp_refs: list[tuple[int, str]] = []
-        for regex in (_CSHARP_QUALIFIED_RE, _CSHARP_NAMESPACE_RE):
+        for regex in (_CSHARP_QUALIFIED_RE, _CSHARP_NAMESPACE_RE, _CSHARP_UNLAYERED_RE):
             for m in regex.finditer(masked):
                 csharp_refs.append((masked.count("\n", 0, m.start()) + 1, m.group(1)))
         return csharp_refs
@@ -327,6 +355,47 @@ def _target_layer(flavor: str, cfg: dict, src: Path, base: Path, target: str) ->
     return tgt_layer
 
 
+def _ts_inside_project(importing: Path, specifier: str, base: Path) -> bool:
+    """True when a relative TS specifier resolves to a file inside the layered src tree."""
+    if not specifier.startswith(("./", "../")):
+        return False
+    try:
+        (importing.parent / specifier).resolve().relative_to(base)
+    except (ValueError, OSError, RuntimeError):
+        return False
+    return True
+
+
+def _unlayered_target(flavor: str, cfg: dict, src: Path, base: Path, target: str) -> bool:
+    """True when a reference names a project module that belongs to no layer."""
+    layers: list[str] = cfg["layers"]
+    if flavor == "typescript":
+        return _ts_inside_project(src, target, base) and (
+            _ts_resolved_layer(src, target, base, layers) is None
+        )
+    # C# namespaces and Python modules: the head segment names the module.
+    return target.split(".", 1)[0] not in layers
+
+
+def _view_using_violations(
+    flavor: str, rel: Path, text: str, scanned: str, pattern: re.Pattern[str]
+) -> list[str]:
+    """Report each global using, or project-file Using, of the Views or ViewModels namespace.
+
+    ``scanned`` is ``text`` with comments blanked, so line numbers match ``text``.
+    """
+    lines = text.split("\n")
+    found: list[str] = []
+    for match in pattern.finditer(scanned):
+        line_no = scanned.count("\n", 0, match.start(1)) + 1
+        snippet = lines[line_no - 1].strip()
+        found.append(
+            f"{flavor}: {rel}:{line_no}: global using of {match.group(1)} makes it visible "
+            f"to every layer: {snippet}"
+        )
+    return found
+
+
 def check_flavor(flavor: str, cfg: dict, repo_root: Path) -> list[str]:
     base = repo_root / cfg["root"]
     if not base.exists():
@@ -341,21 +410,34 @@ def check_flavor(flavor: str, cfg: dict, repo_root: Path) -> list[str]:
         if not src.is_file():
             continue
         # Skip build artefacts.
-        if any(part in {"bin", "obj", "node_modules", "dist", "__pycache__"} for part in src.parts):
+        if any(part in _BUILD_DIRS for part in src.parts):
             continue
 
         rel = src.relative_to(base)
         own_layer = _layer_of(rel.parts, layers)
-        if own_layer is None:
-            continue
-
-        own_idx = layers.index(own_layer)
-        forbidden_layers = layers[own_idx + 1 :]  # everything strictly above
 
         try:
             text = src.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
+
+        if own_layer is None:
+            # The composition root is not checked for its own imports, but a
+            # global using of Views or ViewModels reaches every layer.
+            if flavor == "csharp":
+                violations.extend(
+                    _view_using_violations(
+                        flavor,
+                        rel,
+                        text,
+                        _mask_source(text, keep_strings=False),
+                        _CSHARP_GLOBAL_VIEW_USING_RE,
+                    )
+                )
+            continue
+
+        own_idx = layers.index(own_layer)
+        forbidden_layers = layers[own_idx + 1 :]  # everything strictly above
 
         try:
             refs = _refs(flavor, src, base, text)
@@ -366,13 +448,33 @@ def check_flavor(flavor: str, cfg: dict, repo_root: Path) -> list[str]:
 
         lines = text.split("\n")
         for line_no, target in sorted(refs):
-            tgt_layer = _target_layer(flavor, cfg, src, base, target)
-            if tgt_layer is None or tgt_layer not in forbidden_layers:
-                continue
             snippet = lines[line_no - 1].strip() if line_no <= len(lines) else target
-            violations.append(
-                f"{flavor}: {rel}:{line_no}: forbidden import of {tgt_layer} "
-                f"from {own_layer}: {snippet}"
+            tgt_layer = _target_layer(flavor, cfg, src, base, target)
+            if tgt_layer is not None and tgt_layer in forbidden_layers:
+                violations.append(
+                    f"{flavor}: {rel}:{line_no}: forbidden import of {tgt_layer} "
+                    f"from {own_layer}: {snippet}"
+                )
+            elif own_layer != layers[-1] and _unlayered_target(flavor, cfg, src, base, target):
+                violations.append(
+                    f"{flavor}: {rel}:{line_no}: forbidden import of a module outside every "
+                    f"layer from {own_layer}: {snippet}"
+                )
+
+    if flavor == "csharp":
+        for proj in base.rglob("*.csproj"):
+            if any(part in _BUILD_DIRS for part in proj.parts):
+                continue
+            try:
+                text = proj.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            # Blank XML comments so a commented-out Using is not reported.
+            scanned = re.sub(r"<!--.*?-->", lambda m: _blank(m.group(0)), text, flags=re.DOTALL)
+            violations.extend(
+                _view_using_violations(
+                    flavor, proj.relative_to(base), text, scanned, _CSPROJ_VIEW_USING_RE
+                )
             )
 
     return violations

@@ -264,3 +264,115 @@ def test_typescript_violation_reports_line_of_import_statement(tmp_path: Path) -
     violations = cli.check_flavor("typescript", cfg, tmp_path)
     assert len(violations) == 1
     assert "vm.ts:2:" in violations[0]
+
+
+# --- Messages layer and modules outside every layer (CI-3) -----------------
+
+
+def test_python_models_importing_messages_is_flagged(tmp_path: Path) -> None:
+    base = tmp_path / cli.FLAVORS["python"]["root"]
+    _write(base / "messages" / "note_changed.py", "class NoteChanged: pass\n")
+    _write(base / "models" / "note.py", "from notes_showcase.messages import NoteChanged\n")
+    violations = cli.check_flavor("python", cli.FLAVORS["python"], tmp_path)
+    assert any("forbidden import of messages from models" in v for v in violations)
+
+
+def test_python_viewmodel_may_import_messages(tmp_path: Path) -> None:
+    base = tmp_path / cli.FLAVORS["python"]["root"]
+    _write(base / "messages" / "note_changed.py", "class NoteChanged: pass\n")
+    _write(base / "viewmodels" / "note_vm.py", "from notes_showcase.messages import NoteChanged\n")
+    assert cli.check_flavor("python", cli.FLAVORS["python"], tmp_path) == []
+
+
+def test_python_viewmodel_importing_root_module_is_flagged(tmp_path: Path) -> None:
+    base = tmp_path / cli.FLAVORS["python"]["root"]
+    _write(base / "viewmodels" / "note_vm.py", "from notes_showcase.composition import build\n")
+    # The composition root (a module at the package root) may import views.
+    _write(base / "composition.py", "from notes_showcase.views.app import App\n")
+    violations = cli.check_flavor("python", cli.FLAVORS["python"], tmp_path)
+    assert any("outside every layer from viewmodels" in v for v in violations)
+    assert not any("composition.py" in v for v in violations)
+
+
+def test_python_views_may_import_root_module(tmp_path: Path) -> None:
+    base = tmp_path / cli.FLAVORS["python"]["root"]
+    _write(base / "views" / "app.py", "from notes_showcase.composition import build\n")
+    assert cli.check_flavor("python", cli.FLAVORS["python"], tmp_path) == []
+
+
+def test_typescript_viewmodel_importing_root_module_is_flagged(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["typescript"]
+    base = tmp_path / cfg["root"]
+    _write(base / "viewmodels" / "vm.ts", 'import { build } from "../composition";\n')
+    _write(base / "composition.ts", 'import { Adapter } from "./views/adapter";\n')
+    violations = cli.check_flavor("typescript", cfg, tmp_path)
+    assert any("outside every layer from viewmodels" in v for v in violations)
+    assert not any("composition.ts" in v for v in violations)
+
+
+def test_typescript_models_importing_messages_is_flagged(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["typescript"]
+    base = tmp_path / cfg["root"]
+    _write(base / "messages" / "changed.ts", "export const changed = 1;\n")
+    _write(base / "models" / "note.ts", 'import { changed } from "../messages/changed";\n')
+    violations = cli.check_flavor("typescript", cfg, tmp_path)
+    assert any("forbidden import of messages from models" in v for v in violations)
+
+
+def test_csharp_models_importing_messages_is_flagged_and_viewmodels_may(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    base = tmp_path / cfg["root"]
+    _write(base / "Models" / "Note.cs", "using NotesShowcase.Messages;\n")
+    _write(base / "ViewModels" / "ThemeVM.cs", "using NotesShowcase.Messages;\n")
+    violations = cli.check_flavor("csharp", cfg, tmp_path)
+    assert any("forbidden import of Messages from Models" in v for v in violations)
+    assert not any("ThemeVM.cs" in v for v in violations)
+
+
+def test_csharp_models_importing_unlayered_namespace_is_flagged(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    base = tmp_path / cfg["root"]
+    _write(base / "Models" / "Note.cs", "using NotesShowcase.Infrastructure;\n")
+    violations = cli.check_flavor("csharp", cfg, tmp_path)
+    assert any("outside every layer from Models" in v for v in violations)
+
+
+def test_csharp_global_using_of_views_outside_layers_is_flagged(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    base = tmp_path / cfg["root"]
+    _write(base / "Program.cs", "global using NotesShowcase.Views;\n")
+    violations = cli.check_flavor("csharp", cfg, tmp_path)
+    assert any("global using of NotesShowcase.Views" in v for v in violations)
+
+
+def test_csharp_csproj_using_include_of_viewmodels_is_flagged(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    base = tmp_path / cfg["root"]
+    _write(
+        base / "NotesShowcase.csproj",
+        """\
+        <Project>
+          <ItemGroup>
+            <Using Include="NotesShowcase.ViewModels" />
+          </ItemGroup>
+        </Project>
+        """,
+    )
+    violations = cli.check_flavor("csharp", cfg, tmp_path)
+    assert any(
+        "NotesShowcase.csproj:3:" in v and "NotesShowcase.ViewModels" in v for v in violations
+    )
+
+
+def test_csharp_commented_global_using_and_root_using_pass(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    base = tmp_path / cfg["root"]
+    _write(
+        base / "Program.cs",
+        """\
+        // global using NotesShowcase.Views;
+        using NotesShowcase.Views;
+        namespace NotesShowcase;
+        """,
+    )
+    assert cli.check_flavor("csharp", cfg, tmp_path) == []
