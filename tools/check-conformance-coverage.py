@@ -174,20 +174,29 @@ _RUST_TEST_FN_PATTERN = re.compile(
 _NON_CONFORMANCE_PREFIXES = frozenset({"VMX"})
 
 
+def python_marker_ids(text: str) -> set[str]:
+    """Return the Python conformance IDs in one test file's text.
+
+    Markers after # on the same line do not count.
+    """
+    ids: set[str] = set()
+    for match in _PY_MARK_PATTERN.finditer(text):
+        # Slice from the most-recent newline (or BOF) up to the match start.
+        # If a # appears in that prefix the decorator is inside a line comment.
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        if (
+            "#" not in text[line_start : match.start()]
+            and match.group(1).split("-", 1)[0] not in _NON_CONFORMANCE_PREFIXES
+        ):
+            ids.add(match.group(1))
+    return ids
+
+
 def scrape_python_conformance_ids(directory: Path) -> set[str]:
     """Scrape Python conformance IDs, ignoring any marker preceded by # on the same line."""
     ids: set[str] = set()
     for path in directory.rglob("*.py"):
-        text = path.read_text(encoding="utf-8")
-        for match in _PY_MARK_PATTERN.finditer(text):
-            # Slice from the most-recent newline (or BOF) up to the match start.
-            # If a # appears in that prefix the decorator is inside a line comment.
-            line_start = text.rfind("\n", 0, match.start()) + 1
-            if (
-                "#" not in text[line_start : match.start()]
-                and match.group(1).split("-", 1)[0] not in _NON_CONFORMANCE_PREFIXES
-            ):
-                ids.add(match.group(1))
+        ids |= python_marker_ids(path.read_text(encoding="utf-8"))
     return ids
 
 
@@ -217,20 +226,29 @@ def scrape_csharp_conformance_ids(directory: Path) -> set[str]:
     return ids
 
 
+def typescript_marker_ids(text: str) -> set[str]:
+    """Return the TypeScript conformance IDs in one test file's text.
+
+    Markers inside /* */ blocks or after // on a line do not count.
+    """
+    ids: set[str] = set()
+    # Remove block comments first so their contents never reach the pattern.
+    cleaned = _BLOCK_COMMENT_RE.sub("", text)
+    for match in _TS_DESCRIBE_PATTERN.finditer(cleaned):
+        line_start = cleaned.rfind("\n", 0, match.start()) + 1
+        if (
+            "//" not in cleaned[line_start : match.start()]
+            and match.group(1).split("-", 1)[0] not in _NON_CONFORMANCE_PREFIXES
+        ):
+            ids.add(match.group(1))
+    return ids
+
+
 def scrape_typescript_conformance_ids(directory: Path) -> set[str]:
     """Scrape TypeScript conformance IDs, ignoring markers in /* */ blocks or after //."""
     ids: set[str] = set()
     for path in directory.rglob("*.ts"):
-        text = path.read_text(encoding="utf-8")
-        # Remove block comments first so their contents never reach the pattern.
-        cleaned = _BLOCK_COMMENT_RE.sub("", text)
-        for match in _TS_DESCRIBE_PATTERN.finditer(cleaned):
-            line_start = cleaned.rfind("\n", 0, match.start()) + 1
-            if (
-                "//" not in cleaned[line_start : match.start()]
-                and match.group(1).split("-", 1)[0] not in _NON_CONFORMANCE_PREFIXES
-            ):
-                ids.add(match.group(1))
+        ids |= typescript_marker_ids(path.read_text(encoding="utf-8"))
     return ids
 
 

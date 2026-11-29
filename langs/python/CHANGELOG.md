@@ -191,6 +191,12 @@ below for them.
 
 ### Fixed
 
+- `TreeSelection.select()` watches the new path before it changes `current`
+  (spec/18 §10.2, #2288). A node whose hub is disposed is selected: `current`
+  changes and one change is emitted, and the disposed hub is not watched. Before,
+  the `DisposedException` from that hub's subscribe left `current` changed and the
+  old watch torn down. Any other subscribe failure now leaves `current` and the
+  old watch in place, and emits nothing.
 - `TokenPagedComposition`: a load or refresh whose auto-construct fails raises the
   construct failure and destructs the items it constructed, in reverse order
   (spec/21 §6.2, ADR-0261, #1907, `COL-075`). A failed compensation is raised

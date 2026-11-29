@@ -2556,6 +2556,10 @@ type RemovedEntryKeys<K1, K2> = (
     (Retired<(K1, K2)>, Retired<K1>, Retired<K2>),
 );
 
+/// The key snapshots that one multi-key write displaced. They drop after the
+/// change is delivered (#1295).
+type DisplacedKeys<K1, K2> = (Retired<(K1, K2)>, Retired<K1>, Retired<K2>);
+
 /// The result of one search: the revision it saw, the entry, and, for a
 /// missing entry, the distinct-key slots of both keys.
 struct MultiLocation {
@@ -2825,18 +2829,19 @@ where
         let admission = self.admit();
         let hashes = self.hashes(&key1, &key2);
         let mut entry = Some((key1, key2, value));
-        loop {
+        let retired = loop {
             let pending = entry.as_ref().expect("entry pending");
             let location = self.locate(&pending.0, &pending.1, hashes, true);
             if location.entry.is_some() {
                 drop(admission);
                 return Err(VmxError::InvalidArgument("duplicate key pair".to_string()));
             }
-            if self.commit_insert(&mut entry, hashes, &location) {
-                break;
+            if let Some(retired) = self.commit_insert(&mut entry, hashes, &location) {
+                break retired;
             }
-        }
-        drop(admission);
+        };
+        // The displaced key snapshots drop after the Add is delivered (#1295).
+        publish_then_drop(retired, || drop(admission));
         Ok(())
     }
 
@@ -2846,6 +2851,7 @@ where
         let hashes = self.hashes(&key1, &key2);
         let mut entry = Some((key1, key2, value));
         let mut replaced = None;
+        let mut retired = None;
         loop {
             let pending = entry.as_ref().expect("entry pending");
             let location = self.locate(&pending.0, &pending.1, hashes, true);
@@ -2854,15 +2860,18 @@ where
                     replaced = self.commit_replace(&mut entry, index, location.revision);
                     replaced.is_some()
                 }
-                None => self.commit_insert(&mut entry, hashes, &location),
+                None => {
+                    retired = self.commit_insert(&mut entry, hashes, &location);
+                    retired.is_some()
+                }
             };
             if committed {
                 break;
             }
         }
-        // The old value and the argument keys drop after the change is
-        // delivered (#1295).
-        publish_then_drop(replaced, || drop(admission));
+        // The old value, the displaced storage and the argument keys drop
+        // after the change is delivered (#1295).
+        publish_then_drop((replaced, retired), || drop(admission));
     }
 
     /// Replaces the value at `index` when no write happened since `revision`.
@@ -2902,13 +2911,15 @@ where
     /// Appends the pending entry when no write happened since the search,
     /// and queues its key-view changes. A key that is new to its view is
     /// cloned before the lock is taken: one clone for the distinct-key index
-    /// and one for the view.
+    /// and one for the view. It returns the key snapshots that the write
+    /// displaced, which the caller drops after the Add is delivered (#1295),
+    /// or `None` when a write happened since the search.
     fn commit_insert(
         &self,
         entry: &mut Option<(K1, K2, V)>,
         (hash1, hash2, hash): (u64, u64, u64),
         location: &MultiLocation,
-    ) -> bool {
+    ) -> Option<DisplacedKeys<K1, K2>> {
         let pending = entry.as_ref().expect("entry pending");
         let new1 = location
             .slot1
@@ -2924,7 +2935,7 @@ where
             if inner.entries.revision != location.revision {
                 drop(inner);
                 drop((new1, new2));
-                return false;
+                return None;
             }
             let state = &mut *inner;
             state.entries.revision = state.entries.revision.wrapping_add(1);
@@ -2968,8 +2979,7 @@ where
                 keys2,
             });
         }
-        drop(retired);
-        true
+        Some(retired)
     }
 
     /// Removes every entry and publishes one `Reset`, as every flavor's

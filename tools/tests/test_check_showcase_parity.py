@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import check_showcase_parity as csp
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -59,7 +60,8 @@ def _build_valid_tree(root: Path) -> None:
         )
     for flavor, directory in (("csharp", cs), ("python", py), ("typescript", ts), ("swift", sw)):
         (directory / csp.SCENARIO_ADAPTERS[flavor]).write_text(
-            f"// loads {csp.SCENARIO.name} and {csp.THEME_SCENARIO.name}\n", encoding="utf-8"
+            f'load("{csp.SCENARIO.name}")\nload("{csp.THEME_SCENARIO.name}")\n',
+            encoding="utf-8",
         )
 
 
@@ -378,3 +380,55 @@ def test_the_repository_scenarios_have_no_problems() -> None:
 
     assert csp._scenario_problems(lifecycle) == []
     assert csp._theme_scenario_problems(theme, csp.theme_ids_from_catalog(REPO_ROOT)) == []
+
+
+# Each flavor's name-based THEME form, written only as a comment.
+COMMENTED_THEME_FILES = {
+    "python": (
+        "examples/python/textual/notes_showcase/tests/test_theme_vm.py",
+        "# def test_THEME_{i:03d}_scenario(): pass",
+    ),
+    "csharp": (
+        "examples/csharp/avalonia/NotesShowcase.Tests/ThemeVMTests.cs",
+        "// [Fact] public void THEME_{i:03d}_Scenario() {{ }}",
+    ),
+    "typescript": (
+        "examples/typescript/react/notes-showcase/tests/themeVm.test.ts",
+        '// describe("THEME-{i:03d} scenario", () => {{}});',
+    ),
+    "swift": (
+        "examples/swift/notes-showcase/Tests/ThemeVMTests.swift",
+        "// func testTHEME{i:03d}_Scenario() {{ }}",
+    ),
+}
+
+
+@pytest.mark.parametrize("flavor", sorted(COMMENTED_THEME_FILES))
+def test_a_commented_out_name_form_is_not_a_theme_marker(
+    tmp_path, monkeypatch, capsys, flavor
+) -> None:
+    """A commented-out name-based THEME test declaration does not satisfy the check."""
+    _build_valid_tree(tmp_path)
+    relative, template = COMMENTED_THEME_FILES[flavor]
+    (tmp_path / relative).write_text(
+        "\n".join(template.format(i=i) for i in range(1, 6)) + "\n", encoding="utf-8"
+    )
+
+    monkeypatch.setattr("sys.argv", ["check-showcase-parity.py", "--root", str(tmp_path)])
+    assert csp.main() == 1
+    assert f"{flavor}: missing executable scenario marker 'THEME-001'" in capsys.readouterr().err
+
+
+def test_a_scenario_file_named_only_in_a_comment_does_not_load_it(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """A shared-scenario adapter must load both scenario files in code, not in a comment."""
+    _build_valid_tree(tmp_path)
+    adapter = tmp_path / "examples/python/textual/notes_showcase/tests/test_shared_scenario.py"
+    adapter.write_text(f"# {csp.SCENARIO.name} and {csp.THEME_SCENARIO.name}\n", encoding="utf-8")
+
+    monkeypatch.setattr("sys.argv", ["check-showcase-parity.py", "--root", str(tmp_path)])
+    assert csp.main() == 1
+    err = capsys.readouterr().err
+    assert f"python: 'test_shared_scenario.py' does not load {csp.SCENARIO.name}" in err
+    assert f"python: 'test_shared_scenario.py' does not load {csp.THEME_SCENARIO.name}" in err
