@@ -465,3 +465,48 @@ def test_dispose_never_disposes_or_detaches_nodes() -> None:
     assert [node.status for node in (tree.root, tree.a, tree.aa)] == statuses
     assert tree.aa.parent is tree.a
     assert tree.a.parent is tree.root
+
+
+class FailingHub(CountingHub):
+    """CountingHub whose ``messages`` raises once ``fail`` is set."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail = False
+
+    @property
+    def messages(self) -> rx.Observable[Message]:
+        if self.fail:
+            raise RuntimeError("subscribe failed")
+        return super().messages
+
+
+def test_select_on_a_node_whose_hub_is_disposed_succeeds_and_emits_once() -> None:
+    dead_hub = MessageHub()
+    dead_hub.dispose()
+    tree = Tree(b_hub=dead_hub)
+    selection = TreeSelection(tree.root)
+    selection.select(tree.aa)
+    seen = recorder(selection)
+
+    selection.select(tree.bb)
+
+    assert selection.current is tree.bb
+    assert seen == [tree.bb]
+
+
+def test_a_failed_subscribe_keeps_the_old_watch_and_emits_nothing() -> None:
+    hub = CountingHub()
+    flaky = FailingHub()
+    tree = Tree(hub=hub, b_hub=flaky)
+    selection = TreeSelection(tree.root)
+    selection.select(tree.aa)
+    seen = recorder(selection)
+    flaky.fail = True
+
+    with pytest.raises(RuntimeError, match="subscribe failed"):
+        selection.select(tree.bb)
+
+    assert selection.current is tree.aa
+    assert seen == []
+    assert (hub.active, flaky.active) == (1, 0)

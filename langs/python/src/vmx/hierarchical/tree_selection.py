@@ -12,6 +12,7 @@ from typing import Any, Generic, TypeVar
 from reactivex import Observable
 from reactivex import operators as ops
 from reactivex.abc import DisposableBase
+from reactivex.internal.exceptions import DisposedException
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
@@ -116,8 +117,10 @@ class TreeSelection(Generic[TVM]):
             )
         if node is self._current:
             return
-        self._current = node
+        # Watch before the change is visible. If a subscribe fails, current
+        # keeps its value and nothing is emitted.
         self._watch(path)
+        self._current = node
         self._emit(node)
 
     def clear(self) -> None:
@@ -169,23 +172,44 @@ class TreeSelection(Generic[TVM]):
         return None
 
     def _watch(self, path: tuple[TVM, ...]) -> None:
-        """Watch the hubs of *path*, keeping subscriptions that still apply."""
+        """Watch the hubs of *path*, keeping subscriptions that still apply.
+
+        Every new subscription is made before any state changes. A disposed
+        hub cannot be watched (spec/18 §10.2), so it is skipped. Any other
+        failure disposes the subscriptions this call added and re-raises, so
+        the previous watch stays in place.
+        """
         if len(path) == len(self._watched_path) and all(
             new is old for new, old in zip(path, self._watched_path, strict=True)
         ):
             return
-        self._watched_path = path
-        self._watched_ids = frozenset(id(node) for node in path)
         hubs: dict[int, MessageHubProto[Any]] = {}
         for node in path:
             hubs.setdefault(id(node.hub), node.hub)
-        for key in [key for key in self._subscriptions if key not in hubs]:
-            _, subscription = self._subscriptions.pop(key)
+        added: dict[int, tuple[MessageHubProto[Any], DisposableBase]] = {}
+        try:
+            for key, hub in hubs.items():
+                if key in self._subscriptions:
+                    continue
+                try:
+                    subscription = hub.messages.subscribe(
+                        on_next=self._handler_for(key),
+                        on_error=lambda _error: None,
+                    )
+                except DisposedException:
+                    continue
+                added[key] = (hub, subscription)
+        except BaseException:
+            for _, subscription in added.values():
+                subscription.dispose()
+            raise
+        kept = {key: entry for key, entry in self._subscriptions.items() if key in hubs}
+        dropped = [entry[1] for key, entry in self._subscriptions.items() if key not in hubs]
+        self._watched_path = path
+        self._watched_ids = frozenset(id(node) for node in path)
+        self._subscriptions = {**kept, **added}
+        for subscription in dropped:
             subscription.dispose()
-        for key, hub in hubs.items():
-            if key not in self._subscriptions:
-                subscription = hub.messages.subscribe(on_next=self._handler_for(key))
-                self._subscriptions[key] = (hub, subscription)
 
     def _release_watch(self) -> None:
         subscriptions = [subscription for _, subscription in self._subscriptions.values()]
