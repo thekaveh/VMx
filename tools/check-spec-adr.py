@@ -65,7 +65,10 @@ def merge_base(base_sha: str, head_sha: str) -> str | None:
 
 
 def changed_spec_files(diff_base: str, head_sha: str) -> list[str]:
-    names = git("diff", "--name-only", diff_base, head_sha, "--", "spec/").splitlines()
+    # --no-renames: a chapter moved into an exempt folder must still show its old path.
+    names = git(
+        "diff", "--name-only", "--no-renames", diff_base, head_sha, "--", "spec/"
+    ).splitlines()
     return [name for name in names if not is_exempt(name)]
 
 
