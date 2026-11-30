@@ -104,36 +104,36 @@ Identifier casing follows each language idiom (ADR-0006). See the
 
 ### 3.2 Subclassing & composition
 
-`ComponentVM<M>`, `ComponentVM`, and `ReadonlyComponentVM<M>` are all
-declared `sealed` by design (ADR-0018). Downstream code
-that wants to extend a VM with domain-specific operations should use
-**composition** rather than subclassing:
+`ComponentVM`, `ComponentVM<M>`, and `ReadonlyComponentVM<M>` are declared
+`sealed`, so no class can derive from them. A view-model with behavior derives
+from `ComponentVMBase`, or from `ComponentVMBaseOfM<M>` when it owns a model.
+`ComponentVMBaseOfM<M>` supplies the typed model, the equality-guarded protected
+`ModelValue` setter, `ModeledHint`, and `RepublishModel()`:
+
+<!-- checked-snippet: langs/csharp/tests/VMx.Tests/Integration/SubclassingRecipeTests.cs#modeled-subclass -->
 
 ```csharp
-public sealed class NoteVM
+using VMx.Components;
+using VMx.Services;
+
+public sealed record Note(string Id, string Title);
+
+public sealed class NoteVM : ComponentVMBaseOfM<Note>
 {
-    public ComponentVM<Note> Inner { get; }
-
     public NoteVM(Note model, IMessageHub hub, IDispatcher dispatcher)
-    {
-        Inner = ComponentVM<Note>.Builder()
-            .Name($"note-{model.Id}")
-            .Model(model)
-            .ModeledHinter(n => n.Title)
-            .Services(hub, dispatcher)
-            .Build();
-        SaveCommand = RelayCommand.Builder()
-            .Task(Save)
-            .Predicate(() => Inner.IsConstructed)
-            .Build();
-    }
+        : base($"note-{model.Id}", model, hub, dispatcher, modeledHinter: n => n.Title) { }
 
-    public string Title => Inner.Model.Title;
-    public RelayCommand SaveCommand { get; }
+    public override ViewModelType Type => ViewModelType.Component;
 
-    private void Save() { /* domain operation */ }
+    public Note Model { get => ModelValue; set => ModelValue = value; }
+
+    public void Rename(string title) => Model = Model with { Title = title };
 }
 ```
+
+A plain wrapper class that holds a leaf suits only a view adapter. It adds
+view-only properties and is never a container child. The WPF example's
+`TodoItemVM` is one (see [`examples/csharp/README.md`](../../examples/csharp/README.md)).
 
 The C#-specific `ConstructAsync()`, `DestructAsync()`, and
 `ReconstructAsync()` methods complete after terminal lifecycle publication. If
@@ -145,10 +145,10 @@ For aggregate trees, reach for `AggregateVM1..6<…>` (heterogeneous,
 fixed-arity) or `CompositeVM<VM>` (homogeneous, variable-arity) instead
 of subclassing.
 
-For an end-to-end composition pattern across all four flagship flavors
-(Avalonia, Textual, React, SwiftUI), see the Notes-Showcase Avalonia flagship at
+The Notes-Showcase Avalonia flagship,
 [`examples/csharp/avalonia/NotesShowcase/`](../../examples/csharp/avalonia/NotesShowcase/),
-with cross-flavor parity documented in
+derives its view-models from `ComponentVMBase`. Cross-flavor parity for the four
+flagships (Avalonia, Textual, React, SwiftUI) is documented in
 [`examples/notes-showcase-parity.md`](../../examples/notes-showcase-parity.md).
 
 ## 4. API surface
