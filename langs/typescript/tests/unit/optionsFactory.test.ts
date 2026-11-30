@@ -7,7 +7,6 @@
 import { describe, it, expect } from "vitest";
 import {
   MessageHub,
-  RxDispatcher,
   ComponentVM,
   ComponentVMOf,
   CompositeVM,
@@ -25,20 +24,14 @@ import type {
   CompositeVMOptions,
   GroupVMOptions,
 } from "../../src/index.js";
-
-function makeHub() {
-  return new MessageHub();
-}
-function makeDisp() {
-  return RxDispatcher.immediate();
-}
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
 // ── ComponentVM (non-modeled) ────────────────────────────────────────────────
 
 describe("ComponentVM.create", () => {
   it("matches the builder path", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const viaBuilder = ComponentVM.builder().name("vm").hint("h").services(hub, disp).build();
     const viaOptions = ComponentVM.create({ name: "vm", hint: "h", hub, dispatcher: disp });
 
@@ -50,7 +43,7 @@ describe("ComponentVM.create", () => {
   });
 
   it("constructs like the builder", () => {
-    const vm = ComponentVM.create({ name: "vm", hub: makeHub(), dispatcher: makeDisp() });
+    const vm = ComponentVM.create({ name: "vm", hub: makeHub(), dispatcher: makeDispatcher() });
     vm.construct();
     expect(vm.status).toBe(ConstructionStatus.Constructed);
   });
@@ -65,7 +58,7 @@ describe("ComponentVM.create", () => {
     expect(() =>
       ComponentVM.create({
         hub: makeHub(),
-        dispatcher: makeDisp(),
+        dispatcher: makeDispatcher(),
       } as unknown as ComponentVMOptions),
     ).toThrow(BuilderValidationError);
   });
@@ -76,7 +69,7 @@ describe("ComponentVM.create", () => {
 describe("ComponentVMOf.create", () => {
   it("matches the builder path", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const viaBuilder = ComponentVMOf.builder<string>()
       .name("vm")
       .hint("h")
@@ -106,7 +99,7 @@ describe("ComponentVMOf.create", () => {
       modeledHinter: (m) => `hint:${m}`,
       onModelChanged: (m) => changes.push(m),
       hub: makeHub(),
-      dispatcher: makeDisp(),
+      dispatcher: makeDispatcher(),
     });
 
     expect(vm.modeledHint).toBe("hint:m0");
@@ -127,7 +120,7 @@ describe("ComponentVMOf.create", () => {
 describe("CompositeVM.create", () => {
   it("matches the builder path and populates on construct", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const child = () => ComponentVM.create({ name: "child", hub, dispatcher: disp });
 
     const vm = CompositeVM.create<ComponentVM>({
@@ -153,7 +146,7 @@ describe("CompositeVM.create", () => {
       CompositeVM.create({
         name: "comp",
         hub: makeHub(),
-        dispatcher: makeDisp(),
+        dispatcher: makeDispatcher(),
       } as unknown as CompositeVMOptions<ComponentVM>),
     ).toThrow(BuilderValidationError);
   });
@@ -173,7 +166,7 @@ describe("CompositeVM.create", () => {
 describe("GroupVM.create", () => {
   it("matches the builder path and populates on construct", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const child = () => ComponentVM.create({ name: "child", hub, dispatcher: disp });
 
     const vm = GroupVM.create<ComponentVM>({
@@ -223,26 +216,26 @@ describe("destructOrder builder setter and create(options) field", () => {
   }
 
   const kids = (hub: MessageHub) => () =>
-    ["a", "b"].map((name) => ComponentVM.create({ name, hub, dispatcher: makeDisp() }));
+    ["a", "b"].map((name) => ComponentVM.create({ name, hub, dispatcher: makeDispatcher() }));
 
   it("returns a new builder and leaves the original at the insertion default", () => {
     const hub = makeHub();
     const base = GroupVM.builder<ComponentVM>()
-      .name("parent").services(hub, makeDisp()).children(kids(hub));
+      .name("parent").services(hub, makeDispatcher()).children(kids(hub));
     const reversed = base.destructOrder("reverse");
 
     expect(reversed).not.toBe(base);
     expect(disposalOrder(base.build(), hub)).toEqual(["a", "b"]);
     const hub2 = makeHub();
     expect(disposalOrder(
-      reversed.services(hub2, makeDisp()).children(kids(hub2)).build(), hub2,
+      reversed.services(hub2, makeDispatcher()).children(kids(hub2)).build(), hub2,
     )).toEqual(["b", "a"]);
   });
 
   it("the last destructOrder call wins", () => {
     const hub = makeHub();
     const vm = CompositeVM.builder<ComponentVM>()
-      .name("parent").services(hub, makeDisp()).children(kids(hub))
+      .name("parent").services(hub, makeDispatcher()).children(kids(hub))
       .destructOrder("reverse").destructOrder("insertion").build();
     expect(disposalOrder(vm, hub)).toEqual(["a", "b"]);
   });
@@ -250,10 +243,10 @@ describe("destructOrder builder setter and create(options) field", () => {
   it("the modeled composite builder setter returns a new builder", () => {
     const hub = makeHub();
     const base = CompositeVMOf.builder<string, ComponentVM>()
-      .name("parent").services(hub, makeDisp())
+      .name("parent").services(hub, makeDispatcher())
       .childrenModels(() => ["a", "b"])
       .childModelToChildViewModel((name) =>
-        ComponentVM.create({ name, hub, dispatcher: makeDisp() }));
+        ComponentVM.create({ name, hub, dispatcher: makeDispatcher() }));
     const reversed = base.destructOrder("reverse");
     expect(reversed).not.toBe(base);
     expect(disposalOrder(reversed.build(), hub)).toEqual(["b", "a"]);
@@ -267,13 +260,13 @@ describe("destructOrder builder setter and create(options) field", () => {
     const hub = makeHub();
     const field = order === undefined ? {} : { destructOrder: order };
     const group = GroupVM.create<ComponentVM>({
-      name: "parent", hub, dispatcher: makeDisp(), children: kids(hub), ...field,
+      name: "parent", hub, dispatcher: makeDispatcher(), children: kids(hub), ...field,
     });
     expect(disposalOrder(group, hub)).toEqual(expected);
 
     const hub2 = makeHub();
     const composite = CompositeVM.create<ComponentVM>({
-      name: "parent", hub: hub2, dispatcher: makeDisp(), children: kids(hub2), ...field,
+      name: "parent", hub: hub2, dispatcher: makeDispatcher(), children: kids(hub2), ...field,
     });
     expect(disposalOrder(composite, hub2)).toEqual(expected);
   });

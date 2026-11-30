@@ -236,6 +236,11 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Fixed
 
+- A cancelled delayed action releases the captures it holds when it is cancelled,
+  not at its due time. This covers `DelayedTask` and the notification timers
+  (#2324). Before, a cancelled action stayed alive in the scheduler until its
+  due time. A cancelled action still never runs.
+
 - `TokenPagedComposition`: a load or refresh whose auto-construct fails throws the
   construct failure and destructs the items it constructed, in reverse order
   (spec/21 §6.2, ADR-0261, #1907, `COL-075`). A failed compensation throws

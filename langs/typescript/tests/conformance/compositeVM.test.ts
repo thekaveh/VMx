@@ -16,17 +16,15 @@ import {
   ViewModelType,
 } from "../../src/index.js";
 import type { CollectionChangedEvent } from "../../src/index.js";
-
-function makeHub() { return new MessageHub(); }
-function makeDisp() { return RxDispatcher.immediate(); }
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
 function makeChild(hub: MessageHub, name: string) {
-  return ComponentVM.builder().name(name).services(hub, makeDisp()).build();
+  return ComponentVM.builder().name(name).services(hub, makeDispatcher()).build();
 }
 
 class DisposeFailingComponent extends ComponentVMBase {
   constructor(name: string, hub: MessageHub, onConstruct: (() => void) | null = null) {
-    super({ name, hint: "", hub, dispatcher: makeDisp(), onConstruct });
+    super({ name, hint: "", hub, dispatcher: makeDispatcher(), onConstruct });
   }
 
   get type(): ViewModelType { return ViewModelType.Component; }
@@ -48,7 +46,7 @@ class DisposeFailingComposite extends CompositeVM<ComponentVM> {
 describe("COMP-001", () => {
   it("Add emits CollectionChanged(action=Add)", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const composite = CompositeVM.builder<ComponentVM>()
       .name("c")
       .services(hub, disp)
@@ -76,7 +74,7 @@ describe("COMP-001", () => {
 describe("COMP-002", () => {
   it("Remove emits CollectionChanged(action=Remove)", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const vm = makeChild(hub, "child");
     const composite = CompositeVM.builder<ComponentVM>()
       .name("c")
@@ -104,7 +102,7 @@ describe("COMP-002", () => {
 describe("COMP-003", () => {
   it("select_component sets Current and emits PropertyChanged messages", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const vm = ComponentVM.builder().name("child").services(hub, disp).build();
     const composite = CompositeVM.builder<ComponentVM>()
       .name("c")
@@ -139,7 +137,7 @@ describe("COMP-003", () => {
 describe("COMP-004", () => {
   it("Construct waits until all children reach Constructed", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const c1 = makeChild(hub, "c1");
     const c2 = makeChild(hub, "c2");
     const composite = CompositeVM.builder<ComponentVM>()
@@ -163,7 +161,7 @@ describe("COMP-004", () => {
 describe("COMP-005", () => {
   it("Destruct waits until all children reach Destructed and unsets Current", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const c1 = makeChild(hub, "c1");
     const c2 = makeChild(hub, "c2");
     const composite = CompositeVM.builder<ComponentVM>()
@@ -196,7 +194,7 @@ describe("COMP-006", () => {
 
     testScheduler.run(({ flush }) => {
       const hub = makeHub();
-      const disp = makeDisp();
+      const disp = makeDispatcher();
       const vmA = makeChild(hub, "vmA");
       const vmB = makeChild(hub, "vmB");
       const composite = CompositeVM.builder<ComponentVM>()
@@ -231,7 +229,7 @@ describe("COMP-006", () => {
 describe("COMP-007", () => {
   it("Modeled composite maps model factory output to children", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     interface M { id: number }
     const m1: M = { id: 1 };
     const m2: M = { id: 2 };
@@ -260,7 +258,7 @@ describe("COMP-007", () => {
 describe("COMP-008", () => {
   it("can_select_component returns false for non-children", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const vmA = makeChild(hub, "vmA");
     const vmB = makeChild(hub, "vmB");
     const composite = CompositeVM.builder<ComponentVM>()
@@ -282,7 +280,7 @@ describe("COMP-008", () => {
 describe("COMP-009", () => {
   it("Current setter raises when assigned a non-child", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const vmA = makeChild(hub, "vmA");
     const vmB = makeChild(hub, "vmB");
     const composite = CompositeVM.builder<ComponentVM>()
@@ -403,7 +401,7 @@ describe("COMP-010", () => {
 describe("COMP-011", () => {
   it("deselect_component raises when vm is not Current", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const vmA = makeChild(hub, "vmA");
     const vmB = makeChild(hub, "vmB");
     const composite = CompositeVM.builder<ComponentVM>()
@@ -426,7 +424,7 @@ describe("COMP-011", () => {
 describe("COMP-012", () => {
   it("AutoConstructOnAdd(true) auto-constructs late children", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const composite = CompositeVM.builder<ComponentVM>()
       .name("c")
       .services(hub, disp)
@@ -461,7 +459,7 @@ describe("COMP-012", () => {
 describe("COMP-013", () => {
   it("BatchUpdate suppresses per-mutation events and emits one Reset", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const composite = CompositeVM.builder<ComponentVM>()
       .name("c")
       .services(hub, disp)
@@ -503,7 +501,7 @@ describe("COMP-013", () => {
 describe("CompositeVMOfBuilder.current(selector) (modeled)", () => {
   it("drives initial selection after construct", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     interface M { id: number }
     const models: M[] = [{ id: 1 }, { id: 2 }, { id: 3 }];
 
@@ -523,7 +521,7 @@ describe("CompositeVMOfBuilder.current(selector) (modeled)", () => {
 
   it("returning null leaves current null", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     interface M { id: number }
 
     const composite = CompositeVMOf.builder<M, ComponentVMOf<M>>()
@@ -548,7 +546,7 @@ describe("CompositeVMOfBuilder.current(selector) (modeled)", () => {
 describe("CompositeVMOfBuilder.onCurrentChanged(callback) (modeled)", () => {
   it("fires after each current change", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     interface M { id: number }
     const models: M[] = [{ id: 1 }, { id: 2 }];
     const observed: (ComponentVMOf<M> | null)[] = [];
@@ -572,7 +570,7 @@ describe("CompositeVMOfBuilder.onCurrentChanged(callback) (modeled)", () => {
 
   it("fires once for initial selector", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     interface M { id: number }
     const observed: (ComponentVMOf<M> | null)[] = [];
 
@@ -593,7 +591,7 @@ describe("CompositeVMOfBuilder.onCurrentChanged(callback) (modeled)", () => {
 
   it("does not fire when selector returns null or out-of-set (ADR-0042 §5.4)", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     interface M { id: number }
     const observed: (ComponentVMOf<M> | null)[] = [];
 
@@ -635,7 +633,7 @@ describe("CompositeVMOfBuilder.onCurrentChanged(callback) (modeled)", () => {
 describe("setAt _current handling", () => {
   it("setAt replacing the current slot clears current to null", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const oldChild = makeChild(hub, "old");
     const newChild = makeChild(hub, "new");
     const composite = CompositeVM.builder<ComponentVM>()
@@ -657,7 +655,7 @@ describe("setAt _current handling", () => {
 
   it("setAt replacing a non-current slot leaves current intact", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const other = makeChild(hub, "other");
     const sticky = makeChild(hub, "sticky");
     const replacement = makeChild(hub, "replacement");
@@ -682,7 +680,7 @@ describe("setAt _current handling", () => {
 describe("COMP-025", () => {
   it("Current(selector) builder hook drives initial selection during construct", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const children = ["a", "b", "c"].map((n) => makeChild(hub, n));
 
     let selectorCalls = 0;
@@ -758,7 +756,7 @@ describe("COMP-025", () => {
 describe("COMP-026", () => {
   it("OnCurrentChanged(callback) fires synchronously after each Current change", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const children = ["a", "b", "c"].map((n) => makeChild(hub, n));
     const observed: (ComponentVM | null)[] = [];
     const order: string[] = [];
@@ -837,14 +835,14 @@ describe("COMP-026", () => {
     let compositeA!: CompositeVM<ComponentVM>;
     let compositeB!: CompositeVM<ComponentVM>;
     compositeA = CompositeVM.builder<ComponentVM>()
-      .name("a").services(hubA, makeDisp()).children(() => [childA])
+      .name("a").services(hubA, makeDispatcher()).children(() => [childA])
       .onCurrentChanged(() => {
         if (!firstA) return;
         firstA = false;
         if (compositeB.current !== childB) compositeB.selectComponent(childB);
       }).build();
     compositeB = CompositeVM.builder<ComponentVM>()
-      .name("b").services(hubB, makeDisp()).children(() => [childB])
+      .name("b").services(hubB, makeDispatcher()).children(() => [childB])
       .onCurrentChanged(() => {
         if (!firstB) return;
         firstB = false;
@@ -865,7 +863,7 @@ describe("COMP-026", () => {
       const child = makeChild(hub, "child");
       let composite!: CompositeVM<ComponentVM>;
       composite = CompositeVM.builder<ComponentVM>()
-        .name("composite").services(hub, makeDisp()).children(() => [child])
+        .name("composite").services(hub, makeDispatcher()).children(() => [child])
         .onCurrentChanged((selected) => {
           if (selected === null) composite.dispose();
         }).build();
@@ -893,7 +891,7 @@ describe("COMP-026", () => {
 describe("COMP-027", () => {
   it("Add sets a child's parent (selectable + select() delegates); Remove clears it", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const composite = CompositeVM.builder<ComponentVM>()
       .name("composite")
       .services(hub, disp)
@@ -927,7 +925,7 @@ describe("COMP-027", () => {
 describe("COMP-038", () => {
   it("transfers a child from its previous parent", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const oldParent = CompositeVM.builder<ComponentVM>()
       .name("old").services(hub, dispatcher).children(() => []).build();
     const child = makeChild(hub, "c");
@@ -957,7 +955,7 @@ describe("COMP-038", () => {
 describe("COMP-039", () => {
   it("rejects duplicate identity and ancestor cycles without mutation", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const parent = CompositeVM.builder<ComponentVM>()
       .name("parent").services(hub, dispatcher).children(() => []).build();
     const child = makeChild(hub, "child");
@@ -1015,7 +1013,7 @@ describe("COMP-039", () => {
 describe("COMP-040", () => {
   it("rejects duplicate identities in composite and group factory populations", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const child = makeChild(hub, "duplicate");
     const composite = CompositeVM.builder<ComponentVM>()
       .name("composite").services(hub, dispatcher)
@@ -1032,7 +1030,7 @@ describe("COMP-040", () => {
 
   it("rejects reparenting from an auto-construct hook before admission commits", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const source = CompositeVM.builder<ComponentVM>()
       .name("source").services(hub, dispatcher)
       .children(() => []).autoConstructOnAdd(true).build();
@@ -1055,7 +1053,7 @@ describe("COMP-040", () => {
 
   it("aborts composite and group admission when auto-construction disposes the destination", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const composite = CompositeVM.builder<ComponentVM>()
       .name("composite").services(hub, dispatcher)
       .children(() => []).autoConstructOnAdd(true).build();
@@ -1081,7 +1079,7 @@ describe("COMP-040", () => {
 
   it("rolls back factory population when construction disposes the destination", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     let destination!: CompositeVM<ComponentVM>;
     const child = ComponentVM.builder().name("child").services(hub, dispatcher)
       .onConstruct(() => destination.dispose()).build();
@@ -1097,7 +1095,7 @@ describe("COMP-040", () => {
 
   it("keeps an attachment error ahead of destination deferred-disposal failure", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const destination = new DisposeFailingComposite({
       name: "destination",
       hint: "",
@@ -1120,7 +1118,7 @@ describe("COMP-040", () => {
 
   it("defers old-composite disposal until a successful transfer commits", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const oldParent = CompositeVM.builder<ComponentVM>()
       .name("old").services(hub, dispatcher).children(() => []).build();
     const destination = GroupVM.builder<ComponentVM>()
@@ -1142,7 +1140,7 @@ describe("COMP-040", () => {
 
   it("rolls back before deferred old-group disposal after transfer failure", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const oldParent = GroupVM.builder<ComponentVM>()
       .name("old").services(hub, dispatcher).children(() => []).build();
     const destination = CompositeVM.builder<ComponentVM>()
@@ -1168,9 +1166,9 @@ describe("COMP-040", () => {
   it("surfaces deferred disposal failure after committed transfer events", () => {
     const hub = makeHub();
     const oldParent = GroupVM.builder<ComponentVMBase>()
-      .name("old").services(hub, makeDisp()).children(() => []).build();
+      .name("old").services(hub, makeDispatcher()).children(() => []).build();
     const destination = CompositeVM.builder<ComponentVMBase>()
-      .name("destination").services(hub, makeDisp())
+      .name("destination").services(hub, makeDispatcher())
       .children(() => []).autoConstructOnAdd(true).build();
     const moving = new DisposeFailingComponent("moving", hub, () => oldParent.dispose());
     const failingSibling = new DisposeFailingComponent("failing-sibling", hub);
@@ -1193,9 +1191,9 @@ describe("COMP-040", () => {
   it("keeps attachment failure ahead of deferred disposal failure", () => {
     const hub = makeHub();
     const oldParent = GroupVM.builder<ComponentVMBase>()
-      .name("old").services(hub, makeDisp()).children(() => []).build();
+      .name("old").services(hub, makeDispatcher()).children(() => []).build();
     const destination = CompositeVM.builder<ComponentVMBase>()
-      .name("destination").services(hub, makeDisp())
+      .name("destination").services(hub, makeDispatcher())
       .children(() => []).autoConstructOnAdd(true).build();
     const moving = new DisposeFailingComponent("moving", hub, () => {
       oldParent.dispose();
@@ -1215,14 +1213,14 @@ describe("COMP-040", () => {
   it("does not retry population committed before a late disposal failure", () => {
     const hub = makeHub();
     const oldParent = GroupVM.builder<ComponentVMBase>()
-      .name("old").services(hub, makeDisp()).children(() => []).build();
+      .name("old").services(hub, makeDispatcher()).children(() => []).build();
     const moving = new DisposeFailingComponent("moving", hub, () => oldParent.dispose());
     const failingSibling = new DisposeFailingComponent("failing-sibling", hub);
     oldParent.add(moving);
     oldParent.add(failingSibling);
     let factoryCalls = 0;
     const destination = CompositeVM.builder<ComponentVMBase>()
-      .name("destination").services(hub, makeDisp())
+      .name("destination").services(hub, makeDispatcher())
       .children(() => {
         factoryCalls += 1;
         return [moving];
@@ -1245,7 +1243,7 @@ describe("COMP-040", () => {
 
   it("restores parent, index, current, and lifecycle when construction fails", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const child = ComponentVM.builder()
       .name("failing")
       .services(hub, dispatcher)
@@ -1279,7 +1277,7 @@ describe("COMP-040", () => {
 
   it("rolls back an entire lazy population and remains retryable", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     let destination: GroupVM<ComponentVM>;
     const first = ComponentVM.builder()
       .name("first")
@@ -1317,7 +1315,7 @@ describe("COMP-040", () => {
 
   it("rejects re-entrant structural mutation of the old parent before mutation", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const oldParent = CompositeVM.builder<ComponentVM>()
       .name("old").services(hub, dispatcher).children(() => []).build();
     const destination = GroupVM.builder<ComponentVM>()
@@ -1346,7 +1344,7 @@ describe("COMP-040", () => {
 
   it("restores a displaced member before deferred destination disposal snapshots", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const destination = CompositeVM.builder<ComponentVM>()
       .name("destination").services(hub, dispatcher)
       .children(() => []).autoConstructOnAdd(true).build();
@@ -1375,7 +1373,7 @@ describe("COMP-040", () => {
 
   it("surfaces a lifecycle compensation failure after restoring membership", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const compensated = ComponentVM.builder()
       .name("compensated")
       .services(hub, dispatcher)
@@ -1412,7 +1410,7 @@ describe("COMP-040", () => {
     for (const operation of ["add", "insert", "setAt"] as const) {
       it(`${kind} ${operation} reports the original and the compensation failure`, () => {
         const hub = makeHub();
-        const dispatcher = makeDisp();
+        const dispatcher = makeDispatcher();
         const member = makeChild(hub, "member");
         const destination =
           kind === "composite"
@@ -1458,7 +1456,7 @@ describe("COMP-040", () => {
 
     it(`${kind} population reports the first compensation failure`, () => {
       const hub = makeHub();
-      const dispatcher = makeDisp();
+      const dispatcher = makeDispatcher();
       const compensated = (name: string): ComponentVM =>
         ComponentVM.builder()
           .name(name)
@@ -1498,7 +1496,7 @@ describe("COMP-040", () => {
 
     it(`${kind} population compensates every child after a compensation failure`, () => {
       const hub = makeHub();
-      const dispatcher = makeDisp();
+      const dispatcher = makeDispatcher();
       const first = ComponentVM.builder().name("first").services(hub, dispatcher).build();
       const second = ComponentVM.builder()
         .name("second")
@@ -1538,7 +1536,7 @@ describe("COMP-040", () => {
 describe("COMP-041", () => {
   it("publishes old removal before new addition after commit", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const oldParent = CompositeVM.builder<ComponentVM>()
       .name("old").services(hub, dispatcher).children(() => []).build();
     const child = makeChild(hub, "child");
@@ -1566,7 +1564,7 @@ describe("COMP-041", () => {
 
   it("publishes both transfer events before rethrowing a current callback failure", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const oldParent = CompositeVM.builder<ComponentVM>()
       .name("old").services(hub, dispatcher).children(() => [])
       .onCurrentChanged((current) => {
