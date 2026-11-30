@@ -383,3 +383,86 @@ fn async_selection_delivered_while_destructing_is_dropped() {
     assert!(!b.is_current());
     assert_eq!(p.status(), ConstructionStatus::Destructed);
 }
+
+/// Builds a composite whose child `a` has a failing dispose hook, and whose
+/// `on_current_changed` disposes the composite when a child is selected. That
+/// dispose runs on the selection's own publication, so it is deferred until
+/// the publication ends, and then it fails on `a`.
+fn composite_disposed_by_its_own_selection(
+    dispatcher: &ManualDispatcher,
+    hub: &MessageHub,
+) -> (
+    CompositeVm<Child, ManualDispatcher>,
+    Child,
+    Log<Result<(), VmxError>>,
+) {
+    let a = Child::with_model("a", "a", hub.clone(), NullDispatcher::new());
+    let b = Child::with_model("b", "b", hub.clone(), NullDispatcher::new());
+    a.on_dispose(|| Err(VmxError::Other("child dispose failed".to_string())));
+    let p =
+        CompositeVm::<Child, ManualDispatcher>::with_services("p", hub.clone(), dispatcher.clone());
+    p.add(a.clone()).unwrap();
+    p.add(b.clone()).unwrap();
+    p.construct().unwrap();
+    dispatcher.drain();
+    let dispose_results: Log<Result<(), VmxError>> = Arc::default();
+    {
+        let p2 = p.clone();
+        let dispose_results = Arc::clone(&dispose_results);
+        p.on_current_changed(move |value: Option<Child>| {
+            if value.is_some() {
+                dispose_results.lock().unwrap().push(p2.dispose());
+            }
+        });
+    }
+    (p, a, dispose_results)
+}
+
+/// ADR-0200 §2.1 — with async selection, a dispose that is deferred during the
+/// publication and fails has no caller to return to, so it reaches
+/// `background_errors()` exactly once.
+#[test]
+fn async_selection_reports_a_deferred_dispose_failure_on_background_errors() {
+    let hub = MessageHub::new();
+    let dispatcher = ManualDispatcher::new();
+    let (p, a, dispose_results) = composite_disposed_by_its_own_selection(&dispatcher, &hub);
+    p.set_async_selection(true);
+    let errors: Log<VmxError> = Arc::default();
+    let _subscription = {
+        let errors = Arc::clone(&errors);
+        p.background_errors()
+            .subscribe(move |error| errors.lock().unwrap().push(error))
+    };
+
+    assert_eq!(p.set_current(Some(a.clone())), Ok(()));
+    dispatcher.drain();
+
+    assert_eq!(*dispose_results.lock().unwrap(), vec![Ok(())]);
+    assert_eq!(
+        *errors.lock().unwrap(),
+        vec![VmxError::Other("child dispose failed".to_string())]
+    );
+}
+
+/// ADR-0200 §2.1 — the synchronous path returns the same deferred dispose
+/// failure to its caller and reports nothing on `background_errors()`.
+#[test]
+fn synchronous_selection_returns_a_deferred_dispose_failure_to_the_caller() {
+    let hub = MessageHub::new();
+    let dispatcher = ManualDispatcher::new();
+    let (p, a, dispose_results) = composite_disposed_by_its_own_selection(&dispatcher, &hub);
+    let errors: Log<VmxError> = Arc::default();
+    let _subscription = {
+        let errors = Arc::clone(&errors);
+        p.background_errors()
+            .subscribe(move |error| errors.lock().unwrap().push(error))
+    };
+
+    assert_eq!(
+        p.set_current(Some(a.clone())),
+        Err(VmxError::Other("child dispose failed".to_string()))
+    );
+
+    assert_eq!(*dispose_results.lock().unwrap(), vec![Ok(())]);
+    assert!(errors.lock().unwrap().is_empty());
+}

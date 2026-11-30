@@ -56,7 +56,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import re
 import sys
@@ -65,29 +64,14 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import conformance_markers as cm
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG_REL = Path("spec/12-conformance.md")
 _CSHARP_PROJECT = Path("langs/csharp/tests/VMx.Conformance.Tests/VMx.Conformance.Tests.csproj")
 _ID = re.compile(r"^[A-Z]{3,5}-\d{3}$")
 _STATUSES = ("passed", "failed", "skipped", "missing")
 _RULE = "an ID passes when no executed case for it failed and at least one passed"
-
-
-def _load_coverage_module():  # type: ignore[no-untyped-def]
-    name = "check_conformance_coverage"
-    if name in sys.modules:
-        return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(
-        name, Path(__file__).resolve().parent / "check-conformance-coverage.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-ccc = _load_coverage_module()
 
 
 class ReportError(Exception):
@@ -373,10 +357,10 @@ _SWIFT_TEST_TYPE = re.compile(
 def map_csharp(directory: Path) -> dict[tuple[str, str], set[str]]:
     mapping: dict[tuple[str, str], set[str]] = {}
     for path in sorted(directory.rglob("*.cs")):
-        cleaned = ccc._BLOCK_COMMENT_RE.sub("", path.read_text(encoding="utf-8"))
+        cleaned = cm.BLOCK_COMMENT_RE.sub("", path.read_text(encoding="utf-8"))
         namespace = _CS_NAMESPACE.search(cleaned)
         prefix = f"{namespace.group(1)}." if namespace else ""
-        for match in ccc._CS_TRAIT_PATTERN.finditer(cleaned):
+        for match in cm.CS_TRAIT_PATTERN.finditer(cleaned):
             line_start = cleaned.rfind("\n", 0, match.start()) + 1
             if "//" in cleaned[line_start : match.start()]:
                 continue
@@ -398,10 +382,10 @@ def map_swift(directory: Path) -> dict[tuple[str, str], set[str]]:
             declared = _SWIFT_TEST_TYPE.match(line)
             if declared:
                 owner = declared.group(1)
-            match = ccc._SWIFT_COMMENT_MARKER_PATTERN.match(line)
-            if match is None or not ccc._swift_marker_attaches_to_test(lines, index):
+            match = cm.SWIFT_COMMENT_MARKER_PATTERN.match(line)
+            if match is None or not cm.swift_marker_attaches_to_test(lines, index):
                 continue
-            if match.group(1).split("-", 1)[0] in ccc._NON_CONFORMANCE_PREFIXES:
+            if match.group(1).split("-", 1)[0] in cm.NON_CONFORMANCE_PREFIXES:
                 continue
             func = next((m.group(1) for m in map(_SWIFT_FUNC.match, lines[index + 1 :]) if m), None)
             if func is None:
@@ -413,19 +397,19 @@ def map_swift(directory: Path) -> dict[tuple[str, str], set[str]]:
 def map_rust(directory: Path) -> dict[tuple[str, str], set[str]]:
     mapping: dict[tuple[str, str], set[str]] = {}
     for path in sorted(directory.rglob("*.rs")):
-        lines = ccc._mask_rust_non_code(path.read_text(encoding="utf-8")).splitlines()
+        lines = cm.mask_rust_non_code(path.read_text(encoding="utf-8")).splitlines()
         module = path.stem
         for index, line in enumerate(lines):
-            match = ccc._RUST_COMMENT_MARKER_PATTERN.match(line)
-            if match is None or not ccc._rust_marker_attaches_to_test(lines, index):
+            match = cm.RUST_COMMENT_MARKER_PATTERN.match(line)
+            if match is None or not cm.rust_marker_attaches_to_test(lines, index):
                 continue
-            if match.group(1).split("-", 1)[0] in ccc._NON_CONFORMANCE_PREFIXES:
+            if match.group(1).split("-", 1)[0] in cm.NON_CONFORMANCE_PREFIXES:
                 continue
             name = next(
                 (
                     m.group(1)
                     for m in (
-                        ccc._RUST_TEST_FN_PATTERN.match(raw.strip()) for raw in lines[index + 1 :]
+                        cm.RUST_TEST_FN_PATTERN.match(raw.strip()) for raw in lines[index + 1 :]
                     )
                     if m and m.group(1)
                 ),
@@ -456,7 +440,7 @@ def find_swift_skips(
     for path in sorted(directory.rglob("*.swift")):
         text = path.read_text(encoding="utf-8")
         # Keep the newlines of block comments so that line numbers stay true.
-        text = ccc._BLOCK_COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+        text = cm.BLOCK_COMMENT_RE.sub(lambda m: "\n" * m.group(0).count("\n"), text)
         owner = func = ""
         for number, raw in enumerate(text.splitlines(), start=1):
             line = raw.split("//", 1)[0]
@@ -622,7 +606,7 @@ def check(
     configuration: str | None = None,
 ) -> int:
     try:
-        required = ccc.parse_catalog_ids(repo_root / CATALOG_REL)
+        required = cm.parse_catalog_ids(repo_root / CATALOG_REL)
     except OSError as error:
         print(f"ERROR: cannot read the catalog: {error}", file=sys.stderr)
         return 2

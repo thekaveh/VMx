@@ -16,6 +16,9 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `ForwardingCompositeVm` implements `TreeNode`. `walk`, `find` and
+  `walk_expanded` cross a forwarding composite into the composite it wraps, and
+  a container of forwarding composites walks too (ADR-0207, #2312).
 - `own_member` on `ReadonlyComponentVm`, `ForwardingComponentVm`,
   `ForwardingCompositeVm`, `AsyncResourceVm` and `HierarchicalVm`; `own` on
   `AggregateVm1` and `AggregateVm2`; and `background_errors` on
@@ -93,6 +96,11 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   a `VirtualTimeScheduler` instead (ADR-0219, #1265).
 
 ### Fixed
+
+- With async selection, a delivered `CompositeVm` selection whose publication
+  fails (a deferred dispose that fails) reports the error on
+  `background_errors()`, once. Before, the delivery dropped it, although the
+  synchronous path returns it to the caller (ADR-0200 §2.1, #2298).
 
 - `ObservableMultiDictionary::add` and `insert` deliver their Add before they
   drop the key snapshots that the write displaced (spec/21 §2.5, #1295,

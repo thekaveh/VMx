@@ -2039,7 +2039,7 @@ struct LifecycleErrorStreamState {
     disposed: bool,
 }
 
-struct LifecycleErrorEmission {
+pub(crate) struct LifecycleErrorEmission {
     state: Arc<Mutex<LifecycleErrorStreamState>>,
 }
 
@@ -2103,7 +2103,7 @@ impl LifecycleErrorStream {
         )
     }
 
-    fn send(&self, error: VmxError) {
+    pub(crate) fn send(&self, error: VmxError) {
         let stream = {
             let state = lock(&self.state);
             (!state.disposed).then(|| state.stream.clone())
@@ -2113,7 +2113,7 @@ impl LifecycleErrorStream {
         }
     }
 
-    fn begin_emission(&self) -> Option<LifecycleErrorEmission> {
+    pub(crate) fn begin_emission(&self) -> Option<LifecycleErrorEmission> {
         let mut state = lock(&self.state);
         if state.disposed {
             return None;

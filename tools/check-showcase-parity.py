@@ -51,30 +51,13 @@ from __future__ import annotations
 
 import argparse
 import ast
-import importlib.util
 import json
 import re
 import sys
 from pathlib import Path
 from typing import Any
 
-
-def _load_coverage_module():  # type: ignore[no-untyped-def]
-    """Load check-conformance-coverage.py, whose hyphenated filename blocks a plain import."""
-    name = "check_conformance_coverage"
-    if name in sys.modules:
-        return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(
-        name, Path(__file__).resolve().parent / "check-conformance-coverage.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-ccc = _load_coverage_module()
+import conformance_markers as cm
 
 EXPECTED = [
     "workspace_vm",
@@ -154,7 +137,7 @@ def theme_ids_from_catalog(repo_root: Path) -> list[str]:
     same heading parser and prefix list as ``check-conformance-coverage.py``.
     """
     try:
-        ids = ccc.parse_scenario_ids(repo_root / CATALOG)
+        ids = cm.parse_scenario_ids(repo_root / CATALOG)
     except OSError as error:
         raise CatalogError(f"cannot read {CATALOG}: {error}") from error
     if not ids:
@@ -222,11 +205,11 @@ def _swift_library_marker(text: str, theme_id: str) -> bool:
     """Return true when a ``/// THEME-NNN — …`` doc comment attaches to a test function."""
     lines = text.splitlines()
     for index, line in enumerate(lines):
-        match = ccc._SWIFT_COMMENT_MARKER_PATTERN.match(line)
+        match = cm.SWIFT_COMMENT_MARKER_PATTERN.match(line)
         if (
             match is not None
             and match.group(1) == theme_id
-            and ccc._swift_marker_attaches_to_test(lines, index)
+            and cm.swift_marker_attaches_to_test(lines, index)
         ):
             return True
     return False
@@ -238,7 +221,7 @@ def _code_matches(text: str, pattern: str, line_comment: str, *, block_comments:
     A match on a line with *line_comment* before it is inside a line comment.
     With *block_comments*, the text of C-style block comments is removed first.
     """
-    cleaned = ccc._BLOCK_COMMENT_RE.sub("", text) if block_comments else text
+    cleaned = cm.BLOCK_COMMENT_RE.sub("", text) if block_comments else text
     for match in re.finditer(pattern, cleaned):
         line_start = cleaned.rfind("\n", 0, match.start()) + 1
         if line_comment not in cleaned[line_start : match.start()]:
@@ -276,16 +259,16 @@ def _theme_marker_present(flavor: str, theme_id: str, text: str) -> bool:
     escaped = re.escape(theme_id)
 
     if flavor == "python":
-        return theme_id in ccc.python_marker_ids(text) or _python_test_named(text, underscored)
+        return theme_id in cm.python_marker_ids(text) or _python_test_named(text, underscored)
     if flavor == "csharp":
-        return theme_id in ccc.csharp_marker_ids(text) or _code_matches(
+        return theme_id in cm.csharp_marker_ids(text) or _code_matches(
             text,
             rf"\[Fact[^\]]*\]\s*public\s+void\s+{underscored}{suffix}",
             "//",
             block_comments=True,
         )
     if flavor == "typescript":
-        return theme_id in ccc.typescript_marker_ids(text) or any(
+        return theme_id in cm.typescript_marker_ids(text) or any(
             _code_matches(text, rf"\b{keyword}\(\s*['\"]{escaped}\b", "//", block_comments=True)
             for keyword in ("describe", "it")
         )

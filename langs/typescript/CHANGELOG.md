@@ -256,6 +256,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `walk`, `walkExpanded` and `find` close the child iterators they still hold when
+  they stop early (a `find` match, a broken-off `for...of`) or when a child
+  iterator throws. Before, the iterative walk never closed them, so a custom
+  container's `finally` block did not run (#2304).
+
 - `TokenPagedComposition`: a load or refresh whose auto-construct fails rejects with
   the construct failure and destructs the items it constructed, in reverse order
   (spec/21 §6.2, ADR-0261, #1907, `COL-075`). A failed compensation rejects with
