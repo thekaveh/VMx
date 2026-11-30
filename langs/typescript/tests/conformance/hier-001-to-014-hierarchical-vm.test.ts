@@ -8,10 +8,8 @@ import {
   declareCapabilities,
   ExpandableState,
   HierarchicalVM,
-  MessageHub,
   ModeledCrudCommands,
   PropertyChangedMessage,
-  RxDispatcher,
   SearchableState,
   TreeStructureChangedMessage,
   ViewModelType,
@@ -22,6 +20,7 @@ import type { HierarchicalVMOptions } from "../../src/index.js";
 import type { IMessageHub } from "../../src/services/messageHub.js";
 import type { IDispatcher } from "../../src/services/dispatcher.js";
 import { ConstructionStatus } from "../../src/lifecycle/status.js";
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
 // ---------------------------------------------------------------------------
 // Shared test helpers
@@ -55,14 +54,6 @@ class MyNode extends HierarchicalVM<MyModel, MyNode> {
   override get type(): ViewModelType {
     return ViewModelType.Component;
   }
-}
-
-function makeHub(): IMessageHub {
-  return new MessageHub();
-}
-
-function makeDispatcher(): IDispatcher {
-  return RxDispatcher.immediate();
 }
 
 function leafNode(

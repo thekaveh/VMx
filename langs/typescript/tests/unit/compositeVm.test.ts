@@ -2,16 +2,11 @@
 // Conformance-level tests live in tests/conformance/compositeVM.test.ts.
 
 import { describe, expect, it } from "vitest";
-import { ComponentVM, CompositeVM, MessageHub, RxDispatcher } from "../../src/index.js";
+import { ComponentVM, CompositeVM, MessageHub } from "../../src/index.js";
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
-function makeHub() {
-  return new MessageHub();
-}
-function makeDisp() {
-  return RxDispatcher.immediate();
-}
 function makeChild(hub: MessageHub, name: string): ComponentVM {
-  return ComponentVM.builder().name(name).services(hub, makeDisp()).build();
+  return ComponentVM.builder().name(name).services(hub, makeDispatcher()).build();
 }
 
 describe("CompositeVM – clear()", () => {
@@ -19,7 +14,7 @@ describe("CompositeVM – clear()", () => {
     const hub = makeHub();
     const composite = CompositeVM.builder<ComponentVM>()
       .name("c")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [])
       .build();
     composite.construct();
@@ -44,7 +39,7 @@ describe("CompositeVM – insert bounds", () => {
     const hub = makeHub();
     const composite = CompositeVM.builder<ComponentVM>()
       .name("c")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [])
       .build();
     composite.construct();
@@ -67,7 +62,7 @@ describe("CompositeVMBuilder.current(selector)", () => {
 
     const composite = CompositeVM.builder<ComponentVM>()
       .name("composite")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => children)
       .current((xs) => [...xs][1] ?? null)
       .build();
@@ -82,7 +77,7 @@ describe("CompositeVMBuilder.current(selector)", () => {
 
     const composite = CompositeVM.builder<ComponentVM>()
       .name("composite")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => children)
       .current(() => null)
       .build();
@@ -104,7 +99,7 @@ describe("CompositeVMBuilder.onCurrentChanged(callback)", () => {
 
     const composite = CompositeVM.builder<ComponentVM>()
       .name("composite")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => children)
       .onCurrentChanged((vm) => observed.push(vm))
       .build();
@@ -122,7 +117,7 @@ describe("CompositeVMBuilder.onCurrentChanged(callback)", () => {
 
     const composite = CompositeVM.builder<ComponentVM>()
       .name("composite")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => children)
       .current((xs) => [...xs][0] ?? null)
       .onCurrentChanged((vm) => observed.push(vm))
@@ -140,7 +135,7 @@ describe("CompositeVMBuilder.onCurrentChanged(callback)", () => {
     // Case 1: selector returns null
     const c1 = CompositeVM.builder<ComponentVM>()
       .name("c-null")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => children)
       .current(() => null)
       .onCurrentChanged((vm) => observed.push(vm))
@@ -153,7 +148,7 @@ describe("CompositeVMBuilder.onCurrentChanged(callback)", () => {
     const otherChildren = [makeChild(hub, "a2")];
     const c2 = CompositeVM.builder<ComponentVM>()
       .name("c-foreign")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => otherChildren)
       .current(() => foreign)
       .onCurrentChanged((vm) => observed.push(vm))
@@ -170,7 +165,7 @@ describe("CompositeVM – a throwing onCurrentChanged does not lose the collecti
     let armed = false;
     const composite = CompositeVM.builder<ComponentVM>()
       .name("composite")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => children)
       .onCurrentChanged(() => {
         if (armed) throw new Error("callback");
@@ -207,7 +202,7 @@ describe("CompositeVM – non-integer indices", () => {
     const hub = makeHub();
     const composite = CompositeVM.builder<ComponentVM>()
       .name("c")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [])
       .build();
     composite.construct();
@@ -236,7 +231,7 @@ describe("CompositeVM – a null child in the selection calls (#1467)", () => {
     const b = makeChild(hub, "b");
     const composite = CompositeVM.builder<ComponentVM>()
       .name("c")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [a, b])
       .build();
     composite.construct();

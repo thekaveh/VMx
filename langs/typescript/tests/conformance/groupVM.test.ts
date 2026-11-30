@@ -2,16 +2,14 @@ import { describe, it, expect } from "vitest";
 import {
   ConstructionStatus,
   MessageHub,
-  RxDispatcher,
   ComponentVM,
   GroupVM,
 } from "../../src/index.js";
 import type { CollectionChangedEvent } from "../../src/index.js";
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
-function makeHub() { return new MessageHub(); }
-function makeDisp() { return RxDispatcher.immediate(); }
 function makeChild(hub: MessageHub, name: string) {
-  return ComponentVM.builder().name(name).services(hub, makeDisp()).build();
+  return ComponentVM.builder().name(name).services(hub, makeDispatcher()).build();
 }
 
 // ---------------------------------------------------------------------------
@@ -23,7 +21,7 @@ describe("GRP-001", () => {
     const hub = makeHub();
     const group = GroupVM.builder<ComponentVM>()
       .name("g")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [])
       .build();
     group.construct();
@@ -51,7 +49,7 @@ describe("GRP-002", () => {
     const hub = makeHub();
     const group = GroupVM.builder<ComponentVM>()
       .name("g")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [])
       .build();
 
@@ -87,7 +85,7 @@ describe("GRP-011", () => {
     const child = makeChild(hub, "child");
     const group = GroupVM.builder<ComponentVM>()
       .name("g")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [child])
       .build();
 
@@ -116,7 +114,7 @@ describe("GRP-003", () => {
     const c2 = makeChild(hub, "c2");
     const group = GroupVM.builder<ComponentVM>()
       .name("g")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [c1, c2])
       .build();
 
@@ -139,7 +137,7 @@ describe("GRP-004", () => {
     const c2 = makeChild(hub, "c2");
     const group = GroupVM.builder<ComponentVM>()
       .name("g")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [c1, c2])
       .build();
     group.construct();
@@ -161,7 +159,7 @@ describe("GRP-005", () => {
     const hub = makeHub();
     const group = GroupVM.builder<ComponentVM>()
       .name("g")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .autoConstructOnAdd(true)
       .children(() => [])
       .build();
@@ -194,7 +192,7 @@ describe("GRP-006", () => {
     const hub = makeHub();
     const group = GroupVM.builder<ComponentVM>()
       .name("g")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [])
       .build();
     group.construct();

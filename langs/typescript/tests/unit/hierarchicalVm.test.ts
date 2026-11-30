@@ -8,7 +8,6 @@ import { describe, expect, it } from "vitest";
 
 import {
   HierarchicalVM,
-  MessageHub,
   PropertyChangedMessage,
   RxDispatcher,
   TreeStructureChangedMessage,
@@ -19,6 +18,7 @@ import {
 } from "../../src/index.js";
 import type { HierarchicalVMOptions } from "../../src/index.js";
 import type { IMessageHub } from "../../src/services/messageHub.js";
+import { makeHub } from "../support/helpers.js";
 
 // ---------------------------------------------------------------------------
 // Shared test doubles
@@ -60,10 +60,6 @@ function parentOf(children: Node[], hub?: IMessageHub): Node {
     childrenFactory: () => children,
     ...(hub !== undefined ? { hub } : {}),
   });
-}
-
-function makeHub(): IMessageHub {
-  return new MessageHub();
 }
 
 // ---------------------------------------------------------------------------

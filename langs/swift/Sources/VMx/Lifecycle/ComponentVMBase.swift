@@ -465,7 +465,7 @@ final class LifecycleDeferral {
     private var callback: ((Bool) -> Void)?
     private let resume: (@escaping () -> Void) -> Void
 
-    init(resume: @escaping (@escaping () -> Void) -> Void = { $0() }) {
+    init(resume: @escaping (@escaping () -> Void) -> Void) {
         self.resume = resume
     }
 
@@ -1135,13 +1135,11 @@ open class ComponentVMBase {
     private var ownedCleanups: [() throws -> Void] = []
     /// Member VMs registered through `ownMember`, in registration order.
     private var ownedMembers: [ComponentVMBase] = []
-    /// Set under `lifecycleLock` when disposal starts, at the entry of
-    /// `_disposeAtHookBoundary(children:)`, before the child cascade. Every
-    /// `dispose()` path reaches it. From then on `ownMember` disposes a new
+    /// Set under `lifecycleLock` when the base disposal starts, at the entry of
+    /// `_disposeAtHookBoundary(children:)`, before the cascade over children and
+    /// members. Every `dispose()` path reaches it. From then on a re-entrant or
+    /// concurrent `dispose()` returns at once, and `ownMember` disposes a new
     /// member at once (spec/02 §7.1).
-    private var disposeEntered = false
-    /// Set when this base `dispose()` body starts, before the member
-    /// cascade, so a re-entrant or concurrent `dispose()` returns at once.
     private var baseDisposeStarted = false
 
     private final class LifecyclePublication {
@@ -2119,7 +2117,6 @@ open class ComponentVMBase {
             return
         }
         baseDisposeStarted = true
-        disposeEntered = true
         // A container's children first, then the members (spec/02 §7.1).
         let members = ownedMembers
         ownedMembers.removeAll()
@@ -2313,7 +2310,7 @@ open class ComponentVMBase {
             return member
         }
         lifecycleLock.lock()
-        let disposeNow = disposeEntered || disposalRequested || _status == .disposed
+        let disposeNow = baseDisposeStarted || disposalRequested || _status == .disposed
         if !disposeNow {
             ownedMembers.append(member)
         }

@@ -27,27 +27,7 @@ import {
   RxDispatcher,
 } from "../../src/index.js";
 import type { IDispatcher } from "../../src/index.js";
-
-class DeferredScheduler {
-  #work: Array<() => void> = [];
-
-  schedule(work: () => void): { unsubscribe(): void } {
-    this.#work.push(work);
-    return { unsubscribe() {} };
-  }
-
-  get pending(): number {
-    return this.#work.length;
-  }
-
-  runAll(): void {
-    while (this.#work.length > 0) {
-      const batch = this.#work;
-      this.#work = [];
-      for (const work of batch) work();
-    }
-  }
-}
+import { DeferredScheduler } from "../support/helpers.js";
 
 interface Options {
   selector?: (children: ComponentVM[]) => ComponentVM | null;
