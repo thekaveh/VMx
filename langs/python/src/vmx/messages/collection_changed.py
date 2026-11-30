@@ -18,9 +18,16 @@ T = TypeVar("T")
 
 
 class _UnsetSenderName(str):
-    """Marks a sender name that the caller did not give."""
+    """Marks a sender name that the caller did not give.
+
+    The value is the empty string, so ``repr`` shows the placeholder that
+    signatures and help display instead.
+    """
 
     __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "<sender type name>"
 
 
 # Compared by identity, so an explicit empty name stays empty (ADR-0194).
@@ -52,7 +59,9 @@ class CollectionChangedMessage(Generic[T]):
         Keyword-only. ``CompositeVM`` and ``GroupVM`` pass their ``name``,
         even when it is empty. When it is not given, it defaults to the
         sender's runtime type name, which plain collections and dictionaries
-        keep (spec §2.4, ADR-0194).
+        keep (spec §2.4, ADR-0194). ``dataclasses.replace`` copies the resolved
+        name, so a replaced message keeps the original sender's name unless
+        ``sender_name`` is passed again.
     """
 
     sender: object
