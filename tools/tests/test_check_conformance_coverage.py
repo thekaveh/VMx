@@ -740,17 +740,3 @@ def test_parse_scenario_ids_is_the_complement_of_catalog_ids(tmp_path: Path) -> 
 
     assert cm.parse_scenario_ids(catalog) == {"THEME-001", "THEME-002"}
     assert cm.parse_catalog_ids(catalog) == {"LIFE-001"}
-
-
-def test_print_scenario_prefixes_prints_the_single_source(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    assert ccc.main(["--print-scenario-prefixes"]) == 0
-    assert capsys.readouterr().out == "THEME\n"
-
-
-def test_print_scenario_prefixes_needs_no_catalog(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert ccc.main(["--repo-root", str(tmp_path), "--print-scenario-prefixes"]) == 0
-    assert capsys.readouterr().out == "THEME\n"

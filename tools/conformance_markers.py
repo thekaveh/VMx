@@ -24,9 +24,8 @@ _HEADING_PREFIX = "### "
 # `spec/12-conformance.md` (one ### heading per scenario) for documentation +
 # cross-flavor parity; example-app suites cover them separately.
 #
-# This set is the single source of the scenario prefixes. spec-discipline.yml
-# reads it through `--print-scenario-prefixes`, and the checkers that need the
-# scenario IDs read them through `parse_scenario_ids`. Do not copy the list
+# This set is the single source of the scenario prefixes. The checkers that need
+# the scenario IDs read them through `parse_scenario_ids`. Do not copy the list
 # elsewhere.
 SCENARIO_PREFIXES: frozenset[str] = frozenset({"THEME"})
 

@@ -39,7 +39,6 @@ from pathlib import Path
 from conformance_markers import (
     NON_CONFORMANCE_PREFIXES,
     RUST_COMMENT_MARKER_PATTERN,
-    SCENARIO_PREFIXES,
     SWIFT_COMMENT_MARKER_PATTERN,
     csharp_marker_ids,
     find_duplicate_catalog_ids,
@@ -301,14 +300,6 @@ def main(argv: Iterable[str] | None = None) -> int:
         help="Repository root (default: the parent of this script).",
     )
     parser.add_argument(
-        "--print-scenario-prefixes",
-        action="store_true",
-        help=(
-            "Print the scenario-contract prefixes joined by '|' and exit 0. "
-            "spec-discipline.yml reads this list instead of keeping its own copy."
-        ),
-    )
-    parser.add_argument(
         "--require",
         action="append",
         default=[],
@@ -322,10 +313,6 @@ def main(argv: Iterable[str] | None = None) -> int:
         ),
     )
     args = parser.parse_args(list(argv) if argv is not None else None)
-
-    if args.print_scenario_prefixes:
-        print("|".join(sorted(SCENARIO_PREFIXES)))
-        return 0
 
     repo_root = Path(args.repo_root).resolve()
     catalog_path = repo_root / "spec" / "12-conformance.md"
