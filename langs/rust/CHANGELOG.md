@@ -97,6 +97,10 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Fixed
 
+- The `TokenPagedComposition` rustdoc of `load_next()` and `refresh()` states
+  that a failed load or refresh is discarded outside a reentrant context, until
+  #1894 decides the route (ADR-0261, #2290). No behavior changes.
+
 - With async selection, a delivered `CompositeVm` selection whose publication
   fails (a deferred dispose that fails) reports the error on
   `background_errors()`, once. Before, the delivery dropped it, although the
