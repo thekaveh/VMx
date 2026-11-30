@@ -264,6 +264,27 @@ def test_vitest_ids_come_from_exact_describe_titles(tmp_path: Path) -> None:
     assert len(data["ids"]["LIFE-004"]["cases"]) == 1  # prose never maps
 
 
+def test_vitest_credits_a_six_letter_id(tmp_path: Path) -> None:
+    # The execution check reads the six-letter RSTATE prefix (#2116).
+    (tmp_path / "spec").mkdir()
+    (tmp_path / "spec" / "12-conformance.md").write_text("### RSTATE-001\n", encoding="utf-8")
+    report = _write(
+        tmp_path / "vitest.xml",
+        """\
+        <testsuites tests="1">
+          <testsuite name="tests/conformance/rstate.test.ts" tests="1">
+            <testcase classname="rstate.test.ts" name="RSTATE-001 &gt; registers"/>
+          </testsuite>
+        </testsuites>
+        """,
+    )
+
+    rc, data = _run(tmp_path, "typescript", report)
+
+    assert rc == 0
+    assert data["ids"]["RSTATE-001"]["status"] == "passed"
+
+
 def test_vitest_file_load_failure_is_rejected(tmp_path: Path) -> None:
     repo = _repo(tmp_path)
     report = _write(

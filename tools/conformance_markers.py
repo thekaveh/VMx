@@ -13,7 +13,7 @@ import re
 from collections.abc import Iterator
 from pathlib import Path
 
-ID_PATTERN = re.compile(r"\b([A-Z]{3,5})-(\d{3})\b")
+ID_PATTERN = re.compile(r"\b([A-Z]{3,6})-(\d{3})\b")
 _HEADING_PREFIX = "### "
 
 # Scenario-contract prefixes that catalog assertions for EXAMPLE APPS rather
@@ -91,15 +91,15 @@ def find_duplicate_catalog_ids(catalog_path: Path) -> list[str]:
 
 
 PY_MARK_PATTERN = re.compile(
-    r'@pytest\.mark\.conformance\(\s*["\']([A-Z]{3,5}-\d{3})["\']\s*(?:,[\s\S]*?)?\)',
+    r'@pytest\.mark\.conformance\(\s*["\']([A-Z]{3,6}-\d{3})["\']\s*(?:,[\s\S]*?)?\)',
     re.DOTALL,
 )
 CS_TRAIT_PATTERN = re.compile(
-    r'\[[^\[\]]*?Trait\(\s*"Conformance"\s*,\s*"([A-Z]{3,5}-\d{3})"\s*\)',
+    r'\[[^\[\]]*?Trait\(\s*"Conformance"\s*,\s*"([A-Z]{3,6}-\d{3})"\s*\)',
 )
 # TypeScript: `describe("XXX-NNN", ...)` — the ID is the entire describe label.
 TS_DESCRIBE_PATTERN = re.compile(
-    r'describe\(\s*["\']([A-Z]{3,5}-\d{3})["\']\s*,',
+    r'describe\(\s*["\']([A-Z]{3,6}-\d{3})["\']\s*,',
 )
 
 # Matches C-style block comments (/* ... */), including multi-line ones.
@@ -126,7 +126,7 @@ BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
 # Note: unlike the other scrapers, comment-form markers ARE valid for Swift —
 # the doc-comment IS the marker, so no comment-suppression filtering is applied
 # beyond the em-dash convention above.
-SWIFT_COMMENT_MARKER_PATTERN = re.compile(r"(?m)^[ \t]*///?[ \t]+([A-Z]{3,5}-\d{3})\b[^\n—]*—")
+SWIFT_COMMENT_MARKER_PATTERN = re.compile(r"(?m)^[ \t]*///?[ \t]+([A-Z]{3,6}-\d{3})\b[^\n—]*—")
 
 # Rust follows the Swift-style doc-comment convention in
 # `langs/rust/tests/conformance/**/*.rs`:
@@ -137,7 +137,7 @@ SWIFT_COMMENT_MARKER_PATTERN = re.compile(r"(?m)^[ \t]*///?[ \t]+([A-Z]{3,5}-\d{
 #
 # Markers must attach to a Rust test function so prose-only comments are not
 # counted as conformance coverage.
-RUST_COMMENT_MARKER_PATTERN = re.compile(r"(?m)^[ \t]*///[ \t]+([A-Z]{3,5}-\d{3})\b[^\n—]*—")
+RUST_COMMENT_MARKER_PATTERN = re.compile(r"(?m)^[ \t]*///[ \t]+([A-Z]{3,6}-\d{3})\b[^\n—]*—")
 RUST_TEST_FN_PATTERN = re.compile(
     r"^(?:pub(?:\s*\([^)]*\))?\s+)?fn(?:\s+([A-Za-z_][A-Za-z0-9_]*)|\s*$)"
 )
