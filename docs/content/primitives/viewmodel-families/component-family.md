@@ -269,16 +269,50 @@ ADR-0161).
 
 ## 6.2.2.8. Callbacks And Construction Order
 
-- VMx calls some callbacks only from `construct()` or `load()`: an
-  `AsyncResourceVM` loader, the children-models factory and mapper of a modeled
-  composite, and a `currentSelector`. Unless the subclass constructor itself
-  calls `construct()` or `load()`, they may capture `this` or `self`, including
-  private fields.
+- VMx calls some callbacks only after construction: an `AsyncResourceVM` loader,
+  the children-models factory and mapper of a modeled composite, a
+  `currentSelector`, and the `onCurrentChanged` callback of a composite (after
+  each change of `current`). A `HierarchicalVM` children factory runs on the
+  first read or structural change of `children`, or at `construct()` when
+  `eagerChildren` is true. It receives the parent node, so it often needs no
+  capture. Unless the subclass constructor itself calls `construct()` or
+  `load()`, or reads `children`, these callbacks may capture `this` or `self`,
+  including private fields.
 - In Python and TypeScript, a `modeledHinter` runs inside the base constructor,
   before a subclass initializes its own fields. In every flavor, it should read
-  only the model it receives.
+  only the model it receives. In TypeScript, a `this` capture in a hinter passed
+  to `super()` compiles, but it throws a `ReferenceError`, because the hinter
+  runs before `super()` returns.
 - `currentSelector` receives the composite in C#, Python, and TypeScript, an
   array of children in Swift, and a `Vec` of children in Rust.
+
+The TypeScript example below reads a `#private` field from a `HierarchicalVM`
+children factory passed to `super()`. No holder is needed:
+
+<!-- checked-snippet: langs/typescript/tests/unit/componentAuthoringRecipes.test.ts#callback-capture -->
+
+```typescript
+class ListNodeVM extends HierarchicalVM<string, ListNodeVM> {
+  readonly #items: readonly string[];
+
+  constructor(name: string, items: readonly string[]) {
+    super({
+      model: name,
+      name,
+      hub: new MessageHub(),
+      dispatcher: RxDispatcher.immediate(),
+      // Runs on the first read of `children`, after this constructor returns,
+      // so it can read #items. No holder is needed.
+      childrenFactory: () => this.#items.map((item) => new ListNodeVM(item, [])),
+    });
+    this.#items = items;
+  }
+
+  override get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+}
+```
 
 ## 6.2.2.9. Authoring A Mutable Property
 

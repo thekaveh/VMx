@@ -11,8 +11,10 @@ import {
   AsyncResourceStatus,
   AsyncResourceVM,
   ComponentVMBase,
+  ComponentVMOf,
   ConstructionStatus,
   ConstructionStatusChangedMessage,
+  HierarchicalVM,
   MessageHub,
   RelayCommand,
   RxDispatcher,
@@ -78,6 +80,29 @@ class MetricVM extends ComponentVMBase {
   }
 }
 // docs-snippet:end component-authoring
+
+// docs-snippet:start callback-capture
+class ListNodeVM extends HierarchicalVM<string, ListNodeVM> {
+  readonly #items: readonly string[];
+
+  constructor(name: string, items: readonly string[]) {
+    super({
+      model: name,
+      name,
+      hub: new MessageHub(),
+      dispatcher: RxDispatcher.immediate(),
+      // Runs on the first read of `children`, after this constructor returns,
+      // so it can read #items. No holder is needed.
+      childrenFactory: () => this.#items.map((item) => new ListNodeVM(item, [])),
+    });
+    this.#items = items;
+  }
+
+  override get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+}
+// docs-snippet:end callback-capture
 
 function api(): MetricApi & { calls: number } {
   const ticks = new Subject<number>();
@@ -220,5 +245,34 @@ describe("component authoring recipes", () => {
     }
 
     expect(PanelVM).toBeDefined();
+  });
+});
+
+describe("callbacks and construction order (component-family §6.2.2.8)", () => {
+  it("runs the children factory on the first children read and reads its #private field", () => {
+    const node = new ListNodeVM("root", ["a", "b"]);
+
+    const children = node.children;
+
+    expect(children.map((child) => child.model)).toEqual(["a", "b"]);
+    expect(node.children).toBe(children);
+  });
+
+  it("throws ReferenceError when a modeledHinter passed to super() captures this", () => {
+    class HintedVM extends ComponentVMOf<string> {
+      readonly prefix = "item-";
+
+      constructor() {
+        super({
+          name: "hinted",
+          initialModel: "a",
+          hub: new MessageHub(),
+          dispatcher: RxDispatcher.immediate(),
+          modeledHinter: (m) => this.prefix + m,
+        });
+      }
+    }
+
+    expect(() => new HintedVM()).toThrow(ReferenceError);
   });
 });
