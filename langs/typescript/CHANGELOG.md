@@ -253,6 +253,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   raw constructor then falls back to a private hub that no application observer
   sees. That overload is `@deprecated`; pass both, or build through
   `HierarchicalVMBuilder`. `@thekaveh/vmx` 4.0 requires them (ADR-0009, #665).
+- `ComponentVMBase._setIsCurrent` and the protected `_abandonChildTransition` are
+  `@deprecated`. VMx containers commit and publish a flag change through
+  `_commitIsCurrent` and `_publishIsCurrent`, and they stop a child transition
+  through `_beginDisposeCascade`. No public replacement exists, and removal is
+  tracked with #690 (#1891).
 
 ### Fixed
 
@@ -864,6 +869,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the parent-transfer units and the `FormVM` clone diagnostics and structural
   equality moved to internal modules under `src/components/` and `src/forms/`.
   Behavior, spec text and the public API do not change (#1886).
+- The source and unit-test files whose names spelled `Vm` now spell `VM`, for
+  example `formVM.ts` and `groupVM.test.ts`, and so do their declaration chunks
+  (`formVM-<hash>.d.ts`). The public API and the package exports do not change
+  (#1893).
 
 ## [3.30.0] — 2026-10-16
 

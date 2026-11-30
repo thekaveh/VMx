@@ -428,9 +428,14 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
 
     /// <summary>
     /// The dispatcher supplied at construction, read-only and <c>protected</c>
-    /// so subclasses in any assembly can schedule on it (ADR-0229). It is the
-    /// same object as <c>_dispatcher</c>.
+    /// so subclasses in any assembly can schedule on it (ADR-0229).
     /// </summary>
+    /// <remarks>
+    /// Inside a subclass, an unqualified <c>Dispatcher</c> type name, such as
+    /// Avalonia's <c>Dispatcher.UIThread</c> or WPF's <c>Dispatcher.CurrentDispatcher</c>,
+    /// binds to this property. Write the namespace-qualified type, or add a
+    /// <c>using</c> alias.
+    /// </remarks>
     protected IDispatcher Dispatcher => _dispatcher;
 
     // ── Lifecycle state ─────────────────────────────────────────────────────

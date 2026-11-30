@@ -8,7 +8,7 @@ import { disposeBestEffort } from "../components/disposal.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
 import type { IMessage } from "../messages/types.js";
 import type { IMessageHub } from "../services/messageHub.js";
-import type { HierarchicalVM } from "./hierarchicalVm.js";
+import type { HierarchicalVM } from "./hierarchicalVM.js";
 
 /**
  * Tracks one current node of the tree below a {@link HierarchicalVM} root

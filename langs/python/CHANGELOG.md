@@ -191,6 +191,11 @@ below for them.
 
 ### Fixed
 
+- `CompositeVM` and `GroupVM` guard their batch depth and dirty flag with one lock,
+  so batches that open and close on several threads keep an exact depth, and a
+  change that races the outermost close still produces its one reset (#2289; the
+  same race was fixed in C# by #1344). Before, two closes at once could leave the
+  depth above zero, which suppressed later change notices.
 - `CollectionChangedMessage.sender_name` shows the placeholder `<sender type name>`
   in signatures and help, not `''` (#2292). The default is unchanged: an unset
   name is still the sender's type name, and an explicit `''` stays `''` (ADR-0194).

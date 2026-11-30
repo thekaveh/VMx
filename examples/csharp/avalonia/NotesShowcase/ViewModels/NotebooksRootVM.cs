@@ -37,7 +37,6 @@ public sealed class NotebooksRootVM
 {
     private readonly INoteRepository _repo;
     private readonly IMessageHub _hub;
-    private readonly IDispatcher _dispatcher;
     private readonly INotificationHub? _notificationHub;
     private readonly ObservableCollection<NotebookVM> _all = new();
     // Stable root-level projection bound by the TreeView. Re-publishing a fresh
@@ -114,7 +113,7 @@ public sealed class NotebooksRootVM
         var vm = NotebookVM.Builder()
             .Name($"nb:{id}")
             .Model(model)
-            .Services(_hub, _dispatcher)
+            .Services(_hub, Dispatcher)
             .ChildrenGetter(ChildrenOf)
             .Build();
         vm.Construct();
@@ -130,7 +129,7 @@ public sealed class NotebooksRootVM
             // live TreeView binding.
             if (parent is not null)
             {
-                _dispatcher.Foreground.Schedule(() => parent.NotifyChildrenChanged());
+                Dispatcher.Foreground.Schedule(() => parent.NotifyChildrenChanged());
             }
         }
         else
@@ -139,7 +138,7 @@ public sealed class NotebooksRootVM
             // already-bound TreeView only re-reads it on an explicit raise.
             // Marshal to the foreground — this continuation runs off the UI
             // thread after ConfigureAwait(false).
-            _dispatcher.Foreground.Schedule(() =>
+            Dispatcher.Foreground.Schedule(() =>
             {
                 if (!_roots.Contains(vm)) _roots.Add(vm);
                 RaisePropertyChanged(nameof(Roots));
@@ -177,7 +176,7 @@ public sealed class NotebooksRootVM
         // Marshal: this continuation runs off the UI thread after
         // ConfigureAwait(false) and Current feeds a TwoWay TreeView binding
         // (same rationale as the Roots raise below; failure-recovery review).
-        _dispatcher.Foreground.Schedule(() =>
+        Dispatcher.Foreground.Schedule(() =>
         {
             NotifyPropertyChanged(nameof(Current));
         });
@@ -187,7 +186,7 @@ public sealed class NotebooksRootVM
             var vm = NotebookVM.Builder()
                 .Name($"nb:{nb.Id}")
                 .Model(nb)
-                .Services(_hub, _dispatcher)
+                .Services(_hub, Dispatcher)
                 .ChildrenGetter(ChildrenOf)
                 .Build();
             vm.Construct();
@@ -206,7 +205,7 @@ public sealed class NotebooksRootVM
         // only re-reads it on an explicit raise. Marshal to the foreground —
         // this continuation runs off the UI thread after ConfigureAwait(false).
         var roots = _all.Where(nb => nb.Model.ParentId is null).ToList();
-        _dispatcher.Foreground.Schedule(() =>
+        Dispatcher.Foreground.Schedule(() =>
         {
             _roots.Clear();
             foreach (var root in roots) _roots.Add(root);
@@ -225,7 +224,6 @@ public sealed class NotebooksRootVM
     {
         _repo = repo;
         _hub = hub;
-        _dispatcher = dispatcher;
         _notificationHub = notificationHub;
         _rootsView = new ReadOnlyObservableCollection<NotebookVM>(_roots);
 
