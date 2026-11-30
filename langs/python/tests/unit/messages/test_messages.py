@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import inspect
+
 import pytest
 
 from vmx.lifecycle.status import ConstructionStatus
+from vmx.messages.collection_changed import CollectionChangedMessage
 from vmx.messages.construction_status_changed import ConstructionStatusChangedMessage
 from vmx.messages.property_changed import PropertyChangedMessage
 
@@ -110,3 +113,25 @@ class TestConstructionStatusChangedMessageCreate:
         )
         with pytest.raises((AttributeError, TypeError)):
             msg.status = ConstructionStatus.DISPOSED  # type: ignore[misc]
+
+
+# ---------------------------------------------------------------------------
+# CollectionChangedMessage
+# ---------------------------------------------------------------------------
+
+
+class TestCollectionChangedMessageSenderName:
+    def test_signature_shows_the_type_name_placeholder_not_an_empty_string(self) -> None:
+        default = inspect.signature(CollectionChangedMessage).parameters["sender_name"].default
+        assert repr(default) == "<sender type name>"
+
+    def test_unset_sender_name_is_the_sender_type_name(self) -> None:
+        class Sender:
+            pass
+
+        msg = CollectionChangedMessage.for_reset(Sender())
+        assert msg.sender_name == "Sender"
+
+    def test_explicit_empty_sender_name_stays_empty(self) -> None:
+        msg = CollectionChangedMessage(sender=object(), action="reset", sender_name="")
+        assert msg.sender_name == ""

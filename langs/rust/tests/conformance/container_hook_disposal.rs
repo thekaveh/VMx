@@ -591,7 +591,11 @@ where
         let container = container.clone();
         move || container.dispose()
     });
-    thread::sleep(Duration::from_millis(100));
+    let deadline = Instant::now() + BOUND;
+    while container.status() != ConstructionStatus::Disposed && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(container.status(), ConstructionStatus::Disposed);
     release.send(()).unwrap();
     let constructed = constructor.join().unwrap();
     assert_eq!(disposer.join().unwrap(), Ok(()));

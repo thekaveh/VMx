@@ -379,7 +379,7 @@ module vmx
     attribute old_index: int
     attribute old_items: tuple[object, ...]
   class CollectionChangedMessage(typing.Generic[~T])
-    def __init__(self, sender: 'object', action: 'str', new_items: 'tuple[T, ...]' = <factory>, old_items: 'tuple[T, ...]' = <factory>, index: 'int' = -1, old_index: 'int' = -1, new_index: 'int' = -1, *, sender_name: 'str' = '') -> None
+    def __init__(self, sender: 'object', action: 'str', new_items: 'tuple[T, ...]' = <factory>, old_items: 'tuple[T, ...]' = <factory>, index: 'int' = -1, old_index: 'int' = -1, new_index: 'int' = -1, *, sender_name: 'str' = <sender type name>) -> None
     attribute action: str
     classmethod def for_add(cls, sender: 'object', item: 'T', index: 'int') -> 'CollectionChangedMessage[T]'
     classmethod def for_move(cls, sender: 'object', item: 'T', old_index: 'int', new_index: 'int') -> 'CollectionChangedMessage[T]'

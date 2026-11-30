@@ -191,6 +191,9 @@ below for them.
 
 ### Fixed
 
+- `CollectionChangedMessage.sender_name` shows the placeholder `<sender type name>`
+  in signatures and help, not `''` (#2292). The default is unchanged: an unset
+  name is still the sender's type name, and an explicit `''` stays `''` (ADR-0194).
 - `TreeSelection.select()` watches the new path before it changes `current`
   (spec/18 §10.2, #2288). A node whose hub is disposed is selected: `current`
   changes and one change is emitted, and the disposed hub is not watched. Before,
