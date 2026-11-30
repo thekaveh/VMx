@@ -54,6 +54,18 @@ user lifecycle code fails during compensation, VMx surfaces that rollback
 failure instead of claiming that lifecycle state was restored exactly
 (ADR-0118).
 
+When a failed add, insert, index replacement or population also fails its
+lifecycle compensation, the reported failure gives access to the original
+operation failure and to the first compensation failure (ADR-0218):
+
+| Flavor     | Reported failure                                                                                                                       |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| C#         | `AggregateException`. `InnerExceptions[0]` is the original failure, and the compensation failures follow in order.                     |
+| Python     | the first compensation failure, raised `from` the original failure (`__cause__`).                                                      |
+| TypeScript | `ContainerRollbackError`, with the original failure as `cause` and the compensation failure as `rollbackError`.                        |
+| Swift      | `ContainerOwnershipError.attachmentFailed` with a `ContainerRollbackError` payload, which has `originalError` and `compensationError`. |
+| Rust       | `VmxError::ContainerRollback { original, compensation }`.                                                                              |
+
 Old-parent disposal requested by an attachment hook waits for commit or
 rollback. A committed transfer publishes old removal and new addition before a
 throwing/result-based flavor surfaces any deferred disposal failure. When
