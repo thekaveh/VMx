@@ -1,7 +1,7 @@
 /**
  * walk / find / walkExpanded — depth-first pre-order tree traversal.
  *
- * See spec/13-tree-utilities.md (UTIL-001..003, EXP-005).
+ * See spec/13-tree-utilities.md, the UTIL IDs and EXP-005 in spec/12-conformance.md.
  */
 import type { IExpandable } from "../capabilities/expansion.js";
 import { hasCapability } from "../capabilities/registry.js";

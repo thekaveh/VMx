@@ -378,6 +378,7 @@ describe("COL-075", () => {
 
     expect(caught).toBeInstanceOf(ContainerRollbackError);
     const rollback = caught as ContainerRollbackError;
+    expect(rollback.message).toBe("Lifecycle operation failed and its compensation also failed");
     expect((rollback.cause as Error).message).toBe("construct failed");
     expect((rollback.rollbackError as Error).message).toBe("destruct failed");
     expect(sut.items).toEqual([]);

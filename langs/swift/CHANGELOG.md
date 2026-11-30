@@ -242,6 +242,10 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   `ContainerRollbackError`. Before, the earlier items stayed `constructed` outside
   `items`.
 
+- `ContainerRollbackError.description` no longer says "container change". A
+  token-paged load or refresh throws it too, so it now starts "lifecycle operation
+  failed: " (ADR-0261, #2306). The fields are unchanged.
+
 - An eager `HierarchicalVM` constructs its direct children through the
   child-transition walk (spec/02 §6.1, ADR-0189). A disposed child is skipped, so
   a parent whose child was disposed can `construct()` and `reconstruct()` again

@@ -40,9 +40,11 @@ public enum ContainerOwnershipError: Error {
     case attachmentFailed(Error)
 }
 
-/// The inner error of `ContainerOwnershipError.attachmentFailed` when a
-/// failed add, insert, index replacement or population also fails its
-/// lifecycle compensation (spec/06 §4.2, ADR-0218). It keeps both failures.
+/// Thrown when a lifecycle operation fails and its compensation also fails, so
+/// the exact rollback cannot finish (spec/06 §4.2, ADR-0218). A failed add,
+/// insert, index replacement or population carries it as the inner error of
+/// `ContainerOwnershipError.attachmentFailed`. A token-paged load or refresh
+/// with auto-construct throws it directly (ADR-0261). It keeps both failures.
 public struct ContainerRollbackError: Error, CustomStringConvertible {
     /// The failure that started the rollback.
     public let originalError: Error
@@ -50,7 +52,7 @@ public struct ContainerRollbackError: Error, CustomStringConvertible {
     public let compensationError: Error
 
     public var description: String {
-        "container change failed: \(originalError); "
+        "lifecycle operation failed: \(originalError); "
             + "lifecycle compensation also failed: \(compensationError)"
     }
 }
