@@ -11,17 +11,18 @@ import Foundation
 /// `GroupVMOptions` and `CompositeVMOptions`. The order is fixed when the
 /// container is built. Construct order does not change: children always
 /// construct in child order (index 0 first).
+///
+/// Under either order, every child is still disposed before the container
+/// publishes `Disposed` (LIFE-013). When a construct or destruct hook of the
+/// container runs on another thread, the container publishes `Disposed` first.
+/// It disposes its children after that hook returns (LIFE-015).
 public enum ChildOrder: Sendable, Equatable {
     /// Destruct and dispose children in child order, index 0 first. This is
     /// the default and the behavior before the option existed.
     case insertion
     /// Destruct and dispose children in reverse child order, last index
     /// first. A later child that depends on an earlier one is torn down
-    /// before it. Every child is still disposed before the container
-    /// publishes `Disposed` (LIFE-013). When a construct or destruct hook of
-    /// the container runs on another thread, the container publishes
-    /// `Disposed` first. It disposes its children after that hook returns
-    /// (LIFE-015).
+    /// before it.
     case reverse
 
     /// `children` in this order.
