@@ -27,6 +27,7 @@ export {
 export { ReadOnlyObservableList } from "./readOnlyObservableList.js";
 export {
   ObservableDictionary,
+  type DictionaryEntry,
   type DictionaryItemAddedEvent,
   type DictionaryItemRemovedEvent,
   type DictionaryItemReplacedEvent,
