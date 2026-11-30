@@ -93,7 +93,7 @@ tabs = (
 
 # 4. Transition the lifecycle from DESTRUCTED → CONSTRUCTED before use.
 tabs.construct()
-print(tabs.status)  # ConstructionStatus.CONSTRUCTED
+print(tabs.status.name)  # CONSTRUCTED
 
 tabs.current = settings
 print(tabs.current.model.title)  # "Settings"
