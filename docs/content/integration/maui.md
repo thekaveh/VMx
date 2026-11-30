@@ -16,7 +16,7 @@ The [shared XAML mapping](wpf.md#932-mapping) applies. MAUI adds these rows:
 | ------------------------------------ | ------------------------------------------------------------------- |
 | `ObservableCollection<T>`            | `ServicedObservableCollection<T>` or wrap an `ObservableList<T>`    |
 | `MainThread.BeginInvokeOnMainThread` | `SynchronizationContextScheduler` created on the UI thread (`host`) |
-| page `BindingContext`                | the `BindableVm<M>` adapter                                         |
+| page `BindingContext`                | `BindableScreen<M>`, which holds the `BindableVm<M>` adapter        |
 
 ## 9.4.3. Adapter Skeleton
 
@@ -26,13 +26,15 @@ on test schedulers. CI has no MAUI host, so the `BindingContext` statement
 below runs against a stand-in page.
 
 Create the adapter on the main thread, for example in the page constructor,
-and set it as the page's `BindingContext`:
+wrap it in a `BindableScreen<Note>` with the Save command, and set that as the
+page's `BindingContext`:
 
 <!-- checked-snippet: langs/csharp/tests/VMx.Tests/Integration/XamlRecipeTests.cs#maui-binding-context -->
 
 ```csharp
-BindingContext = new BindableVm<Note>(
+var note = new BindableVm<Note>(
     vm, new SynchronizationContextScheduler(SynchronizationContext.Current!));
+BindingContext = new BindableScreen<Note>(note, save);
 ```
 
 ## 9.4.4. Fuller Example
