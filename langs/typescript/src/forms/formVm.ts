@@ -927,7 +927,8 @@ function ownValue<V>(record: Readonly<Record<string, V>>, key: string): V | unde
  *
  * Required setters: {@link initial}, {@link persister}.
  * Optional setters: {@link hub}, {@link strict}, {@link snapshotter},
- * {@link equals}.
+ * {@link equals}, {@link validator}, {@link modelValidator},
+ * {@link resetOnApproved}.
  *
  * Each setter returns a NEW builder instance (BLD-001). `build()`
  * validates the required fields and throws {@link BuilderValidationError}

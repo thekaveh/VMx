@@ -27,7 +27,8 @@ class FormVMBuilder(Generic[TM]):
     """Immutable fluent builder for :class:`FormVM`.
 
     Required fields: ``initial(TM)``, ``persister(Callable[[TM], Awaitable[None]])``.
-    Optional fields: ``hub``, ``strict``, ``snapshotter``.
+    Optional fields: ``hub``, ``strict``, ``snapshotter``, ``validator``,
+    ``model_validator``, ``reset_on_approved``.
 
     Usage::
 
