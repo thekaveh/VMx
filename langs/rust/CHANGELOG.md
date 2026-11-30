@@ -203,6 +203,13 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   worker. A refused `try_children()` returns the overlap error, and `children()`
   panics with it (#1923).
 
+- A batch attach that races a dispose of the structural root no longer leaves
+  an item parked on the disposed root. `dispose()` takes the parked items after
+  the node's status changes. `attach_many` keeps an item pending only while the
+  root is live, checking under the parked-items lock. A refused item is reported
+  as an `AttachmentFailed` rejection. Before, the item stayed parked, and the
+  disposed root kept strong handles to it (spec/18 §7.1, `HIER-041`, #2325).
+
 ## [0.36.0] — unreleased source version
 
 0.36.0 implements spec 3.30.0.
