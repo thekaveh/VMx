@@ -95,7 +95,7 @@ is permanently destroyed.
 const vm = useVm(noteVm);                         // whole-VM invalidation
 const title = useVm(noteVm, current => current.model.title);
 const save = useCommand(noteVm.saveCommand);      // canExecute + stable execute
-const del = useParameterizedCommand(deleteNoteCommand, note, { onError });
+const del = useParameterizedCommand(deleteNoteCommand, note);
 const kids = useVmChildren(folderNode);           // HierarchicalVM children snapshot
 const rows = useVmCollection(notes);              // IVmCollection snapshot
 const lines = useObservableList(consoleVm.lines); // ObservableList snapshot
@@ -118,6 +118,9 @@ command without `errors`, such as `RelayCommand`.
 `ICommandOf<T>`. `canExecute` re-reads `canExecute(parameter)` on
 `canExecuteChanged` and whenever `parameter` changes. `execute()` runs the
 command with `parameter`. `options.onError` behaves as it does for `useCommand`.
+Core `RelayCommandOf` has no `errors` channel: its `execute` throws, so handle
+that error at the call site. `onError` applies only to a custom command that
+exposes `errors`.
 The parameter is a separate argument, so `useCommand` keeps its signature. A
 new parameter reference also gives a new `execute` callback.
 
