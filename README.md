@@ -211,6 +211,9 @@ Smaller demos:
 - [`examples/rust/console/hello-vmx/`](examples/rust/console/hello-vmx/) —
   minimal Cargo console demo using `ComponentVm` and `RelayCommand`.
 
+Application starters, which the generator writes outside the checkout, are
+described in [`starters/README.md`](starters/README.md).
+
 ## 4. Architecture
 
 ### 4.1 Architecture diagram
