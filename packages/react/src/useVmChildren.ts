@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import type { IMessageHub } from "@thekaveh/vmx";
 
 import { useVersionedSelector } from "./internal/useVersionedSelector.js";
@@ -7,6 +7,10 @@ function sameItems<T>(current: readonly T[], next: readonly T[]): boolean {
   return current.length === next.length &&
     current.every((item, index) => Object.is(item, next[index]));
 }
+
+// React 18 warns when a layout effect renders on the server. A server render
+// runs no effects, so a plain effect records the children there.
+const useClientLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /**
  * Return a cached snapshot of a hierarchical node's children (`HierarchicalVM`
@@ -27,18 +31,16 @@ function sameItems<T>(current: readonly T[], next: readonly T[]): boolean {
 export function useVmChildren<TVm extends object>(
   node: { readonly hub: IMessageHub; readonly children: readonly TVm[] },
 ): readonly TVm[] {
-  // The children from the last selector run. A message from one of them can
-  // be its `Parent` change after it has left the node's list.
-  const lastChildrenRef = useRef<readonly TVm[]>([]);
+  // The children in the last committed render, as a set. A message from one
+  // of them can be its `Parent` change after it has left the node's list.
+  const lastChildrenRef = useRef<ReadonlySet<TVm>>(new Set());
 
   const sourceSubscribe = useCallback(
     (invalidate: () => void): (() => void) => {
       const subscription = node.hub.messages.subscribe({
         next: (message) => {
           const fromNode = message.sender === node;
-          const fromPreviousChild = lastChildrenRef.current.some(
-            (child) => child === message.sender,
-          );
+          const fromPreviousChild = lastChildrenRef.current.has(message.sender as TVm);
           if (fromNode || fromPreviousChild) invalidate();
         },
       });
@@ -49,14 +51,19 @@ export function useVmChildren<TVm extends object>(
 
   // `node.children` is the core's cached array, which the core mutates in
   // place. Copy it so each snapshot is a new array, and keep the previous
-  // array when the items are unchanged.
-  return useVersionedSelector(
+  // array when the items are unchanged. The selector has no side effects:
+  // React may run it for a render that it discards.
+  const children = useVersionedSelector(
     sourceSubscribe,
-    () => {
-      const items = Array.from(node.children);
-      lastChildrenRef.current = items;
-      return items;
-    },
+    () => Array.from(node.children),
     sameItems,
   );
+
+  // Record the committed children after commit, so a discarded render cannot
+  // change which children the subscriber treats as previous children.
+  useClientLayoutEffect(() => {
+    lastChildrenRef.current = new Set(children);
+  }, [children]);
+
+  return children;
 }

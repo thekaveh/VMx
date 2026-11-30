@@ -1083,6 +1083,29 @@ describe("tree children hook", () => {
     expect(labels()).toBe("gen1");
   });
 
+  it("checks a hub message against the child list without scanning it", () => {
+    const hub = new MessageHub();
+    const root = treeNode(hub, "root");
+    for (let index = 0; index < 500; index += 1) root.addChild(treeNode(hub, `c${index}`));
+    const outsider = treeNode(hub, "outsider");
+    render(<ChildLabels node={root} />);
+
+    // A message from a node that is not a child still has to be checked against
+    // the child list. The check must be a set lookup, not a scan of all 500 children.
+    const scans = vi.spyOn(Array.prototype, "some");
+    try {
+      for (let index = 0; index < 20; index += 1) {
+        hub.send({ senderName: "outsider", sender: outsider });
+      }
+      const childListScans = scans.mock.contexts.filter(
+        (context) => Array.isArray(context) && context.length === 500,
+      );
+      expect(childListScans).toHaveLength(0);
+    } finally {
+      scans.mockRestore();
+    }
+  });
+
   it("documents a useVmx recipe that copies the child list", async () => {
     const hub = new MessageHub();
     const store = createVmxStore(hub);

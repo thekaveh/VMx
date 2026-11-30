@@ -66,6 +66,11 @@ this package also contains the changes in the 0.1.2 section of
 - `LICENSE` is again the canonical Apache-2.0 text, a byte copy of the
   repository root file. The published 0.1.1 tarball began `LICENSE` with a
   shell startup error line; this version does not (#1815).
+- `useVmChildren` checks a hub message against a set of the children in the last
+  committed render, not a scan of the whole list, and it records that set after
+  commit. Before, the selector wrote the list during render, so a render that
+  React discarded could change which children the check saw (#2313). The hook's
+  return value is unchanged.
 
 ## [0.1.2] - 2026-10-21
 
