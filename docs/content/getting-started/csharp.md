@@ -204,7 +204,7 @@ lazily on the first `Construct`.
 using System.Reactive.Linq;
 using VMx.Components;
 using VMx.Composites;
-using VMx.Messages;
+using VMx.Services;
 
 // Build two tab children. They share the same hub and dispatcher.
 ComponentVM<TabModel> tab1 =
@@ -231,10 +231,8 @@ CompositeVM<ComponentVM<TabModel>> tabs =
         .Build();
 
 // Watch for Current changes on the hub.
-hub.Messages
-   .OfType<IPropertyChangedMessage<IComponentVM>>()
-   .Where(msg => msg.Sender == tabs && msg.PropertyName == nameof(tabs.Current))
-   .Subscribe(msg =>
+hub.WhenPropertyChanged(tabs, nameof(tabs.Current))
+   .Subscribe(_ =>
    {
        Console.WriteLine($"Selected tab: {tabs.Current?.Model.Title ?? "(none)"}");
    });

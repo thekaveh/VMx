@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { filter } from "rxjs";
   import {
-    PropertyChangedMessage,
     type ComponentVMOf,
     type ICommand,
     type IMessageHub,
+    whenPropertyChanged,
   } from "@thekaveh/vmx";
   import type { Note } from "./note";
 
@@ -26,18 +25,9 @@
     // Reading `vm` and `hub` here re-runs the effect, after its cleanup,
     // whenever either input changes.
     const source = vm;
-    const subscription = hub.messages
-      .pipe(
-        filter(
-          (m) =>
-            m instanceof PropertyChangedMessage &&
-            m.sender === source &&
-            m.propertyName === "model",
-        ),
-      )
-      .subscribe(() => {
-        note = { model: source.model };
-      });
+    const subscription = whenPropertyChanged(hub, source, "model").subscribe(() => {
+      note = { model: source.model };
+    });
     // Catch up with changes made between the render and the subscription.
     note = { model: source.model };
     return () => subscription.unsubscribe();

@@ -72,7 +72,7 @@ the lifecycle state machine
 (`Destructed → Constructing → Constructed → Destructing → Destructed`).
 
 ```ts
-import { ComponentVMOf, PropertyChangedMessage } from "@thekaveh/vmx";
+import { ComponentVMOf, isPropertyChanged } from "@thekaveh/vmx";
 
 interface UserModel {
   name: string;
@@ -93,7 +93,7 @@ const userVM = ComponentVMOf.builder<UserModel>()
 
 // Subscribe to hub messages BEFORE constructing.
 hub.messages.subscribe((msg) => {
-  if (msg instanceof PropertyChangedMessage && msg.sender === userVM) {
+  if (isPropertyChanged(msg, { sender: userVM })) {
     console.log(`Property '${msg.propertyName}' changed on ${msg.senderName}`);
   }
 });
@@ -174,7 +174,7 @@ slot. Children are provided by a factory that runs on the first `construct()`
 call.
 
 ```ts
-import { CompositeVM } from "@thekaveh/vmx";
+import { CompositeVM, whenPropertyChanged } from "@thekaveh/vmx";
 
 interface TabModel {
   title: string;
@@ -200,13 +200,9 @@ const tabs = CompositeVM.builder<ComponentVMOf<TabModel>>()
   .build();
 
 // Watch for current-selection changes via the hub.
-hub.messages.subscribe((msg) => {
-  if (msg instanceof PropertyChangedMessage && msg.sender === tabs) {
-    if (msg.propertyName === "current") {
-      const title = tabs.current ? tabs.current.model.title : "(none)";
-      console.log(`Selected tab: ${title}`);
-    }
-  }
+whenPropertyChanged(hub, tabs, "current").subscribe(() => {
+  const title = tabs.current ? tabs.current.model.title : "(none)";
+  console.log(`Selected tab: ${title}`);
 });
 
 // The hook runs while the composite is Constructing. Each child then
@@ -281,13 +277,14 @@ All hub observations delivered on `foreground` are safe to bind to UI controls.
 Use `observeOn` from `rxjs` to marshal:
 
 ```ts
+import { isPropertyChanged, type PropertyChangedMessage } from "@thekaveh/vmx";
 import { filter, observeOn } from "rxjs";
 
 // Stub for your UI code: replace it with the label update.
 const updateLabel = (msg: PropertyChangedMessage<unknown>): void => console.log(msg.propertyName);
 
 hub.messages.pipe(
-  filter((m): m is PropertyChangedMessage<unknown> => m instanceof PropertyChangedMessage),
+  filter(isPropertyChanged),
   observeOn(dispatcher.foreground), // marshal to UI scheduler
 ).subscribe((msg) => updateLabel(msg));
 ```

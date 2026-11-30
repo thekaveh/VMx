@@ -344,7 +344,8 @@ composing those leaves into a `CompositeVM`.
 - Expecting the built-in next/previous commands on a leaf to walk siblings.
   Container-driven navigation is the intended model.
 - Subclassing the sealed concrete leaf (C# `ComponentVM` / `ComponentVM<M>`).
-  Derive from the component base instead.
+  Derive from the component base instead: `ComponentVMBase`, or
+  `ComponentVMBaseOfM<M>` in C# when the VM owns a model.
 - Forgetting that a detached leaf has no `Parent`, so selection predicates stay
   false until a container owns it.
 - Disposing `vm.hub` from the VM. Public visibility does not transfer ownership.
