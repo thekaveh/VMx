@@ -33,13 +33,13 @@ const DEFAULT_LIFESPAN_MS = 60_000;
  * - `opacity` — derived `remainingMs / lifespanMs`, range [0.0, 1.0]
  * - `isResolved` — `true` once resolved
  * - `dismissCommand` — resolves with Approve and cancels the timer
- * - `propertyChanged` — INPC-style change-notification stream (VMX-135)
+ * - `propertyChanged` — INPC-style change-notification stream (spec/16-notifications.md §6)
  *
  * Auto-dismiss: when `remainingMs` reaches 0, the VM resolves the notification
  * with {@link NotificationReaction.Approve}.
  * Use {@link ConfirmationVM} for explicit user action instead.
  *
- * Change-notification (VMX-135): `propertyChanged` emits property names so a
+ * Change-notification (spec/16-notifications.md §6): `propertyChanged` emits property names so a
  * binding view can repaint. `isResolved` always emits on resolution; when a
  * `tickIntervalMs` is supplied, `remainingMs`/`opacity` emit periodically while
  * the notification fades. Without a tick interval the two time-varying
@@ -129,7 +129,7 @@ export class NotificationVM {
   }
 
   /**
-   * INPC-style change-notification stream (VMX-135): emits the name of each
+   * INPC-style change-notification stream (spec/16-notifications.md §6): emits the name of each
    * property whose value changed (`isResolved`, and — when a tick interval is
    * configured — `remainingMs`/`opacity` as the notification fades).
    */
@@ -184,7 +184,7 @@ export class NotificationVM {
   // ── Internal ────────────────────────────────────────────────────────────────
 
   /**
-   * Schedules the next periodic decay tick (VMX-135). Each fired tick raises
+   * Schedules the next periodic decay tick (spec/16-notifications.md §6). Each fired tick raises
    * propertyChanged for the time-varying state and reschedules until the
    * notification resolves, is disposed, or the decay completes.
    */
@@ -197,12 +197,12 @@ export class NotificationVM {
     }, this.#tickIntervalMs);
   }
 
-  /** Emits `propertyName` on the change-notification stream (VMX-135). */
+  /** Emits `propertyName` on the change-notification stream (spec/16-notifications.md §6). */
   #raisePropertyChanged(propertyName: string): void {
     if (!this.#disposed) this.#propertyChangedSubject.next(propertyName);
   }
 
-  /** Raises propertyChanged for the resolved + decay state (VMX-135). */
+  /** Raises propertyChanged for the resolved + decay state (spec/16-notifications.md §6). */
   #raiseResolvedChanges(): void {
     this.#raisePropertyChanged("isResolved");
     this.#raisePropertyChanged("remainingMs");
@@ -212,8 +212,8 @@ export class NotificationVM {
   /**
    * Whether this VM arms the lifespan expiry timer at construction.
    * Default: `true` (auto-dismiss on expiry). `ConfirmationVM` overrides this
-   * to `false` because it never auto-resolves — avoiding a no-op timer
-   * (VMX-092). Called from the constructor; overrides must not read
+   * to `false` because it never auto-resolves — avoiding a no-op timer.
+   * Called from the constructor; overrides must not read
    * subclass-initialized state.
    */
   protected armsExpiryTimer(): boolean {

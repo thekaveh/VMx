@@ -312,7 +312,7 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// disposal of the composite is pending, and on any value inside the
     /// caller's own uncommitted membership transaction (spec/06 §4.3). Swift
     /// property setters cannot be `throws`, so the recoverable path is
-    /// `setCurrent(_:)` / `canSetCurrent(_:)` (VMX-026 / ADR-0053, ADR-0009).
+    /// `setCurrent(_:)` / `canSetCurrent(_:)` (spec/06-composite-vm.md §4.3; ADR-0053, ADR-0009).
     /// The trapping setter is retained (not deprecated) for ergonomic binding
     /// of an already-validated member — assigning a known child or `nil` is
     /// the common case and never traps.
@@ -338,7 +338,7 @@ open class CompositeVM<Child: ComponentVMBase>:
     }
 
     /// Throwing, catchable alternative to the `current` property setter
-    /// (VMX-026 / ADR-0053). Throws `CompositeMembershipError` where the
+    /// (spec/06-composite-vm.md §4.3; ADR-0053). Throws `CompositeMembershipError` where the
     /// property setter traps: on a non-member, unadmitted or Disposed child,
     /// on a child
     /// while disposal of the composite is pending, and inside the caller's
@@ -1568,7 +1568,7 @@ enum CompositeSelectionOutcome<Child> {
 
 /// Thrown by `CompositeVM.setCurrent(_:)` when the argument is not a member of
 /// the composite's children (spec/06 §3.1 — `Current` must be a member; cf.
-/// `COMP-009`). This is the Swift convergence (ADR-0053, VMX-026) of the
+/// `COMP-009`). This is the Swift convergence (ADR-0053) of the
 /// non-child `Current` assignment that C# surfaces as `InvalidOperationException`
 /// and Python/TypeScript as a thrown error. The non-throwing `current` property
 /// setter traps instead, because Swift setters cannot be `throws`.

@@ -61,7 +61,7 @@ export class AggregateVM6<
   get component6(): VM6 | null { return this.#component6; }
 
   /**
-   * VMX-023: component slots in declaration order (null slots omitted). Tree
+   * Component slots in declaration order (null slots omitted). Tree
    * traversal uses this typed accessor instead of `component${i}` reflection.
    */
   components(): readonly ComponentVMBase[] {

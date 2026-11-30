@@ -1,6 +1,6 @@
 /**
  * whenPropertyChanged — typed observable of PropertyChangedMessage events for a
- * specific sender + property (VMX-017).
+ * specific sender + property (spec/03-messages.md §7.2).
  *
  * Replaces the hand-wired
  * `hub.messages.pipe(filter(m => m instanceof PropertyChangedMessage && m.sender === x && m.propertyName === "P"))`

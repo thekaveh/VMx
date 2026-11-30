@@ -16,7 +16,7 @@ Behavior contract:
 - A faulting task (non-cancellation) propagates to the awaiter of
   ``execute_async``; on the fire-and-forget ``execute()`` path — which has no
   caller to propagate to — it is routed to the :attr:`errors` channel instead of
-  being swallowed (mirrors ``ConfirmationDecoratorCommand``, VMX-009 / ADR-0049).
+  being swallowed (mirrors ``ConfirmationDecoratorCommand``, ADR-0049).
 - Builder is IMMUTABLE (BLD-001): every setter returns a NEW builder instance.
 """
 
@@ -316,7 +316,7 @@ class AsyncRelayCommand:
         """Observable that emits ``None`` on each trigger and in-flight state flip.
 
         The backing Subject is sealed behind ``as_observable`` so callers can only
-        subscribe — never ``on_next``/``dispose`` the internal stream (VMX-013).
+        subscribe — never ``on_next``/``dispose`` the internal stream.
         """
         return self._can_execute_changed_subject.pipe(ops.as_observable())
 

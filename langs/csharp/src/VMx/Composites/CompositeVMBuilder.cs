@@ -79,7 +79,7 @@ public sealed class CompositeVMBuilder<VM>
 
     /// <summary>
     /// Sets the required Services by resolving <see cref="IMessageHub"/> and
-    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/> (VMX-021).
+    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/>.
     /// Use with <c>services.AddVMx()</c>.
     /// </summary>
     public CompositeVMBuilder<VM> Services(IServiceProvider serviceProvider)
@@ -265,7 +265,7 @@ public sealed class CompositeVMOfMBuilder<M, VM>
 
     /// <summary>
     /// Sets the required Services by resolving <see cref="IMessageHub"/> and
-    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/> (VMX-021).
+    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/>.
     /// Use with <c>services.AddVMx()</c>.
     /// </summary>
     public CompositeVMOfMBuilder<M, VM> Services(IServiceProvider serviceProvider)

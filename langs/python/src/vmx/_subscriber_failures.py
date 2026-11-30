@@ -85,7 +85,7 @@ def isolated(source: Observable[T], logger: logging.Logger, channel: str) -> Obs
     This is the stream-fed route (spec/03 §3.6 rule 4), as in
     ``MessageHub.messages`` (``HUB-007``). The failure never reaches the
     upstream publisher, and the subscriber stays attached. The returned
-    observable also hides the identity of *source* (VMX-013).
+    observable also hides the identity of *source*.
     """
 
     def subscribe(

@@ -117,7 +117,7 @@ export class ComponentVMOf<M> extends ComponentVMBase {
 
 /**
  * Options for the additive {@link ComponentVMOf.create} construction form
- * (ADR-0055 / VMX-020). A one-call alternative to the fluent
+ * (ADR-0055; spec/10-builders.md §7). A one-call alternative to the fluent
  * {@link ComponentVMOfBuilder}.
  */
 export interface ComponentVMOfOptions<M> {

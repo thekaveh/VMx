@@ -248,7 +248,7 @@ export class ObservableList<T> {
   }
 
   /**
-   * VMX-090: single localized element accessor. Callers already validate the
+   * Single localized element accessor. Callers already validate the
    * index; this re-checks for a genuinely out-of-range index (turning a silent
    * `undefined` into a loud `RangeError`) and centralizes the one `as T` cast
    * that `noUncheckedIndexedAccess` otherwise forces at each read site. A

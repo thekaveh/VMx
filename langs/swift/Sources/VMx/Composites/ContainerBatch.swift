@@ -1,6 +1,7 @@
 //
 // ContainerBatch — the ref-counted collection-change batch shared by
-// `CompositeVM` and `GroupVM` (spec v1.1, COMP-013, GRP-006). It owns the
+// `CompositeVM` and `GroupVM` (spec/06-composite-vm.md §4.1, spec/07-group-vm.md §5;
+// COMP-013, GRP-006). It owns the
 // batch level and the dirty flag; each container member only forwards here.
 //
 import Foundation

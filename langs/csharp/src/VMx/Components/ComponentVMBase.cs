@@ -1240,7 +1240,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
 
     /// <summary>
     /// Builds a built-in command, wiring the status trigger so its
-    /// <c>CanExecuteChanged</c> re-fires on every lifecycle transition (VMX-104).
+    /// <c>CanExecuteChanged</c> re-fires on every lifecycle transition.
     /// After disposal the trigger Subject is completed/disposed, so a command
     /// built post-dispose is built without it rather than subscribing to a
     /// disposed Subject. <paramref name="selectionInputs"/> adds the selection
@@ -2181,7 +2181,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     /// <summary>
     /// Reads the terminal-state flag under <see cref="_gate"/> so a background
     /// completion observes a concurrently in-progress <see cref="Dispose()"/> and
-    /// aborts its transition rather than resurrecting the VM (VMX-001/054).
+    /// aborts its transition rather than resurrecting the VM (spec/11-threading.md §4).
     /// </summary>
     protected bool IsDisposed()
     {

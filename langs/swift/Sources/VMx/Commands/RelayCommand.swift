@@ -7,10 +7,8 @@
 // - Predicate nil → `canExecute()` returns true unconditionally.
 // - Task nil → `execute()` is a no-op (no error raised).
 // - `execute()` is gated on `canExecute()`: if false, returns immediately.
-// - Predicate that throws → treated as false (does NOT propagate).
-// - Task that throws → propagates to the caller of `execute()`.
-//   (Swift closures must declare `throws`; this flavor uses non-throwing
-//   closures for parity with TS/Python — host code should catch internally.)
+// - The task and predicate closures are non-throwing (`() -> Void`, `() -> Bool`).
+//   Host code handles its own errors (spec/04-commands.md §2, §3).
 // - Trigger emissions fire `canExecuteChanged`.
 // - `raiseCanExecuteChanged()` emits one imperative re-evaluation notification.
 // - Disposed commands are inert: `canExecute()` returns false and `execute()` is a no-op.
