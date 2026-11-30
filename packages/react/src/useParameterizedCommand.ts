@@ -9,7 +9,9 @@ import type { UseCommandOptions, UseCommandResult } from "./useCommand.js";
  * state and a callback. `canExecute` re-reads `canExecute(parameter)` on
  * `canExecuteChanged` and whenever `parameter` changes. `execute` runs the
  * command with the bound parameter. `options.onError` behaves as in
- * `useCommand`.
+ * `useCommand`. Core `RelayCommandOf` has no `errors` channel: its `execute`
+ * throws, so handle that error at the call site. `onError` applies only to a
+ * custom command that exposes `errors`.
  *
  * The parameter is a separate argument, so `useCommand` keeps its signature.
  * A new parameter reference also gives a new `execute` callback.

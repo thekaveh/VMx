@@ -546,6 +546,41 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         lock(&self.tree_root().inner.parked_attach_items).len()
     }
 
+    /// Keeps `item` pending at the structural root unless the root is disposed.
+    /// The status check and the push share the lock, so a dispose that landed
+    /// first leaves nothing parked (spec/18 §7.1). Returns whether it was kept.
+    fn keep_pending(root: &Self, item: &Self) -> bool {
+        let mut pending = lock(&root.inner.parked_attach_items);
+        if root.status() == ConstructionStatus::Disposed {
+            return false;
+        }
+        pending.push(item.clone());
+        true
+    }
+
+    /// Rejects a candidate whose selector failed. A parked candidate stays
+    /// pending unless the root is disposed, and then it reports
+    /// `AttachmentFailed` (spec/18 §7.1).
+    fn selector_rejection(
+        root: &Self,
+        item: Self,
+        was_parked: bool,
+        detail: Option<String>,
+    ) -> BatchAttachRejection<Self> {
+        if was_parked && !Self::keep_pending(root, &item) {
+            return BatchAttachRejection {
+                item,
+                reason: BatchAttachRejectionReason::AttachmentFailed,
+                detail: Some(VmxError::Disposed.to_string()),
+            };
+        }
+        BatchAttachRejection {
+            item,
+            reason: BatchAttachRejectionReason::SelectorFailed,
+            detail,
+        }
+    }
+
     /// Attaches an out-of-order batch by stable item and parent keys.
     ///
     /// When this node or its structural root is disposed, every item is
@@ -594,13 +629,18 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
             let key = match key_of(&materialized) {
                 Ok(key) => key,
                 Err(error) => {
-                    lock(&root.inner.parked_attach_items).extend(parked.iter().cloned());
-                    rejections.extend(parked.into_iter().chain(items).map(|item| {
-                        BatchAttachRejection {
+                    for item in parked {
+                        rejections.push(Self::selector_rejection(
+                            &root,
                             item,
-                            reason: BatchAttachRejectionReason::SelectorFailed,
-                            detail: Some(error.to_string()),
-                        }
+                            true,
+                            Some(error.to_string()),
+                        ));
+                    }
+                    rejections.extend(items.into_iter().map(|item| BatchAttachRejection {
+                        item,
+                        reason: BatchAttachRejectionReason::SelectorFailed,
+                        detail: Some(error.to_string()),
                     }));
                     return BatchAttachResult {
                         added,
@@ -625,28 +665,24 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
             let key = match key_of(&item) {
                 Ok(key) => key,
                 Err(error) => {
-                    if was_parked {
-                        lock(&root.inner.parked_attach_items).push(item.clone());
-                    }
-                    rejections.push(BatchAttachRejection {
+                    rejections.push(Self::selector_rejection(
+                        &root,
                         item,
-                        reason: BatchAttachRejectionReason::SelectorFailed,
-                        detail: Some(error.to_string()),
-                    });
+                        was_parked,
+                        Some(error.to_string()),
+                    ));
                     continue;
                 }
             };
             let parent_key = match parent_key_of(&item) {
                 Ok(parent_key) => parent_key,
                 Err(error) => {
-                    if was_parked {
-                        lock(&root.inner.parked_attach_items).push(item.clone());
-                    }
-                    rejections.push(BatchAttachRejection {
+                    rejections.push(Self::selector_rejection(
+                        &root,
                         item,
-                        reason: BatchAttachRejectionReason::SelectorFailed,
-                        detail: Some(error.to_string()),
-                    });
+                        was_parked,
+                        Some(error.to_string()),
+                    ));
                     continue;
                 }
             };
@@ -719,14 +755,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
             }
             match subtree_rejection {
                 Some((BatchAttachRejectionReason::SelectorFailed, detail)) => {
-                    if was_parked {
-                        lock(&root.inner.parked_attach_items).push(item.clone());
-                    }
-                    rejections.push(BatchAttachRejection {
-                        item,
-                        reason: BatchAttachRejectionReason::SelectorFailed,
-                        detail,
-                    });
+                    rejections.push(Self::selector_rejection(&root, item, was_parked, detail));
                     continue;
                 }
                 Some((reason, detail)) => {
@@ -800,22 +829,28 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         }
         for candidate in unresolved {
             let is_cycle = Self::batch_parent_chain_cycles(&candidate, &unresolved_by_key);
-            let reason = if is_cycle {
-                BatchAttachRejectionReason::Cycle
-            } else {
-                BatchAttachRejectionReason::MissingParent
-            };
+            if is_cycle {
+                rejections.push(BatchAttachRejection {
+                    item: candidate.item,
+                    reason: BatchAttachRejectionReason::Cycle,
+                    detail: None,
+                });
+                continue;
+            }
+            if candidate.retain_if_missing && !Self::keep_pending(&root, &candidate.item) {
+                rejections.push(BatchAttachRejection {
+                    item: candidate.item,
+                    reason: BatchAttachRejectionReason::AttachmentFailed,
+                    detail: Some(VmxError::Disposed.to_string()),
+                });
+                continue;
+            }
+            orphans.push(candidate.item.clone());
             rejections.push(BatchAttachRejection {
-                item: candidate.item.clone(),
-                reason,
+                item: candidate.item,
+                reason: BatchAttachRejectionReason::MissingParent,
                 detail: None,
             });
-            if !is_cycle {
-                orphans.push(candidate.item.clone());
-                if candidate.retain_if_missing {
-                    lock(&root.inner.parked_attach_items).push(candidate.item);
-                }
-            }
         }
 
         BatchAttachResult {
@@ -1156,10 +1191,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// disposed, destructed, detached, or reparented (spec/18-hierarchical-vm.md
     /// §3).
     pub fn dispose(&self) -> VmxResult<()> {
+        let result = self.inner.component.dispose();
+        // Taken after the status changes, so an attach that checked it before
+        // then cannot park an item that survives the dispose (spec/18 §7.1).
         let parked = std::mem::take(&mut *lock(&self.inner.parked_attach_items));
         // Parked items are dropped after the lock is released.
         drop(parked);
-        let result = self.inner.component.dispose();
         // The node's own commands leave the hub with the node (#1853).
         self.inner.commands.dispose();
         result

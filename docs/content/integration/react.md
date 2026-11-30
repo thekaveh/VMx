@@ -21,6 +21,8 @@ default or an explicit equality function such as `shallowEqual`.
 | `createVmxStore` / `useVmx`             | one shared `IMessageHub` selector boundary                                    |
 | `useVm`                                 | every hub message sent by one VM, or by the VM a forwarding decorator wraps   |
 | `useCommand`                            | `ICommand.canExecuteChanged`, stable execution, and an optional `errors` hook |
+| `useParameterizedCommand`               | `canExecuteChanged` for the parameter, stable execution, and an `errors` hook |
+| `useVmChildren`                         | `HierarchicalVM` children snapshot, refreshed on add, remove, and reparent    |
 | `useObservableList` / `useVmCollection` | identity-preserving collection snapshots                                      |
 | `useDerivedProperty`                    | first and later derived values; unseeded state                                |
 | `useAsyncResource`                      | discriminated async-resource state                                            |
@@ -44,9 +46,10 @@ To use an unreleased source line, follow the
 do not link a live adapter checkout into a React 18 application. Apps moving
 from local binding hooks or an older VMx line can follow
 [Upgrading TypeScript and React Consumers](../getting-started/upgrading-typescript.md). The snippets
-on this page use `app`, `noteVm`, `workspace`, `screen`, `EditorVM`, `Editor`,
-and `EmptyEditor` for your application's own objects and components. Create
-one store at the application composition root:
+on this page use `app`, `noteVm`, `workspace`, `screen`, `deleteNoteCommand`,
+`note`, `folderNode`, `EditorVM`, `Editor`, and `EmptyEditor` for your
+application's own objects and components. Create one store at the application
+composition root:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-store -->
 
@@ -100,6 +103,14 @@ The hook subscribes to `errors` only when the command has that channel and an
 `onError` is given, and it unsubscribes on unmount. A command with no `errors`
 channel, such as `RelayCommand`, binds as before. The hook always calls the
 latest `onError`, so the function does not need to be memoized.
+
+`useParameterizedCommand` binds a parameterized command to the parameter it runs
+with, and `useVmChildren` returns a snapshot of a `HierarchicalVM`'s children:
+
+```tsx
+const del = useParameterizedCommand(deleteNoteCommand, note);
+const kids = useVmChildren(folderNode);
+```
 
 `useVm` also re-renders a component bound to a forwarding decorator. The
 wrapped VM sends every hub message the decorator causes, so the hook matches
