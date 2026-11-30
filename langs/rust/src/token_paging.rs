@@ -796,6 +796,15 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     /// held, so that `T::clone` may wait for a load or another operation of
     /// this pager (#1277). Comparison clones of one stored item take turns,
     /// so such a clone must not wait for another thread's refresh.
+    ///
+    /// Outside a reentrant context, this call waits for the command and then
+    /// discards its result. A failed refresh, such as an item whose construct
+    /// hook fails under `with_auto_construct_loader` (ADR-0261), is not returned
+    /// and is not sent to `error_stream()`. Inside a reentrant context, the call
+    /// uses `execute()`, which sends the failure to
+    /// `refresh_command().error_stream()`. Issue #1894 tracks a route for the
+    /// failure. To observe failures now, call `refresh_command().execute()` and
+    /// subscribe to its `error_stream()`.
     pub fn refresh(&self) {
         if self.lifecycle.is_terminal() {
             return;
@@ -866,6 +875,15 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     }
 
     /// Executes the configured next-page command.
+    ///
+    /// Outside a reentrant context, this call waits for the command and then
+    /// discards its result. A failed load, such as an item whose construct hook
+    /// fails under `with_auto_construct_loader` (ADR-0261), is not returned and
+    /// is not sent to `error_stream()`. Inside a reentrant context, the call
+    /// uses `execute()`, which sends the failure to
+    /// `load_more_command().error_stream()`. Issue #1894 tracks a route for the
+    /// failure. To observe failures now, call `load_more_command().execute()`
+    /// and subscribe to its `error_stream()`.
     pub fn load_next(&self) {
         if self.lifecycle.is_terminal() {
             return;

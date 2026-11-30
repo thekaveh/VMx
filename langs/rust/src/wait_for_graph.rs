@@ -23,10 +23,9 @@
 //!
 //! Every resource is named by a typed, address-derived [`Resource`] key, so
 //! keys of different kinds never collide. A thread has at most one edge. An
-//! edge names its resource and either the owner the waiter saw when it began
-//! to wait (hub, hook, form and dictionary waits) or no owner, which is then
-//! looked up when a cycle is checked (membership waits, #736). Either way an edge stops
-//! counting as soon as the owner releases the resource: an owner-named edge
+//! edge names its resource. Every wait names its owner, except the membership
+//! wait, whose owner is looked up when a cycle is checked (#736). Either way an
+//! edge stops counting as soon as the owner releases the resource: an owner-named
 //! is removed by the releasing thread before it wakes the waiters
 //! ([`WaitForGraph::release_waiters`]), and a looked-up owner is removed by
 //! [`WaitForGraph::release`]. A woken waiter that must still wait records its
