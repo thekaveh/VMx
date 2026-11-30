@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
 from functools import partial
-from threading import Condition, RLock, get_ident
+from threading import Condition, Lock, RLock, get_ident
 from typing import Generic, TypeVar
 
 import reactivex as rx
@@ -131,6 +131,8 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         self._population_joined: list[VM] | None = None
         self._batch_depth: int = 0
         self._batch_dirty: bool = False
+        # Guards the depth and the dirty flag; never held while delivering.
+        self._batch_lock: Lock = Lock()
         self._dispose_requested: bool = False
         self._dispose_deferred: bool = False
         self._membership_transaction_active: bool = False
