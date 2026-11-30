@@ -2,7 +2,7 @@
 
 This tutorial walks you through building viewmodels with the VMx TypeScript
 library. You will build a `ComponentVMOf<UserModel>`, a `RelayCommand` with a
-reactive trigger, and a `CompositeVM<TabVM>` with tab selection — all in a Node
+reactive trigger, and a tab composite with tab selection — all in a Node
 script or test.
 
 > For the contracts behind each type, see the [component
@@ -33,8 +33,8 @@ ______________________________________________________________________
 
 ## 3.4.2. Wire Up `MessageHub` And `RxDispatcher`
 
-Every viewmodel needs two services: a hub that carries messages between
-viewmodels and a dispatcher that knows about your scheduler pair.
+The viewmodels in this tutorial need two services: a hub that carries messages
+between viewmodels and a dispatcher that knows about your scheduler pair.
 
 ### 3.4.2.1. Option A — Immediate (Node Scripts / Synchronous Tests)
 
@@ -173,7 +173,7 @@ saveCommand.dispose();
 
 ______________________________________________________________________
 
-## 3.4.5. Build A `CompositeVM<TabVM>`
+## 3.4.5. Build A Tab Composite
 
 `CompositeVM<VM>` owns an ordered child collection and a `current` selection
 slot. Children are provided by a factory that runs on the first `construct()`
@@ -211,7 +211,7 @@ const tabs = CompositeVM.builder<ComponentVMOf<TabModel>>()
   .name("tab-bar")
   .services(hub, dispatcher)
   .children(() => [tab1, tab2])
-  .onConstruct(() => console.log("tab-bar ready"))
+  .onConstruct(() => console.log("tab-bar constructing"))
   .build();
 
 // Watch for current-selection changes via the hub.
@@ -224,9 +224,10 @@ hub.messages.subscribe((msg) => {
   }
 });
 
-// construct() cascades: the composite constructs itself then each child.
+// The hook runs while the composite is Constructing. Each child then
+// constructs, and the composite becomes Constructed after the last child.
 tabs.construct();
-// stdout: "tab-bar ready"
+// stdout: "tab-bar constructing"
 
 // Select a tab — publishes PropertyChangedMessage for "current" and
 // sets child.isCurrent.
@@ -245,9 +246,8 @@ ______________________________________________________________________
 
 ## 3.4.6. Lifecycle And Cleanup
 
-Every VM has five lifecycle states. Four of them form a reversible cycle,
-`Destructed → Constructing → Constructed → Destructing → Destructed`. The fifth
-state, `Disposed`, is terminal.
+The VMs in this tutorial have five lifecycle states. Four of them form a
+reversible cycle, `Destructed → Constructing → Constructed → Destructing → Destructed`. The fifth state, `Disposed`, is terminal.
 
 ```ts
 import { ConstructionStatus } from "@thekaveh/vmx";
@@ -307,7 +307,7 @@ hub.messages.pipe(
 
 > See [Services, Messages &
 > Dispatching](../primitives/services-messages-dispatching.md) for the
-> THR-001..THR-004 conformance rules.
+> foreground rules for property and collection changes.
 
 ______________________________________________________________________
 

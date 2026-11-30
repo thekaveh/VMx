@@ -160,7 +160,7 @@ a selectable `CompositeVM` that owns them. The per-flavor guides continue from
 there:
 
 - [C#](docs/content/getting-started/csharp.md) — a modeled
-  `ComponentVM<UserModel>`, a `RelayCommand`, and a `CompositeVM<TabVM>`.
+  `ComponentVM<UserModel>`, a `RelayCommand`, and a tab composite.
 - [Python](docs/content/getting-started/python.md) — the same shape with the
   snake_case API and immediate or asyncio dispatchers.
 - [TypeScript](docs/content/getting-started/typescript.md) — the camelCase API,
