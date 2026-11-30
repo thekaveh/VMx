@@ -411,68 +411,9 @@ for teardown guidance.
 
 ### 3.3.7.1. Start And Cancel An Async Resource From Synchronous Code
 
-You can call `load_command.execute()` when no asyncio loop runs on the
-caller's thread. In that case, VMx starts the resource operation on its shared
-daemon loop. A later `cancel()` call invalidates the resource state
-synchronously. It then posts native task and future work to that operation
-loop. Thus the command can settle after the state changes.
-
-This recipe requires source 3.29.0 or later. PyPI 3.23.0 does not include this
-operation-loop behavior. [Installation](../installation.md) shows how to
-install the source line from a checkout.
-
-```python
-import asyncio
-import threading
-
-from vmx import (
-    NULL_DISPATCHER,
-    AsyncResourceStatus,
-    AsyncResourceVM,
-    Message,
-    MessageHub,
-)
-
-started = threading.Event()
-cancelled = threading.Event()
-
-
-async def load_report() -> str:
-    started.set()
-    never_ready: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-    try:
-        return await never_ready
-    except asyncio.CancelledError:
-        cancelled.set()
-        raise
-
-
-hub: MessageHub[Message] = MessageHub()
-report = AsyncResourceVM(
-    name="report",
-    loader=load_report,
-    hub=hub,
-    dispatcher=NULL_DISPATCHER,
-)
-
-report.load_command.execute()
-assert started.wait(3)
-report.cancel()
-assert report.state.status is AsyncResourceStatus.IDLE
-assert cancelled.wait(3)
-
-report.dispose()
-hub.dispose()
-```
-
-The corresponding
-[`langs/python/tests/unit/state/test_async_resource_threading.py`](../../../langs/python/tests/unit/state/test_async_resource_threading.py)
-also records the loop used for task cancellation, future completion, and late
-callback registration. State and cleanup notifications are not automatically
-UI-dispatched. For caller-owned loops, stop admissions, cancel, and drain while
-the loop can still run before closing it; closed-loop pending work cannot be
-completed by VMx. Do not close VMx's shared daemon loop. See the
-[central asyncio ownership guidance](../primitives/services-messages-dispatching.md#669-python-asyncio-dispatcher-ownership).
+The no-loop start and cancel behavior, its source-version floor, and a complete
+program are in
+[Services, Messages & Dispatching](../primitives/services-messages-dispatching.md#6691-async-resource-operation-loops).
 
 > See [Services, Messages &
 > Dispatching](../primitives/services-messages-dispatching.md) for the

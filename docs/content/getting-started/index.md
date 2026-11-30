@@ -7,6 +7,10 @@ in every flavor. Each snippet is a complete program. The C# snippet uses
 top-level statements, and the Swift snippet runs in a throwing context such as
 `main.swift`.
 
+Install VMx first, as the [Installation](../installation.md) page describes.
+C# and Rust use a VMx checkout, not a published package. Each program prints
+one line when it runs: `Selected tab: Settings`.
+
 To start a new application instead, use a starter. The
 [Application Starters](../integration/index.md#9110-application-starters)
 table names the published starters for TypeScript Node, React and Vite, the
@@ -43,6 +47,7 @@ var tabs = CompositeVM<ComponentVM<TabModel>>.Builder()
 
 tabs.Construct();
 tabs.Current = settingsTab;
+Console.WriteLine($"Selected tab: {tabs.Current?.Model.Title}");
 
 public record TabModel(string Title);
 ```
@@ -90,6 +95,7 @@ tabs = (
 
 tabs.construct()
 tabs.current = settings_tab
+print(f"Selected tab: {tabs.current.model.title}")  # Selected tab: Settings
 ```
 
 ## 3.1.3. TypeScript
@@ -124,6 +130,7 @@ const tabs = CompositeVM.builder<ComponentVMOf<TabModel>>()
 
 tabs.construct();
 tabs.current = settingsTab;
+console.log(`Selected tab: ${tabs.current?.model.title}`);
 ```
 
 ## 3.1.4. Swift
@@ -158,6 +165,7 @@ let tabs = try CompositeVM<ComponentVMOf<TabModel>>.builder()
 
 try tabs.construct()
 tabs.current = settingsTab
+print("Selected tab: \(tabs.current?.model.title ?? "none")")
 ```
 
 ## 3.1.5. Rust
@@ -192,6 +200,15 @@ fn main() -> VmxResult<()> {
     tabs.add(settings_tab.clone())?;
 
     tabs.construct()?;
-    tabs.select_component(&settings_tab)
+    tabs.select_component(&settings_tab)?;
+    if let Some(tab) = tabs.current() {
+        println!("Selected tab: {}", tab.model().title);
+    }
+    Ok(())
 }
 ```
+
+## 3.1.6. Next Steps
+
+Continue with the tutorial for your language: [C#](csharp.md), [Python](python.md),
+[TypeScript](typescript.md), [Swift](swift.md), or [Rust](rust.md).

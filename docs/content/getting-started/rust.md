@@ -63,11 +63,27 @@ fn main() {
 }
 ```
 
-Enable the paired-channel lifecycle path with
+Enable background lifecycle work with
 `ComponentVm::builder().background(true)` (or the read-only component builder).
 Terminal state and publication are committed on foreground. Subscribe to the
 hot `background_errors()` stream for hook failures after the fire-and-forget
 call returns; the stream completes on disposal.
+
+Subscribe to the hub to observe its messages. The handler runs for every
+message, so match only the variants you need:
+
+```rust
+use vmx::{Message, MessageHub};
+
+fn main() {
+    let hub = MessageHub::new();
+    let _subscription = hub.subscribe(|message| {
+        if let Message::PropertyChanged(change) = message {
+            println!("property changed: {}", change.property_name);
+        }
+    });
+}
+```
 
 ## 3.6.3. Build A `ComponentVm<Model>`
 
@@ -171,6 +187,23 @@ fn main() {
 }
 ```
 
+Pass a trigger hub to the builder to re-evaluate `can_execute` when that hub
+announces a change:
+
+```rust
+use vmx::{Command, MessageHub, RelayCommand};
+
+fn main() {
+    let hub = MessageHub::new();
+    let save = RelayCommand::builder()
+        .action(|| println!("Saving..."))
+        .trigger(hub.clone())
+        .build();
+
+    assert!(save.can_execute());
+}
+```
+
 ## 3.6.5. Build A `CompositeVm<T>` With Selection
 
 `CompositeVm<T>` owns an ordered child collection and a `current` selection slot.
@@ -259,13 +292,15 @@ required field is missing.
 
 ## 3.6.7. Where To Go Next
 
-| Resource             | Documentation page                                                       |
-| -------------------- | ------------------------------------------------------------------------ |
-| Specification status | [Specification & Conformance](../specification-conformance.md)           |
-| Lifecycle contract   | [Lifecycle & Messaging](../architecture/lifecycle-messaging.md)          |
-| Commands             | [Command Families](../primitives/command-families.md)                    |
-| Component contract   | [Component Family](../primitives/viewmodel-families/component-family.md) |
-| Composite contract   | [Composite Family](../primitives/viewmodel-families/composite-family.md) |
-| Architecture         | [Architecture Map](../architecture/index.md)                             |
-| Rust status          | [Rust Flavor](../flavors/rust.md)                                        |
-| Rust examples        | [Rust TUI Notes Showcase](../examples/rust-tui-notes-showcase.md)        |
+| Resource             | Documentation page                                                                             |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
+| Specification status | [Specification & Conformance](../specification-conformance.md)                                 |
+| Lifecycle contract   | [Lifecycle & Messaging](../architecture/lifecycle-messaging.md)                                |
+| Messages & threading | [Services, Messages & Dispatching](../primitives/services-messages-dispatching.md)             |
+| Commands             | [Command Families](../primitives/command-families.md)                                          |
+| Component contract   | [Component Family](../primitives/viewmodel-families/component-family.md)                       |
+| Composite contract   | [Composite Family](../primitives/viewmodel-families/composite-family.md)                       |
+| Builders & tree      | [Builders, Collections & Tree Utilities](../primitives/builders-collections-tree-utilities.md) |
+| Architecture         | [Architecture Map](../architecture/index.md)                                                   |
+| Rust status          | [Rust Flavor](../flavors/rust.md)                                                              |
+| Rust examples        | [Rust TUI Notes Showcase](../examples/rust-tui-notes-showcase.md)                              |
