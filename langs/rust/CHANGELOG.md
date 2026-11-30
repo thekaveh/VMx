@@ -222,6 +222,12 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   an owner on the aggregate's ancestor chain, and it disposes each identity
   once. An eager slot keeps its value. The preflight error still propagates.
 
+- A `HierarchicalVm` node builds one command set. Before, each node also built
+  a second command set for its inner component, with a hub subscription that no
+  API could reach, so a tree of N nodes built 2N command sets (#2328). No public
+  behavior changes. The regression test is
+  `a_node_subscribes_to_its_hub_only_for_its_own_commands` in `hierarchical.rs`.
+
 ## [0.36.0] — unreleased source version
 
 0.36.0 implements spec 3.30.0.

@@ -1185,6 +1185,12 @@ impl MessageHub {
         MESSAGE_HUB_DELIVERY_SENDERS.with(|senders| senders.borrow().contains(&(hub_id, sender_id)))
     }
 
+    /// Returns the number of live subscribers. Unit-test instrumentation only.
+    #[cfg(test)]
+    pub(crate) fn subscriber_count(&self) -> usize {
+        lock(&self.inner.state).subscribers.len()
+    }
+
     /// Subscribes to messages published after this call.
     pub fn subscribe<F>(&self, handler: F) -> Subscription
     where

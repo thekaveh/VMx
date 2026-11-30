@@ -147,9 +147,9 @@ pub struct HierarchicalVm<
 }
 
 struct HierarchicalVmInner<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> {
+    /// The inner component has no commands. The node's commands are in
+    /// `commands`, and they reconstruct with the eager child cascade (#1853).
     component: ComponentVm<M>,
-    /// The node's own command set. It reconstructs with the eager child
-    /// cascade, which `component`'s commands do not (#1853).
     commands: ComponentCommands,
     node_data: N,
     children: Arc<Mutex<Option<HierChildren<M, N>>>>,
@@ -244,8 +244,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                 // while nothing calls `detach_hub` on this component. Only
                 // `FormVm` detaches a hub, so a hierarchical node must never be
                 // detached.
-                let component =
-                    ComponentVm::with_model(name, model, hub.clone(), NullDispatcher::new());
+                let component = ComponentVm::with_model_without_commands(
+                    name,
+                    model,
+                    hub.clone(),
+                    NullDispatcher::new(),
+                );
                 let commands = Self::build_commands(&component, this);
                 HierarchicalVmInner {
                     component,
@@ -1823,6 +1827,24 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
     use std::time::Duration;
+
+    /// RS-10 (#2328): a node builds one command set. Its inner component's
+    /// commands are unreachable, so they must not subscribe to the hub. The
+    /// node's own commands subscribe once, for `ConstructionStatusChanged`.
+    #[test]
+    fn a_node_subscribes_to_its_hub_only_for_its_own_commands() {
+        let hub = MessageHub::new();
+        let before = hub.subscriber_count();
+        let _node = HierarchicalVm::with_node_data(
+            "node",
+            (),
+            (),
+            |_: &HierarchicalVm<()>| Vec::new(),
+            false,
+            hub.clone(),
+        );
+        assert_eq!(hub.subscriber_count() - before, 1);
+    }
 
     #[test]
     fn late_contextual_reentry_is_rejected_at_the_commit_boundary() {

@@ -223,6 +223,15 @@ and fractional candidates atomically with `RangeError`; negative finite integers
 keep the documented zero-clamping behavior. Invalid input leaves retained page
 state and property observers unchanged.
 
+`ObservableDictionary` key views are live and read-only. They are `Keys1` and
+`Keys2` in C#, `keys1` and `keys2` in Python, TypeScript and Swift, and
+`keys1()` and `keys2()` in Rust. Each returns `ReadOnlyObservableList<T>`,
+spelled `ReadOnlyObservableList` in Python. A view has every read and subscribe
+member of `ObservableList<T>` and no mutator, so it cannot change the
+dictionary. This was a source break in C#, TypeScript and Swift (ADR-0193,
+COL-070): code that edited a key view, or named its type as `ObservableList`,
+no longer compiles.
+
 ## 6.7.7. Serviced Mutation Contract
 
 The complete mutation surface is add, remove by value, remove by index,

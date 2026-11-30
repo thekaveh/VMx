@@ -503,7 +503,8 @@ pub struct ComponentVm<M = (), D: Dispatcher = NullDispatcher> {
     model_hint: ModelHint<M>,
     on_model_changed: Option<ModelChangedCallback<M>>,
     view_model_type: ViewModelType,
-    commands: ComponentCommands,
+    /// `None` only for a component built by `with_model_without_commands`.
+    commands: Option<ComponentCommands>,
     walks: Arc<MemberWalks<D>>,
 }
 
@@ -530,6 +531,30 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         let commands = ComponentCommands::new(&core, move || {
             let _ = reconstruct_component(&command_core, &command_walks);
         });
+        Self::assemble(core, model, walks, Some(commands))
+    }
+
+    /// Creates a modeled component that builds no command set, so it adds no
+    /// hub subscriptions for commands. Its command accessors panic. Only a
+    /// hierarchical node uses it for its inner component, and that node keeps
+    /// its own commands.
+    pub(crate) fn with_model_without_commands(
+        name: impl Into<String>,
+        model: M,
+        hub: MessageHub,
+        dispatcher: D,
+    ) -> Self {
+        let core = ComponentCore::new(name, hub, dispatcher);
+        let walks = Arc::new(MemberWalks::new());
+        Self::assemble(core, model, walks, None)
+    }
+
+    fn assemble(
+        core: ComponentCore<D>,
+        model: M,
+        walks: Arc<MemberWalks<D>>,
+        commands: Option<ComponentCommands>,
+    ) -> Self {
         Self {
             core,
             model: Arc::new(Mutex::new(model)),
@@ -857,8 +882,13 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
             return Ok(());
         };
         let commands = self.commands.clone();
+        let dispose_commands = move || {
+            if let Some(commands) = commands {
+                commands.dispose();
+            }
+        };
         if members.is_empty() {
-            return self.core.dispose_then(move || commands.dispose());
+            return self.core.dispose_then(dispose_commands);
         }
         // The cascade can be stored on the core behind a running hook, so it
         // holds the core weakly (#750).
@@ -874,7 +904,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
                 }
                 first_failure
             }),
-            move || commands.dispose(),
+            dispose_commands,
         )
     }
 
@@ -943,24 +973,30 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         self.core.parent_id()
     }
 
+    fn commands(&self) -> &ComponentCommands {
+        self.commands
+            .as_ref()
+            .expect("a component built without commands has no command accessors")
+    }
+
     /// Returns the stable command that selects this component through its parent.
     pub fn select_command(&self) -> RelayCommand {
-        self.commands.select()
+        self.commands().select()
     }
 
     /// Returns the stable command that deselects this component through its parent.
     pub fn deselect_command(&self) -> RelayCommand {
-        self.commands.deselect()
+        self.commands().deselect()
     }
 
     /// Returns the inert baseline next-sibling command.
     pub fn select_next_command(&self) -> RelayCommand {
-        self.commands.select_next()
+        self.commands().select_next()
     }
 
     /// Returns the inert baseline previous-sibling command.
     pub fn select_previous_command(&self) -> RelayCommand {
-        self.commands.select_previous()
+        self.commands().select_previous()
     }
 
     /// Returns the stable command that destructs and reconstructs this component.
@@ -968,7 +1004,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// The command runs [`Self::reconstruct`], with the hooks and the stored
     /// walks (ADR-0203).
     pub fn reconstruct_command(&self) -> RelayCommand {
-        self.commands.reconstruct()
+        self.commands().reconstruct()
     }
 }
 
