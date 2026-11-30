@@ -3,7 +3,7 @@ export {
   HierarchicalVM,
   HierarchicalVMBuilder,
   MissingParentPolicy,
-} from "./hierarchicalVm.js";
+} from "./hierarchicalVM.js";
 export { TreeSelection } from "./treeSelection.js";
 export type {
   BatchAttachOptions,
@@ -11,4 +11,4 @@ export type {
   BatchAttachResult,
   HierarchicalVMOptions,
   HierarchicalVMConstructionContext,
-} from "./hierarchicalVm.js";
+} from "./hierarchicalVM.js";

@@ -266,6 +266,11 @@ Implements every library conformance ID; THEME scenario IDs live in the
 example apps. See [`spec/12-conformance.md`](https://github.com/thekaveh/VMx/blob/main/spec/12-conformance.md).
 `npm test` in §7 runs the conformance suite with the unit tests.
 
+File names: a new file in `tests/conformance` uses the lowercase ID-range form,
+for example `form-046-to-048-<topic>.test.ts`. A camelCase name spells `VM` in
+capitals (`formVM.ts`), and a kebab-case name stays all lowercase
+(`form-001-to-010-form-vm.test.ts`).
+
 ## 7. Development
 
 ```bash

@@ -864,6 +864,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the parent-transfer units and the `FormVM` clone diagnostics and structural
   equality moved to internal modules under `src/components/` and `src/forms/`.
   Behavior, spec text and the public API do not change (#1886).
+- The source and unit-test files whose names spelled `Vm` now spell `VM`, for
+  example `formVM.ts` and `groupVM.test.ts`, and so do their declaration chunks
+  (`formVM-<hash>.d.ts`). The public API and the package exports do not change
+  (#1893).
 
 ## [3.30.0] — 2026-10-16
 

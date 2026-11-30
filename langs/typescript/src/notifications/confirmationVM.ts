@@ -8,7 +8,7 @@ import { RelayCommand } from "../commands/relayCommand.js";
 import type { Notification } from "./notification.js";
 import { NotificationReaction } from "./notification.js";
 import type { INotificationHub } from "./notificationHub.js";
-import { NotificationVM } from "./notificationVm.js";
+import { NotificationVM } from "./notificationVM.js";
 
 /** Default lifespan for ConfirmationVM: 300 seconds (in milliseconds). */
 const DEFAULT_LIFESPAN_MS = 300_000;
