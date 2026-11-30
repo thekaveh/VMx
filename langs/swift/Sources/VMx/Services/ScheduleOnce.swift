@@ -18,32 +18,43 @@ func scheduleOnce<S: Scheduler>(
 ) -> AnyCancellable {
     let delay = Swift.max(0, delay)
     if let virtual = scheduler as? VirtualTimeScheduler {
-        // The virtual clock removes a cancelled action from its queue.
+        // The virtual queue keeps a cancelled item until its due time, but
+        // cancelling drops the action, so its captures are released at once.
         return virtual.schedule(at: virtual.now.advanced(by: .seconds(delay)), action)
     }
-    // A flag makes a cancelled action a no-op.
-    let token = OneShotToken()
+    let token = OneShotToken(action)
     scheduler.schedule(after: scheduler.now.advanced(by: .seconds(delay))) {
-        token.run(action)
+        token.run()
     }
     return AnyCancellable { token.cancel() }
 }
 
-/// Cancellation flag for one scheduled action. The scheduler can run the
-/// action on another thread, so the flag is read and written under a lock.
+/// Holds the action of one scheduled call until it runs or is cancelled. The
+/// scheduler can run the action on another thread, so the action is read and
+/// cleared under a lock. Cancelling clears it at once, so the scheduler's
+/// closure does not keep the action's captures alive until the due time.
 private final class OneShotToken {
     private let lock = NSLock()
-    private var cancelled = false
+    private var action: (() -> Void)?
 
-    func cancel() {
-        lock.lock(); cancelled = true; lock.unlock()
+    init(_ action: @escaping () -> Void) {
+        self.action = action
     }
 
-    func run(_ action: () -> Void) {
+    func cancel() {
         lock.lock()
-        let skip = cancelled
-        cancelled = true
+        let dropped = action
+        action = nil
         lock.unlock()
-        if !skip { action() }
+        // Released after the lock, so a capture's deinit never runs under it.
+        withExtendedLifetime(dropped) {}
+    }
+
+    func run() {
+        lock.lock()
+        let pending = action
+        action = nil
+        lock.unlock()
+        pending?()
     }
 }
