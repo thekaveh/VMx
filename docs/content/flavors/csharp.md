@@ -10,6 +10,9 @@
   `INotificationHub`); their NuGet pages appear with their first publication
 - Reactive primitive: `System.Reactive`
 - Naming idiom: PascalCase
+- Subclass access: a `ComponentVMBase` subclass, including one in another
+  assembly, reads the injected dispatcher through the protected `Dispatcher`
+  property (ADR-0229)
 - Hub delivery: see
   [Callback-Safe Transition Ordering](../architecture/lifecycle-messaging.md#542-callback-safe-transition-ordering)
 
