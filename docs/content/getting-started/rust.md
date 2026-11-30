@@ -28,11 +28,11 @@ third-party reactive runtime.
 
 ## 3.6.2. Wire Up `MessageHub` And A `Dispatcher`
 
-Every viewmodel needs two services: a hub that carries messages between
-viewmodels and a dispatcher that routes scheduled work. `NullDispatcher` runs
-foreground and background work inline on the calling thread — the right choice
-for tests and synchronous programs. It is `Copy`, so it can be handed to several
-viewmodels without cloning.
+The viewmodels in this tutorial need two services: a hub that carries messages
+between viewmodels and a dispatcher that routes scheduled work. `NullDispatcher`
+runs foreground and background work inline on the calling thread — the right
+choice for tests and synchronous programs. It is `Copy`, so it can be handed to
+several viewmodels without cloning.
 
 `DefaultDispatcher` owns dedicated serial foreground and background workers.
 `ManualDispatcher` provides separate foreground and background queues for
@@ -256,10 +256,9 @@ the full contract.
 
 ## 3.6.6. Lifecycle And Cleanup
 
-Every viewmodel has five lifecycle states. Four of them form a reversible
-cycle, `Destructed -> Constructing -> Constructed -> Destructing -> Destructed`.
-The fifth state, `Disposed`, is terminal. The mutating transitions return
-`VmxResult<()>`. An illegal transition, such as constructing a disposed
+The viewmodels in this tutorial have five lifecycle states. Four of them form a
+reversible cycle, `Destructed -> Constructing -> Constructed -> Destructing -> Destructed`. The fifth state, `Disposed`, is terminal. The mutating transitions
+return `VmxResult<()>`. An illegal transition, such as constructing a disposed
 viewmodel, returns an `Err` and does not panic.
 
 ```rust

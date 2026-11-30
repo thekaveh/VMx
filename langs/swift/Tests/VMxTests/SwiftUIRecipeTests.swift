@@ -66,13 +66,30 @@ final class ViewModelAdapter<Model>: ObservableObject {
     }
 }
 
+/// Mirrors a command's `canExecute()` into a published flag. The flag is
+/// updated on each `canExecuteChanged` signal, so a button's enabled state
+/// follows the command's predicate.
+final class CommandState: ObservableObject {
+    @Published private(set) var canExecute: Bool
+    private var cancellable: AnyCancellable?
+
+    init(_ command: any Command) {
+        canExecute = command.canExecute()
+        cancellable = command.canExecuteChanged
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in self?.canExecute = command.canExecute() }
+    }
+}
+
 struct NoteView: View {
     @StateObject private var adapter: ViewModelAdapter<Note>
+    @StateObject private var commandState: CommandState
     private let save: any Command
 
     /// `save` is the domain's save command, e.g. from a form or workspace VM.
     init(vm: ComponentVMOf<Note>, ownership: ViewModelOwnership, save: any Command) {
         _adapter = StateObject(wrappedValue: ViewModelAdapter(vm, ownership: ownership))
+        _commandState = StateObject(wrappedValue: CommandState(save))
         self.save = save
     }
 
@@ -83,7 +100,7 @@ struct NoteView: View {
             }
             Text(adapter.vm.model.title)
             Button("Save") { save.execute() }
-                .disabled(!save.canExecute())
+                .disabled(!commandState.canExecute)
         }
         .onAppear { adapter.appeared() }
     }
@@ -171,6 +188,24 @@ final class SwiftUIRecipeTests: XCTestCase {
 
         XCTAssertEqual(saves, 1)
         XCTAssertTrue(parent.current === first, "Save must not select a sibling")
+    }
+
+    func testButtonStateFollowsTheCommandPredicate() {
+        var allowed = true
+        let save = RelayCommand.builder().predicate { allowed }.task {}.build()
+        let state = CommandState(save)
+        XCTAssertTrue(state.canExecute)
+
+        let disabled = expectation(description: "the bridged state turns off")
+        let subscription = state.$canExecute
+            .dropFirst()
+            .sink { if !$0 { disabled.fulfill() } }
+        allowed = false
+        save.raiseCanExecuteChanged()
+
+        wait(for: [disabled], timeout: 1)
+        XCTAssertFalse(state.canExecute)
+        subscription.cancel()
     }
 
     func testAnIllegalConstructIsCaughtAndLeavesTheVmSettled() throws {

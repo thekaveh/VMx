@@ -24,14 +24,14 @@ page.
 
 The family map is the quickest ownership comparison:
 
-| Family                                               | Best fit                              | Owns children  | Owns selection      | Child shape                |
-| ---------------------------------------------------- | ------------------------------------- | -------------- | ------------------- | -------------------------- |
-| [Component](component-family.md)                     | Addressable leaf                      | No             | Through parent only | None                       |
-| [Composite](composite-family.md)                     | Ordered selectable collection         | Yes            | Yes (`Current`)     | Homogeneous                |
-| [Group](group-family.md)                             | Ordered peer collection               | Yes            | No                  | Homogeneous                |
-| [Aggregate](aggregate-family.md)                     | Fixed dashboard/workspace shell       | Yes            | No                  | Heterogeneous, fixed arity |
-| [Hierarchical](hierarchical-family.md)               | Recursive tree                        | Yes            | Consumer-defined    | Recursive homogeneous      |
-| [Forwarding & Wrapper](forwarding-wrapper-family.md) | Instrumentation or selective override | Wraps inner VM | Inherited           | Same as wrapped VM         |
+| Family                                               | Best fit                              | Owns children                      | Owns selection                     | Child shape                |
+| ---------------------------------------------------- | ------------------------------------- | ---------------------------------- | ---------------------------------- | -------------------------- |
+| [Component](component-family.md)                     | Addressable leaf                      | No                                 | Through parent only                | None                       |
+| [Composite](composite-family.md)                     | Ordered selectable collection         | Yes                                | Yes (`Current`)                    | Homogeneous                |
+| [Group](group-family.md)                             | Ordered peer collection               | Yes                                | No                                 | Homogeneous                |
+| [Aggregate](aggregate-family.md)                     | Fixed dashboard/workspace shell       | Yes                                | No                                 | Heterogeneous, fixed arity |
+| [Hierarchical](hierarchical-family.md)               | Recursive tree                        | No (consumer owns child lifetimes) | Consumer-defined (`TreeSelection`) | Recursive homogeneous      |
+| [Forwarding & Wrapper](forwarding-wrapper-family.md) | Instrumentation or selective override | Wraps inner VM                     | Inherited                          | Same as wrapped VM         |
 
 ## 6.2.1.3. Lifecycle And Messaging
 
@@ -44,8 +44,9 @@ The family map is the quickest ownership comparison:
 
 At the family-selection level, the key lifecycle question is which VM owns
 children directly and therefore owns their construction, destruction, and
-property-change propagation. The linked family pages cover those rules in
-detail.
+property-change propagation. A hierarchical node does not own its children
+(see [Hierarchical](hierarchical-family.md)). The linked family pages cover
+those rules in detail.
 
 Every family that exposes disposal follows one shared at-most-once rule; parent
 cascades remain depth-first. See the [Disposal Contract](../disposal-contract.md).

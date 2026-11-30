@@ -63,7 +63,10 @@ reports the error and leaves the node retryable. Swift walks throw
 `HierarchyError.invalidFactoryOutput`, Rust walks return the error in a
 `VmxResult`, and the other flavors raise the `children` error. Only the Swift
 and Rust `children` and `isLeaf` / `is_leaf` accessors stop the process on such
-output (spec 13 §6.1).
+output (spec 13 §6.1). Swift `tryChildren()` and Rust `try_children()` return the
+error instead. `isLeaf` and `is_leaf` have no checked form: to test for a leaf
+without stopping the process, call `tryChildren()` or `try_children()`; an empty
+success means a leaf.
 
 Every node needs the application hub and dispatcher. A node built without them
 publishes its tree and property messages to a private hub that no binding
@@ -103,7 +106,9 @@ To dispose a node with its materialized descendants, walk the subtree
 depth-first. The recipe below disposes children before their parent, keeps
 going after a failed node, and rethrows the first failure, as spec 02 §7
 requires of a container. It is TypeScript; the same walk applies in every
-flavor.
+flavor. A Swift or Rust port reads `tryChildren()` or `try_children()` in place
+of `children`, so an invalid factory result returns an error instead of
+stopping the process.
 
 <!-- checked-snippet: langs/typescript/tests/unit/hierarchicalSubtreeDisposalRecipe.test.ts#dispose-subtree -->
 
@@ -221,18 +226,19 @@ hub. So a transfer to a tree on another hub also clears the selection.
 
 ## 6.2.6.7. Cross-Language Surface
 
-| Concept            | C#                                   | Python                               | TypeScript                           | Swift                                   | Rust                                       |
-| ------------------ | ------------------------------------ | ------------------------------------ | ------------------------------------ | --------------------------------------- | ------------------------------------------ |
-| Core type          | `HierarchicalVM<TModel, TVM>`        | `HierarchicalVM[TModel, TVM]`        | `HierarchicalVM<TModel, TVM>`        | `HierarchicalVM<TModel, TVM>`           | `HierarchicalVm<M, N = ()>`                |
-| Per-node state     | `TVM` subclass fields                | `TVM` subclass fields                | `TVM` subclass fields                | `TVM` subclass fields                   | `node_data()` on `N`                       |
-| Builder            | `HierarchicalVMBuilder<TModel, TVM>` | `HierarchicalVMBuilder[TModel, TVM]` | `HierarchicalVMBuilder<TModel, TVM>` | `HierarchicalVM<TModel, TVM>.builder()` | `HierarchicalVm::builder()`                |
-| Node-type builder  | `VmFactory(...)`                     | `vm_factory(...)`                    | `vmFactory(...)`                     | `vmFactory { ... }`                     | `HierarchicalVmBuilder::with_node_data(n)` |
-| Eager flag         | `EagerChildren(true)`                | `eager_children(True)`               | `eagerChildren(true)`                | `eagerChildren(true)`                   | `eager_children(true)`                     |
-| Invalidate subtree | `InvalidateSubtree()`                | `invalidate_subtree()`               | `invalidateSubtree()`                | `invalidateSubtree()`                   | `invalidate_subtree()`                     |
-| Batch attach       | `AttachMany(...)`                    | `attach_many(...)`                   | `attachMany(...)`                    | `attachMany(...)`                       | `attach_many(...)`                         |
-| Root parent key    | `BatchParentKey<TKey>.Root`          | `None`                               | `null`                               | `nil`                                   | `None`                                     |
-| Parked count       | `ParkedAttachCount`                  | `parked_attach_count`                | `parkedAttachCount`                  | `parkedAttachCount`                     | `parked_attach_count()`                    |
-| Current node       | `TreeSelection<TModel, TVM>`         | `TreeSelection[TVM]`                 | `TreeSelection<TVM>`                 | `TreeSelection<TModel, TVM>`            | `TreeSelection<M, N = ()>`                 |
+| Concept               | C#                                   | Python                               | TypeScript                           | Swift                                   | Rust                                       |
+| --------------------- | ------------------------------------ | ------------------------------------ | ------------------------------------ | --------------------------------------- | ------------------------------------------ |
+| Core type             | `HierarchicalVM<TModel, TVM>`        | `HierarchicalVM[TModel, TVM]`        | `HierarchicalVM<TModel, TVM>`        | `HierarchicalVM<TModel, TVM>`           | `HierarchicalVm<M, N = ()>`                |
+| Per-node state        | `TVM` subclass fields                | `TVM` subclass fields                | `TVM` subclass fields                | `TVM` subclass fields                   | `node_data()` on `N`                       |
+| Builder               | `HierarchicalVMBuilder<TModel, TVM>` | `HierarchicalVMBuilder[TModel, TVM]` | `HierarchicalVMBuilder<TModel, TVM>` | `HierarchicalVM<TModel, TVM>.builder()` | `HierarchicalVm::builder()`                |
+| Node-type builder     | `VmFactory(...)`                     | `vm_factory(...)`                    | `vmFactory(...)`                     | `vmFactory { ... }`                     | `HierarchicalVmBuilder::with_node_data(n)` |
+| Eager flag            | `EagerChildren(true)`                | `eager_children(True)`               | `eagerChildren(true)`                | `eagerChildren(true)`                   | `eager_children(true)`                     |
+| Invalidate subtree    | `InvalidateSubtree()`                | `invalidate_subtree()`               | `invalidateSubtree()`                | `invalidateSubtree()`                   | `invalidate_subtree()`                     |
+| Batch attach          | `AttachMany(...)`                    | `attach_many(...)`                   | `attachMany(...)`                    | `attachMany(...)`                       | `attach_many(...)`                         |
+| Root parent key       | `BatchParentKey<TKey>.Root`          | `None`                               | `null`                               | `nil`                                   | `None`                                     |
+| Parked count          | `ParkedAttachCount`                  | `parked_attach_count`                | `parkedAttachCount`                  | `parkedAttachCount`                     | `parked_attach_count()`                    |
+| Current node          | `TreeSelection<TModel, TVM>`         | `TreeSelection[TVM]`                 | `TreeSelection<TVM>`                 | `TreeSelection<TModel, TVM>`            | `TreeSelection<M, N = ()>`                 |
+| Checked children read | `Children` (throws)                  | `children` (raises)                  | `children` (throws)                  | `tryChildren()`                         | `try_children()`                           |
 
 ## 6.2.6.8. Example
 

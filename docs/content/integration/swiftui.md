@@ -15,14 +15,15 @@ publisher. The adapter forwards every relevant event into
 
 ## 9.12.2. Mapping
 
-| SwiftUI                     | VMx                                                           |
-| --------------------------- | ------------------------------------------------------------- |
-| `@StateObject` adapter      | `ObservableObject` wrapper around a `ComponentVMOf<M>`        |
-| `objectWillChange.send()`   | `propertyChanged` subscription                                |
-| `Button(action: …)`         | the domain command's `execute()`, for example a save command  |
-| `.onAppear { … }`           | construct an owned VM once; repeated appearances are no-ops   |
-| `.onDisappear { … }`        | nothing terminal: the view may appear again                   |
-| adapter released by SwiftUI | dispose an owned VM exactly once; never dispose a borrowed VM |
+| SwiftUI                     | VMx                                                                  |
+| --------------------------- | -------------------------------------------------------------------- |
+| `@StateObject` adapter      | `ObservableObject` wrapper around a `ComponentVMOf<M>`               |
+| `objectWillChange.send()`   | `propertyChanged` subscription                                       |
+| `Button(action: …)`         | the domain command's `execute()`, for example a save command         |
+| `.disabled(…)` on Save      | the command's `canExecuteChanged`, mirrored into a `@Published` flag |
+| `.onAppear { … }`           | construct an owned VM once; repeated appearances are no-ops          |
+| `.onDisappear { … }`        | nothing terminal: the view may appear again                          |
+| adapter released by SwiftUI | dispose an owned VM exactly once; never dispose a borrowed VM        |
 
 Disposal is terminal: a disposed VM cannot be constructed again, so tying
 `dispose()` to `.onDisappear` breaks any view that reappears (tabs, navigation
@@ -38,8 +39,8 @@ stacks, lazy lists). Choose an ownership policy instead:
 
 This is the exact code compiled and exercised by
 `langs/swift/Tests/VMxTests/SwiftUIRecipeTests.swift`: appear, disappear, and
-appear again; owned versus borrowed cleanup; Save; and a surfaced construction
-failure.
+appear again; owned versus borrowed cleanup; Save and its enabled state; and a
+surfaced construction failure.
 
 <!-- checked-snippet: langs/swift/Tests/VMxTests/SwiftUIRecipeTests.swift#swiftui-recipe -->
 
@@ -99,13 +100,30 @@ final class ViewModelAdapter<Model>: ObservableObject {
     }
 }
 
+/// Mirrors a command's `canExecute()` into a published flag. The flag is
+/// updated on each `canExecuteChanged` signal, so a button's enabled state
+/// follows the command's predicate.
+final class CommandState: ObservableObject {
+    @Published private(set) var canExecute: Bool
+    private var cancellable: AnyCancellable?
+
+    init(_ command: any Command) {
+        canExecute = command.canExecute()
+        cancellable = command.canExecuteChanged
+            .receive(on: RunLoop.main)
+            .sink { [weak self] in self?.canExecute = command.canExecute() }
+    }
+}
+
 struct NoteView: View {
     @StateObject private var adapter: ViewModelAdapter<Note>
+    @StateObject private var commandState: CommandState
     private let save: any Command
 
     /// `save` is the domain's save command, e.g. from a form or workspace VM.
     init(vm: ComponentVMOf<Note>, ownership: ViewModelOwnership, save: any Command) {
         _adapter = StateObject(wrappedValue: ViewModelAdapter(vm, ownership: ownership))
+        _commandState = StateObject(wrappedValue: CommandState(save))
         self.save = save
     }
 
@@ -116,7 +134,7 @@ struct NoteView: View {
             }
             Text(adapter.vm.model.title)
             Button("Save") { save.execute() }
-                .disabled(!save.canExecute())
+                .disabled(!commandState.canExecute)
         }
         .onAppear { adapter.appeared() }
     }
@@ -126,6 +144,10 @@ struct NoteView: View {
 The Save button runs the command it is given, typically the save or approve
 command of a form or workspace VM. A component's `selectCommand` only selects it
 in its parent; it persists nothing.
+
+The button's enabled state comes from `CommandState`, which follows the
+command's `canExecuteChanged` signal. Reading `canExecute()` in `body` alone does
+not refresh the button when only the predicate changes.
 
 Construction errors are not discarded with `try?`: the adapter stores them in
 `lifecycleError` so the host can show them, and later cleanup cannot mask them.

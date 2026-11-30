@@ -40,6 +40,7 @@ WPF bindings on a Dispatcher thread (`examples/csharp/wpf/RecipeHostCheck`).
 using System.ComponentModel;
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
+using VMx.Commands;
 using VMx.Components;
 using VMx.Lifecycle;
 
@@ -94,6 +95,27 @@ public sealed class BindableVm<M> : INotifyPropertyChanged, IDisposable
     /// <summary>Stops observing the VM without changing its lifecycle.</summary>
     public void Dispose() => _subscription.Dispose();
 }
+
+/// <summary>
+/// The data context for one note: the adapter that shows it and the command
+/// that the Save button runs. Both are borrowed, as the adapter is.
+/// </summary>
+public sealed class BindableScreen<M>
+{
+    /// <param name="note">The adapter that shows the note.</param>
+    /// <param name="save">The command that the Save button runs.</param>
+    public BindableScreen(BindableVm<M> note, RelayCommand save)
+    {
+        Note = note;
+        SaveCommand = save;
+    }
+
+    /// <summary>The adapter that shows the note.</summary>
+    public BindableVm<M> Note { get; }
+
+    /// <summary>The command that the Save button runs.</summary>
+    public RelayCommand SaveCommand { get; }
+}
 ```
 
 Create the adapter on the UI thread, where WPF installs its
@@ -106,10 +128,11 @@ var adapter = new BindableVm<Note>(
     vm, new SynchronizationContextScheduler(SynchronizationContext.Current!));
 ```
 
-Then in XAML: `<TextBlock Text="{Binding Model.Title}"/>`,
-`<TextBlock Text="{Binding Status}"/>`, and
-`<Button Command="{Binding SaveCommand}"/>` where `SaveCommand` is a
-`RelayCommand` exposed by your domain wrapper.
+Wrap the adapter and the domain's `RelayCommand` in a `BindableScreen<Note>`,
+and set it as the data context: `new BindableScreen<Note>(adapter, save)`. Then
+in XAML: `<TextBlock Text="{Binding Note.Model.Title}"/>`,
+`<TextBlock Text="{Binding Note.Status}"/>`, and
+`<Button Command="{Binding SaveCommand}"/>`.
 
 The four adapter rules apply on every XAML host:
 

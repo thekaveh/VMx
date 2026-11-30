@@ -2,7 +2,7 @@
 
 This tutorial walks you through building viewmodels with the VMx Python library.
 You will build a `ComponentVMOf[UserModel]`, a `RelayCommand` with a reactive
-trigger, and a `CompositeVM[TabVM]` with tab selection — all in a Python REPL,
+trigger, and a tab composite with tab selection — all in a Python REPL,
 script, or test.
 
 > For the contracts behind each type, see the [component
@@ -31,8 +31,9 @@ ______________________________________________________________________
 
 ## 3.3.2. Wire Up `MessageHub` And `RxDispatcher`
 
-Every viewmodel needs two services: a hub that carries messages between
-viewmodels and a dispatcher that knows about your event loop or UI thread.
+The viewmodels in this tutorial need two services: a hub that carries messages
+between viewmodels and a dispatcher that knows about your event loop or UI
+thread.
 
 ### 3.3.2.1. Option A — Immediate (Console / Synchronous Tests)
 
@@ -231,7 +232,7 @@ save_command.dispose()
 
 ______________________________________________________________________
 
-## 3.3.5. Build A `CompositeVM[TabVM]`
+## 3.3.5. Build A Tab Composite
 
 `CompositeVM[VM]` owns an ordered child collection and a `current` selection.
 Children are provided by a factory callable that runs lazily on the first
@@ -275,7 +276,7 @@ tabs: CompositeVM[ComponentVMOf[TabModel]] = (
     .name("tab-bar")
     .services(hub, dispatcher)
     .children(lambda: [tab1, tab2])
-    .on_construct(lambda: print("tab-bar ready"))
+    .on_construct(lambda: print("tab-bar constructing"))
     .build()
 )
 
@@ -292,9 +293,10 @@ def on_message(msg: Message) -> None:
 
 hub.messages.subscribe(on_message)
 
-# construct() cascades: the composite constructs itself then each child.
+# The hook runs while the composite is Constructing. Each child then
+# constructs, and the composite becomes Constructed after the last child.
 tabs.construct()
-# stdout: "tab-bar ready"
+# stdout: "tab-bar constructing"
 
 # Select a tab — publishes PropertyChangedMessage for "current" and
 # sets child.is_current.
@@ -313,9 +315,8 @@ ______________________________________________________________________
 
 ## 3.3.6. Lifecycle And Cleanup
 
-Every VM has five lifecycle states. Four of them form a reversible cycle,
-`DESTRUCTED → CONSTRUCTING → CONSTRUCTED → DESTRUCTING → DESTRUCTED`. The fifth
-state, `DISPOSED`, is terminal.
+The VMs in this tutorial have five lifecycle states. Four of them form a
+reversible cycle, `DESTRUCTED → CONSTRUCTING → CONSTRUCTED → DESTRUCTING → DESTRUCTED`. The fifth state, `DISPOSED`, is terminal.
 
 ```python
 from vmx.lifecycle.status import ConstructionStatus
@@ -417,7 +418,7 @@ program are in
 
 > See [Services, Messages &
 > Dispatching](../primitives/services-messages-dispatching.md) for the
-> `THR-001..THR-004` conformance rules.
+> foreground rules for property and collection changes.
 
 ______________________________________________________________________
 

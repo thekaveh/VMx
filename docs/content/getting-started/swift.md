@@ -2,7 +2,7 @@
 
 This tutorial walks you through building viewmodels with the VMx Swift
 package. You will build a `ComponentVMOf<UserModel>`, a `RelayCommand`, and a
-`CompositeVM<TabVM>` with tab selection — all in a Swift Package or playground.
+tab composite with tab selection — all in a Swift Package or playground.
 
 > The Swift source line 4.0.0 covers every library conformance ID. The
 > SwiftUI Notes Workspace flagship covers the `THEME-00x` scenario IDs. The
@@ -34,8 +34,8 @@ ______________________________________________________________________
 
 ## 3.5.2. Wire Up `MessageHub` And A `Dispatcher`
 
-Every viewmodel needs two services: a hub that carries messages between
-viewmodels and a dispatcher that knows about your scheduler pair.
+The viewmodels in this tutorial need two services: a hub that carries messages
+between viewmodels and a dispatcher that knows about your scheduler pair.
 
 ### 3.5.2.1. Option A — Immediate (Test Suites / Synchronous Scripts)
 
@@ -149,7 +149,7 @@ saveCommand.dispose()
 
 ______________________________________________________________________
 
-## 3.5.5. Build A `CompositeVM<TabVM>`
+## 3.5.5. Build A Tab Composite
 
 `CompositeVM<VM>` owns an ordered child collection and a `current`
 selection slot. Children are provided by a factory that runs on the first
@@ -201,9 +201,8 @@ ______________________________________________________________________
 
 ## 3.5.6. Lifecycle And Cleanup
 
-Every VM has five lifecycle states. Four of them form a reversible cycle,
-`destructed → constructing → constructed → destructing → destructed`. The fifth
-state, `disposed`, is terminal.
+The VMs in this tutorial have five lifecycle states. Four of them form a
+reversible cycle, `destructed → constructing → constructed → destructing → destructed`. The fifth state, `disposed`, is terminal.
 
 ```swift
 print(userVM.status)            // constructed
@@ -308,7 +307,7 @@ hub.dispose()
 
 > See [Services, Messages &
 > Dispatching](../primitives/services-messages-dispatching.md) for the
-> `THR-001..THR-004` conformance rules.
+> foreground rules for property and collection changes.
 > The Swift flavor implements the dispatcher contract; the Combine /
 > async-await integration patterns above are flavor-idiomatic.
 
