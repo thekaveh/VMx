@@ -3,7 +3,9 @@
 This tutorial walks you through building viewmodels with the VMx TypeScript
 library. You will build a `ComponentVMOf<UserModel>`, a `RelayCommand` with a
 reactive trigger, and a tab composite with tab selection — all in a Node
-script or test.
+script or test. The code blocks form one program in page order. Option A and Option B
+of section 3.4.2 are alternatives, and the later blocks use the hub and dispatcher
+of Option A.
 
 > For the contracts behind each type, see the [component
 > family](../primitives/viewmodel-families/component-family.md), [command
@@ -51,10 +53,10 @@ const dispatcher = RxDispatcher.immediate();
 
 ```ts
 import { asyncScheduler, animationFrameScheduler } from "rxjs";
-import { MessageHub, RxDispatcher } from "@thekaveh/vmx";
 
-const hub = new MessageHub();
-const dispatcher = new RxDispatcher(
+// `RxDispatcher` is imported in Option A. A UI application passes this
+// dispatcher to its viewmodels instead of `dispatcher`.
+const uiDispatcher = new RxDispatcher(
   animationFrameScheduler, // foreground — UI thread / rAF
   asyncScheduler,          // background — macro-task queue
 );
@@ -70,20 +72,12 @@ the lifecycle state machine
 (`Destructed → Constructing → Constructed → Destructing → Destructed`).
 
 ```ts
-import {
-  ComponentVMOf,
-  MessageHub,
-  PropertyChangedMessage,
-  RxDispatcher,
-} from "@thekaveh/vmx";
+import { ComponentVMOf, PropertyChangedMessage } from "@thekaveh/vmx";
 
 interface UserModel {
   name: string;
   email: string;
 }
-
-const hub = new MessageHub();
-const dispatcher = RxDispatcher.immediate();
 
 // Build the viewmodel — every builder setter returns a NEW builder (immutable).
 const userVM = ComponentVMOf.builder<UserModel>()
@@ -180,20 +174,11 @@ slot. Children are provided by a factory that runs on the first `construct()`
 call.
 
 ```ts
-import {
-  ComponentVMOf,
-  CompositeVM,
-  MessageHub,
-  PropertyChangedMessage,
-  RxDispatcher,
-} from "@thekaveh/vmx";
+import { CompositeVM } from "@thekaveh/vmx";
 
 interface TabModel {
   title: string;
 }
-
-const hub = new MessageHub();
-const dispatcher = RxDispatcher.immediate();
 
 const tab1 = ComponentVMOf.builder<TabModel>()
   .name("home-tab")
@@ -297,7 +282,9 @@ Use `observeOn` from `rxjs` to marshal:
 
 ```ts
 import { filter, observeOn } from "rxjs";
-import { PropertyChangedMessage } from "@thekaveh/vmx";
+
+// Stub for your UI code: replace it with the label update.
+const updateLabel = (msg: PropertyChangedMessage<unknown>): void => console.log(msg.propertyName);
 
 hub.messages.pipe(
   filter((m): m is PropertyChangedMessage<unknown> => m instanceof PropertyChangedMessage),
@@ -317,7 +304,7 @@ The `@thekaveh/vmx/testing` subpath supplies hermetic services and semantic
 recorders without importing Vitest or Jest:
 
 ```ts
-import { ComponentVMOf } from "@thekaveh/vmx";
+import { expect } from "vitest";
 import { createTestServices, recordPropertyChanges } from "@thekaveh/vmx/testing";
 
 const services = createTestServices();
@@ -355,7 +342,6 @@ Use the optional DevTools subpath when development diagnostics need a message
 log or an explicit state snapshot:
 
 ```ts
-import { ComponentVMOf } from "@thekaveh/vmx";
 import { connectReduxDevtools } from "@thekaveh/vmx/devtools";
 
 const editorVM = ComponentVMOf.builder<UserModel>()

@@ -2,7 +2,9 @@
 
 This tutorial walks you through building viewmodels with the VMx Swift
 package. You will build a `ComponentVMOf<UserModel>`, a `RelayCommand`, and a
-tab composite with tab selection — all in a Swift Package or playground.
+tab composite with tab selection — all in a Swift Package or playground. The code
+blocks form one program in page order. Option A and Option B of section 3.5.2 are
+alternatives, and the later blocks use the hub and dispatcher of Option A.
 
 > The Swift source line 4.0.0 covers every library conformance ID. The
 > SwiftUI Notes Workspace flagship covers the `THEME-00x` scenario IDs. The
@@ -53,8 +55,8 @@ let dispatcher = ImmediateDispatcher.INSTANCE
 ```swift
 import VMx
 
-let hub = MessageHub()
-let dispatcher = DefaultDispatcher()
+// A UI application passes uiDispatcher to its viewmodels instead of dispatcher.
+let uiDispatcher = DefaultDispatcher()
 // foreground → DispatchQueue.main
 // background → DispatchQueue.global(qos: .userInitiated)
 ```
@@ -75,9 +77,6 @@ struct UserModel: Equatable {
     let name: String
     let email: String
 }
-
-let hub = MessageHub()
-let dispatcher = ImmediateDispatcher.INSTANCE
 
 // Build the viewmodel — every builder setter returns a NEW builder (immutable).
 let userVM = try ComponentVMOf<UserModel>.builder()
@@ -161,9 +160,6 @@ import VMx
 struct TabModel: Equatable {
     let title: String
 }
-
-let hub = MessageHub()
-let dispatcher = ImmediateDispatcher.INSTANCE
 
 let tab1 = try ComponentVMOf<TabModel>.builder()
     .name("home-tab")
@@ -260,6 +256,9 @@ queue, then apply the result on main. This example builds a new viewmodel
 because section 3.5.6 disposed `userVM`.
 
 ```swift
+// Stub for your data access: replace it with a real load.
+func loadFromDatabase() -> UserModel { UserModel(name: "Loaded", email: "loaded@example.com") }
+
 let profileVM = try ComponentVMOf<UserModel>.builder()
     .name("profile")
     .model(UserModel(name: "", email: ""))

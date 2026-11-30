@@ -81,7 +81,7 @@ const tabs = CompositeVM.builder<ComponentVMOf<TabModel>>()
 
 // 4. Transition the lifecycle from Destructed → Constructed before use.
 tabs.construct();
-console.log(tabs.status);             // ConstructionStatus.Constructed
+console.log(tabs.status);             // 4 (ConstructionStatus.Constructed)
 
 tabs.current = tab2;
 console.log(tabs.current?.model.title); // "Settings"

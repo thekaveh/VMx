@@ -40,7 +40,8 @@ stacks, lazy lists). Choose an ownership policy instead:
 This is the exact code compiled and exercised by
 `langs/swift/Tests/VMxTests/SwiftUIRecipeTests.swift`: appear, disappear, and
 appear again; owned versus borrowed cleanup; Save and its enabled state; and a
-surfaced construction failure.
+surfaced construction failure. CI runs them on `macos-15` runners with the default
+Xcode and, on pushes, Xcode 16.0.
 
 <!-- checked-snippet: langs/swift/Tests/VMxTests/SwiftUIRecipeTests.swift#swiftui-recipe -->
 

@@ -3,7 +3,9 @@
 This tutorial walks you through building viewmodels with the VMx C# library.
 You will build a `ComponentVM<UserModel>`, a `RelayCommand` with a reactive
 trigger, and a tab composite with tab selection — all in a console or
-unit-test project.
+unit-test project. The code blocks form one program in page order. Option A and
+Option B of section 3.2.2 are alternatives, and the later blocks use the hub and
+dispatcher of Option A.
 
 > For the contracts behind each type, see the [component
 > family](../primitives/viewmodel-families/component-family.md), [command
@@ -68,18 +70,22 @@ using VMx.Services;
 
 var services = new ServiceCollection();
 
-// UI host: IMessageHub → singleton MessageHub,
-// IDispatcher → singleton RxDispatcher bound to SynchronizationContext.Current
-services.AddVMx();
+// Host without a SynchronizationContext (console, tests, ASP.NET Core): supply
+// a dispatcher factory.
+services.AddVMx(opts => opts.UseDispatcher(_ => RxDispatcher.Immediate()));
 
-// Host without a SynchronizationContext (ASP.NET Core, console, tests):
-// supply your own dispatcher factory instead.
-// services.AddVMx(opts => opts.UseDispatcher(_ => RxDispatcher.Immediate()));
+// UI host instead: IMessageHub → singleton MessageHub,
+// IDispatcher → singleton RxDispatcher bound to SynchronizationContext.Current
+// services.AddVMx();
 
 var provider = services.BuildServiceProvider();
-var hub        = provider.GetRequiredService<IMessageHub>();
-var dispatcher = provider.GetRequiredService<IDispatcher>();
+var diHub = provider.GetRequiredService<IMessageHub>();
+var diDispatcher = provider.GetRequiredService<IDispatcher>();
 ```
+
+The rest of this tutorial uses the `hub` and `dispatcher` of Option A. An
+application that uses the container passes `diHub` and `diDispatcher` to its
+viewmodels instead.
 
 ______________________________________________________________________
 
@@ -308,6 +314,9 @@ controls. Use `ObserveOn` to marshal:
 ```csharp
 using System.Reactive.Linq;
 
+// Stub for your UI code: replace it with the label update.
+void UpdateLabel(object msg) { }
+
 hub.Messages
    .OfType<IPropertyChangedMessage<IComponentVM>>()
    .ObserveOn(dispatcher.Foreground)     // marshal to UI thread
@@ -327,6 +336,9 @@ ComponentVM<UserModel> profileVM =
         .Model(new UserModel("", ""))
         .Services(hub, dispatcher)
         .Build();
+
+// Stub for your data access: replace it with a real load.
+UserModel LoadFromDatabase() => new UserModel("Loaded", "loaded@example.com");
 
 Observable
     .Start(() => LoadFromDatabase(), dispatcher.Background)
