@@ -242,7 +242,7 @@ from dataclasses import dataclass
 
 from vmx.components import ComponentVMOf
 from vmx.composites import CompositeVM
-from vmx.messages import Message, PropertyChangedMessage
+from vmx.messages import PropertyChangedMessage, when_property_changed
 from vmx.services import MessageHub, RxDispatcher
 
 @dataclass(frozen=True)
@@ -277,17 +277,12 @@ tabs: CompositeVM[ComponentVMOf[TabModel]] = (
 )
 
 # Watch for current-selection changes via the hub.
-def on_message(msg: Message) -> None:
-    if (
-        isinstance(msg, PropertyChangedMessage)
-        and msg.sender is tabs
-        and msg.property_name == "current"
-    ):
-        title = tabs.current.model.title if tabs.current else "(none)"
-        print(f"Selected tab: {title}")
+def on_current(_: PropertyChangedMessage[object]) -> None:
+    title = tabs.current.model.title if tabs.current else "(none)"
+    print(f"Selected tab: {title}")
 
 
-hub.messages.subscribe(on_message)
+when_property_changed(hub, tabs, "current").subscribe(on_current)
 
 # The hook runs while the composite is Constructing. Each child then
 # constructs, and the composite becomes Constructed after the last child.

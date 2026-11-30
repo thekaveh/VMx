@@ -46,12 +46,11 @@ of the exact pin in the fixture's `package.json`. The store uses only the
 ```ts
 // vmStore.ts
 import { readable, type Readable } from "svelte/store";
-import { filter } from "rxjs";
 import {
   type ComponentVMOf,
   type ICommand,
   type IMessageHub,
-  PropertyChangedMessage,
+  whenPropertyChanged,
 } from "@thekaveh/vmx";
 
 /**
@@ -78,14 +77,7 @@ export function vmStore<M, K extends keyof ComponentVMOf<M>>(
   property: K,
 ): Readable<ComponentVMOf<M>[K]> {
   return readable(vm[property], (set) => {
-    const subscription = hub.messages
-      .pipe(
-        filter(
-          (m): m is PropertyChangedMessage<unknown> =>
-            m instanceof PropertyChangedMessage && m.sender === vm && m.propertyName === property,
-        ),
-      )
-      .subscribe(() => set(vm[property]));
+    const subscription = whenPropertyChanged(hub, vm, property).subscribe(() => set(vm[property]));
     try {
       // Read after subscribing, so a change in between is not lost.
       set(vm[property]);
@@ -138,12 +130,11 @@ with changing inputs:
 
 ```svelte
 <script lang="ts">
-  import { filter } from "rxjs";
   import {
-    PropertyChangedMessage,
     type ComponentVMOf,
     type ICommand,
     type IMessageHub,
+    whenPropertyChanged,
   } from "@thekaveh/vmx";
   import type { Note } from "./note";
 
@@ -165,18 +156,9 @@ with changing inputs:
     // Reading `vm` and `hub` here re-runs the effect, after its cleanup,
     // whenever either input changes.
     const source = vm;
-    const subscription = hub.messages
-      .pipe(
-        filter(
-          (m) =>
-            m instanceof PropertyChangedMessage &&
-            m.sender === source &&
-            m.propertyName === "model",
-        ),
-      )
-      .subscribe(() => {
-        note = { model: source.model };
-      });
+    const subscription = whenPropertyChanged(hub, source, "model").subscribe(() => {
+      note = { model: source.model };
+    });
     // Catch up with changes made between the render and the subscription.
     note = { model: source.model };
     return () => subscription.unsubscribe();

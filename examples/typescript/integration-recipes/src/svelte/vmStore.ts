@@ -1,11 +1,10 @@
 // vmStore.ts
 import { readable, type Readable } from "svelte/store";
-import { filter } from "rxjs";
 import {
   type ComponentVMOf,
   type ICommand,
   type IMessageHub,
-  PropertyChangedMessage,
+  whenPropertyChanged,
 } from "@thekaveh/vmx";
 
 /**
@@ -32,14 +31,7 @@ export function vmStore<M, K extends keyof ComponentVMOf<M>>(
   property: K,
 ): Readable<ComponentVMOf<M>[K]> {
   return readable(vm[property], (set) => {
-    const subscription = hub.messages
-      .pipe(
-        filter(
-          (m): m is PropertyChangedMessage<unknown> =>
-            m instanceof PropertyChangedMessage && m.sender === vm && m.propertyName === property,
-        ),
-      )
-      .subscribe(() => set(vm[property]));
+    const subscription = whenPropertyChanged(hub, vm, property).subscribe(() => set(vm[property]));
     try {
       // Read after subscribing, so a change in between is not lost.
       set(vm[property]);
