@@ -24,4 +24,13 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\VMx\VMx.csproj" />
   </ItemGroup>
+
+  <!--
+    The README §3.2 sample is checked from VMx.Tests/Integration, a docs.yml
+    watch path. Compile that file here too, so the sample is proven against
+    this consumer's public surface.
+  -->
+  <ItemGroup>
+    <Compile Include="..\VMx.Tests\Integration\SubclassingRecipeTests.cs" Link="SubclassingRecipeTests.cs" />
+  </ItemGroup>
 </Project>

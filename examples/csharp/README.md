@@ -76,7 +76,9 @@ A todo app that wires VMx into a WPF view. Demonstrates:
 - `TodoItemVM` *composes* a `ComponentVM<TodoItem>` instead of subclassing
   it. It exposes `Title`, `Done`, and `ToggleDoneCommand` for the item
   template. Use this composition pattern when the view needs properties that
-  are not part of the model.
+  are not part of the model. It is a view adapter, never a container child:
+  a view-model with behavior derives from the component base instead (see
+  [`langs/csharp/README.md`](../../langs/csharp/README.md), section 3.2).
 - `MainWindowViewModel` holds an `ObservableCollection<TodoItemVM>` that is
   bound to the ListBox. Its VMx `RelayCommand` (`AddCommand`) runs a task that
   calls the public `AddItem(string)`. The Add button binds

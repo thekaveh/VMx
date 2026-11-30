@@ -363,11 +363,8 @@ public final class WorkspaceVM {
         // centre pane, bind the right-pane editor.  When selection clears
         // (e.g. the selected note is deleted), unbind so no ghost data lingers.
         // Foreground-marshalled per THR-001.
-        _currentNoteSubscription = hub.messages
-            .compactMap { $0 as? PropertyChangedMessage }
-            .filter { [weak notesView] m in
-                m.sender === notesView && m.propertyName == "current"
-            }
+        _currentNoteSubscription = hub
+            .whenPropertyChanged(notesView, "current")
             .sink { [weak self] _ in
                 guard let self else { return }
                 self._dispatcher.scheduleForeground { [weak self] in
@@ -386,11 +383,8 @@ public final class WorkspaceVM {
         // a construct-time bind and a user click on the same notebook don't
         // trigger two concurrent loads.  Fire-and-forgets a Task for the async
         // bind so the foreground handler returns immediately.
-        _notebookSubscription = hub.messages
-            .compactMap { $0 as? PropertyChangedMessage }
-            .filter { [weak notebooks] m in
-                m.sender === notebooks && m.propertyName == "current"
-            }
+        _notebookSubscription = hub
+            .whenPropertyChanged(notebooks, "current")
             .sink { [weak self] _ in
                 guard let self else { return }
                 self._dispatcher.scheduleForeground { [weak self] in

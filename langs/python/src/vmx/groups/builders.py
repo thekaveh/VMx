@@ -27,7 +27,7 @@ VM = TypeVar("VM", bound=_ComponentVMBase)
 class GroupVMBuilder(Generic[VM]):
     """Immutable fluent builder for :class:`GroupVM`.
 
-    Required fields: ``name``, ``services(hub, dispatcher)``.
+    Required fields: ``name``, ``services(hub, dispatcher)``, ``children(factory)``.
 
     Usage::
 
