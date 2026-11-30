@@ -111,7 +111,7 @@ public sealed class ComponentVMBuilder<M>
 
     /// <summary>
     /// Sets the required Services by resolving <see cref="IMessageHub"/> and
-    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/> (VMX-021).
+    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/>.
     /// Use with <c>services.AddVMx()</c>.
     /// </summary>
     public ComponentVMBuilder<M> Services(IServiceProvider serviceProvider)
@@ -258,7 +258,7 @@ public sealed class ComponentVMBuilder
 
     /// <summary>
     /// Sets the required Services by resolving <see cref="IMessageHub"/> and
-    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/> (VMX-021).
+    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/>.
     /// Use with <c>services.AddVMx()</c>.
     /// </summary>
     public ComponentVMBuilder Services(IServiceProvider serviceProvider)
@@ -404,7 +404,7 @@ public sealed class ReadonlyComponentVMBuilder<M>
 
     /// <summary>
     /// Sets the required Services by resolving <see cref="IMessageHub"/> and
-    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/> (VMX-021).
+    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/>.
     /// Use with <c>services.AddVMx()</c>.
     /// </summary>
     public ReadonlyComponentVMBuilder<M> Services(IServiceProvider serviceProvider)

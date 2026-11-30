@@ -108,7 +108,7 @@ interface ForegroundTracking {
 /** One lifecycle phase: the transient status it publishes, its rollback status and its hook. */
 interface PhaseSpec {
   readonly transient: ConstructionStatus;
-  /** The status a failed phase returns to: the prior settled status (VMX-007). */
+  /** The status a failed phase returns to: the prior settled status (spec/02-lifecycle.md §2.5). */
   readonly rollback: ConstructionStatus;
   readonly hook: () => void;
 }
@@ -557,7 +557,7 @@ export abstract class ComponentVMBase {
   /**
    * Run one synchronous phase: publish the transient status, then run the hook.
    * Returns null without running the hook when the VM is disposing or disposed.
-   * A failing hook publishes the rollback status and rethrows (VMX-007).
+   * A failing hook publishes the rollback status and rethrows (spec/02-lifecycle.md §2.5).
    */
   #runPhase(spec: PhaseSpec): { readonly deferred: DeferredLifecycle | null } | null {
     this.#publishTransient(spec);
@@ -710,7 +710,7 @@ export abstract class ComponentVMBase {
    * continuation failure is rethrown after every continuation has run, so it
    * surfaces from the work that published this VM's terminal status — for a
    * background VM, the dispatcher's scheduled work, as a throwing background
-   * hook does (VMX-049) — instead of from inside a propertyChanged subscriber,
+   * hook does — instead of from inside a propertyChanged subscriber,
    * where rxjs would report it as an unhandled error.
    */
   #releaseInFlight(): void {
@@ -1306,9 +1306,9 @@ export abstract class ComponentVMBase {
   }
 
   /**
-   * Roll a failed background hook back to `rollback` on the foreground (VMX-025;
-   * `_setStatus` re-checks Disposed), clear the in-flight guard, and surface
-   * `error`.
+   * Roll a failed background hook back to `rollback` on the foreground
+   * (spec/11-threading.md §3; `_setStatus` re-checks Disposed), clear the
+   * in-flight guard, and surface `error`.
    */
   #rollBackFailedBackgroundHook(rollback: ConstructionStatus, error: unknown): void {
     this.#surfaceRollbackFailure(() => {
@@ -1335,7 +1335,7 @@ export abstract class ComponentVMBase {
    *   `error`, and it throws the error after the flush drains.
    * - A hook failure (`onBackground`) with separate schedulers throws `error`
    *   on the background, as #842 does. asyncScheduler reports it as an
-   *   unobserved async throw (VMX-049).
+   *   unobserved async throw.
    * - Otherwise `#throwAfterCountedActions` throws `error` on the foreground.
    */
   #surfaceRollbackFailure(restore: () => void, error: unknown, onBackground: boolean): void {

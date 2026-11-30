@@ -312,7 +312,7 @@ export class FormVM<TM> {
    * Observable that surfaces the error thrown by the persister when the approve
    * COMMAND (`approveCommand.execute()`) fails. That path is fire-and-forget
    * (`RelayCommand.execute` is `void`), so a rejection cannot propagate to the
-   * caller — it is emitted here instead of being swallowed (VMX-008). The
+   * caller — it is emitted here instead of being swallowed. The
    * awaitable {@link approveAsync} path keeps its throw behavior; await it
    * directly to handle the failure inline. Completes on {@link dispose}.
    */

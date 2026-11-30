@@ -163,7 +163,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
 
         The backing Subject is sealed behind ``as_observable`` so external
         callers can only subscribe — never ``on_next``/``dispose`` the internal
-        stream (VMX-013). The public type is ``Observable`` (was ``Subject``).
+        stream. The public type is ``Observable`` (was ``Subject``).
         """
         return self._collection_changed_subject.pipe(ops.as_observable())
 
@@ -476,7 +476,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
             item._set_parent(None)
         return item
 
-    # ── Batch + auto-construct (spec v1.1) ──────────────────────────────────
+    # ── Batch + auto-construct (spec/07-group-vm.md §4, §5) ──
 
     def batch_update(self) -> BatchUpdateHandle:
         """Open a ref-counted batch suppressing per-mutation events.
@@ -814,7 +814,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         """Construct a :class:`GroupVM` from keyword options in one call.
 
         An additive alternative to :class:`~vmx.groups.builders.GroupVMBuilder`
-        (ADR-0055 / VMX-020). Delegates to that builder, so required-field
+        (ADR-0055; spec/10-builders.md §7). Delegates to that builder, so required-field
         validation (``BuilderValidationError`` on a missing
         ``name``/``hub``/``dispatcher``/``children``) and the resulting VM are identical to
         the fluent path. ``children`` is required (pass ``lambda: ()`` for an

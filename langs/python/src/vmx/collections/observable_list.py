@@ -232,7 +232,7 @@ class ObservableList(Generic[T]):
     # ── Disposal ──────────────────────────────────────────────────────────────
 
     def dispose(self) -> None:
-        """Complete and dispose every backing Subject. Idempotent (VMX-096).
+        """Complete and dispose every backing Subject. Idempotent (spec/01-concepts.md §4).
 
         After disposal the list no longer emits; subscribing to the (now
         completed) streams behaves like any disposed reactivex Subject.
@@ -312,8 +312,8 @@ class ReadOnlyObservableList(Generic[T]):
     Exposes the query surface (``count``, length, iteration, indexing,
     containment) and the granular observable streams, but **none** of the
     mutation methods. A consumer handed this view can observe the list but
-    cannot mutate it — so it cannot desync state the owner maintains in lockstep
-    (VMX-014). The view reads through to the live source, so it always reflects
+    cannot mutate it — so it cannot desync state the owner maintains in lockstep.
+    The view reads through to the live source, so it always reflects
     the current contents.
     """
 

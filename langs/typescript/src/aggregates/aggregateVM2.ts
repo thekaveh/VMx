@@ -47,7 +47,7 @@ export class AggregateVM2<VM1 extends ComponentVMBase, VM2 extends ComponentVMBa
   get component2(): VM2 | null { return this.#component2; }
 
   /**
-   * VMX-023: component slots in declaration order (null slots omitted). Tree
+   * Component slots in declaration order (null slots omitted). Tree
    * traversal uses this typed accessor instead of `component${i}` reflection.
    */
   components(): readonly ComponentVMBase[] {

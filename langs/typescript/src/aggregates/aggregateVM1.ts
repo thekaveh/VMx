@@ -41,7 +41,7 @@ export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
   }
 
   /**
-   * VMX-023: the component slots in declaration order (null slots — before
+   * The component slots in declaration order (null slots — before
    * construct() or after a slot is cleared — are omitted). Tree traversal uses
    * this typed accessor instead of reflecting over `component${i}` name
    * strings, so traversal is never silently bounded to a fixed arity.

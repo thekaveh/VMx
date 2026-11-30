@@ -164,7 +164,7 @@ export abstract class HierarchicalVM<
   // ── CRTP self-reference ──────────────────────────────────────────────────
 
   /**
-   * VMX-084: the concrete-subclass (CRTP) view of `this`. The recursive
+   * The concrete-subclass (CRTP) view of `this`. The recursive
    * constraint `TVM extends HierarchicalVM<TModel, TVM>` guarantees `this` IS a
    * TVM at runtime, but TypeScript cannot prove it through the abstract base —
    * so the one unavoidable `as unknown as TVM` lives here, instead of being

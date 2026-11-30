@@ -273,7 +273,8 @@ internal static class ContainerMembership
 
 /// <summary>
 /// The ref-counted collection-change batch shared by composites and groups
-/// (spec v1.1). A change inside an open batch only marks it dirty; the
+/// (spec/06-composite-vm.md §4.1, spec/07-group-vm.md §5). A change inside an open batch
+/// only marks it dirty; the
 /// outermost close delivers one <c>Reset</c> if any change occurred.
 /// The depth and the dirty flag change under one lock, so batches opened and
 /// closed on several threads keep an exact depth, and a change that marks the
@@ -594,7 +595,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     // ── Current selection ─────────────────────────────────────────────────────
     private VM? _current;
 
-    // ── Batch-update state (spec v1.1) ────────────────────────────────────────
+    // ── Batch-update state (spec/06-composite-vm.md §4.1) ──
     private readonly ContainerBatch _batch;
 
     // Collects the children population started constructing (see OnConstruct).

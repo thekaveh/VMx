@@ -303,7 +303,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
         The backing Subject is sealed behind ``as_observable`` so external
         callers can only subscribe — never ``on_next``/``dispose`` the internal
-        stream (VMX-013).
+        stream.
         """
         return self._collection_changed_subject.pipe(ops.as_observable())
 
@@ -816,7 +816,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             self._current = None
         return item, was_current
 
-    # ── Batch + auto-construct (spec v1.1) ────────────────────────────────────
+    # ── Batch + auto-construct (spec/06-composite-vm.md §4.1, §5.1) ──
 
     def batch_update(self) -> BatchUpdateHandle:
         """Open a ref-counted batch suppressing per-mutation events.
@@ -1556,7 +1556,7 @@ class CompositeVM(Generic[VM], _CompositeVMBase[VM]):
     ) -> CompositeVM[VM]:
         """Construct a :class:`CompositeVM` from keyword options in one call.
 
-        An additive alternative to :meth:`builder` (ADR-0055 / VMX-020).
+        An additive alternative to :meth:`builder` (ADR-0055; spec/10-builders.md §7).
         Delegates to :class:`CompositeVMBuilder`, so required-field validation
         (``BuilderValidationError`` on a missing ``name``/``hub``/``dispatcher``/
         ``children``)

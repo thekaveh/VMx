@@ -5,7 +5,7 @@ namespace VMx.Builders;
 
 /// <summary>
 /// Shared resolution helper backing the <c>Services(IServiceProvider)</c> builder
-/// overloads (VMX-021). Resolves <see cref="IMessageHub"/> and
+/// overloads. Resolves <see cref="IMessageHub"/> and
 /// <see cref="IDispatcher"/> from a DI container via the framework-agnostic
 /// <see cref="IServiceProvider"/> contract, so the core library needs no
 /// dependency on a specific DI package. Pair with
