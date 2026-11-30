@@ -14,7 +14,7 @@ sections:
     source: docs/content/installation.md
   - id: quickstart
     number: "3"
-    title: Quickstart
+    title: Getting Started
     children:
       - id: quickstart-overview
         number: "3.1"
@@ -40,10 +40,6 @@ sections:
         number: "3.6"
         title: Getting Started with VMx — Rust
         source: docs/content/getting-started/rust.md
-      - id: upgrading-typescript
-        number: "3.7"
-        title: Upgrading TypeScript and React Consumers
-        source: docs/content/getting-started/upgrading-typescript.md
   - id: core-concepts
     number: "4"
     title: Core Concepts
@@ -292,6 +288,10 @@ sections:
         number: "9.12"
         title: SwiftUI Integration
         source: docs/content/integration/swiftui.md
+      - id: upgrading-typescript
+        number: "9.13"
+        title: Upgrading TypeScript and React Consumers
+        source: docs/content/getting-started/upgrading-typescript.md
   - id: specification-conformance
     number: "10"
     title: Specification & Conformance

@@ -159,7 +159,8 @@ The public API lives under the `VMx.*` namespaces:
 | ------------------------------- | ------------------------------------------------- |
 | `ComponentVM` / `<M>`           | Leaf viewmodel (non-modeled / modeled)            |
 | `ReadonlyComponentVM<M>`        | Leaf VM with read-only model                      |
-| `CompositeVM<VM>` / `<M,VM>`    | Ordered collection of children + current slot     |
+| `CompositeVM<VM>` / `CompositeVMOfM<M, VM>` | Ordered collection of children + current slot |
+| `FilteredCompositeVM<VM>`       | Composite that filters its children by a predicate (spec/06) |
 | `GroupVM<VM>`                   | Collection without current selection              |
 | `IVmCollection<VM>`            | Shared group/composite collection + atomic move   |
 | `ISelectableVmCollection<VM>`  | Composite-only current-selection extension        |
@@ -192,7 +193,9 @@ The public API lives under the `VMx.*` namespaces:
 | `TreeStructureChangedMessage`   | Tree-structural-change notification   |
 | `TreeSelection<TModel, TVM>`    | One current node per tree; clears when it leaves the tree |
 | `FormVM<TM>` / `IFormPersister<TM>` | Snapshot/revert form lifecycle    |
+| `DiscriminatorVM<TKey>`         | Single active-key coordinator (spec/22)           |
 | `IDialogService` / `NullDialogService` | File/confirm/notify dialogs + null |
+| `ModalVM<T>`                    | Result-bearing modal viewmodel base (spec/19)     |
 | `ServicedObservableCollection<T>` | Complete local-before-hub mutation surface |
 | `KeyedServicedObservableCollection<TKey, TItem>` | Ordered serviced surface plus captured-key index |
 | `IObservableMembershipSource<T>` / `AggregateChangeStream<T>` | Dynamic membership-and-item fan-in with provenance |
@@ -265,9 +268,9 @@ example apps. See [`spec/12-conformance.md`](../../spec/12-conformance.md).
 ```bash
 # From this directory
 dotnet restore VMx.sln --locked-mode
-dotnet build
-dotnet test
-dotnet format --verify-no-changes
+dotnet build VMx.sln -c Release
+dotnet test VMx.sln -c Release --no-build
+dotnet format VMx.sln --verify-no-changes
 ```
 
 Central package versions live in [`Directory.Packages.props`](Directory.Packages.props);

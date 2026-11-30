@@ -113,7 +113,10 @@ uv add vmx
 `.product(name: "VMx", package: "vmx")`:
 
 ```swift
-.package(url: "https://github.com/thekaveh/VMx.git", from: "3.24.0")
+platforms: [.iOS(.v16), .macOS(.v13), .tvOS(.v16), .watchOS(.v9)],
+dependencies: [
+    .package(url: "https://github.com/thekaveh/VMx.git", from: "3.24.0")
+],
 ```
 
 **TypeScript** (npm), with the optional official React bindings:
