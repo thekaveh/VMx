@@ -81,7 +81,7 @@ def scrape_swift_conformance_ids(directory: Path) -> set[str]:
     """Scrape Swift conformance IDs from doc-comment markers.
 
     A marker is a line where `///` or `//` is immediately followed (with optional
-    whitespace) by a conformance ID of the form `[A-Z]{3,5}-NNN`.  This matches
+    whitespace) by a conformance ID of the form `[A-Z]{3,6}-NNN`.  This matches
     the Swift test convention of annotating each test function with:
 
         /// LIFE-001 — description
