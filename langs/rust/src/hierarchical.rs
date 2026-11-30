@@ -166,6 +166,37 @@ struct HierarchicalVmInner<M: Clone + PartialEq + Send + Sync + 'static, N: Send
     expansion: OnceLock<ExpandableState>,
 }
 
+impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Drop
+    for HierarchicalVmInner<M, N>
+{
+    /// Releases the subtree without recursion (#2204). A plain drop releases
+    /// each child inside its parent's drop, one stack frame per level. Here the
+    /// children and parked items move onto one work list, and each node is
+    /// emptied before it drops. A node that another handle still holds keeps
+    /// its subtree until that handle is dropped.
+    fn drop(&mut self) {
+        let mut pending = take_child_handles(self);
+        while let Some(node) = pending.pop() {
+            if let Ok(inner) = Arc::try_unwrap(node.inner) {
+                pending.extend(take_child_handles(&inner));
+                // `inner` drops here with no children left, so it does not recurse.
+            }
+        }
+    }
+}
+
+/// Moves a node's child and parked-item handles out of it, so that the caller
+/// can drop them one at a time.
+fn take_child_handles<M, N>(inner: &HierarchicalVmInner<M, N>) -> Vec<HierarchicalVm<M, N>>
+where
+    M: Clone + PartialEq + Send + Sync + 'static,
+    N: Send + Sync + 'static,
+{
+    let mut handles = lock(&inner.children).take().unwrap_or_default();
+    handles.append(&mut lock(&inner.parked_attach_items));
+    handles
+}
+
 impl<M: Clone + PartialEq + Send + Sync + 'static> HierarchicalVm<M> {
     /// Creates a leaf-like VM whose children factory initially returns no children.
     pub fn new(name: impl Into<String>, model: M) -> Self {

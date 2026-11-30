@@ -228,6 +228,14 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   behavior changes. The regression test is
   `a_node_subscribes_to_its_hub_only_for_its_own_commands` in `hierarchical.rs`.
 
+- Dropping the root of a deep `HierarchicalVm` chain no longer overflows the
+  stack. Before, each node dropped its children inside its own drop, so a
+  chain of N levels recursed N times, and a 10,000-level chain aborted the
+  process (#2204). The drop now moves the children onto a work list. No public
+  behavior changes. The regression test is
+  `deep_chain_root_drop_does_not_overflow_the_stack` in
+  `langs/rust/tests/deep_tree.rs`.
+
 ## [0.36.0] — unreleased source version
 
 0.36.0 implements spec 3.30.0.
