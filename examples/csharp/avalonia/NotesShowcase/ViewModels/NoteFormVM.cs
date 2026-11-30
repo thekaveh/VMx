@@ -37,7 +37,6 @@ public sealed class NoteFormVM : ComponentVMBase, IReconstructable
     private bool _ownDisposed;
     private readonly Subject<System.Reactive.Unit> _canExecuteTrigger = new();
     private readonly Subject<NoteModel> _onSaved = new();
-    private readonly IDispatcher _dispatcher;
     private readonly DiscriminatorVM<string> _editorMode = new("edit");
     private readonly IDisposable _editorModeSub;
     private readonly SearchableState<string> _tagSearch;
@@ -250,7 +249,7 @@ public sealed class NoteFormVM : ComponentVMBase, IReconstructable
     {
         _onSaved.OnNext(saved);
         // OnApproved can arrive off the UI thread; BindTo raises INPC.
-        _dispatcher.Foreground.Schedule(() => AdoptSaved(source, saved));
+        Dispatcher.Foreground.Schedule(() => AdoptSaved(source, saved));
     }
 
     /// <summary>
@@ -326,7 +325,7 @@ public sealed class NoteFormVM : ComponentVMBase, IReconstructable
         // EmitDraftChanges raises INPC into live XAML bindings, so marshal
         // (live binding). The toast names the saved note, not the current
         // snapshot: the user may have selected another note mid-save.
-        _dispatcher.Foreground.Schedule(() =>
+        Dispatcher.Foreground.Schedule(() =>
         {
             if (_ownDisposed) return; // queued tail may outlive the VM
             EmitDraftChanges();
@@ -587,7 +586,6 @@ public sealed class NoteFormVM : ComponentVMBase, IReconstructable
     {
         _repo = repo;
         _notificationHub = notificationHub;
-        _dispatcher = dispatcher;
         _tagSearch = new SearchableState<string>(
             items: () => _tagCatalog,
             predicate: (tag, term) =>

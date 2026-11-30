@@ -53,7 +53,11 @@ export class ForwardingCompositeVM<VM extends ComponentVMBase> extends Component
     setForwardingParent(this, this._wrapped, parent);
   }
 
-  override _setIsCurrent(value: boolean): void { this._wrapped._setIsCurrent(value); }
+  /** @deprecated Forwards `ComponentVMBase._setIsCurrent` to the wrapped composite. */
+  override _setIsCurrent(value: boolean): void {
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- the decorator forwards the deprecated member unchanged
+    this._wrapped._setIsCurrent(value);
+  }
   override _commitIsCurrent(value: boolean): boolean { return this._wrapped._commitIsCurrent(value); }
   override _publishIsCurrent(): void { this._wrapped._publishIsCurrent(); }
 

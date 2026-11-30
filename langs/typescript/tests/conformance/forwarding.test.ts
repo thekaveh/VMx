@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   ComponentVMOf,
   CompositeVM,
@@ -366,6 +366,47 @@ describe("FWD-003", () => {
     expect(fwd.snapshot()).toEqual([vm2, vm1]);
     expect(membershipChanges).toBe(1);
     membership.unsubscribe();
+  });
+
+  it("ForwardingCompositeVM forwards the eleven lifecycle and selection methods to the wrapped composite", () => {
+    const hub = makeHub();
+    const disp = makeDispatcher();
+    const vm1 = ComponentVM.builder().name("vm1").services(hub, disp).build();
+    const composite = CompositeVM.builder<ComponentVM>()
+      .name("composite")
+      .services(hub, disp)
+      .children(() => [vm1])
+      .build();
+    const fwd = new ForwardingCompositeVM(composite);
+    const spies = {
+      canConstruct: vi.spyOn(composite, "canConstruct").mockReturnValue(true),
+      construct: vi.spyOn(composite, "construct").mockImplementation(() => {}),
+      canDestruct: vi.spyOn(composite, "canDestruct").mockReturnValue(true),
+      destruct: vi.spyOn(composite, "destruct").mockImplementation(() => {}),
+      canReconstruct: vi.spyOn(composite, "canReconstruct").mockReturnValue(true),
+      reconstruct: vi.spyOn(composite, "reconstruct").mockImplementation(() => {}),
+      dispose: vi.spyOn(composite, "dispose").mockImplementation(() => {}),
+      canSelect: vi.spyOn(composite, "canSelect").mockReturnValue(true),
+      select: vi.spyOn(composite, "select").mockImplementation(() => {}),
+      canDeselect: vi.spyOn(composite, "canDeselect").mockReturnValue(true),
+      deselect: vi.spyOn(composite, "deselect").mockImplementation(() => {}),
+    };
+
+    expect(fwd.canConstruct()).toBe(true);
+    fwd.construct();
+    expect(fwd.canDestruct()).toBe(true);
+    fwd.destruct();
+    expect(fwd.canReconstruct()).toBe(true);
+    fwd.reconstruct();
+    fwd.dispose();
+    expect(fwd.canSelect()).toBe(true);
+    fwd.select();
+    expect(fwd.canDeselect()).toBe(true);
+    fwd.deselect();
+
+    for (const spy of Object.values(spies)) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
   });
 });
 

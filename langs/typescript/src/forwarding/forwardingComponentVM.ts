@@ -103,8 +103,12 @@ export class ForwardingComponentVM<M> extends ComponentVMBase implements ICompon
   }
   get reconstructCommand(): RelayCommand { return this._wrapped.reconstructCommand as RelayCommand; }
 
+  /** @deprecated Forwards `ComponentVMBase._setIsCurrent` to the wrapped VM. */
   override _setIsCurrent(value: boolean): void {
-    if (this._wrapped instanceof ComponentVMBase) this._wrapped._setIsCurrent(value);
+    if (this._wrapped instanceof ComponentVMBase) {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- the decorator forwards the deprecated member unchanged
+      this._wrapped._setIsCurrent(value);
+    }
   }
 
   override _commitIsCurrent(value: boolean): boolean {

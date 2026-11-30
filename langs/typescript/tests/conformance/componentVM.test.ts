@@ -538,8 +538,8 @@ describe("VMX-006", () => {
       if (m instanceof PropertyChangedMessage) propNames.push(m.propertyName);
     });
 
-    // Internal selection hook the parent normally drives.
-    vm._setIsCurrent(true);
+    // The two steps a composite runs for a selection change: commit, then publish.
+    if (vm._commitIsCurrent(true)) vm._publishIsCurrent();
 
     // spec/02 invariant 3 — Disposed is terminal: no PropertyChangedMessage leaks.
     expect(propNames).not.toContain("isCurrent");

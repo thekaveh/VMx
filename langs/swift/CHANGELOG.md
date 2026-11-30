@@ -236,6 +236,12 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Fixed
 
+- `CompositeVM` and `GroupVM` guard their batch level and dirty flag with one lock,
+  so batches that open and close on several threads keep an exact level, and a
+  change that races the outermost close still produces its one reset (#2289; the
+  same race was fixed in C# by #1344). Before, two closes at once could leave the
+  level above zero, which suppressed later change notices.
+
 - A cancelled delayed action releases the captures it holds when it is cancelled,
   not at its due time. This covers `DelayedTask` and the notification timers
   (#2324). Before, a cancelled action stayed alive in the scheduler until its
