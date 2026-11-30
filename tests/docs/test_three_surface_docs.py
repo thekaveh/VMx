@@ -1920,3 +1920,27 @@ def test_table_code_pipe_check_rejects_pipes_in_code_spans(tmp_path: Path) -> No
         "docs/content/page.md:3",
         "docs/content/page.md:4",
     ]
+
+
+def test_example_pages_name_existing_source_files() -> None:
+    for name in ("editor-mode-discriminator-vm.md", "tag-autocomplete-searchable-state.md"):
+        text = (ROOT / "docs/content/examples" / name).read_text(encoding="utf-8")
+        parts = re.split(r"^## [\d.]+ Where It Lives$", text, maxsplit=1, flags=re.M)
+        assert len(parts) == 2, name
+        paths = re.findall(r"`(examples/[^`]+)`", parts[1].split("\n## ", 1)[0])
+        assert len(paths) == 4, name
+        for path in paths:
+            assert (ROOT / path).is_file(), path
+
+
+def test_examples_start_here_follows_manifest_order() -> None:
+    manifest = load_manifest(ROOT / "docs/manifest.yaml", ROOT)
+    order = [
+        section.source.name
+        for section in manifest.pages()
+        if section.source is not None and section.source.parent == Path("docs/content/examples")
+    ]
+    text = (ROOT / "docs/content/examples/index.md").read_text(encoding="utf-8")
+    start = text.split("Start Here", 1)[1].split("\n## ", 1)[0]
+    listed = re.findall(r"\]\(([\w-]+\.md)\)", start)
+    assert listed == sorted(listed, key=order.index)
