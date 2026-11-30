@@ -282,11 +282,9 @@ completes the underlying Rx subject. The threading examples below still use the
 hub, so the full shutdown sequence appears at the end of section 3.2.7.
 
 The C#-specific `ConstructAsync()`, `DestructAsync()`, and
-`ReconstructAsync()` methods complete after terminal lifecycle publication. If
-a background hook or deferred child cascade fails, the VM publishes its
-transactional rollback first and the returned task then faults with the
-original exception (ADR-0109). If terminal disposal wins the race, the waiter
-completes at `Disposed` and the abandoned transition cannot overwrite it.
+`ReconstructAsync()` methods complete after terminal lifecycle publication.
+Their failure and disposal-race rules are in
+[Lifecycle & Messaging](../architecture/lifecycle-messaging.md#543-c-async-lifecycle-methods).
 
 > See [Lifecycle & Messaging](../architecture/lifecycle-messaging.md) for the
 > transition table, the error of a refused operation, and the callback

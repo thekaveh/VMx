@@ -18,7 +18,7 @@
     <p>Install a public package or reference a VMx checkout, flavor by flavor.</p>
   </div>
   <div class="vmx-card">
-    <p class="vmx-card-title"><a href="getting-started/index.md">Quickstart</a></p>
+    <p class="vmx-card-title"><a href="getting-started/index.md">Getting Started</a></p>
     <p>Build the shared component-plus-composite contract in each idiomatic flavor.</p>
   </div>
   <div class="vmx-card">
