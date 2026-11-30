@@ -6,30 +6,22 @@ import {
   ComponentVM,
   ConstructionStatus,
   GroupVM,
-  MessageHub,
-  RxDispatcher,
 } from "../../src/index.js";
-
-function makeHub() {
-  return new MessageHub();
-}
-function makeDisp() {
-  return RxDispatcher.immediate();
-}
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
 describe("GroupVM – lifecycle snapshot iteration", () => {
   it("a child construct hook that mutates the group does not skip siblings", () => {
     const hub = makeHub();
     const group = GroupVM.builder<ComponentVM>()
       .name("g")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [])
       .build();
 
-    const b = ComponentVM.builder().name("b").services(hub, makeDisp()).build();
+    const b = ComponentVM.builder().name("b").services(hub, makeDispatcher()).build();
     const a = ComponentVM.builder()
       .name("a")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .onConstruct(() => {
         group.remove(a);
       })
@@ -50,15 +42,15 @@ describe("GroupVM – insert bounds", () => {
     const hub = makeHub();
     const group = GroupVM.builder<ComponentVM>()
       .name("g")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [])
       .build();
     group.construct();
 
-    const a = ComponentVM.builder().name("a").services(hub, makeDisp()).build();
+    const a = ComponentVM.builder().name("a").services(hub, makeDispatcher()).build();
     group.insert(0, a);
     expect(group.count).toBe(1);
-    const b = ComponentVM.builder().name("b").services(hub, makeDisp()).build();
+    const b = ComponentVM.builder().name("b").services(hub, makeDispatcher()).build();
     expect(() => group.insert(-1, b)).toThrow(RangeError);
     expect(() => group.insert(3, b)).toThrow(RangeError);
   });
@@ -69,12 +61,12 @@ describe("GroupVM – non-integer insert index", () => {
     const hub = makeHub();
     const group = GroupVM.builder<ComponentVM>()
       .name("g")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [])
       .build();
-    const a = ComponentVM.builder().name("a").services(hub, makeDisp()).build();
+    const a = ComponentVM.builder().name("a").services(hub, makeDispatcher()).build();
     group.add(a);
-    const x = ComponentVM.builder().name("x").services(hub, makeDisp()).build();
+    const x = ComponentVM.builder().name("x").services(hub, makeDispatcher()).build();
 
     expect(() => group.insert(0.5, x)).toThrow(RangeError);
     expect(() => group.insert(Number.NaN, x)).toThrow(RangeError);
