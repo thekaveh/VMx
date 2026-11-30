@@ -12,13 +12,13 @@ message notifies watchers exactly once.
 
 ## 9.9.2. Mapping
 
-| Vue 3                             | VMx                                  |
-| --------------------------------- | ------------------------------------ |
-| `shallowRef` value + `triggerRef` | `PropertyChangedMessage<T>` handler  |
-| `@click="fn"`                     | `command.execute()` in `fn`          |
-| `computed(() => ...)`             | `DerivedProperty<T>` / `fromSources` |
-| `onBeforeMount(start)`            | subscribe to the hub                 |
-| `onScopeDispose(() => cleanup)`   | dispose the subscription             |
+| Vue 3                             | VMx                                          |
+| --------------------------------- | -------------------------------------------- |
+| `shallowRef` value + `triggerRef` | `PropertyChangedMessage<T>` handler          |
+| `@click="fn"`                     | `command.execute()` in `fn`                  |
+| `:disabled` on a button           | `canExecuteChanged` handler + `canExecute()` |
+| `onBeforeMount(start)`            | subscribe to the hub                         |
+| `onScopeDispose(() => cleanup)`   | dispose the subscription                     |
 
 A [`republishModel()` announcement keeps the same reference](index.md#914-republished-models-keep-their-reference).
 When a matching message leaves the reference unchanged, the composable calls
@@ -46,7 +46,7 @@ the exact pin in the fixture's `package.json`. The tests cover an in-place
 mutation announced with `republishModel()`, replacement and scalar updates, one
 synchronous watcher run per message, proxied view-models, a change announced
 before the first mount, unrelated messages, unmount and effect-scope cleanup,
-and a server render.
+a server render, and Save disabled while its command cannot run.
 
 <!-- checked-snippet: examples/typescript/integration-recipes/src/vue/composables/useVm.ts -->
 
@@ -122,6 +122,7 @@ export function useVm<M, K extends keyof ComponentVMOf<M>>(
 
 ```vue
 <script setup lang="ts">
+import { onScopeDispose, shallowRef } from "vue";
 import type { ComponentVMOf, ICommand, IMessageHub } from "@thekaveh/vmx";
 import { useVm } from "./composables/useVm";
 import type { Note } from "./note";
@@ -132,11 +133,17 @@ const props = defineProps<{
   saveCommand: ICommand;
 }>();
 const model = useVm(props.vm, props.hub, "model");
+// Save is disabled while its command cannot run.
+const canSave = shallowRef(props.saveCommand.canExecute());
+const canSaveSub = props.saveCommand.canExecuteChanged.subscribe(() => {
+  canSave.value = props.saveCommand.canExecute();
+});
+onScopeDispose(() => canSaveSub.unsubscribe());
 </script>
 
 <template>
   <h1>{{ model.title }}</h1>
-  <button @click="props.saveCommand.execute()">Save</button>
+  <button :disabled="!canSave" @click="props.saveCommand.execute()">Save</button>
 </template>
 ```
 

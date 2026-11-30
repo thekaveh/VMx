@@ -64,6 +64,46 @@ class NoteBinding:
         if self._after_id is not None:
             self._root.after_cancel(self._after_id)
             self._after_id = None
+
+
+class CommandButtonBinding:
+    """Enables a Tk button while its command can run.
+
+    The command's ``can_execute_changed`` may fire on any thread, so the change is
+    queued and the button state is set on the Tk thread.
+    """
+
+    def __init__(
+        self, root: tk.Misc, button: tk.Button, command: RelayCommand, poll_ms: int = 50
+    ) -> None:
+        self._root = root
+        self._button = button
+        self._command = command
+        self._poll_ms = poll_ms
+        self._changes: queue.SimpleQueue[None] = queue.SimpleQueue()
+        self._subscription = command.can_execute_changed.subscribe(
+            lambda _: self._changes.put(None)
+        )
+        self._show()
+        self._after_id: str | None = root.after(poll_ms, self._drain)
+
+    def _drain(self) -> None:
+        while True:
+            try:
+                self._changes.get_nowait()
+            except queue.Empty:
+                break
+            self._show()
+        self._after_id = self._root.after(self._poll_ms, self._drain)
+
+    def _show(self) -> None:
+        self._button.configure(state=tk.NORMAL if self._command.can_execute() else tk.DISABLED)
+
+    def dispose(self) -> None:
+        self._subscription.dispose()
+        if self._after_id is not None:
+            self._root.after_cancel(self._after_id)
+            self._after_id = None
         # docs-snippet:end tk-binding
 
 
@@ -72,9 +112,12 @@ def build_window(root: tk.Tk, vm: ComponentVMOf[Note], save_command: RelayComman
     binding = NoteBinding(root, vm)
     tk.Label(root, textvariable=binding.title).pack()
     tk.Label(root, textvariable=binding.status).pack()
-    tk.Button(root, text="Save", command=lambda: save_command.execute(None)).pack()
+    save = tk.Button(root, text="Save", command=lambda: save_command.execute(None))
+    save.pack()
+    save_binding = CommandButtonBinding(root, save, save_command)
 
     def close() -> None:
+        save_binding.dispose()
         binding.dispose()
         root.destroy()
 

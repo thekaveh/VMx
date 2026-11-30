@@ -3,7 +3,9 @@
 This tutorial walks you through building viewmodels with the VMx Python library.
 You will build a `ComponentVMOf[UserModel]`, a `RelayCommand` with a reactive
 trigger, and a tab composite with tab selection — all in a Python REPL,
-script, or test.
+script, or test. The code blocks form one program in page order. Option A and Option B
+of section 3.3.2 are alternatives, and the later blocks use the hub and dispatcher of
+Option A.
 
 > For the contracts behind each type, see the [component
 > family](../primitives/viewmodel-families/component-family.md), [command
@@ -109,9 +111,6 @@ class UserModel:
     name: str
     email: str
 
-hub: MessageHub[Message] = MessageHub()
-dispatcher = RxDispatcher.immediate()
-
 # Build the viewmodel — every builder setter returns a NEW builder (immutable).
 user_vm: ComponentVMOf[UserModel] = (
     ComponentVMOf[UserModel].builder()
@@ -163,7 +162,7 @@ user_vm.model = UserModel("Alice Smith", "asmith@example.com")
 # stdout: "Model updated → Alice Smith"
 
 print(user_vm.modeled_hint)  # "Alice Smith"  (modeled_hinter result)
-print(user_vm.status)        # ConstructionStatus.CONSTRUCTED
+print(user_vm.status.name)  # CONSTRUCTED
 ```
 
 > See the [component family](../primitives/viewmodel-families/component-family.md)
@@ -250,9 +249,6 @@ from vmx.services import MessageHub, RxDispatcher
 class TabModel:
     title: str
 
-hub: MessageHub[Message] = MessageHub()
-dispatcher = RxDispatcher.immediate()
-
 # Build two tab children — they share the same hub and dispatcher.
 tab1: ComponentVMOf[TabModel] = (
     ComponentVMOf[TabModel].builder()
@@ -321,22 +317,22 @@ reversible cycle, `DESTRUCTED → CONSTRUCTING → CONSTRUCTED → DESTRUCTING �
 ```python
 from vmx.lifecycle.status import ConstructionStatus
 
-print(user_vm.status)    # ConstructionStatus.CONSTRUCTED  (after construct())
+print(user_vm.status.name)  # CONSTRUCTED  (after construct())
 
 # reconstruct() is destruct() + construct() in a single call. It is only valid
 # from CONSTRUCTED (can_reconstruct() is True iff status == CONSTRUCTED); it
 # round-trips through DESTRUCTED and back to CONSTRUCTED.
 user_vm.reconstruct()
-print(user_vm.status)    # ConstructionStatus.CONSTRUCTED
+print(user_vm.status.name)  # CONSTRUCTED
 
 # destruct() transitions back to DESTRUCTED and runs on_destruct.
 user_vm.destruct()
-print(user_vm.status)    # ConstructionStatus.DESTRUCTED
+print(user_vm.status.name)  # DESTRUCTED
 
 # dispose() is terminal and idempotent. Calling construct() or destruct() on a
 # disposed VM raises StatusTransitionError.
 user_vm.dispose()
-print(user_vm.status)    # ConstructionStatus.DISPOSED
+print(user_vm.status.name)  # DISPOSED
 
 # CompositeVM.dispose() disposes children, then itself.
 tabs.dispose()
