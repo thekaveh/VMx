@@ -396,7 +396,10 @@ Development builds bound a drain cycle and report the involved message types.
 TypeScript detects Node development/test mode automatically; browser adapters
 enable the same guard explicitly with
 `new MessageHub({ developmentDiagnostics: true })`. Browser defaults stay
-unbounded so a production bundle never drops a large finite transaction.
+unbounded so a production bundle never drops a large finite transaction. In
+Python the bound is off by default. It turns on under `python -X dev`, or with
+`MessageHub(development_diagnostics=True)`. `development_diagnostics=False`
+turns it off even under `-X dev`.
 
 ### 6.6.7.1. Composing With Collection Batches
 
