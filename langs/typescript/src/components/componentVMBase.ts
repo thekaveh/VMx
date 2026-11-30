@@ -309,6 +309,11 @@ export abstract class ComponentVMBase {
     return this.#isCurrent;
   }
 
+  /**
+   * @deprecated VMx containers commit and publish a flag change through
+   * `_commitIsCurrent` and `_publishIsCurrent` (ADR-0173). No public replacement
+   * exists, and removal is tracked with #690.
+   */
   _setIsCurrent(value: boolean): void {
     if (this._commitIsCurrent(value)) this._publishIsCurrent();
   }
@@ -791,6 +796,9 @@ export abstract class ComponentVMBase {
    * a child reaching Disposed does not roll this VM back first. The VMx
    * containers do this through `_beginDisposeCascade` at the start of
    * `dispose()`, which also closes hook admission.
+   *
+   * @deprecated No VMx code calls this member, and no public replacement exists.
+   * Removal is tracked with #690.
    */
   protected _abandonChildTransition(): void {
     this.#abandonDeferredLifecycle();

@@ -253,6 +253,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   raw constructor then falls back to a private hub that no application observer
   sees. That overload is `@deprecated`; pass both, or build through
   `HierarchicalVMBuilder`. `@thekaveh/vmx` 4.0 requires them (ADR-0009, #665).
+- `ComponentVMBase._setIsCurrent` and the protected `_abandonChildTransition` are
+  `@deprecated`. VMx containers commit and publish a flag change through
+  `_commitIsCurrent` and `_publishIsCurrent`, and they stop a child transition
+  through `_beginDisposeCascade`. No public replacement exists, and removal is
+  tracked with #690 (#1891).
 
 ### Fixed
 
