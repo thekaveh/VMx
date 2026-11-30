@@ -84,11 +84,11 @@ The composite owns both child lifecycle and selection messaging:
   no membership transaction, never waits and is never refused, so it also
   works while another thread adds a child or disposal is pending (spec/06 §5,
   ADR-0173)
-- by default, destruct and dispose walk the children first child first;
-  `DestructOrder(ChildOrder.Reverse)` walks them last child first, so a child
-  that depends on an earlier sibling is torn down before it (ADR-0161).
-  Construct order does not change, and every child is still disposed before
-  the composite, unless the dispose is foreign (spec 02 §7)
+- the default destruct and dispose order is unspecified (spec 02 §6). Only
+  `DestructOrder(ChildOrder.Reverse)` is guaranteed: it walks the children last
+  child first, so a child that depends on an earlier sibling is torn down before
+  it (ADR-0161). Construct order does not change, and every child is still
+  disposed before the composite, unless the dispose is foreign (spec 02 §7)
 - `Current` changes publish the parent `Current` property and the affected
   children's `IsCurrent`
 - disposal requested by a current-changed callback is deferred until the

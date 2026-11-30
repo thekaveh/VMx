@@ -2203,7 +2203,7 @@ def composite_family() -> Diagram:
                 "Why separate primitives",
                 (
                     "CompositeVM adds Current; both families share VMCollection.",
-                    "AggregateVM owns fixed slots; HierarchicalVM owns trees.",
+                    "AggregateVM owns fixed slots; HierarchicalVM owns its node.",
                     "Paging helpers sit beside containers, not under them.",
                 ),
                 "#fb923c",
@@ -2905,7 +2905,7 @@ def hierarchical_family() -> Diagram:
     return Diagram(
         diagram_id="hierarchical-family",
         title="Hierarchical Family Map",
-        subtitle="recursive ownership, key-aware batch hydration, and parent/depth/path invariants",
+        subtitle="recursive structure, key-aware batch hydration, and parent/depth/path invariants",
         width=1720,
         height=1040,
         boundaries=(
@@ -2972,7 +2972,7 @@ def hierarchical_family() -> Diagram:
                 116,
                 "Materialize children",
                 (
-                    "factory resolves child models",
+                    "factory returns child nodes",
                     "TVM node projection",
                     "lazy boundary stays explicit",
                 ),
@@ -3119,7 +3119,7 @@ def hierarchical_family() -> Diagram:
             (
                 "Recursive contract",
                 (
-                    "Each node owns its model and same-family child nodes.",
+                    "Each node owns its model; the consumer owns child lifetimes.",
                     "Parent, depth, path, root, and leaf facts are built into the primitive.",
                     "Cycle protection keeps tree mutation safe.",
                 ),
