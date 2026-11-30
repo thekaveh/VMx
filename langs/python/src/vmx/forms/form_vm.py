@@ -341,7 +341,7 @@ class FormVM(Generic[TM]):
 
         ``approve_command.execute()`` is fire-and-forget, so a persister failure
         cannot propagate to the caller; it is emitted here instead of being
-        swallowed (VMX-008). The awaitable :meth:`approve_async` keeps its
+        swallowed. The awaitable :meth:`approve_async` keeps its
         raising behavior — ``await`` it directly to handle the error inline.
         Completes on :meth:`dispose`.
         """
@@ -1354,7 +1354,7 @@ class FormVM(Generic[TM]):
 
         Called by the RelayCommand (which expects a sync callable). Fire-and-forget:
         a persister failure is routed to :attr:`approve_errors` instead of being
-        swallowed (VMX-008). Use :meth:`approve_async` for awaitable raising behavior.
+        swallowed. Use :meth:`approve_async` for awaitable raising behavior.
 
         Admission (spec/20 §5.3) happens synchronously here, before the persist
         is scheduled, so a second ``execute()`` in the same turn is refused. A

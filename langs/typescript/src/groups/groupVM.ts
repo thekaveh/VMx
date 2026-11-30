@@ -327,7 +327,7 @@ export class GroupVM<VM extends ComponentVMBase>
     );
   }
 
-  // ── Batch updates (spec v1.1) ─────────────────────────────────────────────
+  // ── Batch updates (spec/07-group-vm.md §5) ──
 
   batchUpdate(): BatchUpdateHandle {
     return this.#batch.enter(this);
@@ -620,7 +620,7 @@ export class GroupVM<VM extends ComponentVMBase>
 
 /**
  * Options for the additive {@link GroupVM.create} construction form
- * (ADR-0055 / VMX-020). A one-call alternative to the fluent
+ * (ADR-0055; spec/10-builders.md §7). A one-call alternative to the fluent
  * {@link GroupVMBuilder}.
  */
 export interface GroupVMOptions<VM extends ComponentVMBase> {

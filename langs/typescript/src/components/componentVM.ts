@@ -17,7 +17,7 @@ const optionDispatcher = Symbol("optionDispatcher");
 
 /**
  * Options for the additive {@link ComponentVM.create} construction form
- * (ADR-0055 / VMX-020). A one-call alternative to the fluent
+ * (ADR-0055; spec/10-builders.md §7). A one-call alternative to the fluent
  * {@link ComponentVMBuilder}.
  */
 export interface ComponentVMOptions {

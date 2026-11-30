@@ -68,7 +68,7 @@ class RxDispatcher:
         :meth:`immediate`. Exposed so a caller that let the factory create the
         loop can drive it (``loop.run_forever()``) and close it
         (``loop.close()``) — otherwise the loop's selector file descriptor is
-        leaked (VMX-076).
+        leaked.
         """
         return self._loop
 
@@ -98,7 +98,7 @@ class RxDispatcher:
             own its lifecycle: retrieve it via the :attr:`loop` property to drive
             it (``loop.run_forever()``) and to close it (``loop.close()``) when
             done. Failing to close a factory-created loop leaks its selector file
-            descriptor (VMX-076). The background scheduler owns an independent
+            descriptor. The background scheduler owns an independent
             thread pool: stop new submissions, then await admitted hooks and
             pending work while the loop remains responsive before disposing
             owned VMs/subscriptions. Shut down that executor from a non-pool

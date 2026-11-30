@@ -53,7 +53,7 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IDisposable
     /// failure across the async confirm gate the way <see cref="RelayCommand"/>'s
     /// task does; instead of swallowing it (a discarded faulted <see cref="Task"/>
     /// would otherwise surface only as an <c>UnobservedTaskException</c> at GC) the
-    /// error is emitted here (VMX-009). An asynchronous inner command started on
+    /// error is emitted here (spec/04-commands.md §8.3.1). An asynchronous inner command started on
     /// that path reports its own operation's faults on its own error channel, so
     /// they are not re-emitted here (spec §8.3.2, ADR-0145). The awaitable
     /// <see cref="ExecuteAsync"/> path keeps its throw behavior — await it directly
@@ -77,7 +77,7 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IDisposable
     /// which starts an asynchronous inner command without awaiting it; that inner
     /// command reports its operation's faults on its own error channel (spec §8.3.2,
     /// ADR-0145). A rejecting confirm delegate or a throwing synchronous inner command
-    /// is routed to <see cref="Errors"/> rather than swallowed (VMX-009). Use
+    /// is routed to <see cref="Errors"/> rather than swallowed (spec/04-commands.md §8.3.1). Use
     /// <see cref="ExecuteAsync"/> to await the full sequence and observe the failure inline.
     /// </remarks>
     public void Execute(object? parameter) =>

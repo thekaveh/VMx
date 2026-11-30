@@ -52,15 +52,19 @@ const dispatcher = RxDispatcher.immediate();
 ### 3.4.2.2. Option B — Custom Schedulers (Browser / Async Environments)
 
 ```ts
-import { asyncScheduler, animationFrameScheduler } from "rxjs";
+import { asapScheduler, asyncScheduler } from "rxjs";
 
 // `RxDispatcher` is imported in Option A. A UI application passes this
 // dispatcher to its viewmodels instead of `dispatcher`.
 const uiDispatcher = new RxDispatcher(
-  animationFrameScheduler, // foreground — UI thread / rAF
-  asyncScheduler,          // background — macro-task queue
+  asapScheduler,  // foreground — UI thread, microtask queue
+  asyncScheduler, // background — macro-task queue
 );
 ```
+
+Do not use `animationFrameScheduler` as the foreground scheduler. Browsers pause
+`requestAnimationFrame` callbacks in hidden tabs, so a background view-model
+stays `Constructing` while its tab is hidden.
 
 ______________________________________________________________________
 
@@ -268,10 +272,10 @@ ______________________________________________________________________
 
 `RxDispatcher` pairs two RxJS schedulers:
 
-| Scheduler               | Typical mapping                       |
-| ----------------------- | ------------------------------------- |
-| `dispatcher.foreground` | UI thread / `animationFrameScheduler` |
-| `dispatcher.background` | `asyncScheduler` / worker threads     |
+| Scheduler               | Typical mapping                   |
+| ----------------------- | --------------------------------- |
+| `dispatcher.foreground` | UI thread / `asapScheduler`       |
+| `dispatcher.background` | `asyncScheduler` / worker threads |
 
 All hub observations delivered on `foreground` are safe to bind to UI controls.
 Use `observeOn` from `rxjs` to marshal:

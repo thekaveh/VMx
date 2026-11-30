@@ -106,8 +106,7 @@ class RelayCommand:
         """Observable that emits ``None`` on each trigger emission.
 
         The backing Subject is sealed behind ``as_observable`` so callers can
-        only subscribe — never ``on_next``/``dispose`` the internal stream
-        (VMX-013).
+        only subscribe — never ``on_next``/``dispose`` the internal stream.
         """
         return self._can_execute_changed_subject.pipe(ops.as_observable())
 
@@ -246,8 +245,7 @@ class RelayCommandOf(Generic[T]):
         """Observable that emits ``None`` on each trigger emission.
 
         The backing Subject is sealed behind ``as_observable`` so callers can
-        only subscribe — never ``on_next``/``dispose`` the internal stream
-        (VMX-013).
+        only subscribe — never ``on_next``/``dispose`` the internal stream.
         """
         return self._can_execute_changed_subject.pipe(ops.as_observable())
 

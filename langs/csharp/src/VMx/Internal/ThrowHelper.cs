@@ -14,7 +14,7 @@ internal static class ThrowHelper
     /// overload boxes a value-type generic argument merely to null-check it, and it does not
     /// exist on netstandard2.0. This non-boxing form works on both targets and lets the call
     /// sites drop their per-site CA1510 suppressions — centralising the one remaining,
-    /// documented suppression here (VMX-072).
+    /// documented suppression here.
     /// </para>
     /// </summary>
     public static void ThrowIfNull<T>([NotNull] T argument, string? paramName)

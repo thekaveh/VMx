@@ -38,13 +38,13 @@ class NotificationVM:
     - :attr:`is_resolved` — ``True`` once resolved
     - :attr:`dismiss_command` — resolves with Approve and cancels the timer;
       reports ``can_execute() == False`` from the start of :meth:`dispose`
-    - :attr:`property_changed` — INPC-style change-notification stream (VMX-135)
+    - :attr:`property_changed` — INPC-style change-notification stream (spec/16-notifications.md §6)
 
     Auto-dismiss: when ``remaining_time`` reaches zero the VM resolves the
     notification with :attr:`NotificationReaction.APPROVE`.  Use
     :class:`ConfirmationVM` if you want explicit user action instead.
 
-    Change-notification (VMX-079/135): :attr:`property_changed` emits property
+    Change-notification (spec/16-notifications.md §6): :attr:`property_changed` emits property
     names so a binding view can repaint.  ``is_resolved`` always emits on
     resolution; when *tick_interval* is supplied, ``remaining_time``/``opacity``
     emit periodically while the notification fades.  Without a tick interval the
@@ -64,7 +64,7 @@ class NotificationVM:
         Optional override for the default 60-second lifespan.
     tick_interval:
         Optional cadence at which ``remaining_time``/``opacity`` raise
-        :attr:`property_changed` while the notification fades (VMX-135).  When
+        :attr:`property_changed` while the notification fades (spec/16-notifications.md §6).  When
         ``None`` (default) the two properties are poll-only.
     """
 
@@ -142,7 +142,7 @@ class NotificationVM:
 
     @property
     def property_changed(self) -> rx.Observable[str]:
-        """INPC-style change-notification stream (VMX-079/135).
+        """INPC-style change-notification stream (spec/16-notifications.md §6).
 
         Emits the name of each property whose value changed (``is_resolved``,
         and — when a tick interval is configured — ``remaining_time``/``opacity``
@@ -256,7 +256,7 @@ class NotificationVM:
             self._tick_sub = None
 
     def _schedule_decay_tick(self) -> None:
-        """Schedule the next periodic decay tick (VMX-135)."""
+        """Schedule the next periodic decay tick (spec/16-notifications.md §6)."""
         self._tick_sub = self._scheduler.schedule_relative(
             self._tick_interval, lambda sched, _state: self._decay_tick()
         )
@@ -286,12 +286,12 @@ class NotificationVM:
             )
 
     def _raise_property_changed(self, property_name: str) -> None:
-        """Emit *property_name* on the change-notification stream (VMX-135)."""
+        """Emit *property_name* on the change-notification stream (spec/16-notifications.md §6)."""
         if not self._disposed:
             self._property_changed_subject.on_next(property_name)
 
     def _raise_resolved_changes(self) -> None:
-        """Raise property_changed for the resolved + decay state (VMX-135)."""
+        """Raise property_changed for the resolved + decay state (spec/16-notifications.md §6)."""
         self._raise_property_changed("is_resolved")
         self._raise_property_changed("remaining_time")
         self._raise_property_changed("opacity")

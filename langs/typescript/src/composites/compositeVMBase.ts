@@ -6,8 +6,8 @@
  * - current selection slot
  * - collectionChanged Observable
  * - Coordinated construct / destruct / dispose for child hierarchy
- * - Batch update support (spec v1.1)
- * - AutoConstructOnAdd support (spec v1.1)
+ * - Batch update support (spec/06-composite-vm.md §4.1)
+ * - AutoConstructOnAdd support (spec/06-composite-vm.md §5.1)
  *
  * See spec/06-composite-vm.md.
  */
@@ -592,7 +592,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     );
   }
 
-  // ── Batch updates (spec v1.1) ─────────────────────────────────────────────
+  // ── Batch updates (spec/06-composite-vm.md §4.1) ──
 
   batchUpdate(): BatchUpdateHandle {
     return this.#batch.enter(this);

@@ -70,7 +70,7 @@ public sealed class GroupVMBuilder<VM>
 
     /// <summary>
     /// Sets the required Services by resolving <see cref="IMessageHub"/> and
-    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/> (VMX-021).
+    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/>.
     /// Use with <c>services.AddVMx()</c>.
     /// </summary>
     public GroupVMBuilder<VM> Services(IServiceProvider serviceProvider)

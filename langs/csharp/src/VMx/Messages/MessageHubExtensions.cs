@@ -5,7 +5,7 @@ using VMx.Messages;
 namespace VMx.Services;
 
 /// <summary>
-/// Ergonomic typed helpers over <see cref="IMessageHub"/> (VMX-017).
+/// Ergonomic typed helpers over <see cref="IMessageHub"/> (spec/03-messages.md §7).
 /// </summary>
 public static class MessageHubExtensions
 {

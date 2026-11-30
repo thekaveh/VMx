@@ -1,7 +1,7 @@
 /**
  * BatchUpdateHandle — ref-counted disposable for batch collection mutations.
  *
- * See spec/06-composite-vm.md §Batch updates (spec v1.1).
+ * See spec/06-composite-vm.md §4.1.
  */
 
 /** Internal interface implemented by containers that support batching. */

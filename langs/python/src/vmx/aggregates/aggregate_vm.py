@@ -283,7 +283,7 @@ class AggregateVM1(Generic[V1], _AggregateVMBase):
         return self._component1
 
     def components(self) -> list[ComponentVMProto]:
-        """Component slots in declaration order; ``None`` slots omitted (VMX-137).
+        """Component slots in declaration order; ``None`` slots omitted.
 
         Tree traversal (``walk``/``walk_expanded``/``find``) uses this typed
         accessor instead of probing ``component_{i}`` name strings bounded at a
@@ -363,7 +363,7 @@ class AggregateVM2(Generic[V1, V2], _AggregateVMBase):
         return self._component2
 
     def components(self) -> list[ComponentVMProto]:
-        """Component slots in declaration order; ``None`` slots omitted (VMX-137).
+        """Component slots in declaration order; ``None`` slots omitted.
 
         See ``AggregateVM1.components`` for the arity-independence rationale.
         """
@@ -451,7 +451,7 @@ class AggregateVM3(Generic[V1, V2, V3], _AggregateVMBase):
         return self._component3
 
     def components(self) -> list[ComponentVMProto]:
-        """Component slots in declaration order; ``None`` slots omitted (VMX-137).
+        """Component slots in declaration order; ``None`` slots omitted.
 
         See ``AggregateVM1.components`` for the arity-independence rationale.
         """
@@ -551,7 +551,7 @@ class AggregateVM4(Generic[V1, V2, V3, V4], _AggregateVMBase):
         return self._component4
 
     def components(self) -> list[ComponentVMProto]:
-        """Component slots in declaration order; ``None`` slots omitted (VMX-137).
+        """Component slots in declaration order; ``None`` slots omitted.
 
         See ``AggregateVM1.components`` for the arity-independence rationale.
         """
@@ -662,7 +662,7 @@ class AggregateVM5(Generic[V1, V2, V3, V4, V5], _AggregateVMBase):
         return self._component5
 
     def components(self) -> list[ComponentVMProto]:
-        """Component slots in declaration order; ``None`` slots omitted (VMX-137).
+        """Component slots in declaration order; ``None`` slots omitted.
 
         See ``AggregateVM1.components`` for the arity-independence rationale.
         """
@@ -794,7 +794,7 @@ class AggregateVM6(Generic[V1, V2, V3, V4, V5, V6], _AggregateVMBase):
         return self._component6
 
     def components(self) -> list[ComponentVMProto]:
-        """Component slots in declaration order; ``None`` slots omitted (VMX-137).
+        """Component slots in declaration order; ``None`` slots omitted.
 
         See ``AggregateVM1.components`` for the arity-independence rationale.
         """

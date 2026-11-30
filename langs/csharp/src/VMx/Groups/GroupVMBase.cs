@@ -33,7 +33,7 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     // ── Children backing store ────────────────────────────────────────────────
     private readonly List<VM> _children = new();
 
-    // ── Batch-update state (spec v1.1) ────────────────────────────────────────
+    // ── Batch-update state (spec/07-group-vm.md §5) ──
     private readonly ContainerBatch _batch;
 
     // Collects the children population started constructing (see OnConstruct).
