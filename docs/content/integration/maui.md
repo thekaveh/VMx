@@ -22,8 +22,8 @@ The [shared XAML mapping](wpf.md#932-mapping) applies. MAUI adds these rows:
 
 MAUI uses the [XAML adapter](wpf.md#933-xaml-adapter) `BindableVm<M>`
 unchanged, with the same four rules. `XamlRecipeTests.cs` executes the adapter
-on test schedulers. CI has no MAUI host, so the `BindingContext` statement
-below runs against a stand-in page.
+on test schedulers. CI has no MAUI host, so no MAUI version is tested, and the `BindingContext`
+statement below runs against a stand-in page.
 
 Create the adapter on the main thread, for example in the page constructor,
 wrap it in a `BindableScreen<Note>` with the Save command, and set that as the

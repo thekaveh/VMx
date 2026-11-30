@@ -16,6 +16,9 @@
 
   const { vm, hub, saveCommand }: Props = $props();
 
+  // Save is disabled while its command cannot run.
+  let canSave = $state(false);
+
   // A fresh box per update: a republished model keeps its reference.
   let note = $derived({ model: vm.model });
 
@@ -39,7 +42,16 @@
     note = { model: source.model };
     return () => subscription.unsubscribe();
   });
+
+  $effect(() => {
+    const command = saveCommand;
+    const subscription = command.canExecuteChanged.subscribe(() => {
+      canSave = command.canExecute();
+    });
+    canSave = command.canExecute();
+    return () => subscription.unsubscribe();
+  });
 </script>
 
 <h1>{note.model.title}</h1>
-<button onclick={() => saveCommand.execute()}>Save</button>
+<button disabled={!canSave} onclick={() => saveCommand.execute()}>Save</button>

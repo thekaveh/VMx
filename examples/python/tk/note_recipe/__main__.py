@@ -110,11 +110,33 @@ def check_window_command_and_cleanup(root: tk.Tk) -> None:
     vm.dispose()
 
 
+def check_save_button_follows_can_execute(root: tk.Tk) -> None:
+    hub: MessageHub[Message] = MessageHub()
+    vm = make_vm(hub)
+    vm.construct()
+    allowed = [True]
+    save_command = RelayCommand.builder().task(lambda: None).predicate(lambda: allowed[0]).build()
+    binding = build_window(root, vm, save_command)
+    buttons = [child for child in root.winfo_children() if isinstance(child, tk.Button)]
+    button = buttons[0]
+    expect(str(button["state"]) == "normal", "the Save button is enabled while the command can run")
+
+    allowed[0] = False
+    save_command.raise_can_execute_changed()
+    pump(root, lambda: str(button["state"]) == "disabled")
+    allowed[0] = True
+    save_command.raise_can_execute_changed()
+    pump(root, lambda: str(button["state"]) == "normal")
+    binding.dispose()
+    vm.dispose()
+
+
 def main() -> None:
     checks = [
         check_initial_values_and_lifecycle,
         check_changes_reach_the_tk_thread,
         check_window_command_and_cleanup,
+        check_save_button_follows_can_execute,
     ]
     for check in checks:
         root = tk.Tk()

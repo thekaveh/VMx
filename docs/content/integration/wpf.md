@@ -24,7 +24,7 @@ only their host-specific rows.
 | -------------------------- | ------------------------------------------------------------------- |
 | `INotifyPropertyChanged`   | `ComponentVMBase.PropertyChanged` (implemented by every VM)         |
 | `ICommand`                 | `RelayCommand` / `RelayCommand<T>` (implements `ICommand`)          |
-| `INotifyCollectionChanged` | `CollectionChangedMessage` on the hub                               |
+| `INotifyCollectionChanged` | `ServicedObservableCollection<T>` or wrap `ObservableList<T>`       |
 | WPF `Dispatcher` thread    | `SynchronizationContextScheduler` created on the UI thread (`host`) |
 
 ## 9.3.3. XAML Adapter
@@ -32,7 +32,8 @@ only their host-specific rows.
 WPF, Avalonia, and MAUI use this adapter unchanged. The adapter is
 `langs/csharp/tests/VMx.Tests/Integration/BindableVm.cs`. `XamlRecipeTests.cs`
 in the same folder executes it on test schedulers. CI also runs it against real
-WPF bindings on a Dispatcher thread (`examples/csharp/wpf/RecipeHostCheck`).
+WPF bindings on a Dispatcher thread (`examples/csharp/wpf/RecipeHostCheck`, which
+targets `net8.0-windows`: WPF on .NET 8).
 
 <!-- checked-snippet: langs/csharp/tests/VMx.Tests/Integration/BindableVm.cs#xaml-adapter -->
 

@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using VMx.Collections;
 using VMx.Commands;
 using VMx.Components;
 using VMx.Lifecycle;
@@ -103,6 +104,19 @@ public sealed class AvaloniaRecipeTests
         Assert.Equal("from a worker", title.Text);
         Assert.Equal([("Model", uiThread)], notifications);
         vm.Dispose();
+    }
+
+    [AvaloniaFact]
+    public void An_Items_Control_Counts_Each_Add_To_A_Serviced_Collection()
+    {
+        using var hub = new MessageHub();
+        var notes = new ServicedObservableCollection<Note>(hub);
+        var list = new ListBox { ItemsSource = notes };
+        Assert.Equal(0, list.ItemCount);
+
+        notes.Add(new Note("draft"));
+
+        Assert.Equal(1, list.ItemCount);
     }
 
     [AvaloniaFact]

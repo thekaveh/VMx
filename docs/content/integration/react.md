@@ -53,7 +53,8 @@ from local binding hooks or an older VMx line can follow
 on this page use `app`, `noteVm`, `workspace`, `screen`, `deleteNoteCommand`,
 `note`, `folderNode`, `EditorVM`, `Editor`, and `EmptyEditor` for your
 application's own objects and components. Create one store at the application
-composition root:
+composition root. The checked code on this page is tested with React 19.2.8, the
+locked version in `examples/typescript/react/notes-showcase`:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-store -->
 

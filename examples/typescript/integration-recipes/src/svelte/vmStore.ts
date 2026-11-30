@@ -1,7 +1,24 @@
 // vmStore.ts
 import { readable, type Readable } from "svelte/store";
 import { filter } from "rxjs";
-import { type ComponentVMOf, type IMessageHub, PropertyChangedMessage } from "@thekaveh/vmx";
+import {
+  type ComponentVMOf,
+  type ICommand,
+  type IMessageHub,
+  PropertyChangedMessage,
+} from "@thekaveh/vmx";
+
+/**
+ * Whether `command` can run now. Each (re)connection re-reads the command, as
+ * `vmStore` does, so a change made while the store had no subscribers is shown.
+ */
+export function canExecuteStore(command: ICommand): Readable<boolean> {
+  return readable(command.canExecute(), (set) => {
+    const subscription = command.canExecuteChanged.subscribe(() => set(command.canExecute()));
+    set(command.canExecute());
+    return () => subscription.unsubscribe();
+  });
+}
 
 /**
  * A store for one VM property. Svelte runs the start function for the first

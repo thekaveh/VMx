@@ -14,19 +14,25 @@ variables may only be touched from the thread that runs `mainloop()`.
 
 ## 9.7.2. Mapping
 
-| Tkinter                 | VMx                                                           |
-| ----------------------- | ------------------------------------------------------------- |
-| `StringVar.set(x)`      | apply a queued `property_changed` name on the Tk thread       |
-| `tk.Button(command=fn)` | `command.execute(None)` inside `fn`                           |
-| `Listbox.insert/delete` | `CollectionChangedMessage` handler, applied on the Tk thread  |
-| `root.after(ms, fn)`    | drain a thread-safe queue that VM notifications are posted to |
+| Tkinter                       | VMx                                                           |
+| ----------------------------- | ------------------------------------------------------------- |
+| `StringVar.set(x)`            | apply a queued `property_changed` name on the Tk thread       |
+| `tk.Button(command=fn)`       | `command.execute(None)` inside `fn`                           |
+| `button.configure(state=...)` | `can_execute_changed` handler, applied on the Tk thread       |
+| `Listbox.insert/delete`       | `on_collection_changed` handler, applied on the Tk thread     |
+| `root.after(ms, fn)`          | drain a thread-safe queue that VM notifications are posted to |
 
 ## 9.7.3. Adapter Skeleton
 
 The code below is the exact module that CI runs under Xvfb
-(`examples/python/tk/note_recipe`, run with `python -m note_recipe`). The run
-shows the initial values, follows `model` and `status` changes made on the Tk
-thread and on a worker, runs the Save command, and stops on `dispose()`.
+(`examples/python/tk/note_recipe`). It runs on CPython 3.12, whose Tk is 8.6
+(`tkinter.TkVersion`). From the repository root, run it with
+`uv sync --locked --directory examples/python` and then
+`uv run --directory examples/python python -m note_recipe`. On Linux it needs a
+display, or `xvfb-run --auto-servernum` in front of the command. The run shows
+the initial values, follows `model` and `status` changes made on the Tk thread
+and on a worker, runs the Save command, enables Save only while the command can
+run, and stops on `dispose()`.
 
 Subscribe to the VM's own `property_changed` stream. It carries every `model`
 assignment and every lifecycle `status` change, on the thread that made the
@@ -91,9 +97,49 @@ class NoteBinding:
         if self._after_id is not None:
             self._root.after_cancel(self._after_id)
             self._after_id = None
+
+
+class CommandButtonBinding:
+    """Enables a Tk button while its command can run.
+
+    The command's ``can_execute_changed`` may fire on any thread, so the change is
+    queued and the button state is set on the Tk thread.
+    """
+
+    def __init__(
+        self, root: tk.Misc, button: tk.Button, command: RelayCommand, poll_ms: int = 50
+    ) -> None:
+        self._root = root
+        self._button = button
+        self._command = command
+        self._poll_ms = poll_ms
+        self._changes: queue.SimpleQueue[None] = queue.SimpleQueue()
+        self._subscription = command.can_execute_changed.subscribe(
+            lambda _: self._changes.put(None)
+        )
+        self._show()
+        self._after_id: str | None = root.after(poll_ms, self._drain)
+
+    def _drain(self) -> None:
+        while True:
+            try:
+                self._changes.get_nowait()
+            except queue.Empty:
+                break
+            self._show()
+        self._after_id = self._root.after(self._poll_ms, self._drain)
+
+    def _show(self) -> None:
+        self._button.configure(state=tk.NORMAL if self._command.can_execute() else tk.DISABLED)
+
+    def dispose(self) -> None:
+        self._subscription.dispose()
+        if self._after_id is not None:
+            self._root.after_cancel(self._after_id)
+            self._after_id = None
 ```
 
-Build the window around the binding, and stop the binding before the window
+Build the window around the bindings, and stop them before the window
 closes:
 
 <!-- checked-snippet: examples/python/tk/note_recipe/__init__.py#tk-window -->
@@ -103,9 +149,12 @@ def build_window(root: tk.Tk, vm: ComponentVMOf[Note], save_command: RelayComman
     binding = NoteBinding(root, vm)
     tk.Label(root, textvariable=binding.title).pack()
     tk.Label(root, textvariable=binding.status).pack()
-    tk.Button(root, text="Save", command=lambda: save_command.execute(None)).pack()
+    save = tk.Button(root, text="Save", command=lambda: save_command.execute(None))
+    save.pack()
+    save_binding = CommandButtonBinding(root, save, save_command)
 
     def close() -> None:
+        save_binding.dispose()
         binding.dispose()
         root.destroy()
 

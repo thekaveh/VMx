@@ -31,7 +31,8 @@ Avalonia bindings on Avalonia's headless UI thread.
 
 Create the adapter on Avalonia's UI thread, for example in a view's
 constructor. There `SynchronizationContext.Current` posts to
-`Dispatcher.UIThread`, so no extra scheduler package is needed:
+`Dispatcher.UIThread`, so no extra scheduler package is needed. The checked code
+below runs under the `Avalonia.Headless.XUnit` 12.1.6 pin of `NotesShowcase.Tests`:
 
 <!-- checked-snippet: examples/csharp/avalonia/NotesShowcase.Tests/Views/AvaloniaRecipeTests.cs#avalonia-create-adapter -->
 
@@ -42,9 +43,10 @@ var adapter = new BindableVm<Note>(
 
 Then, with `new BindableScreen<Note>(adapter, save)` as the data context (see the
 [XAML adapter](wpf.md#933-xaml-adapter)), bind `{Binding Note.Model.Title}`,
-`{Binding Note.Status}`, and `<Button Command="{Binding SaveCommand}"/>`. For lists, wrap a
-`ServicedObservableCollection<T>` and observe its `CollectionChangedMessage` to
-refresh an `AvaloniaList<T>`.
+`{Binding Note.Status}`, and `<Button Command="{Binding SaveCommand}"/>`. For lists, bind `ItemsSource` to a
+`ServicedObservableCollection<T>`, or to a wrapper of an `ObservableList<T>`. The
+control then updates from the collection's `INotifyCollectionChanged` events, so
+no hub message is needed.
 
 ## 9.2.4. Fuller Example
 
