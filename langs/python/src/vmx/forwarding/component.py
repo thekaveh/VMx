@@ -3,8 +3,7 @@
 Every public member delegates to ``_wrapped`` by default. Subclasses override
 individual members to customise behaviour.
 
-See spec/09-forwarding.md §ForwardingComponentVM and FWD-001 through FWD-005 in
-spec/12-conformance.md.
+See spec/09-forwarding.md §1 and the FWD IDs in spec/12-conformance.md.
 """
 
 from __future__ import annotations
