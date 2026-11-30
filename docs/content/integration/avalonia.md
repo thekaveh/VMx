@@ -40,10 +40,9 @@ var adapter = new BindableVm<Note>(
     vm, new SynchronizationContextScheduler(SynchronizationContext.Current!));
 ```
 
-Then in XAML: `<TextBlock Text="{Binding Model.Title}"/>`,
-`<TextBlock Text="{Binding Status}"/>`, and
-`<Button Command="{Binding SaveCommand}"/>` where `SaveCommand` is a
-`RelayCommand` exposed by your domain wrapper. For lists, wrap a
+Then, with `new BindableScreen<Note>(adapter, save)` as the data context (see the
+[XAML adapter](wpf.md#933-xaml-adapter)), bind `{Binding Note.Model.Title}`,
+`{Binding Note.Status}`, and `<Button Command="{Binding SaveCommand}"/>`. For lists, wrap a
 `ServicedObservableCollection<T>` and observe its `CollectionChangedMessage` to
 refresh an `AvaloniaList<T>`.
 

@@ -43,11 +43,11 @@ Lifecycle orchestration matches `CompositeVM`:
 
 - construct waits for all children to reach `Constructed`
 - destruct waits for all children to reach `Destructed`
-- by default, destruct and dispose walk the children first child first;
-  `DestructOrder(ChildOrder.Reverse)` walks them last child first, so a child
-  that depends on an earlier sibling is torn down before it (ADR-0161).
-  Construct order does not change, and every child is still disposed before
-  the group, unless the dispose is foreign (spec 02 §7)
+- the default destruct and dispose order is unspecified (spec 02 §6). Only
+  `DestructOrder(ChildOrder.Reverse)` is guaranteed: it walks the children last
+  child first, so a child that depends on an earlier sibling is torn down before
+  it (ADR-0161). Construct order does not change, and every child is still
+  disposed before the group, unless the dispose is foreign (spec 02 §7)
 - `AutoConstructOnAdd(true)` constructs a child added after construct starts;
   construct then also waits for that child while it stays a member. A child
   removed during the walk does not roll the group back (ADR-0186)

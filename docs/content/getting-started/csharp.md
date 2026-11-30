@@ -2,7 +2,7 @@
 
 This tutorial walks you through building viewmodels with the VMx C# library.
 You will build a `ComponentVM<UserModel>`, a `RelayCommand` with a reactive
-trigger, and a `CompositeVM<TabVM>` with tab selection — all in a console or
+trigger, and a tab composite with tab selection — all in a console or
 unit-test project.
 
 > For the contracts behind each type, see the [component
@@ -23,8 +23,8 @@ ______________________________________________________________________
 
 ## 3.2.2. Wire Up `IMessageHub` And `IDispatcher`
 
-Every viewmodel needs two services: a hub that carries messages between
-viewmodels and a dispatcher that knows about your UI thread.
+The viewmodels in this tutorial need two services: a hub that carries messages
+between viewmodels and a dispatcher that knows about your UI thread.
 
 ### 3.2.2.1. Option A — Manual Construction (Console / Tests)
 
@@ -188,7 +188,7 @@ Console.WriteLine(saveCommand.CanExecute(null));   // False again
 
 ______________________________________________________________________
 
-## 3.2.5. Build A `CompositeVM<TabVM>`
+## 3.2.5. Build A Tab Composite
 
 `CompositeVM<VM>` owns an ordered child collection and a `Current` selection.
 Children are built ahead of time and handed in via a factory; the factory runs
@@ -221,7 +221,7 @@ CompositeVM<ComponentVM<TabModel>> tabs =
         .Name("tab-bar")
         .Services(hub, dispatcher)
         .Children(() => [tab1, tab2])
-        .OnConstruct(() => Console.WriteLine("tab-bar ready"))
+        .OnConstruct(() => Console.WriteLine("tab-bar constructing"))
         .Build();
 
 // Watch for Current changes on the hub.
@@ -233,7 +233,8 @@ hub.Messages
        Console.WriteLine($"Selected tab: {tabs.Current?.Model.Title ?? "(none)"}");
    });
 
-// Construct cascades: the composite constructs itself, then each child.
+// The hook runs while the composite is Constructing. Each child then
+// constructs, and the composite becomes Constructed after the last child.
 tabs.Construct();
 
 // Select a tab — publishes PropertyChangedMessage for Current, sets child.IsCurrent.
@@ -252,7 +253,7 @@ ______________________________________________________________________
 
 ## 3.2.6. Lifecycle And Cleanup
 
-Every VM has five lifecycle states. Four of them form a reversible cycle, `Destructed → Constructing → Constructed → Destructing → Destructed`. The fifth state, `Disposed`, is terminal.
+The VMs in this tutorial have five lifecycle states. Four of them form a reversible cycle, `Destructed → Constructing → Constructed → Destructing → Destructed`. The fifth state, `Disposed`, is terminal.
 
 ```csharp
 // States are exposed via IComponentVM.Status (a ConstructionStatus enum).
@@ -346,7 +347,7 @@ profileVM.Dispose();
 
 > See [Services, Messages &
 > Dispatching](../primitives/services-messages-dispatching.md) for the
-> `THR-001..THR-004` conformance rules.
+> foreground rules for property and collection changes.
 
 ______________________________________________________________________
 
