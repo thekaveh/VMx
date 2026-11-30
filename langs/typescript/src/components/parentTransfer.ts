@@ -47,16 +47,17 @@ export function captureParentTransferCommit(transfer: ParentTransfer): Error | u
 }
 
 /**
- * Thrown by a container mutation, such as `CompositeVMBase` or `GroupVM`, when
- * the mutation fails and its lifecycle compensation also fails, so the exact
- * rollback cannot finish (spec/06 §4.2, ADR-0218). `cause` is the original
- * failure, and `rollbackError` is the first compensation failure.
+ * Thrown when a lifecycle operation fails and its compensation also fails, so
+ * the exact rollback cannot finish (spec/06 §4.2, ADR-0218). The throwers are
+ * `CompositeVMBase` and `GroupVM` mutations, and `TokenPagedComposition` load
+ * and refresh with auto-construct (ADR-0261). `cause` is the original failure,
+ * and `rollbackError` is the first compensation failure.
  */
 export class ContainerRollbackError extends Error {
   readonly rollbackError: unknown;
 
   constructor(originalError: unknown, rollbackError: unknown) {
-    super("Container mutation failed and lifecycle compensation also failed", {
+    super("Lifecycle operation failed and its compensation also failed", {
       cause: originalError,
     });
     this.name = "ContainerRollbackError";

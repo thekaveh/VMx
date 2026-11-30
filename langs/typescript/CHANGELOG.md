@@ -267,6 +267,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `ContainerRollbackError`. Before, the earlier items stayed `Constructed` outside
   `items`.
 
+- `ContainerRollbackError` says what failed in its message. A token-paged load or
+  refresh throws it as well as the container mutations, so the message is now
+  "Lifecycle operation failed and its compensation also failed" (it was "Container
+  mutation failed and lifecycle compensation also failed") (ADR-0261, #2306). The
+  fields are unchanged.
+
 - `NotificationVM` contains its timer failures (ADR-0257, `NOTIF-021`, #1875). A
   failing `Pending` subscriber or `PropertyChanged` handler at auto-dismiss or on
   a decay tick goes to `config.onUnhandledError`, not the scheduler. A hub
