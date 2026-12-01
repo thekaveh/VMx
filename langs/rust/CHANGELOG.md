@@ -236,6 +236,13 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   `deep_chain_root_drop_does_not_overflow_the_stack` in
   `langs/rust/tests/deep_tree.rs`.
 
+- `ModeledCompositeVm` attaches its children once when two first constructs
+  overlap (#2287). The second overlapping construct fails at once with
+  `InvalidLifecycleTransition` from `Constructing`, and the projector runs
+  once. The construct hook now runs before the children are projected and
+  constructed, as `CompositeVm` does (spec/06 §5, ADR-0204). Before, it ran
+  after them.
+
 ## [0.36.0] — unreleased source version
 
 0.36.0 implements spec 3.30.0.
