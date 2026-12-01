@@ -558,9 +558,9 @@ pub struct CompositeVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     membership_transaction_control: Arc<MembershipTransactionControl>,
     /// The shared selection state (spec/06 §4.3).
     selection: CompositeSelection<T>,
-    /// The builder's children factory until its first construct attaches
-    /// the population (spec/06 §1, ADR-0204).
-    population: Arc<Mutex<Option<ChildrenFactory<T>>>>,
+    /// The pending population until its first construct commits it (spec/06
+    /// §1, ADR-0204).
+    population: Arc<Mutex<Option<Arc<Population<T>>>>>,
 }
 
 impl<T: VmNode> CompositeVm<T, NullDispatcher> {
@@ -1557,17 +1557,19 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         {
             return Ok(());
         }
-        let Some(factory) = lock(&self.population).clone() else {
+        let Some(pending) = lock(&self.population).clone() else {
             return Ok(());
         };
         let population = Arc::clone(&self.population);
-        let candidates = factory();
+        let candidates = (pending.children)();
         // A dispose that a membership transaction defers is refused here, before
         // attach_population opens its own transaction (ADR-0252 §2.4).
         if self.disposal_pending() {
             return Err(VmxError::Disposed);
         }
-        self.attach_population(candidates, false, move || *lock(&population) = None)
+        self.attach_population(candidates, pending.constructs_children, move || {
+            *lock(&population) = None;
+        })
     }
 
     /// The parts a construct walk needs besides the core.
@@ -2373,6 +2375,16 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
 
 type ChildrenFactory<T> = Arc<dyn Fn() -> Vec<T> + Send + Sync>;
 
+/// A composite's pending population, which its first construct commits.
+struct Population<T: VmNode> {
+    /// Produces the children; it runs once per committed population.
+    children: ChildrenFactory<T>,
+    /// Whether the children are constructed inside the population's own
+    /// transaction, so that a failing child rolls the population back (COMP-040).
+    /// A builder population constructs them in the construct walk (ADR-0204).
+    constructs_children: bool,
+}
+
 #[derive(Clone)]
 /// A fluent builder for [`CompositeVm`] instances and initial children.
 pub struct CompositeVmBuilder<T: VmNode, D: Dispatcher = NullDispatcher> {
@@ -2488,7 +2500,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVmBuilder<T, D> {
         if let Some(selector) = self.current_selector {
             vm.set_current_selector(move |items| selector(items));
         }
-        *lock(&vm.population) = Some(children);
+        *lock(&vm.population) = Some(Arc::new(Population {
+            children,
+            constructs_children: false,
+        }));
         Ok(vm)
     }
 }
@@ -2543,15 +2558,20 @@ type ChildModelMapper<M, T> = Arc<dyn Fn(M) -> T + Send + Sync>;
 
 #[derive(Clone)]
 /// A composite that materializes child view models from child models on first construction.
+///
+/// The projection commits once. The first construct that commits maps the model
+/// factory's output to children inside the construct transition, after the
+/// construct hook, and attaches and constructs them as one population (spec/06
+/// §5, §6). A failed projection keeps the factory for the next construct, and a
+/// construct on a disposed composite projects nothing.
 pub struct ModeledCompositeVm<
     M: Clone + PartialEq + Send + Sync + 'static,
     T: VmNode,
     D: Dispatcher = NullDispatcher,
 > {
     inner: CompositeVm<T, D>,
-    children_models: ModelFactory<M>,
-    child_model_to_child_view_model: ChildModelMapper<M, T>,
-    loaded: Arc<Mutex<bool>>,
+    /// The model type, which the projection in `inner` carries.
+    _model: std::marker::PhantomData<M>,
 }
 
 impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
@@ -2589,11 +2609,34 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         F: Fn() -> Vec<M> + Send + Sync + 'static,
         G: Fn(M) -> T + Send + Sync + 'static,
     {
+        Self::with_projection(
+            CompositeVm::with_services(name, hub, dispatcher),
+            Arc::new(children_models),
+            Arc::new(child_model_to_child_view_model),
+        )
+    }
+
+    /// Makes `children_models`, mapped through `mapper`, the population of
+    /// `inner`. The first construct projects it and constructs its children
+    /// inside the population (spec/06 §1, §5; COMP-040).
+    fn with_projection(
+        inner: CompositeVm<T, D>,
+        children_models: ModelFactory<M>,
+        mapper: ChildModelMapper<M, T>,
+    ) -> Self {
+        let children: ChildrenFactory<T> = Arc::new(move || {
+            children_models()
+                .into_iter()
+                .map(|model| mapper(model))
+                .collect::<Vec<T>>()
+        });
+        *lock(&inner.population) = Some(Arc::new(Population {
+            children,
+            constructs_children: true,
+        }));
         Self {
-            inner: CompositeVm::with_services(name, hub, dispatcher),
-            children_models: Arc::new(children_models),
-            child_model_to_child_view_model: Arc::new(child_model_to_child_view_model),
-            loaded: Arc::new(Mutex::new(false)),
+            inner,
+            _model: std::marker::PhantomData,
         }
     }
 
@@ -2615,8 +2658,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
 
     /// Replaces the hook invoked during construction, including the construct
     /// phase of `reconstruct` (spec/02 §2.2, ADR-0203). It runs as
-    /// [`CompositeVm::on_construct`] does, after the children are
-    /// materialized. The hook must not capture this composite (#750).
+    /// [`CompositeVm::on_construct`] does, before the children are projected
+    /// and constructed (spec/06 §5). The hook must not capture this composite
+    /// (#750).
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -2673,18 +2717,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         self.inner.select_component(item)
     }
 
-    /// Materializes children once, constructs them, and constructs the composite.
+    /// Constructs the composite. The first construct that commits projects the
+    /// model factory's output once, inside the construct transition and after
+    /// the construct hook, and attaches and constructs the children as one
+    /// population (spec/06 §5, §6). A construct on a disposed composite projects
+    /// nothing.
     pub fn construct(&self) -> VmxResult<()> {
-        let should_load = !*lock(&self.loaded);
-        if should_load {
-            let children = (self.children_models)()
-                .into_iter()
-                .map(|model| (self.child_model_to_child_view_model)(model))
-                .collect();
-            let loaded = Arc::clone(&self.loaded);
-            self.inner
-                .attach_population(children, true, move || *lock(&loaded) = true)?;
-        }
         self.inner.construct()
     }
 
@@ -2892,12 +2930,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
                     "child_model_to_child_view_model is required".to_string(),
                 )
             })?;
-        let vm = ModeledCompositeVm {
-            inner: CompositeVm::with_destruct_order(name, hub, dispatcher, self.destruct_order),
+        let vm = ModeledCompositeVm::with_projection(
+            CompositeVm::with_destruct_order(name, hub, dispatcher, self.destruct_order),
             children_models,
             child_model_to_child_view_model,
-            loaded: Arc::new(Mutex::new(false)),
-        };
+        );
         if let Some(hint) = self.hint {
             vm.inner.core.set_hint(hint);
         }
