@@ -2417,11 +2417,27 @@ impl<T: VmNode, D: Dispatcher> CompositeVmBuilder<T, D> {
         self
     }
 
-    /// Supplies the required message hub and dispatcher.
-    pub fn services(mut self, hub: MessageHub, dispatcher: D) -> Self {
-        self.hub = Some(hub);
-        self.dispatcher = Some(dispatcher);
-        self
+    /// Supplies the required message hub and dispatcher. Any [`Dispatcher`]
+    /// is accepted, and the built composite keeps its type.
+    pub fn services<D2: Dispatcher>(
+        self,
+        hub: MessageHub,
+        dispatcher: D2,
+    ) -> CompositeVmBuilder<T, D2> {
+        CompositeVmBuilder {
+            name: self.name,
+            hint: self.hint,
+            hub: Some(hub),
+            dispatcher: Some(dispatcher),
+            children: self.children,
+            auto_construct_on_add: self.auto_construct_on_add,
+            async_selection: self.async_selection,
+            current_selector: self.current_selector,
+            destruct_order: self.destruct_order,
+            on_construct: self.on_construct,
+            on_destruct: self.on_destruct,
+            on_current_changed: self.on_current_changed,
+        }
     }
 
     /// Supplies the required initial-child factory.
