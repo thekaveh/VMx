@@ -104,6 +104,29 @@ class ListNodeVM extends HierarchicalVM<string, ListNodeVM> {
 }
 // docs-snippet:end callback-capture
 
+// docs-snippet:start model-change
+interface SearchIndex {
+  search(query: string): void;
+}
+
+class QueryVM extends ComponentVMOf<string> {
+  readonly #index: SearchIndex;
+
+  constructor(index: SearchIndex, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({
+      name: "query",
+      initialModel: "",
+      hub,
+      dispatcher,
+      // Runs after each accepted assignment, with the new query only. It runs
+      // after construction, so it can read #private state.
+      onModelChanged: (query) => this.#index.search(query),
+    });
+    this.#index = index;
+  }
+}
+// docs-snippet:end model-change
+
 function api(): MetricApi & { calls: number } {
   const ticks = new Subject<number>();
   const fake = {
@@ -118,6 +141,16 @@ function api(): MetricApi & { calls: number } {
 }
 
 const services = () => ({ hub: new MessageHub(), dispatcher: RxDispatcher.immediate() });
+
+function searchIndex(): SearchIndex & { queries: string[] } {
+  const queries: string[] = [];
+  return {
+    queries,
+    search: (query) => {
+      queries.push(query);
+    },
+  };
+}
 
 describe("component authoring recipes", () => {
   it("lets the loader read #private state after construction", async () => {
@@ -274,5 +307,83 @@ describe("callbacks and construction order (component-family §6.2.2.8)", () => 
     }
 
     expect(() => new HintedVM()).toThrow(ReferenceError);
+  });
+});
+
+describe("model change callback (component-family §6.2.2.10)", () => {
+  it("runs onModelChanged once after the model and modeledHint notifications", () => {
+    const { hub, dispatcher } = services();
+    const events: string[] = [];
+    let received: string | undefined;
+    const vm = new ComponentVMOf<string>({
+      name: "word",
+      initialModel: "a",
+      modeledHinter: (m) => `length ${m.length}`,
+      onModelChanged: (m) => {
+        received = m;
+        events.push("callback");
+      },
+      hub,
+      dispatcher,
+    });
+    vm.propertyChanged.subscribe((name) => {
+      events.push(name);
+    });
+
+    vm.model = "bb";
+
+    expect(events).toEqual(["model", "modeledHint", "callback"]);
+    expect(received).toBe("bb");
+  });
+
+  it("passes the new model to onModelChanged, which reads #private state", () => {
+    const index = searchIndex();
+    const { hub, dispatcher } = services();
+    const vm = new QueryVM(index, hub, dispatcher);
+
+    vm.model = "cats";
+
+    expect(index.queries).toEqual(["cats"]);
+  });
+
+  it("does not run onModelChanged for the initial model", () => {
+    const index = searchIndex();
+    const { hub, dispatcher } = services();
+    const vm = new QueryVM(index, hub, dispatcher);
+
+    expect(vm.model).toBe("");
+    expect(index.queries).toEqual([]);
+  });
+
+  it("does not run onModelChanged for an equal assignment", () => {
+    const index = searchIndex();
+    const { hub, dispatcher } = services();
+    const vm = new QueryVM(index, hub, dispatcher);
+
+    vm.model = "";
+
+    expect(index.queries).toEqual([]);
+  });
+
+  it("does not run onModelChanged for republishModel", () => {
+    const index = searchIndex();
+    const { hub, dispatcher } = services();
+    const vm = new QueryVM(index, hub, dispatcher);
+
+    vm.republishModel();
+
+    expect(index.queries).toEqual([]);
+  });
+
+  it("does not run onModelChanged after dispose", () => {
+    const index = searchIndex();
+    const { hub, dispatcher } = services();
+    const vm = new QueryVM(index, hub, dispatcher);
+    vm.dispose();
+
+    vm.model = "late";
+
+    expect(vm.model).toBe("");
+    expect(index.queries).toEqual([]);
   });
 });

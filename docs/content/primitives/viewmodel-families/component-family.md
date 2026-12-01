@@ -59,16 +59,17 @@ Important behavior from the spec:
 
 ## 6.2.2.4. Cross-Language Surface
 
-| Concept           | C#                       | Python                     | TypeScript                 | Swift                      | Rust                     |
-| ----------------- | ------------------------ | -------------------------- | -------------------------- | -------------------------- | ------------------------ |
-| Unmodeled leaf    | `ComponentVM`            | `ComponentVM`              | `ComponentVM`              | `ComponentVM`              | `ComponentVm`            |
-| Modeled leaf      | `ComponentVM<M>`         | `ComponentVMOf[M]`         | `ComponentVMOf<M>`         | `ComponentVMOf<M>`         | `ComponentVm<M>`         |
-| Readonly leaf     | `ReadonlyComponentVM<M>` | `ReadonlyComponentVMOf[M]` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVm<M>` |
-| Builder entry     | `Builder()`              | `builder()`                | `builder()`                | `builder()`                | `builder()`              |
-| Property channel  | `INotifyPropertyChanged` | `property_changed`         | `propertyChanged`          | `propertyChanged`          | `property_changed()`     |
-| Shared hub        | `Hub`                    | `hub`                      | `hub`                      | `hub`                      | `hub()`                  |
-| Own until dispose | `Own(...)`               | `_own(...)`                | `own(...)`                 | `own(...)`                 | `own(...)`               |
-| Republish model   | `RepublishModel()`       | `republish_model()`        | `republishModel()`         | `republishModel()`         | `republish_model()`      |
+| Concept               | C#                       | Python                     | TypeScript                 | Swift                      | Rust                     |
+| --------------------- | ------------------------ | -------------------------- | -------------------------- | -------------------------- | ------------------------ |
+| Unmodeled leaf        | `ComponentVM`            | `ComponentVM`              | `ComponentVM`              | `ComponentVM`              | `ComponentVm`            |
+| Modeled leaf          | `ComponentVM<M>`         | `ComponentVMOf[M]`         | `ComponentVMOf<M>`         | `ComponentVMOf<M>`         | `ComponentVm<M>`         |
+| Readonly leaf         | `ReadonlyComponentVM<M>` | `ReadonlyComponentVMOf[M]` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVm<M>` |
+| Builder entry         | `Builder()`              | `builder()`                | `builder()`                | `builder()`                | `builder()`              |
+| Property channel      | `INotifyPropertyChanged` | `property_changed`         | `propertyChanged`          | `propertyChanged`          | `property_changed()`     |
+| Shared hub            | `Hub`                    | `hub`                      | `hub`                      | `hub`                      | `hub()`                  |
+| Own until dispose     | `Own(...)`               | `_own(...)`                | `own(...)`                 | `own(...)`                 | `own(...)`               |
+| Republish model       | `RepublishModel()`       | `republish_model()`        | `republishModel()`         | `republishModel()`         | `republish_model()`      |
+| Model-change callback | `OnModelChanged(...)`    | `on_model_changed(...)`    | `onModelChanged(...)`      | `onModelChanged(...)`      | `on_model_changed(...)`  |
 
 ## 6.2.2.5. Explicitly Republishing The Retained Model
 
@@ -358,7 +359,78 @@ notification order visible at the mutation site.
 The C#, Python, TypeScript, and Swift Notes Showcase viewmodels use this
 helper.
 
-## 6.2.2.10. Example
+## 6.2.2.10. Reacting To A Model Change
+
+When an assignment to the model is accepted, the `onModelChanged` callback
+runs, if one was passed when the VM was constructed or built. §6.2.2.4 lists
+the spelling in each flavor. It runs after the `model` notification, and after the
+`modeledHint` notification when the hint changed. It receives only the new
+model, not the previous one. See spec/05 §3.2 for the contract.
+
+It does not run for the initial model, for an equal assignment, for an
+assignment after disposal, or for an explicit republish (§6.2.2.5).
+
+Choose the smallest mechanism that fits:
+
+- **Use the callback** when the reaction needs only the new model.
+- **Override the setter** when the reaction must compare the previous model,
+  for example to send a notification for each field that changed. Override the
+  protected TypeScript `_setModel` or the protected Python `_set_model`. Read
+  the previous model, call the base setter, and return when the model did not
+  change. The base setter applies the disposal and equality guards, so the
+  override does no work on a rejected assignment. C# keeps the setter private
+  and Swift keeps it internal, so a subclass in another module cannot override
+  it.
+
+The callback runs inside the setter, so where it can read the instance depends
+on the flavor:
+
+- **TypeScript and Python** subclasses pass the callback to the base
+  constructor. It may read the instance, because it runs only after
+  construction. TypeScript passes an arrow function in the `super({ ... })`
+  options, and Python passes a bound method to `super().__init__`.
+- **C#** subclasses derive from `ComponentVMBaseOfM<M>` and pass
+  `onModelChanged:` to its protected constructor. **Swift** subclasses pass
+  `onModelChanged:` to `super.init` of `ComponentVMOf`. C# and Swift reject
+  `this` and `self` in that argument, so the closure cannot read the instance.
+  To react with instance state, subscribe after the base call to the VM's own
+  property-change surface for the model: the C# `PropertyChanged` event for
+  `Model`, or the Swift `propertyChanged` publisher for `model`. Keep the
+  subscription with `Own(...)` or `own(...)`.
+- **Rust** has no subclassing. A Rust type wraps a `ComponentVm` and sets
+  `on_model_changed` on its builder. The callback receives the new model by
+  reference.
+
+The TypeScript example below reads a `#private` field in its callback. The
+field is assigned after `super()` returns, and the callback runs on each later
+accepted assignment:
+
+<!-- checked-snippet: langs/typescript/tests/unit/componentAuthoringRecipes.test.ts#model-change -->
+
+```typescript
+interface SearchIndex {
+  search(query: string): void;
+}
+
+class QueryVM extends ComponentVMOf<string> {
+  readonly #index: SearchIndex;
+
+  constructor(index: SearchIndex, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({
+      name: "query",
+      initialModel: "",
+      hub,
+      dispatcher,
+      // Runs after each accepted assignment, with the new query only. It runs
+      // after construction, so it can read #private state.
+      onModelChanged: (query) => this.#index.search(query),
+    });
+    this.#index = index;
+  }
+}
+```
+
+## 6.2.2.11. Example
 
 Representative modeled leaf shape across the five source flavors:
 
@@ -371,7 +443,7 @@ Representative modeled leaf shape across the five source flavors:
 The [Quickstart](../../getting-started/index.md) uses this pattern before
 composing those leaves into a `CompositeVM`.
 
-## 6.2.2.11. Common Pitfalls
+## 6.2.2.12. Common Pitfalls
 
 - Using a component when the VM really owns a collection. Move up to
   `CompositeVM`, `GroupVM`, or `AggregateVM`.
@@ -395,8 +467,10 @@ composing those leaves into a `CompositeVM`.
   `AsyncResourceVM` does with `state.status`.
 - Treating the post-disposal model guard as task cancellation. Cancel upstream
   work to release resources; rely on the guard only to reject a late result.
+- Overriding the model setter only to run work after an accepted change;
+  pass `onModelChanged` instead.
 
-## 6.2.2.12. Related Primitives
+## 6.2.2.13. Related Primitives
 
 - [Composite Family](composite-family.md)
 - [Group Family](group-family.md)
