@@ -11,6 +11,7 @@ import { NullMessageHub } from "../services/nullMessageHub.js";
 import { NullDispatcher } from "../services/nullDispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
+import { NOT_SET, patchState } from "../builders/builderState.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
 
 const optionHub = Symbol("optionHub");
@@ -149,108 +150,95 @@ export interface ComponentVMOfOptions<M> {
 // Builder
 // ---------------------------------------------------------------------------
 
-const SENTINEL = Symbol("not-set");
+interface ComponentVMOfBuilderState<M> {
+  name: string | null;
+  hint: string;
+  model: M | typeof NOT_SET;
+  hub: IMessageHub | null;
+  dispatcher: IDispatcher | null;
+  modeledHinter: ((m: M) => string) | null;
+  onModelChanged: ((m: M) => void) | null;
+  onConstruct: (() => void) | null;
+  onDestruct: (() => void) | null;
+  background: boolean;
+  vmType: ViewModelType;
+}
+
+function componentVMOfBuilderDefaults<M>(): ComponentVMOfBuilderState<M> {
+  return {
+    name: null,
+    hint: "",
+    model: NOT_SET,
+    hub: null,
+    dispatcher: null,
+    modeledHinter: null,
+    onModelChanged: null,
+    onConstruct: null,
+    onDestruct: null,
+    background: false,
+    vmType: ViewModelType.Component,
+  };
+}
 
 export class ComponentVMOfBuilder<M> {
-  #name: string | null = null;
-  #hint = "";
-  #model: M | typeof SENTINEL = SENTINEL;
-  #hub: IMessageHub | null = null;
-  #dispatcher: IDispatcher | null = null;
-  #modeledHinter: ((m: M) => string) | null = null;
-  #onModelChanged: ((m: M) => void) | null = null;
-  #onConstruct: (() => void) | null = null;
-  #onDestruct: (() => void) | null = null;
-  #background = false;
-  #vmType: ViewModelType = ViewModelType.Component;
+  #state: Readonly<ComponentVMOfBuilderState<M>>;
 
   constructor(from?: ComponentVMOfBuilder<M>) {
-    if (from) {
-      this.#name = from.#name;
-      this.#hint = from.#hint;
-      this.#model = from.#model;
-      this.#hub = from.#hub;
-      this.#dispatcher = from.#dispatcher;
-      this.#modeledHinter = from.#modeledHinter;
-      this.#onModelChanged = from.#onModelChanged;
-      this.#onConstruct = from.#onConstruct;
-      this.#onDestruct = from.#onDestruct;
-      this.#background = from.#background;
-      this.#vmType = from.#vmType;
-    }
+    this.#state = from ? from.#state : componentVMOfBuilderDefaults<M>();
+  }
+
+  #with(patch: Partial<ComponentVMOfBuilderState<M>>): ComponentVMOfBuilder<M> {
+    const b = new ComponentVMOfBuilder<M>();
+    b.#state = patchState(this.#state, patch);
+    return b;
   }
 
   name(value: string): ComponentVMOfBuilder<M> {
-    const b = new ComponentVMOfBuilder<M>(this);
-    b.#name = value;
-    return b;
+    return this.#with({ name: value });
   }
 
   hint(value: string): ComponentVMOfBuilder<M> {
-    const b = new ComponentVMOfBuilder<M>(this);
-    b.#hint = value;
-    return b;
+    return this.#with({ hint: value });
   }
 
   model(value: M): ComponentVMOfBuilder<M> {
-    const b = new ComponentVMOfBuilder<M>(this);
-    b.#model = value;
-    return b;
+    return this.#with({ model: value });
   }
 
   services(hub: IMessageHub, dispatcher: IDispatcher): ComponentVMOfBuilder<M> {
-    const b = new ComponentVMOfBuilder<M>(this);
-    b.#hub = hub;
-    b.#dispatcher = dispatcher;
-    return b;
+    return this.#with({ hub, dispatcher });
   }
 
   [optionHub](hub: IMessageHub): ComponentVMOfBuilder<M> {
-    const b = new ComponentVMOfBuilder<M>(this);
-    b.#hub = hub;
-    return b;
+    return this.#with({ hub });
   }
 
   [optionDispatcher](dispatcher: IDispatcher): ComponentVMOfBuilder<M> {
-    const b = new ComponentVMOfBuilder<M>(this);
-    b.#dispatcher = dispatcher;
-    return b;
+    return this.#with({ dispatcher });
   }
 
   modeledHinter(fn: (m: M) => string): ComponentVMOfBuilder<M> {
-    const b = new ComponentVMOfBuilder<M>(this);
-    b.#modeledHinter = fn;
-    return b;
+    return this.#with({ modeledHinter: fn });
   }
 
   onModelChanged(cb: (m: M) => void): ComponentVMOfBuilder<M> {
-    const b = new ComponentVMOfBuilder<M>(this);
-    b.#onModelChanged = cb;
-    return b;
+    return this.#with({ onModelChanged: cb });
   }
 
   onConstruct(cb: () => void): ComponentVMOfBuilder<M> {
-    const b = new ComponentVMOfBuilder<M>(this);
-    b.#onConstruct = cb;
-    return b;
+    return this.#with({ onConstruct: cb });
   }
 
   onDestruct(cb: () => void): ComponentVMOfBuilder<M> {
-    const b = new ComponentVMOfBuilder<M>(this);
-    b.#onDestruct = cb;
-    return b;
+    return this.#with({ onDestruct: cb });
   }
 
   background(value: boolean): ComponentVMOfBuilder<M> {
-    const b = new ComponentVMOfBuilder<M>(this);
-    b.#background = value;
-    return b;
+    return this.#with({ background: value });
   }
 
   vmType(value: ViewModelType): ComponentVMOfBuilder<M> {
-    const b = new ComponentVMOfBuilder<M>(this);
-    b.#vmType = value;
-    return b;
+    return this.#with({ vmType: value });
   }
 
   /**
@@ -264,25 +252,26 @@ export class ComponentVMOfBuilder<M> {
   }
 
   build(): ComponentVMOf<M> {
-    if (isUnset(this.#name)) throw new BuilderValidationError("name");
-    if (this.#model === SENTINEL) throw new BuilderValidationError("model");
-    if (isUnset(this.#hub) || isUnset(this.#dispatcher))
+    const s = this.#state;
+    if (isUnset(s.name)) throw new BuilderValidationError("name");
+    if (s.model === NOT_SET) throw new BuilderValidationError("model");
+    if (isUnset(s.hub) || isUnset(s.dispatcher))
       throw new BuilderValidationError("services");
 
-    const hinter = this.#modeledHinter ?? ((): string => "");
-    const initialModel = this.#model;
+    const hinter = s.modeledHinter ?? ((): string => "");
+    const initialModel = s.model;
     return new ComponentVMOf<M>({
-      name: this.#name,
-      hint: this.#hint,
+      name: s.name,
+      hint: s.hint,
       initialModel,
       modeledHinter: hinter,
-      onModelChanged: this.#onModelChanged,
-      hub: this.#hub,
-      dispatcher: this.#dispatcher,
-      onConstruct: this.#onConstruct,
-      onDestruct: this.#onDestruct,
-      background: this.#background,
-      vmType: this.#vmType,
+      onModelChanged: s.onModelChanged,
+      hub: s.hub,
+      dispatcher: s.dispatcher,
+      onConstruct: s.onConstruct,
+      onDestruct: s.onDestruct,
+      background: s.background,
+      vmType: s.vmType,
     });
   }
 }
