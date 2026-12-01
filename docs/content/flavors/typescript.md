@@ -252,7 +252,29 @@ state reconstruction are out of scope. See the
 [TypeScript getting-started guide](../getting-started/typescript.md#349-observe-a-hub-safely)
 for a complete example.
 
-## 7.4.9. Pointers
+## 7.4.9. Compiler Options For Subclasses
+
+A subclass getter can redefine a member that `ComponentVMBase` owns, such as
+`name`, and TypeScript compiles it without a diagnostic. VMx error texts and
+the collection-change messages that a composite or group sends read the
+getter, so they show the redefined value. Turn on `noImplicitOverride` in
+your `tsconfig.json`. It reports each such redefinition as error TS4114:
+
+```json
+{
+  "compilerOptions": {
+    "noImplicitOverride": true
+  }
+}
+```
+
+With the option on, a member that overrides a concrete base member needs the
+`override` modifier, for example `protected override _onConstruct()`.
+Implementing an abstract member does not need it. The
+[reserved-name pitfall](../primitives/viewmodel-families/component-family.md#62212-common-pitfalls)
+lists the members that the base class owns.
+
+## 7.4.10. Pointers
 
 - Flavor README:
   [langs/typescript/README.md](../../../langs/typescript/README.md)
@@ -265,7 +287,7 @@ for a complete example.
 - React recipe:
   [React Integration](../integration/react.md)
 
-## 7.4.10. Current Example Coverage
+## 7.4.11. Current Example Coverage
 
 - Console: `examples/typescript/console/hello-vmx/`
 - React flagship: `examples/typescript/react/notes-showcase/`
