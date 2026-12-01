@@ -9,6 +9,7 @@
  */
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
+import { patchState } from "../builders/builderState.js";
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import { ViewModelType } from "../components/types.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
@@ -877,51 +878,65 @@ export type HierarchicalVMConstructionContext<TModel, TVM> =
  * each required field and throws {@link BuilderValidationError} on the first
  * missing one (BLD-002).
  */
+interface HierarchicalVMBuilderState<TModel, TVM extends HierarchicalVM<TModel, TVM>> {
+  model: TModel | undefined;
+  modelSet: boolean;
+  childrenFactory: ((parent: TVM) => Iterable<TVM>) | null;
+  hub: IMessageHub | null;
+  dispatcher: IDispatcher | null;
+  name: string | null;
+  hint: string;
+  eagerChildren: boolean;
+  vmFactory: ((ctx: HierarchicalVMConstructionContext<TModel, TVM>) => TVM) | null;
+}
+
+function hierarchicalVMBuilderDefaults<
+  TModel,
+  TVM extends HierarchicalVM<TModel, TVM>,
+>(): HierarchicalVMBuilderState<TModel, TVM> {
+  return {
+    model: undefined,
+    modelSet: false,
+    childrenFactory: null,
+    hub: null,
+    dispatcher: null,
+    name: null,
+    hint: "",
+    eagerChildren: false,
+    vmFactory: null,
+  };
+}
+
 export class HierarchicalVMBuilder<
   TModel,
   TVM extends HierarchicalVM<TModel, TVM>,
 > {
-  #model: TModel | undefined = undefined;
-  #modelSet = false;
-  #childrenFactory: ((parent: TVM) => Iterable<TVM>) | null = null;
-  #hub: IMessageHub | null = null;
-  #dispatcher: IDispatcher | null = null;
-  #name: string | null = null;
-  #hint = "";
-  #eagerChildren = false;
-  #vmFactory:
-    | ((ctx: HierarchicalVMConstructionContext<TModel, TVM>) => TVM)
-    | null = null;
+  #state: Readonly<HierarchicalVMBuilderState<TModel, TVM>>;
 
   constructor(from?: HierarchicalVMBuilder<TModel, TVM>) {
-    if (from) {
-      this.#model = from.#model;
-      this.#modelSet = from.#modelSet;
-      this.#childrenFactory = from.#childrenFactory;
-      this.#hub = from.#hub;
-      this.#dispatcher = from.#dispatcher;
-      this.#name = from.#name;
-      this.#hint = from.#hint;
-      this.#eagerChildren = from.#eagerChildren;
-      this.#vmFactory = from.#vmFactory;
-    }
+    this.#state = from
+      ? from.#state
+      : hierarchicalVMBuilderDefaults<TModel, TVM>();
+  }
+
+  #with(
+    patch: Partial<HierarchicalVMBuilderState<TModel, TVM>>,
+  ): HierarchicalVMBuilder<TModel, TVM> {
+    const b = new HierarchicalVMBuilder<TModel, TVM>();
+    b.#state = patchState(this.#state, patch);
+    return b;
   }
 
   /** Set the required domain model carried by the node. */
   model(value: TModel): HierarchicalVMBuilder<TModel, TVM> {
-    const b = new HierarchicalVMBuilder<TModel, TVM>(this);
-    b.#model = value;
-    b.#modelSet = true;
-    return b;
+    return this.#with({ model: value, modelSet: true });
   }
 
   /** Set the required children factory `(parent) => Iterable<TVM>`. */
   childrenFactory(
     fn: (parent: TVM) => Iterable<TVM>,
   ): HierarchicalVMBuilder<TModel, TVM> {
-    const b = new HierarchicalVMBuilder<TModel, TVM>(this);
-    b.#childrenFactory = fn;
-    return b;
+    return this.#with({ childrenFactory: fn });
   }
 
   /** Set the required message hub + dispatcher pair. */
@@ -929,24 +944,17 @@ export class HierarchicalVMBuilder<
     hub: IMessageHub,
     dispatcher: IDispatcher,
   ): HierarchicalVMBuilder<TModel, TVM> {
-    const b = new HierarchicalVMBuilder<TModel, TVM>(this);
-    b.#hub = hub;
-    b.#dispatcher = dispatcher;
-    return b;
+    return this.#with({ hub, dispatcher });
   }
 
   /** Set the optional `name` (default: concrete class name). */
   name(value: string): HierarchicalVMBuilder<TModel, TVM> {
-    const b = new HierarchicalVMBuilder<TModel, TVM>(this);
-    b.#name = value;
-    return b;
+    return this.#with({ name: value });
   }
 
   /** Set the optional `hint` (default: empty string). */
   hint(value: string): HierarchicalVMBuilder<TModel, TVM> {
-    const b = new HierarchicalVMBuilder<TModel, TVM>(this);
-    b.#hint = value;
-    return b;
+    return this.#with({ hint: value });
   }
 
   /**
@@ -955,9 +963,7 @@ export class HierarchicalVMBuilder<
    * Default: `false`.
    */
   eagerChildren(value: boolean): HierarchicalVMBuilder<TModel, TVM> {
-    const b = new HierarchicalVMBuilder<TModel, TVM>(this);
-    b.#eagerChildren = value;
-    return b;
+    return this.#with({ eagerChildren: value });
   }
 
   /**
@@ -973,9 +979,7 @@ export class HierarchicalVMBuilder<
   vmFactory(
     fn: (ctx: HierarchicalVMConstructionContext<TModel, TVM>) => TVM,
   ): HierarchicalVMBuilder<TModel, TVM> {
-    const b = new HierarchicalVMBuilder<TModel, TVM>(this);
-    b.#vmFactory = fn;
-    return b;
+    return this.#with({ vmFactory: fn });
   }
 
   /**
@@ -996,23 +1000,25 @@ export class HierarchicalVMBuilder<
    *   `services`, or `vmFactory` is not set.
    */
   build(): TVM {
-    if (!this.#modelSet) throw new BuilderValidationError("model");
-    if (isUnset(this.#childrenFactory))
+    const s = this.#state;
+    if (!s.modelSet) throw new BuilderValidationError("model");
+    if (isUnset(s.childrenFactory))
       throw new BuilderValidationError("childrenFactory");
-    if (isUnset(this.#hub) || isUnset(this.#dispatcher))
+    if (isUnset(s.hub) || isUnset(s.dispatcher))
       throw new BuilderValidationError("services");
-    if (isUnset(this.#vmFactory)) throw new BuilderValidationError("vmFactory");
+    if (isUnset(s.vmFactory)) throw new BuilderValidationError("vmFactory");
 
     const ctx: HierarchicalVMConstructionContext<TModel, TVM> = {
-      model: this.#model as TModel,
-      childrenFactory: this.#childrenFactory,
-      hub: this.#hub,
-      dispatcher: this.#dispatcher,
-      eagerChildren: this.#eagerChildren,
-      hint: this.#hint,
+      model: s.model as TModel,
+      childrenFactory: s.childrenFactory,
+      hub: s.hub,
+      dispatcher: s.dispatcher,
+      eagerChildren: s.eagerChildren,
+      hint: s.hint,
     };
-    if (this.#name !== null) ctx.name = this.#name;
+    if (s.name !== null) ctx.name = s.name;
 
-    return this.#vmFactory(ctx);
+    // The builder stays the receiver, so a `function` factory sees it as `this`.
+    return s.vmFactory.call(this, ctx);
   }
 }

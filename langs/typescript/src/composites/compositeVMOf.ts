@@ -11,6 +11,7 @@ import type { IMessageHub } from "../services/messageHub.js";
 import type { IDispatcher } from "../services/dispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
+import { patchState } from "../builders/builderState.js";
 import type { ChildOrder } from "../components/types.js";
 import { requireChildOrder } from "../components/vmContainer.js";
 
@@ -61,68 +62,73 @@ export class CompositeVMOf<M, VM extends ComponentVMBase> extends CompositeVMBas
 // Builder
 // ---------------------------------------------------------------------------
 
+interface CompositeVMOfBuilderState<M, VM extends ComponentVMBase> {
+  name: string | null;
+  hint: string;
+  hub: IMessageHub | null;
+  dispatcher: IDispatcher | null;
+  asyncSelection: boolean;
+  autoConstructOnAdd: boolean;
+  destructOrder: ChildOrder;
+  childrenModels: (() => Iterable<M>) | null;
+  childModelToChildViewModel: ((m: M) => VM) | null;
+  onConstruct: (() => void) | null;
+  onDestruct: (() => void) | null;
+  currentSelector: ((xs: Iterable<VM>) => VM | null) | null;
+  onCurrentChanged: ((vm: VM | null) => void) | null;
+}
+
+function compositeVMOfBuilderDefaults<M, VM extends ComponentVMBase>(): CompositeVMOfBuilderState<M, VM> {
+  return {
+    name: null,
+    hint: "",
+    hub: null,
+    dispatcher: null,
+    asyncSelection: false,
+    autoConstructOnAdd: false,
+    destructOrder: "insertion",
+    childrenModels: null,
+    childModelToChildViewModel: null,
+    onConstruct: null,
+    onDestruct: null,
+    currentSelector: null,
+    onCurrentChanged: null,
+  };
+}
+
 export class CompositeVMOfBuilder<M, VM extends ComponentVMBase> {
-  #name: string | null = null;
-  #hint = "";
-  #hub: IMessageHub | null = null;
-  #dispatcher: IDispatcher | null = null;
-  #asyncSelection = false;
-  #autoConstructOnAdd = false;
-  #destructOrder: ChildOrder = "insertion";
-  #childrenModels: (() => Iterable<M>) | null = null;
-  #childModelToChildViewModel: ((m: M) => VM) | null = null;
-  #onConstruct: (() => void) | null = null;
-  #onDestruct: (() => void) | null = null;
-  #currentSelector: ((xs: Iterable<VM>) => VM | null) | null = null;
-  #onCurrentChanged: ((vm: VM | null) => void) | null = null;
+  #state: Readonly<CompositeVMOfBuilderState<M, VM>>;
 
   constructor(from?: CompositeVMOfBuilder<M, VM>) {
-    if (from) {
-      this.#name = from.#name;
-      this.#hint = from.#hint;
-      this.#hub = from.#hub;
-      this.#dispatcher = from.#dispatcher;
-      this.#asyncSelection = from.#asyncSelection;
-      this.#autoConstructOnAdd = from.#autoConstructOnAdd;
-      this.#destructOrder = from.#destructOrder;
-      this.#childrenModels = from.#childrenModels;
-      this.#childModelToChildViewModel = from.#childModelToChildViewModel;
-      this.#onConstruct = from.#onConstruct;
-      this.#onDestruct = from.#onDestruct;
-      this.#currentSelector = from.#currentSelector;
-      this.#onCurrentChanged = from.#onCurrentChanged;
-    }
+    this.#state = from ? from.#state : compositeVMOfBuilderDefaults<M, VM>();
+  }
+
+  #with(
+    patch: Partial<CompositeVMOfBuilderState<M, VM>>,
+  ): CompositeVMOfBuilder<M, VM> {
+    const b = new CompositeVMOfBuilder<M, VM>();
+    b.#state = patchState(this.#state, patch);
+    return b;
   }
 
   name(value: string): CompositeVMOfBuilder<M, VM> {
-    const b = new CompositeVMOfBuilder<M, VM>(this);
-    b.#name = value;
-    return b;
+    return this.#with({ name: value });
   }
 
   hint(value: string): CompositeVMOfBuilder<M, VM> {
-    const b = new CompositeVMOfBuilder<M, VM>(this);
-    b.#hint = value;
-    return b;
+    return this.#with({ hint: value });
   }
 
   services(hub: IMessageHub, dispatcher: IDispatcher): CompositeVMOfBuilder<M, VM> {
-    const b = new CompositeVMOfBuilder<M, VM>(this);
-    b.#hub = hub;
-    b.#dispatcher = dispatcher;
-    return b;
+    return this.#with({ hub, dispatcher });
   }
 
   asyncSelection(value: boolean): CompositeVMOfBuilder<M, VM> {
-    const b = new CompositeVMOfBuilder<M, VM>(this);
-    b.#asyncSelection = value;
-    return b;
+    return this.#with({ asyncSelection: value });
   }
 
   autoConstructOnAdd(value: boolean): CompositeVMOfBuilder<M, VM> {
-    const b = new CompositeVMOfBuilder<M, VM>(this);
-    b.#autoConstructOnAdd = value;
-    return b;
+    return this.#with({ autoConstructOnAdd: value });
   }
 
   /**
@@ -133,33 +139,23 @@ export class CompositeVMOfBuilder<M, VM extends ComponentVMBase> {
    * (LIFE-013).
    */
   destructOrder(order: ChildOrder): CompositeVMOfBuilder<M, VM> {
-    const b = new CompositeVMOfBuilder<M, VM>(this);
-    b.#destructOrder = requireChildOrder(order);
-    return b;
+    return this.#with({ destructOrder: requireChildOrder(order) });
   }
 
   childrenModels(factory: () => Iterable<M>): CompositeVMOfBuilder<M, VM> {
-    const b = new CompositeVMOfBuilder<M, VM>(this);
-    b.#childrenModels = factory;
-    return b;
+    return this.#with({ childrenModels: factory });
   }
 
   childModelToChildViewModel(mapper: (m: M) => VM): CompositeVMOfBuilder<M, VM> {
-    const b = new CompositeVMOfBuilder<M, VM>(this);
-    b.#childModelToChildViewModel = mapper;
-    return b;
+    return this.#with({ childModelToChildViewModel: mapper });
   }
 
   onConstruct(cb: () => void): CompositeVMOfBuilder<M, VM> {
-    const b = new CompositeVMOfBuilder<M, VM>(this);
-    b.#onConstruct = cb;
-    return b;
+    return this.#with({ onConstruct: cb });
   }
 
   onDestruct(cb: () => void): CompositeVMOfBuilder<M, VM> {
-    const b = new CompositeVMOfBuilder<M, VM>(this);
-    b.#onDestruct = cb;
-    return b;
+    return this.#with({ onDestruct: cb });
   }
 
   /**
@@ -173,9 +169,7 @@ export class CompositeVMOfBuilder<M, VM extends ComponentVMBase> {
   current(
     selector: (xs: Iterable<VM>) => VM | null,
   ): CompositeVMOfBuilder<M, VM> {
-    const b = new CompositeVMOfBuilder<M, VM>(this);
-    b.#currentSelector = selector;
-    return b;
+    return this.#with({ currentSelector: selector });
   }
 
   /**
@@ -188,33 +182,32 @@ export class CompositeVMOfBuilder<M, VM extends ComponentVMBase> {
   onCurrentChanged(
     callback: (vm: VM | null) => void,
   ): CompositeVMOfBuilder<M, VM> {
-    const b = new CompositeVMOfBuilder<M, VM>(this);
-    b.#onCurrentChanged = callback;
-    return b;
+    return this.#with({ onCurrentChanged: callback });
   }
 
   build(): CompositeVMOf<M, VM> {
-    if (isUnset(this.#name)) throw new BuilderValidationError("name");
-    if (isUnset(this.#hub) || isUnset(this.#dispatcher))
+    const s = this.#state;
+    if (isUnset(s.name)) throw new BuilderValidationError("name");
+    if (isUnset(s.hub) || isUnset(s.dispatcher))
       throw new BuilderValidationError("services");
-    if (isUnset(this.#childrenModels))
+    if (isUnset(s.childrenModels))
       throw new BuilderValidationError("childrenModels");
-    if (isUnset(this.#childModelToChildViewModel))
+    if (isUnset(s.childModelToChildViewModel))
       throw new BuilderValidationError("childModelToChildViewModel");
     return new CompositeVMOf<M, VM>({
-      name: this.#name,
-      hint: this.#hint,
-      hub: this.#hub,
-      dispatcher: this.#dispatcher,
-      asyncSelection: this.#asyncSelection,
-      autoConstructOnAdd: this.#autoConstructOnAdd,
-      destructOrder: this.#destructOrder,
-      childrenModels: this.#childrenModels,
-      childModelToChildViewModel: this.#childModelToChildViewModel,
-      onConstruct: this.#onConstruct,
-      onDestruct: this.#onDestruct,
-      currentSelector: this.#currentSelector,
-      onCurrentChanged: this.#onCurrentChanged,
+      name: s.name,
+      hint: s.hint,
+      hub: s.hub,
+      dispatcher: s.dispatcher,
+      asyncSelection: s.asyncSelection,
+      autoConstructOnAdd: s.autoConstructOnAdd,
+      destructOrder: s.destructOrder,
+      childrenModels: s.childrenModels,
+      childModelToChildViewModel: s.childModelToChildViewModel,
+      onConstruct: s.onConstruct,
+      onDestruct: s.onDestruct,
+      currentSelector: s.currentSelector,
+      onCurrentChanged: s.onCurrentChanged,
     });
   }
 }
