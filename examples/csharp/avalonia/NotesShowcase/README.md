@@ -2,7 +2,7 @@
 
 VMx flagship example — Notes Workspace, the C# / Avalonia flavor. This
 cross-platform XAML app is built on Avalonia 12 + .NET 8. It drives a single
-`WorkspaceVM` that exercises 19 VMx features. The
+`WorkspaceVM` that exercises the shared Notes Workspace scenario. The
 [parity matrix](../../../notes-showcase-parity.md) has the full feature table.
 
 The [VM hierarchy diagram](../../../assets/notes-showcase-vm-hierarchy.svg)
@@ -101,7 +101,7 @@ examples/csharp/avalonia/NotesShowcase/
 | 13  | `IDialogService`                                         | Interface from VMx library (`langs/csharp/src/VMx/Dialogs/IDialogService.cs`); implemented here by `Views/Adapter/AvaloniaDialogService.cs` + `Views/Modals/ConfirmDialog.axaml`                                                                                          |
 | 14  | Capability-aware UI                                      | `ViewModels/CapabilityActionsVM.cs` + `Views/CapabilityActionsView.axaml`                                                                                                                                                                                                 |
 | 15  | `AggregateVM6` (ch. 8, ADR-0034)                         | `ViewModels/WorkspaceVM.cs` (wraps a sealed `AggregateVM6<…>` of the six children)                                                                                                                                                                                        |
-| 16  | `ThemeVM` scenario contract (THEME-001..005)             | `Models/ThemeModel.cs`, `ViewModels/ThemeVM.cs`, `Messages/ThemeChangedMessage.cs`, `Views/Adapter/ThemeAdapter.cs`, `Views/ThemeControlsView.axaml` (theme control strip, ADR-0201 §2.4; workspace-owned `ThemeVM` sibling bound through the Avalonia adapter; outside the `AggregateVM6` child list; see the parity matrix theme footnote) |
+| 16  | `ThemeVM` scenario contract (THEME-NNN)                  | `Models/ThemeModel.cs`, `ViewModels/ThemeVM.cs`, `Messages/ThemeChangedMessage.cs`, `Views/Adapter/ThemeAdapter.cs`, `Views/ThemeControlsView.axaml` (theme control strip, ADR-0201 §2.4; workspace-owned `ThemeVM` sibling bound through the Avalonia adapter; outside the `AggregateVM6` child list; see the parity matrix theme footnote) |
 | 17  | `TokenPagedComposition`                                  | `ViewModels/GlobalSearchVM.cs` + repository token-paged `SearchNotesAsync`                                                                                                                                                                                                |
 | 18  | `DiscriminatorVM`                                        | `ViewModels/NoteFormVM.cs` edit/preview editor mode                                                                                                                                                                                                                       |
 | 19  | Tag autocomplete                                         | `ViewModels/NoteFormVM.cs` composes `SearchableState<string>` over workspace tags                                                                                                                                                                                         |

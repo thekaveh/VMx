@@ -175,11 +175,10 @@ there:
 
 Run these commands from the root of a VMx checkout.
 
-Four flagship Notes Workspace apps implement one shared scenario covering
-**19 distinct VMx features** in their host UI; the
-[parity matrix](examples/notes-showcase-parity.md) maps each feature to each
-app. A Rust-native Ratatui showcase keeps a pure VMx view-model layer with its
-own smaller scenario.
+Four flagship Notes Workspace apps implement one shared scenario in their host
+UI; the [parity matrix](examples/notes-showcase-parity.md) maps each feature to
+each app. A Rust-native Ratatui showcase keeps a pure VMx view-model layer with
+its own smaller scenario.
 
 - [Avalonia](examples/csharp/avalonia/NotesShowcase/) (.NET 8):
   `dotnet run --project examples/csharp/avalonia/NotesShowcase`
