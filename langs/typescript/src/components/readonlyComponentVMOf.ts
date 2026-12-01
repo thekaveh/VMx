@@ -12,6 +12,7 @@ import { NullMessageHub } from "../services/nullMessageHub.js";
 import { NullDispatcher } from "../services/nullDispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
+import { NOT_SET, patchState } from "../builders/builderState.js";
 
 export class ReadonlyComponentVMOf<M> extends ComponentVMBase {
   readonly #model: M;
@@ -61,80 +62,77 @@ export class ReadonlyComponentVMOf<M> extends ComponentVMBase {
 // Builder
 // ---------------------------------------------------------------------------
 
-const SENTINEL = Symbol("not-set");
+interface ReadonlyComponentVMOfBuilderState<M> {
+  name: string | null;
+  hint: string;
+  model: M | typeof NOT_SET;
+  hub: IMessageHub | null;
+  dispatcher: IDispatcher | null;
+  modeledHinter: ((m: M) => string) | null;
+  onConstruct: (() => void) | null;
+  onDestruct: (() => void) | null;
+  background: boolean;
+}
+
+function readonlyComponentVMOfBuilderDefaults<M>(): ReadonlyComponentVMOfBuilderState<M> {
+  return {
+    name: null,
+    hint: "",
+    model: NOT_SET,
+    hub: null,
+    dispatcher: null,
+    modeledHinter: null,
+    onConstruct: null,
+    onDestruct: null,
+    background: false,
+  };
+}
 
 export class ReadonlyComponentVMOfBuilder<M> {
-  #name: string | null = null;
-  #hint = "";
-  #model: M | typeof SENTINEL = SENTINEL;
-  #hub: IMessageHub | null = null;
-  #dispatcher: IDispatcher | null = null;
-  #modeledHinter: ((m: M) => string) | null = null;
-  #onConstruct: (() => void) | null = null;
-  #onDestruct: (() => void) | null = null;
-  #background = false;
+  #state: Readonly<ReadonlyComponentVMOfBuilderState<M>>;
 
   constructor(from?: ReadonlyComponentVMOfBuilder<M>) {
-    if (from) {
-      this.#name = from.#name;
-      this.#hint = from.#hint;
-      this.#model = from.#model;
-      this.#hub = from.#hub;
-      this.#dispatcher = from.#dispatcher;
-      this.#modeledHinter = from.#modeledHinter;
-      this.#onConstruct = from.#onConstruct;
-      this.#onDestruct = from.#onDestruct;
-      this.#background = from.#background;
-    }
+    this.#state = from ? from.#state : readonlyComponentVMOfBuilderDefaults<M>();
+  }
+
+  #with(
+    patch: Partial<ReadonlyComponentVMOfBuilderState<M>>,
+  ): ReadonlyComponentVMOfBuilder<M> {
+    const b = new ReadonlyComponentVMOfBuilder<M>();
+    b.#state = patchState(this.#state, patch);
+    return b;
   }
 
   name(value: string): ReadonlyComponentVMOfBuilder<M> {
-    const b = new ReadonlyComponentVMOfBuilder<M>(this);
-    b.#name = value;
-    return b;
+    return this.#with({ name: value });
   }
 
   hint(value: string): ReadonlyComponentVMOfBuilder<M> {
-    const b = new ReadonlyComponentVMOfBuilder<M>(this);
-    b.#hint = value;
-    return b;
+    return this.#with({ hint: value });
   }
 
   model(value: M): ReadonlyComponentVMOfBuilder<M> {
-    const b = new ReadonlyComponentVMOfBuilder<M>(this);
-    b.#model = value;
-    return b;
+    return this.#with({ model: value });
   }
 
   services(hub: IMessageHub, dispatcher: IDispatcher): ReadonlyComponentVMOfBuilder<M> {
-    const b = new ReadonlyComponentVMOfBuilder<M>(this);
-    b.#hub = hub;
-    b.#dispatcher = dispatcher;
-    return b;
+    return this.#with({ hub, dispatcher });
   }
 
   modeledHinter(fn: (m: M) => string): ReadonlyComponentVMOfBuilder<M> {
-    const b = new ReadonlyComponentVMOfBuilder<M>(this);
-    b.#modeledHinter = fn;
-    return b;
+    return this.#with({ modeledHinter: fn });
   }
 
   onConstruct(cb: () => void): ReadonlyComponentVMOfBuilder<M> {
-    const b = new ReadonlyComponentVMOfBuilder<M>(this);
-    b.#onConstruct = cb;
-    return b;
+    return this.#with({ onConstruct: cb });
   }
 
   onDestruct(cb: () => void): ReadonlyComponentVMOfBuilder<M> {
-    const b = new ReadonlyComponentVMOfBuilder<M>(this);
-    b.#onDestruct = cb;
-    return b;
+    return this.#with({ onDestruct: cb });
   }
 
   background(value: boolean): ReadonlyComponentVMOfBuilder<M> {
-    const b = new ReadonlyComponentVMOfBuilder<M>(this);
-    b.#background = value;
-    return b;
+    return this.#with({ background: value });
   }
 
   /**
@@ -148,23 +146,24 @@ export class ReadonlyComponentVMOfBuilder<M> {
   }
 
   build(): ReadonlyComponentVMOf<M> {
-    if (isUnset(this.#name)) throw new BuilderValidationError("name");
-    if (this.#model === SENTINEL) throw new BuilderValidationError("model");
-    if (isUnset(this.#hub) || isUnset(this.#dispatcher))
+    const s = this.#state;
+    if (isUnset(s.name)) throw new BuilderValidationError("name");
+    if (s.model === NOT_SET) throw new BuilderValidationError("model");
+    if (isUnset(s.hub) || isUnset(s.dispatcher))
       throw new BuilderValidationError("services");
 
-    const hinter = this.#modeledHinter ?? ((): string => "");
-    const model = this.#model;
+    const hinter = s.modeledHinter ?? ((): string => "");
+    const model = s.model;
     return new ReadonlyComponentVMOf<M>({
-      name: this.#name,
-      hint: this.#hint,
+      name: s.name,
+      hint: s.hint,
       model,
       modeledHinter: hinter,
-      hub: this.#hub,
-      dispatcher: this.#dispatcher,
-      onConstruct: this.#onConstruct,
-      onDestruct: this.#onDestruct,
-      background: this.#background,
+      hub: s.hub,
+      dispatcher: s.dispatcher,
+      onConstruct: s.onConstruct,
+      onDestruct: s.onDestruct,
+      background: s.background,
     });
   }
 }

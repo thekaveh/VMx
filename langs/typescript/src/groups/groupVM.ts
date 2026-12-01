@@ -31,6 +31,7 @@ import type { IMessageHub } from "../services/messageHub.js";
 import type { IDispatcher } from "../services/dispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
+import { patchState } from "../builders/builderState.js";
 
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
@@ -487,66 +488,67 @@ export interface GroupVMOptions<VM extends ComponentVMBase> {
 // Builder
 // ---------------------------------------------------------------------------
 
+interface GroupVMBuilderState<VM extends ComponentVMBase> {
+  name: string | null;
+  hint: string;
+  hub: IMessageHub | null;
+  dispatcher: IDispatcher | null;
+  autoConstructOnAdd: boolean;
+  destructOrder: ChildOrder;
+  childrenFactory: (() => Iterable<VM>) | null;
+  onConstruct: (() => void) | null;
+  onDestruct: (() => void) | null;
+}
+
+function groupVMBuilderDefaults<VM extends ComponentVMBase>(): GroupVMBuilderState<VM> {
+  return {
+    name: null,
+    hint: "",
+    hub: null,
+    dispatcher: null,
+    autoConstructOnAdd: false,
+    destructOrder: "insertion",
+    childrenFactory: null,
+    onConstruct: null,
+    onDestruct: null,
+  };
+}
+
 export class GroupVMBuilder<VM extends ComponentVMBase> {
-  #name: string | null = null;
-  #hint = "";
-  #hub: IMessageHub | null = null;
-  #dispatcher: IDispatcher | null = null;
-  #autoConstructOnAdd = false;
-  #destructOrder: ChildOrder = "insertion";
-  #childrenFactory: (() => Iterable<VM>) | null = null;
-  #onConstruct: (() => void) | null = null;
-  #onDestruct: (() => void) | null = null;
+  #state: Readonly<GroupVMBuilderState<VM>>;
 
   constructor(from?: GroupVMBuilder<VM>) {
-    if (from) {
-      this.#name = from.#name;
-      this.#hint = from.#hint;
-      this.#hub = from.#hub;
-      this.#dispatcher = from.#dispatcher;
-      this.#autoConstructOnAdd = from.#autoConstructOnAdd;
-      this.#destructOrder = from.#destructOrder;
-      this.#childrenFactory = from.#childrenFactory;
-      this.#onConstruct = from.#onConstruct;
-      this.#onDestruct = from.#onDestruct;
-    }
+    this.#state = from ? from.#state : groupVMBuilderDefaults<VM>();
+  }
+
+  #with(patch: Partial<GroupVMBuilderState<VM>>): GroupVMBuilder<VM> {
+    const b = new GroupVMBuilder<VM>();
+    b.#state = patchState(this.#state, patch);
+    return b;
   }
 
   name(value: string): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#name = value;
-    return b;
+    return this.#with({ name: value });
   }
 
   hint(value: string): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#hint = value;
-    return b;
+    return this.#with({ hint: value });
   }
 
   services(hub: IMessageHub, dispatcher: IDispatcher): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#hub = hub;
-    b.#dispatcher = dispatcher;
-    return b;
+    return this.#with({ hub, dispatcher });
   }
 
   [optionHub](hub: IMessageHub): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#hub = hub;
-    return b;
+    return this.#with({ hub });
   }
 
   [optionDispatcher](dispatcher: IDispatcher): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#dispatcher = dispatcher;
-    return b;
+    return this.#with({ dispatcher });
   }
 
   autoConstructOnAdd(value: boolean): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#autoConstructOnAdd = value;
-    return b;
+    return this.#with({ autoConstructOnAdd: value });
   }
 
   /**
@@ -556,45 +558,38 @@ export class GroupVMBuilder<VM extends ComponentVMBase> {
    * unchanged, and every child is still disposed before the group (LIFE-013).
    */
   destructOrder(order: ChildOrder): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#destructOrder = requireChildOrder(order);
-    return b;
+    return this.#with({ destructOrder: requireChildOrder(order) });
   }
 
   children(factory: () => Iterable<VM>): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#childrenFactory = factory;
-    return b;
+    return this.#with({ childrenFactory: factory });
   }
 
   onConstruct(cb: () => void): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#onConstruct = cb;
-    return b;
+    return this.#with({ onConstruct: cb });
   }
 
   onDestruct(cb: () => void): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#onDestruct = cb;
-    return b;
+    return this.#with({ onDestruct: cb });
   }
 
   build(): GroupVM<VM> {
-    if (isUnset(this.#name)) throw new BuilderValidationError("name");
-    if (isUnset(this.#hub) || isUnset(this.#dispatcher))
+    const s = this.#state;
+    if (isUnset(s.name)) throw new BuilderValidationError("name");
+    if (isUnset(s.hub) || isUnset(s.dispatcher))
       throw new BuilderValidationError("services");
-    if (isUnset(this.#childrenFactory))
+    if (isUnset(s.childrenFactory))
       throw new BuilderValidationError("children");
     return new GroupVM<VM>({
-      name: this.#name,
-      hint: this.#hint,
-      hub: this.#hub,
-      dispatcher: this.#dispatcher,
-      autoConstructOnAdd: this.#autoConstructOnAdd,
-      destructOrder: this.#destructOrder,
-      childrenFactory: this.#childrenFactory,
-      onConstruct: this.#onConstruct,
-      onDestruct: this.#onDestruct,
+      name: s.name,
+      hint: s.hint,
+      hub: s.hub,
+      dispatcher: s.dispatcher,
+      autoConstructOnAdd: s.autoConstructOnAdd,
+      destructOrder: s.destructOrder,
+      childrenFactory: s.childrenFactory,
+      onConstruct: s.onConstruct,
+      onDestruct: s.onDestruct,
     });
   }
 }

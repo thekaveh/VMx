@@ -7,6 +7,7 @@ import { Subject } from "rxjs";
 import type { Observable } from "rxjs";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
+import { patchState } from "../builders/builderState.js";
 import { RelayCommand } from "../commands/relayCommand.js";
 import { FormRevertedMessage } from "../messages/formReverted.js";
 import { PropertyChangedMessage } from "../messages/propertyChanged.js";
@@ -934,53 +935,60 @@ function ownValue<V>(record: Readonly<Record<string, V>>, key: string): V | unde
  * validates the required fields and throws {@link BuilderValidationError}
  * on the first missing one (BLD-002).
  */
+interface FormVMBuilderState<TM> {
+  initial: TM | undefined;
+  initialSet: boolean;
+  persister: Persister<TM> | null;
+  hub: IMessageHub | null;
+  strict: boolean;
+  snapshotter: Snapshotter<TM> | null;
+  equals: ModelEquals<TM> | null;
+  validators: Record<string, FieldValidator<TM>>;
+  modelValidator: ModelValidator<TM> | null;
+  resetOnApproved: ResetOnApproved<TM> | null;
+}
+
+function formVMBuilderDefaults<TM>(): FormVMBuilderState<TM> {
+  return {
+    initial: undefined,
+    initialSet: false,
+    persister: null,
+    hub: null,
+    strict: false,
+    snapshotter: null,
+    equals: null,
+    validators: fieldRecord<FieldValidator<TM>>(),
+    modelValidator: null,
+    resetOnApproved: null,
+  };
+}
+
 export class FormVMBuilder<TM> {
-  #initial: TM | undefined = undefined;
-  #initialSet = false;
-  #persister: Persister<TM> | null = null;
-  #hub: IMessageHub | null = null;
-  #strict = false;
-  #snapshotter: Snapshotter<TM> | null = null;
-  #equals: ModelEquals<TM> | null = null;
-  #validators: Record<string, FieldValidator<TM>> = fieldRecord();
-  #modelValidator: ModelValidator<TM> | null = null;
-  #resetOnApproved: ResetOnApproved<TM> | null = null;
+  #state: Readonly<FormVMBuilderState<TM>>;
 
   constructor(from?: FormVMBuilder<TM>) {
-    if (from) {
-      this.#initial = from.#initial;
-      this.#initialSet = from.#initialSet;
-      this.#persister = from.#persister;
-      this.#hub = from.#hub;
-      this.#strict = from.#strict;
-      this.#snapshotter = from.#snapshotter;
-      this.#equals = from.#equals;
-      this.#validators = fieldRecord(from.#validators);
-      this.#modelValidator = from.#modelValidator;
-      this.#resetOnApproved = from.#resetOnApproved;
-    }
+    this.#state = from ? from.#state : formVMBuilderDefaults<TM>();
+  }
+
+  #with(patch: Partial<FormVMBuilderState<TM>>): FormVMBuilder<TM> {
+    const b = new FormVMBuilder<TM>();
+    b.#state = patchState(this.#state, patch);
+    return b;
   }
 
   /** Set the required initial domain model. */
   initial(value: TM): FormVMBuilder<TM> {
-    const b = new FormVMBuilder<TM>(this);
-    b.#initial = value;
-    b.#initialSet = true;
-    return b;
+    return this.#with({ initial: value, initialSet: true });
   }
 
   /** Set the required async persister delegate `(model) => Promise<void>`. */
   persister(value: Persister<TM>): FormVMBuilder<TM> {
-    const b = new FormVMBuilder<TM>(this);
-    b.#persister = value;
-    return b;
+    return this.#with({ persister: value });
   }
 
   /** Set the optional message hub (default: {@link NullMessageHub.INSTANCE}). */
   hub(value: IMessageHub): FormVMBuilder<TM> {
-    const b = new FormVMBuilder<TM>(this);
-    b.#hub = value;
-    return b;
+    return this.#with({ hub: value });
   }
 
   /**
@@ -988,9 +996,7 @@ export class FormVMBuilder<TM> {
    * `isDirty` is false). Default: `false`.
    */
   strict(value: boolean): FormVMBuilder<TM> {
-    const b = new FormVMBuilder<TM>(this);
-    b.#strict = value;
-    return b;
+    return this.#with({ strict: value });
   }
 
   /**
@@ -1000,37 +1006,30 @@ export class FormVMBuilder<TM> {
    * through unchanged.
    */
   snapshotter(value: Snapshotter<TM>): FormVMBuilder<TM> {
-    const b = new FormVMBuilder<TM>(this);
-    b.#snapshotter = value;
-    return b;
+    return this.#with({ snapshotter: value });
   }
 
   /** Set a custom dirty-tracking equality predicate (default: {@link deepEquals}). */
   equals(value: ModelEquals<TM>): FormVMBuilder<TM> {
-    const b = new FormVMBuilder<TM>(this);
-    b.#equals = value;
-    return b;
+    return this.#with({ equals: value });
   }
 
   /** Register a field validator. The returned builder is a new instance. */
   validator(field: string, value: FieldValidator<TM>): FormVMBuilder<TM> {
-    const b = new FormVMBuilder<TM>(this);
-    b.#validators[field] = value;
-    return b;
+    // Copy before writing: the record is shared with every earlier builder.
+    const validators = fieldRecord(this.#state.validators);
+    validators[field] = value;
+    return this.#with({ validators });
   }
 
   /** Register a model-level validator returning field-name errors. */
   modelValidator(value: ModelValidator<TM>): FormVMBuilder<TM> {
-    const b = new FormVMBuilder<TM>(this);
-    b.#modelValidator = value;
-    return b;
+    return this.#with({ modelValidator: value });
   }
 
   /** Derive the next pristine model after persistence succeeds. */
   resetOnApproved(value: ResetOnApproved<TM>): FormVMBuilder<TM> {
-    const b = new FormVMBuilder<TM>(this);
-    b.#resetOnApproved = value;
-    return b;
+    return this.#with({ resetOnApproved: value });
   }
 
   /**
@@ -1039,20 +1038,21 @@ export class FormVMBuilder<TM> {
    * @throws {BuilderValidationError} If `initial` or `persister` is not set.
    */
   build(): FormVM<TM> {
-    if (!this.#initialSet) throw new BuilderValidationError("initial");
-    if (isUnset(this.#persister)) throw new BuilderValidationError("persister");
+    const s = this.#state;
+    if (!s.initialSet) throw new BuilderValidationError("initial");
+    if (isUnset(s.persister)) throw new BuilderValidationError("persister");
 
     const options: FormVMOptions<TM> = {
-      initial: this.#initial as TM,
-      persister: this.#persister,
+      initial: s.initial as TM,
+      persister: s.persister,
     };
-    if (this.#hub !== null) options.hub = this.#hub;
-    options.strict = this.#strict;
-    if (this.#snapshotter !== null) options.snapshotter = this.#snapshotter;
-    if (this.#equals !== null) options.equals = this.#equals;
-    if (Object.keys(this.#validators).length > 0) options.validators = { ...this.#validators };
-    if (this.#modelValidator !== null) options.modelValidator = this.#modelValidator;
-    if (this.#resetOnApproved !== null) options.resetOnApproved = this.#resetOnApproved;
+    if (s.hub !== null) options.hub = s.hub;
+    options.strict = s.strict;
+    if (s.snapshotter !== null) options.snapshotter = s.snapshotter;
+    if (s.equals !== null) options.equals = s.equals;
+    if (Object.keys(s.validators).length > 0) options.validators = { ...s.validators };
+    if (s.modelValidator !== null) options.modelValidator = s.modelValidator;
+    if (s.resetOnApproved !== null) options.resetOnApproved = s.resetOnApproved;
 
     return new FormVM<TM>(options);
   }
