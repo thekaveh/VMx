@@ -3,7 +3,8 @@
 The Notes Workspace is the VMx flagship UI example portfolio: one scenario
 (`spec/proposals/2026-05-29-notes-showcase-scenario.md`), implemented by the
 UI-backed flavors through one language-neutral VM API. This matrix records
-where every in-scope spec feature is exercised in each UI-backed flavor. Two
+where every in-scope spec feature is exercised in each UI-backed flavor, and
+whether that flavor uses the shipped type or emulates its contract. Two
 separate checks back it:
 
 - **Structural:** `tools/check-showcase-parity.py` requires every flavor to ship
@@ -73,32 +74,39 @@ commands.
 
 ### 2.1. Feature matrix
 
-Each column reports whether the flavor implements the VM or spec surface and
-wires it into the flagship host. `Yes` means that the flavor's VM or model
-tests and its host integration cover the feature. §3 lists the checks that
-keep the view layer free of state.
+Each column reports how the flavor covers the feature and wires it into the
+flagship host. Every value needs the flavor's VM or model tests and its host
+integration to cover the feature. The values are:
+
+- `Library`: the flagship uses the shipped type, by subclassing, composing or
+  constructing it.
+- `Emulated`: app code gives the contract without the shipped type.
+- `App`: the row names an app-level contract with no shipped type. Only row 16
+  is of this kind.
+
+§3 lists the checks that keep the view layer free of state.
 
 | #   | Spec feature (chapter / capability)                   | C# / Avalonia | Python / Textual | TypeScript / React | Swift / SwiftUI |
 | --- | ----------------------------------------------------- | ------------- | ---------------- | ------------------ | --------------- |
-| 1   | `HierarchicalVM` (ch. 18) — notebooks tree[^hier]     | Yes           | Yes              | Yes                | Yes             |
-| 2   | App-owned `current` selection (models `CompositeVM.Current`, ch. 6) — notes selection[^current] | Yes | Yes              | Yes                | Yes             |
-| 3   | `ComponentVM<M>` modeled (ch. 5) — `NoteVM`/`NotebookVM` | Yes        | Yes              | Yes                | Yes             |
-| 4   | `FormVM` snapshot/revert/validation (ch. 20) — note editor with title errors | Yes | Yes | Yes | Yes |
-| 5   | `DerivedProperty` (ch. 15) — status bar, capability actions | Yes     | Yes              | Yes                | Yes             |
-| 6   | `RelayCommand` + `AsyncRelayCommand` reactive `canExecute` (ch. 4) — persistence-backed actions[^commands] | Yes | Yes | Yes | Yes |
-| 7   | `SearchableState` + `IFilterable<TItem>` (ch. 14 §2.5–2.6) — note search + starred filter[^search] | Yes | Yes | Yes | Yes |
-| 8   | `IPageable` + `PagedComposition` (ch. 14 §2.10, ch. 21) — notes pagination | Yes | Yes           | Yes                | Yes             |
-| 9   | `INotificationHub` + `NotificationVM` (ch. 16) — toast region | Yes   | Yes              | Yes                | Yes             |
-| 10  | Async `construct()` + dispatcher (ch. 2, 11) — workspace load + notebook switch + save[^dispatcher] | Yes | Yes | Yes | Yes |
-| 11  | `TreeStructureChangedMessage` (ch. 18) — add notebook re-publishes tree | Yes | Yes           | Yes                | Yes             |
-| 12  | `ConfirmationDecoratorCommand` (ch. 4) — delete confirm | Yes         | Yes              | Yes                | Yes             |
-| 13  | `IDialogService` (ch. 19) — export → save-file dialog, then a notification once the file is written | Yes | Yes | Yes | Yes |
-| 14  | Capability-aware UI (ch. 14 §4) — capability action bar[^readonly] | Yes   | Yes              | Yes                | Yes             |
-| 15  | `AggregateVM6` (ch. 8) — `WorkspaceVM` composes 6 children | Yes | Yes         | Yes                | Yes             |
-| 16  | `ThemeVM` scenario contract (proposal 2026-06-02) — theme state as a VM, and the theme control strip of §2.3[^theme] | Yes | Yes | Yes | Yes |
-| 17  | `TokenPagedComposition` (ch. 21) — global all-notes search with forward tokens | Yes | Yes | Yes | Yes |
-| 18  | `DiscriminatorVM` (ch. 22) — edit/preview note editor mode | Yes | Yes | Yes | Yes |
-| 19  | `SearchableState<string>` — workspace tag autocomplete in `NoteFormVM` | Yes | Yes | Yes | Yes |
+| 1   | `HierarchicalVM` (ch. 18) — notebooks tree[^hier]     | Emulated      | Emulated         | Library            | Emulated        |
+| 2   | App-owned `current` selection (models `CompositeVM.Current`, ch. 6) — notes selection[^current] | Emulated | Emulated         | Emulated           | Emulated        |
+| 3   | `ComponentVM<M>` modeled (ch. 5) — `NoteVM`/`NotebookVM`[^modeled] | Emulated   | Library          | Emulated           | Emulated        |
+| 4   | `FormVM` snapshot/revert/validation (ch. 20) — note editor with title errors | Library | Library | Library | Library |
+| 5   | `DerivedProperty` (ch. 15) — status bar, capability actions | Library | Library          | Library            | Library         |
+| 6   | `RelayCommand` + `AsyncRelayCommand` reactive `canExecute` (ch. 4) — persistence-backed actions[^commands] | Library | Library | Library | Library |
+| 7   | `SearchableState` + `IFilterable<TItem>` (ch. 14 §2.5–2.6) — note search + starred filter[^search] | Library | Library | Library | Library |
+| 8   | `IPageable` + `PagedComposition` (ch. 14 §2.10, ch. 21) — notes pagination | Library | Library       | Library            | Library         |
+| 9   | `INotificationHub` + `NotificationVM` (ch. 16) — toast region | Library | Library          | Library            | Library         |
+| 10  | Async `construct()` + dispatcher (ch. 2, 11) — workspace load + notebook switch + save[^dispatcher] | Library | Library | Library | Library |
+| 11  | `TreeStructureChangedMessage` (ch. 18) — add notebook re-publishes tree | Library | Library       | Library            | Library         |
+| 12  | `ConfirmationDecoratorCommand` (ch. 4) — delete confirm | Library     | Library          | Library            | Library         |
+| 13  | `IDialogService` (ch. 19) — export → save-file dialog, then a notification once the file is written | Library | Library | Library | Library |
+| 14  | Capability-aware UI (ch. 14 §4) — capability action bar[^readonly] | Library | Library          | Library            | Library         |
+| 15  | `AggregateVM6` (ch. 8) — `WorkspaceVM` composes 6 children | Library | Library     | Library            | Library         |
+| 16  | `ThemeVM` scenario contract (proposal 2026-06-02) — theme state as a VM, and the theme control strip of §2.3[^theme] | App | App | App | App |
+| 17  | `TokenPagedComposition` (ch. 21) — global all-notes search with forward tokens | Library | Library | Library | Library |
+| 18  | `DiscriminatorVM` (ch. 22) — edit/preview note editor mode | Library | Library | Library | Library |
+| 19  | `SearchableState<string>` — workspace tag autocomplete in `NoteFormVM` | Library | Library | Library | Library |
 
 Row 17 has an explicit item-lifetime boundary. Each `GlobalSearchVM` owns every
 constructed `NoteVM` that it creates until its terminal disposal. This includes
@@ -115,8 +123,9 @@ with their search term. Thus it owns no lifecycle-bearing search results.
     matches when its title, its body, or one of its tags contains the term. The
     match ignores case.
 
-[^theme]: The `ThemeVM` holds the palette, the accent, the font scale, and the
-    high-contrast state. Each flavor ships it with its view-models and ships a
+[^theme]: The library ships no `ThemeVM`, so each flavor's `ThemeVM` is app code
+    that holds the palette, the accent, the font scale, and the high-contrast
+    state. Each flavor keeps it with its view-models and ships a
     per-framework `ThemeAdapter` in `views/adapter/` (Swift:
     `Sources/NotesShowcase/Adapter/`). `WorkspaceVM` owns the `ThemeVM` as a
     sibling of its six aggregate children. The host binds the adapter to that
@@ -133,12 +142,13 @@ with their search term. Thus it owns no lifecycle-bearing search results.
     `tools/check-conformance-coverage.py` exempts these IDs from the
     library-coverage gate.
 
-[^readonly]: The core capability action bar ships in all four UI-backed
-    examples. It dispatches CRUD capabilities, and `DerivedProperty` values
-    drive its enablement. Each `CapabilityActionsVM` also exposes the host-gated
-    add-note command, which the notebook read-only flag controls. Seed data and
-    VM tests show that the command is disabled when the focused notebook is
-    read-only.
+[^readonly]: The capability action bar is app code in all four UI-backed
+    examples: a `CapabilityActionsVM` and its view. It dispatches the CRUD
+    capabilities of the focused VM through the library capability interfaces,
+    and `DerivedProperty` values drive its enablement. Each `CapabilityActionsVM`
+    also exposes the host-gated add-note command, which the notebook read-only
+    flag controls. Seed data and VM tests show that the command is disabled when
+    the focused notebook is read-only.
 
 [^current]: All four flagships drive selection through an app-owned `current`
     slot, not through `CompositeVM.Current`. They store their notes list in
@@ -228,7 +238,7 @@ Python and TypeScript view tests also run each theme control.
   checks appearance, disappearance, and main-thread delivery of a change made
   on a worker thread.
 - **View code is declarative.** These checks keep view code free of state, so
-  no `Yes` entry depends on incidental view-side state:
+  no matrix entry depends on incidental view-side state:
   - `tools/check-axaml-codebehind.py` limits each C# view code-behind under
     `Views/` to the XAML loader call.
   - `tools/check-textual-views.py` limits the methods of the Python Textual
@@ -254,11 +264,19 @@ Python and TypeScript view tests also run each theme control.
   [Swift README](swift/notes-showcase/README.md) gives the build
   requirements and the foreground-execution rules.
 
+[^modeled]: The C# and Swift `NoteVM` and `NotebookVM` extend `ComponentVMBase`
+    and hold their own model field. The TypeScript `NoteVM` does the same. The
+    TypeScript `NotebookVM` extends `HierarchicalVM` and keeps a private copy of
+    its model. These classes therefore emulate the modeled-leaf contract. C#
+    `ComponentVM<M>` is sealed. The C# library also ships the public abstract
+    `ComponentVMBaseOfM<M>`, which these classes do not extend. Python's `NoteVM`
+    and `NotebookVM` extend `ComponentVMOf[M]`.
+
 [^hier]: The TypeScript React example builds its notebooks tree from
     `HierarchicalVM<NotebookModel, NotebookVM>` nodes under a hidden root. A
     `TreeSelection` (spec 18 §10, ADR-0164) holds its `current` notebook. The
     C#, Python, and Swift examples do not subclass `HierarchicalVM<TModel, TVM>`
-    directly. They use an equivalent pattern: a flat collection with parent-id
+    directly. They emulate the contract with a flat collection and parent-id
     navigation.
 
     All four examples keep the same observable contract. Each one sends a
