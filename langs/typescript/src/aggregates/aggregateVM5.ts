@@ -9,14 +9,13 @@ import type { IMessageHub } from "../services/messageHub.js";
 import type { IDispatcher } from "../services/dispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
+import { NOT_SET, patchState } from "../builders/builderState.js";
 import {
   AggregateParent,
   buildAggregateCandidate,
   replaceAggregateSlots,
 } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
-
-const SENTINEL = Symbol("not-set");
 
 export class AggregateVM5<
   VM1 extends ComponentVMBase,
@@ -136,55 +135,74 @@ export class AggregateVM5<
   }
 }
 
+interface AggregateVM5BuilderState<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase, VM5 extends ComponentVMBase> {
+  name: string | null;
+  hint: string;
+  hub: IMessageHub | null;
+  dispatcher: IDispatcher | null;
+  factory1: (() => VM1) | typeof NOT_SET;
+  factory2: (() => VM2) | typeof NOT_SET;
+  factory3: (() => VM3) | typeof NOT_SET;
+  factory4: (() => VM4) | typeof NOT_SET;
+  factory5: (() => VM5) | typeof NOT_SET;
+}
+
+function aggregateVM5BuilderDefaults<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase, VM5 extends ComponentVMBase>(): AggregateVM5BuilderState<VM1, VM2, VM3, VM4, VM5> {
+  return {
+    name: null,
+    hint: "",
+    hub: null,
+    dispatcher: null,
+    factory1: NOT_SET,
+    factory2: NOT_SET,
+    factory3: NOT_SET,
+    factory4: NOT_SET,
+    factory5: NOT_SET,
+  };
+}
+
 export class AggregateVM5Builder<
   VM1 extends ComponentVMBase, VM2 extends ComponentVMBase,
   VM3 extends ComponentVMBase, VM4 extends ComponentVMBase,
   VM5 extends ComponentVMBase,
 > {
-  #name: string | null = null;
-  #hint = "";
-  #hub: IMessageHub | null = null;
-  #dispatcher: IDispatcher | null = null;
-  #factory1: (() => VM1) | typeof SENTINEL = SENTINEL;
-  #factory2: (() => VM2) | typeof SENTINEL = SENTINEL;
-  #factory3: (() => VM3) | typeof SENTINEL = SENTINEL;
-  #factory4: (() => VM4) | typeof SENTINEL = SENTINEL;
-  #factory5: (() => VM5) | typeof SENTINEL = SENTINEL;
+  #state: Readonly<AggregateVM5BuilderState<VM1, VM2, VM3, VM4, VM5>>;
 
   constructor(from?: AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>) {
-    if (from) {
-      this.#name = from.#name; this.#hint = from.#hint;
-      this.#hub = from.#hub; this.#dispatcher = from.#dispatcher;
-      this.#factory1 = from.#factory1; this.#factory2 = from.#factory2;
-      this.#factory3 = from.#factory3; this.#factory4 = from.#factory4;
-      this.#factory5 = from.#factory5;
-    }
+    this.#state = from ? from.#state : aggregateVM5BuilderDefaults<VM1, VM2, VM3, VM4, VM5>();
   }
 
-  name(v: string): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { const b = new AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>(this); b.#name = v; return b; }
-  hint(v: string): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { const b = new AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>(this); b.#hint = v; return b; }
-  services(hub: IMessageHub, disp: IDispatcher): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { const b = new AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>(this); b.#hub = hub; b.#dispatcher = disp; return b; }
-  component1(f: () => VM1): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { const b = new AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>(this); b.#factory1 = f; return b; }
-  component2(f: () => VM2): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { const b = new AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>(this); b.#factory2 = f; return b; }
-  component3(f: () => VM3): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { const b = new AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>(this); b.#factory3 = f; return b; }
-  component4(f: () => VM4): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { const b = new AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>(this); b.#factory4 = f; return b; }
-  component5(f: () => VM5): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { const b = new AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>(this); b.#factory5 = f; return b; }
+  #with(patch: Partial<AggregateVM5BuilderState<VM1, VM2, VM3, VM4, VM5>>): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> {
+    const b = new AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>();
+    b.#state = patchState(this.#state, patch);
+    return b;
+  }
+
+  name(v: string): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { return this.#with({ name: v }); }
+  hint(v: string): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { return this.#with({ hint: v }); }
+  services(hub: IMessageHub, disp: IDispatcher): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { return this.#with({ hub, dispatcher: disp }); }
+  component1(f: () => VM1): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { return this.#with({ factory1: f }); }
+  component2(f: () => VM2): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { return this.#with({ factory2: f }); }
+  component3(f: () => VM3): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { return this.#with({ factory3: f }); }
+  component4(f: () => VM4): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { return this.#with({ factory4: f }); }
+  component5(f: () => VM5): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> { return this.#with({ factory5: f }); }
 
   build(): AggregateVM5<VM1, VM2, VM3, VM4, VM5> {
-    if (isUnset(this.#name)) throw new BuilderValidationError("name");
-    if (isUnset(this.#hub) || isUnset(this.#dispatcher)) throw new BuilderValidationError("services");
-    if (this.#factory1 === SENTINEL || isUnset(this.#factory1)) throw new BuilderValidationError("component1");
-    if (this.#factory2 === SENTINEL || isUnset(this.#factory2)) throw new BuilderValidationError("component2");
-    if (this.#factory3 === SENTINEL || isUnset(this.#factory3)) throw new BuilderValidationError("component3");
-    if (this.#factory4 === SENTINEL || isUnset(this.#factory4)) throw new BuilderValidationError("component4");
-    if (this.#factory5 === SENTINEL || isUnset(this.#factory5)) throw new BuilderValidationError("component5");
-    const factory1 = this.#factory1;
-    const factory2 = this.#factory2;
-    const factory3 = this.#factory3;
-    const factory4 = this.#factory4;
-    const factory5 = this.#factory5;
+    const s = this.#state;
+    if (isUnset(s.name)) throw new BuilderValidationError("name");
+    if (isUnset(s.hub) || isUnset(s.dispatcher)) throw new BuilderValidationError("services");
+    if (s.factory1 === NOT_SET || isUnset(s.factory1)) throw new BuilderValidationError("component1");
+    if (s.factory2 === NOT_SET || isUnset(s.factory2)) throw new BuilderValidationError("component2");
+    if (s.factory3 === NOT_SET || isUnset(s.factory3)) throw new BuilderValidationError("component3");
+    if (s.factory4 === NOT_SET || isUnset(s.factory4)) throw new BuilderValidationError("component4");
+    if (s.factory5 === NOT_SET || isUnset(s.factory5)) throw new BuilderValidationError("component5");
+    const factory1 = s.factory1;
+    const factory2 = s.factory2;
+    const factory3 = s.factory3;
+    const factory4 = s.factory4;
+    const factory5 = s.factory5;
     return new AggregateVM5<VM1, VM2, VM3, VM4, VM5>({
-      name: this.#name, hint: this.#hint, hub: this.#hub, dispatcher: this.#dispatcher,
+      name: s.name, hint: s.hint, hub: s.hub, dispatcher: s.dispatcher,
       factory1, factory2, factory3, factory4, factory5,
     });
   }
