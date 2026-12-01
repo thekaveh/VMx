@@ -94,6 +94,73 @@ fn five_source_value_can_be_modeled_by_transform() {
     assert_eq!(property.value(), 15);
 }
 
+#[test]
+fn three_source_value_recomputes_on_each_source() {
+    let first = ValueStream::new(1);
+    let second = ValueStream::new(2);
+    let third = ValueStream::new(3);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let recorded = calls.clone();
+    let property = DerivedProperty::from_three(
+        first.clone(),
+        second.clone(),
+        third.clone(),
+        move |a: i32, b: i32, c: i32| {
+            recorded.lock().unwrap().push((a, b, c));
+            a * 100 + b * 10 + c
+        },
+    );
+
+    assert_eq!(property.value(), 123);
+    let (values, _subscription) = record_value_changes(&property);
+    calls.lock().unwrap().clear();
+
+    first.send(4);
+    second.send(5);
+    third.send(6);
+
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![(4, 2, 3), (4, 5, 3), (4, 5, 6)]
+    );
+    assert_eq!(*values.lock().unwrap(), vec![423, 453, 456]);
+}
+
+#[test]
+fn four_source_value_recomputes_on_each_source() {
+    let first = ValueStream::new(1);
+    let second = ValueStream::new(2);
+    let third = ValueStream::new(3);
+    let fourth = ValueStream::new(4);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let recorded = calls.clone();
+    let property = DerivedProperty::from_four(
+        first.clone(),
+        second.clone(),
+        third.clone(),
+        fourth.clone(),
+        move |a: i32, b: i32, c: i32, d: i32| {
+            recorded.lock().unwrap().push((a, b, c, d));
+            a * 1000 + b * 100 + c * 10 + d
+        },
+    );
+
+    assert_eq!(property.value(), 1234);
+    let (values, _subscription) = record_value_changes(&property);
+    calls.lock().unwrap().clear();
+
+    first.send(5);
+    second.send(6);
+    third.send(7);
+    fourth.send(8);
+
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![(5, 2, 3, 4), (5, 6, 3, 4), (5, 6, 7, 4), (5, 6, 7, 8)]
+    );
+    assert_eq!(*values.lock().unwrap(), vec![5234, 5634, 5674, 5678]);
+}
+
 /// DPROP-005 — Mutation of any source recomputes
 #[test]
 fn any_source_mutation_recomputes() {
