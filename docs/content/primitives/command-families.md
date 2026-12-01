@@ -23,7 +23,8 @@ workflow needs it.
 
 The shipped command surface breaks down into a few layers:
 
-- `RelayCommand`, parameterized `RelayCommand<T>`, and `AsyncRelayCommand`
+- `RelayCommand`, parameterized `RelayCommand<T>` (`RelayCommandOf` in Python,
+  TypeScript, Swift and Rust), and `AsyncRelayCommand`
 - decorators: `CompositeCommand`, `DecoratorCommand`,
   `ConfirmationDecoratorCommand`
 - fluent helpers: `Confirm`, `PrecedeWith`, `SucceedWith`, `WrapWith`
@@ -82,12 +83,14 @@ state. A repeated disposal and the inner command's subscribers get nothing
 
 Representative naming differences:
 
-| Concept          | C#                         | Python                        | TypeScript                 | Swift                      | Rust                          |
-| ---------------- | -------------------------- | ----------------------------- | -------------------------- | -------------------------- | ----------------------------- |
-| Builder entry    | `RelayCommand.Builder()`   | `RelayCommand.builder()`      | `RelayCommand.builder()`   | `RelayCommand.builder()`   | `RelayCommand::builder()`     |
-| Trigger setter   | `Triggers(...)`            | `triggers(...)`               | `triggers(...)`            | `triggers(...)`            | `trigger(...)`                |
-| Imperative raise | `RaiseCanExecuteChanged()` | `raise_can_execute_changed()` | `raiseCanExecuteChanged()` | `raiseCanExecuteChanged()` | `raise_can_execute_changed()` |
-| Confirm helper   | extension `Confirm(...)`   | `confirm(...)` helper         | `confirm(...)` helper      | `confirm(...)` helper      | `confirm(...)`                |
+| Concept               | C#                                         | Python                             | TypeScript                      | Swift                           | Rust                              |
+| --------------------- | ------------------------------------------ | ---------------------------------- | ------------------------------- | ------------------------------- | --------------------------------- |
+| Builder entry         | `RelayCommand.Builder()`                   | `RelayCommand.builder()`           | `RelayCommand.builder()`        | `RelayCommand.builder()`        | `RelayCommand::builder()`         |
+| Parameterized command | `RelayCommand<T>`                          | `RelayCommandOf[T]`                | `RelayCommandOf<T>`             | `RelayCommandOf<T>`             | `RelayCommandOf<T>`               |
+| Trigger setter        | `Triggers(...)`                            | `triggers(...)`                    | `triggers(...)`                 | `triggers(...)`                 | `trigger(...)`                    |
+| Imperative raise      | `RaiseCanExecuteChanged()`                 | `raise_can_execute_changed()`      | `raiseCanExecuteChanged()`      | `raiseCanExecuteChanged()`      | `raise_can_execute_changed()`     |
+| Confirm helper        | extension `Confirm(...)`                   | `confirm(...)` helper              | `confirm(...)` helper           | `confirm(...)` helper           | `confirm(...)`                    |
+| Dialog confirm helper | extension `Confirm(dialogService, prompt)` | `confirm_with_dialog_service(...)` | `confirmWithDialogService(...)` | `confirmWithDialogService(...)` | Rust has no dialog-service helper |
 
 ### 6.3.4.1. Rust Notes
 
