@@ -143,6 +143,10 @@ class NoteWidget(Widget, can_focus=True):
 - **Borrowed lifetime.** `on_unmount` disposes the subscription and nothing
   else. The code that created the VM constructs and disposes it.
 
+The Notes-Showcase property, text-area, selection and command bridges follow the
+same two rules: they subscribe to `property_changed`, and they read the VM and
+write the widget on the App thread.
+
 A host that runs VMx work on its own threads owns that dispatcher and its
 teardown. Follow the
 [Python asyncio dispatcher ownership](../primitives/services-messages-dispatching.md#669-python-asyncio-dispatcher-ownership)
@@ -303,8 +307,9 @@ four streams.
 ## 9.5.5. Fuller Example
 
 - [`examples/python/textual/inspector/`](../../../examples/python/textual/inspector/) —
-  a Textual viewer for any VMx tree, demonstrating the hub-subscription
-  pattern at scale.
+  a Textual viewer for any VMx tree. It subscribes to the hub, which is the correct
+  tool when one view must observe every VM's messages, such as this tool. A widget
+  that follows one VM subscribes to that VM's `property_changed` instead (§9.5.3).
 - [`examples/python/textual/notes_showcase/`](../../../examples/python/textual/notes_showcase/) —
   the Notes-Showcase Textual flagship: full `WorkspaceVM` and `ThemeVM` with
   `bind_property` / `bind_command` helpers and the `bind_data_table` grid
