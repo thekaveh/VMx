@@ -276,6 +276,7 @@ cross-references each ADR carries.
 | [0259](0259-rust-hierarchy-node-exposes-the-component-baseline.md)                  | Rust hierarchy node exposes the component baseline                                                                    | 3.30.0       | Accepted                                                                                            |
 | [0260](0260-rust-serviced-pager-and-materialization-waits-join-the-graph.md)        | Rust serviced, token pager and materialization waits join the wait-for graph                                          | 3.30.0       | Accepted                                                                                            |
 | [0261](0261-token-pager-construct-failure.md)                                       | A token pager load or refresh fails and rolls back when an auto-construct fails                                       | 3.30.0       | Accepted                                                                                            |
+| [0262](0262-notification-remaining-time-bounded.md)                                 | Notification remaining time is bounded by the lifespan; Python claims resolution under a lock                         | 3.30.0       | Accepted                                                                                            |
 
 ### 1.1 Consolidation opportunities (informative — VMX-120)
 
