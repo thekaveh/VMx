@@ -516,8 +516,11 @@ class _ComponentVMBase(ABC):
 
     Subclasses must implement the ``type`` property (returns ViewModelType) and
     may override ``_on_construct`` / ``_on_destruct`` / ``_on_dispose`` to layer
-    container-specific behaviour onto the lifecycle. Do NOT instantiate
-    directly — use a builder.
+    container-specific behaviour onto the lifecycle. Each override calls
+    ``super()``, so the builder callbacks still run. A subclass reports a
+    settable property with ``_notify_property_changed(name)`` and registers a
+    resource with ``_own(resource)``. The class is abstract, so use a builder or
+    subclass ``ComponentVM`` or ``ComponentVMOf``.
     """
 
     # The view-model that this VM's child-transition walk is starting or

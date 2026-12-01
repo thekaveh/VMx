@@ -304,7 +304,76 @@ print(tab2.is_current)                 # False
 
 ______________________________________________________________________
 
-## 3.3.6. Lifecycle And Cleanup
+## 3.3.6. Write A Custom View-Model Class
+
+Sections 3.3.3 and 3.3.5 build view-models with a builder. When a view-model
+owns its own state and commands, write a subclass instead. A subclass of
+`ComponentVM`, or of `ComponentVMOf[M]` for a typed model, calls
+`super().__init__` with the keyword arguments that the builder would set. This
+class keeps a counter and reports each change of its `count` property:
+
+<!-- checked-snippet: langs/python/tests/unit/components/test_component_authoring_recipe.py#counter-view-model -->
+
+```python
+class CounterVM(ComponentVM):
+    def __init__(self, *, hub: MessageHubProto[Message], dispatcher: Dispatcher) -> None:
+        super().__init__(name="counter", hub=hub, dispatcher=dispatcher)
+        self._count = 0
+        self.increment_command: RelayCommand = self._own(
+            RelayCommand.builder().task(self._increment).build()
+        )
+
+    @property
+    def count(self) -> int:
+        return self._count
+
+    @count.setter
+    def count(self, value: int) -> None:
+        if value == self._count:
+            return  # the setter, not the helper, owns the equality check
+        self._count = value
+        self._notify_property_changed("count")
+
+    def _increment(self) -> None:
+        self.count += 1
+```
+
+The class imports `ComponentVM`, `Dispatcher`, `Message`, `MessageHubProto` and
+`RelayCommand` from `vmx`. Build it with keyword arguments,
+`CounterVM(hub=hub, dispatcher=dispatcher)`, then call `construct()` as in
+section 3.3.3. Each part of the class does one job:
+
+- `super().__init__(...)` passes the name, the hub and the dispatcher to the
+  base class before any helper runs.
+- `self._own(...)` registers the command, so `dispose()` cleans it up. The
+  method returns its argument, so the field keeps the command's type.
+- The `count` setter returns early when the new value equals the old one. The
+  setter owns that check; the helper does not compare values.
+- `self._notify_property_changed("count")` sends one hub
+  `PropertyChangedMessage` for `count`, then emits `"count"` on
+  `property_changed`. The hub message reaches every hub subscriber, while
+  `property_changed` reaches only subscribers of this instance, so a view can
+  bind to one view-model without filtering the hub.
+
+The lifecycle hooks are methods that a subclass overrides. `_on_construct()`
+runs during `construct()`, `_on_destruct()` runs during `destruct()`, and
+`_on_dispose()` runs during `dispose()`. `dispose()` does not call
+`_on_destruct()`, so a resource that `_on_construct()` starts must also be
+released in `_on_dispose()`. The base `_on_construct()` and `_on_destruct()`
+run the builder's `on_construct` and `on_destruct` callbacks, so an override of
+either hook calls `super()`.
+The class above overrides no hook. `NotificationsVM` in the notes showcase,
+`examples/python/textual/notes_showcase/src/notes_showcase/viewmodels/notifications_vm.py`,
+subscribes in `_on_construct()` and releases the subscription in both
+`_on_destruct()` and `_on_dispose()`.
+
+For a typed model, subclass `ComponentVMOf[M]` and also pass `initial_model` to
+`super().__init__`. The spec defines the notification helper in
+[chapter 05, section 2.3](../../../spec/05-component-vm.md#23-dual-channel-property-notification-helper).
+
+______________________________________________________________________
+
+## 3.3.7. Lifecycle And Cleanup
 
 The VMs in this tutorial have five lifecycle states. Four of them form a
 reversible cycle, `DESTRUCTED → CONSTRUCTING → CONSTRUCTED → DESTRUCTING → DESTRUCTED`. The fifth state, `DISPOSED`, is terminal.
@@ -343,7 +412,7 @@ hub, so the full shutdown sequence appears after them.
 
 ______________________________________________________________________
 
-## 3.3.7. Threading
+## 3.3.8. Threading
 
 `RxDispatcher` pairs two Rx schedulers:
 
@@ -365,7 +434,7 @@ hub.messages.pipe(
 ```
 
 The next example loads data in the background before `construct()`. It builds
-a new viewmodel because section 3.3.6 disposed `user_vm`.
+a new viewmodel because section 3.3.7 disposed `user_vm`.
 
 ```python
 import reactivex as rx
@@ -401,7 +470,7 @@ to the given event loop. The host still owns the loop and the independent
 background pool; see [Python asyncio dispatcher ownership](../primitives/services-messages-dispatching.md#669-python-asyncio-dispatcher-ownership)
 for teardown guidance.
 
-### 3.3.7.1. Start And Cancel An Async Resource From Synchronous Code
+### 3.3.8.1. Start And Cancel An Async Resource From Synchronous Code
 
 The no-loop start and cancel behavior, its source-version floor, and a complete
 program are in
@@ -413,7 +482,7 @@ program are in
 
 ______________________________________________________________________
 
-## 3.3.8. Where To Go Next
+## 3.3.9. Where To Go Next
 
 | Resource             | Documentation page                                                                             |
 | -------------------- | ---------------------------------------------------------------------------------------------- |

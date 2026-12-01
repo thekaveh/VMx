@@ -30,7 +30,13 @@ def _empty_hint(_model: object) -> str:
 class ComponentVM(_ComponentVMBase):
     """Non-modeled leaf viewmodel.
 
-    No model field. Use ``ComponentVM.builder()`` to construct instances.
+    No model field. Use ``ComponentVM.builder()`` to construct instances, or
+    subclass it and call ``super().__init__(...)``. A subclass reports a
+    settable property through ``_notify_property_changed(name)``, registers a
+    resource with ``_own(resource)``, and overrides ``_on_construct()``,
+    ``_on_destruct()`` or ``_on_dispose()``. Each override calls ``super()``,
+    so the builder callbacks still run. ``dispose()`` runs ``_on_dispose()``
+    but not ``_on_destruct()``.
 
     Type identifier: ``ViewModelType.COMPONENT``.
     """
@@ -106,7 +112,11 @@ class ComponentVM(_ComponentVMBase):
 class ComponentVMOf(Generic[M], _ComponentVMBase):
     """Modeled leaf viewmodel with settable model.
 
-    Use ``ComponentVMOf.builder()`` to construct instances.
+    Use ``ComponentVMOf.builder()`` to construct instances, or subclass it and
+    call ``super().__init__(..., initial_model=...)``. A subclass uses the same
+    helpers and hooks as ``ComponentVM``: ``_notify_property_changed(name)``,
+    ``_own(resource)``, and ``_on_construct()``, ``_on_destruct()`` and
+    ``_on_dispose()``.
 
     Type identifier: ``ViewModelType.COMPONENT``.
     """

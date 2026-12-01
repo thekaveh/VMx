@@ -17,6 +17,12 @@ Python is the most direct fit when you want a typed but lightweight VM layer
 for services, CLIs, TUIs, or desktop adapters without leaving idiomatic
 dataclass and protocol-based code.
 
+A custom property reaches `property_changed` through `_notify_property_changed`,
+which a subclass of `ComponentVM` or `ComponentVMOf[M]` calls from its setter.
+The same call sends the hub `PropertyChangedMessage`, so the subclass builds no
+message by hand. See
+[Write A Custom View-Model Class](../getting-started/python.md#336-write-a-custom-view-model-class).
+
 ## 7.3.3. Serviced Collections
 
 `ServicedObservableCollection[T]` exposes local

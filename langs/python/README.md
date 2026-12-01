@@ -115,7 +115,8 @@ hub.dispose()
 >   a narrower message type.
 
 See [Getting Started with VMx — Python](https://github.com/thekaveh/VMx/blob/main/docs/content/getting-started/python.md)
-for the full walkthrough.
+for the full walkthrough, including how to
+[write a custom view-model class](https://github.com/thekaveh/VMx/blob/main/docs/content/getting-started/python.md#336-write-a-custom-view-model-class).
 
 ### 3.1 Cross-language naming
 

@@ -819,6 +819,15 @@ below for them.
   still raises `IsResolved` when the hub resolve raises, and a decay tick reschedules
   after a handler failed (`NOTIF-021`, ADR-0257, #1875).
 
+### Documentation
+
+- The Python getting-started guide has a section on writing a custom view-model
+  class: a subclass of `ComponentVM` or `ComponentVMOf[M]` that reports a
+  property through `_notify_property_changed` and registers a command with
+  `_own`. The section has a checked example and a recipe test (#1577). The
+  `ComponentVM`, `ComponentVMOf` and `_ComponentVMBase` docstrings name the
+  subclass path and its hooks. No API or behavior changes.
+
 ## [3.29.0] — unreleased source version
 
 ### Added
