@@ -43,8 +43,8 @@ npm start          # runs the local VMx build first
 ## 3. Example 2 — `react/notes-showcase/` (React 19 + Vite, flagship)
 
 The Notes Workspace flagship app is a single-page web app on React 19 + Vite
-that exercises 19 VMx features in one scenario. The
-[parity matrix](../notes-showcase-parity.md) lists them. ESLint's
+that exercises the shared Notes Workspace scenario. The
+[parity matrix](../notes-showcase-parity.md) lists its features. ESLint's
 `no-restricted-imports` rule enforces the Pure-VM contract: view components
 never call `useState` or `useReducer`.
 

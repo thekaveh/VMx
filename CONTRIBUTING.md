@@ -329,7 +329,8 @@ the `### XXX-NNN` headings in `spec/12-conformance.md` list the conformance IDs.
 Other files link to these sources or describe them without a number. Do not
 write an ADR count, an ADR range such as `0001..NNNN`, or a library, THEME, or
 total conformance-ID count in another file. Diagram generators do not render
-these counts either.
+these counts either. The repository About text carries no count or version
+either, and no test can check it.
 
 A PR that adds an ADR or a conformance ID then edits only the registry row, the
 catalog entry, and its own files. Parallel PRs of this kind do not conflict on

@@ -2,7 +2,7 @@
 
 VMx flagship example — Notes Workspace, the TypeScript / React flavor. This
 single-page web app is built on React 19 + Vite. It drives a single
-`WorkspaceVM` that exercises 19 VMx features. The
+`WorkspaceVM` that exercises the shared Notes Workspace scenario. The
 [parity matrix](../../../notes-showcase-parity.md) has the full feature table.
 
 The [VM hierarchy diagram](../../../assets/notes-showcase-vm-hierarchy.svg)
@@ -107,7 +107,7 @@ examples/typescript/react/notes-showcase/
 | 13  | `IDialogService`                                         | `viewmodels/dialogService.ts`; implemented by `views/adapter/ReactDialogService.tsx` + `views/components/modals/`. Export saves a browser download through `views/adapter/downloadExporter.ts`                                                                  |
 | 14  | Capability-aware UI                                      | `viewmodels/capabilityActionsVM.ts` + `views/components/CapabilityActions.tsx`                                                                                                                                                                                  |
 | 15  | `AggregateVM6` (ch. 8, ADR-0034)                         | `viewmodels/workspaceVM.ts` (wraps an `AggregateVM6<…>` of the six children)                                                                                                                                                                                    |
-| 16  | `ThemeVM` scenario contract (THEME-001..005)             | `models/themeModel.ts`, `viewmodels/themeVM.ts`, `messages/themeChanged.ts`, `views/adapter/themeAdapter.ts`, `views/components/ThemeControls.tsx` (workspace-owned `ThemeVM` sibling bound through the React adapter; outside the `AggregateVM6` child list; see the parity matrix theme footnote) |
+| 16  | `ThemeVM` scenario contract (THEME-NNN)                  | `models/themeModel.ts`, `viewmodels/themeVM.ts`, `messages/themeChanged.ts`, `views/adapter/themeAdapter.ts`, `views/components/ThemeControls.tsx` (workspace-owned `ThemeVM` sibling bound through the React adapter; outside the `AggregateVM6` child list; see the parity matrix theme footnote) |
 | 17  | `TokenPagedComposition`                                  | `viewmodels/globalSearchVM.ts` + repository token-paged `searchNotes`                                                                                                                                                                                           |
 | 18  | `DiscriminatorVM`                                        | `viewmodels/noteFormVM.ts` edit/preview editor mode                                                                                                                                                                                                             |
 | 19  | Tag autocomplete                                         | `viewmodels/noteFormVM.ts` composes `SearchableState<string>` over workspace tags                                                                                                                                                                               |

@@ -20,7 +20,8 @@ separate checks back it:
     change, a rejected theme, and teardown. Its snapshot covers notes order,
     selection, form state, theme, domain events, error kind, and disposal.
   - [`notes-showcase-theme-scenario.json`](notes-showcase-theme-scenario.json)
-    (`theme-v1`) runs `THEME-001`..`THEME-005` in order against one theme VM.
+    (`theme-v1`) runs the `THEME-NNN` scenario IDs in order against one
+    theme VM.
     The steps are a preset change, a rejected preset, and a high-contrast
     round trip that keeps the accent. Then the font scale clamps at both
     bounds, a repeated value publishes nothing, and the VM follows the host
@@ -65,7 +66,7 @@ and [`assets/notes-showcase-vmx-components.png`](assets/notes-showcase-vmx-compo
 
 The Rust Ratatui Notes Showcase is a **reduced companion**, not a fifth
 flagship column. It demonstrates a pure Rust MVVM terminal composition. It
-does not claim the canonical 19-feature scenario. It omits `THEME-001..005`,
+does not claim the canonical flagship scenario. It omits `THEME-NNN`,
 `IDialogService` export, the capability action bar, the async dispatcher
 scenario, and tag autocomplete. The
 [Rust TUI guide](../docs/content/examples/rust-tui-notes-showcase.md#852-parity-scope)
@@ -137,7 +138,7 @@ with their search term. Thus it owns no lifecycle-bearing search results.
     decision #3.
 
     The flagship test trees under `examples/<lang>/.../tests/` test the
-    `THEME-001..005` scenario IDs. The library suites under
+    `THEME-NNN` scenario IDs. The library suites under
     `langs/<flavor>/tests/conformance/` do not. The `_SCENARIO_PREFIXES` set in
     `tools/check-conformance-coverage.py` exempts these IDs from the
     library-coverage gate.
