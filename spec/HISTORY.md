@@ -906,3 +906,8 @@ flavor destructs the items that the operation constructed, in reverse order,
 publishes no notification, and reports the failure once through its command. A
 failed compensation is the rollback failure. Rust's pager had committed the page
 and dropped the error; it now returns the error.
+
+v3.30.0 also records a proposal for how a nested structural call during a
+container's publication behaves (ADR-0264, #1915). The ADR keeps its template
+status until the maintainer chooses option A or B. No behavior changes in
+this release on account of it.
