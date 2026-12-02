@@ -423,56 +423,56 @@ fn auto_construct_off_leaves_late_child_alone<C: Container>() {
     );
 }
 
-/// LIFE-014 — a foreground child added to a Constructing composite is
+/// A foreground child added to a Constructing composite is
 /// constructed at once and the composite then completes.
 #[test]
 fn composite_constructs_foreground_child_added_while_constructing() {
     foreground_late_child_is_constructed::<CompositeVm<Node>>();
 }
 
-/// LIFE-014 — a background child added to a Constructing composite holds it
+/// A background child added to a Constructing composite holds it
 /// Constructing until that child settles; the child is joined, not restarted.
 #[test]
 fn composite_waits_for_background_child_added_while_constructing() {
     background_late_child_keeps_container_constructing::<CompositeVm<Node>>();
 }
 
-/// LIFE-014 — a child added to a Constructing composite that fails rolls the
+/// A child added to a Constructing composite that fails rolls the
 /// composite back once and reports the failure.
 #[test]
 fn composite_rolls_back_once_when_late_child_fails() {
     failing_late_child_rolls_back_once::<CompositeVm<Node>>();
 }
 
-/// LIFE-014 — without auto-construct-on-add a child added to a Constructing
+/// Without auto-construct-on-add a child added to a Constructing
 /// composite is neither constructed nor awaited.
 #[test]
 fn composite_without_auto_construct_ignores_late_child() {
     auto_construct_off_leaves_late_child_alone::<CompositeVm<Node>>();
 }
 
-/// LIFE-014 — a foreground child added to a Constructing group is constructed
+/// A foreground child added to a Constructing group is constructed
 /// at once and the group then completes.
 #[test]
 fn group_constructs_foreground_child_added_while_constructing() {
     foreground_late_child_is_constructed::<GroupVm<Node>>();
 }
 
-/// LIFE-014 — a background child added to a Constructing group holds it
+/// A background child added to a Constructing group holds it
 /// Constructing until that child settles; the child is joined, not restarted.
 #[test]
 fn group_waits_for_background_child_added_while_constructing() {
     background_late_child_keeps_container_constructing::<GroupVm<Node>>();
 }
 
-/// LIFE-014 — a child added to a Constructing group that fails rolls the
+/// A child added to a Constructing group that fails rolls the
 /// group back once and reports the failure.
 #[test]
 fn group_rolls_back_once_when_late_child_fails() {
     failing_late_child_rolls_back_once::<GroupVm<Node>>();
 }
 
-/// LIFE-014 — without auto-construct-on-add a child added to a Constructing
+/// Without auto-construct-on-add a child added to a Constructing
 /// group is neither constructed nor awaited.
 #[test]
 fn group_without_auto_construct_ignores_late_child() {
@@ -547,14 +547,14 @@ macro_rules! child_added_by_construct_hook_is_joined {
     }};
 }
 
-/// LIFE-014 — a background child that a composite's construct hook adds with
+/// A background child that a composite's construct hook adds with
 /// auto-construct-on-add is joined by the walk, not constructed a second time.
 #[test]
 fn composite_joins_child_added_by_its_construct_hook() {
     child_added_by_construct_hook_is_joined!(CompositeVm);
 }
 
-/// LIFE-014 — a background child that a group's construct hook adds with
+/// A background child that a group's construct hook adds with
 /// auto-construct-on-add is joined by the walk, not constructed a second time.
 #[test]
 fn group_joins_child_added_by_its_construct_hook() {
