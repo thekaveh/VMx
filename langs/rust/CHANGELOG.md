@@ -243,6 +243,12 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   constructed, as `CompositeVm` does (spec/06 §5, ADR-0204). Before, it ran
   after them.
 
+- A builder's population (`CompositeVmBuilder` and `GroupVmBuilder`) rolls its
+  earlier children back in reverse order when a later child's construct fails,
+  as spec chapter 06 §4.2 requires (#2418). Before, the earlier children stayed
+  attached. A foreign `dispose()` during that population now waits for the
+  membership boundary, as it does for the other populations.
+
 ## [0.36.0] — unreleased source version
 
 0.36.0 implements spec 3.30.0.
