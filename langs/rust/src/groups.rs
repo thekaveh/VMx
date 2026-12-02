@@ -378,12 +378,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
         finish_with_first_error(commit_error)
     }
 
-    fn attach_population(
-        &self,
-        candidates: Vec<T>,
-        construct: bool,
-        on_committed: impl FnOnce(),
-    ) -> VmxResult<()> {
+    fn attach_population(&self, candidates: Vec<T>, on_committed: impl FnOnce()) -> VmxResult<()> {
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
             &self.membership_transaction_control,
@@ -410,12 +405,12 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
                     self.items.insert_silent(self.len(), child.clone())?;
                 }
             }
-            // Make the entire snapshot visible before any child hook runs.
-            if construct {
-                for child in &candidates {
-                    if child.status() != ConstructionStatus::Constructed {
-                        child.construct()?;
-                    }
+            // Make the entire snapshot visible before any child hook runs, then
+            // construct each child inside the population: a failing child rolls
+            // the whole population back (spec/06 §4.2).
+            for child in &candidates {
+                if child.status() != ConstructionStatus::Constructed {
+                    child.construct()?;
                 }
             }
             if self.disposal_pending() || self.status() == ConstructionStatus::Disposed {
@@ -825,11 +820,12 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     ///
     /// The first construct of a built group calls the builder's children
     /// factory once, inside the construct transition and after the construct
-    /// hook, and attaches its children before the construct walk (spec/07
-    /// §3). A factory result that the population refuses, such as a
-    /// duplicate child, fails this construct, which rolls back to
-    /// Destructed. It attaches nothing and keeps the factory for the next
-    /// construct. So does a factory that panics.
+    /// hook. It attaches and constructs the children as one population before
+    /// the construct walk (spec/07 §3, chapter 06 §4.2). A factory result that
+    /// the population refuses, such as a duplicate child, or a child whose
+    /// construct fails, fails this construct, which rolls back to Destructed.
+    /// It attaches nothing and keeps the factory for the next construct. So
+    /// does a factory that panics.
     pub fn construct(&self) -> VmxResult<()> {
         construct_group(&self.core, &self.items, &self.late_starts, || {
             self.populate()
@@ -858,7 +854,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
         if self.disposal_pending() {
             return Err(VmxError::Disposed);
         }
-        self.attach_population(candidates, false, move || *lock(&population) = None)
+        self.attach_population(candidates, move || *lock(&population) = None)
     }
 
     /// Destructs the group and each current child, in collection order or,
@@ -1338,7 +1334,7 @@ mod tests {
         let group = GroupVm::new("group");
 
         assert_eq!(
-            group.attach_population(vec![first.clone(), failing], true, || {}),
+            group.attach_population(vec![first.clone(), failing], || {}),
             Err(VmxError::ContainerRollback {
                 original: Box::new(VmxError::Other("construction failed".to_string())),
                 compensation: Box::new(VmxError::Other("compensation failed".to_string())),

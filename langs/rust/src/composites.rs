@@ -558,9 +558,9 @@ pub struct CompositeVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     membership_transaction_control: Arc<MembershipTransactionControl>,
     /// The shared selection state (spec/06 §4.3).
     selection: CompositeSelection<T>,
-    /// The pending population until its first construct commits it (spec/06
-    /// §1, ADR-0204).
-    population: Arc<Mutex<Option<Arc<Population<T>>>>>,
+    /// The builder's children factory until its first construct attaches
+    /// the population (spec/06 §1, ADR-0204).
+    population: Arc<Mutex<Option<ChildrenFactory<T>>>>,
 }
 
 impl<T: VmNode> CompositeVm<T, NullDispatcher> {
@@ -975,12 +975,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         finish_with_first_error(commit_error)
     }
 
-    fn attach_population(
-        &self,
-        candidates: Vec<T>,
-        construct: bool,
-        on_committed: impl FnOnce(),
-    ) -> VmxResult<()> {
+    fn attach_population(&self, candidates: Vec<T>, on_committed: impl FnOnce()) -> VmxResult<()> {
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
             &self.membership_transaction_control,
@@ -1011,12 +1006,12 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                     staged.stage(child.id());
                 }
             }
-            // Make the entire snapshot visible before any child hook runs.
-            if construct {
-                for child in &candidates {
-                    if child.status() != ConstructionStatus::Constructed {
-                        child.construct()?;
-                    }
+            // Make the entire snapshot visible before any child hook runs, then
+            // construct each child inside the population: a failing child rolls
+            // the whole population back (spec/06 §4.2).
+            for child in &candidates {
+                if child.status() != ConstructionStatus::Constructed {
+                    child.construct()?;
                 }
             }
             if self.disposal_pending() || self.status() == ConstructionStatus::Disposed {
@@ -1532,11 +1527,12 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     ///
     /// The first construct of a built composite calls the builder's children
     /// factory once, inside the construct transition and after the construct
-    /// hook, and attaches its children before the construct walk (spec/06
-    /// §1). A factory result that the population refuses, such as a
-    /// duplicate child, fails this construct, which rolls back to
-    /// Destructed. It attaches nothing and keeps the factory for the next
-    /// construct. So does a factory that panics.
+    /// hook. It attaches and constructs the children as one population before
+    /// the construct walk (spec/06 §1, §4.2). A factory result that the
+    /// population refuses, such as a duplicate child, or a child whose
+    /// construct fails, fails this construct, which rolls back to Destructed.
+    /// It attaches nothing and keeps the factory for the next construct. So
+    /// does a factory that panics.
     pub fn construct(&self) -> VmxResult<()> {
         self.construct_parts().run(&self.core, || self.populate())
     }
@@ -1557,19 +1553,17 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         {
             return Ok(());
         }
-        let Some(pending) = lock(&self.population).clone() else {
+        let Some(factory) = lock(&self.population).clone() else {
             return Ok(());
         };
         let population = Arc::clone(&self.population);
-        let candidates = (pending.children)();
+        let candidates = factory();
         // A dispose that a membership transaction defers is refused here, before
         // attach_population opens its own transaction (ADR-0252 §2.4).
         if self.disposal_pending() {
             return Err(VmxError::Disposed);
         }
-        self.attach_population(candidates, pending.constructs_children, move || {
-            *lock(&population) = None;
-        })
+        self.attach_population(candidates, move || *lock(&population) = None)
     }
 
     /// The parts a construct walk needs besides the core.
@@ -2375,16 +2369,6 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
 
 type ChildrenFactory<T> = Arc<dyn Fn() -> Vec<T> + Send + Sync>;
 
-/// A composite's pending population, which its first construct commits.
-struct Population<T: VmNode> {
-    /// Produces the children; it runs once per committed population.
-    children: ChildrenFactory<T>,
-    /// Whether the children are constructed inside the population's own
-    /// transaction, so that a failing child rolls the population back (COMP-040).
-    /// A builder population constructs them in the construct walk (ADR-0204).
-    constructs_children: bool,
-}
-
 #[derive(Clone)]
 /// A fluent builder for [`CompositeVm`] instances and initial children.
 pub struct CompositeVmBuilder<T: VmNode, D: Dispatcher = NullDispatcher> {
@@ -2500,10 +2484,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVmBuilder<T, D> {
         if let Some(selector) = self.current_selector {
             vm.set_current_selector(move |items| selector(items));
         }
-        *lock(&vm.population) = Some(Arc::new(Population {
-            children,
-            constructs_children: false,
-        }));
+        *lock(&vm.population) = Some(children);
         Ok(vm)
     }
 }
@@ -2630,10 +2611,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
                 .map(|model| mapper(model))
                 .collect::<Vec<T>>()
         });
-        *lock(&inner.population) = Some(Arc::new(Population {
-            children,
-            constructs_children: true,
-        }));
+        *lock(&inner.population) = Some(children);
         Self {
             inner,
             _model: std::marker::PhantomData,

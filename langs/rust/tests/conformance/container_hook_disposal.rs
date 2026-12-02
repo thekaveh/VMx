@@ -4,7 +4,7 @@
 //! the children are still disposed before the container publishes `Disposed`
 //! (LIFE-013).
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -389,17 +389,20 @@ fn group_reentrant_dispose_during_its_cascade_keeps_it_last() {
 #[test]
 fn foreign_dispose_during_the_post_hook_walk_starts_no_further_child() {
     let hub = MessageHub::new();
-    let recorder = hub.record(256);
     let log: Log = Arc::default();
     let c1 = child("c1", &hub, &log);
     let c2 = child("c2", &hub, &log);
+    let armed = Arc::new(AtomicBool::new(false));
     let (entered, entered_rx) = mpsc::channel();
     let (release, release_rx) = mpsc::channel::<()>();
     c1.on_construct({
+        let armed = Arc::clone(&armed);
         let release_rx = Mutex::new(release_rx);
         move || {
-            entered.send(()).unwrap();
-            let _ = release_rx.lock().unwrap().recv_timeout(BOUND);
+            if armed.load(Ordering::SeqCst) {
+                entered.send(()).unwrap();
+                let _ = release_rx.lock().unwrap().recv_timeout(BOUND);
+            }
             Ok(())
         }
     });
@@ -428,6 +431,16 @@ fn foreign_dispose_during_the_post_hook_walk_starts_no_further_child() {
         })
         .build()
         .unwrap();
+
+    // Populate once, so the armed construct runs the walk alone. A first
+    // construct populates inside a membership transaction, which a foreign
+    // dispose waits for (spec/06 §4.2), so it is not the walk under test.
+    composite.construct().unwrap();
+    composite.destruct().unwrap();
+    let recorder = hub.record(256);
+    c2_constructs.store(0, Ordering::SeqCst);
+    selector_runs.store(0, Ordering::SeqCst);
+    armed.store(true, Ordering::SeqCst);
 
     let constructor = thread::spawn({
         let composite = composite.clone();
