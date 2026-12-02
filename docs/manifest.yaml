@@ -164,6 +164,10 @@ sections:
         number: "6.9"
         title: VM Collection Contract
         source: docs/content/primitives/vm-collection-contract.md
+      - id: patterns-and-anti-patterns
+        number: "6.10"
+        title: Patterns And Anti-Patterns
+        source: docs/content/primitives/patterns-and-anti-patterns.md
   - id: flavors
     number: "7"
     title: Language Flavors
