@@ -170,20 +170,66 @@ example lockfiles current.
 
 ### 2.6 Cross-cutting checks (conformance + example-app contracts)
 
-These checks mirror `conformance.yml`, `examples-contract-checks.yml`, and
-each flavor workflow. Run them locally before pushing:
+The `coverage` job of `.github/workflows/conformance.yml` (its check is named
+`required: conformance`) runs the commands in the first block below, in this order.
+Run them from the repository root before pushing. Each Python tool runs through
+`tools/check-python-interpreter.py`, which asserts the interpreter first. Keep that
+wrapper: it fails unless the interpreter belongs to `langs/python/.venv`.
+
+Before the first command:
+
+- Export `UV_PYTHON=3.12`, as §2.2 does. The interpreter wrapper compares the interpreter's
+  version with `UV_PYTHON`, and it fails when the variable is unset.
+- Sync the Python environment once: `uv --project langs/python sync --locked --all-extras`.
+- Use a clone with all tags. `tools/check-version-consistency.py` reads `git tag --list`,
+  and in a shallow clone every released version reads as MISSING. Run `git fetch --tags`
+  first if the clone is shallow.
+- Put uv 0.11.28 first on `PATH`. CI pins that version.
+  `tools/check-dependency-locks.py` regenerates the locks with the uv it finds, and
+  another uv version writes different lock bytes.
 
 ```bash
-# Cross-language library conformance coverage (all five flavors).
-# Mirrors .github/workflows/conformance.yml. The THEME scenario IDs live in
-# example apps, not language libraries, so they're intentionally excluded.
-uv run --project langs/python python tools/check-conformance-coverage.py \
-    --require csharp --require python --require typescript --require swift \
-    --require rust
+# Ruff lint and format check of tools/. The langs/python config is required: without
+# --config, ruff falls back to its defaults, because its auto-discovery starts at the root.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff check --config langs/python/pyproject.toml tools/
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff format --check --config langs/python/pyproject.toml tools/
+# Ruff lint and format check of the Python starter, which is its own project.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff check --config langs/python/pyproject.toml --config "lint.isort.known-first-party = ['notes_app']" --config "lint.isort.known-third-party = ['vmx']" starters/python-console/
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff format --check --config langs/python/pyproject.toml starters/python-console/
+# The tools' own tests. The generated-site tests in tools/tests/test_docs_code_tabs.py
+# skip until the docs site is built: python -m scripts.docs.build_docs --site
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m pytest tools/tests/ -v
+# Uv and docs locks against their regeneration commands.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-dependency-locks.py
+# spec/VERSION, the flavor manifests and compatibility-matrix.md are consistent, and each matrix version has a git tag.
+uv --project langs/python run --locked --extra tools python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-version-consistency.py
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-fixture-contracts.py
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-workflow-pins.py
+# Every tracked fixture copy and schema copy listed in §3.4.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-fixture-sync.py
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-typescript-schema-sync.py
+# mdformat --check of the tracked spec/ and docs/ pages and the release CHANGELOGs, with CI's exclusions.
+git ls-files 'spec/*.md' 'docs/*.md' \
+  ':(glob)langs/*/CHANGELOG.md' 'packages/react/CHANGELOG.md' \
+  | grep -Ev '^(docs/content/examples/rust-tui-notes-showcase\.md|docs/content/primitives/(command-families|services-messages-dispatching)\.md|docs/content/primitives/viewmodel-families/(composite-family|forwarding-wrapper-family|hierarchical-family)\.md|docs/content/primitives/viewmodel-families/specialized/(confirmation-vm|discriminator-vm|form-vm|modal-vm|notification-vm)\.md)$' \
+  | xargs uv --project langs/python run \
+      --with "mdformat==0.7.22" --with "mdformat-gfm==1.0.0" --with "mdformat-tables==1.0.0" \
+      python tools/check-python-interpreter.py --tool-context -- -m mdformat --check
+# Every flavor at full catalog coverage. The THEME scenario IDs are not checked here:
+# they live in the example apps, not in the language libraries.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-conformance-coverage.py --require csharp --require python --require typescript --require swift --require rust
+# Chapter Conformance tables and the shape of each entry.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-conformance-catalog.py
+```
 
-# Conformance catalog structure: chapter Conformance tables and entry shape.
-uv run --project langs/python python tools/check-conformance-catalog.py
+Run the mdformat pipeline above rather than `pre-commit run mdformat --all-files`: the hook
+rewrites files in place, and the CI step only checks them. The hook and the CI step share one
+exclusion list, which `tools/tests/test_mdformat_scope.py` keeps equal.
 
+The second block mirrors `examples-contract-checks.yml` and each flavor workflow. Run it
+before pushing:
+
+```bash
 # Executed conformance evidence for one flavor, from its runner's own report.
 # Each flavor workflow runs this after its tests; for example, Python:
 (cd langs/python && uv sync --locked --all-extras && \
@@ -343,6 +389,49 @@ One exception applies to the unreleased section of `spec/HISTORY.md`. The rule i
 `tools/tests/test_adr_release_records.py` requires that section to name each ADR and
 conformance ID that the release adds, so a PR that adds one also names it there.
 Released sections keep their numbers.
+
+### 3.3 Behavior-change checklist
+
+A change to behavior takes these steps. The pull request template has a matching item for step 7.
+
+1. Update the relevant `spec/NN-*.md` chapter.
+2. Add an ADR in `spec/ADRs/` describing the decision (numbered `NNNN-kebab-title.md`), and a
+   row in `spec/ADRs/README.md`.
+3. If the change is normative, add an ID to `spec/12-conformance.md`, an entry in the source
+   chapter's `## Conformance` section, and a stub or marker in every catalog-complete
+   conformance suite (C#, Python, TypeScript, Swift, Rust).
+4. Implement it in every flavor that ships the area. Keep the public surface idiomatic per
+   ADR-0006 and the normative concepts aligned; new flavor differences require explicit spec
+   or ADR support. Hub `PropertyChangedMessage` names follow the flavor idiom (`"IsValid"` /
+   `"is_valid"` / `"isValid"`); the collections `"Count"` channel is a spec-literal exception.
+5. Update the public-API baseline of every flavor or the React adapter whose public surface
+   changes, in the same pull request (§2.8). The C#, Python and TypeScript checks, and the
+   React adapter check (`packages/react/api/vmx-react.api.txt`), fail on any API difference
+   that the baseline does not record.
+6. If the change touches `spec/fixtures/`, run `npm run sync-fixtures` in `langs/typescript`,
+   and verify that Python, Rust, C# and Swift still load the file where applicable. Their
+   tracked copies and embed paths are listed in §3.4, and each keeps the exact filename.
+7. Bump `spec/VERSION` and each flavor's package version per the SemVer policy in README
+   §6.1. Update `compatibility-matrix.md` and each flavor's `CHANGELOG.md` (bracketed
+   Keep-a-Changelog headings). Do not copy ADR or conformance-ID counts into other files (§3.2).
+
+### 3.4 Tracked fixture and schema copies
+
+The sources are `spec/fixtures/*.json` and `spec/schemas/*.json`. Each flavor keeps these
+tracked copies:
+
+| Flavor | Tracked copies | Check |
+|---|---|---|
+| Python | `langs/python/src/vmx/lifecycle/_data/lifecycle-transitions.json` (the runtime loads only this fixture), and every fixture in `langs/python/tests/conformance/fixtures/data/` | `tools/check-fixture-sync.py` |
+| Rust | every fixture in `langs/rust/src/fixtures/` | `tools/check-fixture-sync.py` |
+| Swift | every fixture in `langs/swift/Sources/VMx/Resources/` | `tools/check-fixture-sync.py` |
+| TypeScript | no fixture copy is tracked: `npm run sync-fixtures` copies them into the ignored `src/fixtures/`. The `*.json` schemas of `spec/schemas/` are tracked in `langs/typescript/src/conformance/schemas/` | `tools/check-typescript-schema-sync.py`, which also fails on an untracked schema copy |
+| C# | none: `VMx.csproj` embeds `spec/fixtures/lifecycle-transitions.json` | none |
+
+`tools/check-fixture-sync.py` reads the inventory of `spec/fixtures/` at run time. Each copy
+directory must hold a byte-identical copy of every spec fixture, except the exemptions listed
+in that script. A new spec fixture therefore needs a copy in each Python, Rust and Swift
+directory above, unless the script exempts it for that directory.
 
 ## 4. Releases and tagging
 
