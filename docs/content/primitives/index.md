@@ -29,6 +29,9 @@ and services:
   type, and the differences between flavors.
 - [VM Collection Contract](vm-collection-contract.md): the ordered child
   collection that composites and groups share.
+- [Patterns And Anti-Patterns](patterns-and-anti-patterns.md): misuses with
+  their shipped replacements and checked snippets, and the patterns that the
+  primitives support.
 
 ## 6.1.2. Cross-Language Surface
 
