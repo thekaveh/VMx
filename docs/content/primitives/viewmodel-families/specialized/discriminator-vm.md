@@ -117,7 +117,9 @@ spreading active-mode booleans across unrelated properties.
 - Using a discriminator as a container. It coordinates keys; it does not own
   child VMs.
 - Duplicating the same active-mode state in multiple booleans and then having
-  to reconcile them manually.
+  to reconcile them manually. The
+  [patterns catalog](../../patterns-and-anti-patterns.md#6107-a-mode-field-with-boolean-getters)
+  shows the replacement.
 - Forgetting that modal precedence is stack-based; nested modal restore order is
   LIFO by contract.
 - Treating a non-modal set as a modal close. It deliberately abandons every

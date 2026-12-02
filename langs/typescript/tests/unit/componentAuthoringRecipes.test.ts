@@ -4,6 +4,8 @@
  * owned-child order in docs/content/primitives/disposal-contract.md. The
  * docs-snippet regions are shown there verbatim, dedented, and
  * `make docs-check` keeps them equal. No conformance ID (recipes; #658).
+ * The own-property-trigger, disposed-status and version-pin-smoke regions back
+ * docs/content/primitives/patterns-and-anti-patterns.md.
  */
 import { Subject, type Subscription } from "rxjs";
 import { describe, expect, it } from "vitest";
@@ -19,6 +21,8 @@ import {
   RelayCommand,
   RxDispatcher,
   ViewModelType,
+  __minSpecVersion__,
+  __version__,
   type IDispatcher,
   type IMessageHub,
 } from "../../src/index.js";
@@ -126,6 +130,46 @@ class QueryVM extends ComponentVMOf<string> {
   }
 }
 // docs-snippet:end model-change
+
+// docs-snippet:start own-property-trigger
+class SaveVM extends ComponentVMBase {
+  #dirty = false;
+  readonly saveCommand: RelayCommand;
+
+  constructor(hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: "save", hub, dispatcher });
+    // The trigger is this VM's own property stream. CanExecute re-checks on each change.
+    this.saveCommand = this.own(
+      RelayCommand.builder()
+        .task(() => this.#markSaved())
+        .predicate(() => this.#dirty)
+        .triggers(this.propertyChanged)
+        .build(),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  edit(): void {
+    this.#dirty = true;
+    this._notifyPropertyChanged("dirty");
+  }
+
+  #markSaved(): void {
+    this.#dirty = false;
+    this._notifyPropertyChanged("dirty");
+  }
+}
+// docs-snippet:end own-property-trigger
+
+// docs-snippet:start disposed-status
+// Read disposal from the base status. A second dispose() is a no-op, so no flag is needed.
+function isLive(vm: ComponentVMBase): boolean {
+  return vm.status !== ConstructionStatus.Disposed;
+}
+// docs-snippet:end disposed-status
 
 function api(): MetricApi & { calls: number } {
   const ticks = new Subject<number>();
@@ -265,6 +309,37 @@ describe("component authoring recipes", () => {
     vm.dispose();
 
     expect(order).toEqual(["metric", "metric-data"]);
+  });
+
+  it("triggers the save command from its own property stream", () => {
+    const { hub, dispatcher } = services();
+    const vm = new SaveVM(hub, dispatcher);
+
+    expect(vm.saveCommand.canExecute()).toBe(false);
+    vm.edit();
+    expect(vm.saveCommand.canExecute()).toBe(true);
+    vm.saveCommand.execute();
+    expect(vm.saveCommand.canExecute()).toBe(false);
+    vm.dispose();
+  });
+
+  it("reads disposal from the base status", () => {
+    const { hub, dispatcher } = services();
+    const vm = new MetricVM(api(), hub, dispatcher);
+
+    expect(isLive(vm)).toBe(true);
+    vm.dispose();
+    expect(isLive(vm)).toBe(false);
+    vm.dispose(); // a second dispose is a no-op (spec 02 §4)
+    expect(vm.status).toBe(ConstructionStatus.Disposed);
+  });
+
+  it("the consumer smoke test loads the public surface at the pinned version", () => {
+    // docs-snippet:start version-pin-smoke
+    expect(__version__).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(__minSpecVersion__).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(ComponentVMBase).toBeTypeOf("function");
+    // docs-snippet:end version-pin-smoke
   });
 
   it("reserves base member names such as status", () => {
