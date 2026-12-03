@@ -14,8 +14,7 @@ namespace VMx.Groups;
 public sealed class GroupVM<VM> : GroupVMBase<VM>, IGroupVM<VM>
     where VM : class, IComponentVM
 {
-    private readonly Func<IEnumerable<VM>>? _childrenFactory;
-    private bool _populated;
+    private readonly LazyPopulation<VM> _population;
 
     private GroupVM(
         string name,
@@ -30,7 +29,7 @@ public sealed class GroupVM<VM> : GroupVMBase<VM>, IGroupVM<VM>
         : base(name, hint, hub, dispatcher, autoConstructOnAdd, onConstruct, onDestruct,
             destructOrder)
     {
-        _childrenFactory = childrenFactory;
+        _population = new LazyPopulation<VM>(childrenFactory);
     }
 
     /// <summary>Returns a new empty builder for <see cref="GroupVM{VM}"/>.</summary>
@@ -75,9 +74,5 @@ public sealed class GroupVM<VM> : GroupVMBase<VM>, IGroupVM<VM>
             onDestruct, destructOrder);
 
     /// <inheritdoc/>
-    protected override void PopulateChildren()
-    {
-        if (_populated || _childrenFactory is null) return;
-        AttachPopulation(_childrenFactory(), () => _populated = true);
-    }
+    protected override void PopulateChildren() => _population.Populate(AttachPopulation);
 }

@@ -1,6 +1,5 @@
 using System.Collections;
 using System.Collections.Specialized;
-using System.Reactive.Disposables;
 using System.Runtime.ExceptionServices;
 using VMx.Collections;
 using VMx.Components;
@@ -87,13 +86,8 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     }
 
     /// <inheritdoc/>
-    public IDisposable SubscribeMembership(Action callback)
-    {
-        ThrowHelper.ThrowIfNull(callback, nameof(callback));
-        NotifyCollectionChangedEventHandler handler = (_, _) => callback();
-        CollectionChanged += handler;
-        return Disposable.Create(() => CollectionChanged -= handler);
-    }
+    public IDisposable SubscribeMembership(Action callback) =>
+        MembershipSubscription.Subscribe(this, callback);
 
     // ── ICompositeVM: Current ─────────────────────────────────────────────────
 

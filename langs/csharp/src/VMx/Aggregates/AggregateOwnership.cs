@@ -88,11 +88,9 @@ internal static class AggregateOwnership
                 throw new InvalidOperationException(
                     $"Cannot populate aggregate slot with '{child.Name}': it already has a parent.");
 
-            for (IParentCompositeVM? cursor = parent; cursor is not null; cursor = cursor.OwnerParent)
-                if (cursor.Owner is not null &&
-                    ReferenceEquals(cursor.Owner.GetOwnershipIdentity(), identity))
-                    throw new InvalidOperationException(
-                        $"Cannot populate aggregate slot with '{child.Name}': parent cycle.");
+            if (ComponentOwnership.IsOwnerOnChain(parent, identity))
+                throw new InvalidOperationException(
+                    $"Cannot populate aggregate slot with '{child.Name}': parent cycle.");
         }
     }
 
