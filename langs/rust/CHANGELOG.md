@@ -70,6 +70,9 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Changed
 
+- Internal: the auto-construct token pager shares its build path with the other
+  pagers, and each serviced collection has a test for its sender name (#1954).
+
 - `HierarchicalVm::destruct` and `HierarchicalVm::reconstruct` are inherent methods
   that return `VmxResult<()>` and are `#[must_use]`. They shadow the `Destructable`
   and `Reconstructable` trait methods, which discarded results (ADR-0259, #1853).
