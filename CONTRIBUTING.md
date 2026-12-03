@@ -64,6 +64,8 @@ dotnet test VMx.sln -c Release --no-build
 dotnet format VMx.sln --verify-no-changes
 ```
 
+Name a C# conformance test file `<PREFIX>_<NNN>…_Tests.cs` when it tests conformance IDs. Otherwise, name it `<Area>ConformanceTests.cs`.
+
 ### 2.2 Python
 
 ```bash
