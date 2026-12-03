@@ -7,6 +7,7 @@ the bridge through :meth:`App.run_test` / :class:`~textual.pilot.Pilot`.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterable
 
 import pytest
@@ -158,5 +159,57 @@ async def test_bind_collection_pushes_widget_index_back_to_vm() -> None:
             watcher = app.list_view.watch_index  # type: ignore[attr-defined]
             watcher(None, 1)
             assert composite.current is composite[1]
+        finally:
+            sub.dispose()
+
+
+class _ThreadRecordingListView(ListView):
+    """ListView that records the thread of each ``index`` change."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.index_threads: list[int] = []
+
+    def watch_index(self, old_index: int | None, new_index: int | None) -> None:
+        self.index_threads.append(threading.get_ident())
+        super().watch_index(old_index, new_index)
+
+
+class _ThreadHost(App[None]):
+    """Minimal app whose ListView records the thread of each index change."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.list_view = _ThreadRecordingListView()
+        self.thread_id = 0
+
+    def compose(self) -> ComposeResult:
+        yield self.list_view
+
+    def on_mount(self) -> None:
+        self.thread_id = threading.get_ident()
+
+
+@pytest.mark.asyncio
+async def test_mirror_from_worker_thread_sets_index_on_app_thread() -> None:
+    composite, _ = _build_composite(["a", "b", "c"])
+    app = _ThreadHost()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        sub = bind_collection(app.list_view, composite, _factory)
+        try:
+            await pilot.pause()
+            app.list_view.index_threads.clear()
+
+            def _select_from_worker() -> None:
+                composite.current = composite[2]
+
+            worker = threading.Thread(target=_select_from_worker)
+            worker.start()
+            worker.join()
+            await pilot.pause()
+            assert app.list_view.index == 2
+            assert app.list_view.index_threads
+            assert set(app.list_view.index_threads) == {app.thread_id}
         finally:
             sub.dispose()
