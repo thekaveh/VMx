@@ -511,6 +511,25 @@ fn construct_while_current<T: VmNode>(
     Ok(current())
 }
 
+/// The construct step of a pager, run on a loaded page before it is stored.
+/// It returns `Ok(false)` when the operation went stale.
+type ConstructStep<T> = fn(&[T], &AtomicUsize, usize, &TokenPagerCommit) -> VmxResult<bool>;
+
+/// Runs the construct step of a pager that has one. A pager without a step
+/// always proceeds.
+fn run_construct_step<T>(
+    construct: Option<ConstructStep<T>>,
+    page: &[T],
+    generation: &AtomicUsize,
+    operation: usize,
+    commit: &TokenPagerCommit,
+) -> VmxResult<bool> {
+    match construct {
+        Some(construct) => construct(page, generation, operation, commit),
+        None => Ok(true),
+    }
+}
+
 impl TokenPagerCommit {
     fn is_allowed(&self) -> bool {
         self.lifecycle.commit_allowed()
@@ -571,7 +590,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     where
         F: Fn(Option<Token>) -> (Vec<T>, Option<Token>) + Send + Sync + 'static,
     {
-        Self::build(None, loader, MessageHub::new())
+        Self::build(None, loader, MessageHub::new(), None)
     }
 
     /// Creates a pager that publishes collection resets to `hub`.
@@ -581,10 +600,18 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     where
         F: Fn(Option<Token>) -> (Vec<T>, Option<Token>) + Send + Sync + 'static,
     {
-        Self::build(None, loader, hub)
+        Self::build(None, loader, hub, None)
     }
 
-    fn build<F>(_initial_token: Option<Token>, loader: F, hub: MessageHub) -> Self
+    /// Builds the pager for every constructor. `construct`, when present, runs
+    /// on each loaded page before it is stored, and on a refresh only when the
+    /// refresh replaces the items.
+    fn build<F>(
+        _initial_token: Option<Token>,
+        loader: F,
+        hub: MessageHub,
+        construct: Option<ConstructStep<T>>,
+    ) -> Self
     where
         F: Fn(Option<Token>) -> (Vec<T>, Option<Token>) + Send + Sync + 'static,
     {
@@ -607,6 +634,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         let load_more_trigger = command_change_trigger.clone();
         let load_more_generation = operation_generation.clone();
         let load_more_gate = operation_gate.clone();
+        let load_more_construct = construct;
         let load_more_command = AsyncRelayCommand::builder()
             .task(move |_cancellation| {
                 if load_more_lifecycle.is_terminal() {
@@ -626,6 +654,15 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                 let Some(commit) = load_more_lifecycle.begin_commit() else {
                     return Ok(());
                 };
+                if !run_construct_step(
+                    load_more_construct,
+                    &page,
+                    &load_more_generation,
+                    operation,
+                    &commit,
+                )? {
+                    return Ok(());
+                }
                 let page = store_page(page, compare);
                 let Some(current) = lock_current(
                     &load_more_items,
@@ -666,6 +703,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         let refresh_trigger = command_change_trigger.clone();
         let refresh_generation = operation_generation.clone();
         let refresh_gate = operation_gate.clone();
+        let refresh_construct = construct;
         let refresh_command = AsyncRelayCommand::builder()
             .task(move |_cancellation| {
                 if refresh_lifecycle.is_terminal() {
@@ -688,6 +726,17 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                     return Ok(());
                 };
                 if !commit.is_allowed() || !is_current_operation(&refresh_generation, operation) {
+                    return Ok(());
+                }
+                if plan.replace_items
+                    && !run_construct_step(
+                        refresh_construct,
+                        &page,
+                        &refresh_generation,
+                        operation,
+                        &commit,
+                    )?
+                {
                     return Ok(());
                 }
                 let (page, unadopted) = plan.store_page(page, compare);
@@ -917,154 +966,8 @@ impl<T: VmNode, Token: Clone + Send + Sync + 'static> TokenPagedComposition<T, T
         F: Fn(Option<Token>) -> (Vec<T>, Option<Token>) + Send + Sync + 'static,
     {
         let hub = MessageHub::new();
-        let id = next_id();
-        let items = Arc::new(Mutex::new(Vec::new()));
-        let next_token = Arc::new(Mutex::new(None));
-        let has_more = Arc::new(Mutex::new(true));
-        let loader = Arc::new(loader);
-        let lifecycle = Arc::new(TokenPagerLifecycle::new(id, hub.clone()));
-        let command_change_trigger = MessageHub::new();
-        let operation_generation = Arc::new(AtomicUsize::new(0));
-        let operation_gate = Arc::new(Mutex::new(()));
-
-        let load_items = items.clone();
-        let load_token = next_token.clone();
-        let load_has_more = has_more.clone();
-        let load_loader = loader.clone();
-        let load_hub = hub.clone();
-        let load_lifecycle = lifecycle.clone();
-        let load_trigger = command_change_trigger.clone();
-        let load_generation = operation_generation.clone();
-        let load_gate = operation_gate.clone();
-        let load_more_command = AsyncRelayCommand::builder()
-            .task(move |_cancellation| {
-                if load_lifecycle.is_terminal() {
-                    return Ok(());
-                }
-                let Some(operation) = begin_load(&load_gate, &load_generation, &load_has_more)
-                else {
-                    return Ok(());
-                };
-                let token = read_cursor(&load_token);
-                if load_lifecycle.is_terminal() {
-                    return Ok(());
-                }
-                let (page, next) = load_loader(token);
-                let compare = compare_copies(&page);
-                let Some(commit) = load_lifecycle.begin_commit() else {
-                    return Ok(());
-                };
-                if !construct_while_current(&page, &load_generation, operation, &commit)? {
-                    return Ok(());
-                }
-                let page = store_page(page, compare);
-                let Some(current) = lock_current(
-                    &load_items,
-                    &load_gate,
-                    &load_generation,
-                    operation,
-                    &commit,
-                ) else {
-                    return Ok(());
-                };
-                let changed = !page.is_empty();
-                let ((), previous_token) = current.write(
-                    |items| items.extend(page),
-                    || write_cursor(&load_token, &load_has_more, next),
-                );
-                publish_pager_changes(&load_hub, id, changed, &commit);
-                let publish_command = commit.is_allowed();
-                drop(commit);
-                if publish_command {
-                    publish_command_change(&load_trigger, id);
-                }
-                drop(previous_token);
-                Ok(())
-            })
-            .predicate({
-                let has_more = has_more.clone();
-                move || *lock(&has_more)
-            })
-            .trigger(command_change_trigger.clone())
-            .build();
-
-        let refresh_items = items.clone();
-        let refresh_next_token = next_token.clone();
-        let refresh_has_more = has_more.clone();
-        let refresh_loader = loader.clone();
-        let refresh_hub = hub.clone();
-        let refresh_lifecycle = lifecycle.clone();
-        let refresh_trigger = command_change_trigger.clone();
-        let refresh_generation = operation_generation.clone();
-        let refresh_gate = operation_gate.clone();
-        let refresh_command = AsyncRelayCommand::builder()
-            .task(move |_cancellation| {
-                if refresh_lifecycle.is_terminal() {
-                    return Ok(());
-                }
-                let operation = begin_operation(&refresh_gate, &refresh_generation);
-                let (page, next) = refresh_loader(None);
-                // Compare before the commit begins, on a copy, so no pager
-                // lock is held and no other commit waits while `T::clone` and
-                // `PartialEq` run: they may wait for another load or refresh
-                // (#1277). Items change only in a commit of a current
-                // operation, and every operation that starts after this one
-                // makes it stale, so a change after the comparison is
-                // rejected by the operation check in `lock_current`.
-                let current = copy_items(&refresh_items, |item| &item.compare);
-                let plan = RefreshPlan::new(&current, &page, next.is_some());
-                drop(current);
-                let compare = plan.compare_copies(&page);
-                let Some(commit) = refresh_lifecycle.begin_commit() else {
-                    return Ok(());
-                };
-                if !commit.is_allowed() || !is_current_operation(&refresh_generation, operation) {
-                    return Ok(());
-                }
-                if plan.replace_items
-                    && !construct_while_current(&page, &refresh_generation, operation, &commit)?
-                {
-                    return Ok(());
-                }
-                let (page, unadopted) = plan.store_page(page, compare);
-                let Some(current) = lock_current(
-                    &refresh_items,
-                    &refresh_gate,
-                    &refresh_generation,
-                    operation,
-                    &commit,
-                ) else {
-                    return Ok(());
-                };
-                let displaced = current.write(
-                    |items| plan.apply_items(items, page),
-                    || plan.apply_token(&refresh_next_token, &refresh_has_more, next),
-                );
-                publish_pager_changes(&refresh_hub, id, plan.replace_items, &commit);
-                let publish_command = commit.is_allowed();
-                drop(commit);
-                if publish_command {
-                    publish_command_change(&refresh_trigger, id);
-                }
-                drop((displaced, unadopted));
-                Ok(())
-            })
-            .trigger(command_change_trigger.clone())
-            .build();
-
-        Self {
-            id,
-            items,
-            next_token,
-            has_more,
-            hub,
-            command_change_trigger,
-            load_more_command,
-            refresh_command,
-            lifecycle,
-            operation_generation,
-            operation_gate,
-        }
+        let construct: ConstructStep<T> = construct_while_current::<T>;
+        Self::build(None, loader, hub, Some(construct))
     }
 }
 
