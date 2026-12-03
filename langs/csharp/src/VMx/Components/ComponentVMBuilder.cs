@@ -26,7 +26,6 @@ public sealed class ComponentVMBuilder<M>
     private readonly Action? _onConstruct;
     private readonly Action? _onDestruct;
     private readonly bool _background;
-    private readonly IParentCompositeVM? _parent;
 
     /// <summary>Represents an empty, unconfigured builder.</summary>
     public static readonly ComponentVMBuilder<M> Empty = new();
@@ -53,8 +52,7 @@ public sealed class ComponentVMBuilder<M>
         Action<M>? onModelChanged,
         Action? onConstruct,
         Action? onDestruct,
-        bool background,
-        IParentCompositeVM? parent)
+        bool background)
     {
         _name = name;
         _model = model;
@@ -68,7 +66,6 @@ public sealed class ComponentVMBuilder<M>
         _onConstruct = onConstruct;
         _onDestruct = onDestruct;
         _background = background;
-        _parent = parent;
     }
 
     // ── Fluent setters (each returns a new instance) ─────────────────────────
@@ -120,9 +117,6 @@ public sealed class ComponentVMBuilder<M>
         return With(hub: hub, dispatcher: dispatcher);
     }
 
-    /// <summary>Sets the optional parent composite (internal: used by CompositeVMBase).</summary>
-    internal ComponentVMBuilder<M> Parent(IParentCompositeVM parent) => With(parent: parent);
-
     /// <summary>
     /// Validates required fields and constructs a <see cref="ComponentVM{M}"/>.
     /// Throws <see cref="BuilderValidationException"/> if a required field is missing.
@@ -147,9 +141,6 @@ public sealed class ComponentVMBuilder<M>
             _onDestruct,
             _background);
 
-        if (_parent is not null)
-            vm.Parent = _parent;
-
         return vm;
     }
 
@@ -166,8 +157,7 @@ public sealed class ComponentVMBuilder<M>
         Action<M>? onModelChanged = null,
         Action? onConstruct = null,
         Action? onDestruct = null,
-        bool? background = null,
-        IParentCompositeVM? parent = null)
+        bool? background = null)
         => new(
             name ?? _name,
             // For model: use provided model when modelSet is explicitly true, otherwise keep current
@@ -181,8 +171,7 @@ public sealed class ComponentVMBuilder<M>
             onModelChanged ?? _onModelChanged,
             onConstruct ?? _onConstruct,
             onDestruct ?? _onDestruct,
-            background ?? _background,
-            parent ?? _parent);
+            background ?? _background);
 }
 
 /// <summary>
@@ -202,7 +191,6 @@ public sealed class ComponentVMBuilder
     private readonly Action? _onConstruct;
     private readonly Action? _onDestruct;
     private readonly bool _background;
-    private readonly IParentCompositeVM? _parent;
 
     /// <summary>Represents an empty, unconfigured builder.</summary>
     public static readonly ComponentVMBuilder Empty = new();
@@ -219,8 +207,7 @@ public sealed class ComponentVMBuilder
         string hint,
         Action? onConstruct,
         Action? onDestruct,
-        bool background,
-        IParentCompositeVM? parent)
+        bool background)
     {
         _name = name;
         _hub = hub;
@@ -229,7 +216,6 @@ public sealed class ComponentVMBuilder
         _onConstruct = onConstruct;
         _onDestruct = onDestruct;
         _background = background;
-        _parent = parent;
     }
 
     /// <summary>Sets the required Name field.</summary>
@@ -267,9 +253,6 @@ public sealed class ComponentVMBuilder
         return With(hub: hub, dispatcher: dispatcher);
     }
 
-    /// <summary>Sets the optional parent composite (internal: used by CompositeVMBase).</summary>
-    internal ComponentVMBuilder Parent(IParentCompositeVM parent) => With(parent: parent);
-
     /// <summary>
     /// Validates required fields and constructs a <see cref="ComponentVM"/>.
     /// Throws <see cref="BuilderValidationException"/> if a required field is missing.
@@ -289,9 +272,6 @@ public sealed class ComponentVMBuilder
             _onDestruct,
             _background);
 
-        if (_parent is not null)
-            vm.Parent = _parent;
-
         return vm;
     }
 
@@ -302,8 +282,7 @@ public sealed class ComponentVMBuilder
         string? hint = null,
         Action? onConstruct = null,
         Action? onDestruct = null,
-        bool? background = null,
-        IParentCompositeVM? parent = null)
+        bool? background = null)
         => new(
             name ?? _name,
             hub ?? _hub,
@@ -311,8 +290,7 @@ public sealed class ComponentVMBuilder
             hint ?? _hint,
             onConstruct ?? _onConstruct,
             onDestruct ?? _onDestruct,
-            background ?? _background,
-            parent ?? _parent);
+            background ?? _background);
 }
 
 /// <summary>
@@ -336,7 +314,6 @@ public sealed class ReadonlyComponentVMBuilder<M>
     private readonly Action? _onConstruct;
     private readonly Action? _onDestruct;
     private readonly bool _background;
-    private readonly IParentCompositeVM? _parent;
 
     /// <summary>Represents an empty, unconfigured builder.</summary>
     public static readonly ReadonlyComponentVMBuilder<M> Empty = new();
@@ -359,8 +336,7 @@ public sealed class ReadonlyComponentVMBuilder<M>
         Func<M, string> modeledHinter,
         Action? onConstruct,
         Action? onDestruct,
-        bool background,
-        IParentCompositeVM? parent)
+        bool background)
     {
         _name = name;
         _model = model;
@@ -372,7 +348,6 @@ public sealed class ReadonlyComponentVMBuilder<M>
         _onConstruct = onConstruct;
         _onDestruct = onDestruct;
         _background = background;
-        _parent = parent;
     }
 
     // ── Fluent setters ────────────────────────────────────────────────────────
@@ -413,9 +388,6 @@ public sealed class ReadonlyComponentVMBuilder<M>
         return With(hub: hub, dispatcher: dispatcher);
     }
 
-    /// <summary>Sets the optional parent composite (internal: used by CompositeVMBase).</summary>
-    internal ReadonlyComponentVMBuilder<M> Parent(IParentCompositeVM parent) => With(parent: parent);
-
     /// <summary>
     /// Validates required fields and constructs a <see cref="ReadonlyComponentVM{M}"/>.
     /// Throws <see cref="BuilderValidationException"/> if a required field is missing.
@@ -438,9 +410,6 @@ public sealed class ReadonlyComponentVMBuilder<M>
             _onDestruct,
             _background);
 
-        if (_parent is not null)
-            vm.Parent = _parent;
-
         return vm;
     }
 
@@ -455,8 +424,7 @@ public sealed class ReadonlyComponentVMBuilder<M>
         Func<M, string>? modeledHinter = null,
         Action? onConstruct = null,
         Action? onDestruct = null,
-        bool? background = null,
-        IParentCompositeVM? parent = null)
+        bool? background = null)
         => new(
             name ?? _name,
             modelSet == true ? model : _model,
@@ -467,6 +435,5 @@ public sealed class ReadonlyComponentVMBuilder<M>
             modeledHinter ?? _modeledHinter,
             onConstruct ?? _onConstruct,
             onDestruct ?? _onDestruct,
-            background ?? _background,
-            parent ?? _parent);
+            background ?? _background);
 }

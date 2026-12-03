@@ -172,9 +172,6 @@ class _ForwardingMembership(_ComponentVMBase):
         """
         self._wrapped_component._notify_property_changed(property_name)
 
-    def _set_is_current(self, value: bool) -> None:
-        self._wrapped_component._set_is_current(value)
-
     def _commit_is_current(self, value: bool) -> bool:
         return self._wrapped_component._commit_is_current(value)
 

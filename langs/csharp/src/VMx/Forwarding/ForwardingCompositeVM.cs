@@ -256,8 +256,6 @@ public abstract class ForwardingCompositeVM<VM> : ICompositeVM<VM>, IComponentVM
 
     void IComponentVMInternals.SetParent(IParentCompositeVM? parent) => _membership.SetParent(parent);
 
-    void IComponentVMInternals.SetIsCurrent(bool value) => _membership.SetIsCurrent(value);
-
     bool IComponentVMInternals.CommitIsCurrent(bool value) => _membership.CommitIsCurrent(value);
 
     void IComponentVMInternals.PublishIsCurrent() => _membership.PublishIsCurrent();
