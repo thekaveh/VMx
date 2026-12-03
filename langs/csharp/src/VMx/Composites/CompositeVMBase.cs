@@ -89,11 +89,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// <inheritdoc/>
     public IDisposable SubscribeMembership(Action callback)
     {
-#if NET8_0_OR_GREATER
-        ArgumentNullException.ThrowIfNull(callback);
-#else
-        if (callback is null) throw new ArgumentNullException(nameof(callback));
-#endif
+        ThrowHelper.ThrowIfNull(callback, nameof(callback));
         NotifyCollectionChangedEventHandler handler = (_, _) => callback();
         CollectionChanged += handler;
         return Disposable.Create(() => CollectionChanged -= handler);

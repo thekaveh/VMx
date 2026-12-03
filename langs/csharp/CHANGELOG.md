@@ -172,6 +172,13 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ### Changed
 
+- The `netstandard2.0` build no longer references `System.Collections.Immutable`.
+  `AsyncRelayCommandBuilder` keeps its triggers in an array copied per step, so
+  each `Triggers` call still returns a new builder and the public API is
+  unchanged. The package is still pinned centrally for the test projects.
+  On `netstandard2.0`, a disposed `AggregateChangeStream` now reports its full
+  type name as `ObjectDisposedException.ObjectName`, as `net8.0` already did.
+
 - Disposing a live `CompositeCommand`, `DecoratorCommand` or
   `ConfirmationDecoratorCommand` now raises the wrapper's own
   `CanExecuteChanged` once, as TypeScript and Swift do (#1459, spec/04 §8.4).

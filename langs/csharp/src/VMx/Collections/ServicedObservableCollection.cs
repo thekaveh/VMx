@@ -186,11 +186,7 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
     /// <inheritdoc/>
     public IDisposable SubscribeMembership(Action callback)
     {
-#if NET8_0_OR_GREATER
-        ArgumentNullException.ThrowIfNull(callback);
-#else
-        if (callback is null) throw new ArgumentNullException(nameof(callback));
-#endif
+        ThrowHelper.ThrowIfNull(callback, nameof(callback));
         NotifyCollectionChangedEventHandler handler = (_, _) => callback();
         CollectionChanged += handler;
         return Disposable.Create(() => CollectionChanged -= handler);
@@ -208,11 +204,7 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
     /// <param name="items">Items that will form the complete new contents.</param>
     public virtual void ReplaceAll(IEnumerable<T> items)
     {
-#if NET8_0_OR_GREATER
-        ArgumentNullException.ThrowIfNull(items);
-#else
-        if (items is null) throw new ArgumentNullException(nameof(items));
-#endif
+        ThrowHelper.ThrowIfNull(items, nameof(items));
 
         T[] snapshot = items.ToArray();
         if (Count == 0 && snapshot.Length == 0) return;
