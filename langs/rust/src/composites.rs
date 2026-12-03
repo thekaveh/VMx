@@ -2434,7 +2434,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVmBuilder<T, D> {
         self
     }
 
-    /// Configures dispatcher-based selection assignment.
+    /// Configures dispatcher-based selection assignment. A delivered selection
+    /// has no caller to return to: if its publication fails (a deferred dispose
+    /// that fails), the error arrives on the built composite's
+    /// `background_errors()`, once.
     pub fn async_selection(mut self, enabled: bool) -> Self {
         self.async_selection = enabled;
         self
@@ -2763,7 +2766,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     /// one another thread is transitioning), whether the failure settles
     /// before or after `construct`/`destruct` returns. It also carries the
     /// container's own construct failure in a deferred reconstruct. A walk
-    /// that never waits returns its failure to the caller as an `Err`.
+    /// that never waits returns its failure to the caller as an `Err`. With
+    /// async selection, a delivered selection whose publication fails reports
+    /// that failure here, since no caller is waiting for it.
     pub fn background_errors(&self) -> crate::LifecycleErrorStream {
         self.inner.background_errors()
     }
@@ -2866,7 +2871,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         self
     }
 
-    /// Configures dispatcher-based selection assignment.
+    /// Configures dispatcher-based selection assignment. A delivered selection
+    /// has no caller to return to: if its publication fails (a deferred dispose
+    /// that fails), the error arrives on the built composite's
+    /// `background_errors()`, once.
     pub fn async_selection(mut self, enabled: bool) -> Self {
         self.async_selection = enabled;
         self
