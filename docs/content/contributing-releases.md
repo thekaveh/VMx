@@ -331,7 +331,7 @@ Use this sequence for every flavor:
    fresh consumer. Confirm the GitHub release points to the tagged commit and
    contains the expected artifacts and notes.
 1. Only after public verification, update the repository docs and regenerate
-   this site and the wiki through `develop` and `main` PRs.
+   the documentation site and the wiki through `develop` and `main` PRs.
 1. If source, build, package-publication, or package behavior fails after tag
    creation, keep the tag immutable. Correct the source or workflow on `main`,
    bump the affected package to a new patch version, and publish through a new
