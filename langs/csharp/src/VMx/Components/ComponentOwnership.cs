@@ -163,6 +163,17 @@ internal static class ComponentOwnership
         firstError?.Throw();
     }
 
+    // True when an owner on the chain from parent up through OwnerParent has the
+    // given canonical identity (ADR-0124). A link with no Owner is skipped.
+    internal static bool IsOwnerOnChain(IParentCompositeVM? parent, IComponentVM identity)
+    {
+        for (IParentCompositeVM? cursor = parent; cursor is not null; cursor = cursor.OwnerParent)
+            if (cursor.Owner is not null &&
+                ReferenceEquals(cursor.Owner.GetOwnershipIdentity(), identity))
+                return true;
+        return false;
+    }
+
     internal static ParentTransferToken? BeginTransfer(
         IComponentVM child,
         IParentCompositeVM destination)
@@ -185,15 +196,9 @@ internal static class ComponentOwnership
                 throw new InvalidOperationException(
                     $"Cannot add '{child.Name}': the destination already contains that identity.");
 
-            for (IParentCompositeVM? cursor = destination;
-                 cursor is not null;
-                 cursor = cursor.OwnerParent)
-            {
-                if (cursor.Owner is not null &&
-                    ReferenceEquals(cursor.Owner.GetOwnershipIdentity(), identity))
-                    throw new InvalidOperationException(
-                        $"Cannot add '{child.Name}': the operation would create a parent cycle.");
-            }
+            if (IsOwnerOnChain(destination, identity))
+                throw new InvalidOperationException(
+                    $"Cannot add '{child.Name}': the operation would create a parent cycle.");
 
             staged = child.GetParent()?.DetachForTransfer(child);
         }

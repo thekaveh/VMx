@@ -1,6 +1,5 @@
 using System.Collections;
 using System.Collections.Specialized;
-using System.Reactive.Disposables;
 using VMx.Collections;
 using VMx.Components;
 using VMx.Internal;
@@ -60,13 +59,8 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     }
 
     /// <inheritdoc/>
-    public IDisposable SubscribeMembership(Action callback)
-    {
-        ThrowHelper.ThrowIfNull(callback, nameof(callback));
-        NotifyCollectionChangedEventHandler handler = (_, _) => callback();
-        CollectionChanged += handler;
-        return Disposable.Create(() => CollectionChanged -= handler);
-    }
+    public IDisposable SubscribeMembership(Action callback) =>
+        MembershipSubscription.Subscribe(this, callback);
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
