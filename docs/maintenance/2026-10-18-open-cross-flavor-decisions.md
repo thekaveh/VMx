@@ -75,59 +75,6 @@ No rule fixes the order for the hub or for other streams. Swift's
 `VMxConcurrentSubject` (the per-VM `propertyChanged` subject and the `FormVM`
 channels, ADR-0174) delivers in subscription order, but no rule requires it.
 
-### 2.7. Initial-current selector input after late adds
-
-**Decided by
-[ADR-0218](../../spec/ADRs/0218-container-rollback-errors-walk-resumption-and-single-start.md)**
-(2026-11-09, under the owner's delegation, #1312). The item stays here so that
-the section numbers do not change. Chapter 06 §3.2 now says that the
-`Current(selector)` callback receives the live membership when it runs, so it
-sees a late child (`COMP-053`). A pick of a child that an add has attached but
-not yet admitted stays a no-op (ADR-0165, ADR-0173).
-
-Before ADR-0218, Swift passed the membership taken before the walk. C#,
-Python, TypeScript and Rust already passed the live membership.
-
-### 2.8. Removing a child during the construct walk
-
-**Decided by ADR-0186** (2026-11-09, under the owner's delegation). The item
-stays here so that the section numbers do not change. Chapter 06 §5.1 now
-states the rule for every flavor:
-
-- The construct walk counts members only. It checks membership before it
-  starts or joins a child, and again after the child settles.
-- A child that a removal takes out during the walk does not roll the
-  container back, whether it is a snapshot child or a late child. The walk
-  does not construct a snapshot child removed before it reaches it.
-- A failed add undoes its attach, so its child is removed too. The add fails,
-  and the container does not roll back.
-
-Before ADR-0186, every flavor constructed a removed snapshot child and waited
-on a removed background child. A failure of that child rolled the container
-back. Only a late child removed before the walk reached it was skipped.
-
-### 2.10. Cross-thread membership admission
-
-**Decided by ADR-0187** (2026-11-09, under the owner's delegation). The item
-stays here so that the section numbers do not change. Chapter 06 §4.2 and
-chapter 07 §1.1 now state the rule for every flavor:
-
-- A membership change never waits for another thread's membership
-  transaction. The changes are add, insert, index replacement, population,
-  transfer detach, `remove`, `removeAt` and `clear`.
-- While any thread holds the transaction, each change fails before mutation
-  with the "membership transaction in progress" error of a re-entrant change
-  (ADR-0118).
-- Rust `clear()` returns `VmxResult<()>` and reports the refusal. Swift
-  `removeAt(_:)` and `clear()` cannot throw and return with no change (§3).
-- Disposal from another thread still waits for the transaction boundary
-  (ADR-0122, ADR-0153).
-
-Before ADR-0187, Swift containers and C# groups waited for the other
-transaction, and refused only a wait that would close a cycle. C# composites,
-Python and Rust failed at once. Rust `clear()` returned with no change and no
-error.
-
 ## 3. Swift signatures that cannot throw
 
 ADR-0184 closed the CMDD-010, CMDD-013 and FORM-035/036 snapshotter gaps
@@ -161,12 +108,15 @@ None. ADR-0173 returned the two ignored COMP-026 Rust tests to the suite.
 
 ## 6. Closed items
 
-| Item  | Title                                                                                         | Closed by | Pull request                                       |
-| ----- | --------------------------------------------------------------------------------------------- | --------- | -------------------------------------------------- |
-| §1.1  | Async resource: cancelling a discard-mode retry from `Error`                                  | ADR-0228  | [#1980](https://github.com/thekaveh/VMx/pull/1980) |
-| §1.4  | Notifications of an update nested in a form callback                                          | ADR-0180  | [#1239](https://github.com/thekaveh/VMx/pull/1239) |
-| §2.3  | Duplicate dictionary key error                                                                | ADR-0214  | [#1522](https://github.com/thekaveh/VMx/pull/1522) |
-| §2.6  | `SetModel` while approval publishes                                                           | ADR-0174  | [#1211](https://github.com/thekaveh/VMx/pull/1211) |
-| §2.9  | Selecting from a composite's own structural transaction                                       | ADR-0173  | [#1212](https://github.com/thekaveh/VMx/pull/1212) |
-| §2.11 | Lifecycle call during a container's inline dispose cascade                                    | ADR-0175  | [#1216](https://github.com/thekaveh/VMx/pull/1216) |
-| §3    | Swift: throwing inner command in CMDD-010 and CMDD-013, and the FORM-035/036 deny snapshotter | ADR-0184  | [#1490](https://github.com/thekaveh/VMx/pull/1490) |
+| Item      | Title                                                                                         | Closed by | Pull request                                       |
+| --------- | --------------------------------------------------------------------------------------------- | --------- | -------------------------------------------------- |
+| §1.1      | Async resource: cancelling a discard-mode retry from `Error`                                  | ADR-0228  | [#1980](https://github.com/thekaveh/VMx/pull/1980) |
+| §1.4      | Notifications of an update nested in a form callback                                          | ADR-0180  | [#1239](https://github.com/thekaveh/VMx/pull/1239) |
+| §2.3      | Duplicate dictionary key error                                                                | ADR-0214  | [#1522](https://github.com/thekaveh/VMx/pull/1522) |
+| §2.6      | `SetModel` while approval publishes                                                           | ADR-0174  | [#1211](https://github.com/thekaveh/VMx/pull/1211) |
+| §2.7      | Initial-current selector input after late adds                                                | ADR-0218  | [#1540](https://github.com/thekaveh/VMx/pull/1540) |
+| §2.8      | Removing a child during the construct walk                                                    | ADR-0186  | [#1493](https://github.com/thekaveh/VMx/pull/1493) |
+| §2.9      | Selecting from a composite's own structural transaction                                       | ADR-0173  | [#1212](https://github.com/thekaveh/VMx/pull/1212) |
+| §2.10     | Cross-thread membership admission                                                             | ADR-0187  | [#1493](https://github.com/thekaveh/VMx/pull/1493) |
+| §2.11     | Lifecycle call during a container's inline dispose cascade                                    | ADR-0175  | [#1216](https://github.com/thekaveh/VMx/pull/1216) |
+| §3 (part) | Swift: throwing inner command in CMDD-010 and CMDD-013, and the FORM-035/036 deny snapshotter | ADR-0184  | [#1490](https://github.com/thekaveh/VMx/pull/1490) |
