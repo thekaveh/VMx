@@ -44,7 +44,7 @@ Updated alongside spec and flavor releases.
 | 2.2.x | 2.2.0[^tag-only] | 2.2.0[^tag-only] | 2.2.0[^tag-only] | —               | —             |
 | 2.1.x | 2.1.0[^tag-only] | 2.1.0[^tag-only] | 2.1.0[^tag-only] | —               | —             |
 | 2.0.x | 2.0.0[^tag-only] | 2.0.0[^tag-only] | 2.0.0[^tag-only] | —               | —             |
-| 1.1.x[^source-only] | 1.1.0 | 1.1.0 | 1.1.0 | — | — |
+| 1.1.x[^source-only] | 1.1.0–1.2.0 | 1.1.0–1.2.0 | 1.1.0–1.2.0 | — | — |
 | 1.0.x | 1.0.0[^tag-only] | 1.0.0[^tag-only] | —               | —               | —             |
 
 ## 2. Notes
