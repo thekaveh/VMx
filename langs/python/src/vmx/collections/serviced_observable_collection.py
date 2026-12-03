@@ -83,8 +83,6 @@ class ServicedObservableCollection(MutableSequence[T], Generic[T]):
     def __getitem__(self, index: slice) -> list[T]: ...
 
     def __getitem__(self, index: int | slice) -> T | list[T]:
-        if isinstance(index, slice):
-            return self._items[index]
         return self._items[index]
 
     @overload

@@ -92,7 +92,6 @@ internal interface IComponentVMInternals
     IParentCompositeVM? Parent { get; }
     IComponentVM OwnershipIdentity { get; }
     void SetParent(IParentCompositeVM? parent);
-    void SetIsCurrent(bool value);
     bool CommitIsCurrent(bool value);
     void PublishIsCurrent();
     Task ConstructOrJoinAsync();
@@ -122,9 +121,6 @@ internal static class ComponentVMExtensions
 
     internal static IComponentVM GetOwnershipIdentity(this IComponentVM vm)
         => (vm as IComponentVMInternals)?.OwnershipIdentity ?? vm;
-
-    internal static void SetIsCurrent(this IComponentVM vm, bool value)
-        => (vm as IComponentVMInternals)?.SetIsCurrent(value);
 
     internal static bool CommitIsCurrent(this IComponentVM vm, bool value)
         => (vm as IComponentVMInternals)?.CommitIsCurrent(value) ?? false;
@@ -1080,7 +1076,6 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     IParentCompositeVM? IComponentVMInternals.Parent => Parent;
     IComponentVM IComponentVMInternals.OwnershipIdentity => this;
     void IComponentVMInternals.SetParent(IParentCompositeVM? parent) => Parent = parent;
-    void IComponentVMInternals.SetIsCurrent(bool value) => IsCurrent = value;
     bool IComponentVMInternals.CommitIsCurrent(bool value) => CommitIsCurrent(value);
     void IComponentVMInternals.PublishIsCurrent() => PublishIsCurrentFlag();
     Task IComponentVMInternals.ConstructOrJoinAsync() => ConstructOrJoinAsync();
