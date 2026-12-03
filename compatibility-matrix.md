@@ -132,11 +132,11 @@ published. The untagged Swift 3.20.1 source line is not listed in this row.
 tagged and on PyPI, so it is the installable version in this row.
 
 [^tag-only]: These versions are tagged (`csharp-v*`, `typescript-v*`, and
-`python-v*`) but were never published: C# 1.0.0 and 2.0.0 to 2.6.0, TypeScript
-2.0.0 to 2.4.0 and 2.6.0, and Python 1.0.0 and 2.0.0 to 2.4.0. NuGet, npm, and
-PyPI do not serve these versions, and none of these tags has a GitHub Release.
-At the 2.x tags, the release workflow published to NuGet and npm only when a
-`NUGET_API_KEY` or `NPM_TOKEN` secret was set. `csharp-v1.0.0` and
+`python-v*`) but were never published: C# 1.0.0, 2.0.0 to 2.4.0, and 2.6.0,
+TypeScript 2.0.0 to 2.4.0 and 2.6.0, and Python 1.0.0 and 2.0.0 to 2.4.0. NuGet,
+npm, and PyPI do not serve these versions, and none of these tags has a GitHub
+Release. At the 2.x tags, the release workflow published to NuGet and npm only
+when a `NUGET_API_KEY` or `NPM_TOKEN` secret was set. `csharp-v1.0.0` and
 `python-v1.0.0` predate the release workflow, and GitHub Actions lists no
 release run for the Python 2.0.0 to 2.4.0 tags. TypeScript 2.0.0 to 2.3.0 used
 the npm package name `vmx`, which a different project owns; TypeScript 2.4.0
