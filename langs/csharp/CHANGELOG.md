@@ -172,6 +172,12 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ### Changed
 
+- Internal refactor with no public change: the mutation scope of
+  `ServicedObservableCollection`, the membership subscription of the
+  serviced, composite and group types, the owner-chain walk and the lazy
+  population of `CompositeVM` and `GroupVM` each have one implementation.
+  Exception messages are unchanged (#1941).
+
 - The `netstandard2.0` build no longer references `System.Collections.Immutable`.
   `AsyncRelayCommandBuilder` keeps its triggers in an array copied per step, so
   each `Triggers` call still returns a new builder and the public API is
