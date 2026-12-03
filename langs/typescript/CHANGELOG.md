@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ForwardingVMBase` is exported from the root. It is the shared base of
+  `ForwardingComponentVM` and `ForwardingCompositeVM`, and it defines their
+  eleven construction, destruction, reconstruction and selection forwarders
+  once (#2452). The base derives from `ComponentVMBase`, so both decorators
+  stay in that chain, and their behavior does not change.
 - Root exports for the public types that the declarations use (#1888).
   `ContainerRollbackError` is now exported as a class (spec/06 §4.2, ADR-0218),
   so a caller can catch it with `instanceof`. `FieldValidator`, `ModelValidator`,
