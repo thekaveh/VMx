@@ -53,64 +53,39 @@ public sealed record HierarchicalVMConstructionContext<TModel, TVM>(
 public sealed class HierarchicalVMBuilder<TModel, TVM>
     where TVM : HierarchicalVM<TModel, TVM>
 {
-    // ── Required ──────────────────────────────────────────────────────────────
-    // `TModel` may be a value type, so we cannot use `null` to detect "unset".
-    // Track presence with a dedicated flag (mirrors Python's `_model_set` sentinel).
-    private readonly TModel _model;
-    private readonly bool _modelSet;
-    private readonly Func<TVM, IEnumerable<TVM>>? _childrenFactory;
-    private readonly IMessageHub? _hub;
-    private readonly IDispatcher? _dispatcher;
-    private readonly Func<HierarchicalVMConstructionContext<TModel, TVM>, TVM>? _vmFactory;
+    // The builder state. `TModel` may be a value type, so `ModelSet` records
+    // whether Model was set, instead of comparing with null.
+    private sealed record State
+    {
+        public TModel Model { get; init; } = default!;
+        public bool ModelSet { get; init; }
+        public Func<TVM, IEnumerable<TVM>>? ChildrenFactory { get; init; }
+        public IMessageHub? Hub { get; init; }
+        public IDispatcher? Dispatcher { get; init; }
+        public Func<HierarchicalVMConstructionContext<TModel, TVM>, TVM>? VmFactory { get; init; }
+        public string? Name { get; init; }
+        public string Hint { get; init; } = "";
+        public bool EagerChildren { get; init; }
+    }
 
-    // ── Optional ──────────────────────────────────────────────────────────────
-    private readonly string? _name;
-    private readonly string _hint;
-    private readonly bool _eagerChildren;
+    private readonly State _state;
 
     /// <summary>Empty starting builder.</summary>
-    public static readonly HierarchicalVMBuilder<TModel, TVM> Empty = new();
+    public static readonly HierarchicalVMBuilder<TModel, TVM> Empty = new(new State());
 
-    private HierarchicalVMBuilder()
-    {
-        _model = default!;
-        _modelSet = false;
-        _hint = "";
-    }
-
-    private HierarchicalVMBuilder(
-        TModel model,
-        bool modelSet,
-        Func<TVM, IEnumerable<TVM>>? childrenFactory,
-        IMessageHub? hub,
-        IDispatcher? dispatcher,
-        Func<HierarchicalVMConstructionContext<TModel, TVM>, TVM>? vmFactory,
-        string? name,
-        string hint,
-        bool eagerChildren)
-    {
-        _model = model;
-        _modelSet = modelSet;
-        _childrenFactory = childrenFactory;
-        _hub = hub;
-        _dispatcher = dispatcher;
-        _vmFactory = vmFactory;
-        _name = name;
-        _hint = hint;
-        _eagerChildren = eagerChildren;
-    }
+    private HierarchicalVMBuilder(State state) => _state = state;
 
     /// <summary>Sets the required <c>Model</c> for this node.</summary>
     public HierarchicalVMBuilder<TModel, TVM> Model(TModel model)
-        => With(model: model, modelSet: true);
+        => new(_state with { Model = model, ModelSet = true });
 
     /// <summary>Sets the required children factory (parent -> child sequence).</summary>
     public HierarchicalVMBuilder<TModel, TVM> ChildrenFactory(Func<TVM, IEnumerable<TVM>> factory)
-        => With(childrenFactory: factory);
+        => new(_state with { ChildrenFactory = factory ?? _state.ChildrenFactory });
 
     /// <summary>Sets the required services (hub + dispatcher).</summary>
     public HierarchicalVMBuilder<TModel, TVM> Services(IMessageHub hub, IDispatcher dispatcher)
-        => With(hub: hub, dispatcher: dispatcher);
+        => new(_state with { Hub = hub ?? _state.Hub, Dispatcher = dispatcher ?? _state.Dispatcher });
 
     /// <summary>
     /// Sets the required Services by resolving <see cref="IMessageHub"/> and
@@ -120,7 +95,7 @@ public sealed class HierarchicalVMBuilder<TModel, TVM>
     public HierarchicalVMBuilder<TModel, TVM> Services(IServiceProvider serviceProvider)
     {
         var (hub, dispatcher) = BuilderServices.Resolve(serviceProvider);
-        return With(hub: hub, dispatcher: dispatcher);
+        return Services(hub, dispatcher);
     }
 
     /// <summary>
@@ -132,13 +107,15 @@ public sealed class HierarchicalVMBuilder<TModel, TVM>
     /// </summary>
     public HierarchicalVMBuilder<TModel, TVM> VmFactory(
         Func<HierarchicalVMConstructionContext<TModel, TVM>, TVM> factory)
-        => With(vmFactory: factory);
+        => new(_state with { VmFactory = factory ?? _state.VmFactory });
 
     /// <summary>Sets the optional <c>Name</c> (default: <c>typeof(TVM).Name</c>).</summary>
-    public HierarchicalVMBuilder<TModel, TVM> Name(string name) => With(name: name);
+    public HierarchicalVMBuilder<TModel, TVM> Name(string name)
+        => new(_state with { Name = name ?? _state.Name });
 
     /// <summary>Sets the optional <c>Hint</c> (default: empty string).</summary>
-    public HierarchicalVMBuilder<TModel, TVM> Hint(string hint) => With(hint: hint);
+    public HierarchicalVMBuilder<TModel, TVM> Hint(string hint)
+        => new(_state with { Hint = hint ?? _state.Hint });
 
     /// <summary>
     /// When <see langword="true"/>, the built node materializes and constructs
@@ -147,7 +124,7 @@ public sealed class HierarchicalVMBuilder<TModel, TVM>
     /// are eager themselves. Default is <see langword="false"/> (lazy).
     /// </summary>
     public HierarchicalVMBuilder<TModel, TVM> EagerChildren(bool eagerChildren)
-        => With(eagerChildren: eagerChildren);
+        => new(_state with { EagerChildren = eagerChildren });
 
     /// <summary>
     /// Validates required fields and builds a concrete <typeparamref name="TVM"/>
@@ -155,42 +132,21 @@ public sealed class HierarchicalVMBuilder<TModel, TVM>
     /// </summary>
     public TVM Build()
     {
-        if (!_modelSet) throw new BuilderValidationException("Model");
-        BuilderValidationException.Require(_childrenFactory, "ChildrenFactory");
-        BuilderValidationException.Require(_hub, "Hub");
-        BuilderValidationException.Require(_dispatcher, "Dispatcher");
-        BuilderValidationException.Require(_vmFactory, "VmFactory");
+        if (!_state.ModelSet) throw new BuilderValidationException("Model");
+        BuilderValidationException.Require(_state.ChildrenFactory, "ChildrenFactory");
+        BuilderValidationException.Require(_state.Hub, "Hub");
+        BuilderValidationException.Require(_state.Dispatcher, "Dispatcher");
+        BuilderValidationException.Require(_state.VmFactory, "VmFactory");
 
         var ctx = new HierarchicalVMConstructionContext<TModel, TVM>(
-            Model: _model,
-            ChildrenFactory: _childrenFactory,
-            Hub: _hub,
-            Dispatcher: _dispatcher,
-            Name: _name,
-            Hint: _hint,
-            EagerChildren: _eagerChildren);
+            Model: _state.Model,
+            ChildrenFactory: _state.ChildrenFactory,
+            Hub: _state.Hub,
+            Dispatcher: _state.Dispatcher,
+            Name: _state.Name,
+            Hint: _state.Hint,
+            EagerChildren: _state.EagerChildren);
 
-        return _vmFactory(ctx);
+        return _state.VmFactory(ctx);
     }
-
-    private HierarchicalVMBuilder<TModel, TVM> With(
-        TModel? model = default,
-        bool? modelSet = null,
-        Func<TVM, IEnumerable<TVM>>? childrenFactory = null,
-        IMessageHub? hub = null,
-        IDispatcher? dispatcher = null,
-        Func<HierarchicalVMConstructionContext<TModel, TVM>, TVM>? vmFactory = null,
-        string? name = null,
-        string? hint = null,
-        bool? eagerChildren = null)
-        => new(
-            modelSet == true ? model! : _model,
-            modelSet ?? _modelSet,
-            childrenFactory ?? _childrenFactory,
-            hub ?? _hub,
-            dispatcher ?? _dispatcher,
-            vmFactory ?? _vmFactory,
-            name ?? _name,
-            hint ?? _hint,
-            eagerChildren ?? _eagerChildren);
 }
