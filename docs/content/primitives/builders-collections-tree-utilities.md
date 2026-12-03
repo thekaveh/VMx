@@ -36,9 +36,9 @@ Python. In Swift and Rust, `own` takes a closure and returns no value:
 `vm.own(move || command.dispose())` in Rust, with a clone of the command. To
 dispose a built child view-model before its owner, register it as a member
 instead. See
-[Owning Long-Lived Resources](viewmodel-families/component-family.md#6226-owning-long-lived-resources)
+[Owning Long-Lived Resources](viewmodel-families/component-family.md#6236-owning-long-lived-resources)
 and
-[Children Of A Leaf View-Model](viewmodel-families/component-family.md#6227-children-of-a-leaf-view-model).
+[Children Of A Leaf View-Model](viewmodel-families/component-family.md#6237-children-of-a-leaf-view-model).
 
 ## 6.7.3. Lifecycle And Messaging
 

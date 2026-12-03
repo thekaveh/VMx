@@ -75,6 +75,9 @@ A practical decision path for common cases:
   heterogeneous child roles
 - choose [Hierarchical](hierarchical-family.md) when the VM tree is recursive
 
+[Choosing A Type](choosing-a-type.md) extends this path to every shipped
+view-model, helper and collection type.
+
 The flagship Notes Workspace portfolio exercises most of the family map:
 
 - `CompositeVM` for the notes list and tab-like current selection
@@ -84,7 +87,7 @@ The flagship Notes Workspace portfolio exercises most of the family map:
   notifications flows
 
 The notebooks tree differs by flavor.
-[Hierarchical Family](hierarchical-family.md#6268-example) describes which
+[Hierarchical Family](hierarchical-family.md#6278-example) describes which
 showcases use `HierarchicalVM` nodes and which use flat adapters.
 
 ## 6.2.1.6. Common Pitfalls
