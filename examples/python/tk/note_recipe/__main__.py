@@ -92,7 +92,7 @@ def check_window_command_and_cleanup(root: tk.Tk) -> None:
     vm.construct()
     saved: list[str] = []
     save_command = RelayCommand.builder().task(lambda: saved.append(vm.model.title)).build()
-    binding = build_window(root, vm, save_command)
+    window = build_window(root, vm, save_command)
 
     buttons = [child for child in root.winfo_children() if isinstance(child, tk.Button)]
     expect(len(buttons) == 1, "the window has one Save button")
@@ -100,12 +100,12 @@ def check_window_command_and_cleanup(root: tk.Tk) -> None:
     expect(saved == ["draft"], "Save runs the supplied command once")
     expect(vm.is_constructed, "Save leaves the VM's lifecycle to its owner")
 
-    binding.dispose()
+    window.dispose()
     vm.model = Note("after dispose")
     for _ in range(10):
         root.update()
         time.sleep(0.01)
-    expect(binding.title.get() == "draft", "a disposed binding stops showing changes")
+    expect(window.binding.title.get() == "draft", "a disposed binding stops showing changes")
     expect(vm.is_constructed, "dispose() leaves the VM to its owner")
     vm.dispose()
 
@@ -116,7 +116,7 @@ def check_save_button_follows_can_execute(root: tk.Tk) -> None:
     vm.construct()
     allowed = [True]
     save_command = RelayCommand.builder().task(lambda: None).predicate(lambda: allowed[0]).build()
-    binding = build_window(root, vm, save_command)
+    window = build_window(root, vm, save_command)
     buttons = [child for child in root.winfo_children() if isinstance(child, tk.Button)]
     button = buttons[0]
     expect(str(button["state"]) == "normal", "the Save button is enabled while the command can run")
@@ -127,7 +127,13 @@ def check_save_button_follows_can_execute(root: tk.Tk) -> None:
     allowed[0] = True
     save_command.raise_can_execute_changed()
     pump(root, lambda: str(button["state"]) == "normal")
-    binding.dispose()
+    window.dispose()
+    allowed[0] = False
+    save_command.raise_can_execute_changed()
+    for _ in range(20):
+        root.update()
+        time.sleep(0.02)
+    expect(str(button["state"]) == "normal", "a disposed Save binding stops following the command")
     vm.dispose()
 
 

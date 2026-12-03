@@ -510,3 +510,28 @@ def test_a_failed_subscribe_keeps_the_old_watch_and_emits_nothing() -> None:
     assert selection.current is tree.aa
     assert seen == []
     assert (hub.active, flaky.active) == (1, 0)
+
+
+def test_a_failed_subscribe_disposes_the_subscriptions_added_before_it() -> None:
+    root_hub = CountingHub()
+    leaf_hub = CountingHub()
+    flaky = FailingHub()
+    aa = Node(hub=root_hub, name="AA")
+    a = Node([aa], hub=root_hub, name="A")
+    bb = Node(hub=leaf_hub, name="BB")
+    b = Node([bb], hub=flaky, name="B")
+    root = Node([a, b], hub=root_hub, name="root")
+    for node in (root, a, aa, b, bb):
+        _ = node.children
+    selection = TreeSelection(root)
+    selection.select(aa)
+    seen = recorder(selection)
+    flaky.fail = True
+
+    with pytest.raises(RuntimeError, match="subscribe failed"):
+        selection.select(bb)
+
+    assert selection.current is aa
+    assert seen == []
+    assert (root_hub.active, leaf_hub.active, flaky.active) == (1, 0, 0)
+    assert leaf_hub.subscribed == 1
