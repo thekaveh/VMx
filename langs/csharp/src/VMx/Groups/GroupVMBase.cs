@@ -116,6 +116,16 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     {
     }
 
+    /// <summary>
+    /// Initializes the group base from the builder state. Not public API: it
+    /// forwards to the overload that takes the destruct order (ADR-0161).
+    /// </summary>
+    private protected GroupVMBase(GroupVMOptions<VM> state)
+        : this(state.Name!, state.Hint, state.Hub!, state.Dispatcher!,
+            state.AutoConstructOnAdd, state.OnConstruct, state.OnDestruct, state.DestructOrder)
+    {
+    }
+
     // ── IParentCompositeVM (non-generic; children may call Select/Deselect) ────
     // GroupVM has no selection concept; these are deliberate no-ops.
 

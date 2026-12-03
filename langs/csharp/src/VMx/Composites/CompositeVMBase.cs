@@ -275,6 +275,17 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     {
     }
 
+    /// <summary>
+    /// Initializes the composite base from the builder state. Not public API: it
+    /// forwards to the overload that takes the destruct order (ADR-0161).
+    /// </summary>
+    private protected CompositeVMBase(CompositeVMOptions<VM> state)
+        : this(state.Name!, state.Hint, state.Hub!, state.Dispatcher!,
+            state.AsyncSelection, state.AutoConstructOnAdd, state.OnConstruct, state.OnDestruct,
+            state.Current, state.OnCurrentChanged, state.DestructOrder)
+    {
+    }
+
     // ── IParentCompositeVM (non-generic, used by ComponentVMBase for selection) ─
 
     IComponentVM? IParentCompositeVM.CurrentChild
