@@ -246,6 +246,33 @@ def _python_test_named(text: str, underscored: str) -> bool:
     )
 
 
+def _python_code_strings(text: str) -> list[str]:
+    """Return the string literals of *text* that are not docstrings.
+
+    A docstring is the first statement of a module, class or function. A name that
+    appears only in a docstring loads nothing. A file that does not parse has none.
+    """
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    docstrings: set[ast.AST] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            first = node.body[0] if node.body else None
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                docstrings.add(first.value)
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node not in docstrings
+    ]
+
+
 def _theme_marker_present(flavor: str, theme_id: str, text: str) -> bool:
     """Return true when ``theme_id`` appears on an executable test declaration.
 
@@ -444,12 +471,20 @@ def check_shared_scenario(repo_root: Path, roots: dict[str, Path], theme_ids: li
         texts = [candidate.read_text(encoding="utf-8") for candidate in candidates]
         line_comment, block_comments = ADAPTER_COMMENTS[flavor]
         for relative in (SCENARIO, THEME_SCENARIO):
-            if not any(
-                _code_matches(
-                    text, re.escape(relative.name), line_comment, block_comments=block_comments
+            if flavor == "python":
+                loaded = any(
+                    relative.name in literal
+                    for text in texts
+                    for literal in _python_code_strings(text)
                 )
-                for text in texts
-            ):
+            else:
+                loaded = any(
+                    _code_matches(
+                        text, re.escape(relative.name), line_comment, block_comments=block_comments
+                    )
+                    for text in texts
+                )
+            if not loaded:
                 problems.append(f"{flavor}: '{adapter}' does not load {relative.name}")
     if problems:
         for problem in problems:

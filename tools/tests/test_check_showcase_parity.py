@@ -432,3 +432,20 @@ def test_a_scenario_file_named_only_in_a_comment_does_not_load_it(
     err = capsys.readouterr().err
     assert f"python: 'test_shared_scenario.py' does not load {csp.SCENARIO.name}" in err
     assert f"python: 'test_shared_scenario.py' does not load {csp.THEME_SCENARIO.name}" in err
+
+
+def test_a_scenario_file_named_only_in_a_docstring_does_not_load_it(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """A Python adapter that names the scenario files only in a docstring does not load them."""
+    _build_valid_tree(tmp_path)
+    adapter = tmp_path / "examples/python/textual/notes_showcase/tests/test_shared_scenario.py"
+    adapter.write_text(
+        f'"""Loads {csp.SCENARIO.name} and {csp.THEME_SCENARIO.name}."""\n', encoding="utf-8"
+    )
+
+    monkeypatch.setattr("sys.argv", ["check-showcase-parity.py", "--root", str(tmp_path)])
+    assert csp.main() == 1
+    err = capsys.readouterr().err
+    assert f"python: 'test_shared_scenario.py' does not load {csp.SCENARIO.name}" in err
+    assert f"python: 'test_shared_scenario.py' does not load {csp.THEME_SCENARIO.name}" in err
