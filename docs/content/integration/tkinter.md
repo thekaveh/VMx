@@ -25,7 +25,8 @@ variables may only be touched from the thread that runs `mainloop()`.
 ## 9.7.3. Adapter Skeleton
 
 The code below is the exact module that CI runs under Xvfb
-(`examples/python/tk/note_recipe`). It runs on CPython 3.12, whose Tk is 8.6
+(`examples/python/tk/note_recipe`). CI runs it on the uv-managed CPython 3.12
+that `uv python install 3.12` provides, whose Tk is 9.0
 (`tkinter.TkVersion`). From the repository root, run it with
 `uv sync --locked --directory examples/python` and then
 `uv run --directory examples/python python -m note_recipe`. On Linux it needs a
