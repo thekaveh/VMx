@@ -201,9 +201,40 @@ def _stem_contains(stem: str, key: str) -> bool:
     return key in stem
 
 
+def _mask_swift_block_comments(text: str) -> str:
+    """Blank the text of Swift block comments, keeping every line break.
+
+    Swift block comments nest, so ``/* outer /* inner */`` is still open until
+    a second ``*/`` closes it. Line comments are left intact, because ``///`` is
+    the marker syntax. String literals are not tracked.
+    """
+    masked = list(text)
+    depth = 0
+    index = 0
+    while index < len(text):
+        if depth == 0 and text.startswith("//", index):
+            newline = text.find("\n", index)
+            index = len(text) if newline == -1 else newline
+            continue
+        if text.startswith("/*", index):
+            depth += 1
+            width = 2
+        elif depth and text.startswith("*/", index):
+            depth -= 1
+            width = 2
+        else:
+            width = 1
+        if depth or width == 2:
+            for position in range(index, index + width):
+                if masked[position] != "\n":
+                    masked[position] = " "
+        index += width
+    return "".join(masked)
+
+
 def _swift_library_marker(text: str, theme_id: str) -> bool:
     """Return true when a ``/// THEME-NNN — …`` doc comment attaches to a test function."""
-    lines = text.splitlines()
+    lines = _mask_swift_block_comments(text).splitlines()
     for index, line in enumerate(lines):
         match = cm.SWIFT_COMMENT_MARKER_PATTERN.match(line)
         if (
@@ -274,7 +305,10 @@ def _theme_marker_present(flavor: str, theme_id: str, text: str) -> bool:
         )
     if flavor == "swift":
         return _swift_library_marker(text, theme_id) or _code_matches(
-            text, rf"\bfunc\s+test{compact}{suffix}", "//", block_comments=True
+            _mask_swift_block_comments(text),
+            rf"\bfunc\s+test{compact}{suffix}",
+            "//",
+            block_comments=False,
         )
     return False
 
