@@ -152,6 +152,15 @@ and inject them through the loader closure.
 For a pushed connection state that reconnects over time, use the connection
 state recipe in [Integration](../integration/index.md) instead.
 
+To add behavior around an `AsyncResourceVM`, such as a retry rule, a poll, or
+a load gate, write a view-model that owns the resource as a member instead of
+subclassing it. Call `Own(...)` in C#, `_own(...)` in Python, and `own(...)` in
+the other flavors, so the resource is disposed with its owner. Only Python and
+TypeScript allow a subclass: the class is sealed in C# and `final` in Swift, and
+Rust has no class inheritance, so the member form is the only form there. The
+polling recipe below shows the pattern in
+[Retry, Polling And Cancellation](#6531-retry-polling-and-cancellation).
+
 ### 6.5.3.1. Retry, Polling And Cancellation
 
 A resource never starts loading at construct, and only disposal cancels its
@@ -505,6 +514,8 @@ That composition style is the norm in VMx.
 - Using `DerivedProperty` as an imperative setter shortcut instead of letting it
   stay source-driven.
 - Treating `AsyncResourceVM` as a cache, transport client, or paging owner.
+- Subclassing `AsyncResourceVM` to add behavior. Own it as a member instead,
+  as §6.5.3 shows.
 - Forgetting cleanup when the loaded value owns a handle or subscription.
 
 ## 6.5.9. Related Primitives
