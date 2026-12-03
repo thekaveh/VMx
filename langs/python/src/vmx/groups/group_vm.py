@@ -22,8 +22,9 @@ from reactivex import operators as ops
 from reactivex.abc import DisposableBase
 from reactivex.subject import Subject
 
-from vmx._disposal import _run_disposal_steps as _run_every_step
+from vmx._first_failure import run_every_step
 from vmx._indexes import _reject_bool_index
+from vmx._refusals import child_is_none, container_disposing, transaction_in_progress
 from vmx._subscriber_failures import FanOutSubject
 from vmx._wait_for_graph import WAITS
 from vmx.collections import BatchUpdateHandle, CollectionChangedEvent
@@ -201,7 +202,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         # (mirrors insert/remove_at and ObservableList).
         parent = self._as_parent()
         if value is None:
-            raise ValueError("child must not be None")
+            raise child_is_none()
         self._begin_membership_transaction()
         transfer: _ParentTransfer | None = None
         old: VM | None = None
@@ -248,7 +249,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
 
             # The change is committed: every publication step runs even when an
             # earlier one raises, and the first failure is re-raised (#727).
-            _run_every_step(
+            run_every_step(
                 raise_commit_error,
                 lambda: self._emit_collection_changed(
                     CollectionChangedEvent(
@@ -288,7 +289,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         _reject_bool_index(index)
         parent = self._as_parent()
         if item is None:
-            raise ValueError("child must not be None")
+            raise child_is_none()
         self._begin_membership_transaction()
         transfer: _ParentTransfer | None = None
         attached = False
@@ -334,7 +335,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
             # The add is committed: it publishes even when the transfer commit
             # failed, and the commit error re-raises first, as in the indexer
             # and population paths (#727, #1054).
-            _run_every_step(
+            run_every_step(
                 raise_commit_error,
                 lambda: self._emit_collection_changed(
                     CollectionChangedEvent(action="add", new_items=(item,), new_index=index)
@@ -352,7 +353,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         """Append *item* to the end of the children list."""
         parent = self._as_parent()
         if item is None:
-            raise ValueError("child must not be None")
+            raise child_is_none()
         self._begin_membership_transaction()
         transfer: _ParentTransfer | None = None
         attached = False
@@ -395,7 +396,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
             # The add is committed: it publishes even when the transfer commit
             # failed, and the commit error re-raises first, as in the indexer
             # and population paths (#727, #1054).
-            _run_every_step(
+            run_every_step(
                 raise_commit_error,
                 lambda: self._emit_collection_changed(
                     CollectionChangedEvent(action="add", new_items=(item,), new_index=idx)
@@ -607,9 +608,9 @@ class GroupVM(Generic[VM], _ComponentVMBase):
 
     def _require_child_admission(self) -> None:
         if self._dispose_requested or self._dispose_deferred:
-            raise RuntimeError("cannot attach a child while the container is disposing")
+            raise container_disposing()
         if self._membership_transaction_active:
-            raise RuntimeError("container membership transaction is already in progress")
+            raise transaction_in_progress()
 
     def _begin_membership_transaction_locked(self) -> None:
         self._require_child_admission()
@@ -648,7 +649,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
 
     def _require_transaction_can_continue_locked(self) -> None:
         if self._dispose_requested or self._dispose_deferred:
-            raise RuntimeError("cannot attach a child while the container is disposing")
+            raise container_disposing()
 
     def _disposal_pending_locked(self) -> bool:
         return self._dispose_requested or self._dispose_deferred
@@ -688,7 +689,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         subject = self._collection_changed_subject
         if not subject.is_disposed:
             # A raising completion observer must not skip the dispose (#1072).
-            _run_every_step(subject.on_completed, subject.dispose)
+            run_every_step(subject.on_completed, subject.dispose)
 
     def _join_if_pending(self, child: VM) -> None:
         join_if_pending(self, child)
@@ -776,7 +777,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
 
             # Every committed child publishes, even after a raising subscriber;
             # the first failure is re-raised (#727).
-            _run_every_step(
+            run_every_step(
                 raise_commit_error,
                 *(lambda child=child: publish_add(child) for child in children),
             )

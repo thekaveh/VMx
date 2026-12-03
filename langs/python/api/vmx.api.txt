@@ -1023,7 +1023,7 @@ module vmx
   class IUpdatable(ABC, typing.Generic[~T])
     def can_update(self, item: 'T') -> 'bool'
     def update(self, item: 'T') -> 'None'
-  class KeyedServicedObservableCollection(collections.abc.MutableSequence[~T], typing.Generic[~TKey, ~T])
+  class KeyedServicedObservableCollection(vmx.collections._serviced_base._ServicedCollectionBase[~T], typing.Generic[~TKey, ~T])
     def __delitem__(self, index: 'int | slice') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'T | list[T]'
     def __init__(self, key_of: 'Callable[[T], TKey]', hub: 'MessageHubProto[CollectionChangedMessage[T]] | None' = None) -> 'None'
@@ -1286,7 +1286,7 @@ module vmx
     property current [get/set] -> VM_co | None
     def deselect_component(self, vm: 'Any') -> 'None'
     def select_component(self, vm: 'Any') -> 'None'
-  class ServicedObservableCollection(collections.abc.MutableSequence[~T], typing.Generic[~T])
+  class ServicedObservableCollection(vmx.collections._serviced_base._ServicedCollectionBase[~T])
     def __delitem__(self, index: 'int | slice') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'T | list[T]'
     def __init__(self, hub: 'MessageHubProto[CollectionChangedMessage[T]] | None' = None) -> 'None'
