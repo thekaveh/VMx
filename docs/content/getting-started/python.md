@@ -358,6 +358,9 @@ Use `observe_on` from `reactivex.operators` to marshal:
 ```python
 import reactivex.operators as ops
 
+# Stub for your UI code: replace it with the label update.
+def update_label(msg: PropertyChangedMessage[object]) -> None: ...
+
 hub.messages.pipe(
     ops.filter(lambda msg: isinstance(msg, PropertyChangedMessage)),
     ops.observe_on(dispatcher.foreground),   # marshal to UI scheduler
@@ -378,6 +381,10 @@ profile_vm: ComponentVMOf[UserModel] = (
     .services(hub, dispatcher)
     .build()
 )
+
+# Stub for your data access: replace it with a real load.
+def load_from_database() -> UserModel:
+    return UserModel("Loaded", "loaded@example.com")
 
 def apply_remote_data(data: UserModel) -> None:
     profile_vm.model = data
