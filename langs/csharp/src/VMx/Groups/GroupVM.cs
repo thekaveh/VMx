@@ -1,5 +1,4 @@
 using VMx.Components;
-using VMx.Services;
 
 namespace VMx.Groups;
 
@@ -16,20 +15,9 @@ public sealed class GroupVM<VM> : GroupVMBase<VM>, IGroupVM<VM>
 {
     private readonly LazyPopulation<VM> _population;
 
-    private GroupVM(
-        string name,
-        string hint,
-        IMessageHub hub,
-        IDispatcher dispatcher,
-        bool autoConstructOnAdd,
-        Func<IEnumerable<VM>>? childrenFactory,
-        Action? onConstruct,
-        Action? onDestruct,
-        ChildOrder destructOrder)
-        : base(name, hint, hub, dispatcher, autoConstructOnAdd, onConstruct, onDestruct,
-            destructOrder)
+    internal GroupVM(GroupVMOptions<VM> state) : base(state)
     {
-        _population = new LazyPopulation<VM>(childrenFactory);
+        _population = new LazyPopulation<VM>(state.Children);
     }
 
     /// <summary>Returns a new empty builder for <see cref="GroupVM{VM}"/>.</summary>
@@ -45,33 +33,7 @@ public sealed class GroupVM<VM> : GroupVMBase<VM>, IGroupVM<VM>
     /// to the fluent path.
     /// </summary>
     public static GroupVM<VM> Create(GroupVMOptions<VM> options)
-    {
-        var b = GroupVMBuilder<VM>.Empty
-            .Hint(options.Hint)
-            .AutoConstructOnAdd(options.AutoConstructOnAdd)
-            .DestructOrder(options.DestructOrder);
-        if (options.Name is not null) b = b.Name(options.Name);
-        if (options.Hub is not null) b = b.OptionHub(options.Hub);
-        if (options.Dispatcher is not null) b = b.OptionDispatcher(options.Dispatcher);
-        if (options.Children is not null) b = b.Children(options.Children);
-        if (options.OnConstruct is not null) b = b.OnConstruct(options.OnConstruct);
-        if (options.OnDestruct is not null) b = b.OnDestruct(options.OnDestruct);
-        return b.Build();
-    }
-
-    /// <summary>Internal factory called by the builder.</summary>
-    internal static GroupVM<VM> Create(
-        string name,
-        string hint,
-        IMessageHub hub,
-        IDispatcher dispatcher,
-        bool autoConstructOnAdd,
-        Func<IEnumerable<VM>>? childrenFactory,
-        Action? onConstruct,
-        Action? onDestruct,
-        ChildOrder destructOrder)
-        => new(name, hint, hub, dispatcher, autoConstructOnAdd, childrenFactory, onConstruct,
-            onDestruct, destructOrder);
+        => new GroupVMBuilder<VM>(options with { Hint = options.Hint ?? "" }).Build();
 
     /// <inheritdoc/>
     protected override void PopulateChildren() => _population.Populate(AttachPopulation);

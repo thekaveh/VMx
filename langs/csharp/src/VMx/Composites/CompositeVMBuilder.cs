@@ -13,69 +13,24 @@ namespace VMx.Composites;
 public sealed class CompositeVMBuilder<VM>
     where VM : class, IComponentVM
 {
-    // ── Required ──────────────────────────────────────────────────────────────
-    private readonly string? _name;
-    private readonly IMessageHub? _hub;
-    private readonly IDispatcher? _dispatcher;
-
-    // ── Optional ──────────────────────────────────────────────────────────────
-    private readonly string _hint;
-    private readonly bool _asyncSelection;
-    private readonly bool _autoConstructOnAdd;
-    private readonly ChildOrder _destructOrder;
-    private readonly Func<IEnumerable<VM>>? _childrenFactory;
-    private readonly Action? _onConstruct;
-    private readonly Action? _onDestruct;
-    private readonly Func<IEnumerable<VM>, VM?>? _currentSelector;
-    private readonly Action<VM?>? _onCurrentChanged;
+    // The builder state is the options record: the same twelve values, as named
+    // properties, that the options factory takes (ADR-0055).
+    private readonly CompositeVMOptions<VM> _state;
 
     /// <summary>Empty starting builder.</summary>
-    public static readonly CompositeVMBuilder<VM> Empty = new();
+    public static readonly CompositeVMBuilder<VM> Empty = new(new CompositeVMOptions<VM>());
 
-    private CompositeVMBuilder() { _hint = ""; }
-
-    private CompositeVMBuilder(
-        string? name,
-        IMessageHub? hub,
-        IDispatcher? dispatcher,
-        string hint,
-        bool asyncSelection,
-        bool autoConstructOnAdd,
-        Func<IEnumerable<VM>>? childrenFactory,
-        Action? onConstruct,
-        Action? onDestruct,
-        Func<IEnumerable<VM>, VM?>? currentSelector,
-        Action<VM?>? onCurrentChanged,
-        ChildOrder destructOrder)
-    {
-        _name = name;
-        _hub = hub;
-        _dispatcher = dispatcher;
-        _hint = hint;
-        _asyncSelection = asyncSelection;
-        _autoConstructOnAdd = autoConstructOnAdd;
-        _childrenFactory = childrenFactory;
-        _onConstruct = onConstruct;
-        _onDestruct = onDestruct;
-        _currentSelector = currentSelector;
-        _onCurrentChanged = onCurrentChanged;
-        _destructOrder = destructOrder;
-    }
+    internal CompositeVMBuilder(CompositeVMOptions<VM> state) => _state = state;
 
     /// <summary>Sets the required Name.</summary>
-    public CompositeVMBuilder<VM> Name(string name) => With(name: name);
+    public CompositeVMBuilder<VM> Name(string name) => new(_state with { Name = name ?? _state.Name });
 
     /// <summary>Sets the optional Hint (default: "").</summary>
-    public CompositeVMBuilder<VM> Hint(string hint) => With(hint: hint);
+    public CompositeVMBuilder<VM> Hint(string hint) => new(_state with { Hint = hint ?? _state.Hint });
 
     /// <summary>Sets the required Services (hub + dispatcher).</summary>
     public CompositeVMBuilder<VM> Services(IMessageHub hub, IDispatcher dispatcher)
-        => With(hub: hub, dispatcher: dispatcher);
-
-    internal CompositeVMBuilder<VM> OptionHub(IMessageHub hub) => With(hub: hub);
-
-    internal CompositeVMBuilder<VM> OptionDispatcher(IDispatcher dispatcher)
-        => With(dispatcher: dispatcher);
+        => new(_state with { Hub = hub ?? _state.Hub, Dispatcher = dispatcher ?? _state.Dispatcher });
 
     /// <summary>
     /// Sets the required Services by resolving <see cref="IMessageHub"/> and
@@ -85,7 +40,7 @@ public sealed class CompositeVMBuilder<VM>
     public CompositeVMBuilder<VM> Services(IServiceProvider serviceProvider)
     {
         var (hub, dispatcher) = BuilderServices.Resolve(serviceProvider);
-        return With(hub: hub, dispatcher: dispatcher);
+        return Services(hub, dispatcher);
     }
 
     /// <summary>
@@ -94,7 +49,7 @@ public sealed class CompositeVMBuilder<VM>
     /// <c>() =&gt; Array.Empty&lt;VM&gt;()</c> (per spec/10 §3 / ADR-0035).
     /// </summary>
     public CompositeVMBuilder<VM> Children(Func<IEnumerable<VM>> factory)
-        => With(childrenFactory: factory);
+        => new(_state with { Children = factory ?? _state.Children });
 
     /// <summary>
     /// Sets an optional selector that picks the initial <c>Current</c> child during
@@ -111,7 +66,7 @@ public sealed class CompositeVMBuilder<VM>
     /// §3.2 and §4.3 (COMP-025).
     /// </summary>
     public CompositeVMBuilder<VM> Current(Func<IEnumerable<VM>, VM?> selector)
-        => With(currentSelector: selector);
+        => new(_state with { Current = selector ?? _state.Current });
 
     /// <summary>
     /// Sets an optional callback invoked synchronously after every <c>Current</c>
@@ -122,73 +77,48 @@ public sealed class CompositeVMBuilder<VM>
     /// spec/06 §3.2 (COMP-026).
     /// </summary>
     public CompositeVMBuilder<VM> OnCurrentChanged(Action<VM?> callback)
-        => With(onCurrentChanged: callback);
+        => new(_state with { OnCurrentChanged = callback ?? _state.OnCurrentChanged });
 
     /// <summary>Enables async selection dispatch via the foreground scheduler.</summary>
-    public CompositeVMBuilder<VM> AsyncSelection(bool asyncSelection) => With(asyncSelection: asyncSelection);
+    public CompositeVMBuilder<VM> AsyncSelection(bool asyncSelection)
+        => new(_state with { AsyncSelection = asyncSelection });
 
     /// <summary>
     /// When <see langword="true"/>, children added via Add or Insert after the composite
     /// reaches Constructed are automatically constructed before the CollectionChanged event fires.
     /// Default is <see langword="false"/> for backwards compatibility.
     /// </summary>
-    public CompositeVMBuilder<VM> AutoConstructOnAdd(bool autoConstructOnAdd) => With(autoConstructOnAdd: autoConstructOnAdd);
+    public CompositeVMBuilder<VM> AutoConstructOnAdd(bool autoConstructOnAdd)
+        => new(_state with { AutoConstructOnAdd = autoConstructOnAdd });
 
     /// <summary>
     /// Sets the order in which destruct and dispose walk the children
     /// (default: <see cref="ChildOrder.Insertion"/>). <see cref="ChildOrder.Reverse"/>
     /// tears down the last child first; construct order is unchanged (ADR-0161).
     /// </summary>
-    public CompositeVMBuilder<VM> DestructOrder(ChildOrder order) => With(destructOrder: order);
+    public CompositeVMBuilder<VM> DestructOrder(ChildOrder order)
+        => new(_state with { DestructOrder = order });
 
     /// <summary>Sets the optional OnConstruct lifecycle callback.</summary>
-    public CompositeVMBuilder<VM> OnConstruct(Action callback) => With(onConstruct: callback);
+    public CompositeVMBuilder<VM> OnConstruct(Action callback)
+        => new(_state with { OnConstruct = callback ?? _state.OnConstruct });
 
     /// <summary>Sets the optional OnDestruct lifecycle callback.</summary>
-    public CompositeVMBuilder<VM> OnDestruct(Action callback) => With(onDestruct: callback);
+    public CompositeVMBuilder<VM> OnDestruct(Action callback)
+        => new(_state with { OnDestruct = callback ?? _state.OnDestruct });
 
     /// <summary>
     /// Validates required fields and builds a <see cref="CompositeVM{VM}"/>.
     /// </summary>
     public CompositeVM<VM> Build()
     {
-        BuilderValidationException.Require(_name, "Name");
-        BuilderValidationException.Require(_hub, "Hub");
-        BuilderValidationException.Require(_dispatcher, "Dispatcher");
-        BuilderValidationException.Require(_childrenFactory, "Children");
+        BuilderValidationException.Require(_state.Name, "Name");
+        BuilderValidationException.Require(_state.Hub, "Hub");
+        BuilderValidationException.Require(_state.Dispatcher, "Dispatcher");
+        BuilderValidationException.Require(_state.Children, "Children");
 
-        return CompositeVM<VM>.Create(
-            _name, _hint, _hub, _dispatcher,
-            _asyncSelection, _autoConstructOnAdd, _childrenFactory,
-            _onConstruct, _onDestruct, _currentSelector, _onCurrentChanged, _destructOrder);
+        return new CompositeVM<VM>(_state);
     }
-
-    private CompositeVMBuilder<VM> With(
-        string? name = null,
-        IMessageHub? hub = null,
-        IDispatcher? dispatcher = null,
-        string? hint = null,
-        bool? asyncSelection = null,
-        bool? autoConstructOnAdd = null,
-        Func<IEnumerable<VM>>? childrenFactory = null,
-        Action? onConstruct = null,
-        Action? onDestruct = null,
-        Func<IEnumerable<VM>, VM?>? currentSelector = null,
-        Action<VM?>? onCurrentChanged = null,
-        ChildOrder? destructOrder = null)
-        => new(
-            name ?? _name,
-            hub ?? _hub,
-            dispatcher ?? _dispatcher,
-            hint ?? _hint,
-            asyncSelection ?? _asyncSelection,
-            autoConstructOnAdd ?? _autoConstructOnAdd,
-            childrenFactory ?? _childrenFactory,
-            onConstruct ?? _onConstruct,
-            onDestruct ?? _onDestruct,
-            currentSelector ?? _currentSelector,
-            onCurrentChanged ?? _onCurrentChanged,
-            destructOrder ?? _destructOrder);
 }
 
 /// <summary>
@@ -201,67 +131,41 @@ public sealed class CompositeVMBuilder<VM>
 public sealed class CompositeVMOfMBuilder<M, VM>
     where VM : class, IComponentVM
 {
-    // ── Required ──────────────────────────────────────────────────────────────
-    private readonly string? _name;
-    private readonly IMessageHub? _hub;
-    private readonly IDispatcher? _dispatcher;
-    private readonly Func<IEnumerable<M>>? _childrenModels;
-    private readonly Func<M, VM>? _childModelToChildViewModel;
-
-    // ── Optional ──────────────────────────────────────────────────────────────
-    private readonly string _hint;
-    private readonly bool _asyncSelection;
-    private readonly bool _autoConstructOnAdd;
-    private readonly ChildOrder _destructOrder;
-    private readonly Action? _onConstruct;
-    private readonly Action? _onDestruct;
-    private readonly Func<IEnumerable<VM>, VM?>? _currentSelector;
-    private readonly Action<VM?>? _onCurrentChanged;
-
-    /// <summary>Empty starting builder.</summary>
-    public static readonly CompositeVMOfMBuilder<M, VM> Empty = new();
-
-    private CompositeVMOfMBuilder() { _hint = ""; }
-
-    private CompositeVMOfMBuilder(
-        string? name,
-        IMessageHub? hub,
-        IDispatcher? dispatcher,
-        string hint,
-        bool asyncSelection,
-        bool autoConstructOnAdd,
-        Func<IEnumerable<M>>? childrenModels,
-        Func<M, VM>? childModelToChildViewModel,
-        Action? onConstruct,
-        Action? onDestruct,
-        Func<IEnumerable<VM>, VM?>? currentSelector,
-        Action<VM?>? onCurrentChanged,
-        ChildOrder destructOrder)
+    // The builder state: the values the composite options record also holds, in
+    // Shared, plus the two model-side factories. There is no public options
+    // record for this variant (ADR-0055).
+    internal sealed record State
     {
-        _name = name;
-        _hub = hub;
-        _dispatcher = dispatcher;
-        _hint = hint;
-        _asyncSelection = asyncSelection;
-        _autoConstructOnAdd = autoConstructOnAdd;
-        _childrenModels = childrenModels;
-        _childModelToChildViewModel = childModelToChildViewModel;
-        _onConstruct = onConstruct;
-        _onDestruct = onDestruct;
-        _currentSelector = currentSelector;
-        _onCurrentChanged = onCurrentChanged;
-        _destructOrder = destructOrder;
+        public CompositeVMOptions<VM> Shared { get; init; } = new();
+        public Func<IEnumerable<M>>? ChildrenModels { get; init; }
+        public Func<M, VM>? ChildModelToChildViewModel { get; init; }
     }
 
+    private readonly State _state;
+
+    /// <summary>Empty starting builder.</summary>
+    public static readonly CompositeVMOfMBuilder<M, VM> Empty = new(new State());
+
+    internal CompositeVMOfMBuilder(State state) => _state = state;
+
     /// <summary>Sets the required Name.</summary>
-    public CompositeVMOfMBuilder<M, VM> Name(string name) => With(name: name);
+    public CompositeVMOfMBuilder<M, VM> Name(string name)
+        => new(_state with { Shared = _state.Shared with { Name = name ?? _state.Shared.Name } });
 
     /// <summary>Sets the optional Hint.</summary>
-    public CompositeVMOfMBuilder<M, VM> Hint(string hint) => With(hint: hint);
+    public CompositeVMOfMBuilder<M, VM> Hint(string hint)
+        => new(_state with { Shared = _state.Shared with { Hint = hint ?? _state.Shared.Hint } });
 
     /// <summary>Sets the required Services.</summary>
     public CompositeVMOfMBuilder<M, VM> Services(IMessageHub hub, IDispatcher dispatcher)
-        => With(hub: hub, dispatcher: dispatcher);
+        => new(_state with
+        {
+            Shared = _state.Shared with
+            {
+                Hub = hub ?? _state.Shared.Hub,
+                Dispatcher = dispatcher ?? _state.Shared.Dispatcher,
+            },
+        });
 
     /// <summary>
     /// Sets the required Services by resolving <see cref="IMessageHub"/> and
@@ -271,16 +175,16 @@ public sealed class CompositeVMOfMBuilder<M, VM>
     public CompositeVMOfMBuilder<M, VM> Services(IServiceProvider serviceProvider)
     {
         var (hub, dispatcher) = BuilderServices.Resolve(serviceProvider);
-        return With(hub: hub, dispatcher: dispatcher);
+        return Services(hub, dispatcher);
     }
 
     /// <summary>Sets the required model factory.</summary>
     public CompositeVMOfMBuilder<M, VM> ChildrenModels(Func<IEnumerable<M>> factory)
-        => With(childrenModels: factory);
+        => new(_state with { ChildrenModels = factory ?? _state.ChildrenModels });
 
     /// <summary>Sets the required model→VM mapper.</summary>
     public CompositeVMOfMBuilder<M, VM> ChildModelToChildViewModel(Func<M, VM> mapper)
-        => With(childModelToChildViewModel: mapper);
+        => new(_state with { ChildModelToChildViewModel = mapper ?? _state.ChildModelToChildViewModel });
 
     /// <summary>
     /// Sets an optional selector that picks the initial <c>Current</c> child during
@@ -297,7 +201,7 @@ public sealed class CompositeVMOfMBuilder<M, VM>
     /// §3.2 and §4.3 (COMP-025).
     /// </summary>
     public CompositeVMOfMBuilder<M, VM> Current(Func<IEnumerable<VM>, VM?> selector)
-        => With(currentSelector: selector);
+        => new(_state with { Shared = _state.Shared with { Current = selector ?? _state.Shared.Current } });
 
     /// <summary>
     /// Sets an optional callback invoked synchronously after every <c>Current</c>
@@ -308,11 +212,11 @@ public sealed class CompositeVMOfMBuilder<M, VM>
     /// spec/06 §3.2 (COMP-026).
     /// </summary>
     public CompositeVMOfMBuilder<M, VM> OnCurrentChanged(Action<VM?> callback)
-        => With(onCurrentChanged: callback);
+        => new(_state with { Shared = _state.Shared with { OnCurrentChanged = callback ?? _state.Shared.OnCurrentChanged } });
 
     /// <summary>Enables async selection dispatch.</summary>
     public CompositeVMOfMBuilder<M, VM> AsyncSelection(bool asyncSelection)
-        => With(asyncSelection: asyncSelection);
+        => new(_state with { Shared = _state.Shared with { AsyncSelection = asyncSelection } });
 
     /// <summary>
     /// When <see langword="true"/>, children added via Add or Insert after the composite
@@ -320,65 +224,35 @@ public sealed class CompositeVMOfMBuilder<M, VM>
     /// Default is <see langword="false"/> for backwards compatibility.
     /// </summary>
     public CompositeVMOfMBuilder<M, VM> AutoConstructOnAdd(bool autoConstructOnAdd)
-        => With(autoConstructOnAdd: autoConstructOnAdd);
+        => new(_state with { Shared = _state.Shared with { AutoConstructOnAdd = autoConstructOnAdd } });
 
     /// <summary>
     /// Sets the order in which destruct and dispose walk the children
     /// (default: <see cref="ChildOrder.Insertion"/>). <see cref="ChildOrder.Reverse"/>
     /// tears down the last child first; construct order is unchanged (ADR-0161).
     /// </summary>
-    public CompositeVMOfMBuilder<M, VM> DestructOrder(ChildOrder order) => With(destructOrder: order);
+    public CompositeVMOfMBuilder<M, VM> DestructOrder(ChildOrder order)
+        => new(_state with { Shared = _state.Shared with { DestructOrder = order } });
 
     /// <summary>Sets the optional OnConstruct callback.</summary>
-    public CompositeVMOfMBuilder<M, VM> OnConstruct(Action callback) => With(onConstruct: callback);
+    public CompositeVMOfMBuilder<M, VM> OnConstruct(Action callback)
+        => new(_state with { Shared = _state.Shared with { OnConstruct = callback ?? _state.Shared.OnConstruct } });
 
     /// <summary>Sets the optional OnDestruct callback.</summary>
-    public CompositeVMOfMBuilder<M, VM> OnDestruct(Action callback) => With(onDestruct: callback);
+    public CompositeVMOfMBuilder<M, VM> OnDestruct(Action callback)
+        => new(_state with { Shared = _state.Shared with { OnDestruct = callback ?? _state.Shared.OnDestruct } });
 
     /// <summary>
     /// Validates required fields and builds a <see cref="CompositeVMOfM{M,VM}"/>.
     /// </summary>
     public CompositeVMOfM<M, VM> Build()
     {
-        BuilderValidationException.Require(_name, "Name");
-        BuilderValidationException.Require(_hub, "Hub");
-        BuilderValidationException.Require(_dispatcher, "Dispatcher");
-        BuilderValidationException.Require(_childrenModels, "ChildrenModels");
-        BuilderValidationException.Require(_childModelToChildViewModel, "ChildModelToChildViewModel");
+        BuilderValidationException.Require(_state.Shared.Name, "Name");
+        BuilderValidationException.Require(_state.Shared.Hub, "Hub");
+        BuilderValidationException.Require(_state.Shared.Dispatcher, "Dispatcher");
+        BuilderValidationException.Require(_state.ChildrenModels, "ChildrenModels");
+        BuilderValidationException.Require(_state.ChildModelToChildViewModel, "ChildModelToChildViewModel");
 
-        return CompositeVMOfM<M, VM>.Create(
-            _name, _hint, _hub, _dispatcher,
-            _asyncSelection, _autoConstructOnAdd,
-            _childrenModels, _childModelToChildViewModel,
-            _onConstruct, _onDestruct, _currentSelector, _onCurrentChanged, _destructOrder);
+        return new CompositeVMOfM<M, VM>(_state);
     }
-
-    private CompositeVMOfMBuilder<M, VM> With(
-        string? name = null,
-        IMessageHub? hub = null,
-        IDispatcher? dispatcher = null,
-        string? hint = null,
-        bool? asyncSelection = null,
-        bool? autoConstructOnAdd = null,
-        Func<IEnumerable<M>>? childrenModels = null,
-        Func<M, VM>? childModelToChildViewModel = null,
-        Action? onConstruct = null,
-        Action? onDestruct = null,
-        Func<IEnumerable<VM>, VM?>? currentSelector = null,
-        Action<VM?>? onCurrentChanged = null,
-        ChildOrder? destructOrder = null)
-        => new(
-            name ?? _name,
-            hub ?? _hub,
-            dispatcher ?? _dispatcher,
-            hint ?? _hint,
-            asyncSelection ?? _asyncSelection,
-            autoConstructOnAdd ?? _autoConstructOnAdd,
-            childrenModels ?? _childrenModels,
-            childModelToChildViewModel ?? _childModelToChildViewModel,
-            onConstruct ?? _onConstruct,
-            onDestruct ?? _onDestruct,
-            currentSelector ?? _currentSelector,
-            onCurrentChanged ?? _onCurrentChanged,
-            destructOrder ?? _destructOrder);
 }
