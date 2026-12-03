@@ -24,7 +24,7 @@ Three behavioral differences had already been corrected before this focused
 follow-up: `FormVm` no longer publishes an extra
 `PropertyChanged("is_valid")` onto the main hub; `HierarchicalVm` no longer
 emits spurious `PropertyChanged("parent")` messages on first `children()`
-materialization; and `NotificationHub::resolve` / `dispose` publish the pending
+materialization; and `NotificationHub::resolve` publishes the pending
 snapshot before completing the corresponding waiter. The maintenance branch
 also completed baseline lifecycle capabilities and
 full forwarding-component delegation. It also completed inline-dispatch
@@ -287,7 +287,8 @@ child is still current (spec/06 §3.2, ADR-0165).
 `ValueStream<T>`. `MessageHub::subscribe_with_completion` reports terminal
 completion, including immediately for late and null subscriptions.
 `NotificationHub::pending_stream` replays its current snapshot, publishes each
-committed update in order, and completes after the terminal empty snapshot.
+committed update in order, and completes after dispose, with no terminal
+snapshot (ADR-0197).
 `NullNotificationHub` replays empty and completes immediately.
 
 Evidence: the value-stream suite covers initial/late replay, completion,
@@ -382,7 +383,7 @@ disposed form completes at once, and a detached one is not completed.
 `subscribe_approved` keeps its signature. Evidence:
 `tests/conformance/form_approval_completion.rs`.
 
-## 12.10. Recorded Difference: Notification Hub Disposal Snapshot
+## 12.10. Resolved Difference: Notification Hub Disposal Snapshot
 
 **Resolved.** ADR-0197 removes the final snapshot in every flavor. Rust
 dispose sends no value on `pending_stream()` and no `pending` message on
