@@ -273,6 +273,30 @@ def _python_code_strings(text: str) -> list[str]:
     ]
 
 
+def _python_theme_decorated(text: str, theme_id: str) -> bool:
+    """Return true when a test function is decorated with ``conformance(theme_id)``.
+
+    The file is parsed, so a marker inside a comment or a string never matches.
+    """
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for decorator in node.decorator_list:
+            if (
+                isinstance(decorator, ast.Call)
+                and ast.unparse(decorator.func) == "pytest.mark.conformance"
+                and decorator.args
+                and isinstance(decorator.args[0], ast.Constant)
+                and decorator.args[0].value == theme_id
+            ):
+                return True
+    return False
+
+
 def _theme_marker_present(flavor: str, theme_id: str, text: str) -> bool:
     """Return true when ``theme_id`` appears on an executable test declaration.
 
@@ -286,7 +310,7 @@ def _theme_marker_present(flavor: str, theme_id: str, text: str) -> bool:
     escaped = re.escape(theme_id)
 
     if flavor == "python":
-        return theme_id in cm.python_marker_ids(text) or _python_test_named(text, underscored)
+        return _python_theme_decorated(text, theme_id) or _python_test_named(text, underscored)
     if flavor == "csharp":
         return theme_id in cm.csharp_marker_ids(text) or _code_matches(
             text,
