@@ -4,15 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from vmx._first_failure import run_every_step
+
 
 def _run_disposal_steps(*steps: Callable[[], None]) -> None:
     """Attempt every terminal step and re-raise the first failure."""
-    first_error: BaseException | None = None
-    for step in steps:
-        try:
-            step()
-        except BaseException as error:
-            if first_error is None:
-                first_error = error
-    if first_error is not None:
-        raise first_error
+    run_every_step(*steps)
