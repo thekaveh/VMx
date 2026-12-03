@@ -661,10 +661,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   If a `keys2` subscriber changes the entries, `keys1` then lists only the keys
   that the entries use.
 
-- The locked ESLint dependency graph now uses `minimatch` 11.0.3 through an
-  `overrides` entry. This removes the glob-pattern denial-of-service advisory
-  GHSA-g3hv-75wg-m249. ESLint and typescript-eslint still declare `minimatch`
-  `^10`, and no 10.x release has the fix.
+- The locked ESLint dependency graph now uses `minimatch` 11.0.10 through an
+  `overrides` entry. This removes the glob-pattern denial-of-service advisories
+  GHSA-g3hv-75wg-m249 and GHSA-cf2h-pxjq-68xw (#2413). ESLint and
+  typescript-eslint still declare `minimatch` `^10`, and no 10.x release has the
+  fix.
 
 - `CompositeVM` and `GroupVM` `add`, `insert` and `setAt` throw
   `Error("child must not be null")` for a `null` or `undefined` child and
