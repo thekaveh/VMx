@@ -558,8 +558,9 @@ pub struct CompositeVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     membership_transaction_control: Arc<MembershipTransactionControl>,
     /// The shared selection state (spec/06 §4.3).
     selection: CompositeSelection<T>,
-    /// The builder's children factory until its first construct attaches
-    /// the population (spec/06 §1, ADR-0204).
+    /// The pending population (the builder's children factory or the
+    /// modeled projection) until its first construct commits it (spec/06 §1,
+    /// ADR-0204).
     population: Arc<Mutex<Option<ChildrenFactory<T>>>>,
 }
 
