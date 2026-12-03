@@ -415,7 +415,7 @@ VMx has no compare-and-assign helper, by design (spec 05 §2.3, ADR-0083 §4.4).
 `_notifyPropertyChanged` does not compare or assign values. The setter keeps
 the idiom: compare, assign, then notify. The `quantity` setter above shows it:
 an assignment of the same value returns early and publishes nothing. See
-[Authoring A Mutable Property](viewmodel-families/component-family.md#6229-authoring-a-mutable-property)
+[Authoring A Mutable Property](viewmodel-families/component-family.md#6239-authoring-a-mutable-property)
 for the helper name in each flavor.
 
 ### 6.5.5.3. Expansion Commands
