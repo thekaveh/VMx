@@ -143,9 +143,10 @@ class NoteWidget(Widget, can_focus=True):
 - **Borrowed lifetime.** `on_unmount` disposes the subscription and nothing
   else. The code that created the VM constructs and disposes it.
 
-The Notes-Showcase property, text-area, selection and command bridges follow the
-same two rules: they subscribe to `property_changed`, and they read the VM and
-write the widget on the App thread.
+The Notes-Showcase property, text-area and selection bridges subscribe to
+`property_changed`, and the command bridge subscribes to the command's
+`can_execute_changed`. All four read the VM and write the widget on the App
+thread.
 
 A host that runs VMx work on its own threads owns that dispatcher and its
 teardown. Follow the
