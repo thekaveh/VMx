@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import TypeVar
 
 import reactivex as rx
 from reactivex import Observable, abc
 from reactivex.subject import BehaviorSubject, Subject
+
+from vmx._first_failure import run_every_step
 
 T = TypeVar("T")
 
@@ -26,21 +29,13 @@ def _deliver_each(
     """Deliver to each observer in turn, then re-raise the first failure.
 
     This is the call-fed route (spec/03 §3.6 rule 5). It catches
-    ``BaseException``, as ADR-0171 and ``_run_disposal_steps`` do, because it
+    ``BaseException``, as ADR-0171 and ``run_every_step`` do, because it
     re-raises the failure: a ``KeyboardInterrupt`` still reaches the caller,
     after the later observers have run. ``isolated()`` catches only
     ``Exception``, because it logs and drops the failure, and it must not drop
     a control-flow exception.
     """
-    first_error: BaseException | None = None
-    for observer in observers:
-        try:
-            deliver(observer)
-        except BaseException as error:
-            if first_error is None:
-                first_error = error
-    if first_error is not None:
-        raise first_error
+    run_every_step(*(partial(deliver, observer) for observer in observers))
 
 
 class FanOutSubject(Subject[T]):

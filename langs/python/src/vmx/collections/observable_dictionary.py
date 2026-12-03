@@ -13,8 +13,9 @@ from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._first_failure import first_failure
 from vmx._subscriber_failures import FanOutSubject
-from vmx.collections._delivery import deliver_then_publish, first_failure, notify_then_raise
+from vmx.collections._delivery import deliver_then_publish, notify_then_raise
 from vmx.collections.observable_list import ObservableList, ReadOnlyObservableList
 from vmx.messages.collection_changed import CollectionChangedMessage
 from vmx.services.message_hub import MessageHubProto
