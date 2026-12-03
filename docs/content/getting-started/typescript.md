@@ -281,7 +281,7 @@ All hub observations delivered on `foreground` are safe to bind to UI controls.
 Use `observeOn` from `rxjs` to marshal:
 
 ```ts
-import { isPropertyChanged, type PropertyChangedMessage } from "@thekaveh/vmx";
+import type { PropertyChangedMessage } from "@thekaveh/vmx";
 import { filter, observeOn } from "rxjs";
 
 // Stub for your UI code: replace it with the label update.
