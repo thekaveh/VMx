@@ -25,6 +25,7 @@ def test_deploy_key_takes_precedence_over_token_askpass(
     key.touch()
     monkeypatch.setenv("WIKI_DEPLOY_KEY", str(key))
     monkeypatch.setenv("WIKI_TOKEN", "secret")
+    monkeypatch.delenv("GIT_ASKPASS", raising=False)
 
     env = _env_with_identity()
 
