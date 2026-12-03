@@ -424,8 +424,6 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def __getitem__(self, index: int | slice) -> VM | list[VM]:
         with self._membership_gate:
-            if isinstance(index, slice):
-                return self._children[index]
             return self._children[index]
 
     def __setitem__(self, index: int, value: VM) -> None:

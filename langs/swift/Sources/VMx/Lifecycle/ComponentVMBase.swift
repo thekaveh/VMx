@@ -1317,11 +1317,6 @@ open class ComponentVMBase {
         return _isCurrent
     }
 
-    /// Internal setter used by containers to flip the flag.
-    func _setIsCurrent(_ value: Bool) {
-        if _commitIsCurrent(value) { _publishIsCurrent() }
-    }
-
     /// Commits the flag and reserves its paired notification without invoking
     /// consumer code. Composite selection uses this phase for atomic state.
     /// Once disposal is requested, a commit to `false` still clears the flag

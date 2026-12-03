@@ -670,11 +670,6 @@ class _ComponentVMBase(ABC):
         """True when this VM is the current selection of its parent."""
         return self._is_current
 
-    def _set_is_current(self, value: bool) -> None:
-        """Called by the parent composite when selection changes."""
-        if self._commit_is_current(value):
-            self._publish_is_current()
-
     def _commit_is_current(self, value: bool) -> bool:
         """Commit the current flag without invoking consumer notification code."""
         # Post-dispose guard: spec/02 invariant 3 — Disposed is terminal. A
