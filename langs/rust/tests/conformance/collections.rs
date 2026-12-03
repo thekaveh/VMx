@@ -73,6 +73,44 @@ fn serviced_collection_add_publishes_to_hub() {
     );
 }
 
+/// Each serviced collection type names itself in the change messages it sends.
+#[test]
+fn serviced_collection_types_send_their_own_sender_names() {
+    let plain_hub = MessageHub::new();
+    let plain_recorder = plain_hub.record(1024);
+    let plain = ServicedObservableCollection::with_hub(3, plain_hub);
+    plain.push("a");
+
+    let keyed_hub = MessageHub::new();
+    let keyed_recorder = keyed_hub.record(1024);
+    let keyed =
+        KeyedServicedObservableCollection::with_hub(4, keyed_hub, |item: &KeyedItem| Ok(item.key));
+    keyed.push(keyed_item("a", 1)).unwrap();
+
+    assert_eq!(
+        collection_messages(&plain_recorder),
+        vec![vmx::CollectionChangedMessage {
+            sender_id: 3,
+            sender_name: "ServicedObservableCollection".to_string(),
+            property_name: "items".to_string(),
+            action: CollectionChangeAction::Add,
+            old_index: None,
+            new_index: Some(0),
+        }]
+    );
+    assert_eq!(
+        collection_messages(&keyed_recorder),
+        vec![vmx::CollectionChangedMessage {
+            sender_id: 4,
+            sender_name: "KeyedServicedObservableCollection".to_string(),
+            property_name: "items".to_string(),
+            action: CollectionChangeAction::Add,
+            old_index: None,
+            new_index: Some(0),
+        }]
+    );
+}
+
 /// COL-002 — ServicedObservableCollection<T> publishes Remove and Replace
 #[test]
 fn serviced_collection_publishes_remove_and_replace() {
