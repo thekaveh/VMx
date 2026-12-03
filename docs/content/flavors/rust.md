@@ -22,7 +22,8 @@ Rust is the fifth VMx source flavor. It lives under `langs/rust/` as the
     children settle. A failed background child that rolls the container back
     is reported on `background_errors()`, a Rust container surface. The other
     flavors route that failure through their background-hook error path.
-    The ledger's §12.7 has the details.
+    The ledger's section "Recorded Difference: Background Child Settle" has the
+    details.
   - Retained idioms: message sender identity uses the `sender_id` and
     `sender_name` fields (ADR-0120), and `HierarchicalVm<M, N>` takes node data
     in place of a subclass (ADR-0202).
