@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
-using System.Reactive.Disposables;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
 using VMx.Messages;
@@ -155,16 +154,18 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
         return leftover;
     }
 
-    // Raises Count, Item[] and one Reset as one mutation (ReplaceAll).
-    private protected void RaiseResetNotifications()
+    // Runs one mutation as one scope (#1430, COL-072). The scope counts the
+    // mutation, runs the body and closes it in finally. A held PropertyChanged
+    // failure is rethrown only after a normal exit, so a body that throws keeps
+    // its own exception. The body is a static lambda that gets the collection and
+    // a state value, so a mutation allocates no closure.
+    private void Mutate<TState>(TState state, Action<ServicedObservableCollection<T>, TState> body)
     {
         _mutationDepth++;
         ExceptionDispatchInfo? leftover;
         try
         {
-            OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
-            OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
-            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+            body(this, state);
         }
         finally
         {
@@ -172,6 +173,15 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
         }
         leftover?.Throw();
     }
+
+    // Raises Count, Item[] and one Reset as one mutation (ReplaceAll).
+    private protected void RaiseResetNotifications() =>
+        Mutate(0, static (self, _) =>
+        {
+            self.OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+            self.OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+            self.OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        });
 
     private bool RunMatches(int start, Delegate[] entries)
     {
@@ -184,13 +194,8 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
     public IReadOnlyList<T> Snapshot() => this.ToArray();
 
     /// <inheritdoc/>
-    public IDisposable SubscribeMembership(Action callback)
-    {
-        ThrowHelper.ThrowIfNull(callback, nameof(callback));
-        NotifyCollectionChangedEventHandler handler = (_, _) => callback();
-        CollectionChanged += handler;
-        return Disposable.Create(() => CollectionChanged -= handler);
-    }
+    public IDisposable SubscribeMembership(Action callback) =>
+        MembershipSubscription.Subscribe(this, callback);
 
     /// <summary>Replaces the item at <paramref name="index"/>.</summary>
     /// <param name="index">Zero-based index of the item to replace.</param>
@@ -216,68 +221,22 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
     }
 
     /// <inheritdoc/>
-    protected override void InsertItem(int index, T item)
-    {
-        _mutationDepth++;
-        ExceptionDispatchInfo? leftover;
-        try
-        {
-            base.InsertItem(index, item);
-        }
-        finally
-        {
-            leftover = EndMutation();
-        }
-        leftover?.Throw();
-    }
+    protected override void InsertItem(int index, T item) =>
+        Mutate((Index: index, Item: item), static (self, s) => self.BaseInsertItem(s.Index, s.Item));
 
     /// <inheritdoc/>
-    protected override void RemoveItem(int index)
-    {
-        _mutationDepth++;
-        ExceptionDispatchInfo? leftover;
-        try
-        {
-            base.RemoveItem(index);
-        }
-        finally
-        {
-            leftover = EndMutation();
-        }
-        leftover?.Throw();
-    }
+    protected override void RemoveItem(int index) =>
+        Mutate(index, static (self, i) => self.BaseRemoveItem(i));
 
     /// <inheritdoc/>
-    protected override void SetItem(int index, T item)
-    {
-        _mutationDepth++;
-        ExceptionDispatchInfo? leftover;
-        try
-        {
-            base.SetItem(index, item);
-        }
-        finally
-        {
-            leftover = EndMutation();
-        }
-        leftover?.Throw();
-    }
+    protected override void SetItem(int index, T item) =>
+        Mutate((Index: index, Item: item), static (self, s) => self.BaseSetItem(s.Index, s.Item));
 
     /// <inheritdoc/>
     protected override void ClearItems()
     {
         if (Count == 0) return;
-        _mutationDepth++;
-        ExceptionDispatchInfo? leftover;
-        try
-        {
-            base.ClearItems();
-        }
-        finally
-        {
-            leftover = EndMutation();
-        }
-        leftover?.Throw();
+        Mutate(0, static (self, _) => self.BaseClearItems());
     }
 
     /// <inheritdoc/>
@@ -289,18 +248,20 @@ public class ServicedObservableCollection<T> : ObservableCollection<T>, IObserva
             throw new ArgumentOutOfRangeException(nameof(newIndex));
         if (oldIndex == newIndex) return;
 
-        _mutationDepth++;
-        ExceptionDispatchInfo? leftover;
-        try
-        {
-            base.MoveItem(oldIndex, newIndex);
-        }
-        finally
-        {
-            leftover = EndMutation();
-        }
-        leftover?.Throw();
+        Mutate((OldIndex: oldIndex, NewIndex: newIndex),
+            static (self, s) => self.BaseMoveItem(s.OldIndex, s.NewIndex));
     }
+
+    // The base calls that a static mutation body reaches through a forwarder.
+    private void BaseInsertItem(int index, T item) => base.InsertItem(index, item);
+
+    private void BaseRemoveItem(int index) => base.RemoveItem(index);
+
+    private void BaseSetItem(int index, T item) => base.SetItem(index, item);
+
+    private void BaseClearItems() => base.ClearItems();
+
+    private void BaseMoveItem(int oldIndex, int newIndex) => base.MoveItem(oldIndex, newIndex);
 
     /// <inheritdoc/>
     protected override void OnCollectionChanged(NotifyCollectionChangedEventArgs e)

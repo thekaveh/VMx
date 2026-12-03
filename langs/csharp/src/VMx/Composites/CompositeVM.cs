@@ -14,8 +14,7 @@ namespace VMx.Composites;
 public sealed class CompositeVM<VM> : CompositeVMBase<VM>, ICompositeVM<VM>
     where VM : class, IComponentVM
 {
-    private readonly Func<IEnumerable<VM>>? _childrenFactory;
-    private bool _populated;
+    private readonly LazyPopulation<VM> _population;
 
     private CompositeVM(
         string name,
@@ -32,7 +31,7 @@ public sealed class CompositeVM<VM> : CompositeVMBase<VM>, ICompositeVM<VM>
         ChildOrder destructOrder)
         : base(name, hint, hub, dispatcher, asyncSelection, autoConstructOnAdd, onConstruct, onDestruct, currentSelector, onCurrentChanged, destructOrder)
     {
-        _childrenFactory = childrenFactory;
+        _population = new LazyPopulation<VM>(childrenFactory);
     }
 
     /// <summary>Returns a new empty builder for <see cref="CompositeVM{VM}"/>.</summary>
@@ -82,9 +81,5 @@ public sealed class CompositeVM<VM> : CompositeVMBase<VM>, ICompositeVM<VM>
         => new(name, hint, hub, dispatcher, asyncSelection, autoConstructOnAdd, childrenFactory, onConstruct, onDestruct, currentSelector, onCurrentChanged, destructOrder);
 
     /// <inheritdoc/>
-    protected override void PopulateChildren()
-    {
-        if (_populated || _childrenFactory is null) return;
-        AttachPopulation(_childrenFactory(), () => _populated = true);
-    }
+    protected override void PopulateChildren() => _population.Populate(AttachPopulation);
 }
