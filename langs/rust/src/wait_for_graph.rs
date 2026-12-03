@@ -25,12 +25,12 @@
 //! keys of different kinds never collide. A thread has at most one edge. An
 //! edge names its resource. Every wait names its owner, except the membership
 //! wait, whose owner is looked up when a cycle is checked (#736). Either way an
-//! edge stops counting as soon as the owner releases the resource: an owner-named
-//! is removed by the releasing thread before it wakes the waiters
-//! ([`WaitForGraph::release_waiters`]), and a looked-up owner is removed by
-//! [`WaitForGraph::release`]. A woken waiter that must still wait records its
-//! wait again. So only live cycles count, and a stale edge never makes a wait
-//! take its refused-wait result.
+//! edge stops counting as soon as the owner releases the resource:
+//! an owner-named edge is removed by the releasing thread before it
+//! wakes the waiters ([`WaitForGraph::release_waiters`]), and a looked-up owner
+//! is removed by [`WaitForGraph::release`]. A woken waiter that must still wait
+//! records its wait again. So only live cycles count, and a stale edge never
+//! makes a wait take its refused-wait result.
 //!
 //! Callers may hold a hub's, a component's or a container's state lock when
 //! they call in. The graph never takes another lock and runs no consumer code,

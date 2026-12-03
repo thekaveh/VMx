@@ -68,6 +68,12 @@ read-only shape match across flavors.
   `COMP_048_GRP_016_CrossThreadMembership_Tests`, and
   `HIER_041_DisposedNodeStructuralCallsTests`). Those tests now qualify the outer name
   with its enclosing type.
+- The same lookup rule applies to type names. Inside a subclass, an unqualified
+  `Dispatcher` type name, such as Avalonia `Dispatcher.UIThread`, WPF
+  `Dispatcher.CurrentDispatcher` or MAUI `Dispatcher.GetForCurrentThread()`, now
+  binds to the inherited property. In an instance member body it fails with CS1061,
+  and in a base initializer with CS0120. Write the namespace-qualified type (for
+  example `Avalonia.Threading.Dispatcher`), or add a `using` alias (#2295).
 
 ## 4. Alternatives considered
 
