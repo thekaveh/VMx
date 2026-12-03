@@ -247,7 +247,16 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   earlier children back in reverse order when a later child's construct fails,
   as spec chapter 06 §4.2 requires (#2418). Before, the earlier children stayed
   attached. A foreign `dispose()` during that population now waits for the
-  membership boundary, as it does for the other populations.
+  membership boundary, as it does for the other populations. In a builder's
+  first construct, the children's construct hooks run inside the population,
+  so:
+
+  - a hook that adds, inserts, removes or selects in that container fails with
+    `VmxError::OwnershipTransactionInProgress` (#2418), and the change is not
+    made;
+  - background children can start concurrently;
+  - an already-`Disposed` child in the factory result fails the construct with
+    `InvalidLifecycleTransition` from `Disposed`, as in the other flavors.
 
 ## [0.36.0] — unreleased source version
 

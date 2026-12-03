@@ -139,9 +139,9 @@ with their search term. Thus it owns no lifecycle-bearing search results.
 
     The flagship test trees under `examples/<lang>/.../tests/` test the
     `THEME-NNN` scenario IDs. The library suites under
-    `langs/<flavor>/tests/conformance/` do not. The `_SCENARIO_PREFIXES` set in
-    `tools/check-conformance-coverage.py` exempts these IDs from the
-    library-coverage gate.
+    `langs/<flavor>/tests/conformance/` do not. The `SCENARIO_PREFIXES` set in
+    `tools/conformance_markers.py` exempts these IDs from the library-coverage
+    gate.
 
 [^readonly]: The capability action bar is app code in all four UI-backed
     examples: a `CapabilityActionsVM` and its view. It dispatches the CRUD
