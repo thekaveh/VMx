@@ -3,7 +3,6 @@ using System.Collections.Specialized;
 using System.Reactive.Disposables;
 using VMx.Collections;
 using VMx.Components;
-using VMx.Composites;
 using VMx.Internal;
 using VMx.Lifecycle;
 using VMx.Messages;
