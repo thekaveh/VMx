@@ -419,6 +419,45 @@ def test_a_commented_out_name_form_is_not_a_theme_marker(
     assert f"{flavor}: missing executable scenario marker 'THEME-001'" in capsys.readouterr().err
 
 
+def test_a_swift_doc_marker_inside_a_block_comment_is_not_a_theme_marker(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """A whole Swift THEME test wrapped in a block comment does not satisfy the check."""
+    _build_valid_tree(tmp_path)
+    swift = tmp_path / "examples/swift/notes-showcase/Tests/ThemeVMTests.swift"
+    swift.write_text(
+        "\n".join(
+            f"/*\n/// THEME-{i:03d} — scenario {i}\nfunc testScenario{i}() {{ }}\n*/"
+            for i in range(1, 6)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr("sys.argv", ["check-showcase-parity.py", "--root", str(tmp_path)])
+    assert csp.main() == 1
+    assert "swift: missing executable scenario marker 'THEME-001'" in capsys.readouterr().err
+
+
+def test_a_swift_name_form_inside_a_nested_block_comment_is_not_a_theme_marker(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """Swift block comments nest, so the name form after an inner close is still commented out."""
+    _build_valid_tree(tmp_path)
+    swift = tmp_path / "examples/swift/notes-showcase/Tests/ThemeVMTests.swift"
+    swift.write_text(
+        "\n".join(
+            f"/* outer /* inner */\nfunc testTHEME{i:03d}_Scenario() {{ }}\n*/" for i in range(1, 6)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr("sys.argv", ["check-showcase-parity.py", "--root", str(tmp_path)])
+    assert csp.main() == 1
+    assert "swift: missing executable scenario marker 'THEME-001'" in capsys.readouterr().err
+
+
 def test_a_scenario_file_named_only_in_a_comment_does_not_load_it(
     tmp_path, monkeypatch, capsys
 ) -> None:

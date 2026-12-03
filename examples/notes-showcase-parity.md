@@ -251,7 +251,7 @@ Python and TypeScript view tests also run each theme control.
     View import directions in the C#, Python, and TypeScript flagships. It also
     rejects a Model, Message, or ViewModel that imports a module outside every
     layer (such as a root module that imports the views), and a C# global using
-    of the Views or ViewModels namespace.
+    of the Views, ViewModels, or Messages namespace.
   - In Swift, SwiftPM target boundaries keep the `NotesShowcaseCore` VM layer
     apart from the `NotesShowcase` SwiftUI target.
 - **`AggregateVM6` (row 15)** is the spec extension this portfolio drove
