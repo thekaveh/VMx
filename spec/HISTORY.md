@@ -695,6 +695,8 @@ carries consumer node data, and a Rust token read holds no lock while
 factory on the first construct, and Rust containers own their registered
 members.
 
+ADR-0262 bounds a notification's remaining time by its lifespan and clamps its opacity to [0, 1] in every flavor. The Python threading rule takes Option A, which locks the resolution claim and the remaining-time read.
+
 v3.30.0 also clarifies lifecycle and container behavior. A cross-thread
 container disposal that would close a wait cycle defers to the transaction
 owner, and each threaded flavor records its blocking waits in one wait-for
