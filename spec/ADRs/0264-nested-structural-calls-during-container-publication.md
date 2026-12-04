@@ -171,16 +171,18 @@ group paths listed above. The maintainer must accept both, or choose Option B.
 
 ## 4. Decision status
 
-This draft adopts neither option. The `Accepted` status above is the template's
-value, and this ADR does not record a decision. The maintainer chooses Option A
-or Option B and sets the status before any code or spec chapter changes. Ticket
-#1915 stays open until then.
+**Decision: Option A.** The owner chose the recommended option on 2026-12-04
+under the standing instruction to proceed as recommended. A structural mutator
+holds the container's membership transaction through its publication, so a
+nested call on the same container fails before it mutates anything. A subscriber
+that changes its own container during publication defers that change, and
+cross-thread structural calls fail during publication for the group paths listed
+in section 2. Ticket #1915 stays open until the implementation pull request
+lands.
 
-When an option is chosen, the same ADR gains its relationship field. Option A
-amends ADR-0118 and extends ADR-0187. Option B amends ADR-0142, and it conflicts
-with ADR-0187 §2.3. The affected ADRs and their registry `Status` cells then get
-the back-links. The chapter edits, conformance IDs and tests follow in the
-implementation pull request.
+Relationship: Option A amends ADR-0118 and extends ADR-0187. The affected ADRs
+and their registry `Status` cells carry the back-links. The chapter edits,
+conformance IDs and tests follow in the implementation pull request.
 
 ## 5. Gaps that the chosen option must close
 

@@ -695,6 +695,8 @@ carries consumer node data, and a Rust token read holds no lock while
 factory on the first construct, and Rust containers own their registered
 members.
 
+ADR-0264 decides how a structural call on a container during its own publication behaves. Option A is chosen: the call fails before it mutates anything, and the publication is not changed.
+
 v3.30.0 also clarifies lifecycle and container behavior. A cross-thread
 container disposal that would close a wait cycle defers to the transaction
 owner, and each threaded flavor records its blocking waits in one wait-for

@@ -1,6 +1,9 @@
 # ADR 0187 — A membership change fails at once during another thread's transaction
 
 - **Status:** Accepted
+- **Extended by:** [ADR-0264](0264-nested-structural-calls-during-container-publication.md)
+  (Option A: a nested structural call on the same container fails before it
+  mutates).
 - **Date:** 2026-11-09
 - **Spec version:** 3.30.0 (chapter 06 §4.2; chapter 07 §1.1)
 - **Extends:** [ADR-0118](0118-isolate-container-membership-transactions.md)
