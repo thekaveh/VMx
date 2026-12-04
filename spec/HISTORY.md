@@ -906,3 +906,8 @@ flavor destructs the items that the operation constructed, in reverse order,
 publishes no notification, and reports the failure once through its command. A
 failed compensation is the rollback failure. Rust's pager had committed the page
 and dropped the error; it now returns the error.
+
+v3.30.0 also records a proposal for how a failed built-in reconstruct reaches
+its caller in Swift and Rust (ADR-0263, #1920). The ADR keeps its template
+status until the maintainer decides. No behavior changes in this release on
+account of it.
