@@ -577,6 +577,34 @@ function lifecycleMemoryProbe(batches, cyclesPerBatch) {
   };
 }
 
+// Heap retained per live view-model: the instances are held at once, and the heap is read after a collection on
+// each side of their creation.
+const COMPONENT_RETAINED_INSTANCES = 10_000;
+function componentRetainedProbe() {
+  if (typeof globalThis.gc !== "function") {
+    return { skipped: "run node with --expose-gc to measure retained memory" };
+  }
+  const hub = new MessageHub();
+  collectGarbage();
+  const before = process.memoryUsage().heapUsed;
+  const live = [];
+  for (let index = 0; index < COMPONENT_RETAINED_INSTANCES; index += 1) {
+    live.push(ComponentVMOf.create({ name: "probe", hub, dispatcher: NullDispatcher.INSTANCE, model: index }));
+  }
+  collectGarbage();
+  const retained = process.memoryUsage().heapUsed - before;
+  // `live` is read here, so the instances stay reachable until the second collection has run.
+  const held = live.length;
+  for (const vm of live) vm.dispose();
+  live.length = 0;
+  hub.dispose();
+  return {
+    instances: held,
+    retained_bytes: retained,
+    retained_bytes_per_instance: retained / held,
+  };
+}
+
 function git(...args) {
   try {
     return execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).trim();
@@ -623,6 +651,7 @@ const report = {
     "lifecycle.memory": options.only === null
       ? lifecycleMemoryProbe(6, options.quick ? 1_000 : 20_000)
       : { skipped: "--only" },
+    "component.retained": options.only === null ? componentRetainedProbe() : { skipped: "--only" },
   },
 };
 
