@@ -8,12 +8,7 @@ struct LifecycleTransitionTable {
     struct Row: Decodable {
         let from: String
         let via: String
-        let toFinal: String?
         let legal: Bool
-        enum CodingKeys: String, CodingKey {
-            case from, via, legal
-            case toFinal = "to_final"
-        }
     }
     private struct Fixture: Decodable { let transitions: [Row] }
 

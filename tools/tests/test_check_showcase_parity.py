@@ -419,6 +419,45 @@ def test_a_commented_out_name_form_is_not_a_theme_marker(
     assert f"{flavor}: missing executable scenario marker 'THEME-001'" in capsys.readouterr().err
 
 
+def test_a_swift_doc_marker_inside_a_block_comment_is_not_a_theme_marker(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """A whole Swift THEME test wrapped in a block comment does not satisfy the check."""
+    _build_valid_tree(tmp_path)
+    swift = tmp_path / "examples/swift/notes-showcase/Tests/ThemeVMTests.swift"
+    swift.write_text(
+        "\n".join(
+            f"/*\n/// THEME-{i:03d} — scenario {i}\nfunc testScenario{i}() {{ }}\n*/"
+            for i in range(1, 6)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr("sys.argv", ["check-showcase-parity.py", "--root", str(tmp_path)])
+    assert csp.main() == 1
+    assert "swift: missing executable scenario marker 'THEME-001'" in capsys.readouterr().err
+
+
+def test_a_swift_name_form_inside_a_nested_block_comment_is_not_a_theme_marker(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """Swift block comments nest, so the name form after an inner close is still commented out."""
+    _build_valid_tree(tmp_path)
+    swift = tmp_path / "examples/swift/notes-showcase/Tests/ThemeVMTests.swift"
+    swift.write_text(
+        "\n".join(
+            f"/* outer /* inner */\nfunc testTHEME{i:03d}_Scenario() {{ }}\n*/" for i in range(1, 6)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr("sys.argv", ["check-showcase-parity.py", "--root", str(tmp_path)])
+    assert csp.main() == 1
+    assert "swift: missing executable scenario marker 'THEME-001'" in capsys.readouterr().err
+
+
 def test_a_scenario_file_named_only_in_a_comment_does_not_load_it(
     tmp_path, monkeypatch, capsys
 ) -> None:
@@ -432,3 +471,57 @@ def test_a_scenario_file_named_only_in_a_comment_does_not_load_it(
     err = capsys.readouterr().err
     assert f"python: 'test_shared_scenario.py' does not load {csp.SCENARIO.name}" in err
     assert f"python: 'test_shared_scenario.py' does not load {csp.THEME_SCENARIO.name}" in err
+
+
+def test_a_scenario_file_named_only_in_a_docstring_does_not_load_it(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """A Python adapter that names the scenario files only in a docstring does not load them."""
+    _build_valid_tree(tmp_path)
+    adapter = tmp_path / "examples/python/textual/notes_showcase/tests/test_shared_scenario.py"
+    adapter.write_text(
+        f'"""Loads {csp.SCENARIO.name} and {csp.THEME_SCENARIO.name}."""\n', encoding="utf-8"
+    )
+
+    monkeypatch.setattr("sys.argv", ["check-showcase-parity.py", "--root", str(tmp_path)])
+    assert csp.main() == 1
+    err = capsys.readouterr().err
+    assert f"python: 'test_shared_scenario.py' does not load {csp.SCENARIO.name}" in err
+    assert f"python: 'test_shared_scenario.py' does not load {csp.THEME_SCENARIO.name}" in err
+
+
+def test_a_commented_python_theme_marker_is_not_a_marker(tmp_path, monkeypatch, capsys) -> None:
+    """A commented-out Python conformance marker does not satisfy the THEME check."""
+    _build_valid_tree(tmp_path)
+    theme_file = tmp_path / "examples/python/textual/notes_showcase/tests/test_theme_vm.py"
+    theme_file.write_text(
+        "\n".join(f'# @pytest.mark.conformance("THEME-{i:03d}")' for i in range(1, 6)) + "\n",
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr("sys.argv", ["check-showcase-parity.py", "--root", str(tmp_path)])
+    assert csp.main() == 1
+    assert "python: missing executable scenario marker 'THEME-001'" in capsys.readouterr().err
+
+
+def test_a_python_theme_test_disabled_in_a_string_is_not_a_marker(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """A THEME test turned into a string literal does not satisfy the THEME check."""
+    _build_valid_tree(tmp_path)
+    disabled = (
+        '_DISABLED = """\n'
+        '@pytest.mark.conformance("THEME-001")\n'
+        "def test_THEME_001_scenario(): pass\n"
+        '"""\n'
+    )
+    live = "\n".join(
+        f'@pytest.mark.conformance("THEME-{i:03d}")\ndef test_THEME_{i:03d}_scenario(): pass'
+        for i in range(2, 6)
+    )
+    theme_file = tmp_path / "examples/python/textual/notes_showcase/tests/test_theme_vm.py"
+    theme_file.write_text(disabled + live + "\n", encoding="utf-8")
+
+    monkeypatch.setattr("sys.argv", ["check-showcase-parity.py", "--root", str(tmp_path)])
+    assert csp.main() == 1
+    assert "python: missing executable scenario marker 'THEME-001'" in capsys.readouterr().err

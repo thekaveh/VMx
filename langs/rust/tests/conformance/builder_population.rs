@@ -3,7 +3,7 @@
 //! ADR-0204).
 
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -312,6 +312,59 @@ macro_rules! panicking_factory_test {
 
 panicking_factory_test!(a_panicking_composite_factory_runs_again, CompositeVm);
 panicking_factory_test!(a_panicking_group_factory_runs_again, GroupVm);
+
+/// COMP-040 — a built container whose later child fails during its first
+/// construct rolls the whole population back: no earlier child stays attached
+/// or constructed, and the factory runs again on the next construct (spec/06
+/// §4.2; the modeled and the C#, Python and TypeScript populations do the same).
+macro_rules! failing_child_population_test {
+    ($name:ident, $container:ident) => {
+        #[test]
+        fn $name() {
+            let (a, b, c) = (child("a"), child("b"), child("c"));
+            let fail = Arc::new(AtomicBool::new(true));
+            let fail_hook = Arc::clone(&fail);
+            b.on_construct(move || {
+                if fail_hook.load(Ordering::SeqCst) {
+                    Err(VmxError::Other("boom".to_string()))
+                } else {
+                    Ok(())
+                }
+            });
+            let (calls, factory) = counting_factory(vec![a.clone(), b.clone(), c.clone()]);
+            let container = built!($container, MessageHub::new(), factory);
+
+            assert_eq!(
+                container.construct(),
+                Err(VmxError::Other("boom".to_string()))
+            );
+            assert_eq!(container.status(), ConstructionStatus::Destructed);
+            assert!(container.is_empty());
+            for member in [&a, &b, &c] {
+                assert_eq!(member.parent_id(), None);
+                assert_eq!(member.status(), ConstructionStatus::Destructed);
+            }
+
+            fail.store(false, Ordering::SeqCst);
+            container.construct().unwrap();
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                2,
+                "a failed population runs again"
+            );
+            assert_eq!(container.items(), vec![a.clone(), b.clone(), c.clone()]);
+            for member in [&a, &b, &c] {
+                assert_eq!(member.status(), ConstructionStatus::Constructed);
+            }
+        }
+    };
+}
+
+failing_child_population_test!(
+    a_failing_composite_child_rolls_back_the_population,
+    CompositeVm
+);
+failing_child_population_test!(a_failing_group_child_rolls_back_the_population, GroupVm);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex

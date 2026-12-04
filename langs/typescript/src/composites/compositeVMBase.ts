@@ -6,8 +6,8 @@
  * - current selection slot
  * - collectionChanged Observable
  * - Coordinated construct / destruct / dispose for child hierarchy
- * - Batch update support (spec v1.1)
- * - AutoConstructOnAdd support (spec v1.1)
+ * - Batch update support (spec/06-composite-vm.md §4.1)
+ * - AutoConstructOnAdd support (spec/06-composite-vm.md §5.1)
  *
  * See spec/06-composite-vm.md.
  */
@@ -15,13 +15,14 @@ import { Subject } from "rxjs";
 import type { Observable } from "rxjs";
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import type { IOwningParentVM } from "../components/componentVMBase.js";
+import { ParentTransfer } from "../components/parentTransfer.js";
 import {
-  beginParentTransfer,
-  captureParentTransferCommit,
-  compensateAutoConstruct,
-  ContainerRollbackError,
-  ParentTransfer,
-} from "../components/parentTransfer.js";
+  attachChild,
+  attachPopulation,
+  MembershipTransaction,
+  removeAttached,
+  transactionInProgress,
+} from "../components/membershipTransaction.js";
 import { disposeBestEffort } from "../components/disposal.js";
 import { emittedIndex } from "../collections/emittedIndex.js";
 import {
@@ -34,7 +35,6 @@ import {
 } from "../components/vmContainer.js";
 import { ViewModelType } from "../components/types.js";
 import type { ChildOrder } from "../components/types.js";
-import { enterSelectionScope, leaveSelectionScope } from "../components/selectionInputScope.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import type { IDispatcher } from "../services/dispatcher.js";
@@ -49,11 +49,6 @@ import type {
   ObservableMembershipSource,
 } from "../collections/index.js";
 import type { Subscription } from "rxjs";
-
-/** Spec/06 §4.3 rule 4: the caller's own membership transaction is uncommitted. */
-function transactionInProgress(): Error {
-  return new Error("Container membership transaction is already in progress");
-}
 
 /**
  * A selection call can receive `null` or `undefined` from untyped code. It is
@@ -90,9 +85,11 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   readonly #batch = new ContainerBatch((event) => this.#deliverCollectionChanged(event));
   readonly #currentSelector: ((xs: Iterable<VM>) => VM | null) | null;
   readonly #onCurrentChanged: ((vm: VM | null) => void) | null;
-  #disposeRequested = false;
-  #disposeDeferred = false;
-  #membershipTransactionActive = false;
+  /** The membership transaction flags and guards, shared with GroupVM. */
+  readonly #membership = new MembershipTransaction(
+    () => this.dispose(),
+    () => this.#activeCurrentPublications === 0,
+  );
   /**
    * True while this composite's own membership transaction is uncommitted: a
    * child is attached but not admitted, a population is staged, or a transfer
@@ -172,7 +169,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
    * during this composite's own disposal.
    */
   childDisposed(vm: ComponentVMBase): void {
-    if (this.#disposePending() || this.status === ConstructionStatus.Disposed) return;
+    if (this.#membership.disposePending || this.status === ConstructionStatus.Disposed) return;
     const current = this.#current;
     if (current !== null && current._ownershipIdentity === vm._ownershipIdentity) {
       this.#commitCurrent(null);
@@ -185,10 +182,10 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   detachForTransfer(vm: ComponentVMBase): ParentTransfer {
-    this.#beginMembershipTransaction();
+    this.#membership.begin();
     const index = this._children.findIndex((child) => child === vm);
     if (index < 0) {
-      this.#endMembershipTransaction();
+      this.#membership.end();
       throw new Error("Recorded parent does not contain child identity");
     }
     const child = this._children[index] as VM;
@@ -216,7 +213,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
           }
         }
         try {
-          this.#endMembershipTransaction(!hasError);
+          this.#membership.end(!hasError);
         } catch (error) {
           if (!hasError) {
             hasError = true;
@@ -231,7 +228,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
           child._parent = this;
         } finally {
           this.#uncommitted = false;
-          this.#endMembershipTransaction(false);
+          this.#membership.end(false);
         }
       },
     );
@@ -298,7 +295,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     return (
       !isAbsent(vm) &&
       !this.#uncommitted &&
-      !this.#disposePending() &&
+      !this.#membership.disposePending &&
       this.#isSelectableMember(vm) &&
       vm.status === ConstructionStatus.Constructed
     );
@@ -330,118 +327,24 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
 
   add(item: VM): void {
     if ((item as unknown) == null) throw new Error("child must not be null");
-    this.#beginMembershipTransaction();
-    let transfer: ParentTransfer | null = null;
-    let attached = false;
-    const originalStatus = item.status;
-    try {
-      transfer = beginParentTransfer(item, this);
-      this.#requireTransactionCanContinue();
-      this._children.push(item);
-      item._parent = this;
-      attached = true;
-      this.#stage([item]);
-      this._maybeAutoConstruct(item);
-      this.#requireTransactionCanContinue();
-    } catch (error) {
-      let compensationError: unknown;
-      if (attached) {
-        const index = this._children.indexOf(item);
-        if (index >= 0) this._children.splice(index, 1);
-        if (item._parent === this) item._parent = null;
-      }
-      compensationError = compensateAutoConstruct(item, originalStatus);
-      try {
-        transfer?.rollback();
-      } finally {
-        this.#admit();
-        this.#endMembershipTransaction(false);
-      }
-      if (compensationError !== undefined) {
-        throw new ContainerRollbackError(error, compensationError);
-      }
-      throw error;
-    }
-    const commitError = captureParentTransferCommit(transfer);
-    // Admitted after the old parent's detach commit (COMP-006, spec/06 §4.3 rule 2).
-    this.#admit();
-    try {
-      const idx = this._children.length - 1;
-      this._emitCollectionChanged(
-        makeCollectionChangedEvent("add", {
-          newItems: [item],
-          newIndex: idx,
-        }),
-      );
-      if (commitError !== undefined) throw commitError;
-    } catch (error) {
-      this.#endMembershipTransaction(false);
-      throw error;
-    }
-    this.#endMembershipTransaction();
+    this.#membership.begin();
+    this.#attachAt(item, this._children.length);
   }
 
   insert(index: number, item: VM): void {
     if ((item as unknown) == null) throw new Error("child must not be null");
-    this.#beginMembershipTransaction();
+    this.#membership.begin();
     // splice would silently normalize/clamp while the emitted newIndex
     // carried the raw argument (spec/21 §3.2); `length` appends.
     if (!Number.isInteger(index) || index < 0 || index > this._children.length) {
-      this.#endMembershipTransaction();
+      this.#membership.end();
       throw new RangeError(`Index ${String(index)} out of range`);
     }
-    index = emittedIndex(index);
-    let transfer: ParentTransfer | null = null;
-    let attached = false;
-    const originalStatus = item.status;
-    try {
-      transfer = beginParentTransfer(item, this);
-      this.#requireTransactionCanContinue();
-      this._children.splice(index, 0, item);
-      item._parent = this;
-      attached = true;
-      this.#stage([item]);
-      this._maybeAutoConstruct(item);
-      this.#requireTransactionCanContinue();
-    } catch (error) {
-      let compensationError: unknown;
-      if (attached) {
-        const actual = this._children.indexOf(item);
-        if (actual >= 0) this._children.splice(actual, 1);
-        if (item._parent === this) item._parent = null;
-      }
-      compensationError = compensateAutoConstruct(item, originalStatus);
-      try {
-        transfer?.rollback();
-      } finally {
-        this.#admit();
-        this.#endMembershipTransaction(false);
-      }
-      if (compensationError !== undefined) {
-        throw new ContainerRollbackError(error, compensationError);
-      }
-      throw error;
-    }
-    const commitError = captureParentTransferCommit(transfer);
-    // Admitted after the old parent's detach commit (COMP-006, spec/06 §4.3 rule 2).
-    this.#admit();
-    try {
-      this._emitCollectionChanged(
-        makeCollectionChangedEvent("add", {
-          newItems: [item],
-          newIndex: index,
-        }),
-      );
-      if (commitError !== undefined) throw commitError;
-    } catch (error) {
-      this.#endMembershipTransaction(false);
-      throw error;
-    }
-    this.#endMembershipTransaction();
+    this.#attachAt(item, emittedIndex(index));
   }
 
   remove(item: VM): boolean {
-    this.#requireChildAdmission();
+    this.#membership.requireAdmission();
     const idx = this._children.indexOf(item);
     if (idx < 0) return false;
     this.removeAt(idx);
@@ -449,7 +352,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   removeAt(index: number): void {
-    this.#beginMembershipTransaction();
+    this.#membership.begin();
     let item: VM;
     try {
       if (!Number.isInteger(index) || index < 0 || index >= this._children.length) {
@@ -458,7 +361,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       index = emittedIndex(index);
       item = this._children[index] as VM;
     } catch (error) {
-      this.#endMembershipTransaction(false);
+      this.#membership.end(false);
       throw error;
     }
     this._children.splice(index, 1);
@@ -473,6 +376,27 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
           }),
         ),
     ]);
+  }
+
+  /** Attaches `item` at `index` and publishes the add. The caller has begun the transaction. */
+  #attachAt(item: VM, index: number): void {
+    const commitError = attachChild(this.#membership, item, {
+      owner: this,
+      parent: this,
+      place: (child) => {
+        this._children.splice(index, 0, child);
+        child._parent = this;
+      },
+      unplace: (child) => removeAttached(this._children, child, this),
+      autoConstruct: (child) => this._maybeAutoConstruct(child),
+      stage: (child) => this.#stage([child]),
+      admit: () => this.#admit(),
+    });
+    this.#membership.publishAndEnd(() => {
+      this._emitCollectionChanged(
+        makeCollectionChangedEvent("add", { newItems: [item], newIndex: index }),
+      );
+    }, commitError);
   }
 
   /**
@@ -493,68 +417,50 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
         failure ??= { error };
       }
     }
-    this.#endMembershipTransaction(failure === undefined);
+    this.#membership.end(failure === undefined);
     if (failure !== undefined) throw failure.error;
   }
 
   /** Replace the child at *index*. Emits a Remove followed by an Add (per spec). */
   setAt(index: number, value: VM): void {
     if ((value as unknown) == null) throw new Error("child must not be null");
-    this.#beginMembershipTransaction();
+    this.#membership.begin();
     if (!Number.isInteger(index) || index < 0 || index >= this._children.length) {
-      this.#endMembershipTransaction();
+      this.#membership.end();
       throw new RangeError(`Index ${String(index)} out of range`);
     }
-    index = emittedIndex(index);
-    const old = this._children[index] as VM;
-    let transfer: ParentTransfer | null = null;
-    let attached = false;
-    const originalStatus = value.status;
-    try {
-      transfer = beginParentTransfer(value, this);
-      this.#requireTransactionCanContinue();
-      // `old` keeps this composite as its parent until the commit, which
-      // frees it and clears Current in one step. No other container can adopt
-      // it while it is still current here (COMP-006), and a rollback can
-      // always put it back (#1219).
-      this._children[index] = value;
-      value._parent = this;
-      attached = true;
-      this.#stage([value]);
-      this._maybeAutoConstruct(value);
-      this.#requireTransactionCanContinue();
-    } catch (error) {
-      let compensationError: unknown;
-      if (attached) {
-        const actual = this._children.indexOf(value);
+    const slot = emittedIndex(index);
+    const old = this._children[slot] as VM;
+    // `old` keeps this composite as its parent until the commit, which
+    // frees it and clears Current in one step. No other container can adopt
+    // it while it is still current here (COMP-006), and a rollback can
+    // always put it back (#1219).
+    const commitError = attachChild(this.#membership, value, {
+      owner: this,
+      parent: this,
+      place: (child) => {
+        this._children[slot] = child;
+        child._parent = this;
+      },
+      unplace: (child) => {
+        const actual = this._children.indexOf(child);
         if (actual >= 0) this._children[actual] = old;
-        if (value._parent === this) value._parent = null;
-      }
-      compensationError = compensateAutoConstruct(value, originalStatus);
-      try {
-        transfer?.rollback();
-      } finally {
-        this.#admit();
-        this.#endMembershipTransaction(false);
-      }
-      if (compensationError !== undefined) {
-        throw new ContainerRollbackError(error, compensationError);
-      }
-      throw error;
-    }
-    const commitError = captureParentTransferCommit(transfer);
-    // Admitted after the old parent's detach commit (COMP-006, spec/06 §4.3 rule 2).
-    this.#admit();
+        if (child._parent === this) child._parent = null;
+      },
+      autoConstruct: (child) => this._maybeAutoConstruct(child),
+      stage: (child) => this.#stage([child]),
+      admit: () => this.#admit(),
+    });
     this.#publishCommittedMembership(
       [
         () => this.#detachClearingCurrent(old),
         () =>
           this._emitCollectionChanged(
-            makeCollectionChangedEvent("remove", { oldItems: [old], oldIndex: index }),
+            makeCollectionChangedEvent("remove", { oldItems: [old], oldIndex: slot }),
           ),
         () =>
           this._emitCollectionChanged(
-            makeCollectionChangedEvent("add", { newItems: [value], newIndex: index }),
+            makeCollectionChangedEvent("add", { newItems: [value], newIndex: slot }),
           ),
       ],
       commitError === undefined ? undefined : { error: commitError },
@@ -562,7 +468,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   clear(): void {
-    this.#beginMembershipTransaction();
+    this.#membership.begin();
     const detached = this._children;
     for (const child of detached) {
       if (child._parent === this) child._parent = null;
@@ -575,7 +481,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   move(fromIndex: number, toIndex: number): void {
-    this.#requireChildAdmission();
+    this.#membership.requireAdmission();
     fromIndex = this._validateMoveIndex(fromIndex);
     toIndex = this._validateMoveIndex(toIndex);
     if (fromIndex === toIndex) return;
@@ -592,7 +498,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     );
   }
 
-  // ── Batch updates (spec v1.1) ─────────────────────────────────────────────
+  // ── Batch updates (spec/06-composite-vm.md §4.1) ──
 
   batchUpdate(): BatchUpdateHandle {
     return this.#batch.enter(this);
@@ -611,7 +517,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     deliverCollectionChanged(
       this,
       this.#collectionChangedSubject,
-      () => this.#disposeRequested || this.#disposeDeferred,
+      () => this.#membership.disposePending,
       event,
     );
   }
@@ -637,7 +543,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     // an error (spec/02 §2.4, ADR-0218 rule 5, ADR-0252). A dispose that only a
     // membership transaction or publication defers does not supersede it; its
     // population attach is refused instead (ADR-0252 §2.4).
-    if (this.#disposeRequested || this.status === ConstructionStatus.Disposed) return;
+    if (this.#membership.disposeRequested || this.status === ConstructionStatus.Disposed) return;
     // Children whose construct population started are joined, not restarted.
     const joined = new Set<ComponentVMBase>();
     if (!this.#populated) {
@@ -684,17 +590,16 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   override dispose(): void {
-    if (this.#disposeRequested) return;
+    if (this.#membership.disposeRequested) return;
     // spec/06 §4.2 and §4.3 rule 5: a disposal requested during a membership
     // transaction or a current publication is deferred. The flag stays set
     // until this call admits the disposal, so no transaction and no non-null
     // selection starts in between.
-    if (this.#membershipTransactionActive || this.#activeCurrentPublications > 0) {
-      this.#disposeDeferred = true;
+    if (this.#membership.active || this.#activeCurrentPublications > 0) {
+      this.#membership.deferDispose();
       return;
     }
-    this.#disposeRequested = true;
-    this.#disposeDeferred = false;
+    this.#membership.markDisposeRequested();
     // Dispose cascade (LIFE-013): depth-first dispose each child, in the
     // configured destruct order (ADR-0161), then self.
     disposeBestEffort([
@@ -713,66 +618,19 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   // ── Factory hook ──────────────────────────────────────────────────────────
 
   protected _populateChildren(): void {
-    this.#requireChildAdmission();
+    this.#membership.requireAdmission();
     // Default: no-op. Subclasses override to evaluate their factory.
-  }
-
-  #requireChildAdmission(): void {
-    if (this.#disposeRequested || this.#disposeDeferred) {
-      throw new Error("Cannot attach a child while the container is disposing");
-    }
-    if (this.#membershipTransactionActive) {
-      throw new Error("Container membership transaction is already in progress");
-    }
-  }
-
-  #beginMembershipTransaction(): void {
-    this.#requireChildAdmission();
-    this.#membershipTransactionActive = true;
-    // The transaction is a selection-input scope (ADR-0242). Its end closes it.
-    enterSelectionScope();
-  }
-
-  #requireTransactionCanContinue(): void {
-    if (this.#disposeRequested || this.#disposeDeferred) {
-      throw new Error("Cannot attach a child while the container is disposing");
-    }
-  }
-
-  #endMembershipTransaction(propagateDisposeFailure = true): void {
-    this.#membershipTransactionActive = false;
-    // Closes the scope after the membership change: a queued Select and
-    // Deselect notification runs with no membership change in progress (ADR-0242).
-    try {
-      leaveSelectionScope();
-    } finally {
-      if (this.#disposeDeferred && this.#activeCurrentPublications === 0) {
-        this.#runDeferredDispose(propagateDisposeFailure);
-      }
-    }
   }
 
   #endCurrentPublication(propagateDisposeFailure: boolean): void {
     this.#activeCurrentPublications -= 1;
     if (
       this.#activeCurrentPublications === 0 &&
-      !this.#membershipTransactionActive &&
-      this.#disposeDeferred
+      !this.#membership.active &&
+      this.#membership.disposeDeferred
     ) {
-      this.#runDeferredDispose(propagateDisposeFailure);
+      this.#membership.runDeferredDispose(propagateDisposeFailure);
     }
-  }
-
-  #runDeferredDispose(propagateDisposeFailure: boolean): void {
-    try {
-      this.dispose();
-    } catch (error) {
-      if (propagateDisposeFailure) throw error;
-    }
-  }
-
-  #disposePending(): boolean {
-    return this.#disposeRequested || this.#disposeDeferred;
   }
 
   /** Marks attached children as unadmitted and the transaction as uncommitted. */
@@ -814,68 +672,23 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
         "Factory population contains a duplicate child identity (duplicate canonical child identity)",
       );
     }
-    this.#beginMembershipTransaction();
+    this.#membership.begin();
     const start = this._children.length;
-    const transfers: ParentTransfer[] = [];
-    const originalStatuses: ConstructionStatus[] = [];
-    try {
-      this.#requireTransactionCanContinue();
-      for (const child of candidates) {
-        const transfer = beginParentTransfer(child, this);
-        transfers.push(transfer);
-        originalStatuses.push(child.status);
+    const commitError = attachPopulation(this.#membership, candidates, {
+      owner: this,
+      parent: this,
+      place: (child) => {
         this._children.push(child);
         child._parent = this;
-        this.#stage([child]);
-      }
-
-      // Make the entire snapshot visible before any child hook runs.
-      for (const child of candidates) {
-        if (
-          this.status === ConstructionStatus.Constructing &&
-          child.status !== ConstructionStatus.Constructed
-        ) {
-          child.construct();
-          this.#joinIfPending(child);
-        } else {
-          this._maybeAutoConstruct(child);
-        }
-      }
-      this.#requireTransactionCanContinue();
-    } catch (error) {
-      let compensationError: unknown;
-      while (this._children.length > start) {
-        const child = this._children.pop();
-        const originalStatus = originalStatuses[this._children.length - start];
-        // Detached first: a deferred compensation destructs only a child
-        // with no parent (ADR-0218 rule 7).
-        if (child?._parent === this) child._parent = null;
-        if (child !== undefined && originalStatus !== undefined) {
-          // Compensate every child; keep only the first failure.
-          const failure = compensateAutoConstruct(child, originalStatus);
-          compensationError ??= failure;
-        }
-      }
-      try {
-        for (const transfer of [...transfers].reverse()) transfer.rollback();
-      } finally {
-        this.#admit();
-        this.#endMembershipTransaction(false);
-      }
-      if (compensationError !== undefined) {
-        throw new ContainerRollbackError(error, compensationError);
-      }
-      throw error;
-    }
-    let commitError: Error | undefined;
-    for (const transfer of transfers) {
-      const error = captureParentTransferCommit(transfer);
-      commitError ??= error;
-    }
-    // Admitted after the old parents' detach commits (COMP-006, spec/06 §4.3 rule 2).
-    this.#admit();
+      },
+      unplace: (child) => removeAttached(this._children, child, this),
+      autoConstruct: (child) => this._maybeAutoConstruct(child),
+      stage: (child) => this.#stage([child]),
+      admit: () => this.#admit(),
+      join: (child) => this.#joinIfPending(child),
+    });
     this.#populated = true;
-    try {
+    this.#membership.publishAndEnd(() => {
       candidates.forEach((child) => {
         const index = this._children.findIndex((candidate) => candidate === child);
         if (index >= start) {
@@ -884,12 +697,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
           );
         }
       });
-      if (commitError !== undefined) throw commitError;
-    } catch (error) {
-      this.#endMembershipTransaction(false);
-      throw error;
-    }
-    this.#endMembershipTransaction();
+    }, commitError);
   }
 
   // ── Private helpers ───────────────────────────────────────────────────────
@@ -937,7 +745,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     // documented refusal (chapter 01 §4).
     if (
       this.status === ConstructionStatus.Disposed ||
-      (value !== null && this.#disposePending())
+      (value !== null && this.#membership.disposePending)
     ) {
       return new Error("Cannot change the selection while the container is disposing");
     }
@@ -958,7 +766,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
    */
   #deliverSelection(value: VM | null, requireConstructed: boolean): void {
     if (this.#uncommitted || this.status === ConstructionStatus.Disposed) return;
-    if (value !== null && (this.#disposePending() || !this.#isSelectableMember(value))) return;
+    if (value !== null && (this.#membership.disposePending || !this.#isSelectableMember(value))) return;
     // Rule 8: a delivery while Destructing is dropped (ADR-0188).
     if (value !== null && this.status === ConstructionStatus.Destructing) return;
     if (value !== null && requireConstructed && value.status !== ConstructionStatus.Constructed) {
@@ -974,7 +782,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
    * admitted member or is Disposed (ADR-0189).
    */
   #applySelectorResult(value: VM): void {
-    if (this.#uncommitted || this.#disposePending() || !this.#isSelectableMember(value)) return;
+    if (this.#uncommitted || this.#membership.disposePending || !this.#isSelectableMember(value)) return;
     this.#commitCurrent(value);
   }
 

@@ -79,7 +79,7 @@ class ComponentVM(_ComponentVMBase):
     ) -> ComponentVM:
         """Construct a :class:`ComponentVM` from keyword options in one call.
 
-        An additive alternative to :meth:`builder` (ADR-0055 / VMX-020).
+        An additive alternative to :meth:`builder` (ADR-0055; spec/10-builders.md §7).
         Delegates to :class:`ComponentVMBuilder`, so required-field validation
         (``BuilderValidationError`` on a missing ``name``/``hub``/``dispatcher``)
         and the resulting VM are identical to the fluent path.
@@ -210,7 +210,7 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
     ) -> ComponentVMOf[M]:
         """Construct a :class:`ComponentVMOf` from keyword options in one call.
 
-        An additive alternative to :meth:`builder` (ADR-0055 / VMX-020).
+        An additive alternative to :meth:`builder` (ADR-0055; spec/10-builders.md §7).
         Delegates to :class:`ComponentVMOfBuilder`, so required-field validation
         (``BuilderValidationError`` on a missing ``name``/``hub``/``dispatcher``)
         and the resulting VM are identical to the fluent path. ``model`` is a

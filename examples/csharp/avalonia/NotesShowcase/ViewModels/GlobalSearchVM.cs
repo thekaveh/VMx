@@ -20,7 +20,6 @@ namespace NotesShowcase.ViewModels;
 public sealed class GlobalSearchVM : ComponentVMBase
 {
     private readonly INoteRepository _repo;
-    private readonly IDispatcher _dispatcher;
     private readonly int _pageSize;
     private readonly SearchableState<string> _search;
     private readonly TokenPagedComposition<NoteVM, SearchCursor> _paged;
@@ -42,7 +41,6 @@ public sealed class GlobalSearchVM : ComponentVMBase
         : base(name, hint, hub, dispatcher, onConstruct: null, onDestruct: null)
     {
         _repo = repo;
-        _dispatcher = dispatcher;
         _pageSize = pageSize;
         _search = new SearchableState<string>(
             items: () => new[] { "global-search" },
@@ -120,7 +118,7 @@ public sealed class GlobalSearchVM : ComponentVMBase
             .Select(model => OwnResult(
                 NoteVM.Builder()
                     .Name($"global-{model.Id}")
-                    .Services(Hub, _dispatcher)
+                    .Services(Hub, Dispatcher)
                     .Model(model)
                     .Build(),
                 term))

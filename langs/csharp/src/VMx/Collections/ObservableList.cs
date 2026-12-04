@@ -183,11 +183,7 @@ public sealed class ObservableList<T> :
     /// </summary>
     public void ReplaceAll(IEnumerable<T> items)
     {
-#if NET8_0_OR_GREATER
-        ArgumentNullException.ThrowIfNull(items);
-#else
-        if (items is null) throw new ArgumentNullException(nameof(items));
-#endif
+        ThrowHelper.ThrowIfNull(items, nameof(items));
         var snapshot = new List<T>(items);
         int oldCount = _items.Count;
         if (oldCount == 0 && snapshot.Count == 0) return;

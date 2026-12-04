@@ -39,7 +39,8 @@ public sealed class ModeledCrudCommands<M, VM> : IDisposable
     /// the Update and Delete commands so a bound button's enabled state refreshes
     /// the moment the selection changes — otherwise the predicate
     /// (<c>current() is not null</c>) has no way to raise
-    /// <see cref="ICommand.CanExecuteChanged"/> and the button goes stale (VMX-011).
+    /// <see cref="ICommand.CanExecuteChanged"/> and the button goes stale
+    /// (spec/06-composite-vm.md §7).
     /// </param>
     public ModeledCrudCommands(
         Func<VM?> current,

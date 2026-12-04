@@ -1,5 +1,4 @@
 using VMx.Components;
-using VMx.Services;
 
 namespace VMx.Composites;
 
@@ -14,25 +13,11 @@ namespace VMx.Composites;
 public sealed class CompositeVM<VM> : CompositeVMBase<VM>, ICompositeVM<VM>
     where VM : class, IComponentVM
 {
-    private readonly Func<IEnumerable<VM>>? _childrenFactory;
-    private bool _populated;
+    private readonly LazyPopulation<VM> _population;
 
-    private CompositeVM(
-        string name,
-        string hint,
-        IMessageHub hub,
-        IDispatcher dispatcher,
-        bool asyncSelection,
-        bool autoConstructOnAdd,
-        Func<IEnumerable<VM>>? childrenFactory,
-        Action? onConstruct,
-        Action? onDestruct,
-        Func<IEnumerable<VM>, VM?>? currentSelector,
-        Action<VM?>? onCurrentChanged,
-        ChildOrder destructOrder)
-        : base(name, hint, hub, dispatcher, asyncSelection, autoConstructOnAdd, onConstruct, onDestruct, currentSelector, onCurrentChanged, destructOrder)
+    internal CompositeVM(CompositeVMOptions<VM> state) : base(state)
     {
-        _childrenFactory = childrenFactory;
+        _population = new LazyPopulation<VM>(state.Children);
     }
 
     /// <summary>Returns a new empty builder for <see cref="CompositeVM{VM}"/>.</summary>
@@ -48,43 +33,8 @@ public sealed class CompositeVM<VM> : CompositeVMBase<VM>, ICompositeVM<VM>
     /// to the fluent path.
     /// </summary>
     public static CompositeVM<VM> Create(CompositeVMOptions<VM> options)
-    {
-        var b = CompositeVMBuilder<VM>.Empty
-            .Hint(options.Hint)
-            .AsyncSelection(options.AsyncSelection)
-            .AutoConstructOnAdd(options.AutoConstructOnAdd)
-            .DestructOrder(options.DestructOrder);
-        if (options.Name is not null) b = b.Name(options.Name);
-        if (options.Hub is not null) b = b.OptionHub(options.Hub);
-        if (options.Dispatcher is not null) b = b.OptionDispatcher(options.Dispatcher);
-        if (options.Children is not null) b = b.Children(options.Children);
-        if (options.Current is not null) b = b.Current(options.Current);
-        if (options.OnCurrentChanged is not null) b = b.OnCurrentChanged(options.OnCurrentChanged);
-        if (options.OnConstruct is not null) b = b.OnConstruct(options.OnConstruct);
-        if (options.OnDestruct is not null) b = b.OnDestruct(options.OnDestruct);
-        return b.Build();
-    }
-
-    /// <summary>Internal factory called by the builder.</summary>
-    internal static CompositeVM<VM> Create(
-        string name,
-        string hint,
-        IMessageHub hub,
-        IDispatcher dispatcher,
-        bool asyncSelection,
-        bool autoConstructOnAdd,
-        Func<IEnumerable<VM>>? childrenFactory,
-        Action? onConstruct,
-        Action? onDestruct,
-        Func<IEnumerable<VM>, VM?>? currentSelector,
-        Action<VM?>? onCurrentChanged,
-        ChildOrder destructOrder)
-        => new(name, hint, hub, dispatcher, asyncSelection, autoConstructOnAdd, childrenFactory, onConstruct, onDestruct, currentSelector, onCurrentChanged, destructOrder);
+        => new CompositeVMBuilder<VM>(options with { Hint = options.Hint ?? "" }).Build();
 
     /// <inheritdoc/>
-    protected override void PopulateChildren()
-    {
-        if (_populated || _childrenFactory is null) return;
-        AttachPopulation(_childrenFactory(), () => _populated = true);
-    }
+    protected override void PopulateChildren() => _population.Populate(AttachPopulation);
 }

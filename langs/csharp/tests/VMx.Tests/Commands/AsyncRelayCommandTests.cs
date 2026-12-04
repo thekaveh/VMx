@@ -1,3 +1,4 @@
+using System.Reactive;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Reflection;
@@ -311,5 +312,30 @@ public class AsyncRelayCommandTests
             .GetValue(command)!;
         errors.IsDisposed.Should().BeTrue();
         dispose.Should().NotThrow("all terminal cleanup completed before rethrowing");
+    }
+
+    [Fact]
+    public void Triggers_Are_Immutable_Per_Builder_Step()
+    {
+        var first = new Subject<Unit>();
+        var second = new Subject<Unit>();
+        var withFirst = AsyncRelayCommand.Builder().Triggers(first);
+        var withBoth = withFirst.Triggers(second);
+        using var fromWithFirst = withFirst.Build();
+        using var fromWithBoth = withBoth.Build();
+        var firstNotifications = 0;
+        var bothNotifications = 0;
+        fromWithFirst.CanExecuteChanged += (_, _) => firstNotifications++;
+        fromWithBoth.CanExecuteChanged += (_, _) => bothNotifications++;
+
+        first.OnNext(Unit.Default);
+
+        firstNotifications.Should().Be(1);
+        bothNotifications.Should().Be(1);
+
+        second.OnNext(Unit.Default);
+
+        firstNotifications.Should().Be(1, "the earlier builder step never gained the second trigger");
+        bothNotifications.Should().Be(2);
     }
 }

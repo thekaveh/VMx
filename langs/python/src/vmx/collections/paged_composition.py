@@ -186,7 +186,7 @@ class PagedComposition(Pageable, Generic[TVM]):
 
         The backing Subject is sealed behind ``as_observable`` so external
         subscribers can only subscribe — never ``on_next``/``dispose`` the
-        internal stream (VMX-013).
+        internal stream.
         """
         return self._prop_changed.pipe(ops.as_observable())
 

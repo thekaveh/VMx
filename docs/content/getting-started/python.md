@@ -2,8 +2,10 @@
 
 This tutorial walks you through building viewmodels with the VMx Python library.
 You will build a `ComponentVMOf[UserModel]`, a `RelayCommand` with a reactive
-trigger, and a `CompositeVM[TabVM]` with tab selection — all in a Python REPL,
-script, or test.
+trigger, and a tab composite with tab selection — all in a Python REPL,
+script, or test. The code blocks form one program in page order. Option A and Option B
+of section 3.3.2 are alternatives, and the later blocks use the hub and dispatcher of
+Option A.
 
 > For the contracts behind each type, see the [component
 > family](../primitives/viewmodel-families/component-family.md), [command
@@ -31,8 +33,9 @@ ______________________________________________________________________
 
 ## 3.3.2. Wire Up `MessageHub` And `RxDispatcher`
 
-Every viewmodel needs two services: a hub that carries messages between
-viewmodels and a dispatcher that knows about your event loop or UI thread.
+The viewmodels in this tutorial need two services: a hub that carries messages
+between viewmodels and a dispatcher that knows about your event loop or UI
+thread.
 
 ### 3.3.2.1. Option A — Immediate (Console / Synchronous Tests)
 
@@ -108,9 +111,6 @@ class UserModel:
     name: str
     email: str
 
-hub: MessageHub[Message] = MessageHub()
-dispatcher = RxDispatcher.immediate()
-
 # Build the viewmodel — every builder setter returns a NEW builder (immutable).
 user_vm: ComponentVMOf[UserModel] = (
     ComponentVMOf[UserModel].builder()
@@ -162,7 +162,7 @@ user_vm.model = UserModel("Alice Smith", "asmith@example.com")
 # stdout: "Model updated → Alice Smith"
 
 print(user_vm.modeled_hint)  # "Alice Smith"  (modeled_hinter result)
-print(user_vm.status)        # ConstructionStatus.CONSTRUCTED
+print(user_vm.status.name)  # CONSTRUCTED
 ```
 
 > See the [component family](../primitives/viewmodel-families/component-family.md)
@@ -231,7 +231,7 @@ save_command.dispose()
 
 ______________________________________________________________________
 
-## 3.3.5. Build A `CompositeVM[TabVM]`
+## 3.3.5. Build A Tab Composite
 
 `CompositeVM[VM]` owns an ordered child collection and a `current` selection.
 Children are provided by a factory callable that runs lazily on the first
@@ -242,15 +242,12 @@ from dataclasses import dataclass
 
 from vmx.components import ComponentVMOf
 from vmx.composites import CompositeVM
-from vmx.messages import Message, PropertyChangedMessage
+from vmx.messages import PropertyChangedMessage, when_property_changed
 from vmx.services import MessageHub, RxDispatcher
 
 @dataclass(frozen=True)
 class TabModel:
     title: str
-
-hub: MessageHub[Message] = MessageHub()
-dispatcher = RxDispatcher.immediate()
 
 # Build two tab children — they share the same hub and dispatcher.
 tab1: ComponentVMOf[TabModel] = (
@@ -275,26 +272,22 @@ tabs: CompositeVM[ComponentVMOf[TabModel]] = (
     .name("tab-bar")
     .services(hub, dispatcher)
     .children(lambda: [tab1, tab2])
-    .on_construct(lambda: print("tab-bar ready"))
+    .on_construct(lambda: print("tab-bar constructing"))
     .build()
 )
 
 # Watch for current-selection changes via the hub.
-def on_message(msg: Message) -> None:
-    if (
-        isinstance(msg, PropertyChangedMessage)
-        and msg.sender is tabs
-        and msg.property_name == "current"
-    ):
-        title = tabs.current.model.title if tabs.current else "(none)"
-        print(f"Selected tab: {title}")
+def on_current(_: PropertyChangedMessage[object]) -> None:
+    title = tabs.current.model.title if tabs.current else "(none)"
+    print(f"Selected tab: {title}")
 
 
-hub.messages.subscribe(on_message)
+when_property_changed(hub, tabs, "current").subscribe(on_current)
 
-# construct() cascades: the composite constructs itself then each child.
+# The hook runs while the composite is Constructing. Each child then
+# constructs, and the composite becomes Constructed after the last child.
 tabs.construct()
-# stdout: "tab-bar ready"
+# stdout: "tab-bar constructing"
 
 # Select a tab — publishes PropertyChangedMessage for "current" and
 # sets child.is_current.
@@ -313,29 +306,28 @@ ______________________________________________________________________
 
 ## 3.3.6. Lifecycle And Cleanup
 
-Every VM has five lifecycle states. Four of them form a reversible cycle,
-`DESTRUCTED → CONSTRUCTING → CONSTRUCTED → DESTRUCTING → DESTRUCTED`. The fifth
-state, `DISPOSED`, is terminal.
+The VMs in this tutorial have five lifecycle states. Four of them form a
+reversible cycle, `DESTRUCTED → CONSTRUCTING → CONSTRUCTED → DESTRUCTING → DESTRUCTED`. The fifth state, `DISPOSED`, is terminal.
 
 ```python
 from vmx.lifecycle.status import ConstructionStatus
 
-print(user_vm.status)    # ConstructionStatus.CONSTRUCTED  (after construct())
+print(user_vm.status.name)  # CONSTRUCTED  (after construct())
 
 # reconstruct() is destruct() + construct() in a single call. It is only valid
 # from CONSTRUCTED (can_reconstruct() is True iff status == CONSTRUCTED); it
 # round-trips through DESTRUCTED and back to CONSTRUCTED.
 user_vm.reconstruct()
-print(user_vm.status)    # ConstructionStatus.CONSTRUCTED
+print(user_vm.status.name)  # CONSTRUCTED
 
 # destruct() transitions back to DESTRUCTED and runs on_destruct.
 user_vm.destruct()
-print(user_vm.status)    # ConstructionStatus.DESTRUCTED
+print(user_vm.status.name)  # DESTRUCTED
 
 # dispose() is terminal and idempotent. Calling construct() or destruct() on a
 # disposed VM raises StatusTransitionError.
 user_vm.dispose()
-print(user_vm.status)    # ConstructionStatus.DISPOSED
+print(user_vm.status.name)  # DISPOSED
 
 # CompositeVM.dispose() disposes children, then itself.
 tabs.dispose()
@@ -366,6 +358,9 @@ Use `observe_on` from `reactivex.operators` to marshal:
 ```python
 import reactivex.operators as ops
 
+# Stub for your UI code: replace it with the label update.
+def update_label(msg: PropertyChangedMessage[object]) -> None: ...
+
 hub.messages.pipe(
     ops.filter(lambda msg: isinstance(msg, PropertyChangedMessage)),
     ops.observe_on(dispatcher.foreground),   # marshal to UI scheduler
@@ -386,6 +381,10 @@ profile_vm: ComponentVMOf[UserModel] = (
     .services(hub, dispatcher)
     .build()
 )
+
+# Stub for your data access: replace it with a real load.
+def load_from_database() -> UserModel:
+    return UserModel("Loaded", "loaded@example.com")
 
 def apply_remote_data(data: UserModel) -> None:
     profile_vm.model = data
@@ -411,72 +410,13 @@ for teardown guidance.
 
 ### 3.3.7.1. Start And Cancel An Async Resource From Synchronous Code
 
-You can call `load_command.execute()` when no asyncio loop runs on the
-caller's thread. In that case, VMx starts the resource operation on its shared
-daemon loop. A later `cancel()` call invalidates the resource state
-synchronously. It then posts native task and future work to that operation
-loop. Thus the command can settle after the state changes.
-
-This recipe requires source 3.29.0 or later. PyPI 3.23.0 does not include this
-operation-loop behavior. [Installation](../installation.md) shows how to
-install the source line from a checkout.
-
-```python
-import asyncio
-import threading
-
-from vmx import (
-    NULL_DISPATCHER,
-    AsyncResourceStatus,
-    AsyncResourceVM,
-    Message,
-    MessageHub,
-)
-
-started = threading.Event()
-cancelled = threading.Event()
-
-
-async def load_report() -> str:
-    started.set()
-    never_ready: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-    try:
-        return await never_ready
-    except asyncio.CancelledError:
-        cancelled.set()
-        raise
-
-
-hub: MessageHub[Message] = MessageHub()
-report = AsyncResourceVM(
-    name="report",
-    loader=load_report,
-    hub=hub,
-    dispatcher=NULL_DISPATCHER,
-)
-
-report.load_command.execute()
-assert started.wait(3)
-report.cancel()
-assert report.state.status is AsyncResourceStatus.IDLE
-assert cancelled.wait(3)
-
-report.dispose()
-hub.dispose()
-```
-
-The corresponding
-[`langs/python/tests/unit/state/test_async_resource_threading.py`](../../../langs/python/tests/unit/state/test_async_resource_threading.py)
-also records the loop used for task cancellation, future completion, and late
-callback registration. State and cleanup notifications are not automatically
-UI-dispatched. For caller-owned loops, stop admissions, cancel, and drain while
-the loop can still run before closing it; closed-loop pending work cannot be
-completed by VMx. Do not close VMx's shared daemon loop. See the
-[central asyncio ownership guidance](../primitives/services-messages-dispatching.md#669-python-asyncio-dispatcher-ownership).
+The no-loop start and cancel behavior, its source-version floor, and a complete
+program are in
+[Services, Messages & Dispatching](../primitives/services-messages-dispatching.md#6691-async-resource-operation-loops).
 
 > See [Services, Messages &
 > Dispatching](../primitives/services-messages-dispatching.md) for the
-> `THR-001..THR-004` conformance rules.
+> foreground rules for property and collection changes.
 
 ______________________________________________________________________
 
@@ -490,6 +430,7 @@ ______________________________________________________________________
 | Commands             | [Command Families](../primitives/command-families.md)                                          |
 | Component contract   | [Component Family](../primitives/viewmodel-families/component-family.md)                       |
 | Composite contract   | [Composite Family](../primitives/viewmodel-families/composite-family.md)                       |
+| Type choice          | [Choosing A Type](../primitives/viewmodel-families/choosing-a-type.md)                         |
 | Builders & tree      | [Builders, Collections & Tree Utilities](../primitives/builders-collections-tree-utilities.md) |
 | Architecture         | [Architecture Map](../architecture/index.md)                                                   |
 | Python status        | [Python Flavor](../flavors/python.md)                                                          |

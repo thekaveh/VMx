@@ -113,23 +113,25 @@ TypeScript, and Swift only.
 
 ## 8.5.3. Run It
 
-=== "Smoke"
+Run these commands from the repository root:
 
-    ```bash
-    cargo run --locked --manifest-path examples/rust/tui/notes-showcase/Cargo.toml -- --smoke
-    ```
+- Smoke run:
 
-=== "Tests"
+  ```bash
+  cargo run --locked --manifest-path examples/rust/tui/notes-showcase/Cargo.toml -- --smoke
+  ```
 
-    ```bash
-    cargo test --locked --manifest-path examples/rust/tui/notes-showcase/Cargo.toml
-    ```
+- Tests:
 
-=== "Interactive"
+  ```bash
+  cargo test --locked --manifest-path examples/rust/tui/notes-showcase/Cargo.toml
+  ```
 
-    ```bash
-    cargo run --locked --manifest-path examples/rust/tui/notes-showcase/Cargo.toml
-    ```
+- Interactive run:
+
+  ```bash
+  cargo run --locked --manifest-path examples/rust/tui/notes-showcase/Cargo.toml
+  ```
 
 ## 8.5.4. MVVM Boundary
 

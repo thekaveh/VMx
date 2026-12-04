@@ -28,6 +28,7 @@ COPIED_COUNT_PATHS = (
     "langs/*/README.md",
     "docs/content",
     "docs/maintenance/2026-07-16-rust-capability-parity.md",
+    "examples/*.md",
 )
 # Whitespace-normalized variants that the line-based grep cannot see, such as a
 # count split across a wrapped line or a "451/451" or "451 of 451" ratio.
@@ -38,6 +39,8 @@ WRAPPED_COUNT = re.compile(
     r"|\b\d+\s+(?:additional\s+)?THEME\s+scenario\s+IDs\b"
     # Spelled-out THEME counts; numeric "230 library + 5 THEME" history notes stay.
     r"|\b(?i:one|two|three|four|five|six|seven|eight|nine|ten)\s+`?THEME\b"
+    # A THEME ID range such as THEME-001..005 encodes the THEME count.
+    r"|\bTHEME-\d{3}`?\s*(?:\.\.|-|\u2013|to)\s*`?(?:THEME-)?\d{3}\b"
     r"|\(0001\s*(?:\.\.|-|\u2013)\s*\d{4}\)"
     r"|\bADR-0001\s*(?:\.\.|-|\u2013|to)\s*(?:ADR-)?\d{4}\b"
 )
@@ -82,6 +85,9 @@ def test_copied_count_guard_rejects_known_count_shapes() -> None:
         "the five `THEME-00x` scenarios",
         "Four UI-backed examples cover the five THEME scenarios.",
         "Architecture Decision Records (0001-0204)",
+        "THEME-001..005",
+        "`THEME-001..THEME-005`",
+        "`THEME-001`..`THEME-005`",
     ):
         assert WRAPPED_COUNT.search(" ".join(sample.split())), sample
     for sample in ("184 ADRs", "the 456-ID conformance catalog", "**456 total**", "(456 IDs)"):
@@ -118,6 +124,67 @@ def test_compatibility_matrix_preserves_complete_3_22_source_ranges() -> None:
         f"3.22.0{en}3.23.0",
         f"0.24.0{en}0.26.0",
     ]
+
+
+CHANGELOG_SPEC_RE = re.compile(
+    r"[Ii]mplements (?:all \d+ conformance IDs from |the |a subset of )?"
+    r"`?spec[- ]v?(\d+)\.(\d+)\.\d+"
+)
+MATRIX_FLAVORS = ("python", "csharp", "typescript", "swift", "rust")
+
+
+def _matrix_rows() -> list[list[str]]:
+    matrix = (ROOT / "compatibility-matrix.md").read_text(encoding="utf-8")
+    rows = []
+    for line in matrix.splitlines():
+        if re.match(r"^\| \d+\.\d+\.x", line):
+            rows.append([cell.strip() for cell in line.strip().strip("|").split("|")])
+    return rows
+
+
+def test_compatibility_matrix_has_a_row_for_every_changelog_spec_line() -> None:
+    matrix_spec_lines = {re.sub(r"\[\^.*", "", row[0]) for row in _matrix_rows()}
+    named: set[str] = set()
+    for changelog in (ROOT / "langs").glob("*/CHANGELOG.md"):
+        for major, minor in CHANGELOG_SPEC_RE.findall(changelog.read_text(encoding="utf-8")):
+            named.add(f"{major}.{minor}.x")
+
+    assert named - matrix_spec_lines == set()
+
+
+def test_compatibility_matrix_marks_the_newest_installable_version_per_flavor() -> None:
+    def version_key(version: str) -> tuple[int, ...]:
+        return tuple(int(part) for part in version.split("."))
+
+    newest: dict[str, str] = {}
+    for row in _matrix_rows():
+        for flavor, cell in zip(MATRIX_FLAVORS, row[1:], strict=True):
+            for mark in re.findall(r"\(([^)]*installable[^)]*)\)", cell):
+                versions = re.findall(r"\d+\.\d+\.\d+", mark) or re.findall(
+                    r"\d+\.\d+\.\d+", re.sub(r"\([^)]*\)", "", cell)
+                )
+                for version in versions:
+                    if flavor not in newest or version_key(version) > version_key(newest[flavor]):
+                        newest[flavor] = version
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## 2.", 1)[1].split("\n## ", 1)[0]
+    published: dict[str, str] = {}
+    labels = {
+        "python": "Python",
+        "csharp": "C#",
+        "typescript": "TypeScript",
+        "swift": "Swift",
+        "rust": "Rust",
+    }
+    for flavor, label in labels.items():
+        row = next(line for line in section.splitlines() if line.startswith(f"| {label} "))
+        match = re.search(r"\d+\.\d+\.\d+", row.split("|")[2])
+        if match:
+            published[flavor] = match.group(0)
+
+    assert {flavor: newest.get(flavor) for flavor in published} == published
+    assert not set(newest) - set(published)
 
 
 def test_rust_threading_claim_has_paired_dispatch_and_real_thr_002() -> None:

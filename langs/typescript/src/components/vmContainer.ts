@@ -33,7 +33,8 @@ export function deliverCollectionChanged(
 
 /**
  * The ref-counted collection-change batch shared by CompositeVMBase and
- * GroupVM (spec v1.1, COMP-013, GRP-006). It owns the batch depth and the
+ * GroupVM (spec/06-composite-vm.md §4.1, spec/07-group-vm.md §5;
+ * COMP-013, GRP-006). It owns the batch depth and the
  * dirty flag; each container member only forwards here. A change inside an
  * open batch only marks it dirty; the outermost close delivers one `reset`
  * if any change occurred.

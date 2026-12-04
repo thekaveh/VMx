@@ -5,7 +5,6 @@ using System.Reactive.Subjects;
 using System.Runtime.ExceptionServices;
 using VMx.Commands;
 using VMx.Components;
-using VMx.Composites;
 using VMx.Internal;
 using VMx.Lifecycle;
 

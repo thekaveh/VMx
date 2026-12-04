@@ -32,8 +32,9 @@ flavor. Array- or indexer-style aliases are also available where shown.
 The keyed serviced type inherits this ordered shape. Host-specific conveniences
 also remain available: C# `Insert`, Python integer/slice `MutableSequence`
 operations and `reverse`, TypeScript `pop` and `splice`, and Swift
-`removeLast` and Equatable value removal. Rust has no positional insert on
-serviced collections.
+`removeLast` and Equatable value removal. Swift and Rust serviced collections
+have no positional insert; the separate `ObservableList` type in each flavor
+has one.
 
 ## 7.7.3. Keyed Serviced Collections
 

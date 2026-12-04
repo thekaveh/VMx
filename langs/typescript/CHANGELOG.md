@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ForwardingVMBase` is exported from the root. It is the shared base of
+  `ForwardingComponentVM` and `ForwardingCompositeVM`, and it defines their
+  eleven construction, destruction, reconstruction and selection forwarders
+  once (#2452). The base derives from `ComponentVMBase`, so both decorators
+  stay in that chain, and their behavior does not change.
 - Root exports for the public types that the declarations use (#1888).
   `ContainerRollbackError` is now exported as a class (spec/06 §4.2, ADR-0218),
   so a caller can catch it with `instanceof`. `FieldValidator`, `ModelValidator`,
@@ -154,6 +159,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The five built-in commands of `ComponentVMBase` (`selectCommand`, `deselectCommand`,
+  `selectNextCommand`, `selectPreviousCommand` and `reconstructCommand`) are built on
+  their first read instead of in the constructor (#1609). Each getter returns the same
+  instance, and a command read after disposal is disposed. The predicates, tasks and
+  triggers are unchanged, and a view-model whose commands are never read holds none.
+
 - The `hub` parameter of `whenPropertyChanged` and `propertyValueChangedMessagesFor`
   is typed `Pick<IMessageHub, "messages">`. The private `IHubLike` interfaces that
   the declarations named are removed. The shape is the same, so no caller changes
@@ -242,6 +253,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   that passed before still passes. `$id` and `$schema-version` are unchanged,
   and `parseConsumerConformance` still rejects duplicate IDs.
 
+- `RelayCommand` and `RelayCommandOf<T>` delegate to one internal class
+  (#1887). A subclass that overrides `canExecute` or `raiseCanExecuteChanged`
+  no longer changes `execute` or the trigger wiring, because the public
+  methods call the shared core directly. A subclass that only adds members is
+  unaffected.
+
 ### Deprecated
 
 - The owning-parent members of `CompositeVMBase` (`owner`, `ownerParent`,
@@ -253,6 +270,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   raw constructor then falls back to a private hub that no application observer
   sees. That overload is `@deprecated`; pass both, or build through
   `HierarchicalVMBuilder`. `@thekaveh/vmx` 4.0 requires them (ADR-0009, #665).
+- `ComponentVMBase._setIsCurrent` and the protected `_abandonChildTransition` are
+  `@deprecated`. VMx containers commit and publish a flag change through
+  `_commitIsCurrent` and `_publishIsCurrent`, and they stop a child transition
+  through `_beginDisposeCascade`. No public replacement exists, and removal is
+  tracked with #690 (#1891).
 
 ### Fixed
 
@@ -266,6 +288,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (spec/21 §6.2, ADR-0261, #1907, `COL-075`). A failed compensation rejects with
   `ContainerRollbackError`. Before, the earlier items stayed `Constructed` outside
   `items`.
+
+- `ContainerRollbackError` says what failed in its message. A token-paged load or
+  refresh throws it as well as the container mutations, so the message is now
+  "Lifecycle operation failed and its compensation also failed" (it was "Container
+  mutation failed and lifecycle compensation also failed") (ADR-0261, #2306). The
+  fields are unchanged.
 
 - `NotificationVM` contains its timer failures (ADR-0257, `NOTIF-021`, #1875). A
   failing `Pending` subscriber or `PropertyChanged` handler at auto-dismiss or on
@@ -644,10 +672,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   If a `keys2` subscriber changes the entries, `keys1` then lists only the keys
   that the entries use.
 
-- The locked ESLint dependency graph now uses `minimatch` 11.0.3 through an
-  `overrides` entry. This removes the glob-pattern denial-of-service advisory
-  GHSA-g3hv-75wg-m249. ESLint and typescript-eslint still declare `minimatch`
-  `^10`, and no 10.x release has the fix.
+- The locked ESLint dependency graph now uses `minimatch` 11.0.10 through an
+  `overrides` entry. This removes the glob-pattern denial-of-service advisories
+  GHSA-g3hv-75wg-m249 and GHSA-cf2h-pxjq-68xw (#2413). ESLint and
+  typescript-eslint still declare `minimatch` `^10`, and no 10.x release has the
+  fix.
 
 - `CompositeVM` and `GroupVM` `add`, `insert` and `setAt` throw
   `Error("child must not be null")` for a `null` or `undefined` child and
@@ -858,6 +887,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the parent-transfer units and the `FormVM` clone diagnostics and structural
   equality moved to internal modules under `src/components/` and `src/forms/`.
   Behavior, spec text and the public API do not change (#1886).
+- The source and unit-test files whose names spelled `Vm` now spell `VM`, for
+  example `formVM.ts` and `groupVM.test.ts`, and so do their declaration chunks
+  (`formVM-<hash>.d.ts`). The public API and the package exports do not change
+  (#1893).
 
 ## [3.30.0] — 2026-10-16
 

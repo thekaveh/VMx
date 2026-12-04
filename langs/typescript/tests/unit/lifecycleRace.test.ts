@@ -11,19 +11,7 @@ import {
   MessageHub,
   RxDispatcher,
 } from "../../src/index.js";
-
-class DeferredScheduler {
-  readonly #work: Array<() => void> = [];
-
-  schedule(work: () => void): { unsubscribe(): void } {
-    this.#work.push(work);
-    return { unsubscribe() {} };
-  }
-
-  runAll(): void {
-    for (const work of this.#work) work();
-  }
-}
+import { DeferredScheduler } from "../support/helpers.js";
 
 describe("ComponentVM – dispose during in-flight background construct", () => {
   it("does not resurrect the VM or publish post-dispose status messages", () => {

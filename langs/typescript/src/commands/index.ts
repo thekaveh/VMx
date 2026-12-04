@@ -9,6 +9,7 @@ export {
   AsyncRelayCommand,
   AsyncRelayCommandBuilder,
 } from "./asyncRelayCommand.js";
+export type { AsyncTask } from "./asyncRelayCommand.js";
 export { CompositeCommand } from "./compositeCommand.js";
 export {
   DecoratorCommand,

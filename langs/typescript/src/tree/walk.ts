@@ -1,7 +1,7 @@
 /**
  * walk / find / walkExpanded — depth-first pre-order tree traversal.
  *
- * See spec/13-tree-utilities.md (UTIL-001..003, EXP-005).
+ * See spec/13-tree-utilities.md, the UTIL IDs and EXP-005 in spec/12-conformance.md.
  */
 import type { IExpandable } from "../capabilities/expansion.js";
 import { hasCapability } from "../capabilities/registry.js";
@@ -103,7 +103,7 @@ function _closeIterators(stack: Iterator<ComponentVMBase>[], raised: boolean): v
 
 /**
  * The typed accessor an aggregate VM exposes for tree traversal — its component
- * slots in declaration order. VMX-023: walking via this method (instead of
+ * slots in declaration order. Walking via this method (instead of
  * reflecting over `component${i}` name strings bounded at 6) keeps traversal
  * correct for any arity, including a future AggregateVM7+.
  */
