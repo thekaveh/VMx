@@ -172,6 +172,8 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ### Changed
 
+- Internal: the one-step is-current setter, the builder `Parent(...)` setters and their fields, and the unused `ToIntermediate` are removed. No public member changes (#1935).
+
 - Internal refactor with no public change: the mutation scope of
   `ServicedObservableCollection`, the membership subscription of the
   serviced, composite and group types, the owner-chain walk and the lazy

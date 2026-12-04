@@ -134,39 +134,48 @@ below for them.
 
 ### Changed
 
+- Internal: the `isinstance(index, slice)` branches of four `__getitem__` methods, which had the same result as the other branch, are removed. The overloads stay. No public member changes (#1935).
+
 - The development drain bound is opt-in (ADR-0256, #1910). `MessageHub` takes a
   keyword-only `development_diagnostics` option, and its default `None` enables
   the bound only under `python -X dev` (`sys.flags.dev_mode`). An ordinary run,
   with or without `-O`, no longer raises or drops a finite transaction of more
   than 10,000 messages. Pass `development_diagnostics=True` to keep the bound,
   for example where a test relies on it to detect a publish cycle.
+
 - Disposing a live `CompositeCommand`, `DecoratorCommand` or
   `ConfirmationDecoratorCommand` now emits one `can_execute_changed`
   notification to the wrapper's own subscribers, as TypeScript and Swift do
   (#1459, spec/04 §8.4). Subscribers of the inner command receive nothing, and
   the inner stream's completion still passes through the wrapper stream.
+
 - The construct walk of a composite or group now counts members only
   (ADR-0186, spec/06 §5.1, #1313). It checks membership before it starts or
   joins a child, and again after the child settles. A child that a removal or
   a failed add takes out during the walk does not roll the container back, and
   the walk does not construct a snapshot child removed before it reaches it.
   `COMP-047` and `GRP-015` cover the four removal cases.
+
 - A `set_model` or deny made in the caller's own approval pre-publication
   window no longer waits for another thread's publication scope. It is queued
   at once (ADR-0215, spec/20 §5.5, #1426).
+
 - A non-strict `FormVM` update no longer compares the model with the snapshot
   (ADR-0216, spec/20 §5.2, `FORM-045`, #1355). A non-strict `set_model` runs
   the equality once, and a non-strict deny not at all.
+
 - `ObservableDictionary.add` raises `ValueError`, not `KeyError`, for a key
   pair that is already present (#1308, ADR-0214, `COL-071`). This is the
   duplicate-key type of `KeyedServicedObservableCollection`. The call changes
   nothing and emits nothing. Code that catches `KeyError` from a duplicate
   `add` must catch `ValueError`; `get` still raises `KeyError` for an absent
   key pair.
+
 - A refused child `select()` or `deselect()` now changes nothing and raises
   nothing (ADR-0188, spec/05 §6, #1424). Before, it raised inside the caller's
   own uncommitted membership transaction and while disposal of the composite
   was pending.
+
 - A `CollectionChangedMessage` from a `CompositeVM` or `GroupVM` now carries
   the container's `name` as its `sender_name` (#1309, ADR-0194). Before, it
   carried the runtime type name, such as `CompositeVM`. A hub filter on that
@@ -174,6 +183,7 @@ below for them.
   collections and dictionaries keep their type name. `sender_name` is now a
   keyword-only field. When it is not given, it defaults to the sender's type
   name. An explicit empty name, such as a container named `""`, stays empty.
+
 - **BREAKING:** `MessageHub`, `MessageHubProto` and `TransactionalMessageHubProto`
   now default their type argument to `Message` (ADR-0231, #1903). A bare
   annotation, parameter or construction means `MessageHub[Message]`, so the

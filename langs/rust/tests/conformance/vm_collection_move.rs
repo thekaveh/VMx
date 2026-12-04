@@ -220,7 +220,7 @@ fn move_after_dispose_is_rejected() {
     assert_eq!(group.items(), vec![c, d]);
 }
 
-/// PROP-004 — container collection messages carry the container's name.
+/// Container collection messages carry the container's name.
 #[test]
 fn container_collection_messages_carry_the_container_name() {
     let hub = MessageHub::new();
