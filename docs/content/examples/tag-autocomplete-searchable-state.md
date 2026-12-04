@@ -23,7 +23,14 @@ If suggestions also depend on mutable state inside tag viewmodels, map an
 `AggregateChangeStream` to the search source signal. The aggregate owns dynamic
 member observation; search owns only its subscription to the resulting pulse.
 
-## 8.8.3. Where To Verify
+## 8.8.3. Where It Lives
+
+- C#: `examples/csharp/avalonia/NotesShowcase/ViewModels/NoteFormVM.cs`, member `_tagSearch`
+- Python: `examples/python/textual/notes_showcase/src/notes_showcase/viewmodels/note_form_vm.py`, member `_tag_search`
+- TypeScript: `examples/typescript/react/notes-showcase/src/viewmodels/noteFormVM.ts`, member `#tagSearch`
+- Swift: `examples/swift/notes-showcase/Sources/NotesShowcaseCore/ViewModels/NoteFormVM.swift`, member `_tagSearch`
+
+## 8.8.4. Where To Verify
 
 - Primitive guide:
   [State & Reactive Helpers](../primitives/state-reactive-helpers.md)

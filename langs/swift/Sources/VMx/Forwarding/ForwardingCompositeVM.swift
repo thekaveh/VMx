@@ -77,12 +77,8 @@ open class ForwardingCompositeVM<Child: ComponentVMBase>: CompositeVM<Child> {
         _wrapped._notifyPropertyChanged(propertyName)
     }
 
-    // The parent flips the flag on the decorator it holds; route it to the
+    // The parent commits the flag on the decorator it holds; route it to the
     // wrapped composite so `isCurrent` (which reads `_wrapped`) stays truthful.
-    override func _setIsCurrent(_ value: Bool) {
-        _wrapped._setIsCurrent(value)
-    }
-
     override func _commitIsCurrent(_ value: Bool) -> Bool {
         _wrapped._commitIsCurrent(value)
     }

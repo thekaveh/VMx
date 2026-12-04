@@ -93,7 +93,7 @@ tabs = (
 
 # 4. Transition the lifecycle from DESTRUCTED → CONSTRUCTED before use.
 tabs.construct()
-print(tabs.status)  # ConstructionStatus.CONSTRUCTED
+print(tabs.status.name)  # CONSTRUCTED
 
 tabs.current = settings
 print(tabs.current.model.title)  # "Settings"
@@ -137,6 +137,7 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 | `ComponentVMOf[M]`                                | Leaf viewmodel with a typed model                                                   |
 | `ReadonlyComponentVMOf[M]`                        | Leaf VM with read-only model                                                        |
 | `CompositeVM[VM]` / `CompositeVMOf[M,VM]`         | Ordered collection + current slot                                                   |
+| `FilteredCompositeVM[VM]` | Filtered, cursor-owning view over a source composite (spec/06) |
 | `GroupVM[VM]`                                     | Collection without current selection                                                |
 | `ChildOrder`                                      | Group/composite `destruct_order(...)` option: `INSERTION` (default) or `REVERSE`    |
 | `VmCollectionProto[VM]`                           | Shared group/composite collection + atomic move                                     |
@@ -169,7 +170,9 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 | `HierarchicalVM[TModel, TVM]`                     | Recursive tree VM with key-aware `attach_many`                                      |
 | `TreeSelection[TVM]`                              | One current node per tree; clears when the node leaves the tree         |
 | `TreeStructureChangedMessage`                     | Tree-structural-change notification                                     |
+| `DiscriminatorVM[TKey]` | Single active-key coordinator (spec/22) |
 | `FormVM[TM]`                                      | Snapshot/revert form lifecycle                                          |
+| `ModalVM[T]` | Result-bearing modal viewmodel base (spec/19) |
 | `DialogService` / `NullDialogService`             | File/confirm/notify dialogs + null                                      |
 | `ServicedObservableCollection[T]`                 | Complete local-before-hub mutation surface                              |
 | `KeyedServicedObservableCollection[TKey, T]`      | Ordered serviced surface plus captured-key index                        |

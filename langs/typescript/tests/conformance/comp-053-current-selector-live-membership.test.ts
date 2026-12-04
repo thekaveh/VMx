@@ -15,23 +15,7 @@ import {
   MessageHub,
   RxDispatcher,
 } from "../../src/index.js";
-
-class DeferredScheduler {
-  #work: Array<() => void> = [];
-
-  schedule(work: () => void): { unsubscribe(): void } {
-    this.#work.push(work);
-    return { unsubscribe() {} };
-  }
-
-  runAll(): void {
-    while (this.#work.length > 0) {
-      const batch = this.#work;
-      this.#work = [];
-      for (const work of batch) work();
-    }
-  }
-}
+import { DeferredScheduler } from "../support/helpers.js";
 
 function fixture() {
   const bg = new DeferredScheduler();

@@ -1,4 +1,4 @@
-import { config, Observable, Subscriber, Subscription } from "rxjs";
+import { Observable, Subscriber, Subscription } from "rxjs";
 import { describe, expect, it } from "vitest";
 import {
   AggregateChangeReason,
@@ -16,6 +16,7 @@ import type {
   AggregateChange,
   ObservableMembershipSource,
 } from "../../src/index.js";
+import { withUnhandledErrors } from "../support/helpers.js";
 
 class BodyError extends Error {}
 class DeliveryError extends Error {}
@@ -617,10 +618,7 @@ describe("AGCH-010", () => {
     const ownedAggregate = aggregate(ownedSource);
     const safe: AggregateChange<Item>[] = [];
     const late: AggregateChange<Item>[] = [];
-    const unhandled: unknown[] = [];
-    const previousUnhandled = config.onUnhandledError;
-    config.onUnhandledError = (error) => unhandled.push(error);
-    try {
+    const unhandled = await withUnhandledErrors(() => {
       let throwOnce = true;
       ownedAggregate.observe().subscribe((change) => {
         if (!throwOnce || change.reason !== AggregateChangeReason.Item) return;
@@ -633,20 +631,17 @@ describe("AGCH-010", () => {
       });
       ownedAggregate.observe().subscribe((change) => safe.push(change));
       owned.changes.emit();
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(unhandled).toHaveLength(1);
-      expect(reasons(safe)).toEqual([
-        AggregateChangeReason.Item,
-        AggregateChangeReason.Membership,
-      ]);
-      expect(reasons(late)).toEqual([AggregateChangeReason.Initial]);
-      expect(owned.changes.unsubscribeCount).toBe(0);
-      reentrantAdded.changes.emit();
-      expect(safe.at(-1)?.item).toBe(reentrantAdded);
-      expect(late.at(-1)?.item).toBe(reentrantAdded);
-    } finally {
-      config.onUnhandledError = previousUnhandled;
-    }
+    });
+    expect(unhandled).toHaveLength(1);
+    expect(reasons(safe)).toEqual([
+      AggregateChangeReason.Item,
+      AggregateChangeReason.Membership,
+    ]);
+    expect(reasons(late)).toEqual([AggregateChangeReason.Initial]);
+    expect(owned.changes.unsubscribeCount).toBe(0);
+    reentrantAdded.changes.emit();
+    expect(safe.at(-1)?.item).toBe(reentrantAdded);
+    expect(late.at(-1)?.item).toBe(reentrantAdded);
     ownedAggregate.dispose();
     ownedAggregate.dispose();
     const envelopesBeforeDisposedActivity = safe.length + late.length;

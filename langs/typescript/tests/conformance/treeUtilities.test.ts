@@ -1,7 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
   MessageHub,
-  RxDispatcher,
   ComponentVM,
   CompositeVM,
   AggregateVM2,
@@ -15,11 +14,10 @@ import {
   find,
 } from "../../src/index.js";
 import type { IDispatcher } from "../../src/index.js";
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
-function makeHub() { return new MessageHub(); }
-function makeDisp() { return RxDispatcher.immediate(); }
 function makeChild(hub: MessageHub, name: string) {
-  return ComponentVM.builder().name(name).services(hub, makeDisp()).build();
+  return ComponentVM.builder().name(name).services(hub, makeDispatcher()).build();
 }
 
 // ---------------------------------------------------------------------------
@@ -29,7 +27,7 @@ function makeChild(hub: MessageHub, name: string) {
 describe("UTIL-001", () => {
   it("walk yields root then descendants in DFS pre-order", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
 
     const leaf1 = makeChild(hub, "leaf1");
     const leaf2 = makeChild(hub, "leaf2");
@@ -66,7 +64,7 @@ describe("UTIL-001", () => {
 describe("UTIL-002", () => {
   it("walk skips empty aggregate slots", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
 
     const c1 = makeChild(hub, "c1");
     const c2 = makeChild(hub, "c2");
@@ -101,7 +99,7 @@ describe("UTIL-002", () => {
 describe("UTIL-002 (AggregateVM6 reachability)", () => {
   it("walk visits component_6 slot on AggregateVM6", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
 
     const c1 = makeChild(hub, "c1");
     const c2 = makeChild(hub, "c2");
@@ -138,7 +136,7 @@ describe("UTIL-002 (AggregateVM6 reachability)", () => {
 describe("UTIL-003", () => {
   it("find returns first matching node and short-circuits", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
 
     const c1 = makeChild(hub, "c1");
     const c2 = makeChild(hub, "c2");
@@ -209,7 +207,7 @@ class _Arity7Aggregate extends ComponentVMBase {
 describe("VMX-023", () => {
   it("walk descends into aggregate slots via components() even beyond arity 6", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const slots = Array.from({ length: 7 }, (_, i) =>
       makeChild(hub, `c${String(i + 1)}`),
     );

@@ -582,6 +582,54 @@ See [State & Reactive Helpers](state-reactive-helpers.md#653-async-resource-stat
 for acquisition ownership and the [Disposal Contract](disposal-contract.md) for
 terminal cleanup.
 
+This recipe requires source 3.29.0 or later. PyPI 3.23.0 does not include this
+operation-loop behavior. [Installation](../installation.md) shows how to install
+the source line from a checkout.
+
+```python
+import asyncio
+import threading
+
+from vmx import (
+    NULL_DISPATCHER,
+    AsyncResourceStatus,
+    AsyncResourceVM,
+    Message,
+    MessageHub,
+)
+
+started = threading.Event()
+cancelled = threading.Event()
+
+
+async def load_report() -> str:
+    started.set()
+    never_ready: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+    try:
+        return await never_ready
+    except asyncio.CancelledError:
+        cancelled.set()
+        raise
+
+
+hub: MessageHub[Message] = MessageHub()
+report = AsyncResourceVM(
+    name="report",
+    loader=load_report,
+    hub=hub,
+    dispatcher=NULL_DISPATCHER,
+)
+
+report.load_command.execute()
+assert started.wait(3)
+report.cancel()
+assert report.state.status is AsyncResourceStatus.IDLE
+assert cancelled.wait(3)
+
+report.dispose()
+hub.dispose()
+```
+
 ## 6.6.10. Common Pitfalls
 
 - Treating the hub like a replaying event store. It is hot and current-subscriber

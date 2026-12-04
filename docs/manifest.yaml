@@ -14,7 +14,7 @@ sections:
     source: docs/content/installation.md
   - id: quickstart
     number: "3"
-    title: Quickstart
+    title: Getting Started
     children:
       - id: quickstart-overview
         number: "3.1"
@@ -40,10 +40,6 @@ sections:
         number: "3.6"
         title: Getting Started with VMx — Rust
         source: docs/content/getting-started/rust.md
-      - id: upgrading-typescript
-        number: "3.7"
-        title: Upgrading TypeScript and React Consumers
-        source: docs/content/getting-started/upgrading-typescript.md
   - id: core-concepts
     number: "4"
     title: Core Concepts
@@ -88,56 +84,60 @@ sections:
             number: "6.2.1"
             title: ViewModel Families
             source: docs/content/primitives/viewmodel-families/index.md
-          - id: component-family
+          - id: choosing-a-type
             number: "6.2.2"
+            title: Choosing A Type
+            source: docs/content/primitives/viewmodel-families/choosing-a-type.md
+          - id: component-family
+            number: "6.2.3"
             title: Component Family
             source: docs/content/primitives/viewmodel-families/component-family.md
           - id: aggregate-family
-            number: "6.2.3"
+            number: "6.2.4"
             title: Aggregate Family
             source: docs/content/primitives/viewmodel-families/aggregate-family.md
           - id: group-family
-            number: "6.2.4"
+            number: "6.2.5"
             title: Group Family
             source: docs/content/primitives/viewmodel-families/group-family.md
           - id: composite-family
-            number: "6.2.5"
+            number: "6.2.6"
             title: Composite Family
             source: docs/content/primitives/viewmodel-families/composite-family.md
           - id: hierarchical-family
-            number: "6.2.6"
+            number: "6.2.7"
             title: Hierarchical Family
             source: docs/content/primitives/viewmodel-families/hierarchical-family.md
           - id: forwarding-wrapper-family
-            number: "6.2.7"
+            number: "6.2.8"
             title: Forwarding & Wrapper Family
             source: docs/content/primitives/viewmodel-families/forwarding-wrapper-family.md
           - id: specialized-viewmodels
-            number: "6.2.8"
+            number: "6.2.9"
             title: Specialized ViewModels & Coordinators
             children:
               - id: specialized-overview
-                number: "6.2.8.1"
+                number: "6.2.9.1"
                 title: Specialized ViewModels & Coordinators
                 source: docs/content/primitives/viewmodel-families/specialized/index.md
               - id: form-vm
-                number: "6.2.8.2"
+                number: "6.2.9.2"
                 title: FormVM
                 source: docs/content/primitives/viewmodel-families/specialized/form-vm.md
               - id: discriminator-vm
-                number: "6.2.8.3"
+                number: "6.2.9.3"
                 title: DiscriminatorVM
                 source: docs/content/primitives/viewmodel-families/specialized/discriminator-vm.md
               - id: notification-vm
-                number: "6.2.8.4"
+                number: "6.2.9.4"
                 title: NotificationVM
                 source: docs/content/primitives/viewmodel-families/specialized/notification-vm.md
               - id: confirmation-vm
-                number: "6.2.8.5"
+                number: "6.2.9.5"
                 title: ConfirmationVM
                 source: docs/content/primitives/viewmodel-families/specialized/confirmation-vm.md
               - id: modal-vm
-                number: "6.2.8.6"
+                number: "6.2.9.6"
                 title: ModalVM
                 source: docs/content/primitives/viewmodel-families/specialized/modal-vm.md
       - id: command-families
@@ -168,6 +168,10 @@ sections:
         number: "6.9"
         title: VM Collection Contract
         source: docs/content/primitives/vm-collection-contract.md
+      - id: patterns-and-anti-patterns
+        number: "6.10"
+        title: Patterns And Anti-Patterns
+        source: docs/content/primitives/patterns-and-anti-patterns.md
   - id: flavors
     number: "7"
     title: Language Flavors
@@ -292,6 +296,10 @@ sections:
         number: "9.12"
         title: SwiftUI Integration
         source: docs/content/integration/swiftui.md
+      - id: upgrading-typescript
+        number: "9.13"
+        title: Upgrading TypeScript and React Consumers
+        source: docs/content/getting-started/upgrading-typescript.md
   - id: specification-conformance
     number: "10"
     title: Specification & Conformance

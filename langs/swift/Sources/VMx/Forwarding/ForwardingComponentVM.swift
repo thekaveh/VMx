@@ -76,10 +76,6 @@ open class ForwardingComponentVM<Model>: ComponentVMOf<Model> {
         _wrapped._notifyPropertyChanged(propertyName)
     }
 
-    override func _setIsCurrent(_ value: Bool) {
-        _wrapped._setIsCurrent(value)
-    }
-
     override func _commitIsCurrent(_ value: Bool) -> Bool {
         _wrapped._commitIsCurrent(value)
     }

@@ -39,7 +39,7 @@ public sealed record TreeStructureChangedMessage(
     /// <remarks>
     /// Reads <see cref="IComponentVM.Name"/> when the source implements
     /// <see cref="IComponentVM"/> (the canonical case), matching Python
-    /// (`hierarchical_vm.py`) and TypeScript (`hierarchicalVm.ts`) which both
+    /// (`hierarchical_vm.py`) and TypeScript (`hierarchicalVM.ts`) which both
     /// emit the VM's configured name. Falls back to the runtime type name
     /// for the rare case where a non-VM source is supplied.
     /// </remarks>

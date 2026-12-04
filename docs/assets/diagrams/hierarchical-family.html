@@ -83,13 +83,13 @@
   <main>
     <header>
       <div class="header-row"><div class="pulse-dot"></div><h1>Hierarchical Family Map</h1></div>
-      <p class="subtitle">recursive ownership, key-aware batch hydration, and parent/depth/path invariants</p>
+      <p class="subtitle">recursive structure, key-aware batch hydration, and parent/depth/path invariants</p>
     </header>
     <div class="diagram">
       <div class="svg-frame">
 <svg xmlns="http://www.w3.org/2000/svg" width="1720" height="1040" viewBox="0 0 1720 1040" role="img" aria-labelledby="diagram-title diagram-description" style="font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;">
   <title id="diagram-title">Hierarchical Family Map</title>
-  <desc id="diagram-description">recursive ownership, key-aware batch hydration, and parent/depth/path invariants</desc>
+  <desc id="diagram-description">recursive structure, key-aware batch hydration, and parent/depth/path invariants</desc>
   <defs>
     <style>
       text { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace; }
@@ -104,7 +104,7 @@
   <rect width="100%" height="100%" fill="#020617"/>
   <rect width="100%" height="100%" fill="url(#grid)"/>
   <text x="40" y="54" fill="#f8fafc" font-size="28" font-weight="700" text-anchor="start">Hierarchical Family Map</text>
-  <text x="40" y="82" fill="#94a3b8" font-size="15" font-weight="400" text-anchor="start">recursive ownership, key-aware batch hydration, and parent/depth/path invariants</text>
+  <text x="40" y="82" fill="#94a3b8" font-size="15" font-weight="400" text-anchor="start">recursive structure, key-aware batch hydration, and parent/depth/path invariants</text>
   <polyline points="420,226 500,226" fill="none" stroke="#22d3ee" stroke-width="2.2" marker-end="url(#arrowhead)"/>
 <polyline points="750,226 830,226" fill="none" stroke="#a78bfa" stroke-width="2.2" marker-end="url(#arrowhead)"/>
 <polyline points="1080,226 1160,226" fill="none" stroke="#fb7185" stroke-width="2.2" marker-end="url(#arrowhead)"/>
@@ -148,7 +148,7 @@
 <rect x="150" y="482" width="300" height="116" rx="8" fill="#0f172a"/>
 <rect x="150" y="482" width="300" height="116" rx="8" fill="rgba(6, 78, 59, 0.4)" stroke="#34d399" stroke-width="1.8"/>
 <text x="300" y="510" fill="#f8fafc" font-size="18" font-weight="700" text-anchor="middle">Materialize children</text>
-<text x="300" y="536" fill="#cbd5e1" font-size="13" font-weight="400" text-anchor="middle">factory resolves child models</text>
+<text x="300" y="536" fill="#cbd5e1" font-size="13" font-weight="400" text-anchor="middle">factory returns child nodes</text>
 <text x="300" y="555" fill="#cbd5e1" font-size="13" font-weight="400" text-anchor="middle">TVM node projection</text>
 <text x="300" y="574" fill="#cbd5e1" font-size="13" font-weight="400" text-anchor="middle">lazy boundary stays explicit</text>
 <rect x="520" y="482" width="300" height="116" rx="8" fill="#0f172a"/>
@@ -219,7 +219,7 @@
           <div class="card-dot cyan"></div>
           <h2>Recursive contract</h2>
         </div>
-        <ul><li>Each node owns its model and same-family child nodes.</li><li>Parent, depth, path, root, and leaf facts are built into the primitive.</li><li>Cycle protection keeps tree mutation safe.</li></ul>
+        <ul><li>Each node owns its model; the consumer owns child lifetimes.</li><li>Parent, depth, path, root, and leaf facts are built into the primitive.</li><li>Cycle protection keeps tree mutation safe.</li></ul>
       </section>
       <section class="card">
         <div class="card-header">

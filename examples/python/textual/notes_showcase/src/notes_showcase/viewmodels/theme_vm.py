@@ -25,8 +25,9 @@ Implements the surface defined in
 Every effective mutation publishes a :class:`ThemeChangedMessage` carrying the
 prior and the freshly-adopted :class:`ThemeModel`. The base
 ``ComponentVMOf._set_model`` continues to publish its standard
-``PropertyChangedMessage("model")`` so generic adapters (the property bridge,
-the status bar) keep working without ThemeVM-specific code.
+``PropertyChangedMessage("model")`` on the hub and to emit ``model`` on
+``property_changed``. The property bridge reads that stream and the status bar
+reads the hub, so both keep working without ThemeVM-specific code.
 
 Wire-up (VMX-129):
     :class:`WorkspaceVM` owns a ``ThemeVM`` as a sibling of the six aggregate

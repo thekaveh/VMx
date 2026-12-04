@@ -40,9 +40,11 @@ public enum ContainerOwnershipError: Error {
     case attachmentFailed(Error)
 }
 
-/// The inner error of `ContainerOwnershipError.attachmentFailed` when a
-/// failed add, insert, index replacement or population also fails its
-/// lifecycle compensation (spec/06 §4.2, ADR-0218). It keeps both failures.
+/// Thrown when a lifecycle operation fails and its compensation also fails, so
+/// the exact rollback cannot finish (spec/06 §4.2, ADR-0218). A failed add,
+/// insert, index replacement or population carries it as the inner error of
+/// `ContainerOwnershipError.attachmentFailed`. A token-paged load or refresh
+/// with auto-construct throws it directly (ADR-0261). It keeps both failures.
 public struct ContainerRollbackError: Error, CustomStringConvertible {
     /// The failure that started the rollback.
     public let originalError: Error
@@ -50,7 +52,7 @@ public struct ContainerRollbackError: Error, CustomStringConvertible {
     public let compensationError: Error
 
     public var description: String {
-        "container change failed: \(originalError); "
+        "lifecycle operation failed: \(originalError); "
             + "lifecycle compensation also failed: \(compensationError)"
     }
 }
@@ -463,7 +465,7 @@ final class LifecycleDeferral {
     private var callback: ((Bool) -> Void)?
     private let resume: (@escaping () -> Void) -> Void
 
-    init(resume: @escaping (@escaping () -> Void) -> Void = { $0() }) {
+    init(resume: @escaping (@escaping () -> Void) -> Void) {
         self.resume = resume
     }
 
@@ -1133,13 +1135,11 @@ open class ComponentVMBase {
     private var ownedCleanups: [() throws -> Void] = []
     /// Member VMs registered through `ownMember`, in registration order.
     private var ownedMembers: [ComponentVMBase] = []
-    /// Set under `lifecycleLock` when disposal starts, at the entry of
-    /// `_disposeAtHookBoundary(children:)`, before the child cascade. Every
-    /// `dispose()` path reaches it. From then on `ownMember` disposes a new
+    /// Set under `lifecycleLock` when the base disposal starts, at the entry of
+    /// `_disposeAtHookBoundary(children:)`, before the cascade over children and
+    /// members. Every `dispose()` path reaches it. From then on a re-entrant or
+    /// concurrent `dispose()` returns at once, and `ownMember` disposes a new
     /// member at once (spec/02 §7.1).
-    private var disposeEntered = false
-    /// Set when this base `dispose()` body starts, before the member
-    /// cascade, so a re-entrant or concurrent `dispose()` returns at once.
     private var baseDisposeStarted = false
 
     private final class LifecyclePublication {
@@ -1222,11 +1222,53 @@ open class ComponentVMBase {
 
     // ── Built-in commands ───────────────────────────────────────────────
 
-    public private(set) var selectCommand: RelayCommand
-    public private(set) var deselectCommand: RelayCommand
-    public private(set) var selectNextCommand: RelayCommand
-    public private(set) var selectPreviousCommand: RelayCommand
-    public private(set) var reconstructCommand: RelayCommand
+    // Each built-in command is built by its getter on the first read, under `lifecycleLock` (#1609). A command that was
+    // never read has no storage value.
+    internal var builtSelectCommand: RelayCommand?
+    internal var builtDeselectCommand: RelayCommand?
+    internal var builtSelectNextCommand: RelayCommand?
+    internal var builtSelectPreviousCommand: RelayCommand?
+    internal var builtReconstructCommand: RelayCommand?
+
+    public var selectCommand: RelayCommand {
+        builtCommand(
+            \.builtSelectCommand,
+            task: { [weak self] in self?.select() },
+            predicate: { [weak self] in self?.canSelect() ?? false },
+            selectionDriven: true
+        )
+    }
+
+    public var deselectCommand: RelayCommand {
+        builtCommand(
+            \.builtDeselectCommand,
+            task: { [weak self] in self?.deselect() },
+            predicate: { [weak self] in self?.canDeselect() ?? false },
+            selectionDriven: true
+        )
+    }
+
+    /// `selectNext` / `selectPrevious` keep permanently-false predicates: canonical parity with the other flavors, which
+    /// expose them without parent enumeration in the baseline surface.
+    public var selectNextCommand: RelayCommand {
+        builtCommand(\.builtSelectNextCommand, task: nil, predicate: { false }, selectionDriven: false)
+    }
+
+    public var selectPreviousCommand: RelayCommand {
+        builtCommand(\.builtSelectPreviousCommand, task: nil, predicate: { false }, selectionDriven: false)
+    }
+
+    public var reconstructCommand: RelayCommand {
+        builtCommand(
+            \.builtReconstructCommand,
+            // `reconstruct()` is throwing (ADR-0053); the command is gated by
+            // `canReconstruct()` so it never throws when fired, and a command
+            // task has no error channel, so swallow with `try?`.
+            task: { [weak self] in try? self?.reconstruct() },
+            predicate: { [weak self] in self?.canReconstruct() ?? false },
+            selectionDriven: false
+        )
+    }
 
     // ── Construction ────────────────────────────────────────────────────
 
@@ -1247,60 +1289,40 @@ open class ComponentVMBase {
         self.onDestructCb = onDestruct
         self.background = background
 
-        // Capture the trigger publisher up front so it doesn't depend on
-        // `self` capture order during init.
-        let trigger = statusTriggerSubject.eraseToAnyPublisher()
-        let selectionTrigger = selectionTriggerSubject.eraseToAnyPublisher()
-
-        // Placeholders so phase-1 initialization completes; the real
-        // self-capturing commands are assigned immediately below.
-        self.selectCommand = RelayCommand(task: nil, predicate: nil, triggers: [])
-        self.deselectCommand = RelayCommand(task: nil, predicate: nil, triggers: [])
-        self.selectNextCommand = RelayCommand(
-            task: nil, predicate: { false }, triggers: []
-        )
-        self.selectPreviousCommand = RelayCommand(
-            task: nil, predicate: { false }, triggers: []
-        )
-        self.reconstructCommand = RelayCommand(task: nil, predicate: nil, triggers: [])
-
-        _rewireBuiltinCommands(trigger: trigger, selectionTrigger: selectionTrigger)
+        // The built-in commands are built by their getters on the first read (#1609).
     }
 
-    /// Replaces the placeholder commands with real ones wired to the
-    /// selection/lifecycle predicates and tasks per spec/05 §5, with the
-    /// status trigger driving `canExecuteChanged`. `selectNext` /
-    /// `selectPrevious` keep permanently-false predicates — canonical
-    /// parity with the other flavors, which expose them without parent
-    /// enumeration in the baseline surface.
-    private func _rewireBuiltinCommands(
-        trigger: AnyPublisher<Void, Never>,
-        selectionTrigger: AnyPublisher<Void, Never>
-    ) {
-        selectCommand = RelayCommand(
-            task: { [weak self] in self?.select() },
-            predicate: { [weak self] in self?.canSelect() ?? false },
-            triggers: [trigger, selectionTrigger]
-        )
-        deselectCommand = RelayCommand(
-            task: { [weak self] in self?.deselect() },
-            predicate: { [weak self] in self?.canDeselect() ?? false },
-            triggers: [trigger, selectionTrigger]
-        )
-        selectNextCommand = RelayCommand(
-            task: nil, predicate: { false }, triggers: [trigger]
-        )
-        selectPreviousCommand = RelayCommand(
-            task: nil, predicate: { false }, triggers: [trigger]
-        )
-        reconstructCommand = RelayCommand(
-            // `reconstruct()` is throwing (ADR-0053); the command is gated by
-            // `canReconstruct()` so it never throws when fired, and a command
-            // task has no error channel, so swallow with `try?`.
-            task: { [weak self] in try? self?.reconstruct() },
-            predicate: { [weak self] in self?.canReconstruct() ?? false },
-            triggers: [trigger]
-        )
+    /// Returns the built-in command in `slot`, and builds it on the first read (#1609). The build and the store run under
+    /// `lifecycleLock`, so concurrent first reads return one instance. A command built while the triggers are live is
+    /// wired to the status trigger, and to the selection trigger when it is selection-driven, as spec/05 §5 requires. A
+    /// command built after the triggers completed is disposed once the lock is released, so a first read after disposal
+    /// returns a disposed command. No user-supplied code runs under the lock.
+    private func builtCommand(
+        _ slot: ReferenceWritableKeyPath<ComponentVMBase, RelayCommand?>,
+        task: (() -> Void)?,
+        predicate: @escaping () -> Bool,
+        selectionDriven: Bool
+    ) -> RelayCommand {
+        lifecycleLock.lock()
+        if let existing = self[keyPath: slot] {
+            lifecycleLock.unlock()
+            return existing
+        }
+        var triggers: [AnyPublisher<Void, Never>] = []
+        if !triggersDisposed {
+            triggers.append(statusTriggerSubject.eraseToAnyPublisher())
+            if selectionDriven {
+                triggers.append(selectionTriggerSubject.eraseToAnyPublisher())
+            }
+        }
+        let command = RelayCommand(task: task, predicate: predicate, triggers: triggers)
+        let builtAfterDisposal = triggersDisposed
+        self[keyPath: slot] = command
+        lifecycleLock.unlock()
+        if builtAfterDisposal {
+            command.dispose()
+        }
+        return command
     }
 
     // ── Status ──────────────────────────────────────────────────────────
@@ -1315,11 +1337,6 @@ open class ComponentVMBase {
         lifecycleLock.lock()
         defer { lifecycleLock.unlock() }
         return _isCurrent
-    }
-
-    /// Internal setter used by containers to flip the flag.
-    func _setIsCurrent(_ value: Bool) {
-        if _commitIsCurrent(value) { _publishIsCurrent() }
     }
 
     /// Commits the flag and reserves its paired notification without invoking
@@ -2117,7 +2134,6 @@ open class ComponentVMBase {
             return
         }
         baseDisposeStarted = true
-        disposeEntered = true
         // A container's children first, then the members (spec/02 §7.1).
         let members = ownedMembers
         ownedMembers.removeAll()
@@ -2311,7 +2327,7 @@ open class ComponentVMBase {
             return member
         }
         lifecycleLock.lock()
-        let disposeNow = disposeEntered || disposalRequested || _status == .disposed
+        let disposeNow = baseDisposeStarted || disposalRequested || _status == .disposed
         if !disposeNow {
             ownedMembers.append(member)
         }
@@ -2733,6 +2749,12 @@ open class ComponentVMBase {
         lifecycleLock.lock()
         let shouldComplete = !triggersDisposed
         var shouldCompleteProperties = false
+        // The commands built so far. A getter that runs after this section sees `triggersDisposed` and builds its command
+        // disposed (#1609), so these are the only commands that need disposing here.
+        let builtCommands = [
+            builtSelectCommand, builtDeselectCommand, builtSelectNextCommand,
+            builtSelectPreviousCommand, builtReconstructCommand,
+        ].compactMap { $0 }
         if shouldComplete {
             triggersDisposed = true
             if activePropertyNotifications == 0 {
@@ -2751,11 +2773,9 @@ open class ComponentVMBase {
             }
         }
 
-        selectCommand.dispose()
-        deselectCommand.dispose()
-        selectNextCommand.dispose()
-        selectPreviousCommand.dispose()
-        reconstructCommand.dispose()
+        for command in builtCommands {
+            command.dispose()
+        }
     }
 
     private static var currentThreadID: UInt64 {

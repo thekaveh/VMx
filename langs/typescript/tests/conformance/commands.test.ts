@@ -2,12 +2,13 @@ import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { config, map, Subject, type Observable } from "rxjs";
+import { map, Subject, type Observable } from "rxjs";
 import {
   AsyncRelayCommand,
   RelayCommand,
   RelayCommandOf,
 } from "../../src/index.js";
+import { withUnhandledErrors } from "../support/helpers.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -755,20 +756,6 @@ describe("CMD-020", () => {
 // ---------------------------------------------------------------------------
 // CMD-021 — ADR-0191
 // ---------------------------------------------------------------------------
-
-/** Runs `act` with rxjs unhandled-error reports recorded, then drains them. */
-async function withUnhandledErrors(act: () => void): Promise<unknown[]> {
-  const unhandled: unknown[] = [];
-  const previous = config.onUnhandledError;
-  config.onUnhandledError = (error) => unhandled.push(error);
-  try {
-    act();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  } finally {
-    config.onUnhandledError = previous;
-  }
-  return unhandled;
-}
 
 interface RaisableCommand {
   readonly canExecuteChanged: Observable<void>;

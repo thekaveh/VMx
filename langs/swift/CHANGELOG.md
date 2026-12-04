@@ -166,6 +166,11 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Changed
 
+- The five built-in commands of `ComponentVMBase` (`selectCommand`, `deselectCommand`,
+  `selectNextCommand`, `selectPreviousCommand` and `reconstructCommand`) are built on
+  their first read instead of in `init` (#1609). The getters keep their names and types,
+  return the same instance on every read, and a command read after disposal is disposed.
+  The predicates, tasks and triggers are unchanged.
 - **BREAKING:** the `onDestruct` hook of every Swift builder, options struct
   and initializer is now `() throws -> Void` (#1599). The six builders'
   `onDestruct(_:)` setters, the `onDestruct` property and initializer
@@ -236,11 +241,26 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Fixed
 
+- `CompositeVM` and `GroupVM` guard their batch level and dirty flag with one lock,
+  so batches that open and close on several threads keep an exact level, and a
+  change that races the outermost close still produces its one reset (#2289; the
+  same race was fixed in C# by #1344). Before, two closes at once could leave the
+  level above zero, which suppressed later change notices.
+
+- A cancelled delayed action releases the captures it holds when it is cancelled,
+  not at its due time. This covers `DelayedTask` and the notification timers
+  (#2324). Before, a cancelled action stayed alive in the scheduler until its
+  due time. A cancelled action still never runs.
+
 - `TokenPagedComposition`: a load or refresh whose auto-construct fails throws the
   construct failure and destructs the items it constructed, in reverse order
   (spec/21 §6.2, ADR-0261, #1907, `COL-075`). A failed compensation throws
   `ContainerRollbackError`. Before, the earlier items stayed `constructed` outside
   `items`.
+
+- `ContainerRollbackError.description` no longer says "container change". A
+  token-paged load or refresh throws it too, so it now starts "lifecycle operation
+  failed: " (ADR-0261, #2306). The fields are unchanged.
 
 - An eager `HierarchicalVM` constructs its direct children through the
   child-transition walk (spec/02 §6.1, ADR-0189). A disposed child is skipped, so

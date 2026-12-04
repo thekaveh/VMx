@@ -11,13 +11,14 @@ import { NullMessageHub } from "../services/nullMessageHub.js";
 import { NullDispatcher } from "../services/nullDispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
+import { patchState } from "../builders/builderState.js";
 
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
 
 /**
  * Options for the additive {@link ComponentVM.create} construction form
- * (ADR-0055 / VMX-020). A one-call alternative to the fluent
+ * (ADR-0055; spec/10-builders.md §7). A one-call alternative to the fluent
  * {@link ComponentVMBuilder}.
  */
 export interface ComponentVMOptions {
@@ -73,74 +74,71 @@ export class ComponentVM extends ComponentVMBase {
 // Builder (colocated per Python flavor pattern)
 // ---------------------------------------------------------------------------
 
+interface ComponentVMBuilderState {
+  name: string | null;
+  hint: string;
+  hub: IMessageHub | null;
+  dispatcher: IDispatcher | null;
+  onConstruct: (() => void) | null;
+  onDestruct: (() => void) | null;
+  background: boolean;
+}
+
+function componentVMBuilderDefaults(): ComponentVMBuilderState {
+  return {
+    name: null,
+    hint: "",
+    hub: null,
+    dispatcher: null,
+    onConstruct: null,
+    onDestruct: null,
+    background: false,
+  };
+}
+
 export class ComponentVMBuilder {
-  #name: string | null = null;
-  #hint = "";
-  #hub: IMessageHub | null = null;
-  #dispatcher: IDispatcher | null = null;
-  #onConstruct: (() => void) | null = null;
-  #onDestruct: (() => void) | null = null;
-  #background = false;
+  #state: Readonly<ComponentVMBuilderState>;
 
   constructor(from?: ComponentVMBuilder) {
-    if (from) {
-      this.#name = from.#name;
-      this.#hint = from.#hint;
-      this.#hub = from.#hub;
-      this.#dispatcher = from.#dispatcher;
-      this.#onConstruct = from.#onConstruct;
-      this.#onDestruct = from.#onDestruct;
-      this.#background = from.#background;
-    }
+    this.#state = from ? from.#state : componentVMBuilderDefaults();
+  }
+
+  #with(patch: Partial<ComponentVMBuilderState>): ComponentVMBuilder {
+    const b = new ComponentVMBuilder();
+    b.#state = patchState(this.#state, patch);
+    return b;
   }
 
   name(value: string): ComponentVMBuilder {
-    const b = new ComponentVMBuilder(this);
-    b.#name = value;
-    return b;
+    return this.#with({ name: value });
   }
 
   hint(value: string): ComponentVMBuilder {
-    const b = new ComponentVMBuilder(this);
-    b.#hint = value;
-    return b;
+    return this.#with({ hint: value });
   }
 
   services(hub: IMessageHub, dispatcher: IDispatcher): ComponentVMBuilder {
-    const b = new ComponentVMBuilder(this);
-    b.#hub = hub;
-    b.#dispatcher = dispatcher;
-    return b;
+    return this.#with({ hub, dispatcher });
   }
 
   [optionHub](hub: IMessageHub): ComponentVMBuilder {
-    const b = new ComponentVMBuilder(this);
-    b.#hub = hub;
-    return b;
+    return this.#with({ hub });
   }
 
   [optionDispatcher](dispatcher: IDispatcher): ComponentVMBuilder {
-    const b = new ComponentVMBuilder(this);
-    b.#dispatcher = dispatcher;
-    return b;
+    return this.#with({ dispatcher });
   }
 
   onConstruct(cb: () => void): ComponentVMBuilder {
-    const b = new ComponentVMBuilder(this);
-    b.#onConstruct = cb;
-    return b;
+    return this.#with({ onConstruct: cb });
   }
 
   onDestruct(cb: () => void): ComponentVMBuilder {
-    const b = new ComponentVMBuilder(this);
-    b.#onDestruct = cb;
-    return b;
+    return this.#with({ onDestruct: cb });
   }
 
   background(value: boolean): ComponentVMBuilder {
-    const b = new ComponentVMBuilder(this);
-    b.#background = value;
-    return b;
+    return this.#with({ background: value });
   }
 
   /**
@@ -156,17 +154,18 @@ export class ComponentVMBuilder {
   }
 
   build(): ComponentVM {
-    if (isUnset(this.#name)) throw new BuilderValidationError("name");
-    if (isUnset(this.#hub) || isUnset(this.#dispatcher))
+    const s = this.#state;
+    if (isUnset(s.name)) throw new BuilderValidationError("name");
+    if (isUnset(s.hub) || isUnset(s.dispatcher))
       throw new BuilderValidationError("services");
     return new ComponentVM({
-      name: this.#name,
-      hint: this.#hint,
-      hub: this.#hub,
-      dispatcher: this.#dispatcher,
-      onConstruct: this.#onConstruct,
-      onDestruct: this.#onDestruct,
-      background: this.#background,
+      name: s.name,
+      hint: s.hint,
+      hub: s.hub,
+      dispatcher: s.dispatcher,
+      onConstruct: s.onConstruct,
+      onDestruct: s.onDestruct,
+      background: s.background,
     });
   }
 }

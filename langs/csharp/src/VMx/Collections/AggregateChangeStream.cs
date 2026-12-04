@@ -5,6 +5,7 @@ using System.Reactive.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using VMx.Components;
+using VMx.Internal;
 
 namespace VMx.Collections;
 
@@ -80,13 +81,8 @@ public sealed class AggregateChangeStream<T> : IDisposable
         IObservableMembershipSource<T> source,
         Func<T, IObservable<Unit>> observeItem)
     {
-#if NET8_0_OR_GREATER
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(observeItem);
-#else
-        if (source is null) throw new ArgumentNullException(nameof(source));
-        if (observeItem is null) throw new ArgumentNullException(nameof(observeItem));
-#endif
+        ThrowHelper.ThrowIfNull(source, nameof(source));
+        ThrowHelper.ThrowIfNull(observeItem, nameof(observeItem));
         _source = source;
         _observeItem = observeItem;
 
@@ -136,19 +132,10 @@ public sealed class AggregateChangeStream<T> : IDisposable
     /// </summary>
     public void Batch(Action action)
     {
-#if NET8_0_OR_GREATER
-        ArgumentNullException.ThrowIfNull(action);
-#else
-        if (action is null) throw new ArgumentNullException(nameof(action));
-#endif
+        ThrowHelper.ThrowIfNull(action, nameof(action));
         lock (_gate)
         {
-#if NET8_0_OR_GREATER
-            ObjectDisposedException.ThrowIf(_completed || _terminalError is not null, this);
-#else
-            if (_completed || _terminalError is not null)
-                throw new ObjectDisposedException(nameof(AggregateChangeStream<T>));
-#endif
+            ThrowHelper.ThrowIfDisposed(_completed || _terminalError is not null, this);
             _batchDepth++;
         }
 
@@ -640,11 +627,7 @@ public sealed class AggregateChangeStream<T> : IDisposable
 
     private IDisposable Subscribe(IObserver<AggregateChange<T>> observer, bool emitInitial)
     {
-#if NET8_0_OR_GREATER
-        ArgumentNullException.ThrowIfNull(observer);
-#else
-        if (observer is null) throw new ArgumentNullException(nameof(observer));
-#endif
+        ThrowHelper.ThrowIfNull(observer, nameof(observer));
         Registration? registration = null;
         Exception? terminalError;
         bool completed;

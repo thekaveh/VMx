@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   ConstructionStatus,
   MessageHub,
-  RxDispatcher,
   ComponentVM,
   ComponentVMOf,
   ReadonlyComponentVMOf,
@@ -13,9 +12,7 @@ import {
   ForwardingComponentVM,
   ViewModelType,
 } from "../../src/index.js";
-
-function makeHub() { return new MessageHub(); }
-function makeDisp() { return RxDispatcher.immediate(); }
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
 // ---------------------------------------------------------------------------
 // CVM-001
@@ -27,7 +24,7 @@ describe("CVM-001", () => {
     const vm = ComponentVMOf.builder<string>()
       .name("v")
       .model("m")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .build();
 
     const observed: ConstructionStatus[] = [];
@@ -52,7 +49,7 @@ describe("CVM-002", () => {
     const vm = ComponentVMOf.builder<string>()
       .name("v")
       .model("m1")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .build();
 
     const received: string[] = [];
@@ -78,7 +75,7 @@ describe("CVM-003", () => {
     const vm = ReadonlyComponentVMOf.builder<string>()
       .name("v")
       .model(m)
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .build();
 
     expect(vm.model).toBe(m);
@@ -103,7 +100,7 @@ describe("CVM-004", () => {
       .name("v")
       .model({ id: 7 })
       .modeledHinter((m) => `hint:${m.id}`)
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .build();
 
     const received: string[] = [];
@@ -129,7 +126,7 @@ describe("CVM-005", () => {
     const vm = ComponentVM.builder()
       .name("orig")
       .hint("h")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .build();
 
     expect(vm.name).toBe("orig");
@@ -150,7 +147,7 @@ describe("CVM-005", () => {
 describe("CVM-006", () => {
   it("SelectCommand can_execute reflects selection state", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const vm = ComponentVMOf.builder<string>()
       .name("v")
       .model("m")
@@ -180,7 +177,7 @@ describe("CVM-006", () => {
 describe("CVM-011", () => {
   it("select, the old child's deselect, add and remove re-raise the selection commands", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const a = ComponentVM.builder().name("a").services(hub, disp).build();
     const b = ComponentVM.builder().name("b").services(hub, disp).build();
     const parent = CompositeVM.builder<ComponentVM>()
@@ -239,7 +236,7 @@ class NotificationProbeVM extends ComponentVMBase {
   #value = 0;
 
   constructor(hub: MessageHub) {
-    super({ name: "probe", hint: "", hub, dispatcher: makeDisp() });
+    super({ name: "probe", hint: "", hub, dispatcher: makeDispatcher() });
   }
 
   get type(): ViewModelType {
@@ -378,7 +375,7 @@ describe("CVM-010", () => {
       .onModelChanged(() => {
         callbackCalls += 1;
       })
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .build();
     const hint = vm.modeledHint;
     const hinterCallsAfterBuild = hinterCalls;
@@ -422,7 +419,7 @@ describe("CVM-010", () => {
     const readonlyVm = ReadonlyComponentVMOf.builder<typeof model>()
       .name("readonly")
       .model(model)
-      .services(readonlyHub, makeDisp())
+      .services(readonlyHub, makeDispatcher())
       .build();
     const readonlyTrace: string[] = [];
     readonlyHub.messages.subscribe((message) => {
@@ -443,7 +440,7 @@ describe("CVM-010", () => {
     const wrapped = ComponentVMOf.builder<typeof model>()
       .name("wrapped")
       .model(model)
-      .services(wrappedHub, makeDisp())
+      .services(wrappedHub, makeDispatcher())
       .build();
     const forwarding = new ForwardingComponentVM(wrapped);
     const forwardedSenders: unknown[] = [];
@@ -476,7 +473,7 @@ describe("CVM-010", () => {
     const disposedVm = ComponentVMOf.builder<typeof model>()
       .name("disposed")
       .model(model)
-      .services(disposedHub, makeDisp())
+      .services(disposedHub, makeDispatcher())
       .build();
     const disposedHubNames: string[] = [];
     const disposedLocal: string[] = [];
@@ -499,7 +496,7 @@ describe("CVM-010", () => {
     const reentrantVm = ComponentVMOf.builder<typeof model>()
       .name("reentrant")
       .model(model)
-      .services(reentrantHub, makeDisp())
+      .services(reentrantHub, makeDispatcher())
       .build();
     let reentered = false;
     const reentrantTrace: string[] = [];
@@ -527,7 +524,7 @@ describe("CVM-010", () => {
 describe("VMX-006", () => {
   it("setting isCurrent after dispose leaks no PropertyChangedMessage", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const vm = ComponentVMOf.builder<string>()
       .name("v")
       .model("m")
@@ -541,8 +538,8 @@ describe("VMX-006", () => {
       if (m instanceof PropertyChangedMessage) propNames.push(m.propertyName);
     });
 
-    // Internal selection hook the parent normally drives.
-    vm._setIsCurrent(true);
+    // The two steps a composite runs for a selection change: commit, then publish.
+    if (vm._commitIsCurrent(true)) vm._publishIsCurrent();
 
     // spec/02 invariant 3 — Disposed is terminal: no PropertyChangedMessage leaks.
     expect(propNames).not.toContain("isCurrent");

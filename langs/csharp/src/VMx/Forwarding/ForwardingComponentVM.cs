@@ -11,7 +11,7 @@ namespace VMx.Forwarding;
 /// Every public member delegates to <see cref="_wrapped"/> by default.
 /// Subclasses override individual members to customize behaviour.
 ///
-/// See spec/09-forwarding.md §ForwardingComponentVM and FWD-001 through FWD-005 in spec/12-conformance.md.
+/// See spec/09-forwarding.md §1 and the FWD IDs in spec/12-conformance.md.
 /// </summary>
 /// <typeparam name="M">The model type.</typeparam>
 public abstract class ForwardingComponentVM<M> : IComponentVM<M>, IComponentVMInternals, IDisposable
@@ -149,9 +149,11 @@ public abstract class ForwardingComponentVM<M> : IComponentVM<M>, IComponentVMIn
     /// It is disposed when the wrapped VM is disposed, through any decorator or
     /// directly, or at once if the wrapped VM is already disposed (ADR-0151).
     /// </summary>
+    /// <exception cref="InvalidOperationException">The wrapped VM, followed through any VMx forwarding decorators, is not a VMx <c>ComponentVMBase</c>.</exception>
     protected T Own<T>(T resource) where T : IDisposable => _membership.Own(resource);
 
     /// <summary>Registers a cleanup action on the wrapped VM's terminal cleanup (ADR-0151).</summary>
+    /// <exception cref="InvalidOperationException">The wrapped VM, followed through any VMx forwarding decorators, is not a VMx <c>ComponentVMBase</c>.</exception>
     protected IDisposable Own(Action cleanup)
         => Own(System.Reactive.Disposables.Disposable.Create(cleanup));
 
@@ -162,6 +164,7 @@ public abstract class ForwardingComponentVM<M> : IComponentVM<M>, IComponentVMIn
     /// subscribers. After the wrapped VM is disposed, the call does nothing
     /// (#1352).
     /// </summary>
+    /// <exception cref="InvalidOperationException">The wrapped VM, followed through any VMx forwarding decorators, is not a VMx <c>ComponentVMBase</c>.</exception>
     protected void NotifyPropertyChanged(string propertyName) => _membership.NotifyPropertyChanged(propertyName);
 
     /// <summary>
@@ -169,6 +172,7 @@ public abstract class ForwardingComponentVM<M> : IComponentVM<M>, IComponentVMIn
     /// VM (#1352). After the wrapped VM is disposed, the call is a no-op
     /// (ADR-0223).
     /// </summary>
+    /// <exception cref="InvalidOperationException">The wrapped VM, followed through any VMx forwarding decorators, is not a VMx <c>ComponentVMBase</c>.</exception>
     protected void RaisePropertyChanged(string propertyName) => _membership.RaisePropertyChanged(propertyName);
 
     IParentCompositeVM? IComponentVMInternals.Parent => _membership.Parent;
@@ -176,8 +180,6 @@ public abstract class ForwardingComponentVM<M> : IComponentVM<M>, IComponentVMIn
     IComponentVM IComponentVMInternals.OwnershipIdentity => _membership.OwnershipIdentity;
 
     void IComponentVMInternals.SetParent(IParentCompositeVM? parent) => _membership.SetParent(parent);
-
-    void IComponentVMInternals.SetIsCurrent(bool value) => _membership.SetIsCurrent(value);
 
     bool IComponentVMInternals.CommitIsCurrent(bool value) => _membership.CommitIsCurrent(value);
 

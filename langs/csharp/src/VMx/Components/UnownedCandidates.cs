@@ -33,20 +33,9 @@ internal static class UnownedCandidates
             if (!seen.Add(identity)) continue;
             if (candidate.GetParent() is not null) continue;
             if (ComponentOwnership.IsInProgress(identity)) continue;
-            if (OwnsOnChain(parent, identity)) continue;
+            if (ComponentOwnership.IsOwnerOnChain(parent, identity)) continue;
             ExceptionDispatchInfo? ignored = null;
             FirstFailure.Capture(ref ignored, candidate.Dispose);
         }
-    }
-
-    private static bool OwnsOnChain(IParentCompositeVM parent, IComponentVM identity)
-    {
-        for (IParentCompositeVM? cursor = parent; cursor is not null; cursor = cursor.OwnerParent)
-        {
-            if (cursor.Owner is not null &&
-                ReferenceEquals(cursor.Owner.GetOwnershipIdentity(), identity))
-                return true;
-        }
-        return false;
     }
 }

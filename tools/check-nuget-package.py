@@ -48,7 +48,6 @@ _CORE_DEPENDENCY_IDS = {
     "net8.0": ["System.Reactive"],
     ".NETStandard2.0": [
         "Microsoft.Bcl.AsyncInterfaces",
-        "System.Collections.Immutable",
         "System.Reactive",
         "System.Text.Json",
     ],

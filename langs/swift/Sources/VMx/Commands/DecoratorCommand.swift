@@ -6,9 +6,8 @@
 // Behaviour:
 // - canExecute() = inner.canExecute() && (extraPredicate?() ?? true)
 // - execute() when canExecute() is true: runs preExecute → inner.execute()
-//   → postExecute, with postExecute in a `defer` block so it runs even if
-//   inner.execute() were ever to throw (provides "busy-flag" teardown parity
-//   with the TS/C# flavours whose inner can throw).
+//   → postExecute. postExecute runs in a `defer`, so the pre/post pair stays
+//   balanced when preExecute disposes the decorator (spec/04-commands.md §8.4).
 // - execute() is a complete no-op (pre/inner/post all skipped) when
 //   canExecute() is false.
 // - canExecuteChanged forwards the inner command's emissions through the

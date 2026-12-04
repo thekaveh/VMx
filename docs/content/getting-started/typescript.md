@@ -2,8 +2,10 @@
 
 This tutorial walks you through building viewmodels with the VMx TypeScript
 library. You will build a `ComponentVMOf<UserModel>`, a `RelayCommand` with a
-reactive trigger, and a `CompositeVM<TabVM>` with tab selection — all in a Node
-script or test.
+reactive trigger, and a tab composite with tab selection — all in a Node
+script or test. The code blocks form one program in page order. Option A and Option B
+of section 3.4.2 are alternatives, and the later blocks use the hub and dispatcher
+of Option A.
 
 > For the contracts behind each type, see the [component
 > family](../primitives/viewmodel-families/component-family.md), [command
@@ -33,8 +35,8 @@ ______________________________________________________________________
 
 ## 3.4.2. Wire Up `MessageHub` And `RxDispatcher`
 
-Every viewmodel needs two services: a hub that carries messages between
-viewmodels and a dispatcher that knows about your scheduler pair.
+The viewmodels in this tutorial need two services: a hub that carries messages
+between viewmodels and a dispatcher that knows about your scheduler pair.
 
 ### 3.4.2.1. Option A — Immediate (Node Scripts / Synchronous Tests)
 
@@ -50,15 +52,19 @@ const dispatcher = RxDispatcher.immediate();
 ### 3.4.2.2. Option B — Custom Schedulers (Browser / Async Environments)
 
 ```ts
-import { asyncScheduler, animationFrameScheduler } from "rxjs";
-import { MessageHub, RxDispatcher } from "@thekaveh/vmx";
+import { asapScheduler, asyncScheduler } from "rxjs";
 
-const hub = new MessageHub();
-const dispatcher = new RxDispatcher(
-  animationFrameScheduler, // foreground — UI thread / rAF
-  asyncScheduler,          // background — macro-task queue
+// `RxDispatcher` is imported in Option A. A UI application passes this
+// dispatcher to its viewmodels instead of `dispatcher`.
+const uiDispatcher = new RxDispatcher(
+  asapScheduler,  // foreground — UI thread, microtask queue
+  asyncScheduler, // background — macro-task queue
 );
 ```
+
+Do not use `animationFrameScheduler` as the foreground scheduler. Browsers pause
+`requestAnimationFrame` callbacks in hidden tabs, so a background view-model
+stays `Constructing` while its tab is hidden.
 
 ______________________________________________________________________
 
@@ -70,20 +76,12 @@ the lifecycle state machine
 (`Destructed → Constructing → Constructed → Destructing → Destructed`).
 
 ```ts
-import {
-  ComponentVMOf,
-  MessageHub,
-  PropertyChangedMessage,
-  RxDispatcher,
-} from "@thekaveh/vmx";
+import { ComponentVMOf, isPropertyChanged } from "@thekaveh/vmx";
 
 interface UserModel {
   name: string;
   email: string;
 }
-
-const hub = new MessageHub();
-const dispatcher = RxDispatcher.immediate();
 
 // Build the viewmodel — every builder setter returns a NEW builder (immutable).
 const userVM = ComponentVMOf.builder<UserModel>()
@@ -99,7 +97,7 @@ const userVM = ComponentVMOf.builder<UserModel>()
 
 // Subscribe to hub messages BEFORE constructing.
 hub.messages.subscribe((msg) => {
-  if (msg instanceof PropertyChangedMessage && msg.sender === userVM) {
+  if (isPropertyChanged(msg, { sender: userVM })) {
     console.log(`Property '${msg.propertyName}' changed on ${msg.senderName}`);
   }
 });
@@ -173,27 +171,18 @@ saveCommand.dispose();
 
 ______________________________________________________________________
 
-## 3.4.5. Build A `CompositeVM<TabVM>`
+## 3.4.5. Build A Tab Composite
 
 `CompositeVM<VM>` owns an ordered child collection and a `current` selection
 slot. Children are provided by a factory that runs on the first `construct()`
 call.
 
 ```ts
-import {
-  ComponentVMOf,
-  CompositeVM,
-  MessageHub,
-  PropertyChangedMessage,
-  RxDispatcher,
-} from "@thekaveh/vmx";
+import { CompositeVM, whenPropertyChanged } from "@thekaveh/vmx";
 
 interface TabModel {
   title: string;
 }
-
-const hub = new MessageHub();
-const dispatcher = RxDispatcher.immediate();
 
 const tab1 = ComponentVMOf.builder<TabModel>()
   .name("home-tab")
@@ -211,22 +200,19 @@ const tabs = CompositeVM.builder<ComponentVMOf<TabModel>>()
   .name("tab-bar")
   .services(hub, dispatcher)
   .children(() => [tab1, tab2])
-  .onConstruct(() => console.log("tab-bar ready"))
+  .onConstruct(() => console.log("tab-bar constructing"))
   .build();
 
 // Watch for current-selection changes via the hub.
-hub.messages.subscribe((msg) => {
-  if (msg instanceof PropertyChangedMessage && msg.sender === tabs) {
-    if (msg.propertyName === "current") {
-      const title = tabs.current ? tabs.current.model.title : "(none)";
-      console.log(`Selected tab: ${title}`);
-    }
-  }
+whenPropertyChanged(hub, tabs, "current").subscribe(() => {
+  const title = tabs.current ? tabs.current.model.title : "(none)";
+  console.log(`Selected tab: ${title}`);
 });
 
-// construct() cascades: the composite constructs itself then each child.
+// The hook runs while the composite is Constructing. Each child then
+// constructs, and the composite becomes Constructed after the last child.
 tabs.construct();
-// stdout: "tab-bar ready"
+// stdout: "tab-bar constructing"
 
 // Select a tab — publishes PropertyChangedMessage for "current" and
 // sets child.isCurrent.
@@ -245,9 +231,8 @@ ______________________________________________________________________
 
 ## 3.4.6. Lifecycle And Cleanup
 
-Every VM has five lifecycle states. Four of them form a reversible cycle,
-`Destructed → Constructing → Constructed → Destructing → Destructed`. The fifth
-state, `Disposed`, is terminal.
+The VMs in this tutorial have five lifecycle states. Four of them form a
+reversible cycle, `Destructed → Constructing → Constructed → Destructing → Destructed`. The fifth state, `Disposed`, is terminal.
 
 ```ts
 import { ConstructionStatus } from "@thekaveh/vmx";
@@ -287,27 +272,30 @@ ______________________________________________________________________
 
 `RxDispatcher` pairs two RxJS schedulers:
 
-| Scheduler               | Typical mapping                       |
-| ----------------------- | ------------------------------------- |
-| `dispatcher.foreground` | UI thread / `animationFrameScheduler` |
-| `dispatcher.background` | `asyncScheduler` / worker threads     |
+| Scheduler               | Typical mapping                   |
+| ----------------------- | --------------------------------- |
+| `dispatcher.foreground` | UI thread / `asapScheduler`       |
+| `dispatcher.background` | `asyncScheduler` / worker threads |
 
 All hub observations delivered on `foreground` are safe to bind to UI controls.
 Use `observeOn` from `rxjs` to marshal:
 
 ```ts
+import type { PropertyChangedMessage } from "@thekaveh/vmx";
 import { filter, observeOn } from "rxjs";
-import { PropertyChangedMessage } from "@thekaveh/vmx";
+
+// Stub for your UI code: replace it with the label update.
+const updateLabel = (msg: PropertyChangedMessage<unknown>): void => console.log(msg.propertyName);
 
 hub.messages.pipe(
-  filter((m): m is PropertyChangedMessage<unknown> => m instanceof PropertyChangedMessage),
+  filter(isPropertyChanged),
   observeOn(dispatcher.foreground), // marshal to UI scheduler
 ).subscribe((msg) => updateLabel(msg));
 ```
 
 > See [Services, Messages &
 > Dispatching](../primitives/services-messages-dispatching.md) for the
-> THR-001..THR-004 conformance rules.
+> foreground rules for property and collection changes.
 
 ______________________________________________________________________
 
@@ -317,7 +305,7 @@ The `@thekaveh/vmx/testing` subpath supplies hermetic services and semantic
 recorders without importing Vitest or Jest:
 
 ```ts
-import { ComponentVMOf } from "@thekaveh/vmx";
+import { expect } from "vitest";
 import { createTestServices, recordPropertyChanges } from "@thekaveh/vmx/testing";
 
 const services = createTestServices();
@@ -355,7 +343,6 @@ Use the optional DevTools subpath when development diagnostics need a message
 log or an explicit state snapshot:
 
 ```ts
-import { ComponentVMOf } from "@thekaveh/vmx";
 import { connectReduxDevtools } from "@thekaveh/vmx/devtools";
 
 const editorVM = ComponentVMOf.builder<UserModel>()
@@ -404,6 +391,7 @@ ______________________________________________________________________
 | Commands             | [Command Families](../primitives/command-families.md)                                          |
 | Component contract   | [Component Family](../primitives/viewmodel-families/component-family.md)                       |
 | Composite contract   | [Composite Family](../primitives/viewmodel-families/composite-family.md)                       |
+| Type choice          | [Choosing A Type](../primitives/viewmodel-families/choosing-a-type.md)                         |
 | Builders & tree      | [Builders, Collections & Tree Utilities](../primitives/builders-collections-tree-utilities.md) |
 | Architecture         | [Architecture Map](../architecture/index.md)                                                   |
 | TypeScript status    | [TypeScript Flavor](../flavors/typescript.md)                                                  |

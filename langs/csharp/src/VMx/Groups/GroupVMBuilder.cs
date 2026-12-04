@@ -13,70 +13,34 @@ namespace VMx.Groups;
 public sealed class GroupVMBuilder<VM>
     where VM : class, IComponentVM
 {
-    // ── Required ──────────────────────────────────────────────────────────────
-    private readonly string? _name;
-    private readonly IMessageHub? _hub;
-    private readonly IDispatcher? _dispatcher;
-
-    // ── Optional ──────────────────────────────────────────────────────────────
-    private readonly string _hint;
-    private readonly bool _autoConstructOnAdd;
-    private readonly ChildOrder _destructOrder;
-    private readonly Func<IEnumerable<VM>>? _childrenFactory;
-    private readonly Action? _onConstruct;
-    private readonly Action? _onDestruct;
+    // The builder state is the options record: the same nine values, as named
+    // properties, that the options factory takes (ADR-0055).
+    private readonly GroupVMOptions<VM> _state;
 
     /// <summary>Empty starting builder.</summary>
-    public static readonly GroupVMBuilder<VM> Empty = new();
+    public static readonly GroupVMBuilder<VM> Empty = new(new GroupVMOptions<VM>());
 
-    private GroupVMBuilder() { _hint = ""; }
-
-    private GroupVMBuilder(
-        string? name,
-        IMessageHub? hub,
-        IDispatcher? dispatcher,
-        string hint,
-        bool autoConstructOnAdd,
-        Func<IEnumerable<VM>>? childrenFactory,
-        Action? onConstruct,
-        Action? onDestruct,
-        ChildOrder destructOrder)
-    {
-        _name = name;
-        _hub = hub;
-        _dispatcher = dispatcher;
-        _hint = hint;
-        _autoConstructOnAdd = autoConstructOnAdd;
-        _childrenFactory = childrenFactory;
-        _onConstruct = onConstruct;
-        _onDestruct = onDestruct;
-        _destructOrder = destructOrder;
-    }
+    internal GroupVMBuilder(GroupVMOptions<VM> state) => _state = state;
 
     /// <summary>Sets the required Name.</summary>
-    public GroupVMBuilder<VM> Name(string name) => With(name: name);
+    public GroupVMBuilder<VM> Name(string name) => new(_state with { Name = name ?? _state.Name });
 
     /// <summary>Sets the optional Hint (default: "").</summary>
-    public GroupVMBuilder<VM> Hint(string hint) => With(hint: hint);
+    public GroupVMBuilder<VM> Hint(string hint) => new(_state with { Hint = hint ?? _state.Hint });
 
     /// <summary>Sets the required Services (hub + dispatcher).</summary>
     public GroupVMBuilder<VM> Services(IMessageHub hub, IDispatcher dispatcher)
-        => With(hub: hub, dispatcher: dispatcher);
-
-    internal GroupVMBuilder<VM> OptionHub(IMessageHub hub) => With(hub: hub);
-
-    internal GroupVMBuilder<VM> OptionDispatcher(IDispatcher dispatcher)
-        => With(dispatcher: dispatcher);
+        => new(_state with { Hub = hub ?? _state.Hub, Dispatcher = dispatcher ?? _state.Dispatcher });
 
     /// <summary>
     /// Sets the required Services by resolving <see cref="IMessageHub"/> and
-    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/> (VMX-021).
+    /// <see cref="IDispatcher"/> from <paramref name="serviceProvider"/>.
     /// Use with <c>services.AddVMx()</c>.
     /// </summary>
     public GroupVMBuilder<VM> Services(IServiceProvider serviceProvider)
     {
         var (hub, dispatcher) = BuilderServices.Resolve(serviceProvider);
-        return With(hub: hub, dispatcher: dispatcher);
+        return Services(hub, dispatcher);
     }
 
     /// <summary>
@@ -85,7 +49,7 @@ public sealed class GroupVMBuilder<VM>
     /// <c>() =&gt; Array.Empty&lt;VM&gt;()</c> (per spec/10 §3 / ADR-0035).
     /// </summary>
     public GroupVMBuilder<VM> Children(Func<IEnumerable<VM>> factory)
-        => With(childrenFactory: factory);
+        => new(_state with { Children = factory ?? _state.Children });
 
     /// <summary>
     /// When <see langword="true"/>, children added via Add or Insert after the group
@@ -93,55 +57,34 @@ public sealed class GroupVMBuilder<VM>
     /// Default is <see langword="false"/> for backwards compatibility.
     /// </summary>
     public GroupVMBuilder<VM> AutoConstructOnAdd(bool autoConstructOnAdd)
-        => With(autoConstructOnAdd: autoConstructOnAdd);
+        => new(_state with { AutoConstructOnAdd = autoConstructOnAdd });
 
     /// <summary>
     /// Sets the order in which destruct and dispose walk the children
     /// (default: <see cref="ChildOrder.Insertion"/>). <see cref="ChildOrder.Reverse"/>
     /// tears down the last child first; construct order is unchanged (ADR-0161).
     /// </summary>
-    public GroupVMBuilder<VM> DestructOrder(ChildOrder order) => With(destructOrder: order);
+    public GroupVMBuilder<VM> DestructOrder(ChildOrder order)
+        => new(_state with { DestructOrder = order });
 
     /// <summary>Sets the optional OnConstruct lifecycle callback.</summary>
-    public GroupVMBuilder<VM> OnConstruct(Action callback) => With(onConstruct: callback);
+    public GroupVMBuilder<VM> OnConstruct(Action callback)
+        => new(_state with { OnConstruct = callback ?? _state.OnConstruct });
 
     /// <summary>Sets the optional OnDestruct lifecycle callback.</summary>
-    public GroupVMBuilder<VM> OnDestruct(Action callback) => With(onDestruct: callback);
+    public GroupVMBuilder<VM> OnDestruct(Action callback)
+        => new(_state with { OnDestruct = callback ?? _state.OnDestruct });
 
     /// <summary>
     /// Validates required fields and builds a <see cref="GroupVM{VM}"/>.
     /// </summary>
     public GroupVM<VM> Build()
     {
-        BuilderValidationException.Require(_name, "Name");
-        BuilderValidationException.Require(_hub, "Hub");
-        BuilderValidationException.Require(_dispatcher, "Dispatcher");
-        BuilderValidationException.Require(_childrenFactory, "Children");
+        BuilderValidationException.Require(_state.Name, "Name");
+        BuilderValidationException.Require(_state.Hub, "Hub");
+        BuilderValidationException.Require(_state.Dispatcher, "Dispatcher");
+        BuilderValidationException.Require(_state.Children, "Children");
 
-        return GroupVM<VM>.Create(
-            _name, _hint, _hub, _dispatcher,
-            _autoConstructOnAdd, _childrenFactory,
-            _onConstruct, _onDestruct, _destructOrder);
+        return new GroupVM<VM>(_state);
     }
-
-    private GroupVMBuilder<VM> With(
-        string? name = null,
-        IMessageHub? hub = null,
-        IDispatcher? dispatcher = null,
-        string? hint = null,
-        bool? autoConstructOnAdd = null,
-        Func<IEnumerable<VM>>? childrenFactory = null,
-        Action? onConstruct = null,
-        Action? onDestruct = null,
-        ChildOrder? destructOrder = null)
-        => new(
-            name ?? _name,
-            hub ?? _hub,
-            dispatcher ?? _dispatcher,
-            hint ?? _hint,
-            autoConstructOnAdd ?? _autoConstructOnAdd,
-            childrenFactory ?? _childrenFactory,
-            onConstruct ?? _onConstruct,
-            onDestruct ?? _onDestruct,
-            destructOrder ?? _destructOrder);
 }

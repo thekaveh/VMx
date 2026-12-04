@@ -408,7 +408,7 @@ class _ParentCompositeVM(ABC):
         ``True`` for composites (which own a Current slot); ``False`` for
         groups, whose children are peers with no selection slot. A child uses
         this to keep ``can_select`` honest — a group child reported
-        ``can_select == True`` while ``select()`` was an inert no-op (VMX-077).
+        ``can_select == True`` while ``select()`` was an inert no-op.
         """
         return True
 
@@ -670,11 +670,6 @@ class _ComponentVMBase(ABC):
         """True when this VM is the current selection of its parent."""
         return self._is_current
 
-    def _set_is_current(self, value: bool) -> None:
-        """Called by the parent composite when selection changes."""
-        if self._commit_is_current(value):
-            self._publish_is_current()
-
     def _commit_is_current(self, value: bool) -> bool:
         """Commit the current flag without invoking consumer notification code."""
         # Post-dispose guard: spec/02 invariant 3 — Disposed is terminal. A
@@ -749,7 +744,7 @@ class _ComponentVMBase(ABC):
 
         The backing :class:`~reactivex.subject.Subject` is sealed behind
         ``as_observable`` so external subscribers cannot ``on_next``/``dispose``
-        the internal stream and corrupt other subscribers (VMX-013).
+        the internal stream and corrupt other subscribers.
         """
         return self._property_changed_subject.pipe(ops.as_observable())
 
@@ -803,7 +798,7 @@ class _ComponentVMBase(ABC):
         """Build a built-in RelayCommand, wiring the status trigger when live.
 
         The status trigger re-fires ``can_execute_changed`` on every lifecycle
-        transition (VMX-104).  After the VM is disposed the trigger Subject is
+        transition.  After the VM is disposed the trigger Subject is
         completed/disposed, so a command built post-dispose is built without it
         rather than subscribing to a disposed Subject.  ``selection_inputs``
         adds the selection trigger for select and deselect (ADR-0242).
@@ -1421,7 +1416,7 @@ class _ComponentVMBase(ABC):
 
         A parent that owns no selection slot (e.g. a group — see
         ``supports_child_selection``) yields ``False`` so the inherited
-        ``select_command`` is not enabled-but-inert (VMX-077).
+        ``select_command`` is not enabled-but-inert.
         """
         return (
             self._parent is not None
@@ -1978,7 +1973,7 @@ class _ComponentVMBase(ABC):
 
         Lets a background completion observe a concurrently in-progress
         ``dispose()`` and abort its transition rather than resurrecting the VM
-        (VMX-004).
+        (spec/11-threading.md §4).
         """
         with self._lifecycle_lock:
             return self._status is ConstructionStatus.DISPOSED

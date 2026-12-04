@@ -12,6 +12,7 @@ use super::{
     ParentRegistration, ParentTransfer, PublicationLease, RelayCommand, StartAttempt, TreeNode,
     TreeNodeRef, ViewModelType, VmNode, VmxError, VmxResult,
 };
+use crate::collections::into_item;
 use crate::components::ComponentCommands;
 use crate::selection_inputs::membership_section;
 use crate::{Message, Subscription, ValueStream};
@@ -182,9 +183,8 @@ impl<T: VmNode> CompositeSelection<T> {
     /// not a member for selection (ADR-0189). Call under the gate.
     fn is_selectable_member_locked(&self, item: &T) -> bool {
         self.items
-            .to_vec()
-            .iter()
-            .any(|candidate| same_node(candidate, item))
+            .position_where(|candidate| same_node(candidate, item))
+            .is_some()
             && !lock(&self.uncommitted).staged.contains(&item.id())
             && item.status() != ConstructionStatus::Disposed
     }
@@ -538,6 +538,31 @@ pub trait SelectableVmCollection<T: VmNode>: VmCollection<T> {
 ///
 /// Membership transfers are atomic, selection is restricted to constructed
 /// children, and lifecycle transitions propagate through the child snapshot.
+///
+/// Membership changes run under the membership gate, and selection commits
+/// run under the same gate. Under that gate, a child's `Clone` runs in these
+/// places, and a `Clone` that calls back into this composite's membership or
+/// selection operations may block or deadlock in any of them (derived from the
+/// code; not probed):
+///
+/// - the rollback of a detach or of a replace, which copies the child back into
+///   the collection;
+/// - the selection commit `commit_locked`, which stores a copy of the selected
+///   child as the current child. It runs for `select`, `set_current`,
+///   `select_component`, asynchronous selection, and the construct walk's
+///   selector result (`assign_selector_result`). The selector result copies its
+///   argument under the gate as well.
+///
+/// Every other copy runs with no gate held. `add`, `insert`, `add_range` and
+/// `replace` copy their argument before the gate is taken. `remove` and `clear`
+/// copy no child. `remove_at`, `replace` and `dispose` copy the child they
+/// return or the children they dispose after the gate is released.
+///
+/// `current()` copies the current child under the `current` mutex, not under
+/// the membership gate. A `Clone` that calls `current()` on the same composite
+/// may therefore deadlock. This is derived from the code and was not probed.
+///
+/// The residuals of #1925 are documented here and are not changed.
 pub struct CompositeVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     core: ComponentCore<D>,
     commands: Arc<ComponentCommands>,
@@ -558,8 +583,9 @@ pub struct CompositeVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     membership_transaction_control: Arc<MembershipTransactionControl>,
     /// The shared selection state (spec/06 §4.3).
     selection: CompositeSelection<T>,
-    /// The builder's children factory until its first construct attaches
-    /// the population (spec/06 §1, ADR-0204).
+    /// The pending population (the builder's children factory or the
+    /// modeled projection) until its first construct commits it (spec/06 §1,
+    /// ADR-0204).
     population: Arc<Mutex<Option<ChildrenFactory<T>>>>,
 }
 
@@ -615,7 +641,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             },
             {
                 let items = items.clone();
-                move |child_id| items.to_vec().iter().any(|item| item.id() == child_id)
+                move |child_id| items.position_where(|item| item.id() == child_id).is_some()
             },
             {
                 let core = core.clone();
@@ -634,12 +660,12 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                         return Err(VmxError::Disposed);
                     }
                     let index = items
-                        .to_vec()
-                        .iter()
-                        .position(|item| item.id() == child_id)
+                        .position_where(|item| item.id() == child_id)
                         .ok_or(VmxError::InconsistentParent)?;
+                    // The child's handle is taken with no `T::clone` under the
+                    // gate; the rollback makes the owned copy (#1925).
                     let removed = items
-                        .remove_at_silent(index)
+                        .remove_at_handle(index)
                         .ok_or(VmxError::InconsistentParent)?;
                     // The detach stays uncommitted until the commit or the
                     // rollback runs (spec/06 §4.3 rule 4).
@@ -647,7 +673,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                     let commit_items = items.clone();
                     let commit_selection = selection.clone();
                     let commit_core = core.clone();
-                    let commit_removed = removed.clone();
+                    let commit_removed = Arc::clone(&removed);
                     let rollback_items = items.clone();
                     let rollback_selection = selection.clone();
                     let rollback_gate = Arc::clone(&detach_gate);
@@ -698,8 +724,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                                 let _ = transaction.finish();
                                 return Ok(());
                             }
-                            let _ = rollback_items
-                                .insert_silent(index.min(rollback_items.len()), removed.clone());
+                            let _ = rollback_items.insert_silent(
+                                index.min(rollback_items.len()),
+                                into_item(Arc::clone(&removed)),
+                            );
                             removed.set_parent_handle(Some(owner_handle));
                             drop(_gate);
                             let _ = transaction.finish();
@@ -722,9 +750,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 let selection = selection.clone();
                 move |child_id| {
                     let item = items
-                        .to_vec()
-                        .into_iter()
-                        .find(|item| item.id() == child_id)
+                        .find_where(|item| item.id() == child_id)
                         .ok_or(VmxError::NonChild)?;
                     selection.request(&core, Some(item), true, None)
                 }
@@ -896,6 +922,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         let original_status = item.status();
         let mut late_start;
         let mut staged = self.selection.staging();
+        // The stored copy is made before the membership gate is taken (#1925).
+        let stored = item.clone();
         let index = {
             let _gate = membership_section(&self.membership_gate);
             if self.disposal_pending() || self.status() == ConstructionStatus::Disposed {
@@ -906,7 +934,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             }
             let index = self.len();
             item.set_parent_handle(Some(self.ownership.handle()));
-            self.items.insert_silent(index, item.clone())?;
+            self.items.insert_silent(index, stored)?;
             // Attached but not admitted: not a member for selection yet
             // (spec/06 §4.3 rule 2).
             staged.stage(item.id());
@@ -927,12 +955,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             if let Some(start) = late_start.as_mut() {
                 start.forget();
             }
-            if let Some(index) = self
-                .items()
-                .iter()
-                .position(|child| child.id() == item.id())
-            {
-                let _ = self.items.remove_at_silent(index);
+            if let Some(index) = self.items.position_where(|child| child.id() == item.id()) {
+                let _ = self.items.remove_at_handle(index);
             }
             staged.admit();
             if item
@@ -975,12 +999,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         finish_with_first_error(commit_error)
     }
 
-    fn attach_population(
-        &self,
-        candidates: Vec<T>,
-        construct: bool,
-        on_committed: impl FnOnce(),
-    ) -> VmxResult<()> {
+    fn attach_population(&self, candidates: Vec<T>, on_committed: impl FnOnce()) -> VmxResult<()> {
         let transaction = begin_membership_transaction(
             &self.membership_transaction_active,
             &self.membership_transaction_control,
@@ -992,6 +1011,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         let mut transfers = Vec::with_capacity(candidates.len());
         let mut original_statuses = Vec::with_capacity(candidates.len());
         let mut staged = self.selection.staging();
+        // The stored copies are made before the membership gate is taken (#1925).
+        let copies = candidates.clone();
         let result = (|| {
             for child in &candidates {
                 let transfer = begin_parent_transfer(child, &self.ownership.handle())?;
@@ -1003,20 +1024,20 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 if self.disposal_pending() {
                     return Err(VmxError::Disposed);
                 }
-                for child in &candidates {
+                for (child, copy) in candidates.iter().zip(copies) {
                     child.set_parent_handle(Some(self.ownership.handle()));
-                    self.items.insert_silent(self.len(), child.clone())?;
+                    self.items.insert_silent(self.len(), copy)?;
                     // A staged population is not selectable until it commits
                     // (spec/06 §4.3 rule 2).
                     staged.stage(child.id());
                 }
             }
-            // Make the entire snapshot visible before any child hook runs.
-            if construct {
-                for child in &candidates {
-                    if child.status() != ConstructionStatus::Constructed {
-                        child.construct()?;
-                    }
+            // Make the entire snapshot visible before any child hook runs, then
+            // construct each child inside the population: a failing child rolls
+            // the whole population back (spec/06 §4.2).
+            for child in &candidates {
+                if child.status() != ConstructionStatus::Constructed {
+                    child.construct()?;
                 }
             }
             if self.disposal_pending() || self.status() == ConstructionStatus::Disposed {
@@ -1028,8 +1049,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             let mut compensation_error = None;
             let _gate = membership_section(&self.membership_gate);
             for child in candidates.iter().rev() {
-                if let Some(index) = self.items().iter().position(|item| item.id() == child.id()) {
-                    let _ = self.items.remove_at_silent(index);
+                if let Some(index) = self.items.position_where(|item| item.id() == child.id()) {
+                    let _ = self.items.remove_at_handle(index);
                 }
             }
             staged.admit();
@@ -1071,9 +1092,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         for child in &candidates {
             if let Some(index) = self
                 .items
-                .to_vec()
-                .iter()
-                .position(|candidate| candidate.id() == child.id())
+                .position_where(|candidate| candidate.id() == child.id())
             {
                 self.items.publish_add(index);
             }
@@ -1095,6 +1114,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         let original_status = item.status();
         let mut late_start;
         let mut staged = self.selection.staging();
+        // The stored copy is made before the membership gate is taken (#1925).
+        let stored = item.clone();
         {
             let _gate = membership_section(&self.membership_gate);
             if self.disposal_pending() || self.status() == ConstructionStatus::Disposed {
@@ -1110,7 +1131,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 return Err(VmxError::InvalidArgument("index out of range".to_string()));
             }
             item.set_parent_handle(Some(self.ownership.handle()));
-            self.items.insert_silent(index, item.clone())?;
+            self.items.insert_silent(index, stored)?;
             staged.stage(item.id());
             late_start = self.attach_start(&item);
         }
@@ -1128,12 +1149,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             if let Some(start) = late_start.as_mut() {
                 start.forget();
             }
-            if let Some(position) = self
-                .items()
-                .iter()
-                .position(|child| child.id() == item.id())
-            {
-                let _ = self.items.remove_at_silent(position);
+            if let Some(position) = self.items.position_where(|child| child.id() == item.id()) {
+                let _ = self.items.remove_at_handle(position);
             }
             staged.admit();
             if item
@@ -1185,11 +1202,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         )?;
         let removed = {
             let _gate = membership_section(&self.membership_gate);
-            self.items()
-                .iter()
-                .position(|candidate| same_node(candidate, item))
+            self.items
+                .position_where(|candidate| same_node(candidate, item))
                 .map(|index| {
-                    let removed = self.items.remove_at_silent(index).expect("index checked");
+                    let removed = self.items.remove_at_handle(index).expect("index checked");
                     let cleared = self.selection.clear_if_current_locked(&removed);
                     (index, removed, cleared)
                 })
@@ -1209,6 +1225,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     }
 
     /// Removes and returns the child at `index`.
+    ///
+    /// The returned child is copied after the removal is published and the
+    /// membership gate is released, so its `Clone` runs with no gate held
+    /// (#1925).
     pub fn remove_at(&self, index: usize) -> VmxResult<T> {
         self.reject_if_disposed()?;
         let transaction = begin_membership_transaction(
@@ -1219,7 +1239,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             let _gate = membership_section(&self.membership_gate);
             let removed = self
                 .items
-                .remove_at_silent(index)
+                .remove_at_handle(index)
                 .ok_or_else(|| VmxError::InvalidArgument("index out of range".to_string()))?;
             let cleared = self.selection.clear_if_current_locked(&removed);
             (removed, cleared)
@@ -1233,7 +1253,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         let published = self.publish_current(cleared);
         self.items.publish_remove(index);
         published.and(transaction.finish())?;
-        Ok(removed)
+        Ok(into_item(removed))
     }
 
     /// Replaces and returns a child using atomic ownership transfer.
@@ -1246,6 +1266,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         let original_status = item.status();
         let mut late_start;
         let mut staged = self.selection.staging();
+        // The stored copy is made before the membership gate is taken (#1925).
+        let stored = item.clone();
         let old = {
             let _gate = membership_section(&self.membership_gate);
             if self.disposal_pending() {
@@ -1255,7 +1277,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 return Err(VmxError::Disposed);
             }
             item.set_parent_handle(Some(self.ownership.handle()));
-            match self.items.replace_silent(index, item.clone()) {
+            match self.items.replace_handle(index, stored) {
                 Ok(old) => {
                     staged.stage(item.id());
                     late_start = self.attach_start(&item);
@@ -1286,11 +1308,12 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 start.forget();
             }
             if let Some(attached) = self
-                .items()
-                .iter()
-                .position(|candidate| candidate.id() == item.id())
+                .items
+                .position_where(|candidate| candidate.id() == item.id())
             {
-                let _ = self.items.replace_silent(attached, old.clone());
+                let _ = self
+                    .items
+                    .replace_handle(attached, into_item(Arc::clone(&old)));
                 old.set_parent_handle(Some(self.ownership.handle()));
                 item.set_parent_handle(None);
             }
@@ -1335,7 +1358,9 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         }
         match commit_error {
             Some(error) => Err(error),
-            None => Ok(old),
+            // The old child is copied after the replacement is published and
+            // the membership gate is released (#1925).
+            None => Ok(into_item(old)),
         }
     }
 
@@ -1372,7 +1397,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         )?;
         let (removed, cleared) = {
             let _gate = membership_section(&self.membership_gate);
-            for item in self.items() {
+            for item in self.items.handles() {
                 if item
                     .parent_handle()
                     .is_some_and(|parent| parent.same_owner(&self.ownership.handle()))
@@ -1381,10 +1406,12 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 }
             }
             let removed = self.items.take_silent();
-            let current = lock(&self.current).clone();
-            let cleared = current
-                .filter(|current| removed.iter().any(|item| same_node(item, current)))
-                .and_then(|current| self.selection.clear_if_current_locked(&current));
+            // The current child is matched by its id, so no copy of it runs
+            // under the gate (#1925).
+            let current_id = lock(&self.current).as_ref().map(|current| current.id());
+            let cleared = current_id
+                .and_then(|id| removed.iter().find(|item| item.id() == id))
+                .and_then(|current| self.selection.clear_if_current_locked(current));
             (removed, cleared)
         };
         // `is_current` is published after the membership gate is released: a
@@ -1532,11 +1559,12 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     ///
     /// The first construct of a built composite calls the builder's children
     /// factory once, inside the construct transition and after the construct
-    /// hook, and attaches its children before the construct walk (spec/06
-    /// §1). A factory result that the population refuses, such as a
-    /// duplicate child, fails this construct, which rolls back to
-    /// Destructed. It attaches nothing and keeps the factory for the next
-    /// construct. So does a factory that panics.
+    /// hook. It attaches and constructs the children as one population before
+    /// the construct walk (spec/06 §1, §4.2). A factory result that the
+    /// population refuses, such as a duplicate child, or a child whose
+    /// construct fails, fails this construct, which rolls back to Destructed.
+    /// It attaches nothing and keeps the factory for the next construct. So
+    /// does a factory that panics.
     pub fn construct(&self) -> VmxResult<()> {
         self.construct_parts().run(&self.core, || self.populate())
     }
@@ -1567,7 +1595,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         if self.disposal_pending() {
             return Err(VmxError::Disposed);
         }
-        self.attach_population(candidates, false, move || *lock(&population) = None)
+        self.attach_population(candidates, move || *lock(&population) = None)
     }
 
     /// The parts a construct walk needs besides the core.
@@ -1651,7 +1679,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                     } else {
                         // A disposed container publishes nothing (ADR-0142).
                         self.items.close_publication();
-                        Some(self.items())
+                        Some(self.items.handles())
                     };
                 }
             }
@@ -1659,6 +1687,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         let Some(snapshot) = snapshot else {
             return Ok(());
         };
+        // The children are copied after the membership gate is released (#1925).
+        let snapshot: Vec<T> = snapshot.into_iter().map(into_item).collect();
         let children = self.destruct_order.arrange(snapshot);
         let commands = self.commands.clone();
         self.core.dispose_container_then(
@@ -2438,7 +2468,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVmBuilder<T, D> {
         self
     }
 
-    /// Configures dispatcher-based selection assignment.
+    /// Configures dispatcher-based selection assignment. A delivered selection
+    /// has no caller to return to: if its publication fails (a deferred dispose
+    /// that fails), the error arrives on the built composite's
+    /// `background_errors()`, once.
     pub fn async_selection(mut self, enabled: bool) -> Self {
         self.async_selection = enabled;
         self
@@ -2543,15 +2576,20 @@ type ChildModelMapper<M, T> = Arc<dyn Fn(M) -> T + Send + Sync>;
 
 #[derive(Clone)]
 /// A composite that materializes child view models from child models on first construction.
+///
+/// The projection commits once. The first construct that commits maps the model
+/// factory's output to children inside the construct transition, after the
+/// construct hook, and attaches and constructs them as one population (spec/06
+/// §5, §6). A failed projection keeps the factory for the next construct, and a
+/// construct on a disposed composite projects nothing.
 pub struct ModeledCompositeVm<
     M: Clone + PartialEq + Send + Sync + 'static,
     T: VmNode,
     D: Dispatcher = NullDispatcher,
 > {
     inner: CompositeVm<T, D>,
-    children_models: ModelFactory<M>,
-    child_model_to_child_view_model: ChildModelMapper<M, T>,
-    loaded: Arc<Mutex<bool>>,
+    /// The model type, which the projection in `inner` carries.
+    _model: std::marker::PhantomData<M>,
 }
 
 impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
@@ -2589,11 +2627,31 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         F: Fn() -> Vec<M> + Send + Sync + 'static,
         G: Fn(M) -> T + Send + Sync + 'static,
     {
+        Self::with_projection(
+            CompositeVm::with_services(name, hub, dispatcher),
+            Arc::new(children_models),
+            Arc::new(child_model_to_child_view_model),
+        )
+    }
+
+    /// Makes `children_models`, mapped through `mapper`, the population of
+    /// `inner`. The first construct projects it and constructs its children
+    /// inside the population (spec/06 §1, §5; COMP-040).
+    fn with_projection(
+        inner: CompositeVm<T, D>,
+        children_models: ModelFactory<M>,
+        mapper: ChildModelMapper<M, T>,
+    ) -> Self {
+        let children: ChildrenFactory<T> = Arc::new(move || {
+            children_models()
+                .into_iter()
+                .map(|model| mapper(model))
+                .collect::<Vec<T>>()
+        });
+        *lock(&inner.population) = Some(children);
         Self {
-            inner: CompositeVm::with_services(name, hub, dispatcher),
-            children_models: Arc::new(children_models),
-            child_model_to_child_view_model: Arc::new(child_model_to_child_view_model),
-            loaded: Arc::new(Mutex::new(false)),
+            inner,
+            _model: std::marker::PhantomData,
         }
     }
 
@@ -2615,8 +2673,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
 
     /// Replaces the hook invoked during construction, including the construct
     /// phase of `reconstruct` (spec/02 §2.2, ADR-0203). It runs as
-    /// [`CompositeVm::on_construct`] does, after the children are
-    /// materialized. The hook must not capture this composite (#750).
+    /// [`CompositeVm::on_construct`] does, before the children are projected
+    /// and constructed (spec/06 §5). The hook must not capture this composite
+    /// (#750).
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -2673,18 +2732,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         self.inner.select_component(item)
     }
 
-    /// Materializes children once, constructs them, and constructs the composite.
+    /// Constructs the composite. The first construct that commits projects the
+    /// model factory's output once, inside the construct transition and after
+    /// the construct hook, and attaches and constructs the children as one
+    /// population (spec/06 §5, §6). A construct on a disposed composite projects
+    /// nothing.
     pub fn construct(&self) -> VmxResult<()> {
-        let should_load = !*lock(&self.loaded);
-        if should_load {
-            let children = (self.children_models)()
-                .into_iter()
-                .map(|model| (self.child_model_to_child_view_model)(model))
-                .collect();
-            let loaded = Arc::clone(&self.loaded);
-            self.inner
-                .attach_population(children, true, move || *lock(&loaded) = true)?;
-        }
         self.inner.construct()
     }
 
@@ -2747,7 +2800,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     /// one another thread is transitioning), whether the failure settles
     /// before or after `construct`/`destruct` returns. It also carries the
     /// container's own construct failure in a deferred reconstruct. A walk
-    /// that never waits returns its failure to the caller as an `Err`.
+    /// that never waits returns its failure to the caller as an `Err`. With
+    /// async selection, a delivered selection whose publication fails reports
+    /// that failure here, since no caller is waiting for it.
     pub fn background_errors(&self) -> crate::LifecycleErrorStream {
         self.inner.background_errors()
     }
@@ -2850,7 +2905,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         self
     }
 
-    /// Configures dispatcher-based selection assignment.
+    /// Configures dispatcher-based selection assignment. A delivered selection
+    /// has no caller to return to: if its publication fails (a deferred dispose
+    /// that fails), the error arrives on the built composite's
+    /// `background_errors()`, once.
     pub fn async_selection(mut self, enabled: bool) -> Self {
         self.async_selection = enabled;
         self
@@ -2892,12 +2950,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
                     "child_model_to_child_view_model is required".to_string(),
                 )
             })?;
-        let vm = ModeledCompositeVm {
-            inner: CompositeVm::with_destruct_order(name, hub, dispatcher, self.destruct_order),
+        let vm = ModeledCompositeVm::with_projection(
+            CompositeVm::with_destruct_order(name, hub, dispatcher, self.destruct_order),
             children_models,
             child_model_to_child_view_model,
-            loaded: Arc::new(Mutex::new(false)),
-        };
+        );
         if let Some(hint) = self.hint {
             vm.inner.core.set_hint(hint);
         }

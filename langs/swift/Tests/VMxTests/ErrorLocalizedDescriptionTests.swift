@@ -59,6 +59,23 @@ final class ErrorLocalizedDescriptionTests: XCTestCase {
         )
     }
 
+    /// #2306 — a token-pager rollback is not always a container change, so the
+    /// description names the lifecycle operation instead.
+    func testContainerRollbackErrorDescriptionNamesTheLifecycleOperation() {
+        let error = ContainerRollbackError(
+            originalError: BuilderValidationError(missingField: "x"),
+            compensationError: BuilderValidationError(missingField: "y")
+        )
+        XCTAssertTrue(
+            error.description.hasPrefix("lifecycle operation failed: "),
+            "description was: \(error.description)"
+        )
+        XCTAssertFalse(
+            error.description.contains("container"),
+            "description was: \(error.description)"
+        )
+    }
+
     func testChildTransitionErrorLocalizedDescriptionMatchesDescription() {
         assertLocalizedDescriptionMatchesDescription(
             ChildTransitionError(childName: "child", reason: "did not reach Constructed")

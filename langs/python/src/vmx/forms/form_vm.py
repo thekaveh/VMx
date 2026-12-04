@@ -152,6 +152,30 @@ class _Placement(enum.Enum):
     """The prepared result is committed."""
 
 
+class _Prepared(Generic[TM]):
+    """One update's preparation, before it is placed (spec/20 §5.4).
+
+    ``no_commit`` marks a call that changes nothing and only joins a queue,
+    as a ``set_model`` to the model the form already holds does.
+    """
+
+    __slots__ = ("errors", "is_dirty", "model", "no_commit", "was_dirty")
+
+    def __init__(
+        self,
+        model: TM,
+        errors: dict[str, str],
+        was_dirty: bool,
+        is_dirty: bool,
+        no_commit: bool,
+    ) -> None:
+        self.model = model
+        self.errors = errors
+        self.was_dirty = was_dirty
+        self.is_dirty = is_dirty
+        self.no_commit = no_commit
+
+
 def _resolve(future: asyncio.Future[bool], value: bool) -> None:
     if not future.done():
         future.set_result(value)
@@ -277,9 +301,9 @@ class FormVM(Generic[TM]):
         """Return a fresh :class:`FormVMBuilder` for this generic type.
 
         Provided for parity with the other VMx VM family entry points.
-        See ADR-0035 §2 FV1. (Instantiated bare, like every sibling
-        ``builder()``: subscripted instantiation of a frozen+slots dataclass
-        raises ``TypeError`` when typing assigns ``__orig_class__``.)
+        See ADR-0035 §2 FV1. Returns a bare ``FormVMBuilder()``, like every
+        sibling ``builder()``. A subscripted ``FormVMBuilder[TM]()`` is also
+        supported: ``FormVMBuilder`` declares an ``__orig_class__`` field.
         """
         return FormVMBuilder()
 
@@ -341,7 +365,7 @@ class FormVM(Generic[TM]):
 
         ``approve_command.execute()`` is fire-and-forget, so a persister failure
         cannot propagate to the caller; it is emitted here instead of being
-        swallowed (VMX-008). The awaitable :meth:`approve_async` keeps its
+        swallowed. The awaitable :meth:`approve_async` keeps its
         raising behavior — ``await`` it directly to handle the error inline.
         Completes on :meth:`dispose`.
         """
@@ -403,10 +427,53 @@ class FormVM(Generic[TM]):
             pass
 
     def _set_model_once(self, model: TM) -> bool:
-        """Run one ``set_model`` call. Return ``True`` when it must run again.
+        """Run one ``set_model`` call. Return ``True`` when it must run again."""
 
-        Admission and commit take the state lock; the preparation callbacks
-        run between them with no lock held (spec/20 §5.4, ADR-0215).
+        def check() -> None:
+            if model is None:
+                # Reject before any deferral, so the caller sees the error.
+                raise ValueError("model must not be None")
+
+        def prepare(
+            current: TM, snapshot: TM, queue: _ThreadPublication | None
+        ) -> _Prepared[TM] | None:
+            # Prepare (spec/20 §5.4) with no lock held. A call in the
+            # approval's pre-publication window runs the same preparation
+            # and is then queued (§5.3 rule 2): equality never skips the
+            # enqueue, because earlier queued updates can change the live
+            # model before this one replays. The replay prepares again.
+            # Only strict mode compares with the snapshot (§5.2).
+            unchanged = current == model
+            if unchanged and queue is None:
+                return None
+            was_dirty = self._strict and current != snapshot
+            next_errors = self._validate(model)
+            is_dirty = self._strict and model != snapshot
+            return _Prepared(model, next_errors, was_dirty, is_dirty, no_commit=unchanged)
+
+        def queue_notices(own: _Notices, can_execute_changed: bool) -> None:
+            if can_execute_changed:
+                own.after_scope.append(_Notice(self._raise_can_execute))
+            own.after_scope.append(_Notice(partial(self._hub.send, self._model_message())))
+
+        return self._run_update(check, prepare, partial(self.set_model, model), queue_notices)
+
+    def _run_update(
+        self,
+        check: Callable[[], None] | None,
+        prepare: Callable[[TM, TM, _ThreadPublication | None], _Prepared[TM] | None],
+        replay: Callable[[], None],
+        queue_notices: Callable[[_Notices, bool], None],
+    ) -> bool:
+        """Run one ``set_model`` or deny call. Return ``True`` when it must run again.
+
+        Admission and commit take the state lock; *prepare* runs between them
+        with no lock held (spec/20 §5.4, ADR-0215). *check* runs at admission,
+        after the disposed return, and may raise. *prepare* returns ``None`` to
+        end the call. A call that does not commit queues *replay*. A commit
+        stores the prepared model and errors, queues the error map, and then
+        calls *queue_notices* with whether ``CanExecuteChanged`` is due, so
+        each caller queues its notices in its own order.
         """
         caller = get_ident()
         admitted = False
@@ -417,9 +484,8 @@ class FormVM(Generic[TM]):
                 refused = self._wait_for_admission(caller)
                 if self._disposed:
                     return False
-                if model is None:
-                    # Reject before any deferral, so the caller sees the error.
-                    raise ValueError("model must not be None")
+                if check is not None:
+                    check()
                 queue = self._queue_for(caller, refused)
                 self._active_mutations += 1
                 admitted = True
@@ -430,36 +496,28 @@ class FormVM(Generic[TM]):
                 changes = frame.changes
             own = _Notices()
             try:
-                # Prepare (spec/20 §5.4) with no lock held. A call in the
-                # approval's pre-publication window runs the same preparation
-                # and is then queued (§5.3 rule 2): equality never skips the
-                # enqueue, because earlier queued updates can change the live
-                # model before this one replays. The replay prepares again.
-                # Only strict mode compares with the snapshot (§5.2).
-                unchanged = current == model
-                if unchanged and queue is None:
+                prepared = prepare(current, snapshot, queue)
+                if prepared is None:
                     return False
-                was_dirty = self._strict and current != snapshot
-                next_errors = self._validate(model)
-                is_dirty = self._strict and model != snapshot
                 with self._state_changed:
                     placement, queue = self._place_locked(caller, frame, changes, generation, queue)
                     if placement is _Placement.QUEUE:
                         assert queue is not None
-                        self._queue_update(caller, queue, partial(self.set_model, model))
-                    if placement is not _Placement.COMMIT or unchanged:
+                        self._queue_update(caller, queue, replay)
+                    if placement is not _Placement.COMMIT or prepared.no_commit:
                         return placement is _Placement.RETRY
                     # Commit in one step, then queue the notifications.
-                    errors_changed = next_errors != self._errors
-                    self._model = model
-                    self._errors = next_errors
+                    errors_changed = prepared.errors != self._errors
+                    self._model = prepared.model
+                    self._errors = prepared.errors
                     self._note_commit(caller)
-                    is_valid = not next_errors
+                    is_valid = not prepared.errors
                     if errors_changed:
-                        self._queue_error_map(caller, own, next_errors)
-                    if (self._strict and is_dirty != was_dirty) or is_valid != was_valid:
-                        own.after_scope.append(_Notice(self._raise_can_execute))
-                    own.after_scope.append(_Notice(partial(self._hub.send, self._model_message())))
+                        self._queue_error_map(caller, own, prepared.errors)
+                    can_execute_changed = (
+                        self._strict and prepared.is_dirty != prepared.was_dirty
+                    ) or is_valid != was_valid
+                    queue_notices(own, can_execute_changed)
                     return False
             finally:
                 with self._state_changed:
@@ -1271,69 +1329,29 @@ class FormVM(Generic[TM]):
             pass
 
     def _deny_once(self) -> bool:
-        """Run one deny call. Return ``True`` when it must run again.
+        """Run one deny call. Return ``True`` when it must run again."""
 
-        Admission and commit take the state lock; the preparation callbacks
-        run between them with no lock held (spec/20 §5.4, ADR-0215).
-        """
-        caller = get_ident()
-        admitted = False
-        in_flight: BaseException | None = None
-        delivery: _Notices | None = None
-        try:
-            with self._state_changed:
-                refused = self._wait_for_admission(caller)
-                if self._disposed:
-                    return False
-                queue = self._queue_for(caller, refused)
-                self._active_mutations += 1
-                admitted = True
-                generation = self._generation
-                current, snapshot = self._model, self._snapshot
-                was_valid = not self._errors
-                frame = self._enter_frame(caller)
-                changes = frame.changes
-            own = _Notices()
-            try:
-                # Prepare the revert (spec/20 §5.4) with no lock held: the
-                # snapshotter, the strict-mode equality (§5.2), and the
-                # validators run before anything is committed or published.
-                # Inside the approving thread's pre-publication window the
-                # prepared revert is discarded and the deny is queued (§5.3,
-                # ADR-0174); it replays as a new call.
-                was_dirty = self._strict and current != snapshot
-                next_model = self._snapshotter(snapshot)
-                next_errors = self._validate(next_model)
-                is_dirty = self._strict and next_model != snapshot
-                with self._state_changed:
-                    placement, queue = self._place_locked(caller, frame, changes, generation, queue)
-                    if placement is _Placement.QUEUE:
-                        assert queue is not None
-                        self._queue_update(caller, queue, self._deny)
-                    if placement is not _Placement.COMMIT:
-                        return placement is _Placement.RETRY
-                    errors_changed = next_errors != self._errors
-                    self._model = next_model
-                    self._errors = next_errors
-                    self._note_commit(caller)
-                    is_valid = not next_errors
-                    if errors_changed:
-                        self._queue_error_map(caller, own, next_errors)
-                    reverted = FormRevertedMessage(sender=self, sender_name="FormVM")
-                    own.after_scope.append(_Notice(partial(self._hub.send, reverted)))
-                    own.after_scope.append(_Notice(partial(self._hub.send, self._model_message())))
-                    if (self._strict and was_dirty != is_dirty) or is_valid != was_valid:
-                        own.after_scope.append(_Notice(self._raise_can_execute))
-                    return False
-            finally:
-                with self._state_changed:
-                    frame.depth -= 1
-                    delivery = self._take_notices_locked(caller, own)
-        except BaseException as error:
-            in_flight = error
-            raise
-        finally:
-            self._finish_update(caller, admitted, in_flight, delivery)
+        def prepare(current: TM, snapshot: TM, _queue: _ThreadPublication | None) -> _Prepared[TM]:
+            # Prepare the revert (spec/20 §5.4) with no lock held: the
+            # snapshotter, the strict-mode equality (§5.2), and the
+            # validators run before anything is committed or published.
+            # Inside the approving thread's pre-publication window the
+            # prepared revert is discarded and the deny is queued (§5.3,
+            # ADR-0174); it replays as a new call.
+            was_dirty = self._strict and current != snapshot
+            next_model = self._snapshotter(snapshot)
+            next_errors = self._validate(next_model)
+            is_dirty = self._strict and next_model != snapshot
+            return _Prepared(next_model, next_errors, was_dirty, is_dirty, no_commit=False)
+
+        def queue_notices(own: _Notices, can_execute_changed: bool) -> None:
+            reverted = FormRevertedMessage(sender=self, sender_name="FormVM")
+            own.after_scope.append(_Notice(partial(self._hub.send, reverted)))
+            own.after_scope.append(_Notice(partial(self._hub.send, self._model_message())))
+            if can_execute_changed:
+                own.after_scope.append(_Notice(self._raise_can_execute))
+
+        return self._run_update(None, prepare, self._deny, queue_notices)
 
     def _validate(self, model: TM) -> dict[str, str]:
         errors: dict[str, str] = {}
@@ -1354,7 +1372,7 @@ class FormVM(Generic[TM]):
 
         Called by the RelayCommand (which expects a sync callable). Fire-and-forget:
         a persister failure is routed to :attr:`approve_errors` instead of being
-        swallowed (VMX-008). Use :meth:`approve_async` for awaitable raising behavior.
+        swallowed. Use :meth:`approve_async` for awaitable raising behavior.
 
         Admission (spec/20 §5.3) happens synchronously here, before the persist
         is scheduled, so a second ``execute()`` in the same turn is refused. A

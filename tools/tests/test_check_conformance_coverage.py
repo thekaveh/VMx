@@ -67,6 +67,54 @@ def test_parse_catalog_ignores_prefix_table(tmp_path: Path) -> None:
     assert ids == {"LIFE-001"}
 
 
+def test_six_letter_prefix_is_read_from_catalog(tmp_path: Path) -> None:
+    # RSTATE is the six-letter prefix of chapter 24 (#2116). A seven-letter
+    # prefix is still not an ID.
+    catalog = tmp_path / "12-conformance.md"
+    catalog.write_text(
+        "### RSTATE-001 — registers\n### RSTATES-001 — too long\n",
+        encoding="utf-8",
+    )
+
+    assert cm.parse_catalog_ids(catalog) == {"RSTATE-001"}
+
+
+def test_six_letter_prefix_is_read_from_markers_of_each_flavor(tmp_path: Path) -> None:
+    cases = {
+        "python": (
+            ccc.scrape_python_conformance_ids,
+            "test_rstate.py",
+            '@pytest.mark.conformance("RSTATE-001")\ndef test_registers():\n    pass\n',
+        ),
+        "csharp": (
+            ccc.scrape_csharp_conformance_ids,
+            "RStateTests.cs",
+            '[Trait("Conformance", "RSTATE-001")]\npublic class RStateTests {}\n',
+        ),
+        "typescript": (
+            ccc.scrape_typescript_conformance_ids,
+            "rstate.test.ts",
+            'describe("RSTATE-001", () => {});\n',
+        ),
+        "swift": (
+            ccc.scrape_swift_conformance_ids,
+            "RStateTests.swift",
+            "/// RSTATE-001 — registers\nfunc testRstate001() {}\n",
+        ),
+        "rust": (
+            ccc.scrape_rust_conformance_ids,
+            "rstate.rs",
+            "/// RSTATE-001 — registers\n#[test]\nfn registers() {}\n",
+        ),
+    }
+    for flavor, (scrape, name, text) in cases.items():
+        directory = tmp_path / flavor
+        directory.mkdir()
+        (directory / name).write_text(text, encoding="utf-8")
+
+        assert scrape(directory) == {"RSTATE-001"}, flavor
+
+
 def test_scrape_python_tests_finds_marks(tmp_path: Path) -> None:
     test_file = tmp_path / "test_lifecycle.py"
     test_file.write_text(

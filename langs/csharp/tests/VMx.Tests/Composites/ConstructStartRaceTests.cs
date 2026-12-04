@@ -3,6 +3,7 @@ using FluentAssertions;
 using VMx.Components;
 using VMx.Composites;
 using VMx.Groups;
+using VMx.Internal;
 using VMx.Lifecycle;
 using VMx.Services;
 using VMx.Tests.Helpers;

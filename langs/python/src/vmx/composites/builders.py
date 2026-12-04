@@ -34,7 +34,7 @@ M = TypeVar("M")
 class CompositeVMBuilder(Generic[VM]):
     """Immutable fluent builder for :class:`~vmx.composites.composite_vm.CompositeVM`.
 
-    Required fields: ``name``, ``services(hub, dispatcher)``.
+    Required fields: ``name``, ``services(hub, dispatcher)``, ``children(factory)``.
     """
 
     __orig_class__: object = dataclasses.field(init=False, repr=False, compare=False)

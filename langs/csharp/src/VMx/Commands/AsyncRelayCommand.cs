@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using System.Reactive;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
@@ -318,11 +317,11 @@ public sealed class AsyncRelayCommandBuilder
     private readonly Func<CancellationToken, Task>? _task;
     private readonly Func<bool>? _predicate;
     private readonly bool _throwOnCancel;
-    private readonly ImmutableList<IObservable<Unit>> _triggers;
+    private readonly IReadOnlyList<IObservable<Unit>> _triggers;
 
     /// <summary>Creates an empty builder (no task, predicate, or triggers).</summary>
     public AsyncRelayCommandBuilder()
-        : this(null, null, false, ImmutableList<IObservable<Unit>>.Empty)
+        : this(null, null, false, Array.Empty<IObservable<Unit>>())
     {
     }
 
@@ -330,7 +329,7 @@ public sealed class AsyncRelayCommandBuilder
         Func<CancellationToken, Task>? task,
         Func<bool>? predicate,
         bool throwOnCancel,
-        ImmutableList<IObservable<Unit>> triggers)
+        IReadOnlyList<IObservable<Unit>> triggers)
     {
         _task = task;
         _predicate = predicate;
@@ -348,7 +347,7 @@ public sealed class AsyncRelayCommandBuilder
 
     /// <summary>Adds a trigger observable (additive). Returns a new builder.</summary>
     public AsyncRelayCommandBuilder Triggers(IObservable<Unit> trigger)
-        => new(_task, _predicate, _throwOnCancel, _triggers.Add(trigger));
+        => new(_task, _predicate, _throwOnCancel, _triggers.Append(trigger).ToArray());
 
     /// <summary>
     /// Opts into the throwing-on-cancel mode (default off): when enabled, a cancelled

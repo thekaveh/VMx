@@ -113,7 +113,6 @@ public static class LifecycleTransitionValidator
     {
         public string From { get; init; } = "";
         public string Via { get; init; } = "";
-        public string? ToIntermediate { get; init; }
         public string? ToFinal { get; init; }
         public bool Legal { get; init; }
     }
