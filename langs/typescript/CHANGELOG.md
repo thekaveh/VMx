@@ -159,6 +159,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The five built-in commands of `ComponentVMBase` (`selectCommand`, `deselectCommand`,
+  `selectNextCommand`, `selectPreviousCommand` and `reconstructCommand`) are built on
+  their first read instead of in the constructor (#1609). Each getter returns the same
+  instance, and a command read after disposal is disposed. The predicates, tasks and
+  triggers are unchanged, and a view-model whose commands are never read holds none.
+
 - The `hub` parameter of `whenPropertyChanged` and `propertyValueChangedMessagesFor`
   is typed `Pick<IMessageHub, "messages">`. The private `IHubLike` interfaces that
   the declarations named are removed. The shape is the same, so no caller changes
