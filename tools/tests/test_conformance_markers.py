@@ -10,11 +10,10 @@ import re
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parents[1]
-REUSING_CHECKERS = (
-    "check-conformance-catalog.py",
-    "check-conformance-execution.py",
-    "check-showcase-parity.py",
+PRIVATE_COVERAGE_ACCESS = re.compile(
+    r"\b(?:ccc|cm|conformance_markers|check_conformance_coverage)\._[A-Za-z]"
 )
+COVERAGE_SCRIPT_PATH_LOAD = 'check-conformance-coverage.py"'
 SHARED_NAMES = (
     "ID_PATTERN",
     "SCENARIO_PREFIXES",
@@ -57,11 +56,12 @@ def test_no_tool_defines_its_own_coverage_loader():
 
 
 def test_reusing_checkers_do_not_read_private_coverage_names():
-    private_access = re.compile(r"\bccc\._[A-Za-z]")
-    offenders = [
-        name
-        for name in REUSING_CHECKERS
-        if private_access.search((TOOLS_DIR / name).read_text(encoding="utf-8"))
-    ]
+    offenders = []
+    for path in sorted(TOOLS_DIR.glob("*.py")):
+        if path.name == "conformance_markers.py":
+            continue
+        text = path.read_text(encoding="utf-8")
+        if PRIVATE_COVERAGE_ACCESS.search(text) or COVERAGE_SCRIPT_PATH_LOAD in text:
+            offenders.append(path.name)
 
     assert offenders == []

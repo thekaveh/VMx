@@ -2,7 +2,7 @@
 
 ## 1.1. Status
 
-Approved for implementation on 2026-07-23.
+Historical (closed). ADR-0127 implemented this design in spec 3.22.1, with `HIER-031` and `HIER-032` (`spec/HISTORY.md` §31).
 
 ## 1.2. Problem
 
@@ -135,9 +135,8 @@ atomicity.
 
 ## 1.7. Specification, Versioning, and Documentation
 
-Implementation will add ADR-0127, update chapter 18 and its conformance list,
-add the catalog scenario and five real test markers, and synchronize all
-current conformance counts.
+Implementation added ADR-0127 and changed chapters 02 and 18, as
+`spec/HISTORY.md` §31 records.
 
 Because the change fixes observable behavior and adds fallible Swift/Rust
 entry points without removing existing APIs, the spec and flavor versions

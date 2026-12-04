@@ -47,7 +47,6 @@ public sealed class NotesViewVM
     private readonly INotificationHub? _notificationHub;
     private readonly Func<NoteVM, Task>? _saveNote;
     private readonly IMessageHub _hub;
-    private readonly IDispatcher _dispatcher;
     private readonly IScheduler _searchScheduler;
 
     private readonly CompositeVM<NoteVM> _inner;
@@ -263,7 +262,7 @@ public sealed class NotesViewVM
             // marshal (live binding). With the test dispatcher
             // (Immediate) this runs inline, keeping awaited binds
             // deterministic.
-            _dispatcher.Foreground.Schedule(() =>
+            Dispatcher.Foreground.Schedule(() =>
             {
                 if (cts.IsCancellationRequested) return;
                 BoundNotebookId = notebookId;
@@ -312,7 +311,7 @@ public sealed class NotesViewVM
         {
             var builder = NoteVM.Builder()
                 .Name($"note:{note.Id}")
-                .Services(_hub, _dispatcher)
+                .Services(_hub, Dispatcher)
                 .Model(note)
                 .OnDelete(DeleteNoteAsyncInternal)
                 // Live-binding invariant: the capability bar projects
@@ -354,7 +353,7 @@ public sealed class NotesViewVM
         // The continuation runs off the UI thread (ConfigureAwait(false));
         // the mutations below raise INPC into live XAML bindings — marshal
         // (live binding).
-        _dispatcher.Foreground.Schedule(() =>
+        Dispatcher.Foreground.Schedule(() =>
         {
             var index = -1;
             for (var i = 0; i < _inner.Count; i++)
@@ -427,7 +426,6 @@ public sealed class NotesViewVM
         _notificationHub = notificationHub;
         _saveNote = saveNote;
         _hub = hub;
-        _dispatcher = dispatcher;
         _searchScheduler = searchScheduler ?? ImmediateScheduler.Instance;
 
         _inner = CompositeVM<NoteVM>.Builder()
@@ -454,7 +452,7 @@ public sealed class NotesViewVM
         // mutated on the foreground thread. SearchableState throttles on a
         // background scheduler, so without this ObserveOn `RecomputeFiltered`
         // (Clear + re-add) would run off the UI thread and race UI/reads.
-        _search.Filtered.ObserveOn(_dispatcher.Foreground).Subscribe(_ => RecomputeFiltered());
+        _search.Filtered.ObserveOn(Dispatcher.Foreground).Subscribe(_ => RecomputeFiltered());
 
         IsEmptyDerived = DerivedProperty.From(
             _stateSubject,

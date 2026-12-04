@@ -16,6 +16,7 @@
 // Reference-type recorders are used for all snapshot captures in @escaping
 // Combine sink closures to avoid value-copy semantics on var arrays.
 //
+import Foundation
 import XCTest
 import Combine
 @testable import VMx
@@ -26,8 +27,23 @@ private typealias Notif = VMx.Notification
 // MARK: - Helpers
 
 /// Snapshot log for pending emissions — reference type for @escaping captures.
+/// Combine delivers on the posting thread while the test reads from its own task,
+/// so every access to the storage goes through one lock.
 private final class SnapshotRecorder {
-    var snapshots: [[Notif]] = []
+    private let lock = NSLock()
+    private var storage: [[Notif]] = []
+
+    var snapshots: [[Notif]] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storage
+    }
+
+    func append(_ snapshot: [Notif]) {
+        lock.lock()
+        defer { lock.unlock() }
+        storage.append(snapshot)
+    }
 }
 
 // MARK: - Tests
@@ -71,7 +87,7 @@ final class NotificationHubTests: XCTestCase {
         let appeared = expectation(description: "NOTIF-002: n appears in pending")
         appeared.assertForOverFulfill = false
         hub.pending.sink { [recorder] snapshot in
-            recorder.snapshots.append(snapshot)
+            recorder.append(snapshot)
             if snapshot.contains(where: { $0 === n }) { appeared.fulfill() }
         }.store(in: &cancellables)
 
@@ -100,7 +116,7 @@ final class NotificationHubTests: XCTestCase {
         let appeared = expectation(description: "NOTIF-003: n appears in pending")
         appeared.assertForOverFulfill = false
         hub.pending.sink { [recorder] snapshot in
-            recorder.snapshots.append(snapshot)
+            recorder.append(snapshot)
             if snapshot.contains(where: { $0 === n }) { appeared.fulfill() }
         }.store(in: &cancellables)
 
@@ -208,7 +224,7 @@ final class NotificationHubTests: XCTestCase {
         let appeared = expectation(description: "NOTIF-008: posted appears in pending")
         appeared.assertForOverFulfill = false
         hub.pending.sink { [recorder] snapshot in
-            recorder.snapshots.append(snapshot)
+            recorder.append(snapshot)
             if snapshot.contains(where: { $0 === posted }) { appeared.fulfill() }
         }.store(in: &cancellables)
 

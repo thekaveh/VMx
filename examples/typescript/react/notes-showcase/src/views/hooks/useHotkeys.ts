@@ -7,10 +7,9 @@
  * matches the physical key, so Option on macOS does not change it. Other
  * final tokens match `KeyboardEvent.key`.
  *
- * No external dependency. Re-binds on every keymap change — callers should
- * pass stable command references (the `useCommand` result has a stable
- * `execute` per render, which is fine: the listener captures the *latest*
- * map on each render).
+ * No external dependency. The `keydown` listener is bound once. Each render
+ * stores the latest map in a ref, so a keydown calls the handlers of the most
+ * recent render.
  */
 import { useEffect, useRef } from "react";
 

@@ -376,3 +376,41 @@ def test_csharp_commented_global_using_and_root_using_pass(tmp_path: Path) -> No
         """,
     )
     assert cli.check_flavor("csharp", cfg, tmp_path) == []
+
+
+def test_csharp_global_using_of_views_in_a_views_file_is_flagged(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    _write(
+        tmp_path / cfg["root"] / "Views" / "CapabilityActionsView.axaml.cs",
+        "global using NotesShowcase.Views;\npublic class V { }\n",
+    )
+    violations = cli.check_flavor("csharp", cfg, tmp_path)
+    assert len(violations) == 1
+    assert "global using of NotesShowcase.Views" in violations[0]
+
+
+def test_csharp_global_using_of_viewmodels_in_a_viewmodels_file_is_flagged(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    _write(
+        tmp_path / cfg["root"] / "ViewModels" / "ThemeVM.cs",
+        "global using NotesShowcase.ViewModels;\npublic class Vm { }\n",
+    )
+    violations = cli.check_flavor("csharp", cfg, tmp_path)
+    assert len(violations) == 1
+    assert "global using of NotesShowcase.ViewModels" in violations[0]
+
+
+def test_csharp_global_using_with_global_alias_qualifier_is_flagged(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    _write(tmp_path / cfg["root"] / "Program.cs", "global using global::NotesShowcase.Views;\n")
+    violations = cli.check_flavor("csharp", cfg, tmp_path)
+    assert len(violations) == 1
+    assert "global using of NotesShowcase.Views" in violations[0]
+
+
+def test_csharp_global_using_of_messages_is_flagged(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    _write(tmp_path / cfg["root"] / "Program.cs", "global using NotesShowcase.Messages;\n")
+    violations = cli.check_flavor("csharp", cfg, tmp_path)
+    assert len(violations) == 1
+    assert "global using of NotesShowcase.Messages" in violations[0]

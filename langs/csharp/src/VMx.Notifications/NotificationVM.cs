@@ -15,7 +15,7 @@ namespace VMx.Notifications;
 ///
 /// <para>
 /// Implements <see cref="INotifyPropertyChanged"/> so binding views repaint the
-/// decaying state (VMX-135): <see cref="IsResolved"/> always raises a change on
+/// decaying state (spec/16-notifications.md §6): <see cref="IsResolved"/> always raises a change on
 /// resolution, and — when a <c>tickInterval</c> is supplied to the constructor —
 /// <see cref="RemainingTime"/> and <see cref="Opacity"/> raise periodic changes
 /// while the notification fades. Without a tick interval the two time-varying
@@ -54,7 +54,7 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     /// <param name="tickInterval">
     /// Optional cadence at which <see cref="RemainingTime"/> and
     /// <see cref="Opacity"/> raise <see cref="PropertyChanged"/> while the
-    /// notification fades, so a binding view repaints the decay (VMX-135). When
+    /// notification fades, so a binding view repaints the decay (spec/16-notifications.md §6). When
     /// <see langword="null"/> (the default) the two properties are poll-only and
     /// no recurring scheduler work is incurred. <see cref="IsResolved"/> raises a
     /// change on resolution regardless.
@@ -229,7 +229,8 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Periodic decay tick (VMX-135): raises <see cref="PropertyChanged"/> for the
+    /// Periodic decay tick (spec/16-notifications.md §6): raises
+    /// <see cref="PropertyChanged"/> for the
     /// time-varying state and reschedules until the notification resolves, is
     /// disposed, or the decay completes.
     /// </summary>

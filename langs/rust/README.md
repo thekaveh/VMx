@@ -154,6 +154,8 @@ The crate uses idiomatic Rust naming and error handling:
   one filtered invalidation.
 - `AsyncResourceVm<T, D>` is an ordinary component node with one cancellable
   latest-start-wins acquisition and optional value cleanup.
+- `DiscriminatorVm` holds one active key, `FilteredCompositeVm` is a filtered
+  view over a source composite, and `ModalVm` carries a modal result.
 - UI integrations belong in examples or adapter crates, not in the core crate.
 
 See the

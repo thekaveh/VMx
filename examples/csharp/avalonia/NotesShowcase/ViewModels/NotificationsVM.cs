@@ -23,7 +23,6 @@ public sealed class NotificationsVM : ComponentVMBase
     public const int DefaultCap = 5;
 
     private readonly INotificationHub _notificationHub;
-    private readonly IDispatcher _dispatcher;
     private readonly IScheduler _scheduler;
     private readonly TimeSpan? _lifespan;
     private readonly int _cap;
@@ -59,7 +58,6 @@ public sealed class NotificationsVM : ComponentVMBase
         : base(name, hint, hub, dispatcher, onConstruct: null, onDestruct: null)
     {
         _notificationHub = notificationHub;
-        _dispatcher = dispatcher;
         _scheduler = scheduler;
         _lifespan = lifespan;
         _cap = cap;
@@ -73,7 +71,7 @@ public sealed class NotificationsVM : ComponentVMBase
         // SyncFromPending mutates the ItemsSource-bound collection — INCC
         // off the UI thread crashes Avalonia. Marshal.
         _pendingSub = _notificationHub.Pending
-            .ObserveOn(_dispatcher.Foreground)
+            .ObserveOn(Dispatcher.Foreground)
             .Subscribe(SyncFromPending);
         base.OnConstruct();
     }

@@ -218,6 +218,7 @@ export {
 // Forwarding decorators
 export { ForwardingComponentVM } from "./forwarding/forwardingComponentVM.js";
 export { ForwardingCompositeVM } from "./forwarding/forwardingCompositeVM.js";
+export { ForwardingVMBase } from "./forwarding/forwardingVMBase.js";
 
 // Tree utilities
 export { walk, find, walkExpanded } from "./tree/walk.js";
@@ -228,7 +229,7 @@ export {
   HierarchicalVM,
   HierarchicalVMBuilder,
   MissingParentPolicy,
-} from "./hierarchical/hierarchicalVm.js";
+} from "./hierarchical/hierarchicalVM.js";
 export { TreeSelection } from "./hierarchical/treeSelection.js";
 export type {
   BatchAttachOptions,
@@ -236,7 +237,7 @@ export type {
   BatchAttachResult,
   HierarchicalVMOptions,
   HierarchicalVMConstructionContext,
-} from "./hierarchical/hierarchicalVm.js";
+} from "./hierarchical/hierarchicalVM.js";
 
 // Dialogs (spec v2.1)
 export type {
@@ -249,7 +250,7 @@ export { ModalVM } from "./dialogs/modalVM.js";
 export { NullDialogService } from "./dialogs/nullDialogService.js";
 
 // Forms (spec v2.1)
-export { FormVM, FormVMBuilder } from "./forms/formVm.js";
+export { FormVM, FormVMBuilder } from "./forms/formVM.js";
 export type {
   FieldValidator,
   FormVMOptions,
@@ -258,7 +259,7 @@ export type {
   Persister,
   ResetOnApproved,
   Snapshotter,
-} from "./forms/formVm.js";
+} from "./forms/formVM.js";
 export { FormRevertedMessage } from "./messages/formReverted.js";
 
 // Expandable state helper (spec v2.0)

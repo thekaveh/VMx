@@ -69,7 +69,7 @@ import conformance_markers as cm
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CATALOG_REL = Path("spec/12-conformance.md")
 _CSHARP_PROJECT = Path("langs/csharp/tests/VMx.Conformance.Tests/VMx.Conformance.Tests.csproj")
-_ID = re.compile(r"^[A-Z]{3,5}-\d{3}$")
+_ID = re.compile(r"^[A-Z]{3,6}-\d{3}$")
 _STATUSES = ("passed", "failed", "skipped", "missing")
 _RULE = "an ID passes when no executed case for it failed and at least one passed"
 

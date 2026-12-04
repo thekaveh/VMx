@@ -15,8 +15,12 @@ CONFORMANCE = ROOT / ".github/workflows/conformance.yml"
 # mdformat rewrites indented Material tab content (`=== "..."`) into separate fenced
 # blocks, so a page with a tab marker must be excluded.
 TAB_MARKER = re.compile(r'^\s*=== "', re.MULTILINE)
-# Page -> reason, for an excluded page that has no tab marker. Empty today.
-OTHER_REASONS: dict[str, str] = {}
+# Page -> reason, for an excluded page that has no tab marker.
+OTHER_REASONS: dict[str, str] = {
+    "docs/content/examples/rust-tui-notes-showcase.md": (
+        "its tabs became a list (#1746); the page stays excluded and is formatted by hand"
+    ),
+}
 CHANGELOGS = 6
 
 

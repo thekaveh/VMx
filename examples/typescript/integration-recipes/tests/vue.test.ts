@@ -16,7 +16,12 @@ import {
 } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { describe, expect, it } from "vitest";
-import { PropertyChangedMessage, type ComponentVMOf, type IMessageHub } from "@thekaveh/vmx";
+import {
+  PropertyChangedMessage,
+  RelayCommand,
+  type ComponentVMOf,
+  type IMessageHub,
+} from "@thekaveh/vmx";
 import NoteView from "../src/vue/NoteView.vue";
 import { useVm } from "../src/vue/composables/useVm";
 import type { Note } from "../src/vue/note";
@@ -153,6 +158,32 @@ describe("Vue recipe (vue 3.5.45)", () => {
     view.el.querySelector("button")?.click();
 
     expect(view.save.runs()).toBe(1);
+  });
+
+  it("disables Save while its command cannot run, and enables it again", async () => {
+    const hub = countingHub();
+    let allowed = true;
+    const command = RelayCommand.builder()
+      .task(() => {})
+      .predicate(() => allowed)
+      .build();
+    const view = mount(NoteView, {
+      vm: constructedVm<Note>(hub, { title: "draft" }),
+      hub,
+      saveCommand: command,
+    });
+    const save = () => view.el.querySelector("button") as HTMLButtonElement;
+    expect(save().disabled).toBe(false);
+
+    allowed = false;
+    command.raiseCanExecuteChanged();
+    await nextTick();
+    expect(save().disabled).toBe(true);
+
+    allowed = true;
+    command.raiseCanExecuteChanged();
+    await nextTick();
+    expect(save().disabled).toBe(false);
   });
 
   describe("synchronous watchers run once per message", () => {

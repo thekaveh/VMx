@@ -9,7 +9,7 @@ The package has three targets:
 
 - `NotesShowcaseCore` — pure VM layer, models, messages, and repository.
 - `NotesShowcase` — SwiftUI app and Combine-to-SwiftUI binding adapters.
-- `NotesShowcaseTests` — scenario and VM tests, including `THEME-001..005`.
+- `NotesShowcaseTests` — scenario and VM tests, including the `THEME-NNN` scenario IDs.
 
 ## 1. Requirements
 

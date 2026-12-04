@@ -33,7 +33,10 @@ All notable changes to the C# flavor are documented here. The format is based on
   (ADR-0229, #1597). A subclass that declares its own `Dispatcher` member gets
   warning CS0108. A nested subclass whose base initializer names an enclosing
   `Dispatcher` identifier now binds to the inherited property, so it must
-  qualify that identifier with its enclosing type.
+  qualify that identifier with its enclosing type. In any subclass, an unqualified
+  `Dispatcher` type name (for example Avalonia `Dispatcher.UIThread` or WPF
+  `Dispatcher.CurrentDispatcher`) now binds to this property. Write the
+  namespace-qualified type, or add a `using` alias (#2295).
 
 - `ARES-013` conformance tests (ADR-0228, #671). A discard-mode retry
   cancelled from a value-less `Error` restores that `Error`.
@@ -168,6 +171,19 @@ All notable changes to the C# flavor are documented here. The format is based on
   treats warnings as errors (`FWD-005`, ADR-0151, spec 3.30.0) (#650).
 
 ### Changed
+
+- Internal refactor with no public change: the mutation scope of
+  `ServicedObservableCollection`, the membership subscription of the
+  serviced, composite and group types, the owner-chain walk and the lazy
+  population of `CompositeVM` and `GroupVM` each have one implementation.
+  Exception messages are unchanged (#1941).
+
+- The `netstandard2.0` build no longer references `System.Collections.Immutable`.
+  `AsyncRelayCommandBuilder` keeps its triggers in an array copied per step, so
+  each `Triggers` call still returns a new builder and the public API is
+  unchanged. The package is still pinned centrally for the test projects.
+  On `netstandard2.0`, a disposed `AggregateChangeStream` now reports its full
+  type name as `ObjectDisposedException.ObjectName`, as `net8.0` already did.
 
 - Disposing a live `CompositeCommand`, `DecoratorCommand` or
   `ConfirmationDecoratorCommand` now raises the wrapper's own

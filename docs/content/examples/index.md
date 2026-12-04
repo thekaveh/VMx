@@ -6,13 +6,13 @@ Workspace portfolio.
 
 ## 8.1.1. Start Here
 
-- [Notes Workspace](notes-workspace.md) for the full stable four-flavor scenario.
 - [Example Diagram Gallery](example-diagram-gallery.md) for one generated VMx
   architecture diagram per committed example app, except the NiceGUI page.
-- [Rust TUI Notes Showcase](rust-tui-notes-showcase.md) for the Rust-native
-  full MVVM terminal example.
+- [Notes Workspace](notes-workspace.md) for the full stable four-flavor scenario.
 - [VM Layer Map](notes-workspace-vm-layer.md) when you want the component-to-VM
   mapping first.
+- [Rust TUI Notes Showcase](rust-tui-notes-showcase.md) for the Rust-native
+  full MVVM terminal example.
 - [Smaller Examples](smaller-examples.md) for the C#, Python, TypeScript, and
   Rust console demos, plus the WPF, tkinter, inspector, and NiceGUI demos.
 

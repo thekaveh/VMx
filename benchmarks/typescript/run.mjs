@@ -318,6 +318,148 @@ function treeBuildWalkDepthCase(levels) {
   };
 }
 
+// A burst of model assignments. Each batch assigns a new model to every one of
+// 1,000 view-models inside one hub.batch, so the hub publishes when the
+// transaction ends. Values come from a running counter, so each assignment
+// changes the model. Setup builds the view-models outside the timer.
+function viewModelBatchCase(subscribers, batches) {
+  const viewModels = 1_000;
+  const id = `vm.batch_set/subscribers=${subscribers}`;
+  return {
+    id,
+    params: { view_models: viewModels, batches, subscribers },
+    ops: viewModels * batches,
+    setup() {
+      const hub = new MessageHub();
+      const vms = Array.from({ length: viewModels }, (_, index) =>
+        ComponentVMOf.create({
+          name: `vm${index}`,
+          hub,
+          dispatcher: NullDispatcher.INSTANCE,
+          model: 0,
+        }),
+      );
+      return { hub, vms, subscriptions: subscribe(hub, subscribers), spin: spinner(id) };
+    },
+    run({ hub, vms, spin }) {
+      for (let batch = 0; batch < batches; batch += 1) {
+        hub.batch(() => {
+          for (let index = 0; index < viewModels; index += 1) {
+            vms[index].model = batch * viewModels + index + 1;
+            spin();
+          }
+        });
+      }
+    },
+    teardown({ hub, vms, subscriptions }) {
+      subscriptions.forEach((subscription) => subscription.unsubscribe());
+      vms.forEach((vm) => vm.dispose());
+      hub.dispose();
+    },
+  };
+}
+
+// The hierarchy cases use `chains` chains of `depth` nodes each, so node key k
+// has key k - 1 as its parent, except the first key of each chain, whose parent
+// is null: a direct child of the root (the root's model is -1).
+function chainParentKey(key, depth) {
+  return key % depth === 0 ? null : key - 1;
+}
+
+// Builds `nodes` lazy HierarchicalVM nodes beneath a root, linking each to its
+// parent with addChild. Then it constructs every node in build order and
+// disposes every node in reverse. Construct on a lazy node builds no child and
+// dispose does not cascade (spec/18 section 3), so each node costs its own work.
+// The root is built, constructed and disposed too; ops counts the nodes beneath it.
+function hierarchicalBuildCase(nodes, chains) {
+  const depth = nodes / chains;
+  const id = `hierarchical.build/nodes=${nodes}`;
+  return {
+    id,
+    params: { nodes, chains, depth },
+    ops: nodes,
+    setup() {
+      return { hub: new MessageHub(), spin: spinner(id) };
+    },
+    run({ hub, spin }) {
+      const make = (model, name) =>
+        new ChainNode({
+          model,
+          hub,
+          dispatcher: NullDispatcher.INSTANCE,
+          name,
+          childrenFactory: () => [],
+        });
+      const root = make(-1, "root");
+      const built = [root];
+      for (let key = 0; key < nodes; key += 1) {
+        const parentKey = chainParentKey(key, depth);
+        const parent = parentKey === null ? root : built[parentKey + 1];
+        const child = make(key, `n${key}`);
+        parent.addChild(child);
+        built.push(child);
+        spin();
+      }
+      built.forEach((node) => node.construct());
+      for (let index = built.length - 1; index >= 0; index -= 1) built[index].dispose();
+    },
+    teardown({ hub }) {
+      hub.dispose();
+    },
+  };
+}
+
+// One batch attach (spec/18 section 6) of `nodes` detached nodes beneath a root.
+// "parents_first" lists each parent before its children; "children_first"
+// reverses that list. Setup builds the nodes, and the timed run is one attachMany.
+function hierarchicalAttachManyCase(order, nodes, chains) {
+  const depth = nodes / chains;
+  const id = `hierarchical.attach_many/order=${order}`;
+  return {
+    id,
+    params: { nodes, chains, depth, order },
+    ops: nodes,
+    setup() {
+      const hub = new MessageHub();
+      const root = new ChainNode({
+        model: -1,
+        hub,
+        dispatcher: NullDispatcher.INSTANCE,
+        name: "root",
+        childrenFactory: () => [],
+      });
+      const detached = Array.from(
+        { length: nodes },
+        (_, key) =>
+          new ChainNode({
+            model: key,
+            hub,
+            dispatcher: NullDispatcher.INSTANCE,
+            name: `n${key}`,
+            childrenFactory: () => [],
+          }),
+      );
+      const items = order === "parents_first" ? detached : [...detached].reverse();
+      return { hub, root, detached, items, spin: spinner(id) };
+    },
+    run({ root, items, spin }) {
+      const result = root.attachMany(items, {
+        keyOf: (node) => node.model,
+        parentKeyOf: (node) => chainParentKey(node.model, depth),
+      });
+      if (result.added.length !== nodes || result.rejections.length !== 0) {
+        throw new Error(`the batch attach did not attach ${nodes} nodes cleanly`);
+      }
+      for (let index = 0; index < nodes; index += 1) spin();
+    },
+    teardown({ hub, root, detached }) {
+      detached.forEach((node) => node.dispose());
+      root.dispose();
+      hub.dispose();
+    },
+  };
+}
+
 const allCases = [
   sendCase(0, size(150_000)),
   sendCase(1, size(150_000)),
@@ -338,6 +480,11 @@ const allCases = [
   treeWalkChainCase(10_000),
   treeBuildWalkDepthCase(5_000),
   treeBuildWalkDepthCase(10_000),
+  viewModelBatchCase(1, size(10)),
+  viewModelBatchCase(100, size(10)),
+  hierarchicalBuildCase(10_000, 100),
+  hierarchicalAttachManyCase("parents_first", 10_000, 100),
+  hierarchicalAttachManyCase("children_first", 10_000, 100),
 ];
 const unknownSlowdown = [...slowdown.keys()].filter(
   (id) => !allCases.some((entry) => entry.id === id),
@@ -430,6 +577,34 @@ function lifecycleMemoryProbe(batches, cyclesPerBatch) {
   };
 }
 
+// Heap retained per live view-model: the instances are held at once, and the heap is read after a collection on
+// each side of their creation.
+const COMPONENT_RETAINED_INSTANCES = 10_000;
+function componentRetainedProbe() {
+  if (typeof globalThis.gc !== "function") {
+    return { skipped: "run node with --expose-gc to measure retained memory" };
+  }
+  const hub = new MessageHub();
+  collectGarbage();
+  const before = process.memoryUsage().heapUsed;
+  const live = [];
+  for (let index = 0; index < COMPONENT_RETAINED_INSTANCES; index += 1) {
+    live.push(ComponentVMOf.create({ name: "probe", hub, dispatcher: NullDispatcher.INSTANCE, model: index }));
+  }
+  collectGarbage();
+  const retained = process.memoryUsage().heapUsed - before;
+  // `live` is read here, so the instances stay reachable until the second collection has run.
+  const held = live.length;
+  for (const vm of live) vm.dispose();
+  live.length = 0;
+  hub.dispose();
+  return {
+    instances: held,
+    retained_bytes: retained,
+    retained_bytes_per_instance: retained / held,
+  };
+}
+
 function git(...args) {
   try {
     return execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).trim();
@@ -476,6 +651,7 @@ const report = {
     "lifecycle.memory": options.only === null
       ? lifecycleMemoryProbe(6, options.quick ? 1_000 : 20_000)
       : { skipped: "--only" },
+    "component.retained": options.only === null ? componentRetainedProbe() : { skipped: "--only" },
   },
 };
 

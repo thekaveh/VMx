@@ -1,7 +1,12 @@
 import { createEffect, createRoot, createSignal, Show } from "solid-js";
 import { render } from "solid-js/web";
 import { describe, expect, it } from "vitest";
-import { PropertyChangedMessage, type ComponentVMOf, type IMessageHub } from "@thekaveh/vmx";
+import {
+  PropertyChangedMessage,
+  RelayCommand,
+  type ComponentVMOf,
+  type IMessageHub,
+} from "@thekaveh/vmx";
 import { NoteView, useVm } from "../src/solid/NoteView";
 import type { Note } from "../src/solid/note";
 import { constructedVm, countingCommand, countingHub } from "./helpers";
@@ -21,7 +26,7 @@ function observe<M>(vm: ComponentVMOf<M>, hub: IMessageHub) {
   return { dispose, renders: () => runs, latest: () => latest };
 }
 
-describe("Solid recipe (solid-js 1.9.18)", () => {
+describe("Solid recipe (solid-js 1.9.19)", () => {
   it("renders an in-place mutation announced by republishModel once, without replacement", () => {
     const hub = countingHub();
     const note: Note = { title: "draft" };
@@ -103,6 +108,30 @@ describe("Solid recipe (solid-js 1.9.18)", () => {
 
     dispose();
     expect(hub.teardowns).toBe(2);
+  });
+
+  it("disables Save while its command cannot run, and enables it again", () => {
+    const hub = countingHub();
+    let allowed = true;
+    const command = RelayCommand.builder()
+      .task(() => {})
+      .predicate(() => allowed)
+      .build();
+    const vm = constructedVm(hub, { title: "draft" });
+    const el = document.body.appendChild(document.createElement("div"));
+    const disposeView = render(() => <NoteView vm={vm} hub={hub} saveCommand={command} />, el);
+    const save = () => el.querySelector("button") as HTMLButtonElement;
+    expect(save().disabled).toBe(false);
+
+    allowed = false;
+    command.raiseCanExecuteChanged();
+    expect(save().disabled).toBe(true);
+
+    allowed = true;
+    command.raiseCanExecuteChanged();
+    expect(save().disabled).toBe(false);
+    disposeView();
+    el.remove();
   });
 
   it("stops rendering and releases its subscription on cleanup", () => {

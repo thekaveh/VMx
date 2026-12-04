@@ -1,4 +1,4 @@
-# 3.7. Upgrading TypeScript and React Consumers
+# 9.13. Upgrading TypeScript and React Consumers
 
 This page gives recipes for moving a React application from an older VMx line
 onto the current TypeScript package and the official React adapter. The
@@ -9,10 +9,10 @@ Every example below that carries a checked-snippet marker compiles and runs in
 the React adapter's test suite (`packages/react/tests/migration.test.tsx`). A
 "before" shape that no longer compiles is pinned there with `@ts-expect-error`,
 so this page fails its checks if the core changes again. Only the
-`useLocalList` sketch in §3.7.4 has no marker: it stands for a consumer-local
+`useLocalList` sketch in §9.13.4 has no marker: it stands for a consumer-local
 hook, which the suite does not contain.
 
-## 3.7.1. Versions
+## 9.13.1. Versions
 
 | Package               | Target | Target availability |
 | --------------------- | ------ | ------------------- |
@@ -21,9 +21,9 @@ hook, which the suite does not contain.
 
 Install the targets from npm as the [installation page](../installation.md)
 shows. To consume an unreleased source line, use packed tarballs (section
-3.7.6). Each recipe states the versions it applies to.
+9.13.6). Each recipe states the versions it applies to.
 
-## 3.7.2. Remove Redundant `hub` Members
+## 9.13.2. Remove Redundant `hub` Members
 
 **From** core before 3.10.0 **to** core 3.30.0.
 
@@ -66,7 +66,7 @@ class RunVM extends ComponentVMOf<Run> {
 Keep an `override get hub()` only when it adds behavior; a getter that merely
 returns the injected hub is redundant.
 
-## 3.7.3. Replace Property-List Hooks With Selector Projections
+## 9.13.3. Replace Property-List Hooks With Selector Projections
 
 **From** consumer-local binding hooks **to** `@thekaveh/vmx-react` 0.1.1 over
 core 3.24.1 or later.
@@ -104,7 +104,7 @@ For several VMs on one hub, select from a shared `createVmxStore(hub)` with
 `useVmx(store, selector, shallowEqual)`, as the
 [React integration guide](../integration/react.md) shows.
 
-## 3.7.4. Treat List Snapshots As Read-Only
+## 9.13.4. Treat List Snapshots As Read-Only
 
 **From** consumer-local list hooks **to** `@thekaveh/vmx-react` 0.1.1.
 
@@ -129,7 +129,7 @@ const items = useObservableList(list);
 const sorted = [...items].sort((left, right) => left - right);
 ```
 
-## 3.7.5. Keep Consumer-Specific Wrappers Local
+## 9.13.5. Keep Consumer-Specific Wrappers Local
 
 Some wrappers encode product rules, so VMx does not ship them. Keep them in
 the consumer:
@@ -159,7 +159,7 @@ The fixture checks that two components using this cache share one hub
 subscription and release it when they unmount, and that a focused `useVm`
 binding releases its subscription on unmount.
 
-## 3.7.6. Install Packed Tarballs, Not A Live Directory Link
+## 9.13.6. Install Packed Tarballs, Not A Live Directory Link
 
 **From** a directory link to a VMx checkout **to** packed tarballs of core
 and adapter, when consuming an unreleased source line.
@@ -173,13 +173,13 @@ The TypeScript section of the [installation page](../installation.md) gives the
 complete build, pack, and install sequence, including the peer packages. For
 published versions, use plain `npm install`.
 
-## 3.7.7. Codemods
+## 9.13.7. Codemods
 
 No codemod ships. A codemod needs defined syntax boundaries, idempotent output,
 a dry-run review mode, and at least two validated consumer migrations. The
 recipes above are the supported migration path.
 
-## 3.7.8. Other Flavors
+## 9.13.8. Other Flavors
 
 These recipes cover TypeScript and React only. Other flavors do not
 necessarily break in the same way. Each flavor records its own migration notes

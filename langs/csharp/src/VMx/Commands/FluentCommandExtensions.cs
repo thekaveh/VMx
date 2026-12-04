@@ -17,7 +17,7 @@ namespace VMx.Commands;
 /// <c>track</c> collection (e.g. a
 /// <see cref="System.Reactive.Disposables.CompositeDisposable"/>): each created
 /// decorator registers itself, so disposing the collection tears down the whole
-/// chain in one call (VMX-012).
+/// chain in one call.
 /// </para>
 /// </summary>
 public static class FluentCommandExtensions
