@@ -1128,3 +1128,12 @@ fn paged_remove_at_waits_for_no_other_items_clone() {
     );
     assert_eq!(reader.join().expect("the reader finished"), vec![1, 2]);
 }
+
+/// #1925 step 10: the clone-outside-lock change adds no bound to the pager or the async resource. Both stay `Send` and
+/// `Sync` for an item that is `Send` but not `Sync`, such as `Cell<u32>`.
+#[test]
+fn pager_and_async_resource_stay_send_and_sync_for_a_send_item() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<PagedComposition<Cell<u32>>>();
+    assert_send_sync::<vmx::AsyncResourceVm<Cell<u32>>>();
+}
