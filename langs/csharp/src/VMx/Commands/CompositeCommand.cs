@@ -28,11 +28,7 @@ public sealed class CompositeCommand : ICommand, IDisposable
     /// <summary>Creates a new <see cref="CompositeCommand"/> over the given inner commands.</summary>
     public CompositeCommand(IReadOnlyList<ICommand> inner)
     {
-#if NET8_0_OR_GREATER
-        ArgumentNullException.ThrowIfNull(inner);
-#else
-        if (inner is null) throw new ArgumentNullException(nameof(inner));
-#endif
+        ThrowHelper.ThrowIfNull(inner, nameof(inner));
         // Copy, so later changes to the caller's list cannot desynchronise
         // execution and unsubscription, and validate before subscribing.
         var commands = inner.ToArray();

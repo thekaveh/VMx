@@ -26,4 +26,22 @@ internal static class ThrowHelper
             throw new ArgumentNullException(paramName);
 #pragma warning restore CA1510
     }
+
+    /// <summary>
+    /// Throws <see cref="ObjectDisposedException"/> when <paramref name="disposed"/> is true.
+    /// The object name is the full runtime type name of <paramref name="instance"/> on every
+    /// target, which matches <c>ObjectDisposedException.ThrowIf</c> on net8.0+.
+    /// </summary>
+    public static void ThrowIfDisposed(bool disposed, object instance)
+    {
+        if (disposed)
+            ThrowObjectDisposed(instance);
+    }
+
+    // CA1513 flags a conditional `throw new ObjectDisposedException` on net8.0+, so the
+    // throw lives in this method on its own and the caller's condition stays a plain if.
+    private static void ThrowObjectDisposed(object instance)
+    {
+        throw new ObjectDisposedException(instance.GetType().FullName);
+    }
 }

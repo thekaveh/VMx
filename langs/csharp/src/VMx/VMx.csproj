@@ -18,7 +18,6 @@
          await using/ValueTask usage); it arrives transitively via System.Text.Json on
          netstandard2.0 and stays pinned through the central PackageVersion (VMX-070). -->
     <PackageReference Include="System.Text.Json" Condition="'$(TargetFramework)' == 'netstandard2.0'" />
-    <PackageReference Include="System.Collections.Immutable" Condition="'$(TargetFramework)' == 'netstandard2.0'" />
   </ItemGroup>
 
   <ItemGroup>

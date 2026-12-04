@@ -62,3 +62,6 @@ or from a VMx checkout.
 - The core makes no UI assumption; the
   [integration recipes](integration/index.md) bind it to desktop, terminal, and
   web hosts.
+
+To choose the shipped view-model, helper or collection for a screen or workflow,
+read [Choosing A Type](primitives/viewmodel-families/choosing-a-type.md).

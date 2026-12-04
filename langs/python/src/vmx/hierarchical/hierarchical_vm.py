@@ -11,6 +11,7 @@ from enum import Enum
 from itertools import islice
 from typing import Any, Generic, TypeVar, overload
 
+from vmx._refusals import child_is_none
 from vmx.components.base import _ComponentVMBase
 from vmx.components.protocols import ViewModelType
 from vmx.lifecycle.status import ConstructionStatus
@@ -299,7 +300,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         """
         self._reject_structural_reentry()
         if child is None:
-            raise ValueError("child must not be None")
+            raise child_is_none()
         self._reject_if_disposed()
         self._attach_child(child, explicit_reparent=False)
 
@@ -309,7 +310,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         """
         self._reject_structural_reentry()
         if child is None:
-            raise ValueError("child must not be None")
+            raise child_is_none()
         self._reject_if_disposed()
         self._ensure_children_materialized()
         assert self._children_list is not None
@@ -340,7 +341,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         """
         self._reject_structural_reentry()
         if child is None:
-            raise ValueError("child must not be None")
+            raise child_is_none()
         self._reject_if_disposed()
         self._attach_child(child, explicit_reparent=True)
 

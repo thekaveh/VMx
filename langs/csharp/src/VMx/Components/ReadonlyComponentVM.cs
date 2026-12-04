@@ -1,5 +1,3 @@
-using VMx.Services;
-
 namespace VMx.Components;
 
 /// <summary>
@@ -23,36 +21,16 @@ public sealed class ReadonlyComponentVM<M> : ComponentVMBase, IReadonlyComponent
     /// <inheritdoc/>
     public void RepublishModel() => NotifyPropertyChanged(nameof(Model));
 
-    private ReadonlyComponentVM(
-        string name,
-        string hint,
-        M model,
-        Func<M, string> modeledHinter,
-        IMessageHub hub,
-        IDispatcher dispatcher,
-        Action? onConstruct,
-        Action? onDestruct,
-        bool background)
-        : base(name, hint, hub, dispatcher, onConstruct, onDestruct, background)
+    internal ReadonlyComponentVM(ReadonlyComponentVMBuilder<M>.State state)
+        : base(state.Name!, state.Hint, state.Hub!, state.Dispatcher!,
+            state.OnConstruct, state.OnDestruct, state.Background)
     {
+        var model = state.Model!;
         Model = model;
-        ModeledHint = modeledHinter(model);
+        ModeledHint = state.ModeledHinter(model);
     }
 
     // ── Builder factory ──────────────────────────────────────────────────────
     /// <summary>Returns a new empty builder for <see cref="ReadonlyComponentVM{M}"/>.</summary>
     public static ReadonlyComponentVMBuilder<M> Builder() => ReadonlyComponentVMBuilder<M>.Empty;
-
-    // ── Internal factory used by builder ────────────────────────────────────
-    internal static ReadonlyComponentVM<M> Create(
-        string name,
-        string hint,
-        M model,
-        Func<M, string> modeledHinter,
-        IMessageHub hub,
-        IDispatcher dispatcher,
-        Action? onConstruct,
-        Action? onDestruct,
-        bool background)
-        => new(name, hint, model, modeledHinter, hub, dispatcher, onConstruct, onDestruct, background);
 }

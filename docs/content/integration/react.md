@@ -16,16 +16,16 @@ default or an explicit equality function such as `shallowEqual`.
 
 ## 9.8.2. Mapping
 
-| React binding                           | VMx source                                                                                                                           |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `createVmxStore` / `useVmx`             | one shared `IMessageHub` selector boundary                                                                                           |
-| `useVm`                                 | every hub message sent by one VM, or by the VM a forwarding decorator wraps (needs 0.1.3; 0.1.1 re-renders on property changes only) |
-| `useCommand`                            | `ICommand.canExecuteChanged`, stable execution, and an optional `errors` hook (needs 0.1.3)                                          |
-| `useParameterizedCommand`               | `canExecuteChanged` for the parameter, stable execution, and an `errors` hook (needs 0.1.3)                                          |
-| `useVmChildren`                         | `HierarchicalVM` children snapshot, refreshed on add, remove, and reparent (needs 0.1.3)                                             |
-| `useObservableList` / `useVmCollection` | identity-preserving collection snapshots                                                                                             |
-| `useDerivedProperty`                    | first and later derived values; unseeded state                                                                                       |
-| `useAsyncResource`                      | discriminated async-resource state                                                                                                   |
+| React binding                           | VMx source                                                                                                                               |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `createVmxStore` / `useVmx`             | one shared `IMessageHub` selector boundary                                                                                               |
+| `useVm`                                 | every hub message sent by one VM, or by the VM a forwarding decorator wraps (needs 0.1.3; 0.1.1 re-renders on property changes only)     |
+| `useCommand`                            | `ICommand.canExecuteChanged`, stable execution, and an optional `errors` hook (needs 0.1.3)                                              |
+| `useParameterizedCommand`               | `canExecuteChanged` for the parameter, an `execute` that changes when the parameter changes, and an optional `errors` hook (needs 0.1.3) |
+| `useVmChildren`                         | `HierarchicalVM` children snapshot, refreshed on add, remove, and reparent (needs 0.1.3)                                                 |
+| `useObservableList` / `useVmCollection` | identity-preserving collection snapshots                                                                                                 |
+| `useDerivedProperty`                    | first and later derived values; unseeded state                                                                                           |
+| `useAsyncResource`                      | discriminated async-resource state                                                                                                       |
 
 Text marked *needs 0.1.3* describes the unreleased `@thekaveh/vmx-react` 0.1.3
 source line. npm serves 0.1.1, so that text does not apply to the published
@@ -123,6 +123,10 @@ need 0.1.3:
 const del = useParameterizedCommand(deleteNoteCommand, note);
 const kids = useVmChildren(folderNode);
 ```
+
+A new parameter reference gives a new `execute` callback. Core `RelayCommandOf`
+has no `errors` channel: its `execute` throws, so handle that error at the call
+site. `onError` applies only to a custom command that exposes `errors`.
 
 `useVm` also re-renders a component bound to a forwarding decorator (needs
 0.1.3). The

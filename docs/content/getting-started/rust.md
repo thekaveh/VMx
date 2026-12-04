@@ -299,6 +299,7 @@ required field is missing.
 | Commands             | [Command Families](../primitives/command-families.md)                                          |
 | Component contract   | [Component Family](../primitives/viewmodel-families/component-family.md)                       |
 | Composite contract   | [Composite Family](../primitives/viewmodel-families/composite-family.md)                       |
+| Type choice          | [Choosing A Type](../primitives/viewmodel-families/choosing-a-type.md)                         |
 | Builders & tree      | [Builders, Collections & Tree Utilities](../primitives/builders-collections-tree-utilities.md) |
 | Architecture         | [Architecture Map](../architecture/index.md)                                                   |
 | Rust status          | [Rust Flavor](../flavors/rust.md)                                                              |

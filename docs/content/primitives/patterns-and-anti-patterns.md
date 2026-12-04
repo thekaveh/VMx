@@ -26,13 +26,13 @@ class CrawlersVM:
 
 **Cost.** The wrapper copies the leaf's surface, so each copied member can drift
 from the base. The forwarding wrapper page names re-implementing the whole VM as
-a pitfall, and a wrapper must forward `dispose()` itself (docs §6.2.7.6). A VM
+a pitfall, and a wrapper must forward `dispose()` itself (docs §6.2.8.6). A VM
 built on the component base already has the shared lifecycle, the selection
-commands and the property surface (docs §6.2.2.2). A study scanner counted 38
+commands and the property surface (docs §6.2.3.2). A study scanner counted 38
 such classes in aws-tui at fed196e. The scanner is not published.
 
 **Replacement.** Subclass the component base. When the leaf already exists and
-the class only decorates it, use the forwarding wrapper (docs §6.2.7).
+the class only decorates it, use the forwarding wrapper (docs §6.2.8).
 
 | Flavor     | Spelling                                                                                   |
 | ---------- | ------------------------------------------------------------------------------------------ |
@@ -124,10 +124,10 @@ assert profile.reload_command.can_execute()  # the next reload is admitted
 and call each one's lifecycle method. The leaf registers each member by hand.
 
 **Cost.** A hand-written loop does not wait for a background member and does not
-roll the parent back when a member fails (docs §6.2.2.7). The child-transition
+roll the parent back when a member fails (docs §6.2.3.7). The child-transition
 helper is specified in spec 02 §6.1. Only a member registered with the
 member-disposal helper is disposed in registration order before the parent
-publishes `Disposed` (docs §6.2.2.7).
+publishes `Disposed` (docs §6.2.3.7).
 
 **Replacement.** Call the child-transition helper from the construct and destruct
 hooks, and register each member with the member-disposal helper.
@@ -181,9 +181,9 @@ class PanelVM extends ComponentVMBase {
 `dispose()` on each one from its own `dispose` method.
 
 **Cost.** Owned resources are released after the parent publishes `Disposed`, in
-reverse registration order (docs §6.2.2.6). A hand-written list does not follow
+reverse registration order (docs §6.2.3.6). A hand-written list does not follow
 that order. A per-construct resource must also be released at disposal, because
-disposal from Constructed does not run the destruct hook (docs §6.2.2.6 and spec
+disposal from Constructed does not run the destruct hook (docs §6.2.3.6 and spec
 02 §2.2).
 
 **Replacement.** `own(...)` registers a resource or a cleanup. It is released at
@@ -350,7 +350,7 @@ const saveCommand = RelayCommand.builder()
 
 **Cost.** Several booleans can hold two true values, or none. The one-key
 semantics and the modal stack must then be copied by hand. Spec 22 §3 defines
-both, and the discriminator page names the same pitfall (docs §6.2.8.3.6). That
+both, and the discriminator page names the same pitfall (docs §6.2.9.3.6). That
 a hand-written copy drifts is an inference. A study found 4 classes in aws-tui that
 keep a mode this way. The count needs type information, so it is a
 study count, not a scanner count.
@@ -390,7 +390,7 @@ next to the composite that holds the children.
 §3). The collection's change events carry the index of each insert, removal and
 move (spec 06 §4). Those events do not update a field that a VM stores, so after
 a change the stored index can name another child (inference). The composite
-section states the same rule (docs §6.2.5.6).
+section states the same rule (docs §6.2.6.6).
 
 **Replacement.** The composite's `Current` holds the selection, and a child asks
 whether it is current.
@@ -689,7 +689,7 @@ try {
 
 **Use it when** the composite must select a child when it is constructed, and a
 view must show a subset with its own cursor. The initial selector runs on every
-construct, including reconstruct (spec 06 §3.2, docs §6.2.5.3.2). The filtered
+construct, including reconstruct (spec 06 §3.2, docs §6.2.6.3.2). The filtered
 view is spec 06 §9.
 
 <!-- checked-snippet: langs/typescript/tests/unit/compositeRestoreRecipe.test.ts#restore-current -->

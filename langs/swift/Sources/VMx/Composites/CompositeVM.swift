@@ -179,12 +179,12 @@ open class CompositeVM<Child: ComponentVMBase>:
         guard vm.status == .constructed,
               let child = membershipGate.withLock({ children.first(where: { $0 === vm }) })
         else { return }
-        _ = _requestSelection(child, requireConstructed: true)
+        _ = _requestSelection(.selection(child, requireConstructed: true))
     }
 
     public func deselectChild(_ vm: ComponentVMBase) {
         guard let child = membershipGate.withLock({ _current }), child === vm else { return }
-        _ = _requestSelection(nil, expectedCurrent: child)
+        _ = _requestSelection(.selection(nil, expectedCurrent: child))
     }
 
     /// The dispose clear (spec/06 §4.3 rule 9, ADR-0189): `vm` published
@@ -206,10 +206,7 @@ open class CompositeVM<Child: ComponentVMBase>:
                       let current = _current, current._ownershipIdentity === identity
                 else { return .unchanged }
                 return _commitSelectionLocked(
-                    nil,
-                    selectionCall: false,
-                    expectedCurrent: current,
-                    validateOnly: false,
+                    .clear(expectedCurrent: current),
                     caller: caller,
                     disposed: disposed
                 )
@@ -331,7 +328,7 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// While the composite is Destructing, a child assignment changes
     /// nothing, so the predicate returns `false` for it (ADR-0188).
     public func canSetCurrent(_ value: Child?) -> Bool {
-        switch _commitSelection(value, selectionCall: true, validateOnly: true) {
+        switch _commitSelection(.selection(value, mode: .validate)) {
         case .refused, .ignored: return false
         case .inert, .committed, .unchanged: return true
         }
@@ -345,7 +342,7 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// own uncommitted membership transaction (spec/06 §4.3). Another thread's
     /// membership transaction never makes it fail or wait (ADR-0173).
     public func setCurrent(_ value: Child?) throws {
-        if let refusal = _requestSelection(value) {
+        if let refusal = _requestSelection(.selection(value)) {
             throw CompositeMembershipError(
                 memberName: value?.name ?? "<nil>", compositeName: name, reason: refusal
             )
@@ -364,9 +361,7 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// surfaces `InvalidOperationException`.
     public func canSelectComponent(_ vm: Child) -> Bool {
         guard vm.status == .constructed else { return false }
-        switch _commitSelection(
-            vm, selectionCall: true, requireConstructed: true, validateOnly: true
-        ) {
+        switch _commitSelection(.selection(vm, requireConstructed: true, mode: .validate)) {
         case .committed, .unchanged: return true
         case .refused, .inert, .ignored: return false
         }
@@ -389,7 +384,7 @@ open class CompositeVM<Child: ComponentVMBase>:
         }
         // The commit checks Constructed again under its locks, so a destruct
         // on another thread after this check cannot pass it (#1220).
-        if let refusal = _requestSelection(vm, requireConstructed: true) {
+        if let refusal = _requestSelection(.selection(vm, requireConstructed: true)) {
             throw CompositeMembershipError(memberName: vm.name, compositeName: name, reason: refusal)
         }
     }
@@ -402,7 +397,7 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// Swift convergence of the C#/TypeScript `deselectComponent` throwing path
     /// (ADR-0053): catchable throw rather than a trap.
     public func deselectComponent(_ vm: Child) throws {
-        if let refusal = _requestSelection(nil, expectedCurrent: vm) {
+        if let refusal = _requestSelection(.selection(nil, expectedCurrent: vm)) {
             throw CompositeMembershipError(memberName: vm.name, compositeName: name, reason: refusal)
         }
     }
@@ -1230,7 +1225,7 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// thread's transaction, and is synchronous also with `asyncSelection`
     /// (#1150).
     private func _assignInitialCurrent(_ initial: Child) {
-        _ = _applySelection(initial, selectionCall: true)
+        _ = _applySelection(.selection(initial))
     }
 
     /// The destruct clear (spec/06 §5, ADR-0173 rule 8). It is not a
@@ -1239,7 +1234,7 @@ open class CompositeVM<Child: ComponentVMBase>:
     private func _clearCurrentForDestruct() {
         // Nothing to clear: skip the shared coordination lane, as before.
         guard membershipGate.withLock({ _current != nil }) else { return }
-        _ = _applySelection(nil, selectionCall: false)
+        _ = _applySelection(.clear())
     }
 
     /// The clear that a detach commits: only while `detached` is still
@@ -1247,7 +1242,7 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// rule 6).
     private func _clearDetachedCurrent(_ detached: Child) {
         guard membershipGate.withLock({ _current === detached }) else { return }
-        _ = _applySelection(nil, selectionCall: false, expectedCurrent: detached)
+        _ = _applySelection(.clear(expectedCurrent: detached))
     }
 
     private func _setCurrent(_ value: Child?) {
@@ -1256,7 +1251,7 @@ open class CompositeVM<Child: ComponentVMBase>:
         // `CompositeMembershipError` for the same refusals (VMX-026 /
         // ADR-0053). The trap remains for the property setter, which Swift
         // cannot make `throws` (ADR-0009).
-        if let refusal = _requestSelection(value) {
+        if let refusal = _requestSelection(.selection(value)) {
             preconditionFailure(
                 "Cannot set current to '\(value?.name ?? "<nil>")': "
                 + CompositeMembershipError.explanation(for: refusal)
@@ -1275,39 +1270,21 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// delivery validates again and a delivery that is no longer valid is a
     /// silent no-op (COMP-010, spec/06 §4.3 rule 7).
     private func _requestSelection(
-        _ value: Child?,
-        requireConstructed: Bool = false,
-        expectedCurrent: Child? = nil
+        _ request: CompositeSelectionRequest<Child>
     ) -> CompositeSelectionRefusal? {
         guard _asyncSelection else {
-            if case let .refused(refusal) = _applySelection(
-                value,
-                selectionCall: true,
-                requireConstructed: requireConstructed,
-                expectedCurrent: expectedCurrent
-            ) {
+            if case let .refused(refusal) = _applySelection(request) {
                 return refusal
             }
             return nil
         }
-        switch _commitSelection(
-            value,
-            selectionCall: true,
-            requireConstructed: requireConstructed,
-            expectedCurrent: expectedCurrent,
-            validateOnly: true
-        ) {
+        switch _commitSelection(request.validationForm) {
         case let .refused(refusal): return refusal
         case .inert, .ignored: return nil
         case .committed, .unchanged: break
         }
         dispatcher.scheduleForeground { [weak self] in
-            _ = self?._applySelection(
-                value,
-                selectionCall: true,
-                requireConstructed: requireConstructed,
-                expectedCurrent: expectedCurrent
-            )
+            _ = self?._applySelection(request)
         }
         return nil
     }
@@ -1316,18 +1293,10 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// `Current`, publishes it under the current-publication lease.
     @discardableResult
     private func _applySelection(
-        _ value: Child?,
-        selectionCall: Bool,
-        requireConstructed: Bool = false,
-        expectedCurrent: Child? = nil
+        _ request: CompositeSelectionRequest<Child>
     ) -> CompositeSelectionOutcome<Child> {
-        let outcome = _commitSelection(
-            value,
-            selectionCall: selectionCall,
-            requireConstructed: requireConstructed,
-            expectedCurrent: expectedCurrent
-        )
-        _publishSelection(outcome, to: value)
+        let outcome = _commitSelection(request)
+        _publishSelection(outcome, to: request.value)
         return outcome
     }
 
@@ -1337,11 +1306,7 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// for those two locks, which no consumer code holds. A commit takes a
     /// current-publication lease that `_finishCurrentChange` ends.
     private func _commitSelection(
-        _ value: Child?,
-        selectionCall: Bool,
-        requireConstructed: Bool = false,
-        expectedCurrent: Child? = nil,
-        validateOnly: Bool = false
+        _ request: CompositeSelectionRequest<Child>
     ) -> CompositeSelectionOutcome<Child> {
         let caller = ThreadWaitGraph.currentThread
         // Read before the lane: the base lifecycle lock is never taken under
@@ -1350,54 +1315,59 @@ open class CompositeVM<Child: ComponentVMBase>:
         compositeCurrentChangeCoordinator.lock()
         defer { compositeCurrentChangeCoordinator.unlock() }
         return membershipGate.withLock {
-            _commitSelectionLocked(
-                value,
-                selectionCall: selectionCall,
-                requireConstructed: requireConstructed,
-                expectedCurrent: expectedCurrent,
-                validateOnly: validateOnly,
-                caller: caller,
-                disposed: disposed
-            )
+            _commitSelectionLocked(request, caller: caller, disposed: disposed)
         }
     }
 
-    /// The body of `_commitSelection`. Call with the coordination lane and
-    /// `membershipGate` held.
+    /// The body of `_commitSelection`: validates `request` in the order below
+    /// and commits it. Call with the coordination lane and `membershipGate`
+    /// held. `caller` is the calling thread, and `disposed` is read from the
+    /// base lifecycle state before the locks.
     ///
-    /// `selectionCall` applies rule 4 (the caller's own uncommitted
-    /// transaction); the destruct and detach clears pass `false`. Rule 2
-    /// (admitted members) and rule 3 (no non-`nil` selection while disposal
-    /// is pending) apply to every path; a `nil` value is never refused by
-    /// them. `requireConstructed` (`selectComponent` and the child `select`
-    /// path) refuses a child that is not Constructed at the commit, so a
-    /// concurrent destruct cannot pass a check made before the locks (spec/06
-    /// §3.1, #1220). `expectedCurrent` makes the change apply only while that
-    /// child is current. Once the composite has published Disposed (`disposed`, read
-    /// from the base lifecycle state), a selection call is inert (chapter 01
-    /// §4). The destruct and detach clears still commit `nil`: they are never
-    /// skipped (spec/06 §5, ADR-0173 rule 8), as in C# and Python, and the
-    /// disposed composite's own notifications are no-ops.
+    /// The spec/06 §4.3 rules that apply to each origin:
+    ///
+    /// - Selection call (`.selectionCall`): rules 2, 3, 4 and 8. Rule 4 covers
+    ///   the setter, `select_component`, `deselect_component`, the child
+    ///   `select` and `deselect` paths, the asynchronous delivery and the
+    ///   construct walk's assignment, which spec/06 §4.3 counts as selection
+    ///   paths. `requireConstructed` (`selectComponent` and the child `select`
+    ///   path) adds the Constructed check of §3.1, made again under the locks
+    ///   so a concurrent destruct cannot pass a check made before them (#1220).
+    ///   `expectedCurrent` makes a deselection (§3.1) apply only while that
+    ///   child is current. After Disposed the call is inert (chapter 01 §4).
+    ///   Rule 7 makes the asynchronous delivery validate again.
+    /// - Clear (`.clear`): `expectedCurrent` is the detach clear (rule 6) or
+    ///   the child-dispose clear (rule 9). Rules 2, 3 and 8 refuse only a
+    ///   non-`nil` value, and rule 4 covers only selection calls, so only the
+    ///   `expectedCurrent` check can stop a clear. The dispose clear's own skip
+    ///   while disposal is pending or after Disposed is the guard in
+    ///   `childDisposed`, not here. The destruct clear passes no
+    ///   `expectedCurrent`, so nothing refuses it (spec/06 §5, ADR-0173 rule 8),
+    ///   as in C# and Python. A clear always sets `Current` to `nil`.
+    /// - Both origins: rule 1 (the coordination lane, then `membershipGate`,
+    ///   with no membership transaction) and rule 5 (the commit takes a
+    ///   current-publication lease that `_finishCurrentChange` ends).
     ///
     /// A Disposed child is not a member for selection (rule 2, ADR-0189).
     /// Rule 3 applies before rule 2 for a non-`nil` value (ADR-0217): while
     /// disposal is requested or deferred, a non-member or a Disposed child
     /// gets `.disposing`. After Disposed, a non-member gets `.disposing` too,
-    /// and a member selection stays `.inert`.
-    /// While the composite is Destructing, a non-`nil` value that the other
-    /// rules admit is `.ignored` (rule 8, ADR-0188). The composite's status
-    /// is read under the gate, as `registerLateStartLocked` and the
-    /// construct seal do. The status is Destructing before the destruct
-    /// clear runs, so no selection commits after that clear.
+    /// and a member selection stays `.inert`. While the composite is
+    /// Destructing, a non-`nil` value that the other rules admit is `.ignored`
+    /// (rule 8, ADR-0188). The composite's status is read under the gate, as
+    /// `registerLateStartLocked` and the construct seal do. The status is
+    /// Destructing before the destruct clear runs, so no selection commits
+    /// after that clear.
     private func _commitSelectionLocked(
-        _ value: Child?,
-        selectionCall: Bool,
-        requireConstructed: Bool = false,
-        expectedCurrent: Child?,
-        validateOnly: Bool,
+        _ request: CompositeSelectionRequest<Child>,
         caller: UInt64,
         disposed: Bool
     ) -> CompositeSelectionOutcome<Child> {
+        let value = request.value
+        let expectedCurrent = request.expectedCurrent
+        let selectionCall = request.isSelectionCall
+        let requireConstructed = request.requiresConstructed
+        let validateOnly = request.validatesOnly
         if selectionCall && ownsUncommittedTransactionLocked(caller) {
             return .refused(.transactionInProgress)
         }
@@ -1451,10 +1421,7 @@ open class CompositeVM<Child: ComponentVMBase>:
                 return (result, .unchanged)
             }
             return (result, _commitSelectionLocked(
-                nil,
-                selectionCall: false,
-                expectedCurrent: detachedCurrent,
-                validateOnly: false,
+                .clear(expectedCurrent: detachedCurrent),
                 caller: caller,
                 disposed: disposed
             ))
@@ -1564,6 +1531,93 @@ enum CompositeSelectionOutcome<Child> {
     /// changes nothing and raises nothing (spec/06 §4.3 rule 8, ADR-0188).
     case ignored
     case refused(CompositeSelectionRefusal)
+}
+
+/// One request to change `Current` (spec/06 §4.3), passed to the selection
+/// functions of `CompositeVM`. The origin carries the validate-or-commit mode
+/// and `requireConstructed` only for a selection call, so a clear cannot
+/// validate only or require a Constructed child. Build a clear with `clear`,
+/// which always commits `nil`, and a selection path with `selection`.
+private struct CompositeSelectionRequest<Child> {
+    /// For a selection call: `validate` checks the rules and changes nothing,
+    /// and `commit` checks them and commits `Current`.
+    enum Mode {
+        case validate
+        case commit
+    }
+
+    /// Where the change starts.
+    enum Origin {
+        /// A selection call, or a selection path that rule 4 covers: the
+        /// setter, `select_component`, `deselect_component`, the child
+        /// `select` and `deselect` paths, the asynchronous delivery and the
+        /// construct walk's assignment.
+        case selectionCall(requireConstructed: Bool, mode: Mode)
+        /// The destruct clear, a detach clear or a child-dispose clear.
+        case clear
+    }
+
+    let origin: Origin
+    /// The new `Current`. Always `nil` for a clear.
+    let value: Child?
+    /// The change applies only while this child is current.
+    let expectedCurrent: Child?
+
+    private init(origin: Origin, value: Child?, expectedCurrent: Child?) {
+        self.origin = origin
+        self.value = value
+        self.expectedCurrent = expectedCurrent
+    }
+
+    /// A selection path of spec/06 §4.3. `expectedCurrent` makes it a
+    /// deselection of that child (§3.1).
+    static func selection(
+        _ value: Child?,
+        requireConstructed: Bool = false,
+        expectedCurrent: Child? = nil,
+        mode: Mode = .commit
+    ) -> CompositeSelectionRequest {
+        CompositeSelectionRequest(
+            origin: .selectionCall(requireConstructed: requireConstructed, mode: mode),
+            value: value,
+            expectedCurrent: expectedCurrent
+        )
+    }
+
+    /// A clear of `Current`, which commits `nil`.
+    static func clear(expectedCurrent: Child? = nil) -> CompositeSelectionRequest {
+        CompositeSelectionRequest(origin: .clear, value: nil, expectedCurrent: expectedCurrent)
+    }
+
+    var isSelectionCall: Bool {
+        switch origin {
+        case .selectionCall: return true
+        case .clear: return false
+        }
+    }
+
+    var requiresConstructed: Bool {
+        if case let .selectionCall(requireConstructed, _) = origin { return requireConstructed }
+        return false
+    }
+
+    var validatesOnly: Bool {
+        if case let .selectionCall(_, mode) = origin { return mode == .validate }
+        return false
+    }
+
+    /// The validate-only form of a selection call, used for the synchronous
+    /// pre-check of an asynchronous selection (rules 2 to 4 at call time).
+    var validationForm: CompositeSelectionRequest {
+        guard case let .selectionCall(requireConstructed, _) = origin else {
+            preconditionFailure("Only a selection call is validated before it is scheduled.")
+        }
+        return CompositeSelectionRequest(
+            origin: .selectionCall(requireConstructed: requireConstructed, mode: .validate),
+            value: value,
+            expectedCurrent: expectedCurrent
+        )
+    }
 }
 
 /// Thrown by `CompositeVM.setCurrent(_:)` when the argument is not a member of

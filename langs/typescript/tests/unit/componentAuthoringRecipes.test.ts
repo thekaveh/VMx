@@ -356,7 +356,7 @@ describe("component authoring recipes", () => {
   });
 });
 
-describe("callbacks and construction order (component-family §6.2.2.8)", () => {
+describe("callbacks and construction order (component-family §6.2.3.8)", () => {
   it("runs the children factory on the first children read and reads its #private field", () => {
     const node = new ListNodeVM("root", ["a", "b"]);
 
@@ -385,7 +385,7 @@ describe("callbacks and construction order (component-family §6.2.2.8)", () => 
   });
 });
 
-describe("model change callback (component-family §6.2.2.10)", () => {
+describe("model change callback (component-family §6.2.3.10)", () => {
   it("runs onModelChanged once after the model and modeledHint notifications", () => {
     const { hub, dispatcher } = services();
     const events: string[] = [];

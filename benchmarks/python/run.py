@@ -305,6 +305,154 @@ def tree_build_walk_chain_case(levels: int) -> Case:
     return Case(case_id, {"levels": levels}, 1, lambda: {}, run)
 
 
+VIEW_MODELS = 1_000
+
+
+def view_model_batch_case(subscribers: int, batches: int) -> Case:
+    """Assign a new model to each of 1,000 view-models in one ``hub.batch``, once per batch.
+
+    Values come from a running counter, so every assignment changes the model.
+    Setup builds the view-models outside the timer.
+    """
+    case_id = f"vm.batch_set/subscribers={subscribers}"
+
+    def setup() -> dict[str, Any]:
+        hub: MessageHub[Any] = MessageHub()
+        dispatcher = NullDispatcher()
+        vms = [
+            ComponentVMOf.create(name=f"vm{index}", model=0, hub=hub, dispatcher=dispatcher)
+            for index in range(VIEW_MODELS)
+        ]
+        return {
+            "hub": hub,
+            "vms": vms,
+            "subscriptions": subscribe(hub, subscribers),
+            "spin": spinner(case_id),
+        }
+
+    def run(state: dict[str, Any]) -> None:
+        hub, vms, spin = state["hub"], state["vms"], state["spin"]
+        for batch in range(batches):
+            with hub.batch():
+                for index, vm in enumerate(vms):
+                    vm.model = batch * VIEW_MODELS + index + 1
+                    spin()
+
+    def teardown(state: dict[str, Any]) -> None:
+        for vm in state["vms"]:
+            vm.dispose()
+        release(state)
+
+    params = {"view_models": VIEW_MODELS, "batches": batches, "subscribers": subscribers}
+    return Case(case_id, params, VIEW_MODELS * batches, setup, run, teardown)
+
+
+def chain_parent_key(key: int, depth: int) -> int | None:
+    """Parent key of node ``key`` in chains of ``depth`` nodes; ``None`` is the root."""
+    return None if key % depth == 0 else key - 1
+
+
+def hierarchical_build_case(nodes: int, chains: int) -> Case:
+    """Build ``nodes`` lazy nodes beneath a root with ``add_child``, then construct every
+    node in build order and dispose every node in reverse.
+
+    Construct on a lazy node builds no child and dispose does not cascade (spec/18
+    section 3). The root is built, constructed and disposed too; ``ops`` counts the
+    nodes beneath it.
+    """
+    depth = nodes // chains
+    case_id = f"hierarchical.build/nodes={nodes}"
+
+    def setup() -> dict[str, Any]:
+        return {"hub": MessageHub(), "spin": spinner(case_id)}
+
+    def run(state: dict[str, Any]) -> None:
+        hub, spin = state["hub"], state["spin"]
+        dispatcher = NullDispatcher()
+
+        def make(model: int, name: str) -> Any:
+            return HierarchicalVM(
+                model=model,
+                children_factory=lambda _: [],
+                hub=hub,
+                dispatcher=dispatcher,
+                name=name,
+            )
+
+        root = make(-1, "root")
+        built = [root]
+        for key in range(nodes):
+            parent_key = chain_parent_key(key, depth)
+            parent = root if parent_key is None else built[parent_key + 1]
+            child = make(key, f"n{key}")
+            parent.add_child(child)
+            built.append(child)
+            spin()
+        for node in built:
+            node.construct()
+        for node in reversed(built):
+            node.dispose()
+
+    params = {"nodes": nodes, "chains": chains, "depth": depth}
+    return Case(case_id, params, nodes, setup, run, release)
+
+
+def hierarchical_attach_many_case(order: str, nodes: int, chains: int) -> Case:
+    """One batch attach of ``nodes`` detached nodes beneath a root (spec/18 section 6).
+
+    ``parents_first`` lists each parent before its children; ``children_first``
+    reverses that list. Setup builds the nodes, and the timed run is one ``attach_many``.
+    """
+    depth = nodes // chains
+    case_id = f"hierarchical.attach_many/order={order}"
+
+    def setup() -> dict[str, Any]:
+        hub: MessageHub[Any] = MessageHub()
+        dispatcher = NullDispatcher()
+        root = HierarchicalVM(
+            model=-1, children_factory=lambda _: [], hub=hub, dispatcher=dispatcher, name="root"
+        )
+        detached = [
+            HierarchicalVM(
+                model=key,
+                children_factory=lambda _: [],
+                hub=hub,
+                dispatcher=dispatcher,
+                name=f"n{key}",
+            )
+            for key in range(nodes)
+        ]
+        items = detached if order == "parents_first" else detached[::-1]
+        return {
+            "hub": hub,
+            "root": root,
+            "detached": detached,
+            "items": items,
+            "spin": spinner(case_id),
+        }
+
+    def run(state: dict[str, Any]) -> None:
+        root, items, spin = state["root"], state["items"], state["spin"]
+        result = root.attach_many(
+            items,
+            key_of=lambda node: node.model,
+            parent_key_of=lambda node: chain_parent_key(node.model, depth),
+        )
+        if len(result.added) != nodes or result.rejections:
+            raise RuntimeError(f"the batch attach did not attach {nodes} nodes cleanly")
+        for _ in range(nodes):
+            spin()
+
+    def teardown(state: dict[str, Any]) -> None:
+        for node in state["detached"]:
+            node.dispose()
+        state["root"].dispose()
+        release(state)
+
+    params = {"nodes": nodes, "chains": chains, "depth": depth, "order": order}
+    return Case(case_id, params, nodes, setup, run, teardown)
+
+
 def measure(case: Case) -> float:
     state = case.setup()
     gc.collect()
@@ -386,7 +534,16 @@ def cpu_model() -> str:
                 return line.split(":", 1)[1].strip()
     except OSError:
         pass
-    return platform.processor() or "unknown"
+    try:
+        brand = subprocess.run(
+            ["sysctl", "-n", "machdep.cpu.brand_string"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        brand = ""
+    return brand or platform.processor() or "unknown"
 
 
 def main() -> int:
@@ -424,6 +581,11 @@ def main() -> int:
         tree_walk_chain_case(10_000),
         tree_build_walk_chain_case(5_000),
         tree_build_walk_chain_case(10_000),
+        view_model_batch_case(1, size(10)),
+        view_model_batch_case(100, size(10)),
+        hierarchical_build_case(10_000, 100),
+        hierarchical_attach_many_case("parents_first", 10_000, 100),
+        hierarchical_attach_many_case("children_first", 10_000, 100),
     ]
     unknown = sorted(set(SLOWDOWN) - {case.id for case in cases})
     if unknown:

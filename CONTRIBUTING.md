@@ -64,6 +64,8 @@ dotnet test VMx.sln -c Release --no-build
 dotnet format VMx.sln --verify-no-changes
 ```
 
+Name a C# conformance test file `<PREFIX>_<NNN>…_Tests.cs` when it tests conformance IDs. Otherwise, name it `<Area>ConformanceTests.cs`.
+
 ### 2.2 Python
 
 ```bash
@@ -599,9 +601,10 @@ does not establish warm-cache coverage. Record the run URL and exact revision.
 
 The pages in `docs/content/` are the source for three surfaces: this
 repository, the documentation site on GitHub Pages, and the GitHub wiki.
-`docs/manifest.yaml` lists these pages and also publishes the Rust parity
-ledger from `docs/maintenance/`. The build writes the site and wiki pages to
-the untracked `generated/` directory, so edit only the sources.
+`docs/manifest.yaml` lists only these pages. The Rust parity ledger in
+`docs/maintenance/` is not published on the site or the wiki. The build writes
+the site and wiki pages to the untracked `generated/` directory, so edit only
+the sources.
 
 `docs/opener.yaml` holds the shared opener: the tagline, the summary, and the
 poster. `README.md` and `docs/content/index.md` each keep a copy, and

@@ -271,7 +271,7 @@ your `tsconfig.json`. It reports each such redefinition as error TS4114:
 With the option on, a member that overrides a concrete base member needs the
 `override` modifier, for example `protected override _onConstruct()`.
 Implementing an abstract member does not need it. The
-[reserved-name pitfall](../primitives/viewmodel-families/component-family.md#62212-common-pitfalls)
+[reserved-name pitfall](../primitives/viewmodel-families/component-family.md#62312-common-pitfalls)
 lists the members that the base class owns.
 
 ## 7.4.10. Pointers

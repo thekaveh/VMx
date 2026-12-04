@@ -133,7 +133,6 @@ def test_validate_package_pair_accepts_exact_public_dependency_contract(tmp_path
         "net8.0": [("System.Reactive", _PINS["System.Reactive"])],
         ".NETStandard2.0": [
             ("Microsoft.Bcl.AsyncInterfaces", _PINS["Microsoft.Bcl.AsyncInterfaces"]),
-            ("System.Collections.Immutable", _PINS["System.Collections.Immutable"]),
             ("System.Reactive", _PINS["System.Reactive"]),
             ("System.Text.Json", _PINS["System.Text.Json"]),
         ],
@@ -158,7 +157,6 @@ def test_validate_package_pair_accepts_current_di_dependency_contract(tmp_path: 
         ".NETStandard2.0": [
             ("Microsoft.Bcl.AsyncInterfaces", _PINS["Microsoft.Bcl.AsyncInterfaces"]),
             (abstractions, _PINS[abstractions]),
-            ("System.Collections.Immutable", _PINS["System.Collections.Immutable"]),
             ("System.Reactive", _PINS["System.Reactive"]),
             ("System.Text.Json", _PINS["System.Text.Json"]),
         ],
@@ -195,7 +193,7 @@ def test_dependency_versions_follow_the_central_package_file(tmp_path: Path) -> 
 
     assert dependencies["net8.0"] == [("System.Reactive", "7.0.1")]
     assert ("System.Text.Json", "10.0.15") in dependencies[".NETStandard2.0"]
-    assert ("System.Collections.Immutable", "<not pinned>") in dependencies[".NETStandard2.0"]
+    assert ("Microsoft.Bcl.AsyncInterfaces", "<not pinned>") in dependencies[".NETStandard2.0"]
     _write_packages(
         tmp_path, "VMx", "3.20.0", framework_dependencies=checker.package_dependencies("VMx")
     )

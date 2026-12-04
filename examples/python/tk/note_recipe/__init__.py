@@ -108,21 +108,32 @@ class CommandButtonBinding:
 
 
 # docs-snippet:start tk-window
-def build_window(root: tk.Tk, vm: ComponentVMOf[Note], save_command: RelayCommand) -> NoteBinding:
+class NoteWindow:
+    """The window's two bindings; ``dispose()`` stops both."""
+
+    def __init__(self, binding: NoteBinding, save_binding: CommandButtonBinding) -> None:
+        self.binding = binding
+        self.save_binding = save_binding
+
+    def dispose(self) -> None:
+        self.save_binding.dispose()
+        self.binding.dispose()
+
+
+def build_window(root: tk.Tk, vm: ComponentVMOf[Note], save_command: RelayCommand) -> NoteWindow:
     binding = NoteBinding(root, vm)
     tk.Label(root, textvariable=binding.title).pack()
     tk.Label(root, textvariable=binding.status).pack()
     save = tk.Button(root, text="Save", command=lambda: save_command.execute(None))
     save.pack()
-    save_binding = CommandButtonBinding(root, save, save_command)
+    window = NoteWindow(binding, CommandButtonBinding(root, save, save_command))
 
     def close() -> None:
-        save_binding.dispose()
-        binding.dispose()
+        window.dispose()
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", close)
-    return binding
+    return window
     # docs-snippet:end tk-window
 
 

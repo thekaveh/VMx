@@ -152,8 +152,8 @@ def _index_of_current(vm_collection: Any) -> int | None:
 
 
 def on_tree_structure_changed(vm: Any, callback: Callable[[], None]) -> DisposableBase:
-    """Invoke ``callback()`` on the App thread whenever *vm* publishes a
-    :class:`~vmx.TreeStructureChangedMessage` on its hub.
+    """Invoke ``callback()`` on the App thread whenever *vm* publishes
+    a :class:`~vmx.TreeStructureChangedMessage` on its hub.
 
     A tree change is a hub-only message, so this bridge keeps its hub subscription.
     The hub carries every VM's messages, so the sender is checked. Views call this
