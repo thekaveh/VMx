@@ -40,6 +40,11 @@ uses a mutex, and TypeScript runs on one thread.
    a change subscriber runs. The timer and the subscriptions are disposed after
    the lock is released. The public surface does not change.
 
+**Decision record (2026-12-04).** The owner accepted rules 1 to 3 as written and
+chose Option A for the Python threading rule, under the standing instruction to
+proceed with the recommended options. The lock also covers the read of
+`remaining_time` and the timer attach, and that extra locking stays.
+
 ## 3. Consequences
 
 - A view that binds `Opacity` receives a value in [0.0, 1.0] in every flavor,
