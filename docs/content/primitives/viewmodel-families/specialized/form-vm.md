@@ -1,6 +1,6 @@
-# 6.2.8.2. FormVM
+# 6.2.9.2. FormVM
 
-## 6.2.8.2.1. When To Use It
+## 6.2.9.2.1. When To Use It
 
 Use `FormVM<TM>` when the user edits a working copy, then either approves the
 changes or denies them and reverts to the last snapshot. This is the right
@@ -17,7 +17,7 @@ edit-save-cancel workflows.
   <a href="../../../../assets/diagrams/forms-dialogs-notifications.png">PNG</a>
 </p>
 
-## 6.2.8.2.2. Shape And Ownership
+## 6.2.9.2.2. Shape And Ownership
 
 `FormVM` owns a live `Model`, a `Snapshot`, dirty tracking, validation state,
 and approve/deny commands. It is not a leaf container and it is not a subclass
@@ -41,7 +41,7 @@ string and JavaScript prototype names such as `__proto__`, `constructor`, or
 (`undefined`, `null`, `None`, or `nil`), and `Errors` returns a fresh snapshot
 whose keys are all own entries.
 
-## 6.2.8.2.3. Lifecycle And Messaging
+## 6.2.9.2.3. Lifecycle And Messaging
 
 Construction captures the initial snapshot. After that:
 
@@ -111,7 +111,7 @@ The direct awaitable approve path in all five flavors gates on validity,
 disposal, and the one-approval-at-a-time rule below, so a strict, valid, clean
 form may still be persisted explicitly.
 
-### 6.2.8.2.3.1. Settled Model Publication
+### 6.2.9.2.3.1. Settled Model Publication
 
 An accepted unequal `SetModel` / `set_model` call is one synchronous edit
 transaction. VMx installs the candidate, recomputes validation, errors, dirty
@@ -150,7 +150,7 @@ one idiomatic model property message after the revert settles. A successful
 reset-after-approve publishes through `OnApproved` only and does not emit a
 model property message.
 
-### 6.2.8.2.3.2. Declarative Submit-Then-Clear
+### 6.2.9.2.3.2. Declarative Submit-Then-Clear
 
 Configure reset-after-approve when a successful submission should leave the
 form pristine with a derived next model. VMx captures the model before awaiting
@@ -167,7 +167,7 @@ persistence has already succeeded but local state is not changed and
 path emits it once on `ApproveErrors`. A retry can therefore repeat external
 persistence and should be handled as such.
 
-### 6.2.8.2.3.3. One Approval At A Time
+### 6.2.9.2.3.3. One Approval At A Time
 
 A form runs at most one approval at a time (spec chapter 20 §5.3, ADR-0143).
 When an approval is admitted, VMx marks it in flight before capturing the model
@@ -188,7 +188,7 @@ or the code awaiting `ApproveAsync`, sees an idle form and can approve again.
 To save again after the current save, await it (or react to `OnApproved`) and
 then approve; do not rely on a second call made during the save.
 
-## 6.2.8.2.4. Cross-Language Surface
+## 6.2.9.2.4. Cross-Language Surface
 
 | Concept                  | C#                          | Python                       | TypeScript                  | Swift                     | Rust                      |
 | ------------------------ | --------------------------- | ---------------------------- | --------------------------- | ------------------------- | ------------------------- |
@@ -265,7 +265,7 @@ Builder examples use the idiomatic name but the same captured-model contract:
         .build()?;
     ```
 
-## 6.2.8.2.5. Example
+## 6.2.9.2.5. Example
 
 The Notes Workspace editor is the best concrete reference:
 
@@ -343,7 +343,7 @@ those files. They are not copies, and the source files hold the current code.
     )
     ```
 
-## 6.2.8.2.6. TypeScript Snapshot And Equality Defaults
+## 6.2.9.2.6. TypeScript Snapshot And Equality Defaults
 
 TypeScript uses `structuredClone` for the default snapshot. Functions,
 `WeakMap`/`WeakSet`, host handles, and objects containing those values are not
@@ -448,7 +448,7 @@ should count as dirty, include `a.payload === b.payload` in `equalsDraft`.
 VMx does not provide `snapshotExclude`: exclusion without an explicit equality
 policy would make dirty and revert semantics ambiguous.
 
-## 6.2.8.2.7. C# Snapshot And Equality Defaults
+## 6.2.9.2.7. C# Snapshot And Equality Defaults
 
 C# compares the model and the snapshot with `object.Equals`. The default
 snapshotter is a `System.Text.Json` serialize and deserialize round-trip, so
@@ -489,7 +489,7 @@ With this override, a new strict form is clean, `ApproveCommand` cannot
 execute, and an equal-content `SetModel` publishes no `Model` message. A
 changed element still makes the form dirty.
 
-## 6.2.8.2.8. Common Pitfalls
+## 6.2.9.2.8. Common Pitfalls
 
 - Treating `FormVM` as a drop-in `ComponentVM` subclass. It is a distinct
   workflow primitive.
@@ -513,8 +513,10 @@ changed element still makes the form dirty.
   `setModel` calls. VMx rejects those calls after disposal; retain only
   cancellation that still owns application resources.
 
-## 6.2.8.2.9. Related Primitives
+## 6.2.9.2.9. Related Primitives
 
+- Alternatives: [`ComponentVM<M>`](../component-family.md) when edits apply at
+  once, with no approve or deny step.
 - [Component Family](../component-family.md)
 - [DiscriminatorVM](discriminator-vm.md)
 - [State & Reactive Helpers](../../state-reactive-helpers.md)

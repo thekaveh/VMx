@@ -8,10 +8,16 @@ must be one step.
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from typing import Any
 
+import pytest
+
+from vmx.collections.collection_changed import CollectionChangedEvent
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.composite_vm import CompositeVM
+from vmx.groups.builders import GroupVMBuilder
+from vmx.groups.group_vm import GroupVM
 from vmx.services.message_hub import MessageHub
 from vmx.services.null_dispatcher import NULL_DISPATCHER
 
@@ -28,17 +34,34 @@ def _composite() -> CompositeVM[ComponentVM]:
     return container
 
 
-def _gate_depth_reads_at_two(container: CompositeVM[ComponentVM], gate: threading.Barrier) -> None:
-    """Make each read of depth 2 wait for the other close to read it too.
+def _group() -> GroupVM[ComponentVM]:
+    container: GroupVM[ComponentVM] = (
+        GroupVMBuilder()
+        .name("group")
+        .services(MessageHub(), NULL_DISPATCHER)
+        .children(lambda: [])
+        .build()
+    )
+    container.construct()
+    return container
 
-    Without one lock over the read and the write, both closes read 2 and both
-    write 1. The wait is bounded, so a close that a lock holds back is
-    released after the timeout and the test stays finite.
+
+def _gate_depth_reads_at(
+    container: CompositeVM[ComponentVM] | GroupVM[ComponentVM],
+    gate: threading.Barrier,
+    *,
+    at: int,
+) -> None:
+    """Make each read of depth *at* wait for the other thread to read it too.
+
+    Without one lock over the read and the write, both threads read *at* and
+    both write a new depth. The wait is bounded, so a thread that a lock holds
+    back is released after the timeout and the test stays finite.
     """
 
     def _get(self: Any) -> int:
         value: int = self.__dict__["_gated_depth"]
-        if value == 2:
+        if value == at:
             try:
                 gate.wait(timeout=0.5)
             except threading.BrokenBarrierError:
@@ -61,7 +84,7 @@ def test_two_closes_that_read_the_same_depth_both_apply() -> None:
     container = _composite()
     first = container.batch_update()
     second = container.batch_update()
-    _gate_depth_reads_at_two(container, threading.Barrier(2))
+    _gate_depth_reads_at(container, threading.Barrier(2), at=2)
 
     closers = [threading.Thread(target=first.dispose), threading.Thread(target=second.dispose)]
     for closer in closers:
@@ -90,3 +113,27 @@ def test_concurrent_open_and_close_keep_depth_exact() -> None:
 
     assert container._batch_depth == 0
     assert container._batch_dirty is False
+
+
+@pytest.mark.parametrize("make", [_composite, _group], ids=["CompositeVM", "GroupVM"])
+def test_a_change_that_races_the_outermost_close_is_not_lost(
+    make: Callable[[], CompositeVM[ComponentVM] | GroupVM[ComponentVM]],
+) -> None:
+    container = make()
+    events: list[str] = []
+    container.on_collection_changed.subscribe(lambda event: events.append(event.action))
+    handle = container.batch_update()
+    _gate_depth_reads_at(container, threading.Barrier(2), at=1)
+
+    change = threading.Thread(
+        target=lambda: container._emit_collection_changed(CollectionChangedEvent(action="add"))
+    )
+    close = threading.Thread(target=handle.dispose)
+    change.start()
+    close.start()
+    change.join(timeout=5)
+    close.join(timeout=5)
+
+    assert container._batch_depth == 0
+    assert container._batch_dirty is False
+    assert events in (["reset"], ["add"])

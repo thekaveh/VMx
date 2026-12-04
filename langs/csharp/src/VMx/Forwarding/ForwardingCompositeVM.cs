@@ -222,11 +222,11 @@ public abstract class ForwardingCompositeVM<VM> : ICompositeVM<VM>, IComponentVM
     /// It is disposed when the wrapped VM is disposed, through any decorator or
     /// directly, or at once if the wrapped VM is already disposed (ADR-0151).
     /// </summary>
-    /// <exception cref="InvalidOperationException">The wrapped VM is not a VMx <c>ComponentVMBase</c>.</exception>
+    /// <exception cref="InvalidOperationException">The wrapped VM, followed through any VMx forwarding decorators, is not a VMx <c>ComponentVMBase</c>.</exception>
     protected T Own<T>(T resource) where T : IDisposable => _membership.Own(resource);
 
     /// <summary>Registers a cleanup action on the wrapped VM's terminal cleanup (ADR-0151).</summary>
-    /// <exception cref="InvalidOperationException">The wrapped VM is not a VMx <c>ComponentVMBase</c>.</exception>
+    /// <exception cref="InvalidOperationException">The wrapped VM, followed through any VMx forwarding decorators, is not a VMx <c>ComponentVMBase</c>.</exception>
     protected IDisposable Own(Action cleanup)
         => Own(System.Reactive.Disposables.Disposable.Create(cleanup));
 
@@ -237,7 +237,7 @@ public abstract class ForwardingCompositeVM<VM> : ICompositeVM<VM>, IComponentVM
     /// subscribers. After the wrapped VM is disposed, the call does nothing
     /// (#1352).
     /// </summary>
-    /// <exception cref="InvalidOperationException">The wrapped VM is not a VMx <c>ComponentVMBase</c>.</exception>
+    /// <exception cref="InvalidOperationException">The wrapped VM, followed through any VMx forwarding decorators, is not a VMx <c>ComponentVMBase</c>.</exception>
     protected void NotifyPropertyChanged(string propertyName) => _membership.NotifyPropertyChanged(propertyName);
 
     /// <summary>
@@ -245,7 +245,7 @@ public abstract class ForwardingCompositeVM<VM> : ICompositeVM<VM>, IComponentVM
     /// VM (#1352). After the wrapped VM is disposed, the call is a no-op
     /// (ADR-0223).
     /// </summary>
-    /// <exception cref="InvalidOperationException">The wrapped VM is not a VMx <c>ComponentVMBase</c>.</exception>
+    /// <exception cref="InvalidOperationException">The wrapped VM, followed through any VMx forwarding decorators, is not a VMx <c>ComponentVMBase</c>.</exception>
     protected void RaisePropertyChanged(string propertyName) => _membership.RaisePropertyChanged(propertyName);
 
     // ── Parent membership (FWD-002/FWD-004): one identity with the wrapped composite ──
@@ -255,8 +255,6 @@ public abstract class ForwardingCompositeVM<VM> : ICompositeVM<VM>, IComponentVM
     IComponentVM IComponentVMInternals.OwnershipIdentity => _membership.OwnershipIdentity;
 
     void IComponentVMInternals.SetParent(IParentCompositeVM? parent) => _membership.SetParent(parent);
-
-    void IComponentVMInternals.SetIsCurrent(bool value) => _membership.SetIsCurrent(value);
 
     bool IComponentVMInternals.CommitIsCurrent(bool value) => _membership.CommitIsCurrent(value);
 

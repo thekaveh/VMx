@@ -27,9 +27,9 @@ release procedure for every flavor.
   The full policy is in CONTRIBUTING.md §1.1.
 - For behavior changes, start in `spec/` and follow the ADR discipline.
 - Keep all supported flavors visible when a change affects shared behavior.
-- Edit the site and wiki pages only in their sources: `docs/content/` and the
-  other files that `docs/manifest.yaml` lists. Run `make docs-check` before the
-  PR. The site and wiki are generated from these
+- Edit the site and wiki pages only in their sources under `docs/content/`.
+  `docs/manifest.yaml` lists only pages under that directory. Run
+  `make docs-check` before the PR. The site and wiki are generated from these
   sources and publish only from `main`. A manual run of the `wiki` workflow
   (`workflow_dispatch`) publishes only when it runs on `main`; on any other
   branch it builds the wiki and skips the publish. Do not edit the wiki
@@ -63,8 +63,9 @@ The main local check families are:
   same pull request as the API change.
 - Repo-wide coverage and example-contract tools
 
-The full commands for each flavor, and the baseline file and update command for
-each one, are in [CONTRIBUTING.md §2.8](../../CONTRIBUTING.md).
+The full commands for each flavor are in [CONTRIBUTING.md](../../CONTRIBUTING.md)
+§2.1 to §2.5, the repo-wide tools are in §2.6, and the baseline files and their
+update commands are in §2.8.
 
 For reproducible Python checks, set `UV_PYTHON` to a supported version
 (3.10–3.14) before locked sync and every later uv command. Installing Python
@@ -330,7 +331,7 @@ Use this sequence for every flavor:
    fresh consumer. Confirm the GitHub release points to the tagged commit and
    contains the expected artifacts and notes.
 1. Only after public verification, update the repository docs and regenerate
-   this site and the wiki through `develop` and `main` PRs.
+   the documentation site and the wiki through `develop` and `main` PRs.
 1. If source, build, package-publication, or package behavior fails after tag
    creation, keep the tag immutable. Correct the source or workflow on `main`,
    bump the affected package to a new patch version, and publish through a new
@@ -350,4 +351,5 @@ scope and how to collect warm-cache evidence.
 A missing GitHub Release for a React adapter version whose npm publication and
 fresh-consumer checks have passed is metadata-only recovery. The complete
 procedure and commands are in
-[`packages/react/RELEASING.md`](../../packages/react/RELEASING.md), section 5.
+[`packages/react/RELEASING.md`](../../packages/react/RELEASING.md), section 4,
+"Recover missing GitHub Release metadata".

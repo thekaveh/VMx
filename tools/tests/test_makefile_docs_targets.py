@@ -41,3 +41,14 @@ def test_docs_targets_run_mkdocs_through_python() -> None:
                 assert command.startswith("$(PYTHON) -m mkdocs "), (
                     f"{target} runs MkDocs without $(PYTHON) -m: {command}"
                 )
+
+
+def test_docs_targets_run_every_command_through_python() -> None:
+    recipes = _recipes()
+
+    for target in _DOCS_TARGETS:
+        assert target in recipes, f"Makefile has no {target} target"
+        for command in recipes[target]:
+            assert command.startswith("$(PYTHON) "), (
+                f"{target} runs a command without $(PYTHON): {command}"
+            )

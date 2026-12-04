@@ -14,6 +14,8 @@ and services:
   the component, aggregate, group, composite, hierarchical, and
   forwarding-wrapper families, and the specialized workflow VMs such as
   `FormVM` and `ModalVM`.
+- [Choosing A Type](viewmodel-families/choosing-a-type.md): one decision tree and
+  one comparison table for the shipped view-model, helper and collection types.
 - [Command Families](command-families.md): executable, bindable behavior and
   its decorators.
 - [Capability Families](capability-families.md): opt-in behavior interfaces

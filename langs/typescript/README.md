@@ -130,7 +130,7 @@ Key exports:
 | `ComponentVMOf<M>`              | Leaf viewmodel with a typed model                |
 | `ReadonlyComponentVMOf<M>`      | Leaf VM with read-only model                     |
 | `CompositeVM<VM>` / `CompositeVMOf<M,VM>` | Ordered collection + current slot      |
-| `FilteredCompositeVM<VM>`       | Composite that filters its children by a predicate (spec/06) |
+| `FilteredCompositeVM<VM>`       | Filtered, cursor-owning view over a source composite (spec/06) |
 | `GroupVM<VM>`                   | Collection without current selection             |
 | `IVmCollection<VM>`            | Shared group/composite collection + atomic move  |
 | `ISelectableVmCollection<VM>`  | Composite-only current-selection extension       |

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import threading
 
+import pytest
 from textual.app import App, ComposeResult
 from vmx import (
     ComponentVMOf,
@@ -180,18 +181,29 @@ async def test_save_runs_the_supplied_command() -> None:
     assert runs == [None]
 
 
-async def test_save_is_disabled_while_the_command_cannot_run() -> None:
+async def test_save_is_disabled_while_the_command_cannot_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     allowed = [True]
     runs: list[None] = []
     command = (
         RelayCommand.builder().task(lambda: runs.append(None)).predicate(lambda: allowed[0]).build()
     )
     widget = NoteWidget(_vm(MessageHub[Message]()), command)
+    refreshes: list[None] = []
+    original_refresh = widget.refresh_bindings
+
+    def count_refresh() -> None:
+        refreshes.append(None)
+        original_refresh()
+
+    monkeypatch.setattr(widget, "refresh_bindings", count_refresh)
 
     async with RecipeApp(widget).run_test() as pilot:
         allowed[0] = False
         command.raise_can_execute_changed()
         await pilot.pause()
+        assert len(refreshes) == 1  # the queued change re-checked the footer on the App thread
         assert widget.check_action("save", ()) is None  # disabled, still shown
         widget.focus()
         await pilot.press("s")
@@ -200,6 +212,7 @@ async def test_save_is_disabled_while_the_command_cannot_run() -> None:
         allowed[0] = True
         command.raise_can_execute_changed()
         await pilot.pause()
+        assert len(refreshes) == 2
         assert widget.check_action("save", ()) is True
         await pilot.press("s")
     assert runs == [None]

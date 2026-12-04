@@ -5,6 +5,7 @@ using FluentAssertions;
 using VMx.Components;
 using VMx.Composites;
 using VMx.Groups;
+using VMx.Internal;
 using VMx.Lifecycle;
 using VMx.Messages;
 using VMx.Services;

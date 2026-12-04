@@ -218,6 +218,7 @@ export {
 // Forwarding decorators
 export { ForwardingComponentVM } from "./forwarding/forwardingComponentVM.js";
 export { ForwardingCompositeVM } from "./forwarding/forwardingCompositeVM.js";
+export { ForwardingVMBase } from "./forwarding/forwardingVMBase.js";
 
 // Tree utilities
 export { walk, find, walkExpanded } from "./tree/walk.js";

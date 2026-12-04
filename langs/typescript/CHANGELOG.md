@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ForwardingVMBase` is exported from the root. It is the shared base of
+  `ForwardingComponentVM` and `ForwardingCompositeVM`, and it defines their
+  eleven construction, destruction, reconstruction and selection forwarders
+  once (#2452). The base derives from `ComponentVMBase`, so both decorators
+  stay in that chain, and their behavior does not change.
 - Root exports for the public types that the declarations use (#1888).
   `ContainerRollbackError` is now exported as a class (spec/06 §4.2, ADR-0218),
   so a caller can catch it with `instanceof`. `FieldValidator`, `ModelValidator`,
@@ -153,6 +158,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   GRP-014 and COMP-046.
 
 ### Changed
+
+- The five built-in commands of `ComponentVMBase` (`selectCommand`, `deselectCommand`,
+  `selectNextCommand`, `selectPreviousCommand` and `reconstructCommand`) are built on
+  their first read instead of in the constructor (#1609). Each getter returns the same
+  instance, and a command read after disposal is disposed. The predicates, tasks and
+  triggers are unchanged, and a view-model whose commands are never read holds none.
 
 - The `hub` parameter of `whenPropertyChanged` and `propertyValueChangedMessagesFor`
   is typed `Pick<IMessageHub, "messages">`. The private `IHubLike` interfaces that
@@ -661,10 +672,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   If a `keys2` subscriber changes the entries, `keys1` then lists only the keys
   that the entries use.
 
-- The locked ESLint dependency graph now uses `minimatch` 11.0.3 through an
-  `overrides` entry. This removes the glob-pattern denial-of-service advisory
-  GHSA-g3hv-75wg-m249. ESLint and typescript-eslint still declare `minimatch`
-  `^10`, and no 10.x release has the fix.
+- The locked ESLint dependency graph now uses `minimatch` 11.0.10 through an
+  `overrides` entry. This removes the glob-pattern denial-of-service advisories
+  GHSA-g3hv-75wg-m249 and GHSA-cf2h-pxjq-68xw (#2413). ESLint and
+  typescript-eslint still declare `minimatch` `^10`, and no 10.x release has the
+  fix.
 
 - `CompositeVM` and `GroupVM` `add`, `insert` and `setAt` throw
   `Error("child must not be null")` for a `null` or `undefined` child and
