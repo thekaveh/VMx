@@ -3,6 +3,8 @@ using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using VMx.Collections;
+using VMx.Commands;
 using VMx.Components;
 using VMx.Lifecycle;
 using VMx.Services;
@@ -105,6 +107,19 @@ public sealed class AvaloniaRecipeTests
     }
 
     [AvaloniaFact]
+    public void An_Items_Control_Counts_Each_Add_To_A_Serviced_Collection()
+    {
+        using var hub = new MessageHub();
+        var notes = new ServicedObservableCollection<Note>(hub);
+        var list = new ListBox { ItemsSource = notes };
+        Assert.Equal(0, list.ItemCount);
+
+        notes.Add(new Note("draft"));
+
+        Assert.Equal(1, list.ItemCount);
+    }
+
+    [AvaloniaFact]
     public void Status_Follows_The_Lifecycle_Through_The_Dispatcher()
     {
         using var hub = new MessageHub();
@@ -138,6 +153,29 @@ public sealed class AvaloniaRecipeTests
 
         Assert.Equal("draft", title.Text);
         Assert.Equal(ConstructionStatus.Constructed, vm.Status);
+        vm.Dispose();
+    }
+
+    [AvaloniaFact]
+    public void Save_Button_Follows_The_Save_Command_Predicate()
+    {
+        using var hub = new MessageHub();
+        var vm = CreateVm(hub);
+        vm.Construct();
+        var allowed = true;
+        var save = RelayCommand.Builder().Task(() => { }).Predicate(() => allowed).Build();
+        using var adapter = CreateAdapter(vm);
+        var button = new Button { DataContext = new BindableScreen<Note>(adapter, save) };
+        button.Bind(Button.CommandProperty, new ReflectionBinding("SaveCommand"));
+        // Avalonia reflects the command state in IsEffectivelyEnabled only in a visual tree.
+        var window = new Window { Content = button };
+        window.Show();
+
+        Assert.True(button.IsEffectivelyEnabled);
+        allowed = false;
+        save.RaiseCanExecuteChanged();
+        Assert.False(button.IsEffectivelyEnabled);
+        window.Close();
         vm.Dispose();
     }
 }

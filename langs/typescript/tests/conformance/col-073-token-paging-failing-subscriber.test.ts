@@ -4,25 +4,11 @@
 // through config.onUnhandledError, so the load or refresh returns normally and
 // every later step still runs.
 
-import { config } from "rxjs";
 import { describe, expect, it } from "vitest";
 import { TokenPagedComposition } from "../../src/index.js";
+import { withUnhandledErrors } from "../support/helpers.js";
 
 type Page = { items: number[]; nextToken: string | null };
-
-/** Runs act with rxjs unhandled-error reports recorded, then drains them. */
-async function withUnhandledErrors(act: () => Promise<unknown>): Promise<unknown[]> {
-  const unhandled: unknown[] = [];
-  const previous = config.onUnhandledError;
-  config.onUnhandledError = (error) => unhandled.push(error);
-  try {
-    await act();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  } finally {
-    config.onUnhandledError = previous;
-  }
-  return unhandled;
-}
 
 function fail(): never {
   throw new Error("subscriber failed");

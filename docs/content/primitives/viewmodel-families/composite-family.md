@@ -1,6 +1,6 @@
-# 6.2.5. Composite Family
+# 6.2.6. Composite Family
 
-## 6.2.5.1. When To Use It
+## 6.2.6.1. When To Use It
 
 Use `CompositeVM<VM>` when the parent owns an ordered homogeneous child list and
 one child may be current. Tabs, note lists, result lists, and other "collection
@@ -19,7 +19,7 @@ construction instead of being provided directly.
   <a href="../../../assets/diagrams/composite-family.png">PNG</a>
 </p>
 
-## 6.2.5.2. Shape And Ownership
+## 6.2.6.2. Shape And Ownership
 
 `CompositeVM` adds one core concept on top of a collection container:
 
@@ -73,7 +73,7 @@ attachment already failed, that earlier error remains primary after rollback
 and disposal complete. A lazy population that already committed stays
 materialized rather than evaluating its factory again (ADR-0122).
 
-## 6.2.5.3. Lifecycle And Messaging
+## 6.2.6.3. Lifecycle And Messaging
 
 The composite owns both child lifecycle and selection messaging:
 
@@ -84,11 +84,11 @@ The composite owns both child lifecycle and selection messaging:
   no membership transaction, never waits and is never refused, so it also
   works while another thread adds a child or disposal is pending (spec/06 §5,
   ADR-0173)
-- by default, destruct and dispose walk the children first child first;
-  `DestructOrder(ChildOrder.Reverse)` walks them last child first, so a child
-  that depends on an earlier sibling is torn down before it (ADR-0161).
-  Construct order does not change, and every child is still disposed before
-  the composite, unless the dispose is foreign (spec 02 §7)
+- the default destruct and dispose order is unspecified (spec 02 §6). Only
+  `DestructOrder(ChildOrder.Reverse)` is guaranteed: it walks the children last
+  child first, so a child that depends on an earlier sibling is torn down before
+  it (ADR-0161). Construct order does not change, and every child is still
+  disposed before the composite, unless the dispose is foreign (spec 02 §7)
 - `Current` changes publish the parent `Current` property and the affected
   children's `IsCurrent`
 - disposal requested by a current-changed callback is deferred until the
@@ -105,7 +105,7 @@ The composite owns both child lifecycle and selection messaging:
 Rust background-child settling follows the shared container rule in
 [ViewModel Families](index.md#6213-lifecycle-and-messaging).
 
-### 6.2.5.3.1. Selection And Membership Transactions
+### 6.2.6.3.1. Selection And Membership Transactions
 
 Selection never opens, joins or waits for a membership transaction, in any
 flavor (spec/06 §4.3, ADR-0173). Each selection validates and commits under
@@ -129,7 +129,7 @@ the composite's own locks and then publishes:
 - **Publications can interleave.** Two threads that select at the same time
   can publish their changes in either order.
 
-### 6.2.5.3.2. Restoring The Current Child
+### 6.2.6.3.2. Restoring The Current Child
 
 The `Current(selector)` hook runs during every construct phase, including the
 construct phase of `reconstruct()` (spec/06 §3.2, ADR-0158). Destruct first sets `Current` to
@@ -166,7 +166,7 @@ const tabs = CompositeVM.builder<ComponentVM>()
   ADR-0173). Every flavor follows these rules, and the assignment is
   synchronous also with `AsyncSelection(true)`.
 
-## 6.2.5.4. Cross-Language Surface
+## 6.2.6.4. Cross-Language Surface
 
 | Concept               | C#                                  | Python                               | TypeScript                 | Swift                     | Rust                                  |
 | --------------------- | ----------------------------------- | ------------------------------------ | -------------------------- | ------------------------- | ------------------------------------- |
@@ -176,7 +176,7 @@ const tabs = CompositeVM.builder<ComponentVM>()
 | Initial selector hook | `Current(selector)`                 | `current(selector)`                  | `current(selector)`        | `current(selector)`       | `current(selector)`                   |
 | Reverse teardown      | `DestructOrder(ChildOrder.Reverse)` | `destruct_order(ChildOrder.REVERSE)` | `destructOrder("reverse")` | `destructOrder(.reverse)` | `destruct_order(ChildOrder::Reverse)` |
 
-## 6.2.5.5. Example
+## 6.2.6.5. Example
 
 === "C#"
 
@@ -236,7 +236,7 @@ Rust ships both `CompositeVm` and `ModeledCompositeVm`. A Rust
 policy at construction (`with_cursor_policy`, `scored_with_cursor_policy`) and
 publishes `changed()` (ADR-0207).
 
-## 6.2.5.6. Common Pitfalls
+## 6.2.6.6. Common Pitfalls
 
 - Using a composite for recursive trees. `HierarchicalVM` carries the tree
   semantics directly.
@@ -249,8 +249,10 @@ publishes `changed()` (ADR-0207).
 - Updating selection predicates without wiring current-changed triggers into
   commands that depend on selection.
 
-## 6.2.5.7. Related Primitives
+## 6.2.6.7. Related Primitives
 
+- Alternatives: [Group Family](group-family.md) when no child is current;
+  [Hierarchical Family](hierarchical-family.md) when children nest to any depth.
 - [Group Family](group-family.md)
 - [Hierarchical Family](hierarchical-family.md)
 - [Command Families](../command-families.md)

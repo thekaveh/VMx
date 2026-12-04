@@ -723,6 +723,57 @@ def check_professional_markdown(repo_root: Path) -> list[Finding]:
     return findings
 
 
+FOOTNOTE_DEFINITION_RE = re.compile(r"^\[\^[^\]\s]+\]:")
+
+
+def unindented_footnote_paragraphs(markdown: str) -> list[int]:
+    """Return the line numbers of paragraphs that lost a footnote's indent.
+
+    GFM continues a footnote definition past a blank line only through lines
+    indented by four spaces. An unindented paragraph after a blank line that
+    follows a footnote therefore renders outside the footnote.
+    """
+    found: list[int] = []
+    in_footnote = False
+    in_fence = False
+    after_blank = False
+    for number, line in enumerate(markdown.splitlines(), start=1):
+        if line.lstrip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+            after_blank = False
+            continue
+        if in_fence:
+            continue
+        if not line.strip():
+            after_blank = True
+            continue
+        if line.startswith("#"):
+            in_footnote = False
+        elif FOOTNOTE_DEFINITION_RE.match(line):
+            in_footnote = True
+        elif in_footnote and after_blank and not line.startswith((" ", "\t")):
+            found.append(number)
+            in_footnote = False
+        after_blank = False
+    return found
+
+
+def check_footnote_continuations(repo_root: Path) -> list[Finding]:
+    """Reject footnote paragraphs that lost their four-space continuation indent."""
+    findings: list[Finding] = []
+    for path in _scan_repo_surface_markdown(repo_root):
+        text = path.read_text(encoding="utf-8")
+        for line_number in unindented_footnote_paragraphs(text):
+            findings.append(
+                Finding(
+                    "error",
+                    f"{path.relative_to(repo_root)}:{line_number}: paragraph after a "
+                    "footnote definition is not indented by four spaces",
+                )
+            )
+    return findings
+
+
 def check_historical_audits(repo_root: Path) -> list[Finding]:
     """Keep point-in-time audit reports visibly archival and discoverable."""
     audit_root = repo_root / "docs/audit"
@@ -993,6 +1044,7 @@ def check(repo_root: Path) -> list[Finding]:
     findings.extend(check_generated_html_links(repo_root))
     findings.extend(check_raw_html_headings(repo_root))
     findings.extend(check_professional_markdown(repo_root))
+    findings.extend(check_footnote_continuations(repo_root))
     findings.extend(check_historical_audits(repo_root))
     findings.extend(check_completeness(repo_root))
     findings.extend(check_heading_numbers(repo_root))

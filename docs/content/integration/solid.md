@@ -12,12 +12,12 @@ Wire a `ComponentVMOf<M>` to a Solid component through `createSignal` and
 
 ## 9.11.2. Mapping
 
-| Solid                                | VMx                                  |
-| ------------------------------------ | ------------------------------------ |
-| `createSignal(x, { equals: false })` | `PropertyChangedMessage<T>` handler  |
-| `onClick={() => fn()}`               | `command.execute()` in `fn`          |
-| `createMemo(() => ...)`              | `DerivedProperty<T>` / `fromSources` |
-| `onCleanup(() => cleanup)`           | dispose the subscription             |
+| Solid                                | VMx                                          |
+| ------------------------------------ | -------------------------------------------- |
+| `createSignal(x, { equals: false })` | `PropertyChangedMessage<T>` handler          |
+| `onClick={() => fn()}`               | `command.execute()` in `fn`                  |
+| `disabled` on a button               | `canExecuteChanged` handler + `canExecute()` |
+| `onCleanup(() => cleanup)`           | dispose the subscription                     |
 
 A [`republishModel()` announcement keeps the same reference](index.md#914-republished-models-keep-their-reference),
 and a signal with the default `===` equality skips it. The hook creates the
@@ -29,19 +29,18 @@ filtered out.
 This is the exact file run by `examples/typescript/integration-recipes` against
 `solid-js` 1, the major version of the exact pin in the fixture's
 `package.json`. The run covers an in-place mutation announced with
-`republishModel()`, replacement and scalar updates, unrelated messages, and
-cleanup.
+`republishModel()`, replacement and scalar updates, unrelated messages, the
+Save button's enabled state, and cleanup.
 
 <!-- checked-snippet: examples/typescript/integration-recipes/src/solid/NoteView.tsx -->
 
 ```tsx
 import { createSignal, onCleanup, type Accessor } from "solid-js";
-import { filter } from "rxjs";
 import {
   type ComponentVMOf,
   type ICommand,
   type IMessageHub,
-  PropertyChangedMessage,
+  whenPropertyChanged,
 } from "@thekaveh/vmx";
 import type { Note } from "./note";
 
@@ -57,14 +56,7 @@ export function useVm<M, K extends keyof ComponentVMOf<M>>(
 ): Accessor<ComponentVMOf<M>[K]> {
   // `equals: false`: a republished model keeps its reference but must render.
   const [value, setValue] = createSignal(vm[property], { equals: false });
-  const sub = hub.messages
-    .pipe(
-      filter(
-        (m): m is PropertyChangedMessage<unknown> =>
-          m instanceof PropertyChangedMessage && m.sender === vm && m.propertyName === property,
-      ),
-    )
-    .subscribe(() => setValue(() => vm[property]));
+  const sub = whenPropertyChanged(hub, vm, property).subscribe(() => setValue(() => vm[property]));
   onCleanup(() => sub.unsubscribe());
   return value;
 }
@@ -75,10 +67,18 @@ export function NoteView(props: {
   saveCommand: ICommand;
 }) {
   const model = useVm(props.vm, props.hub, "model");
+  // Save is disabled while its command cannot run.
+  const [canSave, setCanSave] = createSignal(props.saveCommand.canExecute());
+  const canSaveSub = props.saveCommand.canExecuteChanged.subscribe(() =>
+    setCanSave(props.saveCommand.canExecute()),
+  );
+  onCleanup(() => canSaveSub.unsubscribe());
   return (
     <>
       <h1>{model().title}</h1>
-      <button onClick={() => props.saveCommand.execute()}>Save</button>
+      <button disabled={!canSave()} onClick={() => props.saveCommand.execute()}>
+        Save
+      </button>
     </>
   );
 }

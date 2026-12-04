@@ -21,12 +21,18 @@ import type { Observable } from "rxjs";
 import type { ICommand, ICommandOf } from "./types.js";
 
 // ---------------------------------------------------------------------------
-// RelayCommand (non-parameterized)
+// Shared body
 // ---------------------------------------------------------------------------
 
-export class RelayCommand implements ICommand {
-  readonly #task: (() => void) | null;
-  readonly #predicate: (() => boolean) | null;
+/**
+ * The relay-command body that RelayCommand (no parameter) and RelayCommandOf<T>
+ * (one parameter) share. `A` is the tuple of arguments the predicate and the
+ * task receive. Not exported: each public class holds one in a `#core` field
+ * and delegates to it.
+ */
+class RelayCore<A extends unknown[]> {
+  readonly #task: ((...args: A) => void) | null;
+  readonly #predicate: ((...args: A) => boolean) | null;
   readonly #canExecuteChangedSubject = new Subject<void>();
   // Single root Subscription (VMX-094): aggregating the trigger subscriptions
   // makes teardown exception-safe — a throwing child unsubscribe no longer
@@ -36,8 +42,8 @@ export class RelayCommand implements ICommand {
   #disposed = false;
 
   constructor(
-    task: (() => void) | null,
-    predicate: (() => boolean) | null,
+    task: ((...args: A) => void) | null,
+    predicate: ((...args: A) => boolean) | null,
     triggers: Observable<unknown>[],
   ) {
     this.#task = task;
@@ -49,19 +55,19 @@ export class RelayCommand implements ICommand {
     }
   }
 
-  canExecute(): boolean {
+  canExecute(...args: A): boolean {
     if (this.#disposed) return false;
     if (this.#predicate === null) return true;
     try {
-      return this.#predicate() && !this.#disposed;
+      return this.#predicate(...args) && !this.#disposed;
     } catch {
       return false;
     }
   }
 
-  execute(): void {
-    if (!this.canExecute()) return;
-    if (this.#task !== null) this.#task();
+  execute(...args: A): void {
+    if (!this.canExecute(...args)) return;
+    if (this.#task !== null) this.#task(...args);
   }
 
   get canExecuteChanged(): Observable<void> {
@@ -83,6 +89,44 @@ export class RelayCommand implements ICommand {
     this.#canExecuteChangedSubject.next();
     this.#canExecuteChangedSubject.complete();
     this.#subscriptions.unsubscribe();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// RelayCommand (non-parameterized)
+// ---------------------------------------------------------------------------
+
+export class RelayCommand implements ICommand {
+  readonly #core: RelayCore<[]>;
+
+  constructor(
+    task: (() => void) | null,
+    predicate: (() => boolean) | null,
+    triggers: Observable<unknown>[],
+  ) {
+    this.#core = new RelayCore<[]>(task, predicate, triggers);
+  }
+
+  canExecute(): boolean {
+    return this.#core.canExecute();
+  }
+
+  execute(): void {
+    this.#core.execute();
+  }
+
+  get canExecuteChanged(): Observable<void> {
+    return this.#core.canExecuteChanged;
+  }
+
+  /** Emit one re-evaluation notification without invoking user delegates. */
+  raiseCanExecuteChanged(): void {
+    this.#core.raiseCanExecuteChanged();
+  }
+
+  /** Idempotent: subsequent calls are a no-op. */
+  dispose(): void {
+    this.#core.dispose();
   }
 
   static builder(): RelayCommandBuilder {
@@ -134,59 +178,36 @@ export class RelayCommandBuilder {
 // ---------------------------------------------------------------------------
 
 export class RelayCommandOf<T> implements ICommandOf<T> {
-  readonly #task: ((p: T) => void) | null;
-  readonly #predicate: ((p: T) => boolean) | null;
-  readonly #canExecuteChangedSubject = new Subject<void>();
-  // Single root Subscription (VMX-094) — see RelayCommand for rationale.
-  readonly #subscriptions = new Subscription();
-  #disposed = false;
+  readonly #core: RelayCore<[parameter: T]>;
 
   constructor(
     task: ((p: T) => void) | null,
     predicate: ((p: T) => boolean) | null,
     triggers: Observable<unknown>[],
   ) {
-    this.#task = task;
-    this.#predicate = predicate;
-    for (const t of triggers) {
-      this.#subscriptions.add(
-        t.subscribe(() => this.raiseCanExecuteChanged()),
-      );
-    }
+    this.#core = new RelayCore<[parameter: T]>(task, predicate, triggers);
   }
 
   canExecute(parameter: T): boolean {
-    if (this.#disposed) return false;
-    if (this.#predicate === null) return true;
-    try {
-      return this.#predicate(parameter) && !this.#disposed;
-    } catch {
-      return false;
-    }
+    return this.#core.canExecute(parameter);
   }
 
   execute(parameter: T): void {
-    if (!this.canExecute(parameter)) return;
-    if (this.#task !== null) this.#task(parameter);
+    this.#core.execute(parameter);
   }
 
   get canExecuteChanged(): Observable<void> {
-    return this.#canExecuteChangedSubject.asObservable();
+    return this.#core.canExecuteChanged;
   }
 
   /** Emit one re-evaluation notification without invoking user delegates. */
   raiseCanExecuteChanged(): void {
-    if (this.#disposed) return;
-    this.#canExecuteChangedSubject.next();
+    this.#core.raiseCanExecuteChanged();
   }
 
   /** Idempotent: subsequent calls are a no-op. */
   dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    this.#canExecuteChangedSubject.next();
-    this.#canExecuteChangedSubject.complete();
-    this.#subscriptions.unsubscribe();
+    this.#core.dispose();
   }
 
   static builder<T>(): RelayCommandOfBuilder<T> {

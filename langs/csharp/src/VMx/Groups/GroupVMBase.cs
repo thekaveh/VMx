@@ -1,9 +1,7 @@
 using System.Collections;
 using System.Collections.Specialized;
-using System.Reactive.Disposables;
 using VMx.Collections;
 using VMx.Components;
-using VMx.Composites;
 using VMx.Internal;
 using VMx.Lifecycle;
 using VMx.Messages;
@@ -33,7 +31,7 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     // ── Children backing store ────────────────────────────────────────────────
     private readonly List<VM> _children = new();
 
-    // ── Batch-update state (spec v1.1) ────────────────────────────────────────
+    // ── Batch-update state (spec/07-group-vm.md §5) ──
     private readonly ContainerBatch _batch;
 
     // Collects the children population started constructing (see OnConstruct).
@@ -61,17 +59,8 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     }
 
     /// <inheritdoc/>
-    public IDisposable SubscribeMembership(Action callback)
-    {
-#if NET8_0_OR_GREATER
-        ArgumentNullException.ThrowIfNull(callback);
-#else
-        if (callback is null) throw new ArgumentNullException(nameof(callback));
-#endif
-        NotifyCollectionChangedEventHandler handler = (_, _) => callback();
-        CollectionChanged += handler;
-        return Disposable.Create(() => CollectionChanged -= handler);
-    }
+    public IDisposable SubscribeMembership(Action callback) =>
+        MembershipSubscription.Subscribe(this, callback);
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
@@ -124,6 +113,16 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
         Action? onConstruct = null,
         Action? onDestruct = null)
         : this(name, string.Empty, hub, dispatcher, autoConstructOnAdd, onConstruct, onDestruct)
+    {
+    }
+
+    /// <summary>
+    /// Initializes the group base from the builder state. Not public API: it
+    /// forwards to the overload that takes the destruct order (ADR-0161).
+    /// </summary>
+    private protected GroupVMBase(GroupVMOptions<VM> state)
+        : this(state.Name!, state.Hint, state.Hub!, state.Dispatcher!,
+            state.AutoConstructOnAdd, state.OnConstruct, state.OnDestruct, state.DestructOrder)
     {
     }
 

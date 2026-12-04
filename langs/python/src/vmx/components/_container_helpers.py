@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
+from threading import Lock
 from typing import TYPE_CHECKING, Protocol, TypeVar
 
 from vmx.collections._vm_collection_hub_message import collection_changed_message_for
@@ -40,6 +41,7 @@ class ChildContainer(Protocol[VM]):
     _collection_changed_subject: Subject[CollectionChangedEvent]
     _batch_depth: int
     _batch_dirty: bool
+    _batch_lock: Lock
     _population_joined: list[VM] | None
     _children: list[VM]
     _late_starts: _LateChildStarts
@@ -67,9 +69,10 @@ def emit_collection_changed(container: ChildContainer[VM], event: CollectionChan
     # collection mutation after dispose must be inert, not throw.
     if container._collection_changed_subject.is_disposed:
         return
-    if container._batch_depth > 0:
-        container._batch_dirty = True
-        return
+    with container._batch_lock:
+        if container._batch_depth > 0:
+            container._batch_dirty = True
+            return
     container._deliver_collection_changed(event)
 
 
@@ -108,19 +111,23 @@ def deliver_collection_changed(
 
 def enter_batch(container: ChildContainer[VM]) -> BatchUpdateHandle:
     """Open one batch level; disposing the handle closes it once."""
-    container._batch_depth += 1
+    with container._batch_lock:
+        container._batch_depth += 1
     return BatchUpdateHandle(container)
 
 
 def exit_batch(container: ChildContainer[VM]) -> None:
     """Close one batch level; the outermost close of a dirty batch emits one reset."""
-    container._batch_depth -= 1
-    if (
-        container._batch_depth == 0
-        and container._batch_dirty
-        and not container._collection_changed_subject.is_disposed
-    ):
-        container._batch_dirty = False
+    with container._batch_lock:
+        container._batch_depth -= 1
+        emit_reset = (
+            container._batch_depth == 0
+            and container._batch_dirty
+            and not container._collection_changed_subject.is_disposed
+        )
+        if emit_reset:
+            container._batch_dirty = False
+    if emit_reset:
         container._deliver_collection_changed(CollectionChangedEvent(action="reset"))
 
 

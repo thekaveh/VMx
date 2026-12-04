@@ -23,25 +23,9 @@ import {
   RxDispatcher,
 } from "../../src/index.js";
 import type { IDispatcher } from "../../src/index.js";
+import { DeferredScheduler } from "../support/helpers.js";
 
 class HookFailed extends Error {}
-
-class DeferredScheduler {
-  #work: Array<() => void> = [];
-
-  schedule(work: () => void): { unsubscribe(): void } {
-    this.#work.push(work);
-    return { unsubscribe() {} };
-  }
-
-  runAll(): void {
-    while (this.#work.length > 0) {
-      const batch = this.#work;
-      this.#work = [];
-      for (const work of batch) work();
-    }
-  }
-}
 
 const hub = new MessageHub();
 const immediate = (): IDispatcher => RxDispatcher.immediate();

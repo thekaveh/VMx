@@ -579,7 +579,8 @@ def test_set_is_current_after_dispose_is_silent_noop() -> None:
         lambda m: messages.append(m) if isinstance(m, PropertyChangedMessage) else None
     )
 
-    vm._set_is_current(True)  # internal selection hook (parent normally drives it)
+    if vm._commit_is_current(True):
+        vm._publish_is_current()
 
     is_current_msgs = [m for m in messages if m.property_name == "is_current"]
     assert is_current_msgs == []

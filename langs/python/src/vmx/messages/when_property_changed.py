@@ -1,6 +1,6 @@
 """when_property_changed — typed observable of PropertyChangedMessage events.
 
-Convenience helper over the message hub (VMX-017). Replaces the hand-wired
+Convenience helper over the message hub (spec/03-messages.md §7.2). Replaces the hand-wired
 ``hub.messages.pipe(ops.filter(lambda m: isinstance(m, PropertyChangedMessage)
 and m.sender is x and m.property_name == "p"))`` filter that otherwise gets
 copy-pasted into every cross-VM binding. Unlike

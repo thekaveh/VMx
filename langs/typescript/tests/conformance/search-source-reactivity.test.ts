@@ -1,7 +1,8 @@
-import { config, Observable, Subject, VirtualTimeScheduler } from "rxjs";
+import { Observable, Subject, VirtualTimeScheduler } from "rxjs";
 import { describe, expect, it, vi } from "vitest";
 
 import { SearchableState } from "../../src/index.js";
+import { withUnhandledErrors } from "../support/helpers.js";
 
 function matches(item: string, term: string): boolean {
   return term === "" || item.toLowerCase().includes(term.toLowerCase());
@@ -252,20 +253,6 @@ describe("SRCH-008", () => {
     state.dispose();
   });
 });
-
-/** Runs `act` with rxjs unhandled-error reports recorded, then drains them. */
-async function withUnhandledErrors(act: () => void): Promise<unknown[]> {
-  const unhandled: unknown[] = [];
-  const previous = config.onUnhandledError;
-  config.onUnhandledError = (error) => unhandled.push(error);
-  try {
-    act();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  } finally {
-    config.onUnhandledError = previous;
-  }
-  return unhandled;
-}
 
 describe("SRCH-009", () => {
   it("keeps the helper live after a failing predicate or Filtered subscriber", async () => {

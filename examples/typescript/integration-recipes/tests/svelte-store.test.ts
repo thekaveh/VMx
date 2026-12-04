@@ -18,7 +18,7 @@ afterEach(() => {
   config.onUnhandledError = null;
 });
 
-describe("Svelte store recipe (svelte 5.57.3)", () => {
+describe("Svelte store recipe (svelte 5.59.1)", () => {
   it("delivers a change made before the first subscriber at once", () => {
     const hub = countingHub();
     const vm = constructedVm<Note>(hub, { title: "draft" });

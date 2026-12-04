@@ -286,8 +286,8 @@ class NoteVMBuilder:
         return dataclasses.replace(self, _confirm_delete=callback)
 
     def notification_hub(self, nh: INotificationHub) -> NoteVMBuilder:
-        """When set, a successful delete (post-confirm if any) publishes a
-        "Note deleted" notification.
+        """When set, a successful delete (post-confirm if any) publishes
+        a "Note deleted" notification.
         """
         return dataclasses.replace(self, _notification_hub=nh)
 

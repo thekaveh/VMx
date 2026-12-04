@@ -44,7 +44,8 @@ Global all-notes search is the scenario path that demonstrates
 - TypeScript:
   `viewmodels/globalSearchVM.ts` in the React flagship
 - Swift:
-  `Sources/NotesShowcaseCore/ViewModels/` in the Swift flagship core target
+  `Sources/NotesShowcaseCore/ViewModels/GlobalSearchVM.swift` in the Swift flagship
+  core target
 - Rust:
   `GlobalSearchVm` in `src/viewmodels.rs` of the Rust TUI companion
 

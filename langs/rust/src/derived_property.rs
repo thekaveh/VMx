@@ -110,6 +110,64 @@ pub struct DerivedProperty<T: Clone + PartialEq + Send + 'static> {
     revisioned_commit_hook: Arc<Mutex<Option<RevisionedCommitHook>>>,
 }
 
+/// Defines one typed `DerivedProperty` factory. Each `(type, argument, index)`
+/// group is one replaying source and its position in the snapshot tuple, so
+/// every arity shares one subscription body.
+macro_rules! typed_from {
+    (
+        $(#[$doc:meta])*
+        $name:ident,
+        $(($source_type:ident, $source:ident, $index:tt)),+
+    ) => {
+        $(#[$doc])*
+        pub fn $name<$($source_type,)+ F>(
+            $($source: ValueStream<$source_type>,)+
+            transform: F,
+        ) -> Self
+        where
+            $($source_type: Clone + Send + 'static,)+
+            F: Fn($($source_type),+) -> T + Send + Sync + 'static,
+        {
+            let latest = Arc::new(Mutex::new(($($source.value(),)+)));
+            let source_revision = Arc::new(AtomicUsize::new(0));
+            let transform = Arc::new(transform);
+            // Maps one owned snapshot of all sources to the transform's arguments.
+            let project = Arc::new(move |values: ($($source_type,)+)| {
+                transform($(values.$index),+)
+            });
+            let initial = {
+                let values = lock(&latest);
+                project(values.clone())
+            };
+            let property = Self::new(initial);
+            let computed_results = property.revisioned_results(source_revision.clone());
+            let mut subscriptions = Vec::new();
+            $(
+                let current = latest.clone();
+                let projection = project.clone();
+                let revisions = source_revision.clone();
+                let results = computed_results.clone();
+                subscriptions.push($source.subscribe(move |value| {
+                    let (values, revision) = {
+                        let mut current = lock(&current);
+                        current.$index = value;
+                        (
+                            current.clone(),
+                            revisions.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
+                        )
+                    };
+                    results.send(RevisionedComputation {
+                        revision,
+                        value: projection(values),
+                    });
+                }));
+            )+
+            lock(&property.source_subscriptions).extend(subscriptions);
+            property
+        }
+    };
+}
+
 impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
     /// Creates a read-only derived property with the supplied initial value.
     pub fn new(value: T) -> Self {
@@ -172,281 +230,39 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
         property
     }
 
-    /// Creates a derived property from two replaying sources.
-    pub fn from_two<S1, S2, F>(
-        first: ValueStream<S1>,
-        second: ValueStream<S2>,
-        transform: F,
-    ) -> Self
-    where
-        S1: Clone + Send + 'static,
-        S2: Clone + Send + 'static,
-        F: Fn(S1, S2) -> T + Send + Sync + 'static,
-    {
-        let latest = Arc::new(Mutex::new((first.value(), second.value())));
-        let source_revision = Arc::new(AtomicUsize::new(0));
-        let transform = Arc::new(transform);
-        let initial = {
-            let latest = lock(&latest);
-            transform(latest.0.clone(), latest.1.clone())
-        };
-        let property = Self::new(initial);
-        let computed_results = property.revisioned_results(source_revision.clone());
+    typed_from!(
+        /// Creates a derived property from two replaying sources.
+        from_two,
+        (S1, first, 0),
+        (S2, second, 1)
+    );
 
-        let current = latest.clone();
-        let projection = transform.clone();
-        let revisions = source_revision.clone();
-        let results = computed_results.clone();
-        let first_subscription = first.subscribe(move |value| {
-            let (values, revision) = {
-                let mut current = lock(&current);
-                current.0 = value;
-                (
-                    current.clone(),
-                    revisions.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
-                )
-            };
-            results.send(RevisionedComputation {
-                revision,
-                value: projection(values.0, values.1),
-            });
-        });
-        let revisions = source_revision;
-        let results = computed_results;
-        let second_subscription = second.subscribe(move |value| {
-            let (values, revision) = {
-                let mut latest = lock(&latest);
-                latest.1 = value;
-                (
-                    latest.clone(),
-                    revisions.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
-                )
-            };
-            results.send(RevisionedComputation {
-                revision,
-                value: transform(values.0, values.1),
-            });
-        });
-        lock(&property.source_subscriptions).extend([first_subscription, second_subscription]);
-        property
-    }
+    typed_from!(
+        /// Creates a derived property from three replaying sources.
+        from_three,
+        (S1, first, 0),
+        (S2, second, 1),
+        (S3, third, 2)
+    );
 
-    /// Creates a derived property from three replaying sources.
-    pub fn from_three<S1, S2, S3, F>(
-        first: ValueStream<S1>,
-        second: ValueStream<S2>,
-        third: ValueStream<S3>,
-        transform: F,
-    ) -> Self
-    where
-        S1: Clone + Send + 'static,
-        S2: Clone + Send + 'static,
-        S3: Clone + Send + 'static,
-        F: Fn(S1, S2, S3) -> T + Send + Sync + 'static,
-    {
-        let latest = Arc::new(Mutex::new((first.value(), second.value(), third.value())));
-        let source_revision = Arc::new(AtomicUsize::new(0));
-        let transform = Arc::new(transform);
-        let initial = {
-            let latest = lock(&latest);
-            transform(latest.0.clone(), latest.1.clone(), latest.2.clone())
-        };
-        let property = Self::new(initial);
-        let computed_results = property.revisioned_results(source_revision.clone());
+    typed_from!(
+        /// Creates a derived property from four replaying sources.
+        from_four,
+        (S1, first, 0),
+        (S2, second, 1),
+        (S3, third, 2),
+        (S4, fourth, 3)
+    );
 
-        let mut subscriptions = Vec::new();
-        let current = latest.clone();
-        let projection = transform.clone();
-        let revisions = source_revision.clone();
-        let results = computed_results.clone();
-        subscriptions.push(first.subscribe(move |value| {
-            let (values, revision) = {
-                let mut current = lock(&current);
-                current.0 = value;
-                (
-                    current.clone(),
-                    revisions.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
-                )
-            };
-            results.send(RevisionedComputation {
-                revision,
-                value: projection(values.0, values.1, values.2),
-            });
-        }));
-        let current = latest.clone();
-        let projection = transform.clone();
-        let revisions = source_revision.clone();
-        let results = computed_results.clone();
-        subscriptions.push(second.subscribe(move |value| {
-            let (values, revision) = {
-                let mut current = lock(&current);
-                current.1 = value;
-                (
-                    current.clone(),
-                    revisions.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
-                )
-            };
-            results.send(RevisionedComputation {
-                revision,
-                value: projection(values.0, values.1, values.2),
-            });
-        }));
-        let revisions = source_revision;
-        let results = computed_results;
-        subscriptions.push(third.subscribe(move |value| {
-            let (values, revision) = {
-                let mut latest = lock(&latest);
-                latest.2 = value;
-                (
-                    latest.clone(),
-                    revisions.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
-                )
-            };
-            results.send(RevisionedComputation {
-                revision,
-                value: transform(values.0, values.1, values.2),
-            });
-        }));
-        lock(&property.source_subscriptions).extend(subscriptions);
-        property
-    }
-
-    /// Creates a derived property from four replaying sources.
-    pub fn from_four<S1, S2, S3, S4, F>(
-        first: ValueStream<S1>,
-        second: ValueStream<S2>,
-        third: ValueStream<S3>,
-        fourth: ValueStream<S4>,
-        transform: F,
-    ) -> Self
-    where
-        S1: Clone + Send + 'static,
-        S2: Clone + Send + 'static,
-        S3: Clone + Send + 'static,
-        S4: Clone + Send + 'static,
-        F: Fn(S1, S2, S3, S4) -> T + Send + Sync + 'static,
-    {
-        let latest = Arc::new(Mutex::new((
-            first.value(),
-            second.value(),
-            third.value(),
-            fourth.value(),
-        )));
-        let source_revision = Arc::new(AtomicUsize::new(0));
-        let transform = Arc::new(transform);
-        let initial = {
-            let latest = lock(&latest);
-            transform(
-                latest.0.clone(),
-                latest.1.clone(),
-                latest.2.clone(),
-                latest.3.clone(),
-            )
-        };
-        let property = Self::new(initial);
-        let computed_results = property.revisioned_results(source_revision.clone());
-
-        let mut subscriptions = Vec::new();
-        macro_rules! subscribe_source {
-            ($source:expr, $field:tt) => {{
-                let current = latest.clone();
-                let projection = transform.clone();
-                let revisions = source_revision.clone();
-                let results = computed_results.clone();
-                $source.subscribe(move |value| {
-                    let (values, revision) = {
-                        let mut current = lock(&current);
-                        current.$field = value;
-                        (
-                            current.clone(),
-                            revisions.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
-                        )
-                    };
-                    results.send(RevisionedComputation {
-                        revision,
-                        value: projection(values.0, values.1, values.2, values.3),
-                    });
-                })
-            }};
-        }
-        subscriptions.push(subscribe_source!(first, 0));
-        subscriptions.push(subscribe_source!(second, 1));
-        subscriptions.push(subscribe_source!(third, 2));
-        subscriptions.push(subscribe_source!(fourth, 3));
-        lock(&property.source_subscriptions).extend(subscriptions);
-        property
-    }
-
-    /// Creates a derived property from five replaying sources.
-    pub fn from_five<S1, S2, S3, S4, S5, F>(
-        first: ValueStream<S1>,
-        second: ValueStream<S2>,
-        third: ValueStream<S3>,
-        fourth: ValueStream<S4>,
-        fifth: ValueStream<S5>,
-        transform: F,
-    ) -> Self
-    where
-        S1: Clone + Send + 'static,
-        S2: Clone + Send + 'static,
-        S3: Clone + Send + 'static,
-        S4: Clone + Send + 'static,
-        S5: Clone + Send + 'static,
-        F: Fn(S1, S2, S3, S4, S5) -> T + Send + Sync + 'static,
-    {
-        let latest = Arc::new(Mutex::new((
-            first.value(),
-            second.value(),
-            third.value(),
-            fourth.value(),
-            fifth.value(),
-        )));
-        let source_revision = Arc::new(AtomicUsize::new(0));
-        let transform = Arc::new(transform);
-        let initial = {
-            let latest = lock(&latest);
-            transform(
-                latest.0.clone(),
-                latest.1.clone(),
-                latest.2.clone(),
-                latest.3.clone(),
-                latest.4.clone(),
-            )
-        };
-        let property = Self::new(initial);
-        let computed_results = property.revisioned_results(source_revision.clone());
-
-        let mut subscriptions = Vec::new();
-        macro_rules! subscribe_source {
-            ($source:expr, $field:tt) => {{
-                let current = latest.clone();
-                let projection = transform.clone();
-                let revisions = source_revision.clone();
-                let results = computed_results.clone();
-                $source.subscribe(move |value| {
-                    let (values, revision) = {
-                        let mut current = lock(&current);
-                        current.$field = value;
-                        (
-                            current.clone(),
-                            revisions.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
-                        )
-                    };
-                    results.send(RevisionedComputation {
-                        revision,
-                        value: projection(values.0, values.1, values.2, values.3, values.4),
-                    });
-                })
-            }};
-        }
-        subscriptions.push(subscribe_source!(first, 0));
-        subscriptions.push(subscribe_source!(second, 1));
-        subscriptions.push(subscribe_source!(third, 2));
-        subscriptions.push(subscribe_source!(fourth, 3));
-        subscriptions.push(subscribe_source!(fifth, 4));
-        lock(&property.source_subscriptions).extend(subscriptions);
-        property
-    }
+    typed_from!(
+        /// Creates a derived property from five replaying sources.
+        from_five,
+        (S1, first, 0),
+        (S2, second, 1),
+        (S3, third, 2),
+        (S4, fourth, 3),
+        (S5, fifth, 4)
+    );
 
     /// Creates a derived property from an arbitrary number of same-typed sources.
     ///
@@ -469,32 +285,7 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
         let source_revision = Arc::new(AtomicUsize::new(0));
         let transform = Arc::new(transform);
         let property = Self::new(transform(lock(&latest).clone()));
-        let computed_results = property.revisioned_results(source_revision.clone());
-        let subscriptions = sources
-            .into_iter()
-            .enumerate()
-            .map(|(index, source)| {
-                let current = latest.clone();
-                let projection = transform.clone();
-                let revisions = source_revision.clone();
-                let results = computed_results.clone();
-                source.subscribe(move |value| {
-                    let (values, revision) = {
-                        let mut current = lock(&current);
-                        current[index] = value;
-                        (
-                            current.clone(),
-                            revisions.fetch_add(1, Ordering::AcqRel).wrapping_add(1),
-                        )
-                    };
-                    results.send(RevisionedComputation {
-                        revision,
-                        value: projection(values),
-                    });
-                })
-            })
-            .collect::<Vec<_>>();
-        lock(&property.source_subscriptions).extend(subscriptions);
+        Self::subscribe_sources(&property, sources, latest, source_revision, transform);
         property
     }
 
@@ -527,6 +318,22 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
         let transform = Arc::new(transform);
         let property =
             Self::with_write_back(transform(lock(&latest).clone()), validator, write_back);
+        Self::subscribe_sources(&property, sources, latest, source_revision, transform);
+        property
+    }
+
+    /// Subscribes each source to write its slot of one shared snapshot, and
+    /// commits every transform result of that snapshot through `property`.
+    fn subscribe_sources<S, F>(
+        property: &Self,
+        sources: Vec<ValueStream<S>>,
+        latest: Arc<Mutex<Vec<S>>>,
+        source_revision: Arc<AtomicUsize>,
+        transform: Arc<F>,
+    ) where
+        S: Clone + Send + 'static,
+        F: Fn(Vec<S>) -> T + Send + Sync + 'static,
+    {
         let computed_results = property.revisioned_results(source_revision.clone());
         let subscriptions = sources
             .into_iter()
@@ -553,7 +360,6 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
             })
             .collect::<Vec<_>>();
         lock(&property.source_subscriptions).extend(subscriptions);
-        property
     }
 
     /// Returns a snapshot of the current derived value.

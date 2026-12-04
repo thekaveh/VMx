@@ -61,7 +61,7 @@ class ConfirmationDecoratorCommand:
         ``execute()`` schedules the confirm flow and returns immediately, so a
         rejecting confirm delegate or a throwing synchronous inner command cannot
         propagate to the caller the way the base command's task does. Instead of
-        swallowing it, the error is emitted here (VMX-009). An asynchronous inner
+        swallowing it, the error is emitted here (spec/04-commands.md §8.3.1). An asynchronous inner
         command is started through its own ``execute()`` and reports its failures
         on its own error channel, never here (spec §8.3.2). Await
         :meth:`execute_async` to observe failures inline. Completes on
@@ -82,7 +82,7 @@ class ConfirmationDecoratorCommand:
         reports its failures on its own error channel; this decorator does not
         watch it (spec §8.3.2). A rejecting confirm delegate or a throwing
         synchronous inner command is routed to the :attr:`errors` channel instead
-        of being swallowed (VMX-009).
+        of being swallowed (spec/04-commands.md §8.3.1).
         """
         try:
             loop = asyncio.get_running_loop()

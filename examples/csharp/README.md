@@ -76,7 +76,9 @@ A todo app that wires VMx into a WPF view. Demonstrates:
 - `TodoItemVM` *composes* a `ComponentVM<TodoItem>` instead of subclassing
   it. It exposes `Title`, `Done`, and `ToggleDoneCommand` for the item
   template. Use this composition pattern when the view needs properties that
-  are not part of the model.
+  are not part of the model. It is a view adapter, never a container child:
+  a view-model with behavior derives from the component base instead (see
+  [`langs/csharp/README.md`](../../langs/csharp/README.md), section 3.2).
 - `MainWindowViewModel` holds an `ObservableCollection<TodoItemVM>` that is
   bound to the ListBox. Its VMx `RelayCommand` (`AddCommand`) runs a task that
   calls the public `AddItem(string)`. The Add button binds
@@ -120,8 +122,8 @@ it. To run it locally on Windows, use
 ## 4. Example 3 — `avalonia/NotesShowcase/` (Avalonia + MVVM, flagship)
 
 The Notes Workspace flagship app is a cross-platform XAML editor on
-Avalonia 12 + .NET 8 that exercises 19 VMx features in one scenario. The
-[parity matrix](../notes-showcase-parity.md) lists them. Every view
+Avalonia 12 + .NET 8 that exercises the shared Notes Workspace scenario. The
+[parity matrix](../notes-showcase-parity.md) lists its features. Every view
 `*.axaml.cs` code-behind under `Views/` is limited to the view constructor's
 `AvaloniaXamlLoader.Load(this)` call. `App.axaml.cs` is the composition root
 and is not a view.

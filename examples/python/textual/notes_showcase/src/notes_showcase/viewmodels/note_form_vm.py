@@ -675,7 +675,7 @@ class NoteFormVM(ComponentVM, IReconstructable):
     def _emit_draft_changes(self) -> None:
         self._self_subject.on_next(self)
         # Includes the per-field scalars (title/body/starred/tags) so widgets
-        # two-way bound via the adapter receive PropertyChangedMessage and
+        # bound via the adapter see each name on ``property_changed`` and
         # re-read. See Phase 5.b binding gap #1.
         # stable-command rebinding: also fire for ``approve_command`` /
         # ``deny_command``. Both are stable objects now, but consumers that

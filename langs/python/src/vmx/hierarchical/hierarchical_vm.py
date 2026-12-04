@@ -11,6 +11,7 @@ from enum import Enum
 from itertools import islice
 from typing import Any, Generic, TypeVar, overload
 
+from vmx._refusals import child_is_none
 from vmx.components.base import _ComponentVMBase
 from vmx.components.protocols import ViewModelType
 from vmx.lifecycle.status import ConstructionStatus
@@ -78,8 +79,8 @@ class _ReadOnlyList(Sequence[_T]):
 
     Reads through to the live backing list but exposes no mutators, so a
     consumer handed a node's ``children``/``path`` cannot mutate it and corrupt
-    the identity-cache invariants (HIER-004) or other descendants' paths
-    (VMX-078). Compares equal to any list/tuple with the same elements so
+    the identity-cache invariants (HIER-004) or other descendants' paths.
+    Compares equal to any list/tuple with the same elements so
     existing ``== [...]`` assertions keep working, and is intentionally
     unhashable (mirroring the ``list`` it replaces).
     """
@@ -138,7 +139,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         ``eager_children=True``.
     hub:
         Message hub for pub/sub. **Required** — must be wired explicitly so a
-        tree never silently fabricates an isolated hub (ADR-0052; VMX-080).
+        tree never silently fabricates an isolated hub (ADR-0052).
     dispatcher:
         Dispatcher for async/background scheduling. **Required** — see ``hub``.
     name:
@@ -251,8 +252,8 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
 
         Spec (chapter 18 §2) mandates ``IReadOnlyList<TVM>``; Python returns a
         genuinely read-only view (``_ReadOnlyList``) over the cached list, so a
-        caller cannot mutate it and corrupt the HIER-004 identity cache
-        (VMX-078). The view reads through to the live list and is identity-stable
+        caller cannot mutate it and corrupt the HIER-004 identity cache.
+        The view reads through to the live list and is identity-stable
         across accesses.
         """
         if self._children_list is None:
@@ -270,7 +271,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         The cache is invalidated when :attr:`parent` changes. The returned value
         is a genuinely read-only view (``_ReadOnlyList``) — HIER-004 asserts
         cached-identity (``grandchild.path is path``) and a mutable return would
-        let a caller corrupt the cache (VMX-078).
+        let a caller corrupt the cache.
         """
         if self._path_cache is None:
             self._path_cache = _ReadOnlyList(self._build_path())
@@ -299,7 +300,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         """
         self._reject_structural_reentry()
         if child is None:
-            raise ValueError("child must not be None")
+            raise child_is_none()
         self._reject_if_disposed()
         self._attach_child(child, explicit_reparent=False)
 
@@ -309,7 +310,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         """
         self._reject_structural_reentry()
         if child is None:
-            raise ValueError("child must not be None")
+            raise child_is_none()
         self._reject_if_disposed()
         self._ensure_children_materialized()
         assert self._children_list is not None
@@ -340,7 +341,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         """
         self._reject_structural_reentry()
         if child is None:
-            raise ValueError("child must not be None")
+            raise child_is_none()
         self._reject_if_disposed()
         self._attach_child(child, explicit_reparent=True)
 

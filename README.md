@@ -113,7 +113,10 @@ uv add vmx
 `.product(name: "VMx", package: "vmx")`:
 
 ```swift
-.package(url: "https://github.com/thekaveh/VMx.git", from: "3.24.0")
+platforms: [.iOS(.v16), .macOS(.v13), .tvOS(.v16), .watchOS(.v9)],
+dependencies: [
+    .package(url: "https://github.com/thekaveh/VMx.git", from: "3.24.0")
+],
 ```
 
 **TypeScript** (npm), with the optional official React bindings:
@@ -157,7 +160,7 @@ a selectable `CompositeVM` that owns them. The per-flavor guides continue from
 there:
 
 - [C#](docs/content/getting-started/csharp.md) — a modeled
-  `ComponentVM<UserModel>`, a `RelayCommand`, and a `CompositeVM<TabVM>`.
+  `ComponentVM<UserModel>`, a `RelayCommand`, and a tab composite.
 - [Python](docs/content/getting-started/python.md) — the same shape with the
   snake_case API and immediate or asyncio dispatchers.
 - [TypeScript](docs/content/getting-started/typescript.md) — the camelCase API,
@@ -172,11 +175,10 @@ there:
 
 Run these commands from the root of a VMx checkout.
 
-Four flagship Notes Workspace apps implement one shared scenario covering
-**19 distinct VMx features** in their host UI; the
-[parity matrix](examples/notes-showcase-parity.md) maps each feature to each
-app. A Rust-native Ratatui showcase keeps a pure VMx view-model layer with its
-own smaller scenario.
+Four flagship Notes Workspace apps implement one shared scenario in their host
+UI; the [parity matrix](examples/notes-showcase-parity.md) maps each feature to
+each app. A Rust-native Ratatui showcase keeps a pure VMx view-model layer with
+its own smaller scenario.
 
 - [Avalonia](examples/csharp/avalonia/NotesShowcase/) (.NET 8):
   `dotnet run --project examples/csharp/avalonia/NotesShowcase`
@@ -207,6 +209,9 @@ Smaller demos:
   Node script.
 - [`examples/rust/console/hello-vmx/`](examples/rust/console/hello-vmx/) —
   minimal Cargo console demo using `ComponentVm` and `RelayCommand`.
+
+Application starters, which the generator writes outside the checkout, are
+described in [`starters/README.md`](starters/README.md).
 
 ## 4. Architecture
 

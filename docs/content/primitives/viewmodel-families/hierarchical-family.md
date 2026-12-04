@@ -1,6 +1,6 @@
-# 6.2.6. Hierarchical Family
+# 6.2.7. Hierarchical Family
 
-## 6.2.6.1. When To Use It
+## 6.2.7.1. When To Use It
 
 Use `HierarchicalVM<TModel, TVM>` when the domain is intrinsically recursive:
 folders, notebooks, comment threads, taxonomies, or any tree whose nodes need
@@ -19,13 +19,13 @@ rebuild tree bookkeeping in every app.
   <a href="../../../assets/diagrams/hierarchical-family.png">PNG</a>
 </p>
 
-## 6.2.6.2. Shape And Ownership
+## 6.2.7.2. Shape And Ownership
 
 A hierarchical node owns its `Model` and its structural metadata: `Parent`,
 `Depth`, `Path`, `IsRoot`, and `IsLeaf`. It does not own the lifetimes of its
 `Children`. Destructing or disposing a node does not destruct, dispose, detach,
 or reparent its children; only eager construction cascades (spec 18 §3). The
-consumer owns child lifetimes: dispose a subtree explicitly (§6.2.6.4), or
+consumer owns child lifetimes: dispose a subtree explicitly (§6.2.7.4), or
 register cleanup through the owned-resource helper.
 
 A disposed node keeps its children, but it refuses every structural call:
@@ -47,7 +47,7 @@ The structural root also owns a small pending set for `attachMany` batch
 hydration. Pending nodes are not part of `Children` until their selected parent
 is materialized.
 
-## 6.2.6.3. Lifecycle And Messaging
+## 6.2.7.3. Lifecycle And Messaging
 
 The important differences from manual recursive composites are:
 
@@ -63,7 +63,10 @@ reports the error and leaves the node retryable. Swift walks throw
 `HierarchyError.invalidFactoryOutput`, Rust walks return the error in a
 `VmxResult`, and the other flavors raise the `children` error. Only the Swift
 and Rust `children` and `isLeaf` / `is_leaf` accessors stop the process on such
-output (spec 13 §6.1).
+output (spec 13 §6.1). Swift `tryChildren()` and Rust `try_children()` return the
+error instead. `isLeaf` and `is_leaf` have no checked form: to test for a leaf
+without stopping the process, call `tryChildren()` or `try_children()`; an empty
+success means a leaf.
 
 Every node needs the application hub and dispatcher. A node built without them
 publishes its tree and property messages to a private hub that no binding
@@ -97,13 +100,15 @@ accepts a node without them, but that form is `@deprecated`, and
 `@thekaveh/vmx` 4.0 requires both. Rust's `HierarchicalVm::new` builds a private hub; use
 `with_children_factory` to pass the application hub (ADR-0009).
 
-## 6.2.6.4. Disposing A Subtree
+## 6.2.7.4. Disposing A Subtree
 
 To dispose a node with its materialized descendants, walk the subtree
 depth-first. The recipe below disposes children before their parent, keeps
 going after a failed node, and rethrows the first failure, as spec 02 §7
 requires of a container. It is TypeScript; the same walk applies in every
-flavor.
+flavor. A Swift or Rust port reads `tryChildren()` or `try_children()` in place
+of `children`, so an invalid factory result returns an error instead of
+stopping the process.
 
 <!-- checked-snippet: langs/typescript/tests/unit/hierarchicalSubtreeDisposalRecipe.test.ts#dispose-subtree -->
 
@@ -140,7 +145,7 @@ is no longer in this subtree. A node that `invalidateChildren` drops stays live
 with a null parent. The caller disposes each dropped node. To keep references
 to those nodes, read `children` before you invalidate the cache.
 
-## 6.2.6.5. Progressive Batch Hydration
+## 6.2.7.5. Progressive Batch Hydration
 
 Use `attachMany` / `AttachMany` / `attach_many` when windows can overlap or
 arrive out of order. The consumer supplies the domain key and parent-key
@@ -183,7 +188,7 @@ the root clears its parked set.
 Consumers still adapt domain facts that the generic tree must not own, such as
 forest roots, alias parent IDs, and creation of registered domain nodes.
 
-## 6.2.6.6. Tracking A Current Node
+## 6.2.7.6. Tracking A Current Node
 
 A tree node cannot be the `Current` item of a container, so its inherited
 `select()` does nothing. Compose a `TreeSelection` on the tree's root instead
@@ -219,22 +224,23 @@ The helper watches the hubs of the nodes between the current node and the
 root. Every leave-tree event is published by a node on that path, on its own
 hub. So a transfer to a tree on another hub also clears the selection.
 
-## 6.2.6.7. Cross-Language Surface
+## 6.2.7.7. Cross-Language Surface
 
-| Concept            | C#                                   | Python                               | TypeScript                           | Swift                                   | Rust                                       |
-| ------------------ | ------------------------------------ | ------------------------------------ | ------------------------------------ | --------------------------------------- | ------------------------------------------ |
-| Core type          | `HierarchicalVM<TModel, TVM>`        | `HierarchicalVM[TModel, TVM]`        | `HierarchicalVM<TModel, TVM>`        | `HierarchicalVM<TModel, TVM>`           | `HierarchicalVm<M, N = ()>`                |
-| Per-node state     | `TVM` subclass fields                | `TVM` subclass fields                | `TVM` subclass fields                | `TVM` subclass fields                   | `node_data()` on `N`                       |
-| Builder            | `HierarchicalVMBuilder<TModel, TVM>` | `HierarchicalVMBuilder[TModel, TVM]` | `HierarchicalVMBuilder<TModel, TVM>` | `HierarchicalVM<TModel, TVM>.builder()` | `HierarchicalVm::builder()`                |
-| Node-type builder  | `VmFactory(...)`                     | `vm_factory(...)`                    | `vmFactory(...)`                     | `vmFactory { ... }`                     | `HierarchicalVmBuilder::with_node_data(n)` |
-| Eager flag         | `EagerChildren(true)`                | `eager_children(True)`               | `eagerChildren(true)`                | `eagerChildren(true)`                   | `eager_children(true)`                     |
-| Invalidate subtree | `InvalidateSubtree()`                | `invalidate_subtree()`               | `invalidateSubtree()`                | `invalidateSubtree()`                   | `invalidate_subtree()`                     |
-| Batch attach       | `AttachMany(...)`                    | `attach_many(...)`                   | `attachMany(...)`                    | `attachMany(...)`                       | `attach_many(...)`                         |
-| Root parent key    | `BatchParentKey<TKey>.Root`          | `None`                               | `null`                               | `nil`                                   | `None`                                     |
-| Parked count       | `ParkedAttachCount`                  | `parked_attach_count`                | `parkedAttachCount`                  | `parkedAttachCount`                     | `parked_attach_count()`                    |
-| Current node       | `TreeSelection<TModel, TVM>`         | `TreeSelection[TVM]`                 | `TreeSelection<TVM>`                 | `TreeSelection<TModel, TVM>`            | `TreeSelection<M, N = ()>`                 |
+| Concept               | C#                                   | Python                               | TypeScript                           | Swift                                   | Rust                                       |
+| --------------------- | ------------------------------------ | ------------------------------------ | ------------------------------------ | --------------------------------------- | ------------------------------------------ |
+| Core type             | `HierarchicalVM<TModel, TVM>`        | `HierarchicalVM[TModel, TVM]`        | `HierarchicalVM<TModel, TVM>`        | `HierarchicalVM<TModel, TVM>`           | `HierarchicalVm<M, N = ()>`                |
+| Per-node state        | `TVM` subclass fields                | `TVM` subclass fields                | `TVM` subclass fields                | `TVM` subclass fields                   | `node_data()` on `N`                       |
+| Builder               | `HierarchicalVMBuilder<TModel, TVM>` | `HierarchicalVMBuilder[TModel, TVM]` | `HierarchicalVMBuilder<TModel, TVM>` | `HierarchicalVM<TModel, TVM>.builder()` | `HierarchicalVm::builder()`                |
+| Node-type builder     | `VmFactory(...)`                     | `vm_factory(...)`                    | `vmFactory(...)`                     | `vmFactory { ... }`                     | `HierarchicalVmBuilder::with_node_data(n)` |
+| Eager flag            | `EagerChildren(true)`                | `eager_children(True)`               | `eagerChildren(true)`                | `eagerChildren(true)`                   | `eager_children(true)`                     |
+| Invalidate subtree    | `InvalidateSubtree()`                | `invalidate_subtree()`               | `invalidateSubtree()`                | `invalidateSubtree()`                   | `invalidate_subtree()`                     |
+| Batch attach          | `AttachMany(...)`                    | `attach_many(...)`                   | `attachMany(...)`                    | `attachMany(...)`                       | `attach_many(...)`                         |
+| Root parent key       | `BatchParentKey<TKey>.Root`          | `None`                               | `null`                               | `nil`                                   | `None`                                     |
+| Parked count          | `ParkedAttachCount`                  | `parked_attach_count`                | `parkedAttachCount`                  | `parkedAttachCount`                     | `parked_attach_count()`                    |
+| Current node          | `TreeSelection<TModel, TVM>`         | `TreeSelection[TVM]`                 | `TreeSelection<TVM>`                 | `TreeSelection<TModel, TVM>`            | `TreeSelection<M, N = ()>`                 |
+| Checked children read | `Children` (throws)                  | `children` (raises)                  | `children` (throws)                  | `tryChildren()`                         | `try_children()`                           |
 
-## 6.2.6.8. Example
+## 6.2.7.8. Example
 
 The TypeScript React Notes Workspace showcase builds its notebooks tree from
 `HierarchicalVM` nodes. Its `NotebooksRootVM` keeps a hidden root node and a
@@ -312,13 +318,13 @@ when a subclass is required.
 That split is the practical rule: use the tree primitive when the tree is real,
 not simply because the UI displays indentation.
 
-## 6.2.6.9. Common Pitfalls
+## 6.2.7.9. Common Pitfalls
 
 - Recursing `CompositeVM` instead of using the tree primitive and then having to
   rebuild `Parent`, `Depth`, and `Path` yourself.
 - Expecting lazy children to exist during construct without materializing them.
 - Expecting `dispose()` on a node to dispose its children. Dispose the subtree
-  explicitly (§6.2.6.4).
+  explicitly (§6.2.7.4).
 - Treating cache invalidation as structural mutation. It is a refresh contract,
   not an add/remove event.
 - Reparenting a node under itself or its descendants. The contract rejects these
@@ -326,12 +332,14 @@ not simply because the UI displays indentation.
 - Using a mutable or call-dependent batch key selector. Parked nodes are retried
   with the next call's selectors, so key semantics must stay stable.
 - Calling a node's inherited `select()` to make it current. A tree node has no
-  container; use `TreeSelection` (§6.2.6.6).
+  container; use `TreeSelection` (§6.2.7.6).
 - Treating `park` as a general retry queue. Only missing-parent items park;
   duplicates, cycles, and invalid links are terminal results.
 
-## 6.2.6.10. Related Primitives
+## 6.2.7.10. Related Primitives
 
+- Alternatives: [Composite Family](composite-family.md) when the children form
+  one flat list.
 - [Composite Family](composite-family.md)
 - [State & Reactive Helpers](../state-reactive-helpers.md)
 - [Builders, Collections & Tree Utilities](../builders-collections-tree-utilities.md)

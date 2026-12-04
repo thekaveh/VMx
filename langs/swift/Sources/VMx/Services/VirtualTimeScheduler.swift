@@ -123,13 +123,25 @@ public final class VirtualTimeScheduler: Combine.Scheduler {
 
         let dueTime: Double
         let seq: Int
-        let work: () -> Void
+        /// The action. Cleared on cancel or when the item starts, so a
+        /// finished item keeps no captures in the queue.
+        var work: (() -> Void)?
         var state: State = .pending
 
         init(dueTime: Double, seq: Int, work: @escaping () -> Void) {
             self.dueTime = dueTime
             self.seq = seq
             self.work = work
+        }
+
+        /// Marks a pending item cancelled and returns its action, so the caller
+        /// releases it after the lock. Call with `lock` held.
+        func cancelLocked() -> (() -> Void)? {
+            guard state == .pending else { return nil }
+            state = .cancelled
+            let dropped = work
+            work = nil
+            return dropped
         }
     }
 
@@ -231,10 +243,10 @@ public final class VirtualTimeScheduler: Combine.Scheduler {
         AnyCancellable { [weak self, weak item] in
             guard let self, let item else { return }
             self.lock.lock()
-            if item.state == .pending {
-                item.state = .cancelled
-            }
+            let dropped = item.cancelLocked()
             self.lock.unlock()
+            // Released after the lock, so a capture's deinit never runs under it.
+            withExtendedLifetime(dropped) {}
         }
     }
 
@@ -262,8 +274,10 @@ public final class VirtualTimeScheduler: Combine.Scheduler {
             }
             first.state = .running
             currentSeconds = Swift.max(currentSeconds, first.dueTime)
+            let work = first.work
+            first.work = nil
             lock.unlock()
-            first.work()  // may enqueue more (re-locks via enqueue)
+            work?()  // may enqueue more (re-locks via enqueue)
             lock.lock()
             first.state = .completed
             lock.unlock()

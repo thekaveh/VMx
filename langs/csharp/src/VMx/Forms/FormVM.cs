@@ -293,7 +293,7 @@ public sealed class FormVM<TM> : IDisposable
     /// <em>command</em> (<c>ApproveCommand.Execute()</c>) fails. That path is
     /// fire-and-forget (<see cref="ICommand.Execute"/> is <c>void</c>), so the
     /// failure cannot propagate to the caller; it is emitted here instead of
-    /// being discarded with the faulted <see cref="Task"/> (VMX-008). The
+    /// being discarded with the faulted <see cref="Task"/>. The
     /// awaitable <see cref="ApproveAsync"/> path keeps its throw behavior — await
     /// it directly to handle the error inline. Completes on <see cref="Dispose"/>.
     /// </summary>
@@ -1415,7 +1415,7 @@ public sealed class FormVM<TM> : IDisposable
     /// round-trip. A deep clone is required so the snapshot does not share nested
     /// mutable state with the live model — otherwise an in-place mutation of a
     /// nested object would be invisible to <see cref="IsDirty"/> and could not be
-    /// reverted by <see cref="DenyCommand"/> (VMX-064). <c>System.Text.Json</c> is
+    /// reverted by <see cref="DenyCommand"/>. <c>System.Text.Json</c> is
     /// in the BCL, so no extra package is taken.
     /// <para>
     /// For models JSON cannot round-trip (delegates, cyclic graphs, non-public or

@@ -1,6 +1,6 @@
-# 6.2.2. Component Family
+# 6.2.3. Component Family
 
-## 6.2.2.1. When To Use It
+## 6.2.3.1. When To Use It
 
 Use `ComponentVM` for any addressable leaf VM that is not itself a container.
 This is the default choice for note rows, notebook rows, status panels,
@@ -19,7 +19,7 @@ readonly variant when the payload should be fixed after construction.
   <a href="../../../assets/diagrams/component-family.png">PNG</a>
 </p>
 
-## 6.2.2.2. Shape And Ownership
+## 6.2.3.2. Shape And Ownership
 
 The component family has three shipped variants:
 
@@ -37,7 +37,7 @@ The injected hub is publicly readable on every component (`Hub` in C# and
 `hub` elsewhere) but remains application-owned shared infrastructure. Disposing
 a VM never disposes that hub.
 
-## 6.2.2.3. Lifecycle And Messaging
+## 6.2.3.3. Lifecycle And Messaging
 
 Construction is leaf-local: there is no child orchestration. The family still
 publishes the same status transitions and property-changed messages as every
@@ -57,20 +57,21 @@ Important behavior from the spec:
 - `can_select()` depends on `Parent`, current-selection state, and the leaf
   being constructed.
 
-## 6.2.2.4. Cross-Language Surface
+## 6.2.3.4. Cross-Language Surface
 
-| Concept           | C#                       | Python                     | TypeScript                 | Swift                      | Rust                     |
-| ----------------- | ------------------------ | -------------------------- | -------------------------- | -------------------------- | ------------------------ |
-| Unmodeled leaf    | `ComponentVM`            | `ComponentVM`              | `ComponentVM`              | `ComponentVM`              | `ComponentVm`            |
-| Modeled leaf      | `ComponentVM<M>`         | `ComponentVMOf[M]`         | `ComponentVMOf<M>`         | `ComponentVMOf<M>`         | `ComponentVm<M>`         |
-| Readonly leaf     | `ReadonlyComponentVM<M>` | `ReadonlyComponentVMOf[M]` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVm<M>` |
-| Builder entry     | `Builder()`              | `builder()`                | `builder()`                | `builder()`                | `builder()`              |
-| Property channel  | `INotifyPropertyChanged` | `property_changed`         | `propertyChanged`          | `propertyChanged`          | `property_changed()`     |
-| Shared hub        | `Hub`                    | `hub`                      | `hub`                      | `hub`                      | `hub()`                  |
-| Own until dispose | `Own(...)`               | `_own(...)`                | `own(...)`                 | `own(...)`                 | `own(...)`               |
-| Republish model   | `RepublishModel()`       | `republish_model()`        | `republishModel()`         | `republishModel()`         | `republish_model()`      |
+| Concept               | C#                       | Python                     | TypeScript                 | Swift                      | Rust                     |
+| --------------------- | ------------------------ | -------------------------- | -------------------------- | -------------------------- | ------------------------ |
+| Unmodeled leaf        | `ComponentVM`            | `ComponentVM`              | `ComponentVM`              | `ComponentVM`              | `ComponentVm`            |
+| Modeled leaf          | `ComponentVM<M>`         | `ComponentVMOf[M]`         | `ComponentVMOf<M>`         | `ComponentVMOf<M>`         | `ComponentVm<M>`         |
+| Readonly leaf         | `ReadonlyComponentVM<M>` | `ReadonlyComponentVMOf[M]` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVm<M>` |
+| Builder entry         | `Builder()`              | `builder()`                | `builder()`                | `builder()`                | `builder()`              |
+| Property channel      | `INotifyPropertyChanged` | `property_changed`         | `propertyChanged`          | `propertyChanged`          | `property_changed()`     |
+| Shared hub            | `Hub`                    | `hub`                      | `hub`                      | `hub`                      | `hub()`                  |
+| Own until dispose     | `Own(...)`               | `_own(...)`                | `own(...)`                 | `own(...)`                 | `own(...)`               |
+| Republish model       | `RepublishModel()`       | `republish_model()`        | `republishModel()`         | `republishModel()`         | `republish_model()`      |
+| Model-change callback | `OnModelChanged(...)`    | `on_model_changed(...)`    | `onModelChanged(...)`      | `onModelChanged(...)`      | `on_model_changed(...)`  |
 
-## 6.2.2.5. Explicitly Republishing The Retained Model
+## 6.2.3.5. Explicitly Republishing The Retained Model
 
 Use explicit republish when observable state reachable through the retained
 model changed without a model replacement, and adapters refresh from the model
@@ -92,7 +93,7 @@ Do not use republish to hide a model replacement or a mutation that belongs in
 the equality-gated setter. Assign through that setter instead. See spec/05 §3.3 for
 the full contract, including disposal, null hubs, and re-entrant calls.
 
-## 6.2.2.6. Owning Long-Lived Resources
+## 6.2.3.6. Owning Long-Lived Resources
 
 Subclass authors can register subscriptions, commands, child view-models, and
 cleanup callbacks that should live until terminal VM disposal. Swift and Rust
@@ -164,7 +165,7 @@ class MetricVM extends ComponentVMBase {
   `Disposed`, runs its disposal hook, and then disposes its owned resources in
   reverse registration order. Containers do the opposite: they dispose their
   children before themselves (`LIFE-013`). To dispose a member view-model
-  before the parent, register it as a member instead (§6.2.2.7).
+  before the parent, register it as a member instead (§6.2.3.7).
 - **Per-construct resources** start in `OnConstruct` and end in `OnDestruct`
   (or their flavor equivalents; ADR-0041 §2, §4). Disposal from Constructed does
   not run `OnDestruct` (spec 02 §2.2), so a per-construct resource is also
@@ -172,7 +173,7 @@ class MetricVM extends ComponentVMBase {
   snippet shows. A resource registered with `own` survives reconstruct. The
   helper deliberately does not expose two mutable lifetime bags.
 
-## 6.2.2.7. Children Of A Leaf View-Model
+## 6.2.3.7. Children Of A Leaf View-Model
 
 A leaf that keeps member view-models in fields drives them with the
 child-transition helper from its own construct and destruct hooks (spec 02
@@ -267,20 +268,54 @@ The order in which a container constructs or destructs its children is
 unspecified unless it is built with the `Reverse` destruct order (spec 02 §6,
 ADR-0161).
 
-## 6.2.2.8. Callbacks And Construction Order
+## 6.2.3.8. Callbacks And Construction Order
 
-- VMx calls some callbacks only from `construct()` or `load()`: an
-  `AsyncResourceVM` loader, the children-models factory and mapper of a modeled
-  composite, and a `currentSelector`. Unless the subclass constructor itself
-  calls `construct()` or `load()`, they may capture `this` or `self`, including
-  private fields.
+- VMx calls some callbacks only after construction: an `AsyncResourceVM` loader,
+  the children-models factory and mapper of a modeled composite, a
+  `currentSelector`, and the `onCurrentChanged` callback of a composite (after
+  each change of `current`). A `HierarchicalVM` children factory runs on the
+  first read or structural change of `children`, or at `construct()` when
+  `eagerChildren` is true. It receives the parent node, so it often needs no
+  capture. Unless the subclass constructor itself calls `construct()` or
+  `load()`, or reads `children`, these callbacks may capture `this` or `self`,
+  including private fields.
 - In Python and TypeScript, a `modeledHinter` runs inside the base constructor,
   before a subclass initializes its own fields. In every flavor, it should read
-  only the model it receives.
+  only the model it receives. In TypeScript, a `this` capture in a hinter passed
+  to `super()` compiles, but it throws a `ReferenceError`, because the hinter
+  runs before `super()` returns.
 - `currentSelector` receives the composite in C#, Python, and TypeScript, an
   array of children in Swift, and a `Vec` of children in Rust.
 
-## 6.2.2.9. Authoring A Mutable Property
+The TypeScript example below reads a `#private` field from a `HierarchicalVM`
+children factory passed to `super()`. No holder is needed:
+
+<!-- checked-snippet: langs/typescript/tests/unit/componentAuthoringRecipes.test.ts#callback-capture -->
+
+```typescript
+class ListNodeVM extends HierarchicalVM<string, ListNodeVM> {
+  readonly #items: readonly string[];
+
+  constructor(name: string, items: readonly string[]) {
+    super({
+      model: name,
+      name,
+      hub: new MessageHub(),
+      dispatcher: RxDispatcher.immediate(),
+      // Runs on the first read of `children`, after this constructor returns,
+      // so it can read #items. No holder is needed.
+      childrenFactory: () => this.#items.map((item) => new ListNodeVM(item, [])),
+    });
+    this.#items = items;
+  }
+
+  override get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+}
+```
+
+## 6.2.3.9. Authoring A Mutable Property
 
 A component property has two audiences: cross-VM coordination through the
 message hub and host binding through the VM's local property-change surface.
@@ -324,7 +359,78 @@ notification order visible at the mutation site.
 The C#, Python, TypeScript, and Swift Notes Showcase viewmodels use this
 helper.
 
-## 6.2.2.10. Example
+## 6.2.3.10. Reacting To A Model Change
+
+When an assignment to the model is accepted, the `onModelChanged` callback
+runs, if one was passed when the VM was constructed or built. §6.2.3.4 lists
+the spelling in each flavor. It runs after the `model` notification, and after the
+`modeledHint` notification when the hint changed. It receives only the new
+model, not the previous one. See spec/05 §3.2 for the contract.
+
+It does not run for the initial model, for an equal assignment, for an
+assignment after disposal, or for an explicit republish (§6.2.3.5).
+
+Choose the smallest mechanism that fits:
+
+- **Use the callback** when the reaction needs only the new model.
+- **Override the setter** when the reaction must compare the previous model,
+  for example to send a notification for each field that changed. Override the
+  protected TypeScript `_setModel` or the protected Python `_set_model`. Read
+  the previous model, call the base setter, and return when the model did not
+  change. The base setter applies the disposal and equality guards, so the
+  override does no work on a rejected assignment. C# keeps the setter private
+  and Swift keeps it internal, so a subclass in another module cannot override
+  it.
+
+The callback runs inside the setter, so where it can read the instance depends
+on the flavor:
+
+- **TypeScript and Python** subclasses pass the callback to the base
+  constructor. It may read the instance, because it runs only after
+  construction. TypeScript passes an arrow function in the `super({ ... })`
+  options, and Python passes a bound method to `super().__init__`.
+- **C#** subclasses derive from `ComponentVMBaseOfM<M>` and pass
+  `onModelChanged:` to its protected constructor. **Swift** subclasses pass
+  `onModelChanged:` to `super.init` of `ComponentVMOf`. C# and Swift reject
+  `this` and `self` in that argument, so the closure cannot read the instance.
+  To react with instance state, subscribe after the base call to the VM's own
+  property-change surface for the model: the C# `PropertyChanged` event for
+  `Model`, or the Swift `propertyChanged` publisher for `model`. Keep the
+  subscription with `Own(...)` or `own(...)`.
+- **Rust** has no subclassing. A Rust type wraps a `ComponentVm` and sets
+  `on_model_changed` on its builder. The callback receives the new model by
+  reference.
+
+The TypeScript example below reads a `#private` field in its callback. The
+field is assigned after `super()` returns, and the callback runs on each later
+accepted assignment:
+
+<!-- checked-snippet: langs/typescript/tests/unit/componentAuthoringRecipes.test.ts#model-change -->
+
+```typescript
+interface SearchIndex {
+  search(query: string): void;
+}
+
+class QueryVM extends ComponentVMOf<string> {
+  readonly #index: SearchIndex;
+
+  constructor(index: SearchIndex, hub: IMessageHub, dispatcher: IDispatcher) {
+    super({
+      name: "query",
+      initialModel: "",
+      hub,
+      dispatcher,
+      // Runs after each accepted assignment, with the new query only. It runs
+      // after construction, so it can read #private state.
+      onModelChanged: (query) => this.#index.search(query),
+    });
+    this.#index = index;
+  }
+}
+```
+
+## 6.2.3.11. Example
 
 Representative modeled leaf shape across the five source flavors:
 
@@ -337,14 +443,15 @@ Representative modeled leaf shape across the five source flavors:
 The [Quickstart](../../getting-started/index.md) uses this pattern before
 composing those leaves into a `CompositeVM`.
 
-## 6.2.2.11. Common Pitfalls
+## 6.2.3.12. Common Pitfalls
 
 - Using a component when the VM really owns a collection. Move up to
   `CompositeVM`, `GroupVM`, or `AggregateVM`.
 - Expecting the built-in next/previous commands on a leaf to walk siblings.
   Container-driven navigation is the intended model.
 - Subclassing the sealed concrete leaf (C# `ComponentVM` / `ComponentVM<M>`).
-  Derive from the component base instead.
+  Derive from the component base instead: `ComponentVMBase`, or
+  `ComponentVMBaseOfM<M>` in C# when the VM owns a model.
 - Forgetting that a detached leaf has no `Parent`, so selection predicates stay
   false until a container owns it.
 - Disposing `vm.hub` from the VM. Public visibility does not transfer ownership.
@@ -360,8 +467,10 @@ composing those leaves into a `CompositeVM`.
   `AsyncResourceVM` does with `state.status`.
 - Treating the post-disposal model guard as task cancellation. Cancel upstream
   work to release resources; rely on the guard only to reject a late result.
+- Overriding the model setter only to run work after an accepted change;
+  pass `onModelChanged` instead.
 
-## 6.2.2.12. Related Primitives
+## 6.2.3.13. Related Primitives
 
 - [Composite Family](composite-family.md)
 - [Group Family](group-family.md)

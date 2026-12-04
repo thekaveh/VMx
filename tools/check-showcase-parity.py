@@ -201,9 +201,40 @@ def _stem_contains(stem: str, key: str) -> bool:
     return key in stem
 
 
+def _mask_swift_block_comments(text: str) -> str:
+    """Blank the text of Swift block comments, keeping every line break.
+
+    Swift block comments nest, so ``/* outer /* inner */`` is still open until
+    a second ``*/`` closes it. Line comments are left intact, because ``///`` is
+    the marker syntax. String literals are not tracked.
+    """
+    masked = list(text)
+    depth = 0
+    index = 0
+    while index < len(text):
+        if depth == 0 and text.startswith("//", index):
+            newline = text.find("\n", index)
+            index = len(text) if newline == -1 else newline
+            continue
+        if text.startswith("/*", index):
+            depth += 1
+            width = 2
+        elif depth and text.startswith("*/", index):
+            depth -= 1
+            width = 2
+        else:
+            width = 1
+        if depth or width == 2:
+            for position in range(index, index + width):
+                if masked[position] != "\n":
+                    masked[position] = " "
+        index += width
+    return "".join(masked)
+
+
 def _swift_library_marker(text: str, theme_id: str) -> bool:
     """Return true when a ``/// THEME-NNN — …`` doc comment attaches to a test function."""
-    lines = text.splitlines()
+    lines = _mask_swift_block_comments(text).splitlines()
     for index, line in enumerate(lines):
         match = cm.SWIFT_COMMENT_MARKER_PATTERN.match(line)
         if (
@@ -246,6 +277,57 @@ def _python_test_named(text: str, underscored: str) -> bool:
     )
 
 
+def _python_code_strings(text: str) -> list[str]:
+    """Return the string literals of *text* that are not docstrings.
+
+    A docstring is the first statement of a module, class or function. A name that
+    appears only in a docstring loads nothing. A file that does not parse has none.
+    """
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    docstrings: set[ast.AST] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            first = node.body[0] if node.body else None
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(first.value, ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                docstrings.add(first.value)
+    return [
+        node.value
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and node not in docstrings
+    ]
+
+
+def _python_theme_decorated(text: str, theme_id: str) -> bool:
+    """Return true when a test function is decorated with ``conformance(theme_id)``.
+
+    The file is parsed, so a marker inside a comment or a string never matches.
+    """
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return False
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for decorator in node.decorator_list:
+            if (
+                isinstance(decorator, ast.Call)
+                and ast.unparse(decorator.func) == "pytest.mark.conformance"
+                and decorator.args
+                and isinstance(decorator.args[0], ast.Constant)
+                and decorator.args[0].value == theme_id
+            ):
+                return True
+    return False
+
+
 def _theme_marker_present(flavor: str, theme_id: str, text: str) -> bool:
     """Return true when ``theme_id`` appears on an executable test declaration.
 
@@ -259,7 +341,7 @@ def _theme_marker_present(flavor: str, theme_id: str, text: str) -> bool:
     escaped = re.escape(theme_id)
 
     if flavor == "python":
-        return theme_id in cm.python_marker_ids(text) or _python_test_named(text, underscored)
+        return _python_theme_decorated(text, theme_id) or _python_test_named(text, underscored)
     if flavor == "csharp":
         return theme_id in cm.csharp_marker_ids(text) or _code_matches(
             text,
@@ -274,7 +356,10 @@ def _theme_marker_present(flavor: str, theme_id: str, text: str) -> bool:
         )
     if flavor == "swift":
         return _swift_library_marker(text, theme_id) or _code_matches(
-            text, rf"\bfunc\s+test{compact}{suffix}", "//", block_comments=True
+            _mask_swift_block_comments(text),
+            rf"\bfunc\s+test{compact}{suffix}",
+            "//",
+            block_comments=False,
         )
     return False
 
@@ -444,12 +529,20 @@ def check_shared_scenario(repo_root: Path, roots: dict[str, Path], theme_ids: li
         texts = [candidate.read_text(encoding="utf-8") for candidate in candidates]
         line_comment, block_comments = ADAPTER_COMMENTS[flavor]
         for relative in (SCENARIO, THEME_SCENARIO):
-            if not any(
-                _code_matches(
-                    text, re.escape(relative.name), line_comment, block_comments=block_comments
+            if flavor == "python":
+                loaded = any(
+                    relative.name in literal
+                    for text in texts
+                    for literal in _python_code_strings(text)
                 )
-                for text in texts
-            ):
+            else:
+                loaded = any(
+                    _code_matches(
+                        text, re.escape(relative.name), line_comment, block_comments=block_comments
+                    )
+                    for text in texts
+                )
+            if not loaded:
                 problems.append(f"{flavor}: '{adapter}' does not load {relative.name}")
     if problems:
         for problem in problems:

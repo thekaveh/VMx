@@ -5,7 +5,8 @@ See scenario §7.1 (CommandBridge) and plan §4.b.
 Two responsibilities:
 
 1. Mirror ``command.can_execute()`` onto ``button.disabled`` (inverted), both
-   eagerly (at bind time) and reactively (each ``can_execute_changed`` tick).
+   eagerly (at bind time) and reactively (each ``can_execute_changed`` tick). The
+   reactive update runs on the App thread, through :class:`AppThreadHandoff` (#1669).
 2. Route button presses to ``command.execute()``.
 
 For (2) we monkey-patch ``button.press`` — the single funnel both activation
@@ -25,8 +26,9 @@ The ``Command`` protocol has no ``errors`` member, so the bridge detects the
 channel at run time.
 
 The disposable returned cancels the ``can_execute_changed`` and ``errors``
-subscriptions. The ``press`` override is left in place — the button is
-logically owned by the bridge for its lifetime.
+subscriptions and drops any button update still queued for the App thread. The
+``press`` override is left in place — the button is logically owned by the bridge
+for its lifetime.
 """
 
 from __future__ import annotations
@@ -36,8 +38,10 @@ from typing import Any
 
 import reactivex as rx
 from reactivex.abc import DisposableBase
-from reactivex.disposable import CompositeDisposable
+from reactivex.disposable import CompositeDisposable, Disposable
 from vmx.commands.protocols import Command, ParameterizedCommand
+
+from notes_showcase.views.adapter._app_thread import AppThreadHandoff
 
 _log = logging.getLogger(__name__)
 
@@ -73,8 +77,15 @@ def bind_command(
 
     button.press = _press
 
-    def _on_can_execute_changed(_value: object) -> None:
+    # A can-execute change from a worker thread is queued on the App thread (#1669).
+    # The predicate read and the widget write run together there.
+    handoff = AppThreadHandoff()
+
+    def _refresh_disabled() -> None:
         button.disabled = not command.can_execute(parameter)
+
+    def _on_can_execute_changed(_value: object) -> None:
+        handoff.run(_refresh_disabled)
 
     def _report(error: BaseException) -> None:
         _log.error("command failed", exc_info=error)
@@ -83,7 +94,8 @@ def bind_command(
             button.notify(f"Command failed: {error}", severity="error")
 
     disposables: list[DisposableBase] = [
-        command.can_execute_changed.subscribe(on_next=_on_can_execute_changed)
+        command.can_execute_changed.subscribe(on_next=_on_can_execute_changed),
+        Disposable(handoff.dispose),
     ]
     errors: rx.Observable[BaseException] | None = getattr(command, "errors", None)
     if errors is not None:

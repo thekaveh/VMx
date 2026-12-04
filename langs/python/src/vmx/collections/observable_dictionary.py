@@ -13,8 +13,9 @@ from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._first_failure import first_failure
 from vmx._subscriber_failures import FanOutSubject
-from vmx.collections._delivery import deliver_then_publish, first_failure, notify_then_raise
+from vmx.collections._delivery import deliver_then_publish, notify_then_raise
 from vmx.collections.observable_list import ObservableList, ReadOnlyObservableList
 from vmx.messages.collection_changed import CollectionChangedMessage
 from vmx.services.message_hub import MessageHubProto
@@ -125,7 +126,7 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
         """Read-only observable view of distinct Key1 values, in insertion order.
 
         The view reflects the live key axis but exposes no mutators, so a caller
-        cannot desync it from the entries (VMX-014).
+        cannot desync it from the entries.
         """
         return self._keys1_view
 
@@ -134,7 +135,7 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
         """Read-only observable view of distinct Key2 values, in insertion order.
 
         The view reflects the live key axis but exposes no mutators, so a caller
-        cannot desync it from the entries (VMX-014).
+        cannot desync it from the entries.
         """
         return self._keys2_view
 
@@ -302,7 +303,7 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
     def dispose(self) -> None:
         """Complete and dispose every backing Subject (and the key views).
 
-        Idempotent (VMX-096).
+        Idempotent (spec/01-concepts.md §4).
         """
         if self._disposed:
             return

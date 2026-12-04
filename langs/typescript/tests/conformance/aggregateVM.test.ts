@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   ConstructionStatus,
   MessageHub,
-  RxDispatcher,
   ComponentVM,
   ComponentVMBase,
   ComponentVMOf,
@@ -18,18 +17,17 @@ import {
   ConstructionStatusChangedMessage,
   ViewModelType,
 } from "../../src/index.js";
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
-function makeHub() { return new MessageHub(); }
-function makeDisp() { return RxDispatcher.immediate(); }
 function makeChild(hub: MessageHub, name: string) {
-  return ComponentVM.builder().name(name).services(hub, makeDisp()).build();
+  return ComponentVM.builder().name(name).services(hub, makeDispatcher()).build();
 }
 
 class ReentrantDisposeVM extends ComponentVMBase {
   readonly #onDispose: () => void;
 
   constructor(name: string, hub: MessageHub, onDispose: () => void) {
-    super({ name, hint: "", hub, dispatcher: makeDisp() });
+    super({ name, hint: "", hub, dispatcher: makeDispatcher() });
     this.#onDispose = onDispose;
   }
 
@@ -39,7 +37,7 @@ class ReentrantDisposeVM extends ComponentVMBase {
 
 class ThrowingDisposeVM extends ComponentVMBase {
   constructor(name: string, hub: MessageHub) {
-    super({ name, hint: "", hub, dispatcher: makeDisp() });
+    super({ name, hint: "", hub, dispatcher: makeDispatcher() });
   }
 
   override get type(): ViewModelType { return ViewModelType.Component; }
@@ -57,7 +55,7 @@ describe("AGG-001", () => {
     let child: ComponentVM | null = null;
     const agg = AggregateVM1.builder<ComponentVM>()
       .name("agg")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => {
         factoryCalls++;
         child = makeChild(hub, "c1");
@@ -88,7 +86,7 @@ describe("AGG-002", () => {
     const c2 = makeChild(hub, "c2");
     const agg = AggregateVM2.builder<ComponentVM, ComponentVM>()
       .name("agg")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => c1)
       .component2(() => c2)
       .build();
@@ -113,7 +111,7 @@ describe("AGG-003", () => {
       ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM
     >()
       .name("agg")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => cs[0]!)
       .component2(() => cs[1]!)
       .component3(() => cs[2]!)
@@ -156,7 +154,7 @@ describe("AGG-004", () => {
     const c3 = makeChild(hub, "c3");
     const agg = AggregateVM3.builder<ComponentVM, ComponentVM, ComponentVM>()
       .name("agg")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => c1)
       .component2(() => c2)
       .component3(() => c3)
@@ -191,7 +189,7 @@ describe("AGG-005", () => {
     const c2 = makeChild(hub, "c2");
     const agg = AggregateVM2.builder<ComponentVM, ComponentVM>()
       .name("agg")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => c1)
       .component2(() => c2)
       .build();
@@ -217,7 +215,7 @@ describe("AGG-006", () => {
       ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM
     >()
       .name("agg")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => cs[0]!)
       .component2(() => cs[1]!)
       .component3(() => cs[2]!)
@@ -254,7 +252,7 @@ describe("AggregateVM4 smoke", () => {
       ComponentVM, ComponentVM, ComponentVM, ComponentVM
     >()
       .name("agg")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => cs[0]!)
       .component2(() => cs[1]!)
       .component3(() => cs[2]!)
@@ -283,7 +281,7 @@ describe("AggregateVM reconstruct disposes previous slot", () => {
     let nextName = 0;
     const agg = AggregateVM1.builder<ComponentVM>()
       .name("agg")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => makeChild(hub, `slot${++nextName}`))
       .build();
 
@@ -321,7 +319,7 @@ describe("AggregateVM reconstruct disposes previous slot", () => {
       switch (arity) {
         case 2: {
           const agg = AggregateVM2.builder<ComponentVM, ComponentVM>()
-            .name("agg2").services(hub, makeDisp())
+            .name("agg2").services(hub, makeDispatcher())
             .component1(factory).component2(factory).build();
           agg.construct();
           firstSlots.push(agg.component1!, agg.component2!);
@@ -331,7 +329,7 @@ describe("AggregateVM reconstruct disposes previous slot", () => {
         }
         case 3: {
           const agg = AggregateVM3.builder<ComponentVM, ComponentVM, ComponentVM>()
-            .name("agg3").services(hub, makeDisp())
+            .name("agg3").services(hub, makeDispatcher())
             .component1(factory).component2(factory).component3(factory).build();
           agg.construct();
           firstSlots.push(agg.component1!, agg.component2!, agg.component3!);
@@ -341,7 +339,7 @@ describe("AggregateVM reconstruct disposes previous slot", () => {
         }
         case 4: {
           const agg = AggregateVM4.builder<ComponentVM, ComponentVM, ComponentVM, ComponentVM>()
-            .name("agg4").services(hub, makeDisp())
+            .name("agg4").services(hub, makeDispatcher())
             .component1(factory).component2(factory).component3(factory).component4(factory).build();
           agg.construct();
           firstSlots.push(agg.component1!, agg.component2!, agg.component3!, agg.component4!);
@@ -351,7 +349,7 @@ describe("AggregateVM reconstruct disposes previous slot", () => {
         }
         case 5: {
           const agg = AggregateVM5.builder<ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM>()
-            .name("agg5").services(hub, makeDisp())
+            .name("agg5").services(hub, makeDispatcher())
             .component1(factory).component2(factory).component3(factory).component4(factory).component5(factory).build();
           agg.construct();
           firstSlots.push(agg.component1!, agg.component2!, agg.component3!, agg.component4!, agg.component5!);
@@ -363,7 +361,7 @@ describe("AggregateVM reconstruct disposes previous slot", () => {
           const agg = AggregateVM6.builder<
             ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM
           >()
-            .name("agg6").services(hub, makeDisp())
+            .name("agg6").services(hub, makeDispatcher())
             .component1(factory).component2(factory).component3(factory).component4(factory).component5(factory).component6(factory).build();
           agg.construct();
           firstSlots.push(
@@ -402,7 +400,7 @@ describe("AGG-007", () => {
     let calls1 = 0;
     let calls2 = 0;
     const aggregate = AggregateVM2.builder<ComponentVMBase, ComponentVMBase>()
-      .name("aggregate").services(hub, makeDisp())
+      .name("aggregate").services(hub, makeDispatcher())
       .component1(() => ++calls1 === 1
         ? new ThrowingDisposeVM("old-1", hub)
         : candidate1)
@@ -457,7 +455,7 @@ describe("AGG-007", () => {
 
       if (arity === 1) {
         const aggregate = AggregateVM1.builder<ComponentVMBase>()
-          .name("aggregate").services(hub, makeDisp())
+          .name("aggregate").services(hub, makeDispatcher())
           .component1(firstFactory).build();
         disposeAggregate = () => aggregate.dispose();
         aggregate.construct();
@@ -468,7 +466,7 @@ describe("AGG-007", () => {
         expect(aggregate.components()).toEqual(previous);
       } else {
         const aggregate = AggregateVM2.builder<ComponentVMBase, ComponentVMBase>()
-          .name("aggregate").services(hub, makeDisp())
+          .name("aggregate").services(hub, makeDispatcher())
           .component1(firstFactory).component2(secondFactory).build();
         disposeAggregate = () => aggregate.dispose();
         aggregate.construct();
@@ -488,7 +486,7 @@ describe("AGG-007", () => {
     const candidate = makeChild(hub, "candidate");
     const destination = CompositeVM.builder<ComponentVMBase>()
       .name("destination")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [])
       .build();
     destination.construct();
@@ -496,7 +494,7 @@ describe("AGG-007", () => {
     let calls = 0;
     const aggregate = AggregateVM1.builder<ComponentVMBase>()
       .name("aggregate")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => ++calls === 1
         ? new ReentrantDisposeVM("old", hub, () => {
           try {
@@ -522,14 +520,14 @@ describe("AGG-007", () => {
     const makeInner = () => ComponentVMOf.builder<string>()
       .name("inner")
       .model("model")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .build();
     let inner = makeInner();
     const first = new ForwardingComponentVM(inner);
     const second = new ForwardingComponentVM(inner);
     const duplicate = AggregateVM2.builder<ForwardingComponentVM<string>, ForwardingComponentVM<string>>()
       .name("duplicate")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => first)
       .component2(() => second)
       .build();
@@ -543,13 +541,13 @@ describe("AGG-007", () => {
     inner = makeInner();
     const composite = CompositeVM.builder<ComponentVMOf<string>>()
       .name("composite")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [inner])
       .build();
     composite.construct();
     const ownedAlias = AggregateVM1.builder<ForwardingComponentVM<string>>()
       .name("owned-alias")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => new ForwardingComponentVM(inner))
       .build();
 
@@ -563,13 +561,13 @@ describe("AGG-007", () => {
     const child = makeChild(hub, "child");
     const composite = CompositeVM.builder<ComponentVM>()
       .name("composite")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [child])
       .build();
     composite.construct();
     const aggregate = AggregateVM1.builder<ComponentVM>()
       .name("aggregate")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => child)
       .build();
 
@@ -583,7 +581,7 @@ describe("AGG-007", () => {
     const child = makeChild(hub, "child");
     const aggregate = AggregateVM1.builder<ComponentVM>()
       .name("aggregate")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => child)
       .build();
     aggregate.construct();
@@ -599,13 +597,13 @@ describe("AGG-007", () => {
     const child = makeChild(hub, "child");
     const aggregate = AggregateVM1.builder<ComponentVM>()
       .name("aggregate")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .component1(() => child)
       .build();
     aggregate.construct();
     const composite = CompositeVM.builder<ComponentVM>()
       .name("composite")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [])
       .build();
     composite.construct();

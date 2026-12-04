@@ -25,13 +25,16 @@ Releases are published to [npm](https://www.npmjs.com/package/@thekaveh/vmx)
 from `typescript-v*` tags on `main`, with provenance. Version 3.30.0 is on npm
 and implements spec 3.29.0; the 3.31.0 source line is not published.
 
-To build from source instead of npm, use a VMx checkout cloned beside the
-consumer:
+To build from source instead of npm, pack a VMx checkout cloned beside the
+consumer and install the tarball. A folder install would link the checkout, so
+VMx would load the checkout's own `rxjs` copy:
 
 ```bash
 npm --prefix ../VMx/langs/typescript ci
 npm --prefix ../VMx/langs/typescript run build
-npm install ../VMx/langs/typescript rxjs
+rm -rf /tmp/vmx-packs && mkdir -p /tmp/vmx-packs
+npm pack ../VMx/langs/typescript --pack-destination /tmp/vmx-packs
+npm install /tmp/vmx-packs/thekaveh-vmx-[0-9]*.tgz rxjs
 ```
 
 `rxjs` is a **peer dependency** (`^7.8.0`: 7.8 or a later 7.x), so the
@@ -78,7 +81,7 @@ const tabs = CompositeVM.builder<ComponentVMOf<TabModel>>()
 
 // 4. Transition the lifecycle from Destructed → Constructed before use.
 tabs.construct();
-console.log(tabs.status);             // ConstructionStatus.Constructed
+console.log(tabs.status);             // 4 (ConstructionStatus.Constructed)
 
 tabs.current = tab2;
 console.log(tabs.current?.model.title); // "Settings"
@@ -127,6 +130,7 @@ Key exports:
 | `ComponentVMOf<M>`              | Leaf viewmodel with a typed model                |
 | `ReadonlyComponentVMOf<M>`      | Leaf VM with read-only model                     |
 | `CompositeVM<VM>` / `CompositeVMOf<M,VM>` | Ordered collection + current slot      |
+| `FilteredCompositeVM<VM>`       | Filtered, cursor-owning view over a source composite (spec/06) |
 | `GroupVM<VM>`                   | Collection without current selection             |
 | `IVmCollection<VM>`            | Shared group/composite collection + atomic move  |
 | `ISelectableVmCollection<VM>`  | Composite-only current-selection extension       |
@@ -159,7 +163,9 @@ Key exports:
 | `HierarchicalVM<TModel, TVM>`   | Recursive tree VM with key-aware `attachMany`    |
 | `TreeSelection<TVM>`            | One current node per tree, cleared when it leaves the tree |
 | `TreeStructureChangedMessage`   | Tree-structural-change notification  |
+| `DiscriminatorVM<TKey>`         | Single active-key coordinator (spec/22)          |
 | `FormVM<TM>` / `FormVMOptions<TM>` | Snapshot/revert form lifecycle    |
+| `ModalVM<T>`                    | Result-bearing modal viewmodel base (spec/19)    |
 | `IDialogService` / `NullDialogService` | File/confirm/notify dialogs + null |
 | `ServicedObservableCollection<T>` | Complete local-before-hub mutation surface |
 | `KeyedServicedObservableCollection<TKey, TItem>` | Ordered serviced surface plus captured-key index |
@@ -259,6 +265,11 @@ The opt-in `@thekaveh/vmx/notifications` sub-path export adds:
 Implements every library conformance ID; THEME scenario IDs live in the
 example apps. See [`spec/12-conformance.md`](https://github.com/thekaveh/VMx/blob/main/spec/12-conformance.md).
 `npm test` in §7 runs the conformance suite with the unit tests.
+
+File names: a new file in `tests/conformance` uses the lowercase ID-range form,
+for example `form-046-to-048-<topic>.test.ts`. A camelCase name spells `VM` in
+capitals (`formVM.ts`), and a kebab-case name stays all lowercase
+(`form-001-to-010-form-vm.test.ts`).
 
 ## 7. Development
 
