@@ -591,6 +591,9 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
     }
 
     /// Controls whether the wrapped composite's selection uses the dispatcher.
+    /// A delivered selection has no caller to return to: if its
+    /// publication fails (a deferred dispose that fails), the error arrives on
+    /// the wrapped composite's `background_errors()`, once.
     pub fn set_async_selection(&self, enabled: bool) {
         self.inner.set_async_selection(enabled);
     }

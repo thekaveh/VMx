@@ -37,10 +37,10 @@ this package also contains the changes in the 0.1.2 section of
 
 ### Fixed
 
-- The locked development dependency graph now uses `minimatch` 11.0.3 through
+- The locked development dependency graph now uses `minimatch` 11.0.10 through
   an `overrides` entry. This removes the glob-pattern denial-of-service
-  advisory GHSA-g3hv-75wg-m249. The published package does not depend on
-  `minimatch`.
+  advisories GHSA-g3hv-75wg-m249 and GHSA-cf2h-pxjq-68xw (#2413). The published
+  package does not depend on `minimatch`.
 - A `useCommand` binding to a disposed `DecoratorCommand`, `CompositeCommand`
   or `ConfirmationDecoratorCommand` now renders as disabled. The adapter code
   is unchanged; this needs the next `@thekaveh/vmx` release, where those

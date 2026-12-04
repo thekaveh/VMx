@@ -255,6 +255,134 @@ fn modeled_composite_maps_model_factory_output_to_children() {
     assert_eq!(composite.get(1).unwrap().model(), 2);
 }
 
+/// A modeled composite over the given model factory, mapping each model to a
+/// child that holds it.
+fn modeled_composite_over(
+    children_models: impl Fn() -> Vec<i32> + Send + Sync + 'static,
+) -> vmx::ModeledCompositeVm<i32, vmx::ComponentVm<i32>, NullDispatcher> {
+    vmx::ModeledCompositeVm::builder()
+        .name("modeled")
+        .services(MessageHub::new(), NullDispatcher::new())
+        .children_models(children_models)
+        .child_model_to_child_view_model(|model| {
+            vmx::ComponentVm::with_model(
+                format!("child-{model}"),
+                model,
+                MessageHub::new(),
+                NullDispatcher::new(),
+            )
+        })
+        .build()
+        .unwrap()
+}
+
+/// COMP-007 — The construct hook runs before the modeled children are projected
+#[test]
+fn modeled_composite_construct_hook_runs_before_projection() {
+    let projections = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&projections);
+    let composite = modeled_composite_over(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        vec![1, 2]
+    });
+    let hook_view = composite.clone();
+    let seen_by_hook = Arc::new(Mutex::new(Vec::new()));
+    {
+        let seen = Arc::clone(&seen_by_hook);
+        composite.on_construct(move || {
+            seen.lock().unwrap().push(hook_view.len());
+            Ok(())
+        });
+    }
+
+    composite.construct().unwrap();
+
+    assert_eq!(*seen_by_hook.lock().unwrap(), vec![0]);
+    assert_eq!(projections.load(Ordering::SeqCst), 1);
+    assert_eq!(composite.len(), 2);
+}
+
+/// LIFE-008 — Concurrent operation while transitioning raises
+///
+/// The first construct holds its projection open on another thread. A second
+/// construct then fails from `Constructing`, and the population is attached
+/// once.
+#[test]
+fn overlapping_first_constructs_project_and_attach_once() {
+    const WAIT: Duration = Duration::from_secs(5);
+    let projections = Arc::new(AtomicUsize::new(0));
+    let (entered_tx, entered_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let entered_tx = Mutex::new(entered_tx);
+    let release_rx = Mutex::new(release_rx);
+    let counted = Arc::clone(&projections);
+    let composite = modeled_composite_over(move || {
+        // Only the first projection holds its construct open.
+        if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+            let _ = entered_tx.lock().unwrap().send(());
+            let _ = release_rx.lock().unwrap().recv_timeout(WAIT);
+        }
+        vec![1, 2]
+    });
+
+    let first_vm = composite.clone();
+    let first = std::thread::spawn(move || first_vm.construct());
+    entered_rx
+        .recv_timeout(WAIT)
+        .expect("the first construct reached its projection");
+
+    let (second_tx, second_rx) = mpsc::channel();
+    let second_vm = composite.clone();
+    let second_call = std::thread::spawn(move || {
+        let _ = second_tx.send(second_vm.construct());
+    });
+    let second = second_rx.recv_timeout(WAIT);
+    release_tx.send(()).unwrap();
+
+    assert_eq!(first.join().unwrap(), Ok(()));
+    second_call.join().unwrap();
+    assert_eq!(projections.load(Ordering::SeqCst), 1, "one projection");
+    assert_eq!(composite.len(), 2, "one population attached");
+    let second = second.expect("the second construct returns while the first is constructing");
+    assert!(
+        matches!(
+            second,
+            Err(VmxError::InvalidLifecycleTransition {
+                from: ConstructionStatus::Constructing,
+                ..
+            })
+        ),
+        "second construct: {second:?}"
+    );
+}
+
+/// COMP-007 — A construct after dispose projects no children
+#[test]
+fn modeled_composite_construct_after_dispose_projects_nothing() {
+    let projections = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&projections);
+    let composite = modeled_composite_over(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        vec![1, 2]
+    });
+    composite.dispose().unwrap();
+
+    let result = composite.construct();
+
+    assert_eq!(projections.load(Ordering::SeqCst), 0, "no projection");
+    assert!(composite.is_empty());
+    assert!(
+        matches!(
+            result,
+            Err(VmxError::InvalidLifecycleTransition {
+                from: ConstructionStatus::Disposed,
+                ..
+            })
+        ),
+        "construct after dispose: {result:?}"
+    );
+}
+
 /// COMP-008 — can_select_component returns false for non-children
 #[test]
 fn can_select_component_false_for_non_child() {

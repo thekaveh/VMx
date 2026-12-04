@@ -28,6 +28,7 @@ COPIED_COUNT_PATHS = (
     "langs/*/README.md",
     "docs/content",
     "docs/maintenance/2026-07-16-rust-capability-parity.md",
+    "examples/*.md",
 )
 # Whitespace-normalized variants that the line-based grep cannot see, such as a
 # count split across a wrapped line or a "451/451" or "451 of 451" ratio.
@@ -38,6 +39,8 @@ WRAPPED_COUNT = re.compile(
     r"|\b\d+\s+(?:additional\s+)?THEME\s+scenario\s+IDs\b"
     # Spelled-out THEME counts; numeric "230 library + 5 THEME" history notes stay.
     r"|\b(?i:one|two|three|four|five|six|seven|eight|nine|ten)\s+`?THEME\b"
+    # A THEME ID range such as THEME-001..005 encodes the THEME count.
+    r"|\bTHEME-\d{3}`?\s*(?:\.\.|-|\u2013|to)\s*`?(?:THEME-)?\d{3}\b"
     r"|\(0001\s*(?:\.\.|-|\u2013)\s*\d{4}\)"
     r"|\bADR-0001\s*(?:\.\.|-|\u2013|to)\s*(?:ADR-)?\d{4}\b"
 )
@@ -82,6 +85,9 @@ def test_copied_count_guard_rejects_known_count_shapes() -> None:
         "the five `THEME-00x` scenarios",
         "Four UI-backed examples cover the five THEME scenarios.",
         "Architecture Decision Records (0001-0204)",
+        "THEME-001..005",
+        "`THEME-001..THEME-005`",
+        "`THEME-001`..`THEME-005`",
     ):
         assert WRAPPED_COUNT.search(" ".join(sample.split())), sample
     for sample in ("184 ADRs", "the 456-ID conformance catalog", "**456 total**", "(456 IDs)"):

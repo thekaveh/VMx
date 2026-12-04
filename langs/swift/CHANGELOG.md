@@ -166,6 +166,11 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Changed
 
+- The five built-in commands of `ComponentVMBase` (`selectCommand`, `deselectCommand`,
+  `selectNextCommand`, `selectPreviousCommand` and `reconstructCommand`) are built on
+  their first read instead of in `init` (#1609). The getters keep their names and types,
+  return the same instance on every read, and a command read after disposal is disposed.
+  The predicates, tasks and triggers are unchanged.
 - **BREAKING:** the `onDestruct` hook of every Swift builder, options struct
   and initializer is now `() throws -> Void` (#1599). The six builders'
   `onDestruct(_:)` setters, the `onDestruct` property and initializer

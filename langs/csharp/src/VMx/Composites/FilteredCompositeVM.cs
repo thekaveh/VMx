@@ -1,5 +1,6 @@
 using System.Collections.Specialized;
 using VMx.Components;
+using VMx.Internal;
 
 namespace VMx.Composites;
 
@@ -88,11 +89,7 @@ public class FilteredCompositeVM<VM> : IDisposable
     /// <summary>Replace the predicate and recompute the projection.</summary>
     public void SetPredicate(Func<VM, bool> predicate)
     {
-#if NET8_0_OR_GREATER
-        ArgumentNullException.ThrowIfNull(predicate);
-#else
-        if (predicate is null) throw new ArgumentNullException(nameof(predicate));
-#endif
+        ThrowHelper.ThrowIfNull(predicate, nameof(predicate));
         // A disposed projection stays frozen (disposal contract, DISP-006).
         if (_disposed) return;
         // Compute with the new predicate first: a throwing predicate leaves the

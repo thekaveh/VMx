@@ -237,9 +237,9 @@ To retire a starter, remove its job, its template directory and its docs link in
 | Docs gates                    | `make docs-check` passes locally.                                                                               |
 | Public-package consumer tests | The generator is a public-package consumer test for each channel. §1.11 quotes the registry output.             |
 | SemVer                        | No package version changes.                                                                                     |
-| Close only when complete      | #410 stays open as partial. §1.14 lists the remaining channels.                                                 |
+| Close only when complete      | #410 is closed. The C# and Rust channels remain; §1.14 lists them with #1037 and #1038.                         |
 
 ## 1.14. Remaining work
 
-1. C#: after #56, add a console template and check `dotnet list package` for symbol and framework choice.
-1. Rust: after #67, add a binary template and check `cargo tree` for crate and import naming.
+1. C#: after #56, add a console template and check `dotnet list package` for symbol and framework choice. Tracked in #1037.
+1. Rust: after #67, add a binary template and check `cargo tree` for crate and import naming. Tracked in #1038.

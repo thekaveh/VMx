@@ -771,6 +771,31 @@ public sealed class AggregateChangeStreamConformanceTests
         structuralAggregate.Dispose();
     }
 
+    [Fact]
+    public void Batch_After_Completion_Or_Failure_Names_The_Full_Type_Name()
+    {
+        var expected = typeof(AggregateChangeStream<TestItem>).FullName;
+
+        var completedSource = new TestSource<TestItem>(new TestItem("completed"));
+        var completed = CreateAggregate(completedSource);
+        completed.Dispose();
+        var completedError = Assert.Throws<ObjectDisposedException>(() => completed.Batch(() => { }));
+        Assert.Equal(expected, completedError.ObjectName);
+
+        var failedSource = new TestSource<TestItem>(new TestItem("valid"));
+        using var failed = new AggregateChangeStream<TestItem>(
+            failedSource,
+            item => item.Name == "later-bad" ? throw new SelectorException() : item.Changes);
+        Exception? terminal = null;
+        using var subscription = failed.Observe().Subscribe(_ => { }, error => terminal = error);
+
+        failedSource.Add(new TestItem("later-bad"));
+
+        Assert.IsType<SelectorException>(terminal);
+        var failedError = Assert.Throws<ObjectDisposedException>(() => failed.Batch(() => { }));
+        Assert.Equal(expected, failedError.ObjectName);
+    }
+
     private static AggregateChangeStream<TestItem> CreateAggregate(
         IObservableMembershipSource<TestItem> source) =>
         new(source, item => item.Changes);

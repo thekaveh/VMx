@@ -281,7 +281,7 @@ All hub observations delivered on `foreground` are safe to bind to UI controls.
 Use `observeOn` from `rxjs` to marshal:
 
 ```ts
-import { isPropertyChanged, type PropertyChangedMessage } from "@thekaveh/vmx";
+import type { PropertyChangedMessage } from "@thekaveh/vmx";
 import { filter, observeOn } from "rxjs";
 
 // Stub for your UI code: replace it with the label update.
@@ -391,6 +391,7 @@ ______________________________________________________________________
 | Commands             | [Command Families](../primitives/command-families.md)                                          |
 | Component contract   | [Component Family](../primitives/viewmodel-families/component-family.md)                       |
 | Composite contract   | [Composite Family](../primitives/viewmodel-families/composite-family.md)                       |
+| Type choice          | [Choosing A Type](../primitives/viewmodel-families/choosing-a-type.md)                         |
 | Builders & tree      | [Builders, Collections & Tree Utilities](../primitives/builders-collections-tree-utilities.md) |
 | Architecture         | [Architecture Map](../architecture/index.md)                                                   |
 | TypeScript status    | [TypeScript Flavor](../flavors/typescript.md)                                                  |

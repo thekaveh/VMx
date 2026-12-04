@@ -4,7 +4,8 @@
  * docs/content/primitives/services-messages-dispatching.md and
  * docs/content/flavors/typescript.md §7.4.7. The docs-snippet regions are
  * shown there verbatim, dedented, and `make docs-check` keeps them equal. No
- * conformance ID (recipes; #659).
+ * conformance ID (recipes; #659). The named-property-trigger region backs
+ * docs/content/primitives/patterns-and-anti-patterns.md.
  */
 import { BehaviorSubject, filter, startWith, Subject, type Observable } from "rxjs";
 import { describe, expect, it } from "vitest";
@@ -14,6 +15,7 @@ import {
   fromTwo,
   isPropertyChanged,
   MessageHub,
+  RelayCommand,
   RxDispatcher,
   subscribeValue,
   ViewModelType,
@@ -384,5 +386,32 @@ describe("recording every sender recipe", () => {
     changes.dispose();
     services.dispose();
     // docs-snippet:end record-every-sender
+  });
+});
+
+describe("named-property trigger recipe", () => {
+  it("re-checks the command only when a named property changes", () => {
+    const { hub, dispatcher } = makeServices();
+    const editor = new EditorVM({ name: "editor", hub, dispatcher });
+    let saves = 0;
+
+    // docs-snippet:start named-property-trigger
+    const saveCommand = RelayCommand.builder()
+      .task(() => {
+        saves += 1;
+        editor.dirty = false;
+      })
+      .predicate(() => editor.dirty)
+      .triggers(whenPropertyChanged(editor.hub, editor, ["dirty"]))
+      .build();
+    // docs-snippet:end named-property-trigger
+
+    expect(saveCommand.canExecute()).toBe(false);
+    editor.title = "Draft"; // not a trigger name: CanExecute is not re-checked
+    editor.dirty = true;
+    expect(saveCommand.canExecute()).toBe(true);
+    saveCommand.execute();
+    expect(saves).toBe(1);
+    saveCommand.dispose();
   });
 });

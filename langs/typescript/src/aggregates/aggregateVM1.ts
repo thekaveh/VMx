@@ -9,10 +9,9 @@ import type { IMessageHub } from "../services/messageHub.js";
 import type { IDispatcher } from "../services/dispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
+import { NOT_SET, patchState } from "../builders/builderState.js";
 import { AggregateParent, replaceAggregateSlots } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
-
-const SENTINEL = Symbol("not-set");
 
 export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
   readonly #aggregateParent: AggregateParent;
@@ -86,33 +85,51 @@ export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
   }
 }
 
+interface AggregateVM1BuilderState<VM1 extends ComponentVMBase> {
+  name: string | null;
+  hint: string;
+  hub: IMessageHub | null;
+  dispatcher: IDispatcher | null;
+  factory1: (() => VM1) | typeof NOT_SET;
+}
+
+function aggregateVM1BuilderDefaults<VM1 extends ComponentVMBase>(): AggregateVM1BuilderState<VM1> {
+  return {
+    name: null,
+    hint: "",
+    hub: null,
+    dispatcher: null,
+    factory1: NOT_SET,
+  };
+}
+
 export class AggregateVM1Builder<VM1 extends ComponentVMBase> {
-  #name: string | null = null;
-  #hint = "";
-  #hub: IMessageHub | null = null;
-  #dispatcher: IDispatcher | null = null;
-  #factory1: (() => VM1) | typeof SENTINEL = SENTINEL;
+  #state: Readonly<AggregateVM1BuilderState<VM1>>;
 
   constructor(from?: AggregateVM1Builder<VM1>) {
-    if (from) {
-      this.#name = from.#name;
-      this.#hint = from.#hint;
-      this.#hub = from.#hub;
-      this.#dispatcher = from.#dispatcher;
-      this.#factory1 = from.#factory1;
-    }
+    this.#state = from ? from.#state : aggregateVM1BuilderDefaults<VM1>();
   }
 
-  name(v: string): AggregateVM1Builder<VM1> { const b = new AggregateVM1Builder<VM1>(this); b.#name = v; return b; }
-  hint(v: string): AggregateVM1Builder<VM1> { const b = new AggregateVM1Builder<VM1>(this); b.#hint = v; return b; }
-  services(hub: IMessageHub, disp: IDispatcher): AggregateVM1Builder<VM1> { const b = new AggregateVM1Builder<VM1>(this); b.#hub = hub; b.#dispatcher = disp; return b; }
-  component1(f: () => VM1): AggregateVM1Builder<VM1> { const b = new AggregateVM1Builder<VM1>(this); b.#factory1 = f; return b; }
+  #with(patch: Partial<AggregateVM1BuilderState<VM1>>): AggregateVM1Builder<VM1> {
+    const b = new AggregateVM1Builder<VM1>();
+    b.#state = patchState(this.#state, patch);
+    return b;
+  }
+
+  name(v: string): AggregateVM1Builder<VM1> { return this.#with({ name: v }); }
+  hint(v: string): AggregateVM1Builder<VM1> { return this.#with({ hint: v }); }
+  services(hub: IMessageHub, disp: IDispatcher): AggregateVM1Builder<VM1> { return this.#with({ hub, dispatcher: disp }); }
+  component1(f: () => VM1): AggregateVM1Builder<VM1> { return this.#with({ factory1: f }); }
 
   build(): AggregateVM1<VM1> {
-    if (isUnset(this.#name)) throw new BuilderValidationError("name");
-    if (isUnset(this.#hub) || isUnset(this.#dispatcher)) throw new BuilderValidationError("services");
-    if (this.#factory1 === SENTINEL || isUnset(this.#factory1)) throw new BuilderValidationError("component1");
-    const factory1 = this.#factory1;
-    return new AggregateVM1<VM1>({ name: this.#name, hint: this.#hint, hub: this.#hub, dispatcher: this.#dispatcher, factory1 });
+    const s = this.#state;
+    if (isUnset(s.name)) throw new BuilderValidationError("name");
+    if (isUnset(s.hub) || isUnset(s.dispatcher)) throw new BuilderValidationError("services");
+    if (s.factory1 === NOT_SET || isUnset(s.factory1)) throw new BuilderValidationError("component1");
+    const factory1 = s.factory1;
+    return new AggregateVM1<VM1>({
+      name: s.name, hint: s.hint, hub: s.hub, dispatcher: s.dispatcher,
+      factory1,
+    });
   }
 }
