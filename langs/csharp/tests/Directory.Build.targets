@@ -17,11 +17,12 @@
   <ItemGroup Condition="'$(VMxLibraryFramework)' == 'netstandard2.0'">
     <ProjectReference Update="..\..\src\VMx\VMx.csproj;..\..\src\VMx.Notifications\VMx.Notifications.csproj;..\..\src\VMx.Extensions.DependencyInjection\VMx.Extensions.DependencyInjection.csproj"
                       SetTargetFramework="TargetFramework=netstandard2.0" />
-    <!-- The netstandard2.0 build of VMx declares these two packages (src/VMx/VMx.csproj).
+    <!-- The netstandard2.0 build of VMx declares System.Text.Json (src/VMx/VMx.csproj).
          NuGet restore ignores SetTargetFramework, so the restored test graph has
-         to name them here. Without System.Text.Json the net8.0 test host loads
-         the framework's copy and fails with FileNotFoundException (#1863). -->
+         to name it here. Without System.Text.Json the net8.0 test host loads
+         the framework's copy and fails with FileNotFoundException (#1863).
+         The netstandard2.0 build no longer needs System.Collections.Immutable (#1939),
+         so the test graph does not name it. -->
     <PackageReference Include="System.Text.Json" />
-    <PackageReference Include="System.Collections.Immutable" />
   </ItemGroup>
 </Project>
