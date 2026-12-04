@@ -39,7 +39,9 @@ Issue #1920 records these reproductions: Python raises the hook error and the st
 
 ## 2. Decision
 
-### 2.1 Proposed option
+### 2.1 Decision: option B
+
+The owner chose option B of section 4 on 2026-12-04, under the standing instruction to proceed with the recommended options. The implementation pull request for #1920 adds the command-level channel, the conformance ID and the tests.
 
 The draft proposes option B of section 4: a command-level channel.
 
@@ -78,11 +80,11 @@ This ADR changes no spec chapter, fixture, conformance ID or package. `spec/VERS
 
 The implementation pull request adds normative text and a conformance ID. That is a spec minor addition under README §6.1. Issue #1920 phase 2 step 12 decides the version. `spec-v3.30.0` has no tag (checked with `git tag -l` after fetching tags), so that rule keeps `spec/VERSION` at 3.30.0 unless the maintainer decides otherwise.
 
-### 3.3 Open questions for the maintainer
+### 3.3 Questions, answered
 
-1. Swift deferred construct failure: the channel carries it (recommended, section 2.2), or it stays out of scope.
-1. Confirm the version rule of section 3.2.
-1. Confirm that the Rust deferred route stays on `background_errors()` (section 2.2), so existing subscribers see no change.
+1. Swift deferred construct failure: the channel carries it (section 2.2). Answered yes, as recommended.
+1. The version rule of section 3.2 is confirmed. The implementation pull request decides the spec version.
+1. The Rust deferred route stays on `background_errors()` (section 2.2), so existing subscribers see no change. Confirmed.
 
 ## 4. Rejected alternatives and options compared
 
