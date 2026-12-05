@@ -133,13 +133,18 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Opacity derived as <c>RemainingTime / Lifespan</c>. Range [0.0, 1.0].
+    /// Opacity derived as <c>RemainingTime / Lifespan</c>, clamped to [0.0, 1.0].
     /// Linear decay from 1.0 to 0.0 over <see cref="Lifespan"/>.
     /// </summary>
-    public double Opacity =>
-        _lifespan.TotalMilliseconds <= 0.0
-            ? 0.0
-            : RemainingTime.TotalMilliseconds / _lifespan.TotalMilliseconds;
+    public double Opacity
+    {
+        get
+        {
+            if (_lifespan.TotalMilliseconds <= 0.0) return 0.0;
+            var ratio = RemainingTime.TotalMilliseconds / _lifespan.TotalMilliseconds;
+            return Math.Min(1.0, Math.Max(0.0, ratio));
+        }
+    }
 
     /// <summary>True once the notification has been resolved (manually or by timer).</summary>
     public bool IsResolved
@@ -345,12 +350,14 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     /// <summary>
     /// Reads the remaining time from the scheduler clock. Returns zero once the
     /// timer has fired, because a real timer can fire before the clock reaches
-    /// expiry (ADR-0197).
+    /// expiry (ADR-0197). A clock that reads before the start instant counts as the
+    /// start instant, so the result stays within [0, Lifespan] (ADR-0262).
     /// </summary>
     private TimeSpan ComputeRemaining()
     {
         if (_expired) return TimeSpan.Zero;
         var elapsed = _scheduler.Now - _start;
+        if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
         var remaining = _lifespan - elapsed;
         return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
     }
