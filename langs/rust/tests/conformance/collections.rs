@@ -2513,6 +2513,11 @@ fn token_failed_rollback_returns_the_rollback_failure_once() {
         original: Box::new(VmxError::Other("construct failed".to_string())),
         compensation: Box::new(VmxError::Other("destruct failed".to_string())),
     };
+    assert_eq!(
+        expected.to_string(),
+        "lifecycle operation failed: construct failed; \
+         lifecycle compensation also failed: destruct failed"
+    );
     let stuck_page = || {
         let stuck =
             ComponentVm::with_model("stuck", "model", MessageHub::new(), vmx::NullDispatcher);
