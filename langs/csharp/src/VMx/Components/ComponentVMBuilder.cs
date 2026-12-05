@@ -11,103 +11,68 @@ namespace VMx.Components;
 /// <typeparam name="M">The model type.</typeparam>
 public sealed class ComponentVMBuilder<M>
 {
-    // ── Required fields (null means unset) ──────────────────────────────────
-    private readonly string? _name;
-    private readonly M? _model;
-    private readonly bool _modelSet;
-    private readonly IMessageHub? _hub;
-    private readonly IDispatcher? _dispatcher;
+    // The builder state. It carries the values of ComponentVMOptions<M> plus
+    // ModelSet, which the options record does not hold: a builder that never set
+    // a model must fail Build (ADR-0055).
+    internal sealed record State
+    {
+        public string? Name { get; init; }
+        public M? Model { get; init; }
+        public bool ModelSet { get; init; }
+        public IMessageHub? Hub { get; init; }
+        public IDispatcher? Dispatcher { get; init; }
+        public string Hint { get; init; } = "";
+        public ViewModelType Type { get; init; } = ViewModelType.Component;
+        public Func<M, string> ModeledHinter { get; init; } = _ => "";
+        public Action<M>? OnModelChanged { get; init; }
+        public Action? OnConstruct { get; init; }
+        public Action? OnDestruct { get; init; }
+        public bool Background { get; init; }
+    }
 
-    // ── Optional fields ──────────────────────────────────────────────────────
-    private readonly string _hint;
-    private readonly ViewModelType _type;
-    private readonly Func<M, string> _modeledHinter;
-    private readonly Action<M>? _onModelChanged;
-    private readonly Action? _onConstruct;
-    private readonly Action? _onDestruct;
-    private readonly bool _background;
-    private readonly IParentCompositeVM? _parent;
+    private readonly State _state;
 
     /// <summary>Represents an empty, unconfigured builder.</summary>
-    public static readonly ComponentVMBuilder<M> Empty = new();
+    public static readonly ComponentVMBuilder<M> Empty = new(new State());
 
-    private ComponentVMBuilder()
-    {
-        _hint = "";
-        _type = ViewModelType.Component;
-        _modeledHinter = _ => "";
-        _model = default;
-        _modelSet = false;
-    }
-
-    // Private copy constructor used by setter methods.
-    private ComponentVMBuilder(
-        string? name,
-        M? model,
-        bool modelSet,
-        IMessageHub? hub,
-        IDispatcher? dispatcher,
-        string hint,
-        ViewModelType type,
-        Func<M, string> modeledHinter,
-        Action<M>? onModelChanged,
-        Action? onConstruct,
-        Action? onDestruct,
-        bool background,
-        IParentCompositeVM? parent)
-    {
-        _name = name;
-        _model = model;
-        _modelSet = modelSet;
-        _hub = hub;
-        _dispatcher = dispatcher;
-        _hint = hint;
-        _type = type;
-        _modeledHinter = modeledHinter;
-        _onModelChanged = onModelChanged;
-        _onConstruct = onConstruct;
-        _onDestruct = onDestruct;
-        _background = background;
-        _parent = parent;
-    }
+    internal ComponentVMBuilder(State state) => _state = state;
 
     // ── Fluent setters (each returns a new instance) ─────────────────────────
 
     /// <summary>Sets the required Name field.</summary>
-    public ComponentVMBuilder<M> Name(string name) => With(name: name);
+    public ComponentVMBuilder<M> Name(string name) => new(_state with { Name = name ?? _state.Name });
 
     /// <summary>Sets the optional Hint field (default: empty string).</summary>
-    public ComponentVMBuilder<M> Hint(string hint) => With(hint: hint);
+    public ComponentVMBuilder<M> Hint(string hint) => new(_state with { Hint = hint ?? _state.Hint });
 
     /// <summary>Sets the optional Type field (default: Component).</summary>
-    public ComponentVMBuilder<M> Type(ViewModelType type) => With(type: type);
+    public ComponentVMBuilder<M> Type(ViewModelType type) => new(_state with { Type = type });
 
     /// <summary>Sets the required Model field.</summary>
-    public ComponentVMBuilder<M> Model(M model) => With(model: model, modelSet: true);
+    public ComponentVMBuilder<M> Model(M model) => new(_state with { Model = model, ModelSet = true });
 
     /// <summary>Sets the optional ModeledHinter function (default: _ => "").</summary>
-    public ComponentVMBuilder<M> ModeledHinter(Func<M, string> hinter) => With(modeledHinter: hinter);
+    public ComponentVMBuilder<M> ModeledHinter(Func<M, string> hinter)
+        => new(_state with { ModeledHinter = hinter ?? _state.ModeledHinter });
 
     /// <summary>Sets the optional OnModelChanged callback.</summary>
-    public ComponentVMBuilder<M> OnModelChanged(Action<M> callback) => With(onModelChanged: callback);
+    public ComponentVMBuilder<M> OnModelChanged(Action<M> callback)
+        => new(_state with { OnModelChanged = callback ?? _state.OnModelChanged });
 
     /// <summary>Sets the optional OnConstruct lifecycle callback.</summary>
-    public ComponentVMBuilder<M> OnConstruct(Action callback) => With(onConstruct: callback);
+    public ComponentVMBuilder<M> OnConstruct(Action callback)
+        => new(_state with { OnConstruct = callback ?? _state.OnConstruct });
 
     /// <summary>Sets the optional OnDestruct lifecycle callback.</summary>
-    public ComponentVMBuilder<M> OnDestruct(Action callback) => With(onDestruct: callback);
+    public ComponentVMBuilder<M> OnDestruct(Action callback)
+        => new(_state with { OnDestruct = callback ?? _state.OnDestruct });
 
     /// <summary>Sets the optional Background flag (default: false).</summary>
-    public ComponentVMBuilder<M> Background(bool background) => With(background: background);
+    public ComponentVMBuilder<M> Background(bool background) => new(_state with { Background = background });
 
     /// <summary>Sets the required Services (hub + dispatcher).</summary>
     public ComponentVMBuilder<M> Services(IMessageHub hub, IDispatcher dispatcher)
-        => With(hub: hub, dispatcher: dispatcher);
-
-    internal ComponentVMBuilder<M> OptionHub(IMessageHub hub) => With(hub: hub);
-
-    internal ComponentVMBuilder<M> OptionDispatcher(IDispatcher dispatcher)
-        => With(dispatcher: dispatcher);
+        => new(_state with { Hub = hub ?? _state.Hub, Dispatcher = dispatcher ?? _state.Dispatcher });
 
     /// <summary>
     /// Sets the required Services by resolving <see cref="IMessageHub"/> and
@@ -117,11 +82,8 @@ public sealed class ComponentVMBuilder<M>
     public ComponentVMBuilder<M> Services(IServiceProvider serviceProvider)
     {
         var (hub, dispatcher) = BuilderServices.Resolve(serviceProvider);
-        return With(hub: hub, dispatcher: dispatcher);
+        return Services(hub, dispatcher);
     }
-
-    /// <summary>Sets the optional parent composite (internal: used by CompositeVMBase).</summary>
-    internal ComponentVMBuilder<M> Parent(IParentCompositeVM parent) => With(parent: parent);
 
     /// <summary>
     /// Validates required fields and constructs a <see cref="ComponentVM{M}"/>.
@@ -129,60 +91,13 @@ public sealed class ComponentVMBuilder<M>
     /// </summary>
     public ComponentVM<M> Build()
     {
-        BuilderValidationException.Require(_name, "Name");
-        if (!_modelSet) throw new BuilderValidationException("Model");
-        BuilderValidationException.Require(_hub, "Hub");
-        BuilderValidationException.Require(_dispatcher, "Dispatcher");
+        BuilderValidationException.Require(_state.Name, "Name");
+        if (!_state.ModelSet) throw new BuilderValidationException("Model");
+        BuilderValidationException.Require(_state.Hub, "Hub");
+        BuilderValidationException.Require(_state.Dispatcher, "Dispatcher");
 
-        var vm = ComponentVM<M>.Create(
-            _name,
-            _hint,
-            _type,
-            _model!,
-            _modeledHinter,
-            _onModelChanged,
-            _hub,
-            _dispatcher,
-            _onConstruct,
-            _onDestruct,
-            _background);
-
-        if (_parent is not null)
-            vm.Parent = _parent;
-
-        return vm;
+        return new ComponentVM<M>(_state);
     }
-
-    // ── Private clone helper ─────────────────────────────────────────────────
-    private ComponentVMBuilder<M> With(
-        string? name = null,
-        M? model = default,
-        bool? modelSet = null,
-        IMessageHub? hub = null,
-        IDispatcher? dispatcher = null,
-        string? hint = null,
-        ViewModelType? type = null,
-        Func<M, string>? modeledHinter = null,
-        Action<M>? onModelChanged = null,
-        Action? onConstruct = null,
-        Action? onDestruct = null,
-        bool? background = null,
-        IParentCompositeVM? parent = null)
-        => new(
-            name ?? _name,
-            // For model: use provided model when modelSet is explicitly true, otherwise keep current
-            modelSet == true ? model : _model,
-            modelSet ?? _modelSet,
-            hub ?? _hub,
-            dispatcher ?? _dispatcher,
-            hint ?? _hint,
-            type ?? _type,
-            modeledHinter ?? _modeledHinter,
-            onModelChanged ?? _onModelChanged,
-            onConstruct ?? _onConstruct,
-            onDestruct ?? _onDestruct,
-            background ?? _background,
-            parent ?? _parent);
 }
 
 /// <summary>
@@ -192,69 +107,35 @@ public sealed class ComponentVMBuilder<M>
 /// </summary>
 public sealed class ComponentVMBuilder
 {
-    // ── Required fields (null means unset) ──────────────────────────────────
-    private readonly string? _name;
-    private readonly IMessageHub? _hub;
-    private readonly IDispatcher? _dispatcher;
-
-    // ── Optional fields ──────────────────────────────────────────────────────
-    private readonly string _hint;
-    private readonly Action? _onConstruct;
-    private readonly Action? _onDestruct;
-    private readonly bool _background;
-    private readonly IParentCompositeVM? _parent;
+    // The builder state is the options record: the same seven values, as named
+    // properties, that the options factory takes (ADR-0055).
+    private readonly ComponentVMOptions _state;
 
     /// <summary>Represents an empty, unconfigured builder.</summary>
-    public static readonly ComponentVMBuilder Empty = new();
+    public static readonly ComponentVMBuilder Empty = new(new ComponentVMOptions());
 
-    private ComponentVMBuilder()
-    {
-        _hint = "";
-    }
-
-    private ComponentVMBuilder(
-        string? name,
-        IMessageHub? hub,
-        IDispatcher? dispatcher,
-        string hint,
-        Action? onConstruct,
-        Action? onDestruct,
-        bool background,
-        IParentCompositeVM? parent)
-    {
-        _name = name;
-        _hub = hub;
-        _dispatcher = dispatcher;
-        _hint = hint;
-        _onConstruct = onConstruct;
-        _onDestruct = onDestruct;
-        _background = background;
-        _parent = parent;
-    }
+    internal ComponentVMBuilder(ComponentVMOptions state) => _state = state;
 
     /// <summary>Sets the required Name field.</summary>
-    public ComponentVMBuilder Name(string name) => With(name: name);
+    public ComponentVMBuilder Name(string name) => new(_state with { Name = name ?? _state.Name });
 
     /// <summary>Sets the optional Hint field (default: empty string).</summary>
-    public ComponentVMBuilder Hint(string hint) => With(hint: hint);
+    public ComponentVMBuilder Hint(string hint) => new(_state with { Hint = hint ?? _state.Hint });
 
     /// <summary>Sets the optional OnConstruct lifecycle callback.</summary>
-    public ComponentVMBuilder OnConstruct(Action callback) => With(onConstruct: callback);
+    public ComponentVMBuilder OnConstruct(Action callback)
+        => new(_state with { OnConstruct = callback ?? _state.OnConstruct });
 
     /// <summary>Sets the optional OnDestruct lifecycle callback.</summary>
-    public ComponentVMBuilder OnDestruct(Action callback) => With(onDestruct: callback);
+    public ComponentVMBuilder OnDestruct(Action callback)
+        => new(_state with { OnDestruct = callback ?? _state.OnDestruct });
 
     /// <summary>Sets the optional Background flag (default: false).</summary>
-    public ComponentVMBuilder Background(bool background) => With(background: background);
+    public ComponentVMBuilder Background(bool background) => new(_state with { Background = background });
 
     /// <summary>Sets the required Services (hub + dispatcher).</summary>
     public ComponentVMBuilder Services(IMessageHub hub, IDispatcher dispatcher)
-        => With(hub: hub, dispatcher: dispatcher);
-
-    internal ComponentVMBuilder OptionHub(IMessageHub hub) => With(hub: hub);
-
-    internal ComponentVMBuilder OptionDispatcher(IDispatcher dispatcher)
-        => With(dispatcher: dispatcher);
+        => new(_state with { Hub = hub ?? _state.Hub, Dispatcher = dispatcher ?? _state.Dispatcher });
 
     /// <summary>
     /// Sets the required Services by resolving <see cref="IMessageHub"/> and
@@ -264,11 +145,8 @@ public sealed class ComponentVMBuilder
     public ComponentVMBuilder Services(IServiceProvider serviceProvider)
     {
         var (hub, dispatcher) = BuilderServices.Resolve(serviceProvider);
-        return With(hub: hub, dispatcher: dispatcher);
+        return Services(hub, dispatcher);
     }
-
-    /// <summary>Sets the optional parent composite (internal: used by CompositeVMBase).</summary>
-    internal ComponentVMBuilder Parent(IParentCompositeVM parent) => With(parent: parent);
 
     /// <summary>
     /// Validates required fields and constructs a <see cref="ComponentVM"/>.
@@ -276,43 +154,12 @@ public sealed class ComponentVMBuilder
     /// </summary>
     public ComponentVM Build()
     {
-        BuilderValidationException.Require(_name, "Name");
-        BuilderValidationException.Require(_hub, "Hub");
-        BuilderValidationException.Require(_dispatcher, "Dispatcher");
+        BuilderValidationException.Require(_state.Name, "Name");
+        BuilderValidationException.Require(_state.Hub, "Hub");
+        BuilderValidationException.Require(_state.Dispatcher, "Dispatcher");
 
-        var vm = ComponentVM.Create(
-            _name,
-            _hint,
-            _hub,
-            _dispatcher,
-            _onConstruct,
-            _onDestruct,
-            _background);
-
-        if (_parent is not null)
-            vm.Parent = _parent;
-
-        return vm;
+        return new ComponentVM(_state);
     }
-
-    private ComponentVMBuilder With(
-        string? name = null,
-        IMessageHub? hub = null,
-        IDispatcher? dispatcher = null,
-        string? hint = null,
-        Action? onConstruct = null,
-        Action? onDestruct = null,
-        bool? background = null,
-        IParentCompositeVM? parent = null)
-        => new(
-            name ?? _name,
-            hub ?? _hub,
-            dispatcher ?? _dispatcher,
-            hint ?? _hint,
-            onConstruct ?? _onConstruct,
-            onDestruct ?? _onDestruct,
-            background ?? _background,
-            parent ?? _parent);
 }
 
 /// <summary>
@@ -323,84 +170,57 @@ public sealed class ComponentVMBuilder
 /// <typeparam name="M">The model type.</typeparam>
 public sealed class ReadonlyComponentVMBuilder<M>
 {
-    // ── Required fields ──────────────────────────────────────────────────────
-    private readonly string? _name;
-    private readonly M? _model;
-    private readonly bool _modelSet;
-    private readonly IMessageHub? _hub;
-    private readonly IDispatcher? _dispatcher;
+    // The builder state: the fields of this variant, including ModelSet (ADR-0055).
+    internal sealed record State
+    {
+        public string? Name { get; init; }
+        public M? Model { get; init; }
+        public bool ModelSet { get; init; }
+        public IMessageHub? Hub { get; init; }
+        public IDispatcher? Dispatcher { get; init; }
+        public string Hint { get; init; } = "";
+        public Func<M, string> ModeledHinter { get; init; } = _ => "";
+        public Action? OnConstruct { get; init; }
+        public Action? OnDestruct { get; init; }
+        public bool Background { get; init; }
+    }
 
-    // ── Optional fields ──────────────────────────────────────────────────────
-    private readonly string _hint;
-    private readonly Func<M, string> _modeledHinter;
-    private readonly Action? _onConstruct;
-    private readonly Action? _onDestruct;
-    private readonly bool _background;
-    private readonly IParentCompositeVM? _parent;
+    private readonly State _state;
 
     /// <summary>Represents an empty, unconfigured builder.</summary>
-    public static readonly ReadonlyComponentVMBuilder<M> Empty = new();
+    public static readonly ReadonlyComponentVMBuilder<M> Empty = new(new State());
 
-    private ReadonlyComponentVMBuilder()
-    {
-        _hint = "";
-        _modeledHinter = _ => "";
-        _model = default;
-        _modelSet = false;
-    }
-
-    private ReadonlyComponentVMBuilder(
-        string? name,
-        M? model,
-        bool modelSet,
-        IMessageHub? hub,
-        IDispatcher? dispatcher,
-        string hint,
-        Func<M, string> modeledHinter,
-        Action? onConstruct,
-        Action? onDestruct,
-        bool background,
-        IParentCompositeVM? parent)
-    {
-        _name = name;
-        _model = model;
-        _modelSet = modelSet;
-        _hub = hub;
-        _dispatcher = dispatcher;
-        _hint = hint;
-        _modeledHinter = modeledHinter;
-        _onConstruct = onConstruct;
-        _onDestruct = onDestruct;
-        _background = background;
-        _parent = parent;
-    }
+    internal ReadonlyComponentVMBuilder(State state) => _state = state;
 
     // ── Fluent setters ────────────────────────────────────────────────────────
 
     /// <summary>Sets the required Name field.</summary>
-    public ReadonlyComponentVMBuilder<M> Name(string name) => With(name: name);
+    public ReadonlyComponentVMBuilder<M> Name(string name) => new(_state with { Name = name ?? _state.Name });
 
     /// <summary>Sets the optional Hint field.</summary>
-    public ReadonlyComponentVMBuilder<M> Hint(string hint) => With(hint: hint);
+    public ReadonlyComponentVMBuilder<M> Hint(string hint) => new(_state with { Hint = hint ?? _state.Hint });
 
     /// <summary>Sets the required Model field.</summary>
-    public ReadonlyComponentVMBuilder<M> Model(M model) => With(model: model, modelSet: true);
+    public ReadonlyComponentVMBuilder<M> Model(M model) => new(_state with { Model = model, ModelSet = true });
 
     /// <summary>Sets the optional ModeledHinter function.</summary>
-    public ReadonlyComponentVMBuilder<M> ModeledHinter(Func<M, string> hinter) => With(modeledHinter: hinter);
+    public ReadonlyComponentVMBuilder<M> ModeledHinter(Func<M, string> hinter)
+        => new(_state with { ModeledHinter = hinter ?? _state.ModeledHinter });
 
     /// <summary>Sets the optional OnConstruct lifecycle callback.</summary>
-    public ReadonlyComponentVMBuilder<M> OnConstruct(Action callback) => With(onConstruct: callback);
+    public ReadonlyComponentVMBuilder<M> OnConstruct(Action callback)
+        => new(_state with { OnConstruct = callback ?? _state.OnConstruct });
 
     /// <summary>Sets the optional OnDestruct lifecycle callback.</summary>
-    public ReadonlyComponentVMBuilder<M> OnDestruct(Action callback) => With(onDestruct: callback);
+    public ReadonlyComponentVMBuilder<M> OnDestruct(Action callback)
+        => new(_state with { OnDestruct = callback ?? _state.OnDestruct });
 
     /// <summary>Sets the optional Background flag (default: false).</summary>
-    public ReadonlyComponentVMBuilder<M> Background(bool background) => With(background: background);
+    public ReadonlyComponentVMBuilder<M> Background(bool background) => new(_state with { Background = background });
 
     /// <summary>Sets the required Services (hub + dispatcher).</summary>
     public ReadonlyComponentVMBuilder<M> Services(IMessageHub hub, IDispatcher dispatcher)
-        => With(hub: hub, dispatcher: dispatcher);
+        => new(_state with { Hub = hub ?? _state.Hub, Dispatcher = dispatcher ?? _state.Dispatcher });
 
     /// <summary>
     /// Sets the required Services by resolving <see cref="IMessageHub"/> and
@@ -410,11 +230,8 @@ public sealed class ReadonlyComponentVMBuilder<M>
     public ReadonlyComponentVMBuilder<M> Services(IServiceProvider serviceProvider)
     {
         var (hub, dispatcher) = BuilderServices.Resolve(serviceProvider);
-        return With(hub: hub, dispatcher: dispatcher);
+        return Services(hub, dispatcher);
     }
-
-    /// <summary>Sets the optional parent composite (internal: used by CompositeVMBase).</summary>
-    internal ReadonlyComponentVMBuilder<M> Parent(IParentCompositeVM parent) => With(parent: parent);
 
     /// <summary>
     /// Validates required fields and constructs a <see cref="ReadonlyComponentVM{M}"/>.
@@ -422,51 +239,11 @@ public sealed class ReadonlyComponentVMBuilder<M>
     /// </summary>
     public ReadonlyComponentVM<M> Build()
     {
-        BuilderValidationException.Require(_name, "Name");
-        if (!_modelSet) throw new BuilderValidationException("Model");
-        BuilderValidationException.Require(_hub, "Hub");
-        BuilderValidationException.Require(_dispatcher, "Dispatcher");
+        BuilderValidationException.Require(_state.Name, "Name");
+        if (!_state.ModelSet) throw new BuilderValidationException("Model");
+        BuilderValidationException.Require(_state.Hub, "Hub");
+        BuilderValidationException.Require(_state.Dispatcher, "Dispatcher");
 
-        var vm = ReadonlyComponentVM<M>.Create(
-            _name,
-            _hint,
-            _model!,
-            _modeledHinter,
-            _hub,
-            _dispatcher,
-            _onConstruct,
-            _onDestruct,
-            _background);
-
-        if (_parent is not null)
-            vm.Parent = _parent;
-
-        return vm;
+        return new ReadonlyComponentVM<M>(_state);
     }
-
-    // ── Private clone helper ─────────────────────────────────────────────────
-    private ReadonlyComponentVMBuilder<M> With(
-        string? name = null,
-        M? model = default,
-        bool? modelSet = null,
-        IMessageHub? hub = null,
-        IDispatcher? dispatcher = null,
-        string? hint = null,
-        Func<M, string>? modeledHinter = null,
-        Action? onConstruct = null,
-        Action? onDestruct = null,
-        bool? background = null,
-        IParentCompositeVM? parent = null)
-        => new(
-            name ?? _name,
-            modelSet == true ? model : _model,
-            modelSet ?? _modelSet,
-            hub ?? _hub,
-            dispatcher ?? _dispatcher,
-            hint ?? _hint,
-            modeledHinter ?? _modeledHinter,
-            onConstruct ?? _onConstruct,
-            onDestruct ?? _onDestruct,
-            background ?? _background,
-            parent ?? _parent);
 }

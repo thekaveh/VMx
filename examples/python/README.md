@@ -131,9 +131,12 @@ uv run --project examples/python/textual/inspector python -m vmx_inspector
 ## 5. Example 4 — `textual/notes_showcase` (Textual TUI, flagship)
 
 The Notes Workspace flagship app is a TUI on Textual ≥ 0.80 that exercises
-19 VMx features in one scenario. The
-[parity matrix](../notes-showcase-parity.md) lists them. Widget classes expose
-only `compose()`, `on_mount()`, and one-statement `action_*()` methods.
+the shared Notes Workspace scenario. The
+[parity matrix](../notes-showcase-parity.md) lists its features. Widget classes
+may define only the lifecycle hooks (`__init__`, `compose`, `on_mount`,
+`on_unmount`, `render`, `get_default_screen`), one-statement `action_*` and
+`on_*` handlers, and no direct hub subscription, as
+`tools/check-textual-views.py` enforces.
 
 Diagram:
 [`python-textual-notes-showcase.svg`](../../docs/assets/diagrams/python-textual-notes-showcase.svg)

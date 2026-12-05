@@ -49,7 +49,7 @@ final class CompositeThreadingTests: XCTestCase {
         try composite.construct()
 
         // Make vmA current. No previous child → no scheduleForeground;
-        // vmA._setIsCurrent(true) runs synchronously.
+        // vmA._commitIsCurrent(true) and _publishIsCurrent() run synchronously.
         composite.selectChild(vmA)
         XCTAssertTrue(vmA.isCurrent)
 
@@ -72,7 +72,7 @@ final class CompositeThreadingTests: XCTestCase {
         XCTAssertTrue(vmB.isCurrent, "the new flag must commit before publication")
         XCTAssertTrue(composite.current === vmB, "composite.current already points to vmB")
 
-        // Advance the foreground scheduler — delivers vmA._setIsCurrent(false).
+        // Advance the foreground scheduler — delivers vmA._publishIsCurrent() for the false commit.
         dispatcher.flushForeground()
 
         XCTAssertEqual(isCurrentChanges.count, 1, "exactly one isCurrent emission after flush")

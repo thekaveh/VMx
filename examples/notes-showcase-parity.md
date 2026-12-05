@@ -20,7 +20,8 @@ separate checks back it:
     change, a rejected theme, and teardown. Its snapshot covers notes order,
     selection, form state, theme, domain events, error kind, and disposal.
   - [`notes-showcase-theme-scenario.json`](notes-showcase-theme-scenario.json)
-    (`theme-v1`) runs `THEME-001`..`THEME-005` in order against one theme VM.
+    (`theme-v1`) runs the `THEME-NNN` scenario IDs in order against one
+    theme VM.
     The steps are a preset change, a rejected preset, and a high-contrast
     round trip that keeps the accent. Then the font scale clamps at both
     bounds, a repeated value publishes nothing, and the VM follows the host
@@ -65,7 +66,7 @@ and [`assets/notes-showcase-vmx-components.png`](assets/notes-showcase-vmx-compo
 
 The Rust Ratatui Notes Showcase is a **reduced companion**, not a fifth
 flagship column. It demonstrates a pure Rust MVVM terminal composition. It
-does not claim the canonical 19-feature scenario. It omits `THEME-001..005`,
+does not claim the canonical flagship scenario. It omits `THEME-NNN`,
 `IDialogService` export, the capability action bar, the async dispatcher
 scenario, and tag autocomplete. The
 [Rust TUI guide](../docs/content/examples/rust-tui-notes-showcase.md#852-parity-scope)
@@ -137,10 +138,10 @@ with their search term. Thus it owns no lifecycle-bearing search results.
     decision #3.
 
     The flagship test trees under `examples/<lang>/.../tests/` test the
-    `THEME-001..005` scenario IDs. The library suites under
-    `langs/<flavor>/tests/conformance/` do not. The `_SCENARIO_PREFIXES` set in
-    `tools/check-conformance-coverage.py` exempts these IDs from the
-    library-coverage gate.
+    `THEME-NNN` scenario IDs. The library suites under
+    `langs/<flavor>/tests/conformance/` do not. The `SCENARIO_PREFIXES` set in
+    `tools/conformance_markers.py` exempts these IDs from the library-coverage
+    gate.
 
 [^readonly]: The capability action bar is app code in all four UI-backed
     examples: a `CapabilityActionsVM` and its view. It dispatches the CRUD
@@ -250,7 +251,7 @@ Python and TypeScript view tests also run each theme control.
     View import directions in the C#, Python, and TypeScript flagships. It also
     rejects a Model, Message, or ViewModel that imports a module outside every
     layer (such as a root module that imports the views), and a C# global using
-    of the Views or ViewModels namespace.
+    of the Views, ViewModels, or Messages namespace.
   - In Swift, SwiftPM target boundaries keep the `NotesShowcaseCore` VM layer
     apart from the `NotesShowcase` SwiftUI target.
 - **`AggregateVM6` (row 15)** is the spec extension this portfolio drove

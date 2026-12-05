@@ -24,7 +24,6 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DIAGRAM_DIR = Path(__file__).resolve().parent
 REGISTRY_PATH = DIAGRAM_DIR / "diagram-registry.json"
-README_PATH = REPO_ROOT / "README.md"
 NOTES_PARITY_PATH = REPO_ROOT / "examples" / "notes-showcase-parity.md"
 SPEC_VERSION_PATH = REPO_ROOT / "spec" / "VERSION"
 CAPABILITIES_PATH = REPO_ROOT / "spec" / "14-capabilities.md"
@@ -104,7 +103,6 @@ def require_match(text: str, pattern: str, description: str) -> re.Match[str]:
 
 
 def load_source_facts() -> SourceFacts:
-    repo_readme = read_text(README_PATH)
     notes_parity = read_text(NOTES_PARITY_PATH)
     capabilities = read_text(CAPABILITIES_PATH)
     registry = json.loads(read_text(REGISTRY_PATH))
@@ -123,16 +121,6 @@ def load_source_facts() -> SourceFacts:
     )
     notes_feature_count = len(re.findall(r"^\| \d+\s+\|", notes_parity, re.MULTILINE))
     notes_flavor_labels = tuple(re.findall(r"^- \*\*(.+?)\*\* \u2014 ", notes_parity, re.MULTILINE))
-
-    readme_notes_feature_count = int(
-        require_match(
-            repo_readme,
-            r"\*\*(\d+)\s+distinct VMx features\*\*",
-            "README.md Notes Workspace feature count",
-        ).group(1)
-    )
-    if readme_notes_feature_count != notes_feature_count:
-        raise ValueError("README.md Notes Workspace feature count drifted from examples parity doc")
 
     if len(notes_flavor_labels) != 4:
         raise ValueError("expected four Notes Workspace flavor labels")
@@ -977,7 +965,7 @@ def system_architecture() -> Diagram:
             (
                 "Examples and gates",
                 (
-                    f"The flagship Notes Workspace exercises {facts.notes_feature_count} framework features plus THEME scenarios.",
+                    f"The Notes Workspace flagships cover {facts.notes_feature_count} parity rows plus THEME scenarios.",
                     "Coverage, spec discipline, and example checks keep docs claims tied to repository state.",
                     "Compatibility and release surfaces are versioned per flavor but tracked against the spec.",
                 ),
@@ -4171,7 +4159,6 @@ def forms_dialogs_notifications() -> Diagram:
 
 
 def examples_vm_layer() -> Diagram:
-    facts = SOURCE_FACTS
     return Diagram(
         diagram_id="examples-vm-layer",
         title="Examples VM Layer Map",
@@ -4433,7 +4420,7 @@ def examples_vm_layer() -> Diagram:
                 138,
                 "Cross-flavor parity facts",
                 (
-                    f"The Notes Workspace portfolio exercises {facts.notes_feature_count} VMx features in every flagship host.",
+                    "Every flagship host runs the same Notes Workspace scenario.",
                     "ThemeVM remains a workspace-owned sibling rather than an AggregateVM7 child, while GlobalSearchVM demonstrates TokenPagedComposition.",
                     "Views stay thin; adapter code owns the framework-native property, command, collection, dialog, and dispatcher bridges.",
                 ),

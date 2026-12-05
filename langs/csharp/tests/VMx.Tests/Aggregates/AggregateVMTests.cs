@@ -684,5 +684,24 @@ public class AggregateVMTests
         changes.Where(name => name?.StartsWith("Component", StringComparison.Ordinal) == true)
             .Should().Equal(nameof(aggregate.Component1), nameof(aggregate.Component2));
     }
+
+    [Fact]
+    public void AggregateVM1_Slot_Returning_The_Root_Ancestor_Is_Rejected_As_A_Parent_Cycle()
+    {
+        var (hub, dispatcher) = MakeServices();
+        var root = CompositeVM<IComponentVM>.Builder()
+            .Name("root").Services(hub, dispatcher)
+            .Children(() => Array.Empty<IComponentVM>()).Build();
+        var aggregate = AggregateVM1<IComponentVM>.Builder()
+            .Name("aggregate").Services(hub, dispatcher)
+            .Component1(() => root).Build();
+        root.Add(aggregate);
+
+        aggregate.Invoking(a => a.Construct())
+            .Should().Throw<InvalidOperationException>().WithMessage("*parent cycle*");
+
+        root.Status.Should().NotBe(ConstructionStatus.Disposed, "a refused slot does not dispose its owner");
+        aggregate.Component1.Should().BeNull();
+    }
 }
 #pragma warning restore CA1715

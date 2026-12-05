@@ -120,7 +120,7 @@ Key exports:
 | `ComponentVMOf<M>`              | Leaf viewmodel with a typed model                |
 | `ReadonlyComponentVMOf<M>`      | Leaf VM with externally read-only model          |
 | `CompositeVM<VM>`               | Homogeneous-child container + `current` slot     |
-| `FilteredCompositeVM<Child>`    | Composite that filters its children by a predicate (spec/06) |
+| `FilteredCompositeVM<Child>`    | Filtered, cursor-owning view over a source composite (spec/06) |
 | `GroupVM<VM>`                   | Homogeneous peer container (no current)          |
 | `VMCollection`                  | Shared group/composite collection + atomic move  |
 | `SelectableVMCollection`       | Composite-only current-selection extension       |
@@ -138,7 +138,7 @@ Key exports:
 | `BuilderValidationError`        | Thrown when a builder is missing a required field |
 | `DiscriminatorVM<Key>`          | Single active-key coordinator (spec/22)          |
 | `FormVM<Model>`                 | Snapshot/revert form lifecycle (spec/20)         |
-| `ModalVM` / `BasicModalVM<Result>` | Result-bearing modal protocol and its base class (spec/19) |
+| `ModalVM` / `BasicModalVM<Result>` | Result-bearing modal protocol and its final implementation (spec/19) |
 | `HierarchicalVM<TModel, TVM>`   | Recursive tree VM with key-aware attach (spec/18) |
 | `DerivedProperty<TValue>`       | N-source computed value (spec/15)                |
 | `AsyncResourceVM<Value>`        | Cancellable latest-wins async value state (spec/23) |

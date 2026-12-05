@@ -7,7 +7,7 @@ provides indirectly via the ``ObservableList`` API; here we bypass that
 helper and subscribe through a tiny rebuild closure routed through the
 adapter — the widget class therefore touches no observables directly.
 
-Subscription hygiene (subscription ownership): the hub subscription returned
+Subscription hygiene (subscription ownership): the subscription returned
 by ``bind_property`` is collected into a ``CompositeDisposable`` and
 disposed in ``on_unmount`` so it doesn't outlive the widget.
 """
@@ -30,8 +30,8 @@ def _summary(visible: object) -> str:
 
 
 def _wire_bindings(view: NotificationsView) -> CompositeDisposable:
-    # ``visible`` is an ObservableList; the bounded mirror publishes a
-    # PropertyChangedMessage on every sync (see NotificationsVM._sync_*),
+    # ``visible`` is an ObservableList; the bounded mirror emits ``visible``
+    # on ``property_changed`` on every sync (see NotificationsVM._sync_*),
     # so bind_property re-reads the collection and the transform renders a
     # compact summary string. Full rich rendering is a Phase 7 polish item.
     return CompositeDisposable(

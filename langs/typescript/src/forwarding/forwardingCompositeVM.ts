@@ -21,8 +21,9 @@ import type { BatchUpdateHandle } from "../collections/batchUpdateHandle.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import { NullDispatcher } from "../services/nullDispatcher.js";
 import { forwardingParentOf, setForwardingParent } from "./forwardingParents.js";
+import { ForwardingVMBase } from "./forwardingVMBase.js";
 
-export class ForwardingCompositeVM<VM extends ComponentVMBase> extends ComponentVMBase {
+export class ForwardingCompositeVM<VM extends ComponentVMBase> extends ForwardingVMBase {
   protected readonly _wrapped: CompositeVMBase<VM>;
 
   constructor(wrapped: CompositeVMBase<VM>) {
@@ -74,18 +75,6 @@ export class ForwardingCompositeVM<VM extends ComponentVMBase> extends Component
   get selectNextCommand(): RelayCommand { return this._wrapped.selectNextCommand; }
   get selectPreviousCommand(): RelayCommand { return this._wrapped.selectPreviousCommand; }
   get reconstructCommand(): RelayCommand { return this._wrapped.reconstructCommand; }
-
-  canConstruct(): boolean { return this._wrapped.canConstruct(); }
-  construct(): void { this._wrapped.construct(); }
-  canDestruct(): boolean { return this._wrapped.canDestruct(); }
-  destruct(): void { this._wrapped.destruct(); }
-  canReconstruct(): boolean { return this._wrapped.canReconstruct(); }
-  reconstruct(): void { this._wrapped.reconstruct(); }
-  dispose(): void { this._wrapped.dispose(); }
-  canSelect(): boolean { return this._wrapped.canSelect(); }
-  select(): void { this._wrapped.select(); }
-  canDeselect(): boolean { return this._wrapped.canDeselect(); }
-  deselect(): void { this._wrapped.deselect(); }
 
   get supportsChildSelection(): boolean { return this._wrapped.supportsChildSelection; }
   get currentChild(): ComponentVMBase | null { return this._wrapped.currentChild; }

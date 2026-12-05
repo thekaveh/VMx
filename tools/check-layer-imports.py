@@ -14,9 +14,10 @@ belongs to no layer, such as a root module (``src/composition.ts`` or
 ``notes_showcase/__main__.py``) or a C# namespace outside the layers. That module
 can reach the views, so the reference is a violation. Files outside every layer
 (the composition root) are otherwise not scanned. A C# ``global using`` or
-``<Using Include>`` of ``NotesShowcase.Views`` or ``NotesShowcase.ViewModels`` is
-reported wherever it appears, because it makes the namespace visible to every
-layer.
+``<Using Include>`` of ``NotesShowcase.Views``, ``NotesShowcase.ViewModels`` or
+``NotesShowcase.Messages`` is reported wherever it appears, in every file,
+because it makes the namespace visible to every layer. The ``Views.Adapter``
+sub-namespace is exempt, as the adapter exception below allows.
 
 Each flavor is scanned for every reference to another layer, in every form
 the language allows:
@@ -105,15 +106,16 @@ _CSHARP_NAMESPACE_RE = re.compile(
 _CSHARP_UNLAYERED_RE = re.compile(
     r"(?<![\w.])NotesShowcase\.(?!(?:Models|Messages|ViewModels|Views)\b)(\w+)"
 )
-# C#: `global using NotesShowcase.Views;` (also static and alias forms). Such a
-# using makes the Views or ViewModels namespace visible to every layer.
+# C#: `global using NotesShowcase.Views;` (also static, alias and `global::` forms). Such a
+# using makes the Views, ViewModels or Messages namespace visible to every layer. The
+# Views.Adapter sub-namespace is the adapter exception, so it is not matched.
 _CSHARP_GLOBAL_VIEW_USING_RE = re.compile(
-    r"(?m)^[ \t]*global\s+using\s+(?:static\s+)?(?:\w+\s*=\s*)?"
-    r"(NotesShowcase\.(?:Views|ViewModels)\b[\w.]*)\s*;"
+    r"(?m)^[ \t]*global\s+using\s+(?:static\s+)?(?:\w+\s*=\s*)?(?:global::)?"
+    r"(NotesShowcase\.(?!Views\.Adapter\b)(?:Views|ViewModels|Messages)\b[\w.]*)\s*;"
 )
 # The project-file form of the same using: `<Using Include="NotesShowcase.Views" />`.
 _CSPROJ_VIEW_USING_RE = re.compile(
-    r"""<Using\s+Include\s*=\s*["'](NotesShowcase\.(?:Views|ViewModels)\b[\w.]*)["']"""
+    r"""<Using\s+Include\s*=\s*["'](NotesShowcase\.(?:Views|ViewModels|Messages)\b[\w.]*)["']"""
 )
 
 # TypeScript: the module specifier of a static import or re-export (the
@@ -379,19 +381,23 @@ def _unlayered_target(flavor: str, cfg: dict, src: Path, base: Path, target: str
 
 def _view_using_violations(
     flavor: str, rel: Path, text: str, scanned: str, pattern: re.Pattern[str]
-) -> list[str]:
-    """Report each global using, or project-file Using, of the Views or ViewModels namespace.
+) -> list[tuple[int, str]]:
+    """Report each global using, or project-file Using, of a layer namespace.
 
-    ``scanned`` is ``text`` with comments blanked, so line numbers match ``text``.
+    Each finding is a ``(line number, message)`` pair. ``scanned`` is ``text`` with
+    comments blanked, so line numbers match ``text``.
     """
     lines = text.split("\n")
-    found: list[str] = []
+    found: list[tuple[int, str]] = []
     for match in pattern.finditer(scanned):
         line_no = scanned.count("\n", 0, match.start(1)) + 1
         snippet = lines[line_no - 1].strip()
         found.append(
-            f"{flavor}: {rel}:{line_no}: global using of {match.group(1)} makes it visible "
-            f"to every layer: {snippet}"
+            (
+                line_no,
+                f"{flavor}: {rel}:{line_no}: global using of {match.group(1)} makes it visible "
+                f"to every layer: {snippet}",
+            )
         )
     return found
 
@@ -421,19 +427,21 @@ def check_flavor(flavor: str, cfg: dict, repo_root: Path) -> list[str]:
         except UnicodeDecodeError:
             continue
 
+        # A C# global using of a layer namespace reaches every layer, so it is
+        # checked in every file, including the composition root.
+        global_usings: list[tuple[int, str]] = []
+        if flavor == "csharp":
+            global_usings = _view_using_violations(
+                flavor,
+                rel,
+                text,
+                _mask_source(text, keep_strings=False),
+                _CSHARP_GLOBAL_VIEW_USING_RE,
+            )
+
         if own_layer is None:
-            # The composition root is not checked for its own imports, but a
-            # global using of Views or ViewModels reaches every layer.
-            if flavor == "csharp":
-                violations.extend(
-                    _view_using_violations(
-                        flavor,
-                        rel,
-                        text,
-                        _mask_source(text, keep_strings=False),
-                        _CSHARP_GLOBAL_VIEW_USING_RE,
-                    )
-                )
+            # The composition root is not checked for its own imports.
+            violations.extend(message for _, message in global_usings)
             continue
 
         own_idx = layers.index(own_layer)
@@ -447,10 +455,12 @@ def check_flavor(flavor: str, cfg: dict, repo_root: Path) -> list[str]:
             continue
 
         lines = text.split("\n")
+        forbidden_lines: set[int] = set()
         for line_no, target in sorted(refs):
             snippet = lines[line_no - 1].strip() if line_no <= len(lines) else target
             tgt_layer = _target_layer(flavor, cfg, src, base, target)
             if tgt_layer is not None and tgt_layer in forbidden_layers:
+                forbidden_lines.add(line_no)
                 violations.append(
                     f"{flavor}: {rel}:{line_no}: forbidden import of {tgt_layer} "
                     f"from {own_layer}: {snippet}"
@@ -460,6 +470,10 @@ def check_flavor(flavor: str, cfg: dict, repo_root: Path) -> list[str]:
                     f"{flavor}: {rel}:{line_no}: forbidden import of a module outside every "
                     f"layer from {own_layer}: {snippet}"
                 )
+        # A global using that already has a forbidden-import report on its line is reported once.
+        violations.extend(
+            message for line_no, message in global_usings if line_no not in forbidden_lines
+        )
 
     if flavor == "csharp":
         for proj in base.rglob("*.csproj"):
@@ -472,7 +486,8 @@ def check_flavor(flavor: str, cfg: dict, repo_root: Path) -> list[str]:
             # Blank XML comments so a commented-out Using is not reported.
             scanned = re.sub(r"<!--.*?-->", lambda m: _blank(m.group(0)), text, flags=re.DOTALL)
             violations.extend(
-                _view_using_violations(
+                message
+                for _, message in _view_using_violations(
                     flavor, proj.relative_to(base), text, scanned, _CSPROJ_VIEW_USING_RE
                 )
             )

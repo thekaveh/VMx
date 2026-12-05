@@ -25,7 +25,8 @@ variables may only be touched from the thread that runs `mainloop()`.
 ## 9.7.3. Adapter Skeleton
 
 The code below is the exact module that CI runs under Xvfb
-(`examples/python/tk/note_recipe`). It runs on CPython 3.12, whose Tk is 8.6
+(`examples/python/tk/note_recipe`). CI runs it on the uv-managed CPython 3.12
+that `uv python install 3.12` provides, whose Tk is 9.0
 (`tkinter.TkVersion`). From the repository root, run it with
 `uv sync --locked --directory examples/python` and then
 `uv run --directory examples/python python -m note_recipe`. On Linux it needs a
@@ -139,27 +140,38 @@ class CommandButtonBinding:
             self._after_id = None
 ```
 
-Build the window around the bindings, and stop them before the window
-closes:
+Build the window around the bindings, and stop both with one `dispose()`
+before the window closes:
 
 <!-- checked-snippet: examples/python/tk/note_recipe/__init__.py#tk-window -->
 
 ```python
-def build_window(root: tk.Tk, vm: ComponentVMOf[Note], save_command: RelayCommand) -> NoteBinding:
+class NoteWindow:
+    """The window's two bindings; ``dispose()`` stops both."""
+
+    def __init__(self, binding: NoteBinding, save_binding: CommandButtonBinding) -> None:
+        self.binding = binding
+        self.save_binding = save_binding
+
+    def dispose(self) -> None:
+        self.save_binding.dispose()
+        self.binding.dispose()
+
+
+def build_window(root: tk.Tk, vm: ComponentVMOf[Note], save_command: RelayCommand) -> NoteWindow:
     binding = NoteBinding(root, vm)
     tk.Label(root, textvariable=binding.title).pack()
     tk.Label(root, textvariable=binding.status).pack()
     save = tk.Button(root, text="Save", command=lambda: save_command.execute(None))
     save.pack()
-    save_binding = CommandButtonBinding(root, save, save_command)
+    window = NoteWindow(binding, CommandButtonBinding(root, save, save_command))
 
     def close() -> None:
-        save_binding.dispose()
-        binding.dispose()
+        window.dispose()
         root.destroy()
 
     root.protocol("WM_DELETE_WINDOW", close)
-    return binding
+    return window
 ```
 
 Run it on the main thread:

@@ -15,8 +15,9 @@ from reactivex import operators as ops
 from reactivex.abc import DisposableBase, SchedulerBase
 from reactivex.subject import Subject
 
-from vmx._disposal import _run_disposal_steps as _run_every_step
+from vmx._first_failure import run_every_step
 from vmx._indexes import _reject_bool_index
+from vmx._refusals import child_is_none, container_disposing, transaction_in_progress
 from vmx._subscriber_failures import FanOutSubject
 from vmx._wait_for_graph import WAITS
 from vmx.collections import BatchUpdateHandle, CollectionChangedEvent
@@ -69,10 +70,6 @@ _CHILD = "child"
 _DELIVERY = "delivery"
 _CLEAR = "clear"
 _DISPOSE_CLEAR = "dispose-clear"
-
-
-def _transaction_in_progress() -> RuntimeError:
-    return RuntimeError("container membership transaction is already in progress")
 
 
 def _selection_while_disposing() -> RuntimeError:
@@ -367,7 +364,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             # Every selection call fails inside the caller's own uncommitted
             # transaction (spec/06 §4.3 rule 4).
             if self._caller_owns_uncommitted_transaction_locked():
-                raise _transaction_in_progress()
+                raise transaction_in_progress()
             if self._current is not vm:
                 raise ValueError(
                     f"Cannot deselect '{getattr(vm, 'name', vm)!r}': "
@@ -424,8 +421,6 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def __getitem__(self, index: int | slice) -> VM | list[VM]:
         with self._membership_gate:
-            if isinstance(index, slice):
-                return self._children[index]
             return self._children[index]
 
     def __setitem__(self, index: int, value: VM) -> None:
@@ -433,7 +428,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         # Emit the actual position; a negative index counts from the end
         # (mirrors insert and ObservableList).
         if value is None:
-            raise ValueError("child must not be None")
+            raise child_is_none()
         self._begin_membership_transaction()
         transfer: _ParentTransfer | None = None
         old: VM | None = None
@@ -490,7 +485,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             # The change is committed: every publication step runs even when
             # an earlier one raises (e.g. on_current_changed), and the first
             # failure is re-raised.
-            _run_every_step(
+            run_every_step(
                 raise_commit_error,
                 free_old_and_clear_current,
                 lambda: self._emit_collection_changed(
@@ -531,7 +526,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         """
         _reject_bool_index(index)
         if item is None:
-            raise ValueError("child must not be None")
+            raise child_is_none()
         self._begin_membership_transaction()
         transfer: _ParentTransfer | None = None
         attached = False
@@ -581,7 +576,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             # The add is committed: it publishes even when the transfer commit
             # failed, and the commit error re-raises first, as in the indexer
             # and population paths (#727, #1054).
-            _run_every_step(
+            run_every_step(
                 raise_commit_error,
                 lambda: self._emit_collection_changed(
                     CollectionChangedEvent(action="add", new_items=(item,), new_index=index)
@@ -598,7 +593,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
     def append(self, item: VM) -> None:
         """Append *item*, emitting a collection-changed event."""
         if item is None:
-            raise ValueError("child must not be None")
+            raise child_is_none()
         self._begin_membership_transaction()
         transfer: _ParentTransfer | None = None
         attached = False
@@ -645,7 +640,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             # The add is committed: it publishes even when the transfer commit
             # failed, and the commit error re-raises first, as in the indexer
             # and population paths (#727, #1054).
-            _run_every_step(
+            run_every_step(
                 raise_commit_error,
                 lambda: self._emit_collection_changed(
                     CollectionChangedEvent(action="add", new_items=(item,), new_index=idx)
@@ -689,7 +684,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
             # The removal is committed: the collection event is emitted even
             # when on_current_changed raises; the first failure is re-raised.
-            _run_every_step(
+            run_every_step(
                 finish_current,
                 lambda: self._emit_collection_changed(
                     CollectionChangedEvent(action="remove", old_items=(removed,), old_index=idx)
@@ -731,7 +726,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
             # The clear is committed: the reset is emitted even when
             # on_current_changed raises; the first failure is re-raised.
-            _run_every_step(
+            run_every_step(
                 finish_current,
                 lambda: self._emit_collection_changed(CollectionChangedEvent(action="reset")),
             )
@@ -796,7 +791,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
             # The removal is committed: the collection event is emitted even
             # when on_current_changed raises; the first failure is re-raised.
-            _run_every_step(
+            run_every_step(
                 finish_current,
                 lambda: self._emit_collection_changed(
                     CollectionChangedEvent(
@@ -985,9 +980,9 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def _require_child_admission(self) -> None:
         if self._dispose_requested or self._dispose_deferred:
-            raise RuntimeError("cannot attach a child while the container is disposing")
+            raise container_disposing()
         if self._membership_transaction_active:
-            raise RuntimeError("container membership transaction is already in progress")
+            raise transaction_in_progress()
 
     def _begin_membership_transaction_locked(self) -> None:
         self._require_child_admission()
@@ -1026,7 +1021,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def _require_transaction_can_continue_locked(self) -> None:
         if self._dispose_requested or self._dispose_deferred:
-            raise RuntimeError("cannot attach a child while the container is disposing")
+            raise container_disposing()
 
     def _begin_membership_transaction(self) -> None:
         with self._membership_gate:
@@ -1082,7 +1077,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         subject = self._collection_changed_subject
         if not subject.is_disposed:
             # A raising completion observer must not skip the dispose (#1072).
-            _run_every_step(subject.on_completed, subject.dispose)
+            run_every_step(subject.on_completed, subject.dispose)
 
     # ── Factory hook (overridden by subclasses) ───────────────────────────────
 
@@ -1197,7 +1192,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
             # Every committed child publishes, even after a raising subscriber;
             # the first failure is re-raised (#727).
-            _run_every_step(
+            run_every_step(
                 raise_commit_error,
                 *(lambda child=child: publish_add(child) for child in candidates),
             )
@@ -1271,7 +1266,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         (rule 3).
         """
         if self._caller_owns_uncommitted_transaction_locked():
-            return _transaction_in_progress()
+            return transaction_in_progress()
         if value is None:
             return _selection_while_disposing() if disposed and self._current is not None else None
         if self._disposal_pending_locked():
