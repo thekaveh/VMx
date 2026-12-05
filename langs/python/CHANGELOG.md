@@ -201,6 +201,13 @@ below for them.
 
 ### Fixed
 
+- An externally cancelled `AsyncRelayCommand` run stays in flight until its body ends.
+  Before, the awaiter released the in-flight state while the body could still
+  run, so `can_execute()` returned `True` and a second call started a second
+  body. The awaiter now waits for the body and re-raises the cancellation after
+  it, as C#, TypeScript and Swift already do (spec/04 §10.2, ADR-0267, #1618,
+  `CMD-022`).
+
 - Nested structural calls during publication are refused, and every structural mutator
   of `CompositeVM` and `GroupVM` holds the membership transaction through its
   publication (ADR-0264, #1915, `GRP-018`, `COMP-055`). A subscriber that calls `remove`,
@@ -210,120 +217,145 @@ below for them.
   sent its hub message before the outer one. A batch's outermost completion raises its
   `Reset` while it holds the transaction, and a `Reset` that finds another transaction
   open waits for that transaction to end (ADR-0266).
+
 - `CompositeVM` and `GroupVM` guard their batch depth and dirty flag with one lock,
   so batches that open and close on several threads keep an exact depth, and a
   change that races the outermost close still produces its one reset (#2289; the
   same race was fixed in C# by #1344). Before, two closes at once could leave the
   depth above zero, which suppressed later change notices.
+
 - `CollectionChangedMessage.sender_name` shows the placeholder `<sender type name>`
   in signatures and help, not `''` (#2292). The default is unchanged: an unset
   name is still the sender's type name, and an explicit `''` stays `''` (ADR-0194).
+
 - `TreeSelection.select()` watches the new path before it changes `current`
   (spec/18 §10.2, #2288). A node whose hub is disposed is selected: `current`
   changes and one change is emitted, and the disposed hub is not watched. Before,
   the `DisposedException` from that hub's subscribe left `current` changed and the
   old watch torn down. Any other subscribe failure now leaves `current` and the
   old watch in place, and emits nothing.
+
 - `TokenPagedComposition`: a load or refresh whose auto-construct fails raises the
   construct failure and destructs the items it constructed, in reverse order
   (spec/21 §6.2, ADR-0261, #1907, `COL-075`). A failed compensation is raised
   `from` the original failure. Before, the earlier items stayed `CONSTRUCTED`
   outside `items`.
+
 - A child-transition walk that lists its own view-model, or that would join a
   child whose walk waits back on it, raises `RuntimeError` and starts no child.
   Before, `construct()` returned and every view-model on the cycle stayed
   `Constructing` (ADR-0255, `LIFE-023`, `LIFE-024`, #1962).
+
 - `PagedComposition`: a page move clamps a stale `current_page_index` before it picks
   its target (ADR-0251, #1917). After an unobserved source shrinks,
   `move_to_last_page`, `move_to_next_page` and `move_to_previous_page` land on a page
   in range, where a stale index used to leave the pager on an empty page. A move that
   changes no index publishes nothing, as before.
+
 - `AsyncResourceVM.load()` and `reload()` start no loader when they run from an
   observer of the `Disposed` publication. The VM's `status` already reads
   `DISPOSED` at that point, but the disposal flag was set later, so a
   synchronous observer that drove the load to completion started the loader.
   The start is now refused while `status` is `DISPOSED` (ADR-0244, #1851,
   `ARES-011`).
+
 - `select_command` and `deselect_command` re-raise `can_execute_changed` when the VM's
   `is_current` flag or its `Parent` link changes. A select, a move of `Current`, or a
   container add or remove used to leave a bound control with a stale `can_execute()`
   until the next lifecycle transition (ADR-0242, #1755, `CVM-011`).
+
 - `TokenPagedComposition` runs every notification step of a committed load or
   refresh, even when a subscriber fails. A failing `on_collection_changed` or
   `on_property_changed` subscriber used to stop the later steps, so `items`,
   `current_token`, `has_more` and the command re-signal could go unsent. The first
   failure still reaches the caller after the last step. The public API does not
   change (ADR-0239, #1883, `COL-073`).
+
 - `when_property_changed`, `property_value_changed_messages_for` and
   `subscribe_value` match a forwarding decorator by its canonical ownership
   identity, through nested decorators. A helper given a decorator used to match
   no message, and its subscription stayed empty. The signatures are unchanged
   (ADR-0233, #1911, `FWD-007`).
+
 - `SearchableState` releases its source_changes subscription when the
   constructor's post-subscribe reconcile raises. The caller still receives the
   original exception, and a later signal no longer runs the items callable or
   the predicate of the unreachable helper (ADR-0232, #1881, `SRCH-010`).
+
 - Tree walks (`walk`, `walk_expanded`, `find`), `HierarchicalVM.depth` and
   path-cache invalidation no longer recurse once per level. A tree deeper than
   the interpreter recursion limit (about 1,000 levels) no longer raises
   `RecursionError`. Walk order and the timing of child reads are unchanged
   (spec/13, #1912).
+
 - A container walk that waited for a background child or for a late add now
   continues on the container's own foreground dispatcher (ADR-0218, spec/02
   §6, #1326). Before, later sibling starts, the `Current` change and consumer
   callbacks ran on the dispatcher of the child that settled last. A walk whose
   children settle at once still finishes on the caller.
+
 - An add now ends its start attempt after it ends its membership transaction
   (ADR-0218, spec/06 §5.1, #1371). A container that a late add resumes
   publishes `Constructed` outside that add's transaction, so a `Constructed`
   subscriber can add a child.
+
 - A container whose construct hook a foreign `dispose()` superseded no longer
   calls its children factory, and its `construct()` returns without an error
   (ADR-0218, spec/02 §2.4, #1369). An `add()` during disposal still fails.
+
 - A walk or an auto-construct add no longer fails when another thread starts
   the same child between its status check and its start call (ADR-0218,
   spec/02 §6, spec/06 §5.1, #1370, #1375). The walk joins that transition,
   and the add leaves it to the walk.
+
 - A failed add, insert, replacement or population that started a background
   child now returns that child to `Destructed` once its construct settles
   `Constructed` with no parent (ADR-0218, spec/06 §4.2, #1372, `COMP-054`,
   `GRP-017`). Before, the child reached `Constructed` with no parent.
+
 - `ObservableList` no longer skips the `"Count"` notification when a
   granular or reset subscriber raises (#1367, spec/21 §3.3). Every
   subscriber of the event runs, `"Count"` follows when the count changed, and
   the first failure is re-raised to the caller after the last step. This
   covers `append`, `insert`, `remove`, `remove_at`, `replace`, `clear`,
   `replace_all` and the batch exit.
+
 - A raising `keys1` or `keys2` subscriber of `ObservableDictionary` no longer
   skips the other key view, the dictionary's own events or its hub message
   (#1430). The dictionary runs every step and then re-raises the first failure.
   After a failed `keys2` add, `keys1` now lists the new key.
+
 - `ForwardingComponentVM` and `ForwardingCompositeVM` no longer raise
   `AttributeError` from `_notify_property_changed` and
   `_raise_property_changed` (#1352). Both helpers act on the wrapped VM: the
   hub message names the wrapped VM as its sender, and the decorator's
   `property_changed` emits the name once.
+
 - A construct hook that raises after it started the container walk no longer
   lets the walk's commit step set `status` to `CONSTRUCTED` (ADR-0186,
   spec/06 §5.1, #1374). The commit step checks for an abandoned or stopped
   walk under the lock that writes the status. The check is bound to the
   hook that started the walk, so a stale walk never commits a later
   `construct()`.
+
 - `can_select_component(None)` and `select_component(None)` no longer raise
   `AttributeError` (#1467). The predicate returns `False`, and
   `select_component` raises its predicate `ValueError`. A `None` value is never
   a child.
+
 - `AsyncRelayCommand.execute()` raises `can_execute_changed` again when a
   start-notification observer throws (#1328, spec/04 §10.2). The command
   releases its admission, and observers that saw the start edge then see
   `is_executing == False` and `can_execute() == True`. The observer exception
   still reaches the caller, also when the release notification throws too.
+
 - `ModalVM.dismiss()` from a worker thread wakes a `wait_result()` waiter at
   once (#1323, spec/19 §3). Before, the waiter resumed only on other loop
   activity, and in asyncio debug mode `dismiss()` raised `RuntimeError` and
   the waiter never resumed. The modal now claims the first result under a
   lock and wakes each waiter on its own event loop with
   `call_soon_threadsafe`. Racing `dismiss()` calls keep the first result.
+
 - A population that fails before its commit now disposes the candidates it
   built (#1324). This covers a raising `AggregateVM2` to `AggregateVM6`
   factory on `construct()` or `reconstruct()`, a refused aggregate preflight,
@@ -332,10 +364,12 @@ below for them.
   holds, or that owns the aggregate is not disposed. A `FilteredCompositeVM`
   or `ScoredFilteredCompositeVM` whose first recompute raises now detaches
   from its source before the error propagates.
+
 - `GroupVM`, `CompositeVM` and `CompositeVMOf`, their builders and the
   `create` factories now raise `TypeError` for a `destruct_order` that is not
   a `ChildOrder` member, such as the string `"reverse"` (#1397). Before, the
   container walked its children in insertion order with no error.
+
 - `attach_many` now indexes the materialized subtree of each attached item
   (#1320, ADR-0212, `HIER-042`..`HIER-044`). A later item in the same batch
   can name any node of that subtree as its parent; before, it became a
@@ -348,6 +382,7 @@ below for them.
   the item's own descendant is now a `CYCLE` rejection instead of a parked
   orphan. Children that `add_child` materializes from a lazy factory join the
   index in the next batch.
+
 - `walk`, `walk_expanded` and `find` no longer catch a `TypeError` from
   `iter(node)` (#1434, ADR-0212, spec/13 §6.1). A `HierarchicalVM` whose
   children factory returned `None` or raised `TypeError` became a leaf, and the
@@ -355,6 +390,7 @@ below for them.
   read, and a later walk calls the factory again. A custom node whose
   `__iter__` raises `TypeError` is no longer walked through its `components()`
   slots instead.
+
 - A failing subscriber no longer stops the delivery to the other subscribers
   or detaches a subscription (ADR-0191, spec/03 §3.6, #1304, #1311). This
   covers the hub helpers, `DerivedProperty` value changes,
@@ -365,20 +401,24 @@ below for them.
   still rethrown, after every subscriber has run. A failing `SearchableState`
   predicate keeps the last snapshot (`HUB-007`, `DPROP-013`, `SRCH-009`,
   `CMD-021`, `COL-069`).
+
 - `NotificationVM` and `ConfirmationVM` keep `remaining_time` and `opacity`
   from their first resolution or disposal (ADR-0197, `NOTIF-019`, #1306).
   Before, both values kept decaying with the scheduler clock after resolution
   or `dispose()`, and no change notification reported the new values.
   After auto-dismiss both values are 0, even when the expiry timer fires while
   the clock still reads a little before expiry.
+
 - A `pending` subscription made after `NotificationHub` disposal receives
   completion only, with no snapshot and no error (ADR-0197, `NOTIF-020`,
   #1476). Before, it received `DisposedException`, and a `NotificationVM`
   built over a disposed hub raised.
+
 - `SearchableState` construction no longer starts a term debounce (ADR-0198,
   `SRCH-008`, #1307). Before, the seeded empty term emitted one filtered
   snapshot one debounce window after construction, with no term change or
   `search()` call.
+
 - A disposed `HierarchicalVM` node now refuses `add_child`, `remove_child`,
   `reparent_child`, `invalidate_children`, `invalidate_subtree` and
   `attach_many`, also where the call would do nothing (ADR-0190, spec/18
@@ -386,12 +426,14 @@ below for them.
   call changes nothing and publishes nothing. `attach_many` rejects a
   candidate under a disposed parent, and `invalidate_subtree` skips a disposed
   descendant. A refused call raises `RuntimeError`.
+
 - A `CompositeVM` or `GroupVM` now sends no `CollectionChangedMessage` once its
   disposal is requested, also when the disposal is deferred (ADR-0190, spec/01
   §1.4, #1351). A local subscriber or `on_current_changed` callback that
   disposes the container now suppresses the hub message of that change. In a
   transfer whose old container disposes itself, the hub receives only the new
   container's `Add`.
+
 - `FormVM` no longer holds a lock while its equality, validators, snapshotter
   or `reset_on_approved` run (ADR-0215, spec/20 §5.4, #1427). A callback that
   waited for another thread that called the same form deadlocked. Another
@@ -399,58 +441,70 @@ below for them.
   longer wait for the callback. An update that another thread's commit
   overtakes runs again as a new call. A `dispose()` from another thread
   returns at once, and the update commits nothing.
+
 - A `dispose()` whose wait for a publication scope is refused now wakes the
   waiting calls at once, and they find the form disposed (ADR-0215, spec/20
   §5.5, #1426). Before, they woke when the publisher's scope closed.
+
 - `KeyedServicedObservableCollection.extend` and `+=` are atomic (#1321,
   ADR-0214). Each behaves as `collection[len(collection):] = values`: a
   duplicate key, a projector failure or an input iteration failure changes
   nothing and emits nothing. Before, the values before the failing one stayed
   committed and announced. Success emits one Reset on the local and hub
   channels; empty input emits nothing.
+
 - `AggregateChangeStream` holds no gate while it calls the membership source's
   `subscribe_membership` and `snapshot()`, the item selector, a selected
   stream's `subscribe` or a subscription's `dispose()` (#1325, ADR-0214,
   `AGCH-012`). A source that raises its structural callback under its own lock
   no longer deadlocks the aggregate during construction, a structural
   reconciliation or `dispose()`.
+
 - `ObservableDictionary` sends no hub `CollectionChangedMessage` after a local
   subscriber disposes it during delivery (#1431). This covers `add`, `remove`,
   replacement and `clear`. A failing subscriber of a live dictionary still
   does not suppress the hub message (`COL-066`).
+
 - A terminal cleanup that a wait cycle deferred to an admitted hook's thread
   no longer loses its failure (ADR-0200, spec/02 §2.4 and §7, #1297). When the
   hook succeeds, the hook's `construct()`, `destruct()` or `reconstruct()` call
   now raises the cleanup's first failure, such as a failing child disposal. A
   hook failure stays first. The cycle-broken `dispose()` call returns normally.
+
 - Disposing the current child of a composite now clears the composite's
   `current` before `dispose()` returns (ADR-0189, #1317). The composite
   publishes the change once and calls `on_current_changed` with `None` once.
   The disposed child reads `is_current` false. A disposed child can no longer
   become current: the setter raises the non-member `ValueError`.
+
 - A composite, group or aggregate that holds a directly disposed child now
   destructs, constructs and reconstructs (ADR-0189, #1383). Container walks
   and the child-transition helper skip a disposed child. Before, every
   `destruct()` failed and the container stayed `Constructed`.
+
 - A non-null selection while a composite is `Destructing` now changes nothing
   and raises nothing (ADR-0188, #1425). `destruct()` and `reconstruct()`
   therefore return with no current child, also when an `on_current_changed`
   callback or a child's destruct hook selects a child.
+
 - Every command of a disposing `NotificationVM` or `ConfirmationVM` now
   reports `can_execute()` as `False` from the start of `dispose()` (ADR-0196,
   spec/16 §6.2, #1458, `NOTIF-018`). Before, a command that was not yet
   disposed reported `True` inside a disposal `can_execute_changed`
   notification, while its `execute()` did nothing.
+
 - `ObservableDictionary` Remove and Replace hub messages now carry the entry's
   position in enumeration order (#1316, ADR-0193, `COL-068`). Remove sets
   `index` and `old_index` to the position before the removal, and `new_index` to
   -1. Replace sets all three to the entry's position when the message is sent,
   as Add does (#733). If a local subscriber removed the entry first, Replace
   sends -1. Before, both sent -1.
+
 - `ServicedObservableCollection.reverse()` now sends one Reset (#1316,
   ADR-0193, spec/21 §2.3.6). Before, it sent one Replace for each position it
   wrote, and observers saw interim orders such as `[4, 2, 3, 4]`. Reversing
   zero or one item sends nothing.
+
 - A `FormVM` call nested in a preparation callback or an `errors_changed`
   observer of `set_model` or deny now returns before its notifications
   (ADR-0180, spec/20 §5.4, #1173). This covers `set_model`, deny,
@@ -460,9 +514,11 @@ below for them.
   persister after that. A nested call no longer waits for another thread's
   publication scope; it takes the refused-wait result. Queued notifications
   are dropped once the form is disposed.
+
 - A `dispose()` after an approval is admitted, but before its scheduled
   persister task starts, now prevents the persister call (ADR-0180, spec/20
   §10, #1173). The approval settles silently.
+
 - `CompositeVM.__setitem__` keeps the replaced child owned until the commit
   (#1219). The commit now frees the child and clears `current` in one locked
   section. Before, the method freed the child first and cleared `current`
@@ -473,6 +529,7 @@ below for them.
   composites. Now the adoption fails while the replacement is in progress. A
   failed replacement still restores the child and `current` with no
   notification.
+
 - `select_component` now checks `CONSTRUCTED` again at the commit, under the
   coordination lane and the membership gate, also at an
   `async_selection(True)` delivery (spec/06 §3.1, #1220). Before, a destruct
@@ -481,6 +538,7 @@ below for them.
   predicate `ValueError`, and the delivery does nothing. `select_component`
   no longer goes through the `current` property setter, as in C# and Swift.
   A subclass that overrides that setter no longer sees these selections.
+
 - A child's `select()` no longer makes a member current that is not
   `CONSTRUCTED` (spec/05 §6, spec/06 §3.1, #1229). Before, `select_child`
   checked only membership, so `select()` on a `DESTRUCTED` member selected it.
@@ -491,6 +549,7 @@ below for them.
   `ValueError`. An `async_selection(True)` delivery drops such a child. The
   check runs before the disposing check. So while the composite disposes, the
   call no longer raises the disposing `RuntimeError`, as in Swift.
+
 - Hub, container membership and child ownership-lock waits now record in one
   wait-for graph, `vmx._wait_for_graph.WAITS` (spec/03 §4.1, ADR-0172). A
   cycle that crosses these waits no longer hangs (#1157): when a hub drainer
@@ -501,11 +560,13 @@ below for them.
   `add`, `append`, indexer, population or `AggregateVM` slot replacement
   changes anything, instead of hanging. A contested lock with no cycle is
   still waited for.
+
 - A `MessageHub` waiter no longer takes a cycle escape for a cycle that has
   ended (#1181, `HUB-013`). The thread that releases a hub's batch, drain or
   borrowed scope removes the edges that name it before it wakes the waiters.
   Before, a `send` could return before delivery, a `dispose()` could drop
   another thread's batched messages, and a `batch()` could borrow the hub.
+
 - A borrowed `MessageHub` batch scope is a wait-for owner (spec/03 §4.2,
   #1179). A wait for it records an edge to the borrower, so a cycle through it
   is refused instead of hanging. The borrower's own `send`, `batch()` and
@@ -517,10 +578,12 @@ below for them.
   scope. A drainer with queued messages whose wait would close a cycle
   releases the drain, and the exit of the last borrowed scope delivers them,
   in FIFO order, on the borrower's thread.
+
 - Lifecycle publication and hook-lease waits now record in the same wait-for
   graph, `vmx._wait_for_graph.WAITS`, keyed per publication and per hook lease
   (spec/02 §2.4, spec/03 §4.1, ADR-0172). The private lifecycle graph in
   `vmx.components.base` is gone.
+
   - `dispose()` no longer returns before another thread's admitted hook, or
     another thread's delivery of the view-model's `DISPOSED`, finishes because
     of a cycle that has ended (#1182, `LIFE-015`). The hook's thread, or the
@@ -533,6 +596,7 @@ below for them.
     view-model while that view-model's `construct()` waits in `send` for the
     drainer: the `dispose()` leaves `DISPOSED` queued for the constructing
     thread and returns.
+
 - A `construct()`, `destruct()` or `reconstruct()` call that starts during a
   view-model's inline dispose cascade now raises
   `StatusTransitionError(DISPOSED, operation)` (ADR-0175, spec/02 §7.2,
@@ -543,6 +607,7 @@ below for them.
   from `CONSTRUCTED` also raises. The call publishes nothing, runs no hook and
   calls no slot factory. Before, it published `CONSTRUCTING` or `DESTRUCTING`,
   ran no hook and returned.
+
 - A transition whose hook returned before a concurrent `dispose()` started
   its inline cascade no longer publishes `CONSTRUCTED` or `DESTRUCTED` over
   disposed children or members (#1167). Once `dispose()` has started, the
@@ -552,6 +617,7 @@ below for them.
   `reconstruct()` publish nothing. The call returns without a supersession
   error; a hook or walk failure that was already propagating still
   propagates.
+
 - A container's child walk stops once a foreign `dispose()` has published
   `DISPOSED` (#1163, spec/02 §2.4, LIFE-015). Before, a `CompositeVM`,
   `GroupVM`, `AggregateVM1`…`AggregateVM6` or `_transition_children` walk
@@ -560,6 +626,7 @@ below for them.
   disposing thread waited for the hook. A child whose transition started
   before the dispose still finishes it. The walk's future then completes
   without error, as in C#, Swift and Rust.
+
 - `FormVM` queues every `set_model` and deny that the approving thread makes in
   an approval's pre-publication window and replays them after `on_approved`
   (spec/20 §5.3, ADR-0174, FORM-039, FORM-040, #1168, #1050). The window now
@@ -582,15 +649,18 @@ below for them.
   the publication scope, and while the post-persist commit runs its approve is
   refused and the reset overwrites its `set_model`. Each queued update calls
   the validators once more, at call time.
+
 - `ServicedObservableCollection`, `KeyedServicedObservableCollection` and
   `ObservableDictionary` now send the hub `CollectionChangedMessage` when a
   local subscriber raises (#1051, ADR-0171, COL-066). The change stays
   committed, and the first failure is re-raised after the hub send.
+
 - `TokenPagedComposition`: a load that finds a terminal token when it starts now
   fetches nothing (#1161, ADR-0169). A refresh or another load could commit a
   terminal token after the load command was admitted. The load then refetched
   page 1 and appended it again, and `has_more` stayed true. The load now changes
   nothing and does not supersede an in-flight refresh.
+
 - `CompositeVM` selection opens no membership transaction (ADR-0173, spec/06
   §4.3). The `current` setter, `select_component`, `deselect_component`, the
   child `select` and `deselect` paths and the `async_selection` setter commit
@@ -622,6 +692,7 @@ below for them.
   parent's detach commit. Before, another thread could select the child in
   the destination before that commit, and the commit then reset its
   `is_current` flag while it stayed `current` (`COMP-006`).
+
 - A `FormVM` wait for another thread's publication scope now records an edge
   in `vmx._wait_for_graph.WAITS` (spec/20 §5.5, ADR-0176, #1170). Before, a
   form observer that sent on a hub could deadlock with that hub's drainer.
@@ -641,12 +712,14 @@ below for them.
   A failed settlement nested in an outer approval's notifications now keeps
   the outer pre-publication window. An update from its `can_execute_changed`
   observer is queued, as in C# and Rust.
+
 - `ObservableDictionary`: `remove` and `clear` now update `keys2` before
   `keys1`, as `add` does (#1075). A `keys1` subscriber now sees the updated
   `keys2`. Before, an entry that a `keys1` subscriber added during `clear` was
   missing from `keys2`. If a `keys2` subscriber changes the entries, `keys1`
   then lists only the keys that the entries use. `keys1` is also updated when
   a `keys2` subscriber raises.
+
 - `AggregateVM1`…`AggregateVM6` no longer dispose their slots while their
   admitted construct or destruct hook runs on another thread (#1063, LIFE-015).
   Before, a foreign `dispose()` during a construct hook also deadlocked. It held
@@ -659,6 +732,7 @@ below for them.
   whose slot factories dispose each other no longer deadlock. A second
   concurrent `dispose()` now returns at once, as it does for composites and
   groups.
+
 - A cross-thread `dispose()` of a `CompositeVM` or `GroupVM` no longer hangs
   when its wait would close a wait-for cycle (ADR-0153, ADR-0166, #1059).
   Before, two threads that each held one container's membership transaction
@@ -667,6 +741,7 @@ below for them.
   wait-for graph. The disposal that would close a cycle records the intent and
   returns. The transaction owner disposes the container when its transaction
   ends. A disposal that closes no cycle still waits for the transaction.
+
 - The construct walk of `CompositeVM` and `CompositeVMOf` assigns the
   `current(selector)` result without a membership transaction (spec/06 §3.2,
   ADR-0165, #1064). Before, the assignment raised `RuntimeError` while another
@@ -683,15 +758,18 @@ below for them.
   `dispose()` is called fails with `RuntimeError` and rolls back. Before, the
   disposal waited for it. A transfer that detached the current child no longer
   clears a selection made after the detach.
+
 - `CompositeVM`, `CompositeVMOf` and `GroupVM` `dispose()` now dispose the
   `on_collection_changed` subject when a completion observer raises, then
   re-raise that error. Before, a later subscriber received completion instead
   of `DisposedException` (#1072).
+
 - `CompositeVM.append`/`add`/`insert` and `GroupVM.add`/`insert` re-raise a
   failed parent-transfer commit before a raising destination subscriber's
   error, as the indexer and population paths do (#727). Before, the
   destination error propagated and the commit error was lost. The add still
   publishes one local event and one hub message (#1054).
+
 - `CompositeVM.append`/`add`/`insert`/`__setitem__` and `GroupVM.add`/
   `insert`/`__setitem__` raise `ValueError` for a `None` child and leave the
   children unchanged. Before, they raised `AttributeError` after they opened
@@ -699,25 +777,30 @@ below for them.
   change then raised `RuntimeError`, and a `dispose()` from another thread did
   not return. Another value without a `status`, such as a slice assignment,
   now also fails without leaving the transaction open (#1048).
+
 - The `AsyncRelayCommand.execute` docstring now says that `execute()` admits
   the run before it returns and schedules it on the running event loop, or on
   the VMx background loop when none runs, without calling `execute_async`.
   Before, it said that `execute()` schedules `execute_async` (#792).
+
 - `ObservableDictionary`: an entry added from a `keys1` subscriber no longer
   puts `keys2` out of first-appearance order. `keys2` now updates first, so a
   `keys1` subscriber already sees the new key2. When a `keys2` subscriber
   changes the entries, the new key1 goes to its first-appearance position in
   `keys1` (#772).
+
 - `ExpandableState.dispose()`, `DiscriminatorVM.dispose()` and
   `PagedComposition.dispose()` now dispose their subject when a completion
   observer raises, then re-raise that error. Before, a later subscriber
   received `on_completed` instead of `DisposedException`.
   `PagedComposition.dispose()` also re-raises the first source-subscription
   disposal error instead of discarding it, after it runs every step (#768).
+
 - The `eager_children` documentation on `HierarchicalVM` and
   `HierarchicalVMBuilder.eager_children()` no longer claims the entire subtree.
   The option applies to this node's children only. It continues deeper only
   through children that are eager themselves (#759, ADR-0156).
+
 - A `CompositeVM`, `GroupVM` or aggregate disposed while its child walk
   waits for a background child no longer publishes a rollback status before
   `DISPOSED`. Before, with a foreground that runs work inline, `construct()`
@@ -726,12 +809,14 @@ below for them.
   `CONSTRUCTED`, `DISPOSED`. Disposal now abandons the pending walk before it
   disposes any child, as TypeScript does: the walk is cancelled, and a
   deferred completion publishes no status once disposal has started (#755).
+
 - A container child walk cancelled after its loop check no longer takes a
   further step. Cancelled by the children iterator as it ends, it skips
   `after`; cancelled from inside `after`, it skips the commit step. Before,
   it completed the cancelled walk, which raised and logged
   `InvalidStateError`. Every completion in the walk now checks that the walk
   is not already done (#745).
+
 - With `auto_construct_on_add=True`, a `CompositeVM` or `GroupVM` no longer
   publishes `CONSTRUCTED` while a child that an add started during
   `CONSTRUCTING` still constructs (spec/02 §6, spec/06 §5.1). Before, an add
@@ -748,6 +833,7 @@ below for them.
   `StatusTransitionError` as during `CONSTRUCTING`, and joins wait until the
   publication starts. The walk tracks visited children by reference, so a
   freed child's id is never mistaken for a new member's (#744).
+
 - With `auto_construct_on_add=True`, a `CompositeVM` or `GroupVM` construct
   walk no longer rolls the container back when it pulls a child that a
   cross-thread add attached but has not started yet (spec/06 §5.1). An add
@@ -761,6 +847,7 @@ below for them.
   the walk that was current when the add attached the child, so a failed or
   stale walk never takes or clears another walk's records, and a walk's
   records are dropped when it ends rather than at garbage collection (#743).
+
 - A `CompositeVM` or `GroupVM` `dispose()` from another thread no longer
   cleans its children while the container's admitted `on_construct` or
   `on_destruct` hook still runs (LIFE-015). The child cascade now runs at the
@@ -773,12 +860,14 @@ below for them.
   container publishes `DISPOSED`.
   A same-thread `dispose()` from inside the hook still runs immediately
   (#742).
+
 - When an `approve_command.can_execute_changed` observer raises during
   approval admission, `FormVM` now raises `can_execute_changed` again after it
   releases the in-flight mark, so observers that saw the admission's `False`
   learn the form is approvable again. The observer's exception still reaches
   the caller, and a failure in the release notification does not replace it
   (#732).
+
 - `AsyncRelayCommand.execute()` and the `FormVM` approve command no longer
   stay busy when their scheduled task is cancelled before its first step.
   The done callback now releases the admission and raises one completion
@@ -788,12 +877,14 @@ below for them.
   `execute()`, the error reaches the caller and the command is idle again.
   The `AsyncResourceVM` and `TokenPagedComposition` commands inherit the
   fix (#731).
+
 - A disposed `NotificationVM` or `ConfirmationVM` no longer resolves its
   notification on the hub. `_dismiss` and `_resolve_with` now return once the
   VM is disposed, as the C# and TypeScript resolution paths do (DISP-004).
   Before, a command executed from a teardown observer, or an expiry admitted
   before `dispose()`, still resolved the notification on the hub and
   set `is_resolved` to true (#730).
+
 - A raising `on_collection_changed` subscriber no longer stops the rest of a
   committed change's publication in the `GroupVM` indexer or in the
   `GroupVM`, `CompositeVM` and `CompositeVMOf` population loops. Every local
@@ -801,12 +892,14 @@ below for them.
   the `CompositeVM` indexer already did (spec/01 §1.4). Before, `group[i] = x`
   published only `remove`, and a population published only its first `add`
   (#727).
+
 - `_own()` on a `ForwardingComponentVM` or `ForwardingCompositeVM` subclass
   registers the resource on the wrapped component. It raised `AttributeError`
   before. The resource is released, in LIFO order with the wrapped component's
   other resources, when that component is disposed through any decorator or
   directly, and at once if it is already disposed (`FWD-005`, ADR-0151, spec
   3.30.0) (#650).
+
 - `CompositeVM` and `GroupVM` raise the failure of a deferred `dispose()` after
   a successful structural operation also when the caller runs it inside an
   `except` block or a container `on_destruct` hook. This covers `__setitem__`,
@@ -817,12 +910,14 @@ below for them.
   population then left the container `DISPOSED`, and `construct()` raised a
   `StatusTransitionError`. A failed operation still keeps its own error as the
   first failure (spec/06 §4.2) (#1152).
+
 - `GroupVM` keeps a deferred `dispose()` pending until the handoff call at the
   end of the owner's membership transaction admits it, as `CompositeVM` does
   (#1064). Before, it cleared the deferral first, so another thread's `add`
   that started in between was admitted and then disposed, or the handoff
   waited for it. That `add` now raises the "container is disposing"
   `RuntimeError` (spec/06 §4.2, spec/07) (#1153).
+
 - `HierarchicalVM` stores its tree root on every node (ADR-0247 §2.1, ADR-0248 R3).
   An attach, reparent, detach or children-factory materialization no longer walks
   the receiver's ancestors. A move between two trees costs O(1) for its cycle
@@ -833,6 +928,7 @@ below for them.
   a reference to itself, so a standalone node is freed by the cyclic collector
   rather than at its last reference. Error texts and the public API do not change
   (#1912).
+
 - `NotificationVM`: a timer or decay-tick failure from a `Pending` subscriber or a
   `PropertyChanged` handler is logged and no longer reaches the scheduler. Auto-dismiss
   still raises `IsResolved` when the hub resolve raises, and a decay tick reschedules

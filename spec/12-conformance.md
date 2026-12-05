@@ -787,6 +787,18 @@ ______________________________________________________________________
 
 ## 7. ComponentVM (`CVM-NNN`)
 
+### CMD-022 — An externally cancelled async execution stays in flight until its body ends
+
+**Given** an `AsyncRelayCommand` whose body, once cancelled, waits for a release signal before it ends
+**When** the execution is cancelled from outside the command, before the release
+**Then** `IsExecuting` is `true`, `CanExecute` is `false`, and a second `Execute`/`ExecuteAsync` starts no body
+**And** after the release, the completion `CanExecuteChanged` is raised once, `IsExecuting` is `false`, and the awaiter receives the cancellation
+
+> Spec: `04-commands.md §10.2`, ADR-0267, #1618. External cancellation per flavor: Python cancels the
+> awaiting task; C# cancels the token passed to `ExecuteAsync`; TypeScript aborts the signal passed to
+> `executeAsync`; Swift cancels the `Task` that awaits `executeAsync()`; Rust has no external cancellation
+> and tests the drop of the `JoinHandle` that `execute_async` returns.
+
 ### CVM-001 — Construct emits ConstructionStatusChangedMessage(Constructed)
 
 **Given** a `ComponentVM<M>` in `Destructed` state

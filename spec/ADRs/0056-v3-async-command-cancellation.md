@@ -1,6 +1,6 @@
 # ADR 0056 — v3 async command cancellation aligned with the dialog cancellation contract
 
-**Status:** Accepted (2026-06-28)
+**Status:** Accepted (2026-06-28; extended by ADR-0267)
 **Spec version:** 3.0.0
 
 ## 1. Context

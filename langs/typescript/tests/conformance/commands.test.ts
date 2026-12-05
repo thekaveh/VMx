@@ -810,3 +810,52 @@ describe("CMD-021", () => {
     });
   }
 });
+
+// ---------------------------------------------------------------------------
+// CMD-022
+// ---------------------------------------------------------------------------
+
+describe("CMD-022", () => {
+  it("an externally cancelled async execution stays in flight until its body ends", async () => {
+    const external = new AbortController();
+    let runs = 0;
+    let started!: () => void;
+    const startedSeen = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const command = AsyncRelayCommand.builder()
+      .task(async (signal) => {
+        runs += 1;
+        started();
+        await new Promise<void>((_, reject) => {
+          signal.addEventListener("abort", () => {
+            void released.then(() => reject(new Error("cancelled after release")));
+          });
+        });
+      })
+      .build();
+    const flags: boolean[] = [];
+    command.canExecuteChanged.subscribe(() => flags.push(command.isExecuting));
+    const run = command.executeAsync(external.signal);
+    await startedSeen;
+
+    external.abort(new Error("stop"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(command.isExecuting).toBe(true);
+    expect(command.canExecute()).toBe(false);
+    await command.executeAsync();
+    expect(runs).toBe(1);
+
+    release();
+    await expect(run).rejects.toThrow("cancelled after release");
+    expect(command.isExecuting).toBe(false);
+    expect(command.canExecute()).toBe(true);
+    expect(flags).toEqual([true, false]);
+  });
+});
