@@ -1613,3 +1613,72 @@ fn async_relay_failing_can_execute_changed_handler_is_isolated() {
         command.raise_can_execute_changed();
     });
 }
+
+/// CMD-022 — An externally cancelled async execution stays in flight until its body ends.
+/// Rust has no external cancellation, so this test drops the `JoinHandle` that `execute_async`
+/// returns and checks the same in-flight conditions until the body ends (ADR-0267).
+#[test]
+fn async_execution_stays_in_flight_until_body_ends_after_handle_drop() {
+    let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let started_tx = Mutex::new(started_tx);
+    let runs = Arc::new(AtomicUsize::new(0));
+    let body_runs = runs.clone();
+    let body_gate = gate.clone();
+    let command = AsyncRelayCommand::new(move |_token| {
+        body_runs.fetch_add(1, Ordering::SeqCst);
+        let _ = started_tx.lock().unwrap().send(());
+        let (lock, released) = &*body_gate;
+        let mut done = lock.lock().unwrap();
+        while !*done {
+            done = released.wait(done).unwrap();
+        }
+        Ok(())
+    });
+    let fired = Arc::new(AtomicUsize::new(0));
+    let fired_in_subscriber = fired.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        fired_in_subscriber.fetch_add(1, Ordering::SeqCst);
+    });
+
+    drop(command.execute_async());
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the body must start");
+
+    assert!(command.is_executing(), "in flight while the body runs");
+    assert!(
+        !command.can_execute(),
+        "a second execution is gated while in flight"
+    );
+    command.execute_async().join().unwrap().unwrap();
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        1,
+        "a second execution starts no body"
+    );
+
+    {
+        let (lock, released) = &*gate;
+        *lock.lock().unwrap() = true;
+        released.notify_all();
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while command.is_executing() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    assert!(
+        !command.is_executing(),
+        "the flag clears after the body has ended"
+    );
+    assert!(
+        command.can_execute(),
+        "a further execution is admitted after the body ends"
+    );
+    assert_eq!(
+        fired.load(Ordering::SeqCst),
+        2,
+        "one notification at start and one at completion"
+    );
+}

@@ -47,6 +47,15 @@ _logger = logging.getLogger(__name__)
 CancellationOrigin = Literal["command", "external"]
 
 
+async def _wait_for_body(inner: asyncio.Task[None]) -> None:
+    """Wait until the body ends; forward each further cancellation to it."""
+    while not inner.done():
+        try:
+            await asyncio.wait((inner,))
+        except asyncio.CancelledError:
+            inner.cancel()
+
+
 class _ExecutionWaiter(asyncio.Future[None]):
     """Bridge inner completion while observing caller cancellation synchronously."""
 
@@ -203,8 +212,9 @@ class AsyncRelayCommand:
         try:
             if not start_notified:
                 self.raise_can_execute_changed()
+            inner: asyncio.Task[None] | None = None
             try:
-                inner: asyncio.Task[None] = asyncio.ensure_future(task_factory())
+                inner = asyncio.ensure_future(task_factory())
                 with self._gate:
                     self._current_task = inner
                     self._current_loop = asyncio.get_running_loop()
@@ -213,6 +223,10 @@ class AsyncRelayCommand:
                     inner.cancel()
                 await _ExecutionWaiter(inner, self._mark_external_cancellation)
             except asyncio.CancelledError:
+                # The body is still running when the awaiter is cancelled from
+                # outside. Wait for it to end before the flag clears (ADR-0267).
+                if inner is not None:
+                    await _wait_for_body(inner)
                 # Non-throwing default (DIA-007 alignment): swallow only the
                 # cancellation WE requested via cancel(); re-raise an external one so
                 # asyncio cancellation semantics are preserved.

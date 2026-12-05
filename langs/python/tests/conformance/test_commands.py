@@ -14,6 +14,7 @@ CMD-013  Disposed RelayCommand instances are inert
 CMD-014..019  Imperative can-execute re-evaluation notifications
 CMD-020  A fire-and-forget fault reaches errors after the completion notification
 CMD-021  A failing can_execute_changed handler stops neither other handlers nor a trigger
+CMD-022  An externally cancelled async execution stays in flight until its body ends
 """
 
 from __future__ import annotations
@@ -518,3 +519,46 @@ def test_CMD_021_failing_can_execute_changed_handler_is_isolated(
     with pytest.raises(CanExecuteHandlerError):
         cmd.raise_can_execute_changed()
     assert (a_count, b_count) == (3, 3)
+
+
+@pytest.mark.conformance("CMD-022")
+@pytest.mark.asyncio
+async def test_CMD_022_external_cancellation_holds_in_flight_until_body_ends() -> None:
+    """CMD-022: an externally cancelled run stays in flight until its body ends (ADR-0267)."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    runs = 0
+
+    async def body() -> None:
+        nonlocal runs
+        runs += 1
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await release.wait()
+            raise
+
+    command = AsyncRelayCommand.builder().task(body).build()
+    flags: list[bool] = []
+    command.can_execute_changed.subscribe(lambda _: flags.append(command.is_executing))
+    run = asyncio.create_task(command.execute_async())
+    await asyncio.wait_for(started.wait(), 5)
+
+    run.cancel()
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    assert not run.done()
+    assert command.is_executing is True
+    assert command.can_execute() is False
+    await command.execute_async()
+    assert runs == 1
+
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert command.is_executing is False
+    assert command.can_execute() is True
+    assert flags == [True, False]
+    command.dispose()

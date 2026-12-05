@@ -762,3 +762,142 @@ async def test_raising_task_factory_error_wins_over_a_raising_completion_observe
     assert command.is_executing is False
     assert command.can_execute() is True
     command.dispose()
+
+
+class _HoldingBody:
+    """A body that, once cancelled, ends only after ``release`` is set (#1618)."""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.runs = 0
+
+    async def __call__(self) -> None:
+        self.runs += 1
+        self.started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await self.release.wait()
+            raise
+
+
+def _record_is_executing(command: AsyncRelayCommand) -> list[bool]:
+    events: list[bool] = []
+    command.can_execute_changed.subscribe(lambda _: events.append(command.is_executing))
+    return events
+
+
+@pytest.mark.asyncio
+async def test_awaiter_cancel_keeps_the_run_in_flight_until_the_body_ends() -> None:
+    body = _HoldingBody()
+    command = AsyncRelayCommand.builder().task(body).build()
+    events = _record_is_executing(command)
+    run = asyncio.create_task(command.execute_async())
+    await asyncio.wait_for(body.started.wait(), HANG_GUARD)
+
+    run.cancel()
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    assert not run.done()
+    assert command.is_executing is True
+    assert command.can_execute() is False
+    await command.execute_async()
+    assert body.runs == 1
+    body.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert command.is_executing is False
+    assert command.can_execute() is True
+    assert events == [True, False]
+    command.dispose()
+
+
+@pytest.mark.asyncio
+async def test_wait_for_timeout_keeps_the_run_in_flight_until_the_body_ends() -> None:
+    body = _HoldingBody()
+    command = AsyncRelayCommand.builder().task(body).build()
+    events = _record_is_executing(command)
+    waiter = asyncio.create_task(asyncio.wait_for(command.execute_async(), 0.01))
+    await asyncio.wait_for(body.started.wait(), HANG_GUARD)
+
+    await asyncio.sleep(0.05)
+
+    assert not waiter.done()
+    assert command.is_executing is True
+    assert command.can_execute() is False
+    body.release.set()
+    with pytest.raises(asyncio.TimeoutError):
+        await waiter
+    assert command.is_executing is False
+    assert events == [True, False]
+    command.dispose()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_scheduled_execution_keeps_the_run_in_flight_until_the_body_ends() -> None:
+    body = _HoldingBody()
+    command = AsyncRelayCommand.builder().task(body).build()
+    events = _record_is_executing(command)
+    before = asyncio.all_tasks()
+    command.execute()
+    (scheduled,) = asyncio.all_tasks() - before
+    await asyncio.wait_for(body.started.wait(), HANG_GUARD)
+
+    scheduled.cancel()
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    assert not scheduled.done()
+    assert command.is_executing is True
+    assert command.can_execute() is False
+    body.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await scheduled
+    assert command.is_executing is False
+    assert events == [True, False]
+    command.dispose()
+
+
+@pytest.mark.asyncio
+async def test_command_cancel_then_awaiter_cancel_keeps_the_run_in_flight() -> None:
+    body = _HoldingBody()
+    command = AsyncRelayCommand.builder().task(body).build()
+    events = _record_is_executing(command)
+    run = asyncio.create_task(command.execute_async())
+    await asyncio.wait_for(body.started.wait(), HANG_GUARD)
+
+    command.cancel()
+    run.cancel()
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    assert not run.done()
+    assert command.is_executing is True
+    assert command.can_execute() is False
+    body.release.set()
+    await run
+    assert command.is_executing is False
+    assert events == [True, False]
+    command.dispose()
+
+
+@pytest.mark.asyncio
+async def test_second_awaiter_cancel_is_forwarded_to_the_body() -> None:
+    body = _HoldingBody()
+    command = AsyncRelayCommand.builder().task(body).build()
+    run = asyncio.create_task(command.execute_async())
+    await asyncio.wait_for(body.started.wait(), HANG_GUARD)
+
+    run.cancel()
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert command.is_executing is True
+
+    run.cancel()
+    await asyncio.wait((run,), timeout=HANG_GUARD)
+
+    assert run.cancelled()
+    assert command.is_executing is False
+    command.dispose()

@@ -614,4 +614,93 @@ final class AsyncRelayCommandTests: XCTestCase {
         cancellables.removeAll()
         cmd.dispose()
     }
+
+    /// CMD-022 — An externally cancelled async execution stays in flight until its body ends.
+    /// The awaiter receives the cancellation only after the body has ended (ADR-0267).
+    func testCmd022ExternalCancellationHoldsInFlightUntilBodyEnds() async {
+        let startedExp = expectation(description: "CMD-022: body is running")
+        let cancelledExp = expectation(description: "CMD-022: body observed cancellation")
+        let probe = InFlightProbe()
+
+        let cmd = AsyncRelayCommand.builder()
+            .task {
+                probe.recordRun()
+                startedExp.fulfill()
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 1_000_000)
+                }
+                cancelledExp.fulfill()
+                while !probe.isReleased {
+                    try? await Task.sleep(nanoseconds: 1_000_000)
+                }
+                try Task.checkCancellation()
+            }
+            .build()
+
+        let run = Task<Void, Error> {
+            try await cmd.executeAsync()
+        }
+
+        await fulfillment(of: [startedExp], timeout: hangGuard)
+        run.cancel()
+        await fulfillment(of: [cancelledExp], timeout: hangGuard)
+
+        XCTAssertTrue(cmd.isExecuting,
+                      "isExecuting must stay true until the cancelled body ends")
+        XCTAssertFalse(cmd.canExecute(),
+                       "canExecute must stay false until the cancelled body ends")
+        try? await cmd.executeAsync()
+        XCTAssertEqual(probe.runs, 1,
+                       "a second executeAsync must not start a second body")
+
+        probe.release()
+        var threwCancellation = false
+        do {
+            try await run.value
+        } catch is CancellationError {
+            threwCancellation = true
+        } catch {
+            XCTFail("the awaiter must receive a cancellation after the body ends; got: \(error)")
+        }
+
+        XCTAssertTrue(threwCancellation,
+                      "the awaiter must receive the external cancellation")
+        XCTAssertFalse(cmd.isExecuting,
+                       "isExecuting must be false after the body has ended")
+        XCTAssertTrue(cmd.canExecute(),
+                      "canExecute must be true again after the body has ended")
+        cmd.dispose()
+    }
+
+}
+
+/// Counts body runs and carries the release signal for CMD-022 (thread-safe).
+private final class InFlightProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _runs = 0
+    private var _released = false
+
+    func recordRun() {
+        lock.lock()
+        _runs += 1
+        lock.unlock()
+    }
+
+    func release() {
+        lock.lock()
+        _released = true
+        lock.unlock()
+    }
+
+    var runs: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _runs
+    }
+
+    var isReleased: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _released
+    }
 }

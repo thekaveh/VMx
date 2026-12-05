@@ -514,6 +514,11 @@ caller-supplied token.
 - While an execution is in flight, `CanExecute` returns `false`. The command
   therefore **cannot double-run**: a second `Execute`/`ExecuteAsync` while one is
   pending is gated out and returns as a no-op (§3).
+- An execution stays in flight until its body has ended, whatever requested the
+  cancellation: `Cancel()`, disposal, or a cancellation from outside the command
+  (§10.3). The awaiter of an externally cancelled `ExecuteAsync` receives the
+  cancellation after the body has ended, and a further cancellation request while
+  it waits is forwarded to the body (ADR-0267).
 - `CanExecuteChanged` fires when the in-flight state flips — once when execution
   starts and once when it completes (whether by success, cancellation, or fault) —
   so a bound control's enabled state tracks the in-flight state.
@@ -590,6 +595,7 @@ behavior of each ID.
 | `CMD-014`..`CMD-019`               | §4.3 imperative re-evaluation (ADR-0086)                              |
 | `CMD-020`                          | §10.4 task faults (ADR-0195)                                          |
 | `CMD-021`                          | §4 failing `CanExecuteChanged` handlers (ADR-0191)                    |
+| `CMD-022`                          | §10.2 in-flight state until the body ends (ADR-0267)                  |
 | `CMDD-001`..`CMDD-003`             | §8.1 `CompositeCommand`                                               |
 | `CMDD-004`..`CMDD-006`             | §8.2 `DecoratorCommand`                                               |
 | `CMDD-007`..`CMDD-009`             | §8.3 `ConfirmationDecoratorCommand`                                   |
