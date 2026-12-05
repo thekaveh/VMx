@@ -35,6 +35,8 @@ export class MembershipTransaction {
   #active = false;
   #disposeRequested = false;
   #disposeDeferred = false;
+  /** A publication deferred until the transaction ends (ADR-0266). */
+  #deferredPublication: (() => void) | null = null;
   readonly #dispose: () => void;
   readonly #canRunDeferredDispose: () => boolean;
 
@@ -83,13 +85,34 @@ export class MembershipTransaction {
   }
 
   /**
-   * Ends the transaction. The scope closes first, so a queued Select and
-   * Deselect notification runs with no membership change in progress
-   * (ADR-0242). Then a deferred disposal runs once the owner allows it.
-   * `propagateDisposeFailure` false drops the failure of that disposal on a
-   * failure path.
+   * Defers `publish` until this transaction ends (ADR-0266). It runs while the
+   * transaction is still held, so a structural call from its subscribers is
+   * refused like any other publication. At most one publication is deferred:
+   * a later one replaces it, and the owner's Reset describes the final state.
+   */
+  deferPublication(publish: () => void): void {
+    this.#deferredPublication = publish;
+  }
+
+  /**
+   * Ends the transaction. A deferred publication runs first, still under the
+   * transaction. Then the scope closes, so a queued Select and Deselect
+   * notification runs with no membership change in progress (ADR-0242). Then a
+   * deferred disposal runs once the owner allows it. `propagateDisposeFailure`
+   * false drops the failure of a deferred publication or disposal on a failure
+   * path, where the caller already rethrows its own error.
    */
   end(propagateDisposeFailure = true): void {
+    let publicationFailure: { readonly error: unknown } | undefined;
+    const publish = this.#deferredPublication;
+    if (publish !== null) {
+      this.#deferredPublication = null;
+      try {
+        publish();
+      } catch (error) {
+        publicationFailure = { error };
+      }
+    }
     this.#active = false;
     try {
       leaveSelectionScope();
@@ -97,6 +120,9 @@ export class MembershipTransaction {
       if (this.#disposeDeferred && this.#canRunDeferredDispose()) {
         this.runDeferredDispose(propagateDisposeFailure);
       }
+    }
+    if (publicationFailure !== undefined && propagateDisposeFailure) {
+      throw publicationFailure.error;
     }
   }
 

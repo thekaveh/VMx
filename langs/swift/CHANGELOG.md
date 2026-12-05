@@ -298,6 +298,18 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   same race was fixed in C# by #1344). Before, two closes at once could leave the
   level above zero, which suppressed later change notices.
 
+- Nested structural calls during publication are refused (ADR-0264, ADR-0266,
+  #1915, `GRP-018`, `COMP-055`). Every structural mutator of `CompositeVM` and
+  `GroupVM`, `move` included, holds the membership transaction through its
+  publication. A structural call on the same container made by a subscriber, or
+  from another thread during that publication, fails before it changes anything:
+  the throwing forms throw `ContainerOwnershipError.attachmentFailed`, and
+  `remove(_:)` returns `false`. Before, `move` held no transaction, so a nested
+  `remove` published ahead of the outer `move`, and a batch `Reset` was published
+  with no transaction open, with the same inversion. A batch `Reset` that
+  completes while a transaction is open on its container now waits for that
+  transaction to end.
+
 - A cancelled delayed action releases the captures it holds when it is cancelled,
   not at its due time. This covers `DelayedTask` and the notification timers
   (#2324). Before, a cancelled action stayed alive in the scheduler until its

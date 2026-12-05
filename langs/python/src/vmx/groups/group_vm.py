@@ -31,6 +31,7 @@ from vmx.collections import BatchUpdateHandle, CollectionChangedEvent
 from vmx.components._container_helpers import (
     attach_late_start_locked,
     auto_construct_attached,
+    claim_deferred_batch_reset,
     compensate_auto_construct,
     construct_walk,
     deliver_collection_changed,
@@ -134,6 +135,8 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         self._batch_dirty: bool = False
         # Guards the depth and the dirty flag; never held while delivering.
         self._batch_lock: Lock = Lock()
+        # Batch Resets deferred behind an open membership transaction (ADR-0266).
+        self._deferred_batch_resets: int = 0
         self._dispose_requested: bool = False
         self._dispose_deferred: bool = False
         self._membership_transaction_active: bool = False
@@ -414,16 +417,25 @@ class GroupVM(Generic[VM], _ComponentVMBase):
     append = add
 
     def remove(self, item: VM) -> bool:
-        """Remove first occurrence of *item*. Returns True if removed."""
-        with self._membership_gate:
-            self._require_child_admission()
-            idx = next((i for i, child in enumerate(self._children) if child is item), -1)
-            if idx < 0:
-                return False
-            removed = self._remove_at_locked(idx)
-        self._emit_collection_changed(
-            CollectionChangedEvent(action="remove", old_items=(removed,), old_index=idx)
-        )
+        """Remove first occurrence of *item*. Returns True if removed.
+
+        Holds the membership transaction through publication (ADR-0264).
+        """
+        self._begin_membership_transaction()
+        succeeded = False
+        try:
+            with self._membership_gate:
+                idx = next((i for i, child in enumerate(self._children) if child is item), -1)
+                if idx < 0:
+                    succeeded = True
+                    return False
+                removed = self._remove_at_locked(idx)
+            self._emit_collection_changed(
+                CollectionChangedEvent(action="remove", old_items=(removed,), old_index=idx)
+            )
+            succeeded = True
+        finally:
+            self._end_membership_transaction(propagate_dispose_failure=succeeded)
         return True
 
     def remove_at(self, index: int) -> None:
@@ -431,46 +443,67 @@ class GroupVM(Generic[VM], _ComponentVMBase):
 
         The emitted ``old_index`` is the actual removal position; a negative
         index counts from the end (mirrors :meth:`insert` and
-        ``ObservableList.remove_at``).
+        ``ObservableList.remove_at``). Holds the membership transaction through
+        publication (ADR-0264).
         """
         _reject_bool_index(index)
-        with self._membership_gate:
-            resolved_index = index + len(self._children) if index < 0 else index
-            self._require_child_admission()
-            item = self._remove_at_locked(index)
-        self._emit_collection_changed(
-            CollectionChangedEvent(action="remove", old_items=(item,), old_index=resolved_index)
-        )
+        self._begin_membership_transaction()
+        succeeded = False
+        try:
+            with self._membership_gate:
+                resolved_index = index + len(self._children) if index < 0 else index
+                item = self._remove_at_locked(index)
+            self._emit_collection_changed(
+                CollectionChangedEvent(action="remove", old_items=(item,), old_index=resolved_index)
+            )
+            succeeded = True
+        finally:
+            self._end_membership_transaction(propagate_dispose_failure=succeeded)
 
     def clear(self) -> None:
-        """Remove all children."""
-        with self._membership_gate:
-            self._require_child_admission()
-            for child in self._children:
-                if child._parent is self._as_parent():
-                    child._set_parent(None)
-            self._children.clear()
-        self._emit_collection_changed(CollectionChangedEvent(action="reset"))
+        """Remove all children. Holds the membership transaction through publication (ADR-0264)."""
+        self._begin_membership_transaction()
+        succeeded = False
+        try:
+            with self._membership_gate:
+                for child in self._children:
+                    if child._parent is self._as_parent():
+                        child._set_parent(None)
+                self._children.clear()
+            self._emit_collection_changed(CollectionChangedEvent(action="reset"))
+            succeeded = True
+        finally:
+            self._end_membership_transaction(propagate_dispose_failure=succeeded)
 
     def move(self, from_index: int, to_index: int) -> None:
-        """Move an existing peer to its final index without rewiring it."""
-        with self._membership_gate:
-            self._require_child_admission()
-            self._validate_move_index(from_index)
-            self._validate_move_index(to_index)
-            if from_index == to_index:
-                return
-            item = self._children.pop(from_index)
-            self._children.insert(to_index, item)
-        self._emit_collection_changed(
-            CollectionChangedEvent(
-                action="move",
-                new_items=(item,),
-                new_index=to_index,
-                old_items=(item,),
-                old_index=from_index,
+        """Move an existing peer to its final index without rewiring it.
+
+        Move is a membership change (chapter 07 §1.1), so it holds the membership
+        transaction through publication (ADR-0264).
+        """
+        self._begin_membership_transaction()
+        succeeded = False
+        try:
+            with self._membership_gate:
+                self._validate_move_index(from_index)
+                self._validate_move_index(to_index)
+                if from_index == to_index:
+                    succeeded = True
+                    return
+                item = self._children.pop(from_index)
+                self._children.insert(to_index, item)
+            self._emit_collection_changed(
+                CollectionChangedEvent(
+                    action="move",
+                    new_items=(item,),
+                    new_index=to_index,
+                    old_items=(item,),
+                    old_index=from_index,
+                )
             )
-        )
+            succeeded = True
+        finally:
+            self._end_membership_transaction(propagate_dispose_failure=succeeded)
 
     def _remove_at_locked(self, index: int) -> VM:
         item = self._children[index]
@@ -666,13 +699,26 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         caller frame handles, such as an ``except`` block or the child walk
         around an on_destruct hook (#1152). A failed operation keeps its own
         error as the first failure (spec/06 §4.2).
+
+        A batch Reset deferred behind this transaction is raised first, while
+        the transaction is still held (ADR-0266). A failure of that Reset is
+        raised only when the operation succeeded, as a deferred dispose is.
         """
-        with self._membership_condition:
-            self._release_membership_transaction_locked()
-            # The deferral stays set until dispose() admits it, so no other
-            # thread's transaction starts between this release and dispose(),
-            # as in CompositeVM (#1064, #1153).
-            dispose = self._dispose_deferred
+        reset_failure: BaseException | None = None
+        while True:
+            with self._membership_condition:
+                if not claim_deferred_batch_reset(self):
+                    self._release_membership_transaction_locked()
+                    # The deferral stays set until dispose() admits it, so no other
+                    # thread's transaction starts between this release and dispose(),
+                    # as in CompositeVM (#1064, #1153).
+                    dispose = self._dispose_deferred
+                    break
+            try:
+                self._deliver_collection_changed(CollectionChangedEvent(action="reset"))
+            except BaseException as error:
+                if reset_failure is None:
+                    reset_failure = error
         # Closes the scope after the gate is released: a queued Select and
         # Deselect notification runs with no container lock held (ADR-0242).
         try:
@@ -684,6 +730,8 @@ class GroupVM(Generic[VM], _ComponentVMBase):
                 except BaseException:
                     if propagate_dispose_failure:
                         raise
+        if reset_failure is not None and propagate_dispose_failure:
+            raise reset_failure
 
     def _on_dispose(self) -> None:
         subject = self._collection_changed_subject

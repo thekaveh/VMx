@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Specialized;
+using System.Runtime.ExceptionServices;
 using VMx.Collections;
 using VMx.Components;
 using VMx.Internal;
@@ -38,6 +39,8 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     private HashSet<IComponentVM>? _populationJoined;
     private int _disposeRequested;
     private bool _disposeDeferred;
+    // A batch close's Reset that found the transaction open (ADR-0266).
+    private bool _batchResetPending;
     private bool _membershipTransactionActive;
     private int _membershipTransactionOwnerThreadId;
     private readonly object _membershipGate = new();
@@ -96,7 +99,7 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
         ChildOrder destructOrder)
         : base(name, hint, hub, dispatcher, onConstruct, onDestruct)
     {
-        _batch = new ContainerBatch(DeliverCollectionChanged, CanPublishCollectionChange);
+        _batch = new ContainerBatch(DeliverCollectionChanged, DeliverBatchReset);
         _autoConstructOnAdd = autoConstructOnAdd;
         _destructOrder = destructOrder;
     }
@@ -362,18 +365,32 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     /// <inheritdoc/>
     public bool Remove(VM item)
     {
-        VM removed;
-        int idx;
-        lock (_membershipGate)
+        // Holds the transaction through publication (spec/07 §1.1, ADR-0264).
+        BeginMembershipTransaction();
+        bool found = false;
+        try
         {
-            EnsureChildAdmission();
-            idx = _children.FindIndex(candidate => ReferenceEquals(candidate, item));
-            if (idx < 0) return false;
-            removed = RemoveAtLocked(idx);
+            int idx;
+            VM? removed = null;
+            lock (_membershipGate)
+            {
+                idx = _children.FindIndex(candidate => ReferenceEquals(candidate, item));
+                if (idx >= 0) removed = RemoveAtLocked(idx);
+            }
+            if (removed is not null)
+            {
+                found = true;
+                RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
+                    NotifyCollectionChangedAction.Remove, removed, idx));
+            }
         }
-        RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
-            NotifyCollectionChangedAction.Remove, removed, idx));
-        return true;
+        catch
+        {
+            EndMembershipTransaction(propagateDisposeFailure: false);
+            throw;
+        }
+        EndMembershipTransaction();
+        return found;
     }
 
     /// <inheritdoc/>
@@ -450,47 +467,77 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     /// <inheritdoc/>
     public void Move(int fromIndex, int toIndex)
     {
-        VM item;
-        lock (_membershipGate)
+        // Holds the transaction through publication (spec/07 §1.1, ADR-0264).
+        BeginMembershipTransaction();
+        try
         {
-            EnsureChildAdmission();
-            ValidateMoveIndex(fromIndex, nameof(fromIndex));
-            ValidateMoveIndex(toIndex, nameof(toIndex));
-            if (fromIndex == toIndex) return;
-            item = _children[fromIndex];
-            _children.RemoveAt(fromIndex);
-            _children.Insert(toIndex, item);
+            VM? moved = null;
+            lock (_membershipGate)
+            {
+                ValidateMoveIndex(fromIndex, nameof(fromIndex));
+                ValidateMoveIndex(toIndex, nameof(toIndex));
+                if (fromIndex != toIndex)
+                {
+                    moved = _children[fromIndex];
+                    _children.RemoveAt(fromIndex);
+                    _children.Insert(toIndex, moved);
+                }
+            }
+            if (moved is not null)
+                RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
+                    NotifyCollectionChangedAction.Move, moved, toIndex, fromIndex));
         }
-        RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
-            NotifyCollectionChangedAction.Move, item, toIndex, fromIndex));
+        catch
+        {
+            EndMembershipTransaction(propagateDisposeFailure: false);
+            throw;
+        }
+        EndMembershipTransaction();
     }
 
     /// <inheritdoc/>
     public void RemoveAt(int index)
     {
-        VM item;
-        lock (_membershipGate)
+        // Holds the transaction through publication (spec/07 §1.1, ADR-0264).
+        BeginMembershipTransaction();
+        try
         {
-            EnsureChildAdmission();
-            item = RemoveAtLocked(index);
+            VM item;
+            lock (_membershipGate) item = RemoveAtLocked(index);
+            RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
+                NotifyCollectionChangedAction.Remove, item, index));
         }
-        RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
-            NotifyCollectionChangedAction.Remove, item, index));
+        catch
+        {
+            EndMembershipTransaction(propagateDisposeFailure: false);
+            throw;
+        }
+        EndMembershipTransaction();
     }
 
     /// <inheritdoc/>
     public void Clear()
     {
-        lock (_membershipGate)
+        // Holds the transaction through publication (spec/07 §1.1, ADR-0264).
+        BeginMembershipTransaction();
+        try
         {
-            EnsureChildAdmission();
-            foreach (var child in _children)
-                if (ReferenceEquals(child.GetParent(), this))
-                    child.SetParent(null);
-            _children.Clear();
+            lock (_membershipGate)
+            {
+                foreach (var child in _children)
+                    if (ReferenceEquals(child.GetParent(), this))
+                        child.SetParent(null);
+                _children.Clear();
+            }
+            RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
+                NotifyCollectionChangedAction.Reset));
         }
-        RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
-            NotifyCollectionChangedAction.Reset));
+        catch
+        {
+            EndMembershipTransaction(propagateDisposeFailure: false);
+            throw;
+        }
+        EndMembershipTransaction();
     }
 
     /// <summary>
@@ -523,11 +570,49 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     /// </summary>
     private bool CanPublishCollectionChange()
     {
+        lock (_membershipGate) return CanPublishCollectionChangeLocked();
+    }
+
+    private bool CanPublishCollectionChangeLocked()
+        => Volatile.Read(ref _disposeRequested) == 0 && !_disposeDeferred && !IsDisposed();
+
+    /// <summary>
+    /// Delivers the outermost batch close's <c>Reset</c> while the membership
+    /// transaction is held through its publication (spec/07 §5, ADR-0266). With a
+    /// transaction already open, the <c>Reset</c> waits: that transaction delivers
+    /// it before it ends. A group whose disposal is requested or deferred delivers
+    /// nothing.
+    /// </summary>
+    private void DeliverBatchReset(NotifyCollectionChangedEventArgs args)
+    {
         lock (_membershipGate)
         {
-            if (Volatile.Read(ref _disposeRequested) != 0 || _disposeDeferred) return false;
+            if (!CanPublishCollectionChangeLocked()) return;
+            if (_membershipTransactionActive)
+            {
+                _batchResetPending = true;
+                return;
+            }
+            BeginMembershipTransactionLocked();
         }
-        return !IsDisposed();
+        try { DeliverCollectionChanged(args); }
+        catch
+        {
+            EndMembershipTransaction(propagateDisposeFailure: false);
+            throw;
+        }
+        EndMembershipTransaction();
+    }
+
+    /// <summary>Takes a deferred batch <c>Reset</c>; false when none remains to deliver.</summary>
+    private bool TakeDeferredBatchReset()
+    {
+        lock (_membershipGate)
+        {
+            if (!_batchResetPending) return false;
+            _batchResetPending = false;
+            return CanPublishCollectionChangeLocked();
+        }
     }
 
     private LateChildStarts.Record? AttachLateStartLocked(VM item)
@@ -857,6 +942,13 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
 
     private void EndMembershipTransaction(bool propagateDisposeFailure = true)
     {
+        // A batch Reset that completed while this transaction was open is
+        // published before the transaction is released (ADR-0266).
+        ExceptionDispatchInfo? resetFailure = null;
+        while (TakeDeferredBatchReset())
+            FirstFailure.Capture(ref resetFailure,
+                () => DeliverCollectionChanged(new NotifyCollectionChangedEventArgs(
+                    NotifyCollectionChangedAction.Reset)));
         bool dispose;
         lock (_membershipGate)
         {
@@ -877,6 +969,7 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
                 catch when (!propagateDisposeFailure) { }
             }
         }
+        if (propagateDisposeFailure) resetFailure?.Throw();
     }
 
     private VM RemoveAtLocked(int index)

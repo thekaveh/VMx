@@ -104,6 +104,12 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Fixed
 
+- A structural call on a group or composite made during that container's own
+  publication is refused with `OwnershipTransactionInProgress` before it changes
+  anything. Every structural mutator holds the membership transaction through
+  its publication, and a batch's outermost `Reset` is sent under the transaction,
+  or after the open one ends (ADR-0264, ADR-0266, #1915, GRP-018, COMP-055).
+
 - The `TokenPagedComposition` rustdoc of `load_next()` and `refresh()` states
   that a failed load or refresh is discarded outside a reentrant context, until
   #1894 decides the route (ADR-0261, #2290). No behavior changes.

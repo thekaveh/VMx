@@ -2760,6 +2760,28 @@ child ends `Destructed` with no parent
 
 > Normatively defined in `06-composite-vm.md §4.2`. See ADR-0218.
 
+### COMP-055 — A nested structural call during publication is refused, and a batch Reset waits
+
+Per spec/06-composite-vm.md §4.1 and §4.2, and ADR-0264 and ADR-0266.
+
+**Given** a `CompositeVM<VM>` `p` with constructed children `X`, `Y` and `W`, in that order
+**And** a subscriber to `p.CollectionChanged` that, on the first event of `p.Move(0, 2)`,
+calls `p.Remove(W)` and records the error
+**When** `p.Move(0, 2)` is called
+**Then** the nested `Remove` fails with the flavor's "membership transaction in progress"
+error, and `p` is unchanged
+**And** the hub receives one `Move` message, and a mirror that applies the hub messages in
+arrival order ends equal to `p`
+**Given** a batch scope on `p` with one `Move`, and a subscriber to the batch's `Reset`
+that calls `p.Remove(W)` and records the error
+**When** the batch is disposed while no membership transaction is open
+**Then** the `Reset` and its hub message are published under the transaction, and the nested
+`Remove` fails with the re-entrant error
+**Given** the same batch scope, and an added child `V` whose auto-construct hook disposes the batch
+**When** `p.Add(V)` is called
+**Then** the batch's `Reset` and its hub message wait until the add's transaction ends, and are
+published after the add's own `CollectionChanged` and hub message
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change
@@ -2993,6 +3015,28 @@ queued background scheduler that has not run yet
 `Destructed`, with no parent
 
 > Normatively defined in `07-group-vm.md §1.1`. See ADR-0218.
+
+### GRP-018 — A nested structural call during publication is refused, and a batch Reset waits
+
+Per spec/07-group-vm.md §1.1 and §5, and ADR-0264 and ADR-0266.
+
+**Given** a `GroupVM<VM>` `g` with constructed children `X`, `Y` and `W`
+**And** a subscriber to `g.CollectionChanged` that, on the first event of each of `g.Remove(X)`,
+`g.RemoveAt(0)`, `g.Clear()` and `g.Move(0, 2)`, calls `g.Remove(W)` and records the error
+**When** each of those four mutators is called, on a fresh `g` each time
+**Then** each nested `Remove` fails with the flavor's "membership transaction in progress" error,
+and `g` is unchanged by it
+**And** the hub receives the outer change's message only, and a mirror that applies the hub
+messages in arrival order ends equal to `g`
+**Given** a batch scope on `g` with one `Move`, and a subscriber to the batch's `Reset`
+that calls `g.Remove(W)` and records the error
+**When** the batch is disposed while no membership transaction is open
+**Then** the `Reset` and its hub message are published under the transaction, and the nested
+`Remove` fails with the re-entrant error
+**Given** the same batch scope, and an added child `V` whose auto-construct hook disposes the batch
+**When** `g.Add(V)` is called
+**Then** the batch's `Reset` and its hub message wait until the add's transaction ends, and are
+published after the add's own `CollectionChanged` and hub message
 
 ______________________________________________________________________
 

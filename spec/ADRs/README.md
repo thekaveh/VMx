@@ -280,6 +280,7 @@ cross-references each ADR carries.
 | [0263](0263-reconstruct-failure-reaches-the-caller.md)                              | How a failed built-in reconstruct reaches its caller in Swift and Rust                                                | 3.30.0       | Accepted                                                                                            |
 | [0264](0264-nested-structural-calls-during-container-publication.md)                | Nested structural calls during container publication                                                                  | 3.30.0       | Accepted (Option A)                                                                                 |
 | [0265](0265-reconstruct-failure-channel-spec-text.md)                               | Spec text and conformance for the reconstruct failure channel                                                         | 3.30.0       | Accepted                                                                                            |
+| [0266](0266-batch-reset-and-nested-publication.md)                                  | A batch Reset waits for an open membership transaction                                                                | 3.30.0       | Accepted                                                                                            |
 
 ### 1.1 Consolidation opportunities (informative — VMX-120)
 

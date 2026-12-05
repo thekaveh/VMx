@@ -24,6 +24,7 @@ from vmx.collections import BatchUpdateHandle, CollectionChangedEvent
 from vmx.components._container_helpers import (
     attach_late_start_locked,
     auto_construct_attached,
+    claim_deferred_batch_reset,
     compensate_auto_construct,
     construct_walk,
     deliver_collection_changed,
@@ -137,6 +138,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         self._batch_dirty: bool = False
         # Guards the depth and the dirty flag; never held while delivering.
         self._batch_lock: Lock = Lock()
+        # Batch Resets deferred behind an open membership transaction (ADR-0266).
+        self._deferred_batch_resets: int = 0
         self._dispose_requested: bool = False
         self._dispose_deferred: bool = False
         self._active_current_publications: int = 0
@@ -735,24 +738,34 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             self._end_membership_transaction(propagate_dispose_failure=succeeded)
 
     def move(self, from_index: int, to_index: int) -> None:
-        """Move an existing child to its final index without rewiring it."""
-        with self._membership_gate:
-            self._require_child_admission()
-            self._validate_move_index(from_index)
-            self._validate_move_index(to_index)
-            if from_index == to_index:
-                return
-            item = self._children.pop(from_index)
-            self._children.insert(to_index, item)
-        self._emit_collection_changed(
-            CollectionChangedEvent(
-                action="move",
-                new_items=(item,),
-                new_index=to_index,
-                old_items=(item,),
-                old_index=from_index,
+        """Move an existing child to its final index without rewiring it.
+
+        Move is a membership change (spec/06 §4.2), so it holds the membership
+        transaction through publication (ADR-0264).
+        """
+        self._begin_membership_transaction()
+        succeeded = False
+        try:
+            with self._membership_gate:
+                self._validate_move_index(from_index)
+                self._validate_move_index(to_index)
+                if from_index == to_index:
+                    succeeded = True
+                    return
+                item = self._children.pop(from_index)
+                self._children.insert(to_index, item)
+            self._emit_collection_changed(
+                CollectionChangedEvent(
+                    action="move",
+                    new_items=(item,),
+                    new_index=to_index,
+                    old_items=(item,),
+                    old_index=from_index,
+                )
             )
-        )
+            succeeded = True
+        finally:
+            self._end_membership_transaction(propagate_dispose_failure=succeeded)
 
     def copy_to(self, target: list[VM], array_index: int) -> None:
         """Copy children into *target* starting at *array_index*.
@@ -1035,13 +1048,27 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         caller frame handles, such as an ``except`` block or the child walk
         around an on_destruct hook (#1152). A failed operation keeps its own
         error as the first failure (spec/06 §4.2).
+
+        A batch Reset deferred behind this transaction is raised first, while
+        the transaction is still held (ADR-0266). A failure of that Reset is
+        raised only when the operation succeeded, as a deferred dispose is.
         """
-        with self._membership_condition:
-            self._release_membership_transaction_locked()
-            self._transaction_staged = False
-            # The deferral stays set until dispose() admits it, so no transaction
-            # or selection starts between this release and dispose() (#1064).
-            dispose = self._dispose_deferred and self._active_current_publications == 0
+        reset_failure: BaseException | None = None
+        while True:
+            with self._membership_condition:
+                # The transaction ends, so no staged change remains uncommitted.
+                self._transaction_staged = False
+                if not claim_deferred_batch_reset(self):
+                    self._release_membership_transaction_locked()
+                    # The deferral stays set until dispose() admits it, so no transaction
+                    # or selection starts between this release and dispose() (#1064).
+                    dispose = self._dispose_deferred and self._active_current_publications == 0
+                    break
+            try:
+                self._deliver_collection_changed(CollectionChangedEvent(action="reset"))
+            except BaseException as error:
+                if reset_failure is None:
+                    reset_failure = error
         # Closes the scope after the gate is released: a queued Select and
         # Deselect notification runs with no container lock held (ADR-0242).
         try:
@@ -1053,6 +1080,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 except BaseException:
                     if propagate_dispose_failure:
                         raise
+        if reset_failure is not None and propagate_dispose_failure:
+            raise reset_failure
 
     def _end_current_publication(self, *, propagate_dispose_failure: bool) -> None:
         with self._membership_condition:

@@ -82,13 +82,16 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   #populated = false;
   /** Collects the children population started constructing (see `_onConstruct`). */
   #populationJoined: Set<ComponentVMBase> | null = null;
-  readonly #batch = new ContainerBatch((event) => this.#deliverCollectionChanged(event));
   readonly #currentSelector: ((xs: Iterable<VM>) => VM | null) | null;
   readonly #onCurrentChanged: ((vm: VM | null) => void) | null;
   /** The membership transaction flags and guards, shared with GroupVM. */
   readonly #membership = new MembershipTransaction(
     () => this.dispose(),
     () => this.#activeCurrentPublications === 0,
+  );
+  readonly #batch = new ContainerBatch(
+    (event) => this.#deliverCollectionChanged(event),
+    this.#membership,
   );
   /**
    * True while this composite's own membership transaction is uncommitted: a
@@ -481,21 +484,32 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   move(fromIndex: number, toIndex: number): void {
-    this.#membership.requireAdmission();
-    fromIndex = this._validateMoveIndex(fromIndex);
-    toIndex = this._validateMoveIndex(toIndex);
-    if (fromIndex === toIndex) return;
+    this.#membership.begin();
+    try {
+      fromIndex = this._validateMoveIndex(fromIndex);
+      toIndex = this._validateMoveIndex(toIndex);
+    } catch (error) {
+      this.#membership.end(false);
+      throw error;
+    }
+    if (fromIndex === toIndex) {
+      this.#membership.end();
+      return;
+    }
     const item = this.at(fromIndex);
     this._children.splice(fromIndex, 1);
     this._children.splice(toIndex, 0, item);
-    this._emitCollectionChanged(
-      makeCollectionChangedEvent("move", {
-        newItems: [item],
-        newIndex: toIndex,
-        oldItems: [item],
-        oldIndex: fromIndex,
-      }),
-    );
+    this.#publishCommittedMembership([
+      () =>
+        this._emitCollectionChanged(
+          makeCollectionChangedEvent("move", {
+            newItems: [item],
+            newIndex: toIndex,
+            oldItems: [item],
+            oldIndex: fromIndex,
+          }),
+        ),
+    ]);
   }
 
   // ── Batch updates (spec/06-composite-vm.md §4.1) ──
