@@ -16,10 +16,11 @@ contract lives at
 [`spec/proposals/2026-05-29-notes-showcase-scenario.md`](../../../../spec/proposals/2026-05-29-notes-showcase-scenario.md);
 this README documents how the Textual implementation maps onto it.
 
-The package is strictly partitioned into `models/`, `viewmodels/`, and
-`views/`. Widget classes in `views/` expose only `compose()` /
-`on_mount()` / one-statement `action_*()` methods — enforced by
-`tools/check-textual-views.py`.
+The package is strictly partitioned into `models/`, `messages/`, `viewmodels/`,
+and `views/`. Widget classes in `views/` may define only the lifecycle hooks
+(`__init__`, `compose`, `on_mount`, `on_unmount`, `render`,
+`get_default_screen`), one-statement `action_*` and `on_*` handlers, and no
+direct hub subscription. `tools/check-textual-views.py` enforces this.
 
 ## 1. Run
 

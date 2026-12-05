@@ -58,6 +58,9 @@ repos:
     hooks:
       - id: mdformat
         # spec/ and docs/ Markdown plus the six release CHANGELOGs (#1391).
+        # Scope (#2388): other Markdown, such as AGENTS.md, README files and tools/README.md,
+        # is not checked by this hook and is formatted by hand. tools/tests/test_mdformat_scope.py
+        # asserts this scope.
         files: ^((spec|docs)/.*|(langs/[^/]+|packages/react)/CHANGELOG)\.md$
         # mdformat rewrites indented Material tab content into standalone fenced
         # blocks, which builds but renders as separate single-tab groups.

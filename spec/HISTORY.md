@@ -695,6 +695,8 @@ carries consumer node data, and a Rust token read holds no lock while
 factory on the first construct, and Rust containers own their registered
 members.
 
+ADR-0264 decides how a structural call on a container during its own publication behaves. Option A is chosen: the call fails before it mutates anything, and the publication is not changed.
+
 v3.30.0 also clarifies lifecycle and container behavior. A cross-thread
 container disposal that would close a wait cycle defers to the transaction
 owner, and each threaded flavor records its blocking waits in one wait-for
@@ -906,3 +908,10 @@ flavor destructs the items that the operation constructed, in reverse order,
 publishes no notification, and reports the failure once through its command. A
 failed compensation is the rollback failure. Rust's pager had committed the page
 and dropped the error; it now returns the error.
+
+v3.30.0 also records how a nested structural call during a container's publication
+behaves (ADR-0264, #1915). Option A is chosen: the call fails before it mutates
+anything. No behavior changes in this release on account of it.
+v3.30.0 also records how a failed built-in reconstruct reaches its caller in Swift and
+Rust (ADR-0263, #1920). Option B is chosen: a command-level error channel. No behavior
+changes in this release on account of it, because the implementation lands later.
