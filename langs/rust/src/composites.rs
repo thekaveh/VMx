@@ -800,7 +800,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             ComponentCommands::with_liveness(&core, alive, move || {
                 let (Some(commands), Some(ownership)) = (table.upgrade(), ownership.registration())
                 else {
-                    return;
+                    return Ok(());
                 };
                 let composite = Self {
                     core: command_core.clone(),
@@ -821,7 +821,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                     selection: selection.clone(),
                     population: Arc::clone(&population),
                 };
-                let _ = composite.reconstruct();
+                composite.reconstruct()
             })
         });
         Self {

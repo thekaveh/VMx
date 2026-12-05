@@ -913,6 +913,23 @@ transaction of `P` is held (ADR-0242)
 **Then** `C.SelectCommand` notifies, and its subscriber reads `false`
 **And** the subscriber can read or change `P` while it runs, as above
 
+### CVM-012 — A failed reconstruct is reported once on the command's channel
+
+Per spec/05-component-vm.md §5, and ADR-0263.
+
+**Given** a constructed component `V` whose `onConstruct` hook raises on its second call
+**When** `V.ReconstructCommand` is executed
+**Then** in C#, Python and TypeScript the hook's error leaves `Execute`
+**And** in Swift and Rust, `Execute` returns normally, and a subscriber to the command's
+error channel (Swift `errors`, Rust `error_stream()`) receives the hook's error exactly once
+**And** `V.Status` is `Destructed`
+**Given** a composite `P` with a constructed child `A` whose `onConstruct` hook raises on its second call
+**When** `P.ReconstructCommand` is executed
+**Then** the same outcome holds for `P`, with the error reported once for that execution
+**Given** a constructed component `W` whose hooks succeed
+**When** `W.ReconstructCommand` is executed
+**Then** no error leaves `Execute` and the command's error channel reports nothing
+
 ______________________________________________________________________
 
 ## 8. CompositeVM (`COMP-NNN`)

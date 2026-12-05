@@ -107,6 +107,7 @@ mod conformance {
     #[cfg(feature = "test-seams")]
     mod recompute_wait_cycle;
     mod reconstruct_command_parity;
+    mod reconstruct_failure_channel;
     mod reconstruct_settle;
     mod reverse_destruct_order;
     mod search_filter;

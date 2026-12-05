@@ -245,6 +245,16 @@ and disposal boundary. Modeled composites and `FormVM` do not gain the operation
 | `SelectPreviousCommand` | always `false` (see below) | no-op           |
 | `ReconstructCommand`    | `can_reconstruct()`        | `reconstruct()` |
 
+`ReconstructCommand` reports a failure of its synchronous `reconstruct()` on the
+failure channel of its flavor, once per failed execution. C#, Python and TypeScript
+raise the failure out of `Execute`. In Swift and Rust, `Execute` returns normally,
+and the command's error channel carries the failure: Swift `RelayCommand.errors` and
+Rust `RelayCommand::error_stream()`. A successful `reconstruct()` reports nothing on
+any channel. In every flavor the VM rolls back as chapter 02 §2.5 states. In Swift,
+a construct phase that runs after a background child settles reports its failure on
+the same channel. In Rust, that failure stays on `background_errors()` (chapter 11
+§4). ADR-0263 records the decision, and ADR-0009 §2.38 records the flavor difference.
+
 All five commands raise `CanExecuteChanged` on every relevant `Status` change of
 the VM (via a trigger derived from `Status`); consumers re-read `CanExecute`
 (chapter 04 §4).
@@ -439,6 +449,7 @@ behavior of each ID.
 | `CVM-007`..`CVM-009`   | §2.3 dual-channel property notification helper                      |
 | `CVM-010`              | §3.3 explicit model republish                                       |
 | `CVM-011`              | §5 built-in commands, §6.1 `Parent` back-reference                  |
+| `CVM-012`              | §5 built-in commands, `ReconstructCommand` failure channel          |
 | `EXP-001`..`EXP-004`   | §8 `IExpandable` integration                                        |
 | `EXP-006`..`EXP-008`   | §8.1 expansion commands                                             |
 | `DISP-007`..`DISP-013` | §2.2 hub exposure and owned-resource registration (chapter 02 §2.3) |

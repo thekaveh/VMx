@@ -699,6 +699,8 @@ ADR-0262 bounds a notification's remaining time by its lifespan and clamps its o
 
 ADR-0264 decides how a structural call on a container during its own publication behaves. Option A is chosen: the call fails before it mutates anything, and the publication is not changed.
 
+ADR-0265 writes the reconstruct failure channel of ADR-0263 into the spec. Chapter 05 §5 and the new `CVM-012` ID state it, and ADR-0009 §2.38 records the flavor difference. The spec version stays at 3.30.0.
+
 v3.30.0 also clarifies lifecycle and container behavior. A cross-thread
 container disposal that would close a wait cycle defers to the transaction
 owner, and each threaded flavor records its blocking waits in one wait-for

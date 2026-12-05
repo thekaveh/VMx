@@ -209,7 +209,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
             ComponentCommands::with_liveness(&core, alive, move || {
                 let (Some(commands), Some(ownership)) = (table.upgrade(), ownership.registration())
                 else {
-                    return;
+                    return Ok(());
                 };
                 let group = Self {
                     core: command_core.clone(),
@@ -225,7 +225,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
                     membership_transaction_control: Arc::clone(&membership_transaction_control),
                     population: Arc::clone(&population),
                 };
-                let _ = group.reconstruct();
+                group.reconstruct()
             })
         });
         Self {
