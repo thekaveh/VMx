@@ -4475,11 +4475,37 @@ impl<D: Dispatcher> ComponentCore<D> {
         F: FnOnce() -> VmxResult<()>,
     {
         let _release = ReleaseSettleWaiters(self);
-        self.transition_with_body(operation, action)
+        self.transition_with_body(operation, || Ok(()), action)
     }
 
-    fn transition_with_body<F>(&self, operation: LifecycleOperation, action: F) -> VmxResult<()>
+    /// Runs `prelude` once the transition has started and before the hook,
+    /// then the hook and `action` as [`Self::transition_with`] does. A failed
+    /// hook rolls back `Status` only: what `prelude` committed stays. The
+    /// composite destruct clear is a prelude, so a failed destruct hook
+    /// leaves `Current` cleared (spec/06 §5, ADR-0173). A failure of the hook
+    /// or `action` is returned before a failure of `prelude`.
+    pub(crate) fn transition_with_prelude<P, F>(
+        &self,
+        operation: LifecycleOperation,
+        prelude: P,
+        action: F,
+    ) -> VmxResult<()>
     where
+        P: FnOnce() -> VmxResult<()>,
+        F: FnOnce() -> VmxResult<()>,
+    {
+        let _release = ReleaseSettleWaiters(self);
+        self.transition_with_body(operation, prelude, action)
+    }
+
+    fn transition_with_body<P, F>(
+        &self,
+        operation: LifecycleOperation,
+        prelude: P,
+        action: F,
+    ) -> VmxResult<()>
+    where
+        P: FnOnce() -> VmxResult<()>,
         F: FnOnce() -> VmxResult<()>,
     {
         let hub = lock(&self.inner).hub.clone();
@@ -4618,13 +4644,16 @@ impl<D: Dispatcher> ComponentCore<D> {
         }
 
         let execution = catch_unwind(AssertUnwindSafe(|| {
+            let prelude_result = prelude();
             let hook_result = hook.map(|hook| (lock(&hook))()).unwrap_or(Ok(()));
             let action_allowed = operation == LifecycleOperation::Dispose || {
                 let inner = lock(&self.inner);
                 inner.transition_generation == generation
                     && inner.status != ConstructionStatus::Disposed
             };
-            hook_result.and_then(|_| if action_allowed { action() } else { Ok(()) })
+            hook_result
+                .and_then(|_| if action_allowed { action() } else { Ok(()) })
+                .and(prelude_result)
         }));
         let deferred_disposal = if operation == LifecycleOperation::Dispose {
             false

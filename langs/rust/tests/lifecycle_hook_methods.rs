@@ -180,3 +180,51 @@ fn forwarding_composite_vm_forwards_the_hooks_to_the_wrapped_composite() {
     wrapper.dispose().unwrap();
     assert_eq!(take(&log), ["Disposed", "on_dispose"]);
 }
+
+/// A failed destruct hook rolls `CompositeVm` back to `Constructed` and keeps
+/// the destruct clear: `current` stays `None` (spec/06 §5, ADR-0173, #2340).
+#[test]
+fn a_failing_destruct_hook_keeps_the_composite_destruct_clear() {
+    let hub = MessageHub::new();
+    let composite = CompositeVm::<ComponentVm<&'static str>>::with_services(
+        "composite",
+        hub.clone(),
+        NullDispatcher::new(),
+    );
+    let a = ComponentVm::with_model("a", "a", hub.clone(), NullDispatcher::new());
+    let b = ComponentVm::with_model("b", "b", hub.clone(), NullDispatcher::new());
+    composite.add(a.clone()).unwrap();
+    composite.add(b).unwrap();
+    let observed: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&observed);
+    composite.on_current_changed(move |vm| {
+        sink.lock()
+            .unwrap()
+            .push(vm.map(|vm| vm.name().to_string()));
+    });
+    let fail = Arc::new(Mutex::new(true));
+    let gate = Arc::clone(&fail);
+    composite.on_destruct(move || {
+        if *gate.lock().unwrap() {
+            Err(VmxError::Other("destruct hook failed".to_string()))
+        } else {
+            Ok(())
+        }
+    });
+    composite.construct().unwrap();
+    composite.set_current(Some(a.clone())).unwrap();
+
+    assert_eq!(
+        composite.destruct(),
+        Err(VmxError::Other("destruct hook failed".to_string()))
+    );
+    assert_eq!(composite.status(), ConstructionStatus::Constructed);
+    assert!(composite.current().is_none());
+    assert!(!a.is_current());
+    assert_eq!(*observed.lock().unwrap(), vec![Some("a".to_string()), None]);
+
+    *fail.lock().unwrap() = false;
+    composite.destruct().unwrap();
+    assert_eq!(composite.status(), ConstructionStatus::Destructed);
+    assert!(composite.current().is_none());
+}

@@ -1627,14 +1627,19 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// that `on_current_changed(None)` requests is deferred until the clear's
     /// publication ends.
     pub fn destruct(&self) -> VmxResult<()> {
-        self.core.transition_with(LifecycleOperation::Destruct, || {
-            let cleared = self.selection.clear_for_destruct(&self.core);
-            for item in self.destruct_order.arrange(self.items()) {
-                self.core
-                    .transition_child(&item, LifecycleOperation::Destruct)?;
-            }
-            cleared
-        })
+        // The clear runs before the destruct hook, so a failed hook rolls
+        // back `Status` and leaves `Current` cleared (spec/06 §5, ADR-0173).
+        self.core.transition_with_prelude(
+            LifecycleOperation::Destruct,
+            || self.selection.clear_for_destruct(&self.core),
+            || {
+                for item in self.destruct_order.arrange(self.items()) {
+                    self.core
+                        .transition_child(&item, LifecycleOperation::Destruct)?;
+                }
+                Ok(())
+            },
+        )
     }
 
     /// Disposes all children and returns the first encountered error.
