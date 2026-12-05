@@ -4,7 +4,7 @@
 - **Date:** 2026-12-05
 - **Spec version:** 3.30.0 (chapter 04 §10.2; `CMD-022`)
 - **Extends:** [ADR-0056](0056-v3-async-command-cancellation.md) (async cancellation; the awaiter's cancellation after the body ends)
-- **Related:** [ADR-0195](0195-command-task-faults-reach-the-completion-observer.md) (task faults, §10.4), #1618, #731.
+- **Related:** [ADR-0195](0195-command-continuation-timing-order-and-thread.md) (task faults, §10.4), #1618, #731.
 
 ## 1. Context
 
