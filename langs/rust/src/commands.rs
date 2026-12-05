@@ -367,6 +367,7 @@ pub struct RelayCommand {
     disposed: Arc<Mutex<bool>>,
     can_execute_changed: MessageHub,
     _trigger_subscriptions: Arc<Vec<Subscription>>,
+    error_stream: CommandErrorStream,
 }
 
 impl RelayCommand {
@@ -390,18 +391,43 @@ impl RelayCommand {
         Self::with_action(Some(RelayAction::shared(move |()| action())))
     }
 
+    /// Creates a shared command whose `action` can fail. Each failed run is
+    /// published once on [`error_stream`](Self::error_stream), and a successful
+    /// run publishes nothing (ADR-0263).
+    pub(crate) fn new_reporting<F>(action: F) -> Self
+    where
+        F: Fn() -> VmxResult<()> + Send + Sync + 'static,
+    {
+        let error_stream = CommandErrorStream::new();
+        let sink = error_stream.clone();
+        let action = RelayAction::shared(move |()| {
+            if let Err(error) = action() {
+                sink.publish(error);
+            }
+        });
+        Self::with_error_stream(Some(action), error_stream)
+    }
+
     /// Creates an executable command with no action.
     pub fn noop() -> Self {
         Self::with_action(None)
     }
 
     fn with_action(action: Option<RelayAction<()>>) -> Self {
+        Self::with_error_stream(action, CommandErrorStream::new())
+    }
+
+    fn with_error_stream(
+        action: Option<RelayAction<()>>,
+        error_stream: CommandErrorStream,
+    ) -> Self {
         Self {
             action,
             predicate: None,
             disposed: Arc::new(Mutex::new(false)),
             can_execute_changed: MessageHub::new(),
             _trigger_subscriptions: Arc::new(Vec::new()),
+            error_stream,
         }
     }
 
@@ -436,6 +462,17 @@ impl RelayCommand {
         self.can_execute_changed.clone()
     }
 
+    /// Returns the stream of failed executions.
+    ///
+    /// A built-in reconstruct command publishes the failure of its
+    /// `reconstruct()` here, once per failed `execute`, and its `execute`
+    /// returns normally. A successful run and a relay command built from a
+    /// plain action publish nothing. The stream completes when the command is
+    /// disposed (ADR-0263).
+    pub fn error_stream(&self) -> CommandErrorStream {
+        self.error_stream.clone()
+    }
+
     /// Returns a fluent relay-command builder.
     pub fn builder() -> RelayCommandBuilder {
         RelayCommandBuilder::default()
@@ -459,6 +496,7 @@ impl RelayCommand {
                 name: "can_execute_changed".to_string(),
             });
             self.can_execute_changed.dispose();
+            self.error_stream.dispose();
         }
     }
 
@@ -1337,6 +1375,7 @@ impl RelayCommandBuilder {
             disposed: Arc::new(Mutex::new(false)),
             can_execute_changed: MessageHub::new(),
             _trigger_subscriptions: Arc::new(Vec::new()),
+            error_stream: CommandErrorStream::new(),
         };
         let subscriptions = self
             .triggers

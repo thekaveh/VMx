@@ -9,6 +9,9 @@
 // - `execute()` is gated on `canExecute()`: if false, returns immediately.
 // - The task and predicate closures are non-throwing (`() -> Void`, `() -> Bool`).
 //   Host code handles its own errors (spec/04-commands.md §2, §3).
+// - `errors` carries only the failures that the built-in `ReconstructCommand`
+//   reports, one per failed execution (spec/05-component-vm.md §5, ADR-0263).
+//   No other relay command sends on it, and `execute()` still returns no error.
 // - Trigger emissions fire `canExecuteChanged`.
 // - `raiseCanExecuteChanged()` emits one imperative re-evaluation notification.
 // - Disposed commands are inert: `canExecute()` returns false and `execute()` is a no-op.
@@ -24,6 +27,7 @@ public final class RelayCommand: Command {
     private let sendCanExecuteChanged: () -> Void
     private let finishCanExecuteChanged: () -> Void
     private let canExecuteChangedPublisher: AnyPublisher<Void, Never>
+    private let errorsSubject = PassthroughSubject<Error, Never>()
     private var cancellables: Set<AnyCancellable> = []
     private let disposalLock = NSLock()
     private var disposed = false
@@ -94,6 +98,19 @@ public final class RelayCommand: Command {
         canExecuteChangedPublisher
     }
 
+    /// Failures of this command's execution that the command reports, one per failed `execute()`.
+    /// Only the built-in `ReconstructCommand` reports here (spec/05-component-vm.md §5, ADR-0263).
+    /// A subscriber gets no earlier failures, and the publisher completes when the command is disposed.
+    public var errors: AnyPublisher<Error, Never> {
+        errorsSubject.eraseToAnyPublisher()
+    }
+
+    /// Reports one failed execution of this command on `errors`. The built-in reconstruct command calls it
+    /// from its task. After disposal, Combine ignores the value.
+    func reportFailure(_ error: Error) {
+        errorsSubject.send(error)
+    }
+
     /// Emits one re-evaluation notification without invoking user closures.
     /// Repeated calls are additive; calls after disposal are no-ops.
     public func raiseCanExecuteChanged() {
@@ -111,6 +128,7 @@ public final class RelayCommand: Command {
         sendCanExecuteChanged()
         cancellables.removeAll()
         finishCanExecuteChanged()
+        errorsSubject.send(completion: .finished)
     }
 
     /// Entrypoint for the immutable builder.

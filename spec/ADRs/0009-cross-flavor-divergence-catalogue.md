@@ -695,6 +695,17 @@ moves its children as public members: `owner`, `ownerParent`, `containsChild`,
   composite in an open membership transaction. Removing public members is a
   source break, so it waits for the TypeScript 4.0 major (#1888).
 
+### 2.38 Built-in `ReconstructCommand` failure channel (Swift and Rust)
+
+A failed synchronous `reconstruct()` reaches the caller of
+`ReconstructCommand` in two ways. C#, Python and TypeScript raise the failure
+out of `Execute`. Swift and Rust keep `Execute` returning normally, and the
+command's own error channel carries the failure: Swift `RelayCommand.errors`
+and Rust `RelayCommand::error_stream()`. A subscriber to that channel receives
+each failed execution's error once, and a successful reconstruct reports
+nothing. The rule is chapter 05 §5 and CVM-012. ADR-0263 records the decision
+and why option B was chosen over the other options.
+
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.

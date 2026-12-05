@@ -47,7 +47,7 @@ pub(crate) struct ComponentCommands {
 impl ComponentCommands {
     pub(crate) fn new<D: Dispatcher, F>(core: &ComponentCore<D>, reconstruct_action: F) -> Self
     where
-        F: Fn() + Send + Sync + 'static,
+        F: Fn() -> VmxResult<()> + Send + Sync + 'static,
     {
         Self::with_liveness(core, || true, reconstruct_action)
     }
@@ -55,7 +55,9 @@ impl ComponentCommands {
     /// Builds the commands of a container whose reconstruct action holds the
     /// container weakly. The reconstruct predicate is also false once
     /// `alive` is false, so a stored command that outlives its container is
-    /// disabled rather than enabled with no effect (#1483).
+    /// disabled rather than enabled with no effect (#1483). An error that
+    /// `reconstruct_action` returns is reported on the reconstruct command's
+    /// error stream (ADR-0263).
     pub(crate) fn with_liveness<D: Dispatcher, A, F>(
         core: &ComponentCore<D>,
         alive: A,
@@ -63,7 +65,7 @@ impl ComponentCommands {
     ) -> Self
     where
         A: Fn() -> bool + Send + Sync + 'static,
-        F: Fn() + Send + Sync + 'static,
+        F: Fn() -> VmxResult<()> + Send + Sync + 'static,
     {
         let select = {
             let action_core = core.clone();
@@ -79,7 +81,7 @@ impl ComponentCommands {
         };
         let reconstruct = {
             let predicate_core = core.clone();
-            RelayCommand::new_shared(reconstruct_action)
+            RelayCommand::new_reporting(reconstruct_action)
                 .with_can_execute(move || alive() && predicate_core.can_reconstruct())
         };
         let select_next = RelayCommand::noop().with_can_execute(|| false);
@@ -529,7 +531,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         let walks = Arc::new(MemberWalks::new());
         let (command_core, command_walks) = (core.clone(), Arc::clone(&walks));
         let commands = ComponentCommands::new(&core, move || {
-            let _ = reconstruct_component(&command_core, &command_walks);
+            reconstruct_component(&command_core, &command_walks)
         });
         Self::assemble(core, model, walks, Some(commands))
     }
