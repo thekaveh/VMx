@@ -218,3 +218,74 @@ fn count_change_survives_a_close_that_races_another_batch_open() {
         );
     });
 }
+
+/// A batch that another thread opens after a push committed and before the
+/// push checks for an open batch takes the push in. The push's `Count` change
+/// is still announced when that batch closes (#2308, spec/21 §3.3, §3.5).
+#[test]
+fn count_change_survives_a_batch_opened_between_commit_and_publish() {
+    within_timeout("a batch opened between commit and publish", BOUND, || {
+        let hub = MessageHub::new();
+        let recorder = hub.record(1024);
+        let list = ObservableList::with_hub(1, hub.clone());
+        let local_counts = Arc::new(AtomicUsize::new(0));
+        let counted = local_counts.clone();
+        let _count = list.property_changed().subscribe(move |name| {
+            if name == "Count" {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+
+        // The commit probe opens a batch on another thread and waits until
+        // it is open, so the push's publish finds the batch open.
+        let handoff: Arc<Mutex<Option<SecondBatch>>> = Arc::new(Mutex::new(None));
+        let probe_handoff = handoff.clone();
+        let opener_list = list.clone();
+        let fired = AtomicBool::new(false);
+        list.set_batch_commit_probe_for_testing(move || {
+            if fired.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            let (opened_tx, opened_rx) = mpsc::channel::<()>();
+            let (release_tx, release_rx) = mpsc::channel::<()>();
+            let opener_list = opener_list.clone();
+            let opener = thread::spawn(move || {
+                opener_list.batch_update(move || {
+                    let _ = opened_tx.send(());
+                    let _ = release_rx.recv();
+                });
+            });
+            opened_rx
+                .recv_timeout(BOUND)
+                .expect("the other thread's batch opens");
+            *probe_handoff.lock().unwrap() = Some((release_tx, opener));
+        });
+
+        list.push("a");
+
+        let (release_tx, opener) = handoff
+            .lock()
+            .unwrap()
+            .take()
+            .expect("the commit probe did not open the batch");
+        let _ = release_tx.send(());
+        opener.join().expect("the other batch panicked");
+
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            collection_actions(&recorder),
+            vec![CollectionChangeAction::Reset],
+            "the batch close delivers the push as one Reset"
+        );
+        assert_eq!(
+            count_notifications(&recorder),
+            1,
+            "the hub receives the push's Count change"
+        );
+        assert_eq!(
+            local_counts.load(Ordering::SeqCst),
+            1,
+            "the local stream receives the push's Count change"
+        );
+    });
+}

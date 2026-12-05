@@ -163,12 +163,18 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   until the next lifecycle transition (ADR-0242, #1755, `CVM-011`).
 
 - An `ObservableList` batch no longer loses a change, or its `Count` change,
-  when another thread's batch opens or closes at the same moment. The batch
-  depth, dirty flag and item count at the outermost open now change under one
-  lock. The closing `Reset` reaches the local stream and the hub, and an empty
-  batch publishes nothing. `CompositeVm` and `GroupVm` inherit the fix
-  (spec/06 §4.1, spec/21 §3.5, #1924). The regression tests are
+  when another thread's batch closes at the same moment. The batch depth, dirty
+  flag and last announced item count now change under one lock. The closing
+  `Reset` reaches the local stream and the hub, and an empty batch publishes
+  nothing. `CompositeVm` and `GroupVm` inherit the fix (spec/06 §4.1,
+  spec/21 §3.5, #1924). The regression tests are
   `observable_list_batch_threading.rs`.
+
+- An `ObservableList` change that commits just before another thread opens a
+  batch now gets its `Count` notification when that batch closes. The batch
+  close compares the length with the last announced count, not with the count
+  at its open. `CompositeVm` and `GroupVm` inherit the fix (spec/21 §3.3,
+  §3.5, #2308).
 
 - A container destruct (`CompositeVm`, `GroupVm`, and `AggregateVm1` to
   `AggregateVm6`) joins a child destruct that another thread started after the
