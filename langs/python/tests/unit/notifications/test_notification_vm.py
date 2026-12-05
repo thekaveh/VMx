@@ -6,7 +6,11 @@ Conformance-level tests live in tests/conformance/test_notifications.py.
 from __future__ import annotations
 
 import asyncio
+import sys
+import threading
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from typing import Any
 
 import pytest
@@ -320,3 +324,132 @@ async def test_vm_over_disposed_hub_constructs_and_dismisses() -> None:
     hub.pending.subscribe(on_next=snapshots.append)
     assert snapshots == [], "the disposed hub stays empty"
     vm.dispose()
+
+
+class _BackClock(TestScheduler):
+    """A TestScheduler whose clock can read before its start instant."""
+
+    offset = timedelta(0)
+
+    @property
+    def now(self) -> datetime:
+        return super().now + self.offset
+
+
+async def test_clock_before_start_keeps_opacity_at_one_and_remaining_at_lifespan() -> None:
+    lifespan = timedelta(seconds=10)
+    scheduler = _BackClock()
+    hub = NotificationHub()
+    notification = Notification(NotificationType.NOTIFICATION, "early")
+    hub.post(notification)
+    vm = NotificationVM(notification, hub, scheduler, lifespan=lifespan)
+
+    scheduler.offset = timedelta(seconds=-5)
+
+    assert vm.opacity == pytest.approx(1.0)
+    assert vm.remaining_time == lifespan
+    vm.dispose()
+
+
+def _race(first: Callable[[], None], second: Callable[[], None]) -> list[Exception]:
+    """Run two steps on two threads that start together; return the errors they raised."""
+    barrier = threading.Barrier(2)
+    errors: list[Exception] = []
+
+    def worker(step: Callable[[], None]) -> None:
+        try:
+            barrier.wait()
+            step()
+        except Exception as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=worker, args=(step,)) for step in (first, second)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    return errors
+
+
+class _WindowVM(NotificationVM):
+    """Pauses the first write of ``_is_resolved`` true, between the check and the write.
+
+    The pause lasts until the other thread has finished, or one second passes. An
+    unlocked check-then-write lets both threads pass the check, so both resolve.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._other_finished = threading.Event()
+        self._pause_taken = threading.Lock()
+        super().__init__(*args, **kwargs)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # Only the first thread to reach the write takes the pause (non-blocking acquire).
+        if name == "_is_resolved" and value and self._pause_taken.acquire(blocking=False):
+            self._other_finished.wait(timeout=1.0)
+        super().__setattr__(name, value)
+
+
+async def test_paused_claim_on_two_threads_still_resolves_once() -> None:
+    scheduler = TestScheduler()
+    hub = NotificationHub()
+    notification = Notification(NotificationType.NOTIFICATION, "window")
+    hub.post(notification)
+    vm = _WindowVM(notification, hub, scheduler, lifespan=timedelta(seconds=10))
+    names: list[str] = []
+    vm.property_changed.subscribe(on_next=names.append)
+
+    def expire_and_signal() -> None:
+        try:
+            scheduler.advance_by(10)
+        finally:
+            vm._other_finished.set()
+
+    def dismiss_and_signal() -> None:
+        try:
+            vm.dismiss_command.execute()
+        finally:
+            vm._other_finished.set()
+
+    errors = _race(expire_and_signal, dismiss_and_signal)
+
+    assert errors == []
+    assert names.count("is_resolved") == 1
+    vm.dispose()
+
+
+async def test_expiry_and_dismiss_on_two_threads_resolve_once() -> None:
+    previous_interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        for _ in range(1000):
+            vm, _, scheduler, _ = await make_vm(lifespan=timedelta(seconds=10))
+            names: list[str] = []
+            vm.property_changed.subscribe(on_next=names.append)
+
+            errors = _race(partial(scheduler.advance_by, 10), vm.dismiss_command.execute)
+
+            assert errors == []
+            assert names.count("is_resolved") == 1
+            vm.dispose()
+    finally:
+        sys.setswitchinterval(previous_interval)
+
+
+async def test_dispose_between_the_check_and_the_change_does_not_raise(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A dispose on another thread can dispose the change subject after the disposed check."""
+    vm, _, _, _ = await make_vm()
+    subject = vm._property_changed_subject
+    emit = subject.on_next
+
+    def dispose_then_emit(value: str) -> None:
+        vm.dispose()
+        emit(value)
+
+    monkeypatch.setattr(subject, "on_next", dispose_then_emit)
+
+    vm.dismiss_command.execute()
+
+    assert vm.is_resolved
