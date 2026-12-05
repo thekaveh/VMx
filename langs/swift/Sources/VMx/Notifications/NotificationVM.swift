@@ -139,10 +139,11 @@ open class NotificationVM {
 
     /// Reads the remaining time from the scheduler clock. Returns 0 once the
     /// timer has fired, because the clock can read a little before expiry
-    /// (ADR-0197).
+    /// (ADR-0197). A clock that reads before the start instant counts as the
+    /// start instant, so the result stays within [0, lifespan] (ADR-0262).
     private func computeRemaining() -> TimeInterval {
         if expired { return 0 }
-        let r = lifespan - clock.elapsed()
+        let r = lifespan - Swift.max(0, clock.elapsed())
         return r > 0 ? r : 0
     }
 

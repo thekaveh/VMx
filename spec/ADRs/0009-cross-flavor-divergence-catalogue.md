@@ -671,7 +671,8 @@ source list.
   that was actually persisted even under a concurrent `SetModel` during the
   await. No longer a divergence — the three flavors match (C#
   `FormVM.cs` `_onApproved.OnNext(current)`, Python `form_vm.py`
-  `self._on_approved.on_next(current)`, TypeScript `formVm.ts`
+  `self._on_approved.on_next(current)`, TypeScript `formVM.ts` (named `formVm.ts`
+  before the #1893 rename)
   `this.#onApproved.next(current)`).
 
 ### 2.37 TypeScript container ownership members (deferred source break)
