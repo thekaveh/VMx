@@ -104,6 +104,10 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Fixed
 
+- A `CompositeVm` whose destruct hook fails keeps the destruct clear: after the rollback to
+  `Constructed`, `current()` is `None`, as spec/06 §5 and the other flavors require. The clear
+  now runs before the hook (ADR-0173, #2340).
+
 - `ObservableDictionary` and `ObservableMultiDictionary` store each key behind an `Arc`. A write
   made while a lookup holds its key snapshot copies handles, so it runs no key `Clone` under
   the dictionary lock, and a `Clone` that reads the dictionary no longer deadlocks (#2321).
