@@ -253,12 +253,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   that passed before still passes. `$id` and `$schema-version` are unchanged,
   and `parseConsumerConformance` still rejects duplicate IDs.
 
-- `RelayCommand` and `RelayCommandOf<T>` delegate to one internal class
-  (#1887). A subclass that overrides `canExecute` or `raiseCanExecuteChanged`
-  no longer changes `execute` or the trigger wiring, because the public
-  methods call the shared core directly. A subclass that only adds members is
-  unaffected.
-
 ### Deprecated
 
 - The owning-parent members of `CompositeVMBase` (`owner`, `ownerParent`,
