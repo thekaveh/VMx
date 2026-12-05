@@ -6,12 +6,14 @@ See spec/16-notifications.md §NotificationVM and ADR-0031.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from datetime import timedelta
 
 import reactivex as rx
 from reactivex import operators as ops
 from reactivex.abc import DisposableBase, SchedulerBase
+from reactivex.internal.exceptions import DisposedException
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
@@ -51,6 +53,9 @@ class NotificationVM:
     two time-varying properties stay poll-only (no recurring scheduler work),
     preserving the prior behaviour.
 
+    Thread safety: the resolution is claimed once under a lock, so the lifespan
+    timer and a dismiss on another thread resolve the notification once (ADR-0262).
+
     Parameters
     ----------
     notification:
@@ -87,6 +92,9 @@ class NotificationVM:
             0
         ) and self._lifespan > timedelta(0)
         self._start = scheduler.now
+        # Guards the resolution claim, the expiry flag and disposal. The lock is never
+        # held while the hub or a subscriber runs (ADR-0262).
+        self._lock = threading.Lock()
         self._is_resolved = False
         # Render state kept from the first resolution or disposal (ADR-0197).
         self._kept_remaining: timedelta | None = None
@@ -126,10 +134,7 @@ class NotificationVM:
         ).subscribe(on_next=lambda _: self._notify_external_resolve())
 
         timer = scheduler.schedule_relative(self._lifespan, lambda sched, _state: self._expire())
-        if self._disposed or self._is_resolved:
-            timer.dispose()
-        else:
-            self._timer_sub = timer
+        self._hold_timer(timer)
 
         # VMX-135: when a tick cadence is requested, periodically raise
         # property_changed for the decaying state so a bound view repaints the
@@ -167,9 +172,10 @@ class NotificationVM:
         Keeps its value from the first resolution or disposal (ADR-0197,
         NOTIF-019), so a bound view and a poll read the same value.
         """
-        if self._kept_remaining is not None:
-            return self._kept_remaining
-        return self._compute_remaining()
+        with self._lock:
+            if self._kept_remaining is not None:
+                return self._kept_remaining
+            return self._compute_remaining()
 
     @property
     def opacity(self) -> float:
@@ -180,7 +186,8 @@ class NotificationVM:
         lifespan_s = self._lifespan.total_seconds()
         if lifespan_s <= 0.0:
             return 0.0
-        return self.remaining_time.total_seconds() / lifespan_s
+        ratio = self.remaining_time.total_seconds() / lifespan_s
+        return min(1.0, max(0.0, ratio))
 
     @property
     def is_resolved(self) -> bool:
@@ -207,14 +214,19 @@ class NotificationVM:
         Every teardown step runs even when one raises; the first failure is
         re-raised afterwards (the shared ``_run_disposal_steps`` convention).
         """
-        if self._disposed:
-            return
-        self._disposed = True
-        self._keep_render_state()
-        _run_disposal_steps(*self._teardown_steps())
+        with self._lock:
+            if self._disposed:
+                return
+            self._disposed = True
+            self._keep_render_state()
+            steps = self._teardown_steps()
+        _run_disposal_steps(*steps)
 
     def _teardown_steps(self) -> list[Callable[[], None]]:
-        """Detach the owned subscriptions and list every teardown step in order."""
+        """Detach the owned subscriptions and list every teardown step in order.
+
+        Call with ``_lock`` held; the caller runs the returned steps after releasing it.
+        """
         detached = (self._timer_sub, self._tick_sub, self._pending_sub)
         self._timer_sub = self._tick_sub = self._pending_sub = None
         return [
@@ -227,18 +239,24 @@ class NotificationVM:
     # ── Internal ──────────────────────────────────────────────────────────────
 
     def _compute_remaining(self) -> timedelta:
-        """Remaining lifespan by the scheduler clock, clamped at zero.
+        """Remaining lifespan by the scheduler clock, within [0, lifespan].
 
         Returns zero once the timer has fired, because a real timer can fire
-        before the clock reaches expiry (ADR-0197).
+        before the clock reaches expiry (ADR-0197). A clock that reads before the
+        start instant counts as the start instant, so the result never exceeds the
+        lifespan (ADR-0262). Call with ``_lock`` held.
         """
         if self._expired:
             return timedelta(0)
-        remaining = self._lifespan - (self._scheduler.now - self._start)
+        elapsed = max(self._scheduler.now - self._start, timedelta(0))
+        remaining = self._lifespan - elapsed
         return remaining if remaining > timedelta(0) else timedelta(0)
 
     def _keep_render_state(self) -> None:
-        """Keep ``remaining_time`` from the first resolution or disposal (ADR-0197)."""
+        """Keep ``remaining_time`` from the first resolution or disposal (ADR-0197).
+
+        Call with ``_lock`` held.
+        """
         if self._kept_remaining is None:
             self._kept_remaining = self._compute_remaining()
 
@@ -246,20 +264,51 @@ class NotificationVM:
         """Owned-command predicate: False from the start of :meth:`dispose`."""
         return not self._disposed
 
-    def _cancel_timers(self) -> None:
-        """Dispose the lifespan timer and the decay-tick subscription."""
-        if self._timer_sub is not None:
-            self._timer_sub.dispose()
+    def _is_terminal(self) -> bool:
+        """True once the VM is resolved or disposed. Call with ``_lock`` held."""
+        return self._disposed or self._is_resolved
+
+    def _try_claim_resolution(self) -> bool:
+        """Claim the unresolved, undisposed terminal state, once (ADR-0262).
+
+        Returns False when the VM is already resolved or disposed. The lock covers
+        only the claim: the lifespan timer and the decay tick are disposed after it
+        is released, and the hub and the change subscribers run outside it.
+        """
+        with self._lock:
+            if self._is_terminal():
+                return False
+            self._is_resolved = True
+            self._keep_render_state()
+            detached = [sub for sub in (self._timer_sub, self._tick_sub) if sub is not None]
             self._timer_sub = None
-        if self._tick_sub is not None:
-            self._tick_sub.dispose()
             self._tick_sub = None
+        for sub in detached:
+            sub.dispose()
+        return True
+
+    def _hold_timer(self, timer: DisposableBase) -> None:
+        """Keep the lifespan timer unless the VM is already terminal (ADR-0197)."""
+        with self._lock:
+            if not self._is_terminal():
+                self._timer_sub = timer
+                return
+        timer.dispose()
+
+    def _hold_tick(self, tick: DisposableBase) -> None:
+        """Keep the decay tick unless the VM is already terminal."""
+        with self._lock:
+            if not self._is_terminal():
+                self._tick_sub = tick
+                return
+        tick.dispose()
 
     def _schedule_decay_tick(self) -> None:
         """Schedule the next periodic decay tick (spec/16-notifications.md §6)."""
-        self._tick_sub = self._scheduler.schedule_relative(
+        tick = self._scheduler.schedule_relative(
             self._tick_interval, lambda sched, _state: self._decay_tick()
         )
+        self._hold_tick(tick)
 
     def _decay_tick(self) -> None:
         """Raise property_changed for the decaying state and reschedule.
@@ -286,9 +335,18 @@ class NotificationVM:
             )
 
     def _raise_property_changed(self, property_name: str) -> None:
-        """Emit *property_name* on the change-notification stream (spec/16-notifications.md §6)."""
-        if not self._disposed:
+        """Emit *property_name* on the change-notification stream (spec/16-notifications.md §6).
+
+        A dispose on another thread can dispose the subject after the check below;
+        the change is then dropped, not raised (ADR-0262).
+        """
+        if self._disposed:
+            return
+        try:
             self._property_changed_subject.on_next(property_name)
+        except DisposedException:
+            if not self._disposed:
+                raise
 
     def _raise_resolved_changes(self) -> None:
         """Raise property_changed for the resolved + decay state (spec/16-notifications.md §6)."""
@@ -303,7 +361,8 @@ class NotificationVM:
         failure raised by an override of :meth:`_on_expire` is not contained and
         reaches the scheduler.
         """
-        self._expired = True
+        with self._lock:
+            self._expired = True
         self._on_expire()
 
     def _on_expire(self) -> None:
@@ -323,11 +382,8 @@ class NotificationVM:
 
     def _dismiss(self) -> None:
         """Resolve with Approve and cancel the timer. Idempotent; inert once disposed."""
-        if self._disposed or self._is_resolved:
+        if not self._try_claim_resolution():
             return
-        self._is_resolved = True
-        self._keep_render_state()
-        self._cancel_timers()
         # The changes are raised even when the hub resolve raises (ADR-0257). A
         # DismissCommand caller still gets that failure; the timer path logs it.
         try:
@@ -341,19 +397,13 @@ class NotificationVM:
         Idempotent; inert once disposed (DISP-004), like the C# and TypeScript
         resolution paths (#730).
         """
-        if self._disposed or self._is_resolved:
+        if not self._try_claim_resolution():
             return
-        self._is_resolved = True
-        self._keep_render_state()
-        self._cancel_timers()
         self._hub.resolve(self._notification, reaction)
         self._raise_resolved_changes()
 
     def _notify_external_resolve(self) -> None:
         """Handle external hub resolution: set is_resolved + cancel timer."""
-        if self._disposed or self._is_resolved:
+        if not self._try_claim_resolution():
             return
-        self._is_resolved = True
-        self._keep_render_state()
-        self._cancel_timers()
         self._raise_resolved_changes()

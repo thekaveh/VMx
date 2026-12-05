@@ -695,6 +695,8 @@ carries consumer node data, and a Rust token read holds no lock while
 factory on the first construct, and Rust containers own their registered
 members.
 
+ADR-0262 bounds a notification's remaining time by its lifespan and clamps its opacity to [0, 1] in every flavor. The Python threading rule takes Option A, which locks the resolution claim and the remaining-time read.
+
 ADR-0264 decides how a structural call on a container during its own publication behaves. Option A is chosen: the call fails before it mutates anything, and the publication is not changed.
 
 v3.30.0 also clarifies lifecycle and container behavior. A cross-thread
