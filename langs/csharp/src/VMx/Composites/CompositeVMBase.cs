@@ -42,6 +42,8 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     private HashSet<IComponentVM>? _populationJoined;
     private int _disposeRequested;
     private bool _disposeDeferred;
+    // A batch close's Reset that found the transaction open (ADR-0266).
+    private bool _batchResetPending;
     private int _activeCurrentPublications;
     // The threads that publish a current change under the lease above. A
     // Dispose from one of them defers to the lease: waiting there for another
@@ -239,7 +241,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
         ChildOrder destructOrder)
         : base(name, hint, hub, dispatcher, onConstruct, onDestruct)
     {
-        _batch = new ContainerBatch(DeliverCollectionChanged, CanPublishCollectionChange);
+        _batch = new ContainerBatch(DeliverCollectionChanged, DeliverBatchReset);
         _asyncSelection = asyncSelection;
         _autoConstructOnAdd = autoConstructOnAdd;
         _destructOrder = destructOrder;
@@ -659,19 +661,32 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// <inheritdoc/>
     public void Move(int fromIndex, int toIndex)
     {
-        VM item;
-        lock (_membershipGate)
+        // Holds the transaction through publication (spec/06 §4.2, ADR-0264).
+        BeginMembershipTransaction();
+        try
         {
-            EnsureChildAdmission();
-            ValidateMoveIndex(fromIndex, nameof(fromIndex));
-            ValidateMoveIndex(toIndex, nameof(toIndex));
-            if (fromIndex == toIndex) return;
-            item = _children[fromIndex];
-            _children.RemoveAt(fromIndex);
-            _children.Insert(toIndex, item);
+            VM? moved = null;
+            lock (_membershipGate)
+            {
+                ValidateMoveIndex(fromIndex, nameof(fromIndex));
+                ValidateMoveIndex(toIndex, nameof(toIndex));
+                if (fromIndex != toIndex)
+                {
+                    moved = _children[fromIndex];
+                    _children.RemoveAt(fromIndex);
+                    _children.Insert(toIndex, moved);
+                }
+            }
+            if (moved is not null)
+                RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
+                    NotifyCollectionChangedAction.Move, moved, toIndex, fromIndex));
         }
-        RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
-            NotifyCollectionChangedAction.Move, item, toIndex, fromIndex));
+        catch
+        {
+            EndMembershipTransaction(propagateDisposeFailure: false);
+            throw;
+        }
+        EndMembershipTransaction();
     }
 
     /// <summary>
@@ -788,11 +803,48 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// </summary>
     private bool CanPublishCollectionChange()
     {
+        lock (_membershipGate) return CanPublishCollectionChangeLocked();
+    }
+
+    private bool CanPublishCollectionChangeLocked() => !DisposalPendingLocked() && !IsDisposed();
+
+    /// <summary>
+    /// Delivers the outermost batch close's <c>Reset</c> while the membership
+    /// transaction is held through its publication (spec/06 §4.1, ADR-0266). With a
+    /// transaction already open, the <c>Reset</c> waits: that transaction delivers
+    /// it before it ends. A composite whose disposal is requested or deferred
+    /// delivers nothing.
+    /// </summary>
+    private void DeliverBatchReset(NotifyCollectionChangedEventArgs args)
+    {
         lock (_membershipGate)
         {
-            if (DisposalPendingLocked()) return false;
+            if (!CanPublishCollectionChangeLocked()) return;
+            if (_membershipTransactionActive)
+            {
+                _batchResetPending = true;
+                return;
+            }
+            BeginMembershipTransactionLocked();
         }
-        return !IsDisposed();
+        try { DeliverCollectionChanged(args); }
+        catch
+        {
+            EndMembershipTransaction(propagateDisposeFailure: false);
+            throw;
+        }
+        EndMembershipTransaction();
+    }
+
+    /// <summary>Takes a deferred batch <c>Reset</c>; false when none remains to deliver.</summary>
+    private bool TakeDeferredBatchReset()
+    {
+        lock (_membershipGate)
+        {
+            if (!_batchResetPending) return false;
+            _batchResetPending = false;
+            return CanPublishCollectionChangeLocked();
+        }
     }
 
     private LateChildStarts.Record? AttachLateStartLocked(VM item)
@@ -1141,6 +1193,13 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
 
     private void EndMembershipTransaction(bool propagateDisposeFailure = true)
     {
+        // A batch Reset that completed while this transaction was open is
+        // published before the transaction is released (ADR-0266).
+        ExceptionDispatchInfo? resetFailure = null;
+        while (TakeDeferredBatchReset())
+            FirstFailure.Capture(ref resetFailure,
+                () => DeliverCollectionChanged(new NotifyCollectionChangedEventArgs(
+                    NotifyCollectionChangedAction.Reset)));
         bool dispose;
         lock (_membershipGate)
         {
@@ -1164,6 +1223,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 catch when (!propagateDisposeFailure) { }
             }
         }
+        if (propagateDisposeFailure) resetFailure?.Throw();
     }
 
     private void EndCurrentPublication(bool propagateDisposeFailure)

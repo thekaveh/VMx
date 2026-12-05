@@ -201,6 +201,15 @@ below for them.
 
 ### Fixed
 
+- Nested structural calls during publication are refused, and every structural mutator
+  of `CompositeVM` and `GroupVM` holds the membership transaction through its
+  publication (ADR-0264, #1915, `GRP-018`, `COMP-055`). A subscriber that calls `remove`,
+  `remove_at`, `clear`, `move`, `add` or an index replacement on its own container during
+  that publication gets `RuntimeError` before anything changes. Before, group `remove`,
+  `remove_at`, `clear` and `move`, and composite `move`, applied the nested change and
+  sent its hub message before the outer one. A batch's outermost completion raises its
+  `Reset` while it holds the transaction, and a `Reset` that finds another transaction
+  open waits for that transaction to end (ADR-0266).
 - `CompositeVM` and `GroupVM` guard their batch depth and dirty flag with one lock,
   so batches that open and close on several threads keep an exact depth, and a
   change that races the outermost close still produces its one reset (#2289; the

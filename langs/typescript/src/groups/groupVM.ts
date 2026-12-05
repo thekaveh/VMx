@@ -76,9 +76,12 @@ export class GroupVM<VM extends ComponentVMBase>
   #populated = false;
   /** Collects the children population started constructing (see `_onConstruct`). */
   #populationJoined: Set<ComponentVMBase> | null = null;
-  readonly #batch = new ContainerBatch((event) => this.#deliverCollectionChanged(event));
   /** The membership transaction flags and guards, shared with CompositeVMBase. */
   readonly #membership = new MembershipTransaction(() => this.dispose());
+  readonly #batch = new ContainerBatch(
+    (event) => this.#deliverCollectionChanged(event),
+    this.#membership,
+  );
   readonly #collectionChangedSubject = new Subject<CollectionChangedEvent>();
   readonly #groupParent: GroupParent<VM>;
 
@@ -163,15 +166,20 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   removeAt(index: number): void {
-    this.#membership.requireAdmission();
+    this.#membership.begin();
     const item = Number.isInteger(index) ? this._children[index] : undefined;
-    if (item === undefined) throw new RangeError(`Index ${String(index)} out of range`);
+    if (item === undefined) {
+      this.#membership.end(false);
+      throw new RangeError(`Index ${String(index)} out of range`);
+    }
     index = emittedIndex(index);
     this._children.splice(index, 1);
     if (item._parent === this.#groupParent) item._parent = null;
-    this._emitCollectionChanged(
-      makeCollectionChangedEvent("remove", { oldItems: [item], oldIndex: index }),
-    );
+    this.#membership.publishAndEnd(() => {
+      this._emitCollectionChanged(
+        makeCollectionChangedEvent("remove", { oldItems: [item], oldIndex: index }),
+      );
+    });
   }
 
   /** Replace the child at *index*. Emits a Remove followed by an Add (per spec). */
@@ -211,30 +219,42 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   clear(): void {
-    this.#membership.requireAdmission();
+    this.#membership.begin();
     for (const child of this._children) {
       if (child._parent === this.#groupParent) child._parent = null;
     }
     this._children = [];
-    this._emitCollectionChanged(makeCollectionChangedEvent("reset"));
+    this.#membership.publishAndEnd(() => {
+      this._emitCollectionChanged(makeCollectionChangedEvent("reset"));
+    });
   }
 
   move(fromIndex: number, toIndex: number): void {
-    this.#membership.requireAdmission();
-    fromIndex = this._validateMoveIndex(fromIndex);
-    toIndex = this._validateMoveIndex(toIndex);
-    if (fromIndex === toIndex) return;
+    this.#membership.begin();
+    try {
+      fromIndex = this._validateMoveIndex(fromIndex);
+      toIndex = this._validateMoveIndex(toIndex);
+    } catch (error) {
+      this.#membership.end(false);
+      throw error;
+    }
+    if (fromIndex === toIndex) {
+      this.#membership.end();
+      return;
+    }
     const item = this.at(fromIndex);
     this._children.splice(fromIndex, 1);
     this._children.splice(toIndex, 0, item);
-    this._emitCollectionChanged(
-      makeCollectionChangedEvent("move", {
-        newItems: [item],
-        newIndex: toIndex,
-        oldItems: [item],
-        oldIndex: fromIndex,
-      }),
-    );
+    this.#membership.publishAndEnd(() => {
+      this._emitCollectionChanged(
+        makeCollectionChangedEvent("move", {
+          newItems: [item],
+          newIndex: toIndex,
+          oldItems: [item],
+          oldIndex: fromIndex,
+        }),
+      );
+    });
   }
 
   // ── Batch updates (spec/07-group-vm.md §5) ──

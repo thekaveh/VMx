@@ -871,6 +871,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a `TypeError` from `own()`. The error message, which container membership
   also uses, now names both uses.
 
+- A nested structural call during a `GroupVM` or `CompositeVM` publication is
+  refused. Every structural mutator (`add`, `insert`, index replacement, `remove`,
+  `removeAt`, `clear`, `move`) holds the membership transaction through its
+  publication, and a call on the same container from a `collectionChanged`
+  subscriber fails with "Container membership transaction is already in progress"
+  before it changes anything. Before, the group's `remove`, `removeAt`, `clear` and
+  `move`, and the composite's `move`, let the nested change through, so the hub
+  received it ahead of the outer change. A batch's `Reset` is raised under the
+  transaction too, and waits for an open transaction to end (ADR-0264, ADR-0266,
+  #1915, `GRP-018`, `COMP-055`).
+
 ### Documentation
 
 - The Vue recipe's `useVm` notifies watchers once per hub message. Before, a

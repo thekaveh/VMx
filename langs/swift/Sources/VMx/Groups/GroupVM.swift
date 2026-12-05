@@ -100,6 +100,10 @@ open class GroupVM<Child: ComponentVMBase>:
     private var membershipTransactionCompletion: DispatchGroup?
     /// Membership wait edges on this container; guarded by `membershipGate`.
     private var membershipWaits = 0
+    /// A batch `Reset` that completed while a membership transaction was open.
+    /// It is published when that transaction ends (ADR-0266); guarded by
+    /// `membershipGate`.
+    private var batchResetDeferred = false
     private let membershipGate = NSRecursiveLock()
     /// Start records of the auto-construct adds the construct walk can pull
     /// as late children (spec/06 §5.1).
@@ -135,7 +139,7 @@ open class GroupVM<Child: ComponentVMBase>:
 
     /// Called by `BatchUpdateHandle.dispose()` — do not call directly.
     func _exitBatch() {
-        batch.exit(deliver: deliverCollectionChanged)
+        batch.exit(deliver: deliverBatchReset)
     }
 
     public init(
@@ -546,13 +550,13 @@ open class GroupVM<Child: ComponentVMBase>:
     }
 
     public func move(from fromIndex: Int, to toIndex: Int) throws {
+        // Opens the membership transaction before the first change and ends it
+        // after the publication (ADR-0264). A group whose disposal is requested
+        // or deferred, or a transaction open on any thread, refuses the move before
+        // it changes.
+        _ = try beginMembershipTransaction()
+        defer { endMembershipTransaction() }
         let child: Child? = try membershipGate.withLock {
-            guard !disposeRequested && !disposeDeferred else {
-                throw ContainerOwnershipError.attachmentFailed(GroupDisposalAdmissionError())
-            }
-            guard !membershipTransactionActive else {
-                throw ContainerOwnershipError.attachmentFailed(ContainerMembershipTransactionError())
-            }
             try validateMoveIndex(fromIndex)
             try validateMoveIndex(toIndex)
             guard fromIndex != toIndex else { return nil }
@@ -585,6 +589,38 @@ open class GroupVM<Child: ComponentVMBase>:
             gate: membershipGate,
             disposalPending: { disposeRequested || disposeDeferred }
         )
+    }
+
+    private enum BatchResetStart { case deferred, opened, disposing }
+
+    /// Delivers the batch `Reset` of the outermost completion (ADR-0266). It
+    /// holds the membership transaction through its publication, as every
+    /// structural publication does, and opens one when none is open. A
+    /// transaction already open on any thread defers the `Reset` until that
+    /// transaction ends (`endMembershipTransaction`). A disposing group has no
+    /// transaction to open, so it publishes as before: the hub stays silent.
+    private func deliverBatchReset(_ event: CollectionChangedEvent) {
+        let start: BatchResetStart = membershipGate.withLock {
+            if membershipTransactionActive {
+                batchResetDeferred = true
+                return .deferred
+            }
+            do {
+                try beginMembershipTransactionLocked(ContainerOwnershipTransaction(), allowJoin: false)
+                return .opened
+            } catch {
+                return .disposing
+            }
+        }
+        switch start {
+        case .deferred:
+            return
+        case .disposing:
+            deliverCollectionChanged(event)
+        case .opened:
+            defer { endMembershipTransaction() }
+            deliverCollectionChanged(event)
+        }
     }
 
     /// Supplies the construct walk with each late child whose add starts it
@@ -927,6 +963,7 @@ open class GroupVM<Child: ComponentVMBase>:
 
     private func endMembershipTransaction() {
         var completion: DispatchGroup?
+        var shouldPublishReset = false
         var shouldDispose = false
         membershipGate.withLock {
             precondition(membershipTransactionDepth > 0)
@@ -941,6 +978,9 @@ open class GroupVM<Child: ComponentVMBase>:
                     membershipWaits = 0
                     releaseMembershipWaiters(of: self)
                 }
+                // A batch `Reset` that waited for this transaction (ADR-0266).
+                shouldPublishReset = batchResetDeferred
+                batchResetDeferred = false
                 // `dispose()` clears the deferral when it admits the disposal.
                 shouldDispose = disposeDeferred
             }
@@ -949,6 +989,7 @@ open class GroupVM<Child: ComponentVMBase>:
         // Closes the scope after the gate is released: a queued Select and
         // Deselect notification runs with no container lock held (ADR-0242).
         SelectionInputScope.leave()
+        if shouldPublishReset { deliverBatchReset(.reset()) }
         if shouldDispose { dispose() }
     }
 }

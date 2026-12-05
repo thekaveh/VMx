@@ -1353,6 +1353,26 @@ fn run_batch_probe(slot: &Mutex<Option<BatchProbe>>) {
     }
 }
 
+/// The outermost `Reset` of a batch, held until its owner may send it. Sending
+/// it is [`publish`](Self::publish), which is what a plain batch close does.
+pub(crate) struct BatchReset<T: Clone + Send + 'static> {
+    list: ObservableList<T>,
+    count_changed: bool,
+}
+
+impl<T: Clone + Send + 'static> BatchReset<T> {
+    /// Sends the local `Reset`, the hub message and the `Count` change.
+    pub(crate) fn publish(self) {
+        self.list.deliver(
+            CollectionChangeAction::Reset,
+            None,
+            None,
+            self.count_changed,
+            None,
+        );
+    }
+}
+
 #[derive(Clone)]
 /// An ordered observable list with granular events and reset-coalescing
 /// batch updates (spec/21 §3).
@@ -1966,6 +1986,18 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     where
         F: FnOnce(),
     {
+        self.batch_update_publishing(action, BatchReset::publish);
+    }
+
+    /// Runs `action` as [`batch_update`](Self::batch_update) does, except that
+    /// the outermost close hands its `Reset` to `publish_reset` instead of
+    /// sending it. The owner of the list sends it while it holds its
+    /// membership transaction (spec/07 §5, ADR-0266).
+    pub(crate) fn batch_update_publishing<F, P>(&self, action: F, publish_reset: P)
+    where
+        F: FnOnce(),
+        P: FnOnce(BatchReset<T>),
+    {
         {
             let mut batch = lock(&self.batch);
             if batch.depth == 0 {
@@ -1989,13 +2021,10 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             }
         };
         if let Some(count_changed) = reset {
-            self.deliver(
-                CollectionChangeAction::Reset,
-                None,
-                None,
+            publish_reset(BatchReset {
+                list: self.clone(),
                 count_changed,
-                None,
-            );
+            });
         }
         if let Err(error) = result {
             resume_unwind(error);

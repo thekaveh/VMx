@@ -701,6 +701,8 @@ ADR-0264 decides how a structural call on a container during its own publication
 
 ADR-0265 writes the reconstruct failure channel of ADR-0263 into the spec. Chapter 05 §5 and the new `CVM-012` ID state it, and ADR-0009 §2.38 records the flavor difference. The spec version stays at 3.30.0.
 
+ADR-0266 decides the batch-exit gap of ADR-0264: the outermost batch completion holds the membership transaction, and a `Reset` that finds a transaction open waits for it to end. Chapters 06 and 07 and the `GRP-018` and `COMP-055` IDs state the rule.
+
 v3.30.0 also clarifies lifecycle and container behavior. A cross-thread
 container disposal that would close a wait cycle defers to the transaction
 owner, and each threaded flavor records its blocking waits in one wait-for

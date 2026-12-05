@@ -342,6 +342,11 @@ pub(crate) enum MembershipDisposeDisposition {
 
 type DeferredDispose = Box<dyn FnOnce() -> VmxResult<()> + Send>;
 
+/// A batch `Reset` that completed while a membership transaction was open. It
+/// runs as that transaction ends, while the transaction is still open
+/// (ADR-0266).
+pub(crate) type DeferredPublication = Box<dyn FnOnce() + Send>;
+
 struct MembershipTransactionState {
     owner: Option<ThreadId>,
     finishing_owner: Option<ThreadId>,
@@ -352,6 +357,9 @@ struct MembershipTransactionState {
     /// Deferred disposals taken for running that have not returned yet. The
     /// deferral stays visible until the disposal admits itself.
     running_deferred: usize,
+    /// Batch `Reset`s deferred until the open transaction ends, in order
+    /// (ADR-0266).
+    deferred_publications: Vec<DeferredPublication>,
 }
 
 impl MembershipTransactionState {
@@ -381,6 +389,7 @@ impl MembershipTransactionControl {
                 deferred_dispose: None,
                 publishers: Vec::new(),
                 running_deferred: 0,
+                deferred_publications: Vec::new(),
             }),
             ready: Condvar::new(),
         }
@@ -419,6 +428,25 @@ impl MembershipTransactionControl {
         let mut state = lock(&self.state);
         if state.deferred_dispose.is_none() {
             state.deferred_dispose = Some(Box::new(action));
+        }
+    }
+
+    /// Records `publication` to run as the open transaction ends, and returns
+    /// `None`, when `active` is set. Otherwise it returns `publication`, and
+    /// the caller begins its own transaction. The check and the record happen
+    /// under the state lock, which closing the window also takes, so a
+    /// publication is never recorded after its window has closed (ADR-0266).
+    pub(crate) fn defer_publication_while_active(
+        &self,
+        active: &AtomicBool,
+        publication: DeferredPublication,
+    ) -> Option<DeferredPublication> {
+        let mut state = lock(&self.state);
+        if active.load(Ordering::Acquire) {
+            state.deferred_publications.push(publication);
+            None
+        } else {
+            Some(publication)
         }
     }
 
@@ -513,6 +541,27 @@ impl MembershipTransactionControl {
         Some(action)
     }
 
+    /// Runs the queued deferred publications in order, and any queued while
+    /// they run, and returns the first panic. The caller holds the finishing
+    /// window open, so no new transaction begins meanwhile (ADR-0266).
+    fn run_deferred_publications(&self) -> Option<Box<dyn std::any::Any + Send>> {
+        let mut first_panic = None;
+        loop {
+            let publications = {
+                let mut state = lock(&self.state);
+                if state.deferred_publications.is_empty() {
+                    return first_panic;
+                }
+                std::mem::take(&mut state.deferred_publications)
+            };
+            for publication in publications {
+                if let Err(payload) = catch_unwind(AssertUnwindSafe(publication)) {
+                    first_panic.get_or_insert(payload);
+                }
+            }
+        }
+    }
+
     fn finish(&self, active: &AtomicBool) -> VmxResult<()> {
         let current = thread::current().id();
         let action = {
@@ -533,21 +582,35 @@ impl MembershipTransactionControl {
                 None
             }
         };
+        // Batch Resets deferred by this transaction run first, while it is
+        // still open (ADR-0266). A panic is re-raised after the window closes.
+        let mut publication_panic = self.run_deferred_publications();
         let outcome = action.map(|action| catch_unwind(AssertUnwindSafe(action)));
-        let late = {
+        let late = loop {
             let mut state = lock(&self.state);
+            if !state.deferred_publications.is_empty() {
+                // A publication ran during the window deferred another. The
+                // window stays open until the queue is empty.
+                drop(state);
+                if let Some(payload) = self.run_deferred_publications() {
+                    publication_panic.get_or_insert(payload);
+                }
+                continue;
+            }
             if outcome.is_some() {
                 state.running_deferred -= 1;
             }
             state.finishing_owner = None;
             waits().release(self.resource());
             // Only now may a new transaction begin, so its owner record cannot be
-            // released above.
+            // released above. The queue check and this store share one lock, so
+            // a publication deferred by another thread is either run here or
+            // sees the transaction closed and begins its own.
             active.store(false, Ordering::Release);
             self.ready.notify_all();
             // A lease that ended while this thread was finishing left the
             // deferred disposal for it.
-            state.take_runnable_deferred()
+            break state.take_runnable_deferred();
         };
         // Run the late disposal before re-raising a panic from the first one,
         // so its deferral does not stay recorded as running.
@@ -557,6 +620,9 @@ impl MembershipTransactionControl {
             Some(Err(payload)) => resume_unwind(payload),
             None => Ok(()),
         };
+        if let Some(payload) = publication_panic {
+            resume_unwind(payload);
+        }
         result.and(late_result)
     }
 }
@@ -652,6 +718,34 @@ pub(crate) fn begin_membership_transaction(
         control: Arc::clone(control),
         release: true,
     })
+}
+
+/// Sends a batch's outermost `Reset` for one container (ADR-0266). It runs
+/// inside a membership transaction that this opens when none is open. When a
+/// transaction is already open, the `Reset` is deferred until that transaction
+/// ends, and this never waits for it (ADR-0187).
+pub(crate) fn publish_in_membership_transaction(
+    active: &Arc<AtomicBool>,
+    control: &Arc<MembershipTransactionControl>,
+    publication: DeferredPublication,
+) {
+    let mut publication = publication;
+    loop {
+        match begin_membership_transaction(active, control) {
+            Ok(transaction) => {
+                publication();
+                // A batch returns nothing, so a deferred disposal's error that
+                // this finish returns is dropped, as the guard's drop drops it.
+                let _ = transaction.finish();
+                return;
+            }
+            Err(_) => match control.defer_publication_while_active(active, publication) {
+                None => return,
+                // The transaction ended before the record: begin again.
+                Some(returned) => publication = returned,
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -4,13 +4,14 @@
 
 use super::{
     begin_membership_transaction, begin_parent_transfer, catch_unwind, compensate_auto_start,
-    finish_with_first_error, lock, replace_locked, resume_unwind, retain_first_error,
-    retain_first_failure, retain_parent_transfer_commit, rollback_error, Arc, AssertUnwindSafe,
-    AtomicBool, ChildOrder, ComponentCore, ConstructionStatus, Dispatcher, HashSet, LateStarts,
-    LifecycleOperation, MembershipDisposeDisposition, MembershipTransactionControl,
-    MembershipTransactionGuard, MessageHub, Mutex, NullDispatcher, ObservableList, Ordering,
-    ParentRegistration, ParentTransfer, PublicationLease, RelayCommand, StartAttempt, TreeNode,
-    TreeNodeRef, ViewModelType, VmNode, VmxError, VmxResult,
+    finish_with_first_error, lock, publish_in_membership_transaction, replace_locked,
+    resume_unwind, retain_first_error, retain_first_failure, retain_parent_transfer_commit,
+    rollback_error, Arc, AssertUnwindSafe, AtomicBool, ChildOrder, ComponentCore,
+    ConstructionStatus, Dispatcher, HashSet, LateStarts, LifecycleOperation,
+    MembershipDisposeDisposition, MembershipTransactionControl, MembershipTransactionGuard,
+    MessageHub, Mutex, NullDispatcher, ObservableList, Ordering, ParentRegistration,
+    ParentTransfer, PublicationLease, RelayCommand, StartAttempt, TreeNode, TreeNodeRef,
+    ViewModelType, VmNode, VmxError, VmxResult,
 };
 use crate::collections::into_item;
 use crate::components::ComponentCommands;
@@ -1548,11 +1549,21 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     }
 
     /// Coalesces child-collection notifications produced by `action`.
+    ///
+    /// The outermost batch's `Reset` is sent while this composite holds its
+    /// membership transaction, or after the open one ends (spec/06 §4.1,
+    /// ADR-0266).
     pub fn batch_update<F>(&self, action: F)
     where
         F: FnOnce(),
     {
-        self.items.batch_update(action);
+        self.items.batch_update_publishing(action, |reset| {
+            publish_in_membership_transaction(
+                &self.membership_transaction_active,
+                &self.membership_transaction_control,
+                Box::new(move || reset.publish()),
+            );
+        });
     }
 
     /// Constructs children before completing the composite transition.
