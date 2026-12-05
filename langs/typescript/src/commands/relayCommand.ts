@@ -44,14 +44,20 @@ class RelayCore<A extends unknown[]> {
   constructor(
     task: ((...args: A) => void) | null,
     predicate: ((...args: A) => boolean) | null,
-    triggers: Observable<unknown>[],
   ) {
     this.#task = task;
     this.#predicate = predicate;
+  }
+
+  /**
+   * Subscribe each trigger so that an emission calls `onTrigger`. The public
+   * class passes its own overridable `raiseCanExecuteChanged`, and calls this
+   * only after it has stored the core: a `BehaviorSubject` trigger emits
+   * during `subscribe`.
+   */
+  watch(triggers: Observable<unknown>[], onTrigger: () => void): void {
     for (const t of triggers) {
-      this.#subscriptions.add(
-        t.subscribe(() => this.raiseCanExecuteChanged()),
-      );
+      this.#subscriptions.add(t.subscribe(() => onTrigger()));
     }
   }
 
@@ -65,8 +71,8 @@ class RelayCore<A extends unknown[]> {
     }
   }
 
-  execute(...args: A): void {
-    if (!this.canExecute(...args)) return;
+  /** Run the task without a `canExecute` check; the public class checks first. */
+  run(...args: A): void {
     if (this.#task !== null) this.#task(...args);
   }
 
@@ -104,7 +110,8 @@ export class RelayCommand implements ICommand {
     predicate: (() => boolean) | null,
     triggers: Observable<unknown>[],
   ) {
-    this.#core = new RelayCore<[]>(task, predicate, triggers);
+    this.#core = new RelayCore<[]>(task, predicate);
+    this.#core.watch(triggers, () => this.raiseCanExecuteChanged());
   }
 
   canExecute(): boolean {
@@ -112,7 +119,8 @@ export class RelayCommand implements ICommand {
   }
 
   execute(): void {
-    this.#core.execute();
+    if (!this.canExecute()) return;
+    this.#core.run();
   }
 
   get canExecuteChanged(): Observable<void> {
@@ -185,7 +193,8 @@ export class RelayCommandOf<T> implements ICommandOf<T> {
     predicate: ((p: T) => boolean) | null,
     triggers: Observable<unknown>[],
   ) {
-    this.#core = new RelayCore<[parameter: T]>(task, predicate, triggers);
+    this.#core = new RelayCore<[parameter: T]>(task, predicate);
+    this.#core.watch(triggers, () => this.raiseCanExecuteChanged());
   }
 
   canExecute(parameter: T): boolean {
@@ -193,7 +202,8 @@ export class RelayCommandOf<T> implements ICommandOf<T> {
   }
 
   execute(parameter: T): void {
-    this.#core.execute(parameter);
+    if (!this.canExecute(parameter)) return;
+    this.#core.run(parameter);
   }
 
   get canExecuteChanged(): Observable<void> {
