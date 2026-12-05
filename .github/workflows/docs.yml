@@ -15,6 +15,13 @@ on:
       - "examples/**/*.md"
       - "langs/**/*.md"
       - "packages/**/*.md"
+      # Source versions of the six packages (#1874): a manifest-only push runs the version gate.
+      - "langs/python/src/vmx/__about__.py"
+      - "langs/csharp/src/VMx/VMx.csproj"
+      - "langs/typescript/package.json"
+      - "langs/swift/Sources/VMx/Version.swift"
+      - "langs/rust/Cargo.toml"
+      - "packages/react/package.json"
       - "starters/**/*.md"
       - "benchmarks/**/*.md"
       - "tools/**/*.md"
