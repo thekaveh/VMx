@@ -242,6 +242,12 @@ outermost scope completes normally:
 Nested batches are ref-counted: only the outermost completion fires the `Reset`.
 No hub message is published while a batch scope is active (`COMP-043`).
 
+**Batch exit (ADR-0266).** The outermost completion raises the `Reset` and its hub
+message while it holds the membership transaction, as §4.2 requires for publication.
+It opens the transaction when none is open, and ends it after the publication. If a
+membership transaction is already open when the batch completes, the `Reset` and its
+hub message are deferred until that transaction ends.
+
 ### 4.2 Atomic child ownership transfer (spec v3.21)
 
 Child identity is exclusive. `Add`, `Insert`, index replacement, and builder
@@ -277,8 +283,8 @@ executes (§4.3).
 Concurrent flavors use a shared re-entrant coordination lane
 for cross-composite validation and state commit, including the affected child
 current flags, then release it before hub publication and consumer callbacks.
-A flavor MAY retain a logical structural transaction without its mutex during
-publication. Consumer code holds neither the shared lane nor a non-reentrant
+A structural mutator of a composite or group holds the membership transaction
+through its publication (ADR-0264). See the publication paragraph below. Consumer code holds neither the shared lane nor a non-reentrant
 membership mutex, so opposing callback graphs cannot retain one while acquiring
 another container. A callback observes the selected child still constructed;
 any deferred disposal cascade begins only after the callback returns.
@@ -286,7 +292,7 @@ any deferred disposal cascade begins only after the callback returns.
 A membership change never waits for another thread's membership transaction
 (spec v3.30, ADR-0187). The membership changes are `Add`, `Insert`, index
 replacement, population, the detach of a child that moves out of the
-container, `Remove`, `RemoveAt` and `Clear`.
+container, `Remove`, `RemoveAt`, `Clear` and `Move`.
 
 While any thread holds the container's transaction, each of them MUST fail
 before mutation, on the owner thread and on any other thread. Membership,
@@ -308,6 +314,17 @@ progress" error of a re-entrant change:
 Only disposal waits for another thread's transaction, as the disposal
 paragraph below says. Selection follows §4.3, and a wait for a child's
 ownership gate follows chapter 03 §4.1 (`COMP-048`).
+
+**Publication (ADR-0264).** A structural mutator of `CompositeVM` or `GroupVM`
+holds the container's membership transaction from its first change until its last
+publication step. Its local `CollectionChanged` subscribers and its hub message run
+inside that interval. Every mutator in the membership list holds it, `Move`
+included. A structural call on the same container made during that publication,
+by a subscriber or from another thread, fails before it mutates anything, with the
+error of a re-entrant change above. A subscriber that must change its own container
+defers the change until the outer call returns. Calls on other containers and
+selection (§4.3) are unaffected. A disposal requested during the publication starts
+after the transaction ends.
 
 If any step after preflight fails, both memberships, `Parent`, `Current`, child
 current flags, lazy/builder population state, and the event stream MUST equal
@@ -891,6 +908,7 @@ the behavior of each ID.
 | `COMP-046`                                     | §5 `DestructOrder` (ADR-0161)                                                                   |
 | `COMP-049`                                     | §4 disposal during publication (ADR-0190)                                                       |
 | `COMP-050`..`COMP-052`                         | §3, §3.1, §4.3 and §5 `Disposed` child, `Destructing` and child `select()` (ADR-0188, ADR-0189) |
+| `COMP-055`                                     | §4.1 batch exit, §4.2 publication                                                               |
 | `SRCH-001`..`SRCH-008`                         | §8, §8.1 and §8.2 source changes, timing and ownership (ADR-0198)                               |
 | `SRCH-009`                                     | §8.2 failing predicate or subscriber (ADR-0191)                                                 |
 | `SRCH-010`                                     | §8.2 failed post-subscribe reconcile releases the signal (ADR-0232)                             |

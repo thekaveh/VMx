@@ -2591,7 +2591,7 @@ macro_rules! impl_fixed_aggregate_baseline {
                             let (Some(commands), Some(ownership)) =
                                 (commands.upgrade(), ownership.upgrade())
                             else {
-                                return;
+                                return Ok(());
                             };
                             let aggregate = $name {
                                 core: core.clone(),
@@ -2599,7 +2599,7 @@ macro_rules! impl_fixed_aggregate_baseline {
                                 ownership,
                                 $($slot: $slot.clone(),)+
                             };
-                            let _ = aggregate.reconstruct();
+                            aggregate.reconstruct()
                         })
                     })
                     .clone()

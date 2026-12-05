@@ -184,6 +184,8 @@ Relationship: Option A amends ADR-0118 and extends ADR-0187. The affected ADRs
 and their registry `Status` cells carry the back-links. The chapter edits,
 conformance IDs and tests follow in the implementation pull request.
 
+**Gap decision (2026-12-05).** The batch-exit gap of section 5 is decided in ADR-0266: the outermost batch completion holds the membership transaction, and a `Reset` that finds a transaction open waits for it to end.
+
 ## 5. Gaps that the chosen option must close
 
 - Batch-exit Reset. TypeScript (`ContainerBatch.exit` in `vmContainer.ts`) and

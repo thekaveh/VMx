@@ -1042,16 +1042,13 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         };
         let reconstruct = {
             let node = node.clone();
-            move || {
-                if let Some(inner) = node.upgrade() {
-                    // The command reports nothing, as the container commands
-                    // do; `reconstruct()` is the call that returns errors.
-                    let _ = HierarchicalVm {
-                        inner,
-                        materialization_context: None,
-                    }
-                    .reconstruct();
+            move || match node.upgrade() {
+                Some(inner) => HierarchicalVm {
+                    inner,
+                    materialization_context: None,
                 }
+                .reconstruct(),
+                None => Ok(()),
             }
         };
         ComponentCommands::with_liveness(&component.core, alive, reconstruct)

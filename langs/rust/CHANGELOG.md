@@ -67,6 +67,10 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   (#1261).
 - `NotificationVm::with_scheduler` and `ConfirmationVm::with_scheduler` take an
   injected scheduler, as in the other flavors (ADR-0219, spec/16 §6, #1265).
+- `RelayCommand::error_stream()` returns the command's `CommandErrorStream`. A
+  built-in reconstruct command publishes a failed `reconstruct()` on it, once per
+  failed `execute`. Other relay commands publish nothing, and the stream completes
+  when the command is disposed (ADR-0263, spec/05 §5, #1920, `CVM-012`).
 
 ### Changed
 
@@ -99,6 +103,12 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   a `VirtualTimeScheduler` instead (ADR-0219, #1265).
 
 ### Fixed
+
+- A structural call on a group or composite made during that container's own
+  publication is refused with `OwnershipTransactionInProgress` before it changes
+  anything. Every structural mutator holds the membership transaction through
+  its publication, and a batch's outermost `Reset` is sent under the transaction,
+  or after the open one ends (ADR-0264, ADR-0266, #1915, GRP-018, COMP-055).
 
 - The `TokenPagedComposition` rustdoc of `load_next()` and `refresh()` states
   that a failed load or refresh is discarded outside a reentrant context, until
@@ -318,6 +328,14 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
     VM on one of those paths, for example `resource_status()`, may deadlock
     (derived from the code, not probed). The rustdoc of the type lists these
     paths. #1925 stays open for `AsyncResourceVm`.
+
+- A built-in reconstruct command no longer drops a failure of its `reconstruct()`.
+  The component, composite, group, aggregate and hierarchical node commands
+  publish the failure on the command's `error_stream()`, once per failed
+  `execute`, and `execute` still returns normally. Before, the closures discarded
+  the result with `let _ =` (ADR-0263, #1920, `CVM-012`). A deferred construct
+  failure of a background component still reaches `background_errors()`, as
+  before.
 
 ## [0.36.0] — unreleased source version
 

@@ -913,6 +913,23 @@ transaction of `P` is held (ADR-0242)
 **Then** `C.SelectCommand` notifies, and its subscriber reads `false`
 **And** the subscriber can read or change `P` while it runs, as above
 
+### CVM-012 — A failed reconstruct is reported once on the command's channel
+
+Per spec/05-component-vm.md §5, and ADR-0263.
+
+**Given** a constructed component `V` whose `onConstruct` hook raises on its second call
+**When** `V.ReconstructCommand` is executed
+**Then** in C#, Python and TypeScript the hook's error leaves `Execute`
+**And** in Swift and Rust, `Execute` returns normally, and a subscriber to the command's
+error channel (Swift `errors`, Rust `error_stream()`) receives the hook's error exactly once
+**And** `V.Status` is `Destructed`
+**Given** a composite `P` with a constructed child `A` whose `onConstruct` hook raises on its second call
+**When** `P.ReconstructCommand` is executed
+**Then** the same outcome holds for `P`, with the error reported once for that execution
+**Given** a constructed component `W` whose hooks succeed
+**When** `W.ReconstructCommand` is executed
+**Then** no error leaves `Execute` and the command's error channel reports nothing
+
 ______________________________________________________________________
 
 ## 8. CompositeVM (`COMP-NNN`)
@@ -2743,6 +2760,28 @@ child ends `Destructed` with no parent
 
 > Normatively defined in `06-composite-vm.md §4.2`. See ADR-0218.
 
+### COMP-055 — A nested structural call during publication is refused, and a batch Reset waits
+
+Per spec/06-composite-vm.md §4.1 and §4.2, and ADR-0264 and ADR-0266.
+
+**Given** a `CompositeVM<VM>` `p` with constructed children `X`, `Y` and `W`, in that order
+**And** a subscriber to `p.CollectionChanged` that, on the first event of `p.Move(0, 2)`,
+calls `p.Remove(W)` and records the error
+**When** `p.Move(0, 2)` is called
+**Then** the nested `Remove` fails with the flavor's "membership transaction in progress"
+error, and `p` is unchanged
+**And** the hub receives one `Move` message, and a mirror that applies the hub messages in
+arrival order ends equal to `p`
+**Given** a batch scope on `p` with one `Move`, and a subscriber to the batch's `Reset`
+that calls `p.Remove(W)` and records the error
+**When** the batch is disposed while no membership transaction is open
+**Then** the `Reset` and its hub message are published under the transaction, and the nested
+`Remove` fails with the re-entrant error
+**Given** the same batch scope, and an added child `V` whose auto-construct hook disposes the batch
+**When** `p.Add(V)` is called
+**Then** the batch's `Reset` and its hub message wait until the add's transaction ends, and are
+published after the add's own `CollectionChanged` and hub message
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change
@@ -2976,6 +3015,28 @@ queued background scheduler that has not run yet
 `Destructed`, with no parent
 
 > Normatively defined in `07-group-vm.md §1.1`. See ADR-0218.
+
+### GRP-018 — A nested structural call during publication is refused, and a batch Reset waits
+
+Per spec/07-group-vm.md §1.1 and §5, and ADR-0264 and ADR-0266.
+
+**Given** a `GroupVM<VM>` `g` with constructed children `X`, `Y` and `W`
+**And** a subscriber to `g.CollectionChanged` that, on the first event of each of `g.Remove(X)`,
+`g.RemoveAt(0)`, `g.Clear()` and `g.Move(0, 2)`, calls `g.Remove(W)` and records the error
+**When** each of those four mutators is called, on a fresh `g` each time
+**Then** each nested `Remove` fails with the flavor's "membership transaction in progress" error,
+and `g` is unchanged by it
+**And** the hub receives the outer change's message only, and a mirror that applies the hub
+messages in arrival order ends equal to `g`
+**Given** a batch scope on `g` with one `Move`, and a subscriber to the batch's `Reset`
+that calls `g.Remove(W)` and records the error
+**When** the batch is disposed while no membership transaction is open
+**Then** the `Reset` and its hub message are published under the transaction, and the nested
+`Remove` fails with the re-entrant error
+**Given** the same batch scope, and an added child `V` whose auto-construct hook disposes the batch
+**When** `g.Add(V)` is called
+**Then** the batch's `Reset` and its hub message wait until the add's transaction ends, and are
+published after the add's own `CollectionChanged` and hub message
 
 ______________________________________________________________________
 

@@ -4,13 +4,13 @@
 
 use super::{
     begin_membership_transaction, begin_parent_transfer, compensate_auto_start,
-    finish_with_first_error, lock, resume_unwind, retain_first_error, retain_first_failure,
-    retain_parent_transfer_commit, rollback_error, Arc, AtomicBool, ChildOrder, ComponentCore,
-    ConstructionStatus, Dispatcher, HashSet, LateStarts, LifecycleOperation,
-    MembershipDisposeDisposition, MembershipTransactionControl, MembershipTransactionGuard,
-    MessageHub, Mutex, NullDispatcher, ObservableList, Ordering, ParentRegistration,
-    ParentTransfer, RelayCommand, StartAttempt, ViewModelType, VmCollection, VmNode, VmxError,
-    VmxResult,
+    finish_with_first_error, lock, publish_in_membership_transaction, resume_unwind,
+    retain_first_error, retain_first_failure, retain_parent_transfer_commit, rollback_error, Arc,
+    AtomicBool, ChildOrder, ComponentCore, ConstructionStatus, Dispatcher, HashSet, LateStarts,
+    LifecycleOperation, MembershipDisposeDisposition, MembershipTransactionControl,
+    MembershipTransactionGuard, MessageHub, Mutex, NullDispatcher, ObservableList, Ordering,
+    ParentRegistration, ParentTransfer, RelayCommand, StartAttempt, ViewModelType, VmCollection,
+    VmNode, VmxError, VmxResult,
 };
 use crate::collections::into_item;
 use crate::components::ComponentCommands;
@@ -209,7 +209,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
             ComponentCommands::with_liveness(&core, alive, move || {
                 let (Some(commands), Some(ownership)) = (table.upgrade(), ownership.registration())
                 else {
-                    return;
+                    return Ok(());
                 };
                 let group = Self {
                     core: command_core.clone(),
@@ -225,7 +225,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
                     membership_transaction_control: Arc::clone(&membership_transaction_control),
                     population: Arc::clone(&population),
                 };
-                let _ = group.reconstruct();
+                group.reconstruct()
             })
         });
         Self {
@@ -802,11 +802,21 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     }
 
     /// Coalesces collection notifications produced by `action`.
+    ///
+    /// The outermost batch's `Reset` is sent while this group holds its
+    /// membership transaction, or after the open one ends (spec/07 §5,
+    /// ADR-0266).
     pub fn batch_update<F>(&self, action: F)
     where
         F: FnOnce(),
     {
-        self.items.batch_update(action);
+        self.items.batch_update_publishing(action, |reset| {
+            publish_in_membership_transaction(
+                &self.membership_transaction_active,
+                &self.membership_transaction_control,
+                Box::new(move || reset.publish()),
+            );
+        });
     }
 
     /// Test-only seam: runs `probe` after each construct walk's last late

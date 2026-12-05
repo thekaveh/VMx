@@ -284,6 +284,17 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ### Fixed
 
+- A structural call on a `GroupVM` or `CompositeVM` made during that container's own
+  publication is refused (ADR-0264, ADR-0266, #1915, `GRP-018`, `COMP-055`). Every
+  structural mutator (`Add`, `Insert`, indexer set, `Remove`, `RemoveAt`, `Clear`,
+  `Move`) holds the membership transaction through its publication. A subscriber
+  that calls one on the same container gets `InvalidOperationException` before the
+  change, so the hub sees the outer change first. Before, group `Remove`,
+  `RemoveAt`, `Clear` and `Move`, and composite `Move`, published with no transaction
+  open. A batch's outermost `Reset` holds the transaction too. If a transaction is
+  already open when the batch closes, the `Reset` waits for that transaction to end.
+  A structural call from another thread during these publications now fails at once.
+
 - `TokenPagedComposition`: a load or refresh whose auto-construct fails throws the
   construct failure and destructs the items it constructed, in reverse order
   (spec/21 §6.2, ADR-0261, #1907, `COL-075`). A failed compensation throws an

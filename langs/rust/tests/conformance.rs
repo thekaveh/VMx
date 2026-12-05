@@ -89,6 +89,7 @@ mod conformance {
     #[cfg(feature = "test-seams")]
     mod multi_dictionary_delivery_wait_cycle;
     mod multi_dictionary_events;
+    mod nested_structural_publication;
     // The notifications sub-package is a Cargo feature (ADR-0211).
     #[cfg(feature = "notifications")]
     mod notifications;
@@ -107,6 +108,7 @@ mod conformance {
     #[cfg(feature = "test-seams")]
     mod recompute_wait_cycle;
     mod reconstruct_command_parity;
+    mod reconstruct_failure_channel;
     mod reconstruct_settle;
     mod reverse_destruct_order;
     mod search_filter;

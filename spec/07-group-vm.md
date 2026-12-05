@@ -74,6 +74,10 @@ Group membership follows chapter 06 §4.2 exactly:
    `Insert`, index replacement, population, transfer detach, `Remove`,
    `RemoveAt` and `Clear`. The errors are those of chapter 06 §4.2 (ADR-0187,
    `GRP-016`).
+1. **Publication.** A group mutator holds the membership transaction through its
+   publication, as chapter 06 §4.2 says, and `Move` is a membership change there.
+   A nested structural call on the group made during that publication fails before
+   it mutates anything (ADR-0264, `GRP-018`).
 
 ## 2. Children construction orchestration
 
@@ -137,7 +141,9 @@ normally, if any mutations occurred a single
 `CollectionChanged(action=Reset)` MUST be raised, followed by one hub
 `CollectionChangedMessage(action=Reset)`; nothing is published inside the
 scope or for a batch without mutations (`GRP-013`). Nested batches are
-ref-counted.
+ref-counted. The outermost completion raises the `Reset` and its hub message while
+it holds the membership transaction. If a transaction is already open when the batch
+completes, the `Reset` is deferred until it ends (chapter 06 §4.1, ADR-0266).
 
 A same-index move is not a mutation and does not dirty the batch. A non-no-op
 move inside a batch contributes to the one outer `Reset`.
@@ -165,6 +171,7 @@ behavior of each ID.
 | `GRP-014`                       | §2 `DestructOrder` (ADR-0161)                                        |
 | `GRP-015`                       | §2 and §4 the construct walk counts members only                     |
 | `GRP-016`, `GRP-017`            | §1.1 atomic child ownership transfer (ADR-0187, ADR-0218)            |
+| `GRP-018`                       | §1.1 publication, §5 batch exit                                      |
 | `COMP-038`..`COMP-041`          | §1.1 transfer, rejection and rollback (chapter 06 §4.2)              |
 | `COMP-049`                      | §1 disposal during publication (ADR-0190)                            |
 | `DISP-001`, `DISP-006`          | chapter 01 §4 repeated cascades and batch-handle disposal (ADR-0084) |
