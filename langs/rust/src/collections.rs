@@ -1330,13 +1330,18 @@ impl<T: 'static> ListStreams<T> {
 }
 
 /// The batch state of an `ObservableList`. One lock covers the depth, the
-/// dirty flag and the item count at the outermost open, so a change that
-/// marks an open batch dirty cannot interleave with its close (#1924).
+/// dirty flag and the last announced item count, so a change that marks an
+/// open batch dirty cannot interleave with its close (#1924).
+///
+/// `announced_len` is the item count that the last `Count` notification
+/// announced (0 for a new list). A batch close announces `Count` when the
+/// length differs from it, so a change that committed before the batch opened
+/// but was folded into the batch still gets its `Count` (#2308).
 #[derive(Default)]
 struct BatchState {
     depth: usize,
     dirty: bool,
-    count_at_start: usize,
+    announced_len: usize,
 }
 
 /// A test-only callback a batch runs at one of its seams.
@@ -1401,10 +1406,15 @@ pub struct ObservableList<T: Clone + Send + 'static> {
     #[cfg(feature = "test-seams")]
     batch_publish_probe: Arc<Mutex<Option<BatchProbe>>>,
     /// Test-only seam: runs in the outermost `batch_update` close after the
-    /// depth reaches zero and before the dirty flag and start count are read.
+    /// depth reaches zero and before the dirty flag and the announced count are read.
     /// Only the `test-seams` feature compiles it.
     #[cfg(feature = "test-seams")]
     batch_close_probe: Arc<Mutex<Option<BatchProbe>>>,
+    /// Test-only seam: runs in `publish` after the mutation committed and
+    /// before `publish` takes the batch lock. Only the `test-seams` feature
+    /// compiles it.
+    #[cfg(feature = "test-seams")]
+    batch_commit_probe: Arc<Mutex<Option<BatchProbe>>>,
     publication_closed: Arc<AtomicBool>,
     hub_publication_closed: Arc<AtomicBool>,
 }
@@ -1445,6 +1455,8 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             batch_publish_probe: Arc::default(),
             #[cfg(feature = "test-seams")]
             batch_close_probe: Arc::default(),
+            #[cfg(feature = "test-seams")]
+            batch_commit_probe: Arc::default(),
             publication_closed: Arc::new(AtomicBool::new(false)),
             hub_publication_closed: Arc::new(AtomicBool::new(false)),
         }
@@ -1475,6 +1487,18 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         *lock(&self.batch_close_probe) = Some(Arc::new(probe));
     }
 
+    /// Test-only seam: sets the callback `publish` runs after the mutation
+    /// committed and before it takes the batch lock. Production code never
+    /// sets it. Only the non-default `test-seams` feature exports it.
+    #[cfg(feature = "test-seams")]
+    #[doc(hidden)]
+    pub fn set_batch_commit_probe_for_testing<F>(&self, probe: F)
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        *lock(&self.batch_commit_probe) = Some(Arc::new(probe));
+    }
+
     /// Runs the test-only publish probe, if one is set. Without the
     /// `test-seams` feature it does nothing.
     fn run_batch_publish_probe(&self) {
@@ -1487,6 +1511,13 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     fn run_batch_close_probe(&self) {
         #[cfg(feature = "test-seams")]
         run_batch_probe(&self.batch_close_probe);
+    }
+
+    /// Runs the test-only commit probe, if one is set. Without the
+    /// `test-seams` feature it does nothing.
+    fn run_batch_commit_probe(&self) {
+        #[cfg(feature = "test-seams")]
+        run_batch_probe(&self.batch_commit_probe);
     }
 
     /// Stops all further publication for a disposed owning container
@@ -1998,13 +2029,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         F: FnOnce(),
         P: FnOnce(BatchReset<T>),
     {
-        {
-            let mut batch = lock(&self.batch);
-            if batch.depth == 0 {
-                batch.count_at_start = self.len();
-            }
-            batch.depth += 1;
-        }
+        lock(&self.batch).depth += 1;
         let result = catch_unwind(AssertUnwindSafe(action));
         // The close reads and clears the dirty flag under the same lock that
         // lowers the depth, so a change that marks this batch dirty cannot
@@ -2015,7 +2040,12 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             if batch.depth == 0 {
                 self.run_batch_close_probe();
                 let dirty = std::mem::take(&mut batch.dirty);
-                dirty.then(|| self.len() != batch.count_at_start)
+                dirty.then(|| {
+                    let len = self.len();
+                    let count_changed = len != batch.announced_len;
+                    batch.announced_len = len;
+                    count_changed
+                })
             } else {
                 None
             }
@@ -2043,12 +2073,18 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         if self.publication_closed.load(Ordering::Acquire) {
             return;
         }
+        self.run_batch_commit_probe();
         {
             let mut batch = lock(&self.batch);
             if batch.depth > 0 {
                 self.run_batch_publish_probe();
                 batch.dirty = true;
                 return;
+            }
+            if count_changed {
+                // Read under the batch lock, so a batch that opens next sees
+                // this count as announced (#2308).
+                batch.announced_len = self.len();
             }
         }
         self.deliver(action, old_index, new_index, count_changed, event);
