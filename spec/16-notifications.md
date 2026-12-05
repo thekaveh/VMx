@@ -190,7 +190,7 @@ state with a timed auto-dismiss lifecycle.
 NotificationVM:
     Notification    : Notification     # the consumed data object
     Lifespan        : TimeSpan         # default 60 s; injected at construction
-    RemainingTime   : TimeSpan         # decays toward 0 via injected scheduler
+    RemainingTime   : TimeSpan         # decays toward 0 via injected scheduler; within [0, Lifespan]
     Opacity         : double           # derived: RemainingTime / Lifespan; clamped [0.0, 1.0]
     IsResolved      : bool             # true once the hub notification is resolved
     DismissCommand  : ICommand         # resolves hub with Approve; cancels timer
@@ -200,6 +200,11 @@ Auto-dismiss: when `RemainingTime` reaches zero, the VM resolves the hub
 notification with `NotificationReaction.Approve`. Manual `DismissCommand`
 invocation cancels the lifespan timer so the auto-fire path cannot
 double-resolve.
+
+`RemainingTime` stays within `[0, Lifespan]`. A clock that reads before the
+start instant counts as the start instant, so `RemainingTime` is then
+`Lifespan` and `Opacity` is 1.0. Every flavor keeps `Opacity` within
+`[0.0, 1.0]` (ADR-0262).
 
 Scheduler is injected at construction. Production code passes the default
 system scheduler; tests pass a `TestScheduler` / fake clock for deterministic

@@ -166,11 +166,14 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Changed
 
+- Internal: the one-step is-current setter and the unused `toFinal` and `CodingKeys` of the lifecycle transition table are removed. No public member changes (#1935).
+
 - The five built-in commands of `ComponentVMBase` (`selectCommand`, `deselectCommand`,
   `selectNextCommand`, `selectPreviousCommand` and `reconstructCommand`) are built on
   their first read instead of in `init` (#1609). The getters keep their names and types,
   return the same instance on every read, and a command read after disposal is disposed.
   The predicates, tasks and triggers are unchanged.
+
 - **BREAKING:** the `onDestruct` hook of every Swift builder, options struct
   and initializer is now `() throws -> Void` (#1599). The six builders'
   `onDestruct(_:)` setters, the `onDestruct` property and initializer
@@ -183,6 +186,7 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   unchanged. Migration: code that stores one of these options' `onDestruct`
   value in a `() -> Void` variable, or calls it directly, must type it as
   `() throws -> Void` and write `try` at the call.
+
 - **Breaking:** when a failed container change also fails its lifecycle
   compensation, the reported error now carries the original failure and the
   first compensation failure (ADR-0218, spec/06 §4.2, #1305, `COMP-040`).
@@ -192,12 +196,14 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   compensation error. A caller that casts the `attachmentFailed` payload to
   its own error type must now unwrap
   `ContainerRollbackError.compensationError` or `originalError`.
+
 - The construct walk of a composite or group now counts members only
   (ADR-0186, spec/06 §5.1, #1313). It checks membership before it starts or
   joins a child, and again after the child settles. A child that a removal or
   a failed add takes out during the walk does not roll the container back, and
   the walk does not construct a snapshot child removed before it reaches it.
   `COMP-047` and `GRP-015` cover the four removal cases.
+
 - A container membership change never waits for another thread's membership
   transaction (ADR-0187, spec/06 §4.2, #1314). While any thread holds the
   transaction, add, insert, index replacement, population, transfer detach,
@@ -211,6 +217,7 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   before. In a release build, `add(_:)`, `insert(_:at:)` and
   `replace(at:with:)` return with no change and no signal. Use `addResult`,
   `insertResult` or `replaceResult` to see the refusal.
+
 - **Source-breaking:** `ObservableDictionary.keys1` and `keys2` now return a
   read-only `ReadOnlyObservableList<TKey>` (#1316, ADR-0193, `COL-070`). The
   view reads and notifies as before, but it has no mutator and no batch
@@ -218,6 +225,7 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   it disagree with the entries. Migration: change an `ObservableList<TKey>`
   annotation on a key view to `ReadOnlyObservableList<TKey>`. Change keys
   through the dictionary.
+
 - **BREAKING:** `walk(_:)`, `walkExpanded(_:)` and `find(_:where:)` are now
   `throws` (#1060, #1413, ADR-0170, spec/13 §6.1). They throw
   `HierarchyError.invalidFactoryOutput` when they reach a `HierarchicalVM`
@@ -225,11 +233,14 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   node keeps no children cache, and a later walk retries the factory. The
   `children` accessor and `isLeaf` still trap on such output. Migration: write
   `try` at each call site, and handle or propagate the error.
+
 - `setModel` and deny open an update publication scope only when the commit
   changes the error map (ADR-0215, spec/20 §5.5, #1426).
+
 - A non-strict `FormVM` update no longer compares the model with the
   snapshot (ADR-0216, spec/20 §5.2, `FORM-045`, #1355). A non-strict
   `setModel` runs the equality once, and a non-strict deny not at all.
+
 - **BREAKING:** The `NotificationVM` and `ConfirmationVM` designated
   initializers are now generic over `S: NotificationScheduler` (#1347). This
   is source-breaking for a subclass of the `open` class `NotificationVM` that
