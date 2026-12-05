@@ -104,6 +104,10 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Fixed
 
+- `ObservableDictionary` and `ObservableMultiDictionary` store each key behind an `Arc`. A write
+  made while a lookup holds its key snapshot copies handles, so it runs no key `Clone` under
+  the dictionary lock, and a `Clone` that reads the dictionary no longer deadlocks (#2321).
+
 - A structural call on a group or composite made during that container's own
   publication is refused with `OwnershipTransactionInProgress` before it changes
   anything. Every structural mutator holds the membership transaction through

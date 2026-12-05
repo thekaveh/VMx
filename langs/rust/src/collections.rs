@@ -2272,7 +2272,9 @@ impl<T: Clone + Send + 'static> IntoIterator for &ReadOnlyObservableList<T> {
 /// dictionary lock and runs `V::clone` after it releases that lock, so a
 /// clone may read or write the dictionary (#1276).
 struct DictionaryEntries<K, V> {
-    keys: Shared<K>,
+    /// Each key behind its own `Arc`, so a copy-on-write copy of the list clones
+    /// handles and runs no user `Clone` under the lock (#2321).
+    keys: Shared<Arc<K>>,
     values: Vec<V>,
     /// The hash of each key, in entry order.
     hashes: Vec<u64>,
@@ -2315,9 +2317,9 @@ impl<K, V> Default for DictionaryEntries<K, V> {
 
 impl<K: Clone, V> DictionaryEntries<K, V> {
     /// Appends an entry and returns its index.
-    fn push(&mut self, key: K, hash: u64, value: V, retired: &mut Retired<K>) -> usize {
+    fn push(&mut self, key: K, hash: u64, value: V, retired: &mut Retired<Arc<K>>) -> usize {
         let index = self.values.len();
-        cow_mut(&mut self.keys, retired).push(key);
+        cow_mut(&mut self.keys, retired).push(Arc::new(key));
         self.values.push(value);
         self.hashes.push(hash);
         self.buckets.entry(hash).or_default().push(index);
@@ -2326,7 +2328,7 @@ impl<K: Clone, V> DictionaryEntries<K, V> {
 
     /// Removes and returns the entry at `index`. The bucket positions of the
     /// later entries shift down by one, so a removal is O(n).
-    fn remove(&mut self, index: usize, retired: &mut Retired<K>) -> (K, V) {
+    fn remove(&mut self, index: usize, retired: &mut Retired<Arc<K>>) -> (Arc<K>, V) {
         let key = cow_mut(&mut self.keys, retired).remove(index);
         let value = self.values.remove(index);
         let hash = self.hashes.remove(index);
@@ -2350,7 +2352,7 @@ impl<K: Clone, V> DictionaryEntries<K, V> {
 
     /// Empties the entries and returns the keys and values, for the caller to
     /// drop after it releases the lock.
-    fn take(&mut self) -> (Shared<K>, Vec<V>) {
+    fn take(&mut self) -> (Shared<Arc<K>>, Vec<V>) {
         self.hashes.clear();
         self.buckets.clear();
         (
@@ -2362,7 +2364,7 @@ impl<K: Clone, V> DictionaryEntries<K, V> {
 
 impl<K, V> DictionaryEntries<K, V> {
     /// Returns the key snapshot and the positions whose key has `hash`.
-    fn candidates(&self, hash: u64) -> (Shared<K>, Vec<usize>) {
+    fn candidates(&self, hash: u64) -> (Shared<Arc<K>>, Vec<usize>) {
         (
             Arc::clone(&self.keys),
             self.buckets.get(&hash).cloned().unwrap_or_default(),
@@ -2374,7 +2376,7 @@ impl<K, V> DictionaryEntries<K, V> {
 /// held. The key snapshot drops here, with no lock held, so a commit after
 /// the search does not copy the keys.
 fn search<K>(
-    keys: Shared<K>,
+    keys: Shared<Arc<K>>,
     candidates: Vec<usize>,
     mut matches: impl FnMut(&K) -> bool,
 ) -> Option<usize> {
@@ -2386,7 +2388,7 @@ fn search<K>(
 }
 
 /// Returns the shared key snapshot. The caller drops it with no lock held.
-fn key_snapshot<K, V>(inner: &Mutex<DictionaryEntries<K, V>>) -> Shared<K> {
+fn key_snapshot<K, V>(inner: &Mutex<DictionaryEntries<K, V>>) -> Shared<Arc<K>> {
     Arc::clone(&lock(inner).keys)
 }
 
@@ -2422,8 +2424,8 @@ fn stored_value_at<K, V>(
 fn commit_entries<K, V, R>(
     inner: &Mutex<DictionaryEntries<K, V>>,
     revision: u64,
-    write: impl FnOnce(&mut DictionaryEntries<K, V>, &mut Retired<K>) -> R,
-) -> Option<(R, Retired<K>)> {
+    write: impl FnOnce(&mut DictionaryEntries<K, V>, &mut Retired<Arc<K>>) -> R,
+) -> Option<(R, Retired<Arc<K>>)> {
     let mut inner = lock(inner);
     if inner.revision != revision {
         return None;
@@ -2566,7 +2568,8 @@ where
 
     /// Returns keys in insertion order.
     pub fn keys(&self) -> Vec<K> {
-        Vec::clone(&key_snapshot(&self.inner))
+        let keys = key_snapshot(&self.inner);
+        keys.iter().map(|key| K::clone(key)).collect()
     }
 
     fn publish(&self, action: CollectionChangeAction) {
@@ -2642,8 +2645,8 @@ impl<K1, K2, V> Default for MultiDictionaryState<K1, K2, V> {
 fn release_axis_key<K: Clone>(
     axis: &mut DictionaryEntries<K, usize>,
     slot: usize,
-    retired: &mut Retired<K>,
-) -> Option<(KeyViewChange<K>, K)> {
+    retired: &mut Retired<Arc<K>>,
+) -> Option<(KeyViewChange<K>, Arc<K>)> {
     axis.values[slot] -= 1;
     if axis.values[slot] > 0 {
         return None;
@@ -2763,13 +2766,13 @@ where
 /// pair, each distinct key whose last entry it was, and the key snapshots
 /// that the write displaced. They drop after the change is delivered (#1295).
 type RemovedEntryKeys<K1, K2> = (
-    ((K1, K2), Option<K1>, Option<K2>),
-    (Retired<(K1, K2)>, Retired<K1>, Retired<K2>),
+    (Arc<(K1, K2)>, Option<Arc<K1>>, Option<Arc<K2>>),
+    DisplacedKeys<K1, K2>,
 );
 
 /// The key snapshots that one multi-key write displaced. They drop after the
 /// change is delivered (#1295).
-type DisplacedKeys<K1, K2> = (Retired<(K1, K2)>, Retired<K1>, Retired<K2>);
+type DisplacedKeys<K1, K2> = (Retired<Arc<(K1, K2)>>, Retired<Arc<K1>>, Retired<Arc<K2>>);
 
 /// The result of one search: the revision it saw, the entry, and, for a
 /// missing entry, the distinct-key slots of both keys.
@@ -3231,7 +3234,10 @@ where
         };
         keys.iter()
             .zip(&values)
-            .map(|((key1, key2), value)| (key1.clone(), key2.clone(), clone_locked(value)))
+            .map(|(key, value)| {
+                let (key1, key2) = &**key;
+                (key1.clone(), key2.clone(), clone_locked(value))
+            })
             .collect()
     }
 
