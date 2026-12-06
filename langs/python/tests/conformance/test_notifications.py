@@ -15,7 +15,9 @@ from typing import Any
 import pytest
 from reactivex.testing import TestScheduler
 
+from tests.conformance.test_hub import _make_msg
 from tests.liveness import HANG_GUARD, join_thread
+from vmx import MessageHub
 from vmx.notifications import (
     ConfirmationVM,
     Notification,
@@ -977,3 +979,88 @@ async def test_NOTIF_023_failing_pending_completion_is_raised_from_dispose() -> 
         hub.dispose()
 
     assert await asyncio.wait_for(post, timeout=HANG_GUARD) is NotificationReaction.PENDING
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-024 — A cross-thread notification-hub wait joins the wait-for graph
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("NOTIF-024")
+async def test_NOTIF_024_cross_thread_cycle_finishes_and_snapshots_stay_in_order() -> None:
+    """A drainer that sends on a message hub, while another thread holds its batch
+    and resolves a notification, is a refused cycle: both threads finish (ADR-0280)."""
+    hub = NotificationHub()
+    messages = MessageHub()
+    n1 = Notification(NotificationType.NOTIFICATION, "n1")
+    n2 = Notification(NotificationType.NOTIFICATION, "n2")
+    hub.post(n1)
+    hub.post(n2)
+    snapshots: list[list[Notification]] = []
+
+    def observe(snapshot: list[Notification]) -> None:
+        snapshots.append(list(snapshot))
+        if snapshot == [n2]:
+            messages.send(_make_msg("delivery"))
+
+    subscription = hub.pending.subscribe(on_next=observe)
+    batch_open = Event()
+
+    def owner() -> None:
+        with messages.batch():
+            batch_open.set()
+            time.sleep(0.3)
+            hub.resolve(n2, NotificationReaction.APPROVE)
+
+    def drainer() -> None:
+        batch_open.wait(HANG_GUARD)
+        hub.resolve(n1, NotificationReaction.APPROVE)
+
+    threads = [Thread(target=owner, daemon=True), Thread(target=drainer, daemon=True)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        await asyncio.to_thread(join_thread, thread, 3)
+
+    assert not any(thread.is_alive() for thread in threads), "both threads finish within the bound"
+    assert snapshots == [[n1, n2], [n2], []], "the snapshots arrive in order"
+    subscription.dispose()
+
+
+@pytest.mark.conformance("NOTIF-024")
+async def test_NOTIF_024_non_cyclic_cross_thread_wait_returns_after_its_snapshot() -> None:
+    """A wait that closes no cycle returns only after its own snapshot is delivered."""
+    hub = NotificationHub()
+    n1 = Notification(NotificationType.NOTIFICATION, "n1")
+    n2 = Notification(NotificationType.NOTIFICATION, "n2")
+    hub.post(n1)
+    hub.post(n2)
+    first_delivering = Event()
+    delivered: list[list[Notification]] = []
+
+    def observe(snapshot: list[Notification]) -> None:
+        delivered.append(list(snapshot))
+        if snapshot == [n2]:
+            first_delivering.set()
+            time.sleep(0.2)
+
+    subscription = hub.pending.subscribe(on_next=observe)
+    results: list[bool] = []
+
+    def drainer() -> None:
+        hub.resolve(n1, NotificationReaction.APPROVE)
+
+    def waiter() -> None:
+        first_delivering.wait(HANG_GUARD)
+        hub.resolve(n2, NotificationReaction.APPROVE)
+        results.append(bool(delivered) and delivered[-1] == [])
+
+    threads = [Thread(target=drainer, daemon=True), Thread(target=waiter, daemon=True)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        await asyncio.to_thread(join_thread, thread, 3)
+
+    assert not any(thread.is_alive() for thread in threads), "both threads finish within the bound"
+    assert results == [True], "the wait returned only after its snapshot was delivered"
+    subscription.dispose()

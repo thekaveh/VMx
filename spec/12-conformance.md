@@ -2351,6 +2351,22 @@ same timeline with no failing subscriber.
 
 > Spec: `03-messages.md` §3.6, `16-notifications.md` §2.3, ADR-0278.
 
+### NOTIF-024 — A cross-thread notification-hub wait joins the wait-for graph — spec v3.30.0
+
+**Given** a `NotificationHub` with `n1` and `n2` posted, a `MessageHub` M, and a
+`Pending` subscriber that sends on M on thread A when the snapshot is `[n2]`
+**When** thread B holds a batch on M and resolves `n2` while thread A resolves `n1`
+**Then** both threads finish within a bound, and `Pending` delivers `[n2]` and
+then `[]` in order
+**And** a cross-thread `Post` that closes no cycle returns only after its snapshot
+is delivered
+
+TypeScript is single-threaded: it asserts that a `Post` from inside a `Pending`
+subscriber returns before its snapshot is delivered, and that the snapshot follows
+the current one.
+
+> Spec: `03-messages.md` §4.1, `16-notifications.md` §2, ADR-0280.
+
 ______________________________________________________________________
 
 ## 20. CompositeVM additions and SearchableState (`COMP-NNN`, `SRCH-NNN`)

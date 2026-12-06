@@ -37,6 +37,7 @@
     <!-- Allow test projects to access internal members (e.g. ComponentVMBase.Parent, IsCurrent setter). -->
     <InternalsVisibleTo Include="VMx.Tests" />
     <InternalsVisibleTo Include="VMx.Conformance.Tests" />
+    <InternalsVisibleTo Include="VMx.Notifications" />
   </ItemGroup>
   <ItemGroup>
     <!-- RS0016/RS0017 fail the build when the public API differs from

@@ -116,6 +116,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Fixed
 
+- A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877).
+
 - `AsyncResourceVm::state` and `value` run `T::clone` with no machine lock held, so a `Clone`
   may read the VM (#1925). Each value is kept behind a private handle, and the reads copy the
   handle under the lock. `AsyncResourceVm<Cell<u32>>` stays `Send` and `Sync`.

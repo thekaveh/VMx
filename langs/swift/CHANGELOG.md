@@ -295,6 +295,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Fixed
 
+- A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877).
+
 - A failed built-in `reconstruct()` is reported on its command's `errors` channel,
   once per failed execution, instead of being dropped by `try?` (ADR-0263, #1920,
   `CVM-012`). `ReconstructCommand.execute()` still returns normally, and the VM

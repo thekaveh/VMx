@@ -8,6 +8,8 @@ use super::{
     Context, Future, HashMap, HashSet, Message, MessageHub, Mutex, Ordering, Pin, Poll, ThreadId,
     ValueStream, VecDeque,
 };
+use crate::runtime::wait_for_owner;
+use crate::wait_for_graph::{waits, Resource};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Classifies a notification's presentation and interaction contract.
@@ -95,21 +97,58 @@ struct NotificationHubState {
 }
 
 #[derive(Default)]
+struct PendingPublicationState {
+    finished: bool,
+    /// Counts the threads that wait with an edge in the wait-for graph.
+    waiters: usize,
+}
+
+#[derive(Default)]
 struct PendingPublicationCompletion {
-    finished: Mutex<bool>,
+    state: Mutex<PendingPublicationState>,
     ready: Condvar,
 }
 
 impl PendingPublicationCompletion {
-    fn wait(&self) {
-        let mut finished = lock(&self.finished);
-        while !*finished {
-            finished = wait(&self.ready, finished);
+    fn resource(&self) -> Resource {
+        Resource::NotificationDelivery(std::ptr::from_ref(self) as usize)
+    }
+
+    /// Waits until the publication is delivered. With `owner`, the thread that
+    /// drains the hub, the wait is recorded in the wait-for graph (spec/03 §4.1,
+    /// ADR-0172). A wait that would close a cycle is refused: it returns at once,
+    /// and the drainer still delivers the publication later, in order.
+    fn wait(&self, owner: Option<ThreadId>) {
+        let mut state = lock(&self.state);
+        while !state.finished {
+            let Some(owner) = owner else {
+                state = wait(&self.ready, state);
+                continue;
+            };
+            let refused;
+            (state, refused) = wait_for_owner(
+                &self.state,
+                &self.ready,
+                state,
+                |state| &mut state.waiters,
+                self.resource(),
+                owner,
+            );
+            if refused {
+                return;
+            }
         }
     }
 
+    /// Marks the publication delivered. The drainer removes the waits on this
+    /// publication from the graph before it wakes the waiters.
     fn finish(&self) {
-        *lock(&self.finished) = true;
+        let mut state = lock(&self.state);
+        state.finished = true;
+        if state.waiters > 0 {
+            waits().release_waiters(self.resource(), &[]);
+        }
+        drop(state);
         self.ready.notify_all();
     }
 }
@@ -128,6 +167,8 @@ struct PendingPublicationAdmission {
     owner: ThreadId,
     should_drain: bool,
     reentrant: bool,
+    /// The thread that drains the hub, read under the state lock.
+    drainer: Option<ThreadId>,
 }
 
 /// The post, resolve and pending-list operations of a notification hub
@@ -340,9 +381,10 @@ impl NotificationHub {
             if state.disposed {
                 let completion = state.dispose_completion.clone();
                 let reentrant = state.publishing_owner == Some(current);
+                let drainer = state.publishing_owner;
                 drop(state);
                 if let Some(completion) = completion.filter(|_| !reentrant) {
-                    completion.wait();
+                    completion.wait(drainer);
                 }
                 return;
             }
@@ -394,6 +436,7 @@ impl NotificationHub {
             owner: current,
             should_drain,
             reentrant,
+            drainer: state.publishing_owner,
         }
     }
 
@@ -401,7 +444,8 @@ impl NotificationHub {
         if admission.should_drain {
             self.drain_pending_publications(admission.owner);
         } else if !admission.reentrant {
-            admission.completion.wait();
+            // A refused wait returns at once: the drainer delivers this publication in order.
+            admission.completion.wait(admission.drainer);
         }
     }
 

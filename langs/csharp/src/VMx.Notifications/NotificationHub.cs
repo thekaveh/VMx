@@ -1,6 +1,7 @@
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Runtime.ExceptionServices;
+using VMx.Internal;
 
 namespace VMx.Notifications;
 
@@ -157,6 +158,11 @@ public sealed class NotificationHub : INotificationHub, IDisposable
             return (emission, true, false);
         }
         emission.Waited = _emitterThreadId != caller && s_deliveryDepth == 0;
+        // The wait joins the process-wide wait-for graph under the hub lock, before the
+        // drainer can read Waited (ADR-0280). A refused call does not wait: the drainer
+        // delivers its snapshot in order and raises any failure from its own call.
+        if (emission.Waited && !WaitForGraph.Shared.TryBeginWait(emission, _emitterThreadId, caller))
+            emission.Waited = false;
         return (emission, false, emission.Waited);
     }
 
@@ -165,7 +171,16 @@ public sealed class NotificationHub : INotificationHub, IDisposable
         if (shouldEmit)
             DrainEmissions();
         else if (shouldWait)
-            emission.Completed.Wait();
+        {
+            try { emission.Completed.Wait(); }
+            finally { WaitForGraph.Shared.EndWait(Environment.CurrentManagedThreadId); }
+        }
+        else
+        {
+            // Nested or refused: the drainer delivers this snapshot later, and this call
+            // reports no failure from it (ADR-0280).
+            return;
+        }
         if (emission.Error is not null)
             ExceptionDispatchInfo.Capture(emission.Error).Throw();
         emission.Completed.Dispose();
@@ -255,6 +270,7 @@ public sealed class NotificationHub : INotificationHub, IDisposable
             finally
             {
                 s_deliveryDepth--;
+                WaitForGraph.Shared.ReleaseWaiters(emission);
                 emission.Completed.Set();
             }
         }

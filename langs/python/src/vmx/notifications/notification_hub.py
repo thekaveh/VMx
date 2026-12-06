@@ -18,6 +18,7 @@ from reactivex.disposable import Disposable
 from reactivex.internal.exceptions import DisposedException
 
 from vmx._subscriber_failures import FanOutBehaviorSubject
+from vmx._wait_for_graph import WAITS
 from vmx.notifications.notification import Notification
 from vmx.notifications.notification_reaction import NotificationReaction
 
@@ -207,6 +208,11 @@ class NotificationHub:
             self._emitter_thread = caller
             return emission, True, False
         should_wait = self._emitter_thread != caller and _delivery_depth() == 0
+        # The wait joins the wait-for graph under the hub lock, before the drainer can
+        # read ``waited`` (ADR-0280). A refused call does not wait: the drainer delivers
+        # its snapshot in order and raises any failure from its own call.
+        if should_wait and not WAITS.try_begin_owner_wait(emission, self._emitter_thread, caller):
+            should_wait = False
         emission.waited = should_wait
         return emission, False, should_wait
 
@@ -216,7 +222,14 @@ class NotificationHub:
         if should_emit:
             self._drain_emissions()
         elif should_wait:
-            emission.completed.wait()
+            try:
+                emission.completed.wait()
+            finally:
+                WAITS.end_wait(threading.get_ident())
+        else:
+            # Nested or refused: the drainer delivers this snapshot later, and this
+            # call reports no failure from it (ADR-0280).
+            return
         if emission.error is not None:
             raise emission.error
 
@@ -248,6 +261,7 @@ class NotificationHub:
                     drainer_error = error
             finally:
                 _delivery_context.depth = depth
+                WAITS.release_waiters(emission, ())
                 emission.completed.set()
         if drainer_error is not None:
             raise drainer_error
