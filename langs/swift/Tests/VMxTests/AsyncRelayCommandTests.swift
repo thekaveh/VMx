@@ -615,6 +615,27 @@ final class AsyncRelayCommandTests: XCTestCase {
         cmd.dispose()
     }
 
+    /// CMD-023 — a failing start observer does not cancel the run.
+    /// Structural: `canExecuteChanged` has the failure type `Never`, so no start observer
+    /// can fail the run. The task runs once, the awaiter completes, and a second handler
+    /// sees both notifications (ADR-0276).
+    func testCmd023StartObserverCannotCancelTheRun() async throws {
+        let probe = InFlightProbe()
+        let cmd = AsyncRelayCommand.builder()
+            .task { probe.recordRun() }
+            .build()
+        let publisher: AnyPublisher<Void, Never> = cmd.canExecuteChanged
+        var notifications = 0
+        let subscription = publisher.sink { notifications += 1 }
+
+        try await cmd.executeAsync()
+
+        XCTAssertEqual(probe.runs, 1)
+        XCTAssertFalse(cmd.isExecuting)
+        XCTAssertEqual(notifications, 2)
+        _ = subscription
+    }
+
     /// CMD-022 — An externally cancelled async execution stays in flight until its body ends.
     /// The awaiter receives the cancellation only after the body has ended (ADR-0267).
     func testCmd022ExternalCancellationHoldsInFlightUntilBodyEnds() async {

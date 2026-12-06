@@ -859,3 +859,37 @@ describe("CMD-022", () => {
     expect(flags).toEqual([true, false]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// CMD-023
+// ---------------------------------------------------------------------------
+
+describe("CMD-023", () => {
+  it("a failing start observer does not cancel the run", async () => {
+    let calls = 0;
+    const cmd = AsyncRelayCommand.builder()
+      .task(() => {
+        calls += 1;
+        return Promise.resolve();
+      })
+      .build();
+    let failing = true;
+    const notified: boolean[] = [];
+    cmd.canExecuteChanged.subscribe(() => {
+      if (failing) {
+        failing = false;
+        throw new Error("start observer failed");
+      }
+    });
+    cmd.canExecuteChanged.subscribe(() => notified.push(cmd.isExecuting));
+
+    const unhandled = await withUnhandledErrors(async () => {
+      await cmd.executeAsync();
+    });
+
+    expect(calls).toBe(1);
+    expect(cmd.isExecuting).toBe(false);
+    expect(notified).toEqual([true, false]);
+    expect(unhandled).toHaveLength(1);
+  });
+});

@@ -397,7 +397,8 @@ A form runs at most one approval at a time. An approve call (`ApproveAsync` or
 `ApproveCommand.Execute`) is **admitted** when the form is not disposed, is
 valid, and has no approval in flight. Admission is synchronous and runs in
 this order: mark the approval in flight, capture the model, raise
-`ApproveCommand.CanExecuteChanged` once, and only then invoke the persister. An
+`ApproveCommand.CanExecuteChanged` once, and only then invoke the persister. A failing
+admission observer does not prevent the persister call (chapter 03 §3.6). An
 edit made by an admission observer therefore races the persistence like any
 other edit, and an admission observer that disposes the form prevents the
 persister call. A nested approve call (§5.4) is admitted at once, but its

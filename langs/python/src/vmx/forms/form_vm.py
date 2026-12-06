@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import copy
 import enum
+import logging
 from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import Future
 from functools import partial
@@ -28,6 +29,9 @@ from vmx.messages.form_reverted import FormRevertedMessage
 from vmx.messages.property_changed import PropertyChangedMessage
 from vmx.services.message_hub import MessageHubProto
 from vmx.services.null_message_hub import NULL_MESSAGE_HUB
+
+_logger = logging.getLogger(__name__)
+
 
 TM = TypeVar("TM")
 
@@ -827,7 +831,15 @@ class FormVM(Generic[TM]):
             self._active_mutations += 1
         failure: BaseException | None = None
         try:
-            self._can_execute_trigger.on_next(None)
+            try:
+                self._can_execute_trigger.on_next(None)
+            except Exception:
+                # The admission notification is stream-fed (spec/03 §3.6): an
+                # observer failure is logged, and the persister still runs (ADR-0276).
+                _logger.exception(
+                    "can_execute_changed handler raised on the approval admission; "
+                    "isolating per ADR-0276"
+                )
         except BaseException as error:
             # The persister never runs; do not leave the form wedged in flight,
             # and tell observers that saw the admission edge (#732). The

@@ -60,7 +60,8 @@ stream-fed: its failure never reaches the trigger's publisher. A
 `RaiseCanExecuteChanged` call is call-fed: C# and Python rethrow the first
 failure after every handler has run. `CompositeCommand` and the command
 decorators forward the event under the same rule. Rust triggers are hubs, so
-the operator form does not apply to Rust.
+the operator form does not apply to Rust. A failing observer of the start notification
+does not stop the run (chapter 03 §3.6, `CMD-023`).
 
 ### 4.1 Recipe: trigger from a hub property change
 
@@ -602,6 +603,7 @@ behavior of each ID.
 | `CMD-020`                          | §10.4 task faults (ADR-0195)                                          |
 | `CMD-021`                          | §4 failing `CanExecuteChanged` handlers (ADR-0191)                    |
 | `CMD-022`                          | §10.2 in-flight state until the body ends (ADR-0267)                  |
+| `CMD-023`                          | §10.2 a failing start observer does not cancel the run (ADR-0276)     |
 | `CMDD-001`..`CMDD-003`, `CMDD-020` | §8.1 `CompositeCommand` (ADR-0269)                                    |
 | `CMDD-004`..`CMDD-006`             | §8.2 `DecoratorCommand`                                               |
 | `CMDD-007`..`CMDD-009`             | §8.3 `ConfirmationDecoratorCommand`                                   |

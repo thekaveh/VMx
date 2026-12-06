@@ -66,7 +66,7 @@ public sealed class AsyncResourceVMConformanceTests
     }
 
     [Fact]
-    public async Task Start_Notification_Failure_Rolls_Back_Without_Invoking_Loader()
+    public async Task Start_Notification_Failure_Runs_The_Loader_And_Completes_The_Load()
     {
         using var hub = new MessageHub();
         var calls = 0;
@@ -82,15 +82,16 @@ public sealed class AsyncResourceVMConformanceTests
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("observer");
-        vm.State.Status.Should().Be(AsyncResourceStatus.Idle);
-        calls.Should().Be(0);
-        vm.LoadCommand.CanExecute(null).Should().BeTrue();
-        vm.ReloadCommand.CanExecute(null).Should().BeFalse();
+        vm.State.Status.Should().Be(AsyncResourceStatus.Ready);
+        vm.State.Value.Should().Be(42);
+        calls.Should().Be(1);
+        vm.LoadCommand.CanExecute(null).Should().BeFalse();
+        vm.ReloadCommand.CanExecute(null).Should().BeTrue();
         vm.CancelCommand.CanExecute(null).Should().BeFalse();
     }
 
     [Fact]
-    public async Task Awaited_Command_Preserves_Start_Notification_Failure_And_Rolls_Back()
+    public async Task Awaited_Command_Start_Notification_Failure_Does_Not_Cancel_The_Load()
     {
         using var hub = new MessageHub();
         var calls = 0;
@@ -107,31 +108,34 @@ public sealed class AsyncResourceVMConformanceTests
 
         Func<Task> act = () => vm.LoadCommand.ExecuteAsync();
 
-        await act.Should().ThrowAsync<InvalidOperationException>()
-            .WithMessage("start observer");
-        vm.State.Status.Should().Be(AsyncResourceStatus.Idle);
-        calls.Should().Be(0);
+        await act.Should().NotThrowAsync();
+        vm.State.Status.Should().Be(AsyncResourceStatus.Ready);
+        vm.State.Value.Should().Be(42);
+        calls.Should().Be(1);
     }
 
     [Fact]
-    public async Task Fire_And_Forget_Routes_Start_Notification_Failure_After_Rollback()
+    public async Task Fire_And_Forget_Start_Notification_Failure_Does_Not_Cancel_The_Load()
     {
         using var hub = new MessageHub();
-        var observed = NewSource<Exception>();
+        var ready = NewSource<int>();
         var vm = Create(hub, _ => Task.FromResult(42));
         vm.LoadCommand.CanExecuteChanged += (_, _) =>
         {
             if (vm.State.Status == AsyncResourceStatus.Loading)
                 throw new InvalidOperationException("start observer");
         };
-        using var subscription = vm.LoadCommand.Errors.Subscribe(observed.SetResult);
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.State) && vm.State.Status == AsyncResourceStatus.Ready)
+                ready.TrySetResult(vm.State.Value);
+        };
 
         vm.LoadCommand.Execute(null);
-        var error = await observed.Task.WaitAsync(HangGuard);
+        var value = await ready.Task.WaitAsync(HangGuard);
 
-        error.Should().BeOfType<InvalidOperationException>()
-            .Which.Message.Should().Be("start observer");
-        vm.State.Status.Should().Be(AsyncResourceStatus.Idle);
+        value.Should().Be(42);
+        vm.State.Status.Should().Be(AsyncResourceStatus.Ready);
     }
 
     [Fact]

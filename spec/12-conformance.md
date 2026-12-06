@@ -812,6 +812,16 @@ ______________________________________________________________________
 > `executeAsync`; Swift cancels the `Task` that awaits `executeAsync()`; Rust has no external cancellation
 > and tests the drop of the `JoinHandle` that `execute_async` returns.
 
+### CMD-023 — a failing start observer does not cancel the run
+
+**Given** an `AsyncRelayCommand` whose task counts its calls, and one
+`CanExecuteChanged` observer that fails only on the first notification
+**When** `ExecuteAsync` is awaited
+**Then** the task ran once, the call completes without the observer's failure,
+`IsExecuting` is `false`, and a second observer saw both notifications
+
+> Spec: `04-commands.md §10.2`, `03-messages.md §3.6`, ADR-0276.
+
 ### CVM-001 — Construct emits ConstructionStatusChangedMessage(Constructed)
 
 **Given** a `ComponentVM<M>` in `Destructed` state

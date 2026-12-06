@@ -115,7 +115,7 @@ async def test_ares_002_success_and_ordinary_notification() -> None:
 
 
 @pytest.mark.asyncio
-async def test_start_notification_failure_rolls_back_without_orphaning_loader() -> None:
+async def test_start_notification_failure_runs_the_loader_and_completes_the_load() -> None:
     calls = 0
 
     async def loader() -> int:
@@ -132,16 +132,17 @@ async def test_start_notification_failure_rolls_back_without_orphaning_loader() 
         await asyncio.wait_for(vm.load(), timeout=HANG_GUARD)
     await _flush()
 
-    assert vm.state.status is AsyncResourceStatus.IDLE
+    assert vm.state.status is AsyncResourceStatus.READY
+    assert vm.state.value == 42
     assert vm._operation is None
-    assert calls == 0
-    assert vm.load_command.can_execute()
-    assert not vm.reload_command.can_execute()
+    assert calls == 1
+    assert not vm.load_command.can_execute()
+    assert vm.reload_command.can_execute()
     assert not vm.cancel_command.can_execute()
 
 
 @pytest.mark.asyncio
-async def test_awaited_command_preserves_start_notification_failure_and_rolls_back() -> None:
+async def test_awaited_command_start_notification_failure_does_not_cancel_the_load() -> None:
     calls = 0
 
     async def loader() -> int:
@@ -157,18 +158,18 @@ async def test_awaited_command_preserves_start_notification_failure_and_rolls_ba
 
     vm.load_command.can_execute_changed.subscribe(observe)
 
-    with pytest.raises(RuntimeError, match="start observer"):
-        await asyncio.wait_for(vm.load_command.execute_async(), timeout=HANG_GUARD)
+    await asyncio.wait_for(vm.load_command.execute_async(), timeout=HANG_GUARD)
+    await asyncio.wait_for(_settled(vm), timeout=HANG_GUARD)
     await _flush()
 
-    assert vm.state.status is AsyncResourceStatus.IDLE
+    assert vm.state.status is AsyncResourceStatus.READY
+    assert vm.state.value == 42
     assert vm._operation is None
-    assert calls == 0
+    assert calls == 1
 
 
 @pytest.mark.asyncio
-async def test_fire_and_forget_routes_start_notification_failure_after_rollback() -> None:
-    observed = asyncio.Event()
+async def test_fire_and_forget_start_notification_failure_does_not_cancel_the_load() -> None:
     errors: list[BaseException] = []
     vm = _vm(lambda: asyncio.sleep(0, result=42))
 
@@ -176,21 +177,16 @@ async def test_fire_and_forget_routes_start_notification_failure_after_rollback(
         if vm.state.status is AsyncResourceStatus.LOADING:
             raise RuntimeError("start observer")
 
-    def on_error(error: BaseException) -> None:
-        errors.append(error)
-        observed.set()
-
     vm.load_command.can_execute_changed.subscribe(observe)
-    vm.load_command.errors.subscribe(on_error)
+    vm.load_command.errors.subscribe(errors.append)
 
     vm.load_command.execute()
-    await asyncio.wait_for(observed.wait(), timeout=HANG_GUARD)
+    await asyncio.wait_for(_settled(vm), timeout=HANG_GUARD)
     await _flush()
 
-    assert len(errors) == 1
-    assert isinstance(errors[0], RuntimeError)
-    assert str(errors[0]) == "start observer"
-    assert vm.state.status is AsyncResourceStatus.IDLE
+    assert errors == []
+    assert vm.state.status is AsyncResourceStatus.READY
+    assert vm.state.value == 42
     assert vm._operation is None
 
 
@@ -1284,3 +1280,9 @@ async def test_self_cancellation_racing_stale_success_cleans_it_once() -> None:
     assert vm.state.status is AsyncResourceStatus.IDLE
     assert changes == ["state", "state", "state"]  # Loading, Loading, rollback
     _assert_commands(vm, load=True, reload=False)
+
+
+async def _settled(vm: AsyncResourceVM[int]) -> None:
+    """Wait until the load command's run has finished (admitted runs report executing)."""
+    while vm.load_command.is_executing:
+        await asyncio.sleep(0.01)

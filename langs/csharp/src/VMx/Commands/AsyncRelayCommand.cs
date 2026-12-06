@@ -147,7 +147,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
         ExceptionDispatchInfo? firstError = null;
         try
         {
-            RaiseCanExecuteChanged();
+            RaiseStartNotification();
             try
             {
                 await _task(cts.Token).ConfigureAwait(false);
@@ -302,6 +302,14 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
     {
         try { RaiseCanExecuteChanged(); }
         catch { /* stream-fed route: discard (spec/03 §3.6) */ }
+    }
+
+    // The execution-start notification is stream-fed: a failing observer is
+    // discarded and the run still starts (spec/03 §3.6, ADR-0276).
+    private void RaiseStartNotification()
+    {
+        try { RaiseCanExecuteChanged(); }
+        catch { /* stream-fed route: discard (spec/03 §3.6, ADR-0276) */ }
     }
 
     /// <summary>Returns a new immutable builder for <see cref="AsyncRelayCommand"/>.</summary>
