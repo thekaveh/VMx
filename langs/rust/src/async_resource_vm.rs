@@ -116,8 +116,33 @@ struct Operation<T> {
     baseline: StableState<T>,
 }
 
+/// A value of the published state. Reads copy the handle under the machine
+/// lock and run `T::clone` after the lock is released (#1925). The `Mutex`
+/// keeps the VM `Send` and `Sync` for a `T` that is only `Send`.
+type ValueHandle<T> = Arc<Mutex<T>>;
+
+fn handle<T>(value: T) -> ValueHandle<T> {
+    Arc::new(Mutex::new(value))
+}
+
+/// Builds the public state from a snapshot of handles, with no machine lock held.
+fn materialize<T: Clone>(state: AsyncResourceState<ValueHandle<T>>) -> AsyncResourceState<T> {
+    let read = |value: ValueHandle<T>| lock(&value).clone();
+    match state {
+        AsyncResourceState::Idle => AsyncResourceState::Idle,
+        AsyncResourceState::Loading { previous } => AsyncResourceState::Loading {
+            previous: previous.map(read),
+        },
+        AsyncResourceState::Ready { value } => AsyncResourceState::Ready { value: read(value) },
+        AsyncResourceState::Error { previous, error } => AsyncResourceState::Error {
+            previous: previous.map(read),
+            error,
+        },
+    }
+}
+
 struct Machine<T> {
-    state: AsyncResourceState<T>,
+    state: AsyncResourceState<ValueHandle<T>>,
     stable: StableState<T>,
     operation: Option<Operation<T>>,
     teardown: Option<ResourceTeardown<T>>,
@@ -160,14 +185,14 @@ struct Inner<T, D: Dispatcher> {
 /// [`cancel`](Self::cancel) does, and installs no error (ADR-0199).
 ///
 /// Residual of #1925, not changed: the value is cloned with `T::clone` while
-/// this VM's machine lock is held on these paths: [`state`](Self::state) and
-/// [`value`](Self::value); starting a load, which copies the stable baseline and
-/// the previous value under `RetainPrevious`; the `Ok` completion of a load; the
-/// error completion of a load under `RetainPrevious`; the rollback of a panicked
-/// loader; and the cancellation restore. A `T::clone` that calls back into this
-/// VM on one of those paths, for example `resource_status()`, may block and
-/// not return. This is derived from the code and was not probed. #1925 stays
-/// open for this type.
+/// this VM's machine lock is held on these paths: starting a load, which copies
+/// the stable baseline and the previous value under `RetainPrevious`; the `Ok`
+/// completion of a load; the error completion of a load under `RetainPrevious`;
+/// the rollback of a panicked loader; and the cancellation restore. A `T::clone`
+/// that calls back into this VM on one of those paths, for example
+/// `resource_status()`, may block and not return. This is derived from the code
+/// and was not probed. [`state`](Self::state) and [`value`](Self::value) clone
+/// the value with no machine lock held.
 pub struct AsyncResourceVm<T, D: Dispatcher = NullDispatcher> {
     inner: Arc<Inner<T, D>>,
     load_command: AsyncRelayCommand,
@@ -350,12 +375,13 @@ where
 
     /// Returns a snapshot of the complete current acquisition state.
     ///
-    /// The value inside the state is cloned while the VM's lock is held. A
-    /// `T::clone` that calls back into this VM, for example `resource_status()`,
-    /// may block and not return. This is derived from the code and was not
-    /// probed. This residual of #1925 is not changed.
+    /// The value is cloned after the VM's machine lock is released, so a
+    /// `Clone` may call `resource_status()` or another read of this VM. A
+    /// `Clone` must not call `state()` or `value()` on the same VM: the value's
+    /// own lock is held during its clone (#1925).
     pub fn state(&self) -> AsyncResourceState<T> {
-        lock(&self.inner.machine).state.clone()
+        let snapshot = lock(&self.inner.machine).state.clone();
+        materialize(snapshot)
     }
 
     /// Returns the current acquisition phase.
@@ -365,12 +391,13 @@ where
 
     /// Clones the ready or retained value, when available.
     ///
-    /// The clone runs while the VM's lock is held. A `T::clone` that calls back
-    /// into this VM, for example `resource_status()`, may block and not return.
-    /// This is derived from the code and was not probed. This residual of #1925
-    /// is not changed.
+    /// The clone runs after the VM's machine lock is released, so a `Clone` may
+    /// call `resource_status()` or another read of this VM. A `Clone` must not
+    /// call `value()` or `state()` on the same VM: the value's own lock is held
+    /// during its clone (#1925).
     pub fn value(&self) -> Option<T> {
-        lock(&self.inner.machine).state.value().cloned()
+        let value = lock(&self.inner.machine).state.value().cloned();
+        value.map(|value| lock(&value).clone())
     }
 
     /// Clones the current loader failure, when present.
@@ -692,7 +719,7 @@ where
         let replaced_state = std::mem::replace(
             &mut machine.state,
             AsyncResourceState::Loading {
-                previous: previous_value,
+                previous: previous_value.map(handle),
             },
         );
         machine.operation = Some(operation.clone());
@@ -948,8 +975,12 @@ where
                 let replaced_operation = machine.operation.take();
                 let stable =
                     std::mem::replace(&mut machine.stable, StableState::Ready(value.clone()));
-                let replaced_state =
-                    std::mem::replace(&mut machine.state, AsyncResourceState::Ready { value });
+                let replaced_state = std::mem::replace(
+                    &mut machine.state,
+                    AsyncResourceState::Ready {
+                        value: handle(value),
+                    },
+                );
                 (
                     owned_value(stable),
                     machine.identity,
@@ -995,7 +1026,10 @@ where
                     );
                     let replaced_state = std::mem::replace(
                         &mut machine.state,
-                        AsyncResourceState::Error { previous, error },
+                        AsyncResourceState::Error {
+                            previous: previous.map(handle),
+                            error,
+                        },
                     );
                     Some((replaced_operation, replaced_stable, replaced_state))
                 }
@@ -1010,14 +1044,14 @@ where
     }
 }
 
-fn state_from_stable<T: Clone>(state: &StableState<T>) -> AsyncResourceState<T> {
+fn state_from_stable<T: Clone>(state: &StableState<T>) -> AsyncResourceState<ValueHandle<T>> {
     match state {
         StableState::Idle => AsyncResourceState::Idle,
         StableState::Ready(value) => AsyncResourceState::Ready {
-            value: value.clone(),
+            value: handle(value.clone()),
         },
         StableState::Error(previous, error) => AsyncResourceState::Error {
-            previous: previous.clone(),
+            previous: previous.clone().map(handle),
             error: error.clone(),
         },
     }
