@@ -207,6 +207,8 @@ below for them.
 
 ### Fixed
 
+- A `TreeSelection.CurrentChanged` subscriber that throws no longer stops later subscribers or detaches itself. `Select`, `Clear` and `Dispose` rethrow the first failure after every subscriber has run (#2302, ADR-0277, `HIER-046`).
+
 - A failing `IsExpandedChanged` subscriber no longer stops the expansion commands' triggers, and the verb call returns normally (#1882, spec 03 §3.6).
 
 - A failing `Pending` subscriber no longer drops the snapshots queued behind it. Each snapshot reaches every subscriber, and a caller raises only its own failure (ADR-0274, `NOTIF-022`).

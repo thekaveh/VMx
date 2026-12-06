@@ -292,6 +292,8 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ### Fixed
 
+- A `TreeSelection.CurrentChanged` subscriber that throws no longer stops later subscribers or detaches itself. `Select`, `Clear` and `Dispose` rethrow the first failure after every subscriber has run (#2302, ADR-0277, `HIER-046`).
+
 - A failing `IsExpandedChanged` subscriber no longer stops the expansion commands' triggers, and the verb call returns normally (#1882, spec 03 §3.6).
 
 - A structural call on a `GroupVM` or `CompositeVM` made during that container's own

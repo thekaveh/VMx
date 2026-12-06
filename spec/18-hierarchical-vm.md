@@ -477,6 +477,11 @@ last value it receives is the final `Current`. A subscriber may call `Select`
 or `Clear` while it receives a value. The helper then finishes delivering that
 value to every subscriber before it delivers the new one.
 
+A subscriber that fails while it receives a value or the completion does not stop the
+delivery to the other subscribers, and it stays attached. A `Select`, `Clear` or `Dispose`
+call is a call-fed delivery, and a clear that a hub message causes is stream-fed (chapter
+03 §3.6, ADR-0277).
+
 The helper publishes nothing to a message hub. The VM that owns it forwards
 `CurrentChanged` to its own property-change notification (chapter 14 rule 6),
 as with `ExpandableState` (chapter 05 §8).
@@ -516,3 +521,4 @@ this chapter, and chapter 12 states the behavior of each ID.
 | `HIER-033`..`HIER-040`                         | §10 tree selection (ADR-0164)                              |
 | `HIER-041`                                     | §7.1 disposed nodes (ADR-0190)                             |
 | `HIER-045`                                     | §3 eager construction uses the child walk (ADR-0258)       |
+| `HIER-046`                                     | §10.3 subscriber failures (ADR-0191, ADR-0277)             |
