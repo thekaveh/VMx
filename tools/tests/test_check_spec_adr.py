@@ -238,3 +238,37 @@ def test_renamed_adr_with_a_chapter_edit_still_fails(repo: Path) -> None:
 
     assert result.returncode == 1, result.stdout
     assert "no new ADR was added" in result.stdout
+
+
+def test_rewritten_rename_of_an_old_adr_is_not_a_new_adr(repo: Path) -> None:
+    # Git sees a rename with mostly new text as a delete and an add. The added
+    # file reuses the number 0001 of the merge base, so it is not a new ADR.
+    head = _pull_request(
+        repo,
+        {
+            "spec/04-commands.md": "commands v2\n",
+            "spec/ADRs/0001-first.md": None,
+            "spec/ADRs/0001-renamed.md": "totally new\n",
+        },
+    )
+
+    result = _run(repo, _git(repo, "rev-parse", "develop"), head)
+
+    assert result.returncode == 1, result.stdout
+    assert "no new ADR was added" in result.stdout
+
+
+def test_new_adr_beside_a_rewritten_old_adr_still_passes(repo: Path) -> None:
+    head = _pull_request(
+        repo,
+        {
+            "spec/04-commands.md": "commands v2\n",
+            "spec/ADRs/0001-first.md": "totally new\n",
+            "spec/ADRs/0002-second.md": "adr two\n",
+        },
+    )
+
+    result = _run(repo, _git(repo, "rev-parse", "develop"), head)
+
+    assert result.returncode == 0, result.stdout
+    assert "spec/ADRs/0002-second.md" in result.stdout
