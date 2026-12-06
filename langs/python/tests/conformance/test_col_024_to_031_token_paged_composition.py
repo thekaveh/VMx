@@ -590,3 +590,25 @@ def test_COL_031_paged_composition_observes_composite_collection_changes() -> No
 
     assert sut.page_count == 1
     assert "items" in seen
+
+
+@pytest.mark.conformance("COL-077")
+async def test_COL_077_token_pager_never_disposes_the_items_it_holds() -> None:
+    a1 = ComponentVM.builder().name("a1").with_null_services().build()
+    a2 = ComponentVM.builder().name("a2").with_null_services().build()
+    b1 = ComponentVM.builder().name("b1").with_null_services().build()
+    b2 = ComponentVM.builder().name("b2").with_null_services().build()
+    pages: list[tuple[list[ComponentVM], str | None]] = [([a1, a2], "next"), ([b1, b2], None)]
+
+    async def fetch(token: str | None) -> tuple[list[ComponentVM], str | None]:
+        return pages.pop(0)
+
+    sut = TokenPagedComposition(fetch_next=fetch, auto_construct_on_add=True)
+    await sut.load_more_command.execute_async()
+    await sut.refresh_command.execute_async()
+
+    assert a1.status == ConstructionStatus.CONSTRUCTED
+    assert a2.status == ConstructionStatus.CONSTRUCTED
+    sut.dispose()
+    sut.dispose()
+    assert [vm.status for vm in (a1, a2, b1, b2)] == [ConstructionStatus.CONSTRUCTED] * 4

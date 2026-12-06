@@ -607,6 +607,28 @@ final class TokenPagedCompositionTests: XCTestCase {
         XCTAssertEqual(sut.pageCount, 1)
         XCTAssertTrue(seen.contains("items"))
     }
+
+    /// COL-077 — a token pager never disposes the items it holds or drops.
+    func testCOL077TokenPagerNeverDisposesItsItems() async throws {
+        let a1 = try ComponentVM.builder().name("a1").withNullServices().build()
+        let a2 = try ComponentVM.builder().name("a2").withNullServices().build()
+        let b1 = try ComponentVM.builder().name("b1").withNullServices().build()
+        let b2 = try ComponentVM.builder().name("b2").withNullServices().build()
+        var pages: [([ComponentVM], String?)] = [([a1, a2], "next"), ([b1, b2], nil)]
+        let sut = TokenPagedComposition<ComponentVM, String>(
+            fetchNext: { _ in pages.removeFirst() },
+            autoConstructOnAdd: true
+        )
+
+        try await sut.loadMoreCommand.executeAsync()
+        try await sut.refreshCommand.executeAsync()
+
+        XCTAssertEqual(a1.status, .constructed)
+        XCTAssertEqual(a2.status, .constructed)
+        sut.dispose()
+        sut.dispose()
+        XCTAssertEqual([a1, a2, b1, b2].map(\.status), [.constructed, .constructed, .constructed, .constructed])
+    }
 }
 
 /// A counter that is safe to update from any thread.

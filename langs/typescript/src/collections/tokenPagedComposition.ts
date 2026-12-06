@@ -25,6 +25,9 @@ export interface TokenPagedCompositionOptions<TVM> {
   readonly pagesEqual?: (left: readonly TVM[], right: readonly TVM[]) => boolean;
 }
 
+/**
+ * The caller owns the items: the composition never disposes an item (spec 21 §6.2, ADR-0273).
+ */
 export class TokenPagedComposition<TVM, TToken> {
   readonly #fetchNext: (token: TToken | null) => Promise<TokenPage<TVM, TToken>>;
   readonly #autoConstructOnAdd: boolean;

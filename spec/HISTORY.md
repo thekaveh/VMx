@@ -941,3 +941,6 @@ behavior changes.
 v3.30.0 also states the `DerivedProperty` value before the first value, the write-back
 configurations, the empty-source-list outcomes and one disposal rule in chapter 15 (ADR-0272,
 #1767, `DPROP-014`).
+
+v3.30.0 also records that the caller owns the items of a token pager: the pager never
+disposes an item (ADR-0273, #2282, `COL-077`).

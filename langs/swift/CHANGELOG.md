@@ -201,6 +201,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Changed
 
+- Document that the caller owns `TokenPagedComposition` items; the pager never disposes them (ADR-0273, `COL-077`). No behavior change.
+
 - Internal: the one-step is-current setter and the unused `toFinal` and `CodingKeys` of the lifecycle transition table are removed. No public member changes (#1935).
 
 - The five built-in commands of `ComponentVMBase` (`selectCommand`, `deselectCommand`,

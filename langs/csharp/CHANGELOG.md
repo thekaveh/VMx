@@ -176,6 +176,8 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ### Changed
 
+- Document that the caller owns `TokenPagedComposition` items; the pager never disposes them (ADR-0273, `COL-077`). No behavior change.
+
 - Internal: the one-step is-current setter, the builder `Parent(...)` setters and their fields, and the unused `ToIntermediate` are removed. No public member changes (#1935).
 
 - Internal refactor with no public change: the mutation scope of

@@ -403,3 +403,33 @@ describe("COL-031", () => {
     expect(seen).toContain("items");
   });
 });
+
+describe("COL-077", () => {
+  it("a token pager never disposes the items it holds or drops", async () => {
+    const a1 = ComponentVM.builder().name("a1").withNullServices().build();
+    const a2 = ComponentVM.builder().name("a2").withNullServices().build();
+    const b1 = ComponentVM.builder().name("b1").withNullServices().build();
+    const b2 = ComponentVM.builder().name("b2").withNullServices().build();
+    const pages = [
+      { items: [a1, a2], nextToken: "next" },
+      { items: [b1, b2], nextToken: null },
+    ];
+    const sut = new TokenPagedComposition<ComponentVM, string>(
+      () => Promise.resolve(pages.shift() ?? { items: [], nextToken: null }),
+      { autoConstructOnAdd: true },
+    );
+    await sut.loadMoreCommand.executeAsync();
+    await sut.refreshCommand.executeAsync();
+
+    expect(a1.status).toBe(ConstructionStatus.Constructed);
+    expect(a2.status).toBe(ConstructionStatus.Constructed);
+    sut.dispose();
+    sut.dispose();
+    expect([a1, a2, b1, b2].map((vm) => vm.status)).toEqual([
+      ConstructionStatus.Constructed,
+      ConstructionStatus.Constructed,
+      ConstructionStatus.Constructed,
+      ConstructionStatus.Constructed,
+    ]);
+  });
+});

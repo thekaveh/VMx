@@ -161,6 +161,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Document that the caller owns `TokenPagedComposition` items; the pager never disposes them (ADR-0273, `COL-077`). No behavior change.
+
 - The five built-in commands of `ComponentVMBase` (`selectCommand`, `deselectCommand`,
   `selectNextCommand`, `selectPreviousCommand` and `reconstructCommand`) are built on
   their first read instead of in the constructor (#1609). Each getter returns the same

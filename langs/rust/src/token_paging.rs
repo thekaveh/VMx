@@ -555,6 +555,8 @@ impl Drop for TokenPagerCommit {
 ///
 /// let _pages = TokenPagedComposition::<i32, std::cell::Cell<u8>>::new(None);
 /// ```
+///
+/// The caller owns the items: the composition never disposes an item (spec 21 §6.2, ADR-0273).
 pub struct TokenPagedComposition<
     T: Clone + PartialEq + Send + 'static,
     Token: Clone + Send + Sync + 'static,
