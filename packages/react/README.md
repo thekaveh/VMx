@@ -151,6 +151,13 @@ const children = useVmx(store, () => [...node.children], shallowEqual);
 `wrappedBase` chain reaches. A `ForwardingCompositeVM` needs an
 `@thekaveh/vmx` release that contains ADR-0213; 3.30.0 does not.
 
+Whole-VM `useVm(vm)` reads a per-hub message counter during render. The first
+such render on a hub creates the counter and its hub subscription. When that
+render never commits, for example because an error boundary catches a later
+throw, the counter stays subscribed. There is at most one such counter per
+hub. The next whole-VM `useVm` that mounts and unmounts on that hub releases
+it, and it goes away with the hub.
+
 `useDerivedProperty` renders `undefined` until the property's first value and
 renders that value as soon as it arrives, including from a source that first
 emits after mount.

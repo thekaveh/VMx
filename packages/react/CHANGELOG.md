@@ -63,6 +63,10 @@ this package also contains the changes in the 0.1.2 section of
   forced a re-render at subscribe. A VM mutation between render and
   subscription still shows, and a message from another VM on the same hub
   in that interval still causes no render (#1661).
+- The sender tracker's TSDoc and README §3 now say that a whole-VM `useVm` render
+  creates the hub's message counter and its subscription. A render that never
+  commits leaves at most one such subscription per hub, and the next whole-VM
+  mount and unmount on that hub releases it. A test pins this bound (#2301).
 - `LICENSE` is again the canonical Apache-2.0 text, a byte copy of the
   repository root file. The published 0.1.1 tarball began `LICENSE` with a
   shell startup error line; this version does not (#1815).
