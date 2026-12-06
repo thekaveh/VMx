@@ -19,6 +19,7 @@ on:
       - "docs/content/getting-started/rust.md"
       - "tools/check-conformance-coverage.py"
       - "tools/check-conformance-execution.py"
+      - "tools/conformance_markers.py"
       - "tools/check-coverage-floor.py"
       - "tools/coverage-floors.json"
   pull_request:

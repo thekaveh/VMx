@@ -18,6 +18,7 @@ on:
       - "tools/tests/test_python_release_workflow.py"
       - "tools/check-conformance-coverage.py"
       - "tools/check-conformance-execution.py"
+      - "tools/conformance_markers.py"
       - "tools/check-python-package.py"
       - "tools/check-python-api.py"
   pull_request:

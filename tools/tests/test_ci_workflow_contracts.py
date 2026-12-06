@@ -684,8 +684,21 @@ def _job_inputs(workflow_name: str, workflow: str, repo: _Repo) -> set[str]:
     for script in sorted(n for n in named if n in repo[0] and n.endswith(_SCRIPT_SUFFIXES)):
         code = _code_lines((REPO_ROOT / script).read_text(encoding="utf-8"))
         named |= _named_paths(code, (), repo)
+        if script.endswith(".py"):
+            named |= _imported_modules(script, code, repo)
     owned = _OWNED_FLAVOR_TREES.get(workflow_name, ())
     return {name for name in named if not _other_flavor_tree(name, owned)}
+
+
+_IMPORT_RE = re.compile(r"^(?:import|from)\s+([A-Za-z_][A-Za-z0-9_]*)", re.MULTILINE)
+
+
+def _imported_modules(script: str, code: str, repo: _Repo) -> set[str]:
+    """The tracked sibling modules that a Python script imports by bare name, such as
+    `import conformance_markers` in `tools/check-conformance-execution.py`."""
+    folder = script.rpartition("/")[0]
+    candidates = {f"{folder}/{name}.py" for name in _IMPORT_RE.findall(code)}
+    return {path for path in candidates if path in repo[0]}
 
 
 def _code_lines(text: str) -> str:
@@ -718,7 +731,8 @@ def test_push_path_filters_cover_every_file_their_jobs_read() -> None:
     3. One level into scripts: a named Python, Node or shell script adds the paths
        that its code names; its comment lines are skipped. The examples job runs
        `check-showcase-parity.py`, which opens a `docs/` file, so that file is an
-       input of the job.
+       input of the job. A named Python script also adds each tracked sibling module
+       that it imports at the top level, such as `tools/conformance_markers.py`.
     4. Flavor trees: a `langs/` path inside a tree that the workflow owns
        (`_OWNED_FLAVOR_TREES`) is an input. Any other `langs/` path is left out, since
        it is a coverage count. conformance.yml, which runs on every push, checks every
@@ -774,6 +788,8 @@ def test_push_path_derivation_follows_jobs_into_the_scripts_they_run() -> None:
         repo,
     )
     assert {"tools/ci-retry.mjs", "packages/react-18-deps/package.json"} <= typescript
+    # A sibling module that a named script imports is an input too (#2454).
+    assert "tools/conformance_markers.py" in typescript
     assert {
         "tools/ci-retry.mjs",
         "docs/content/stylesheets/extra.css",

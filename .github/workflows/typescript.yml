@@ -22,6 +22,7 @@ on:
       - ".github/workflows/typescript.yml"
       - "tools/check-conformance-coverage.py"
       - "tools/check-conformance-execution.py"
+      - "tools/conformance_markers.py"
       - "tools/check-typescript-schema-sync.py"
       - "tools/check-typescript-api.py"
       # The npm ci and npm audit steps run through this script (#1836).
