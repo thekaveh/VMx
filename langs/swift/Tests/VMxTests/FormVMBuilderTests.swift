@@ -231,11 +231,17 @@ final class FormVMBuilderTests: XCTestCase {
         let recorder = PersistRecorder()
         let initial = TestModel(name: "Alice", value: 1)
         let sut = FormVM(initial: initial, persister: recorder.persister)
+        var errorsCompleted = 0
+        var cancellables = Set<AnyCancellable>()
+        sut.errorsChanged
+            .sink(receiveCompletion: { _ in errorsCompleted += 1 }, receiveValue: { _ in })
+            .store(in: &cancellables)
 
         sut.setModel(TestModel(name: "Bob", value: 2))
         XCTAssertTrue(sut.isDirty, "form should be dirty after setModel")
 
         sut.dispose()
+        XCTAssertEqual(errorsCompleted, 1, "dispose must complete errorsChanged")
 
         // approveAsync must be a no-op — persister must not be invoked.
         await (try? sut.approveAsync())
@@ -249,5 +255,6 @@ final class FormVMBuilderTests: XCTestCase {
 
         // Dispose is idempotent.
         sut.dispose()
+        cancellables.removeAll()
     }
 }
