@@ -1,4 +1,11 @@
-import { StrictMode, useInsertionEffect, useState, type JSX } from "react";
+import {
+  Component,
+  StrictMode,
+  useInsertionEffect,
+  useState,
+  type JSX,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { hydrateRoot } from "react-dom/client";
@@ -588,6 +595,56 @@ describe("VM and value hooks", () => {
       return <span>{useVm(vm).model}</span>;
     }
     expect(renderToString(<Probe />)).toContain("7");
+    expect(subscriptions).toBe(0);
+  });
+
+  it("bounds the hub subscription that an uncommitted whole-VM render leaves", async () => {
+    const messages = new Subject<IMessage>();
+    let subscriptions = 0;
+    const hub: IMessageHub = {
+      messages: new Observable((subscriber) => {
+        subscriptions += 1;
+        const inner = messages.subscribe(subscriber);
+        return () => {
+          subscriptions -= 1;
+          inner.unsubscribe();
+        };
+      }),
+      send: (message) => messages.next(message),
+    };
+    const vm = modeled(hub, 7);
+    class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+      override state = { failed: false };
+      static getDerivedStateFromError(): { failed: boolean } {
+        return { failed: true };
+      }
+      override render(): ReactNode {
+        return this.state.failed ? <span>failed</span> : this.props.children;
+      }
+    }
+    function Throws(): JSX.Element {
+      useVm(vm);
+      throw new Error("render failed");
+    }
+    function Probe(): JSX.Element {
+      return <span>{useVm(vm).model}</span>;
+    }
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      render(<Boundary><Throws /></Boundary>);
+    } finally {
+      consoleError.mockRestore();
+    }
+    expect(screen.getByText("failed")).toBeTruthy();
+    await Promise.resolve();
+    // The render-time tracker of the uncommitted render stays: one per hub.
+    expect(subscriptions).toBe(1);
+
+    const mounted = render(<Probe />);
+    expect(subscriptions).toBe(2);
+    mounted.unmount();
+    await Promise.resolve();
+    // The next whole-VM unmount on that hub releases the tracker.
     expect(subscriptions).toBe(0);
   });
 
