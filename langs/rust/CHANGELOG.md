@@ -108,6 +108,10 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Fixed
 
+- `AsyncResourceVm::state` and `value` run `T::clone` with no machine lock held, so a `Clone`
+  may read the VM (#1925). Each value is kept behind a private handle, and the reads copy the
+  handle under the lock. `AsyncResourceVm<Cell<u32>>` stays `Send` and `Sync`.
+
 - A `CompositeVm` whose destruct hook fails keeps the destruct clear: after the rollback to
   `Constructed`, `current()` is `None`, as spec/06 §5 and the other flavors require. The clear
   now runs before the hook (ADR-0173, #2340).
@@ -339,13 +343,13 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
     `current` mutex, not the gate. A `Clone` that calls `current()` on the same
     composite may deadlock (derived from the code, not probed).
   - `AsyncResourceVm`: the value is cloned with `T::clone` under the machine lock
-    by `state` and `value`, by the start of a load (the stable baseline, and the
-    previous value under `RetainPrevious`), by the `Ok` completion of a load, by
-    the error completion under `RetainPrevious`, by the rollback of a panicked
-    loader, and by the cancellation restore. A `Clone` that calls back into the
-    VM on one of those paths, for example `resource_status()`, may deadlock
-    (derived from the code, not probed). The rustdoc of the type lists these
-    paths. #1925 stays open for `AsyncResourceVm`.
+    by the start of a load (the stable baseline, and the previous value under
+    `RetainPrevious`), by the `Ok` completion of a load, by the error completion
+    under `RetainPrevious`, by the rollback of a panicked loader, and by the
+    cancellation restore. A `Clone` that calls back into the VM on one of those
+    paths, for example `resource_status()`, may deadlock (derived from the code,
+    not probed). The rustdoc of the type lists these paths. #1925 stays open for
+    these paths.
 
 - A built-in reconstruct command no longer drops a failure of its `reconstruct()`.
   The component, composite, group, aggregate and hierarchical node commands
