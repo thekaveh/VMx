@@ -210,8 +210,12 @@ Aggregates N inner commands. The composite's behavior:
 
 - `CanExecute` returns `true` iff at least one inner command's `CanExecute` returns
   `true`.
-- `Execute` invokes every inner command whose `CanExecute` currently returns `true`.
-  Inner commands whose `CanExecute` returns `false` are skipped.
+- `Execute` visits the inner commands in the order the constructor received
+  them, and invokes each one whose `CanExecute` currently returns `true`. Inner
+  commands whose `CanExecute` returns `false` are skipped.
+- An exception from an inner command's `Execute` propagates to the caller, and
+  the later inner commands do not run (ADR-0269). A Swift `Command.execute()`
+  cannot throw (ADR-0184). Disposal also ends the loop (§8.4).
 - `CanExecuteChanged` fires on any inner command's `CanExecuteChanged`.
 
 ### 8.2 `DecoratorCommand`
@@ -224,7 +228,9 @@ gate.
   1. If `CanExecute` returns `false`, returns immediately (no pre/post invoked).
   1. Invokes the optional pre-execution action.
   1. Invokes `inner.Execute()`.
-  1. Invokes the optional post-execution action.
+  1. Invokes the optional post-execution action. Once the pre-execution action has
+     run, this step runs exactly once on every exit path, including when
+     `inner.Execute()` throws (§8.4).
 - `CanExecuteChanged` fires when `inner.CanExecuteChanged` fires.
 
 ### 8.3 `ConfirmationDecoratorCommand`
@@ -596,7 +602,7 @@ behavior of each ID.
 | `CMD-020`                          | §10.4 task faults (ADR-0195)                                          |
 | `CMD-021`                          | §4 failing `CanExecuteChanged` handlers (ADR-0191)                    |
 | `CMD-022`                          | §10.2 in-flight state until the body ends (ADR-0267)                  |
-| `CMDD-001`..`CMDD-003`             | §8.1 `CompositeCommand`                                               |
+| `CMDD-001`..`CMDD-003`, `CMDD-020` | §8.1 `CompositeCommand` (ADR-0269)                                    |
 | `CMDD-004`..`CMDD-006`             | §8.2 `DecoratorCommand`                                               |
 | `CMDD-007`..`CMDD-009`             | §8.3 `ConfirmationDecoratorCommand`                                   |
 | `CMDD-010`, `CMDD-018`             | §8.3.1 async gating and the `errors` channel (ADR-0049, ADR-0195)     |

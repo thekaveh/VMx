@@ -926,3 +926,6 @@ changes in this release on account of it, because the implementation lands later
 v3.30.0 also gives the hub one subscriber-failure rule, chapter 03 §3.6, and states the
 development drain bound of 10,000 deliveries with its abandoned queue (ADR-0268, #1761,
 `HUB-014`).
+v3.30.0 also states that a `CompositeCommand` runs its children in constructor order and
+stops at a child whose `Execute` throws, and that a decorator's post-action runs when its
+inner command throws (ADR-0269, #1760, `CMDD-020`).

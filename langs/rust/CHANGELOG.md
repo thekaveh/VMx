@@ -16,6 +16,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 - `ForwardingCompositeVm` implements `TreeNode`. `walk`, `find` and
   `walk_expanded` cross a forwarding composite into the composite it wraps, and

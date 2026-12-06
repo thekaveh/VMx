@@ -1822,7 +1822,7 @@ and `c2` (`CanExecute() == true`)
 **Given** a `CompositeCommand` aggregating `c1` (`CanExecute() == true`, records),
 `c2` (`CanExecute() == false`, records), and `c3` (`CanExecute() == true`, records)
 **When** `composite.Execute()` is called
-**Then** `c1` and `c3` each record one invocation
+**Then** `c1` and `c3` each record one invocation, `c1` before `c3`
 **And** `c2` records zero invocations
 
 ### CMDD-003 — CompositeCommand propagates inner CanExecuteChanged
@@ -2048,6 +2048,18 @@ it passes the inner completion through
 **And** C# and Swift name no completion rule
 **And** whether the wrapper's own change stream completes when the wrapper is disposed
 is flavor-defined (spec/04 §8.4)
+
+### CMDD-020 — CompositeCommand stops at a child whose Execute throws
+
+Per spec/04-commands.md §8.1 and ADR-0269.
+
+**Given** a `CompositeCommand` aggregating `c1`, `c2` and `c3`, all enabled and
+recording, where `c2`'s task throws (Rust: panics)
+**When** `composite.Execute()` is called
+**Then** the exception of `c2` reaches the caller
+**And** `c1` records one invocation and `c3` records zero
+(not Swift: a Swift `Command.execute()` cannot throw; ADR-0184. The Swift test
+asserts that `c1`, `c2` and `c3` run in that order.)
 
 ______________________________________________________________________
 
