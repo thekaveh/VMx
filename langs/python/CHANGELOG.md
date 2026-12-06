@@ -136,6 +136,8 @@ below for them.
 
 ### Changed
 
+- Document that the caller owns `TokenPagedComposition` items; the pager never disposes them (ADR-0273, `COL-077`). No behavior change.
+
 - Internal: the `isinstance(index, slice)` branches of four `__getitem__` methods, which had the same result as the other branch, are removed. The overloads stay. No public member changes (#1935).
 
 - The development drain bound is opt-in (ADR-0256, #1910). `MessageHub` takes a

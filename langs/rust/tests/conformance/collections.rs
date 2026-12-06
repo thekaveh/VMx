@@ -2736,3 +2736,37 @@ fn observable_multi_dictionary_add_publishes_its_insertion_index() {
         .collect();
     assert_eq!(indices, vec![Some(0), Some(1)]);
 }
+
+/// COL-077 — a token pager never disposes the items it holds or drops.
+#[test]
+fn token_pager_never_disposes_the_items_it_holds_or_drops() {
+    let a1 = ComponentVm::with_model("a1", "model", MessageHub::new(), vmx::NullDispatcher);
+    let a2 = ComponentVm::with_model("a2", "model", MessageHub::new(), vmx::NullDispatcher);
+    let b1 = ComponentVm::with_model("b1", "model", MessageHub::new(), vmx::NullDispatcher);
+    let b2 = ComponentVm::with_model("b2", "model", MessageHub::new(), vmx::NullDispatcher);
+    let first = vec![a1.clone(), a2.clone()];
+    let second = vec![b1.clone(), b2.clone()];
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = calls.clone();
+    let pages = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
+        None,
+        move |_| {
+            if counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                (first.clone(), Some(1))
+            } else {
+                (second.clone(), None)
+            }
+        },
+    );
+
+    pages.load_next();
+    pages.refresh();
+
+    assert_eq!(a1.status(), ConstructionStatus::Constructed);
+    assert_eq!(a2.status(), ConstructionStatus::Constructed);
+    pages.dispose();
+    pages.dispose();
+    for vm in [&a1, &a2, &b1, &b2] {
+        assert_eq!(vm.status(), ConstructionStatus::Constructed);
+    }
+}

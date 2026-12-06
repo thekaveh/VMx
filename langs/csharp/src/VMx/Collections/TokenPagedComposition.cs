@@ -15,6 +15,7 @@ public sealed record TokenPage<TVM, TToken>(IReadOnlyList<TVM> Items, TToken? Ne
 
 /// <summary>
 /// Accumulates pages fetched by an opaque forward-only token.
+/// The caller owns the items: the composition never disposes an item (spec 21 §6.2, ADR-0273).
 /// </summary>
 /// <typeparam name="TVM">Item type.</typeparam>
 /// <typeparam name="TToken">

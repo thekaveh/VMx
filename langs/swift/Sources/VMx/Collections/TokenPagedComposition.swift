@@ -4,6 +4,7 @@
 import Foundation
 import Combine
 
+/// The caller owns the items: the composition never disposes an item (spec 21 §6.2, ADR-0273).
 public final class TokenPagedComposition<TVM, TToken> {
     public typealias Page = ([TVM], TToken?)
     public typealias FetchNext = (TToken?) async throws -> Page

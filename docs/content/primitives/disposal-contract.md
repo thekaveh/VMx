@@ -129,6 +129,9 @@ model.
 - `ServicedObservableCollection` and `KeyedServicedObservableCollection` never
   own or dispose their items and do not implement VM child-collection lifecycle
   interfaces.
+- `PagedComposition` and `TokenPagedComposition` never own or dispose their items. A token
+  pager destructs only items that its own failed auto-construct operation constructed
+  (ADR-0261). The caller owns every item that the fetch returns (`COL-077`, ADR-0273).
 - Subscription and batch handles release only the registration or batch scope
   they represent.
 - `AsyncResourceVM` cancels active acquisition and releases its last accepted

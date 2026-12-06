@@ -4096,6 +4096,17 @@ failure
 
 > Spec: `21-collections.md` §6.2 and §8, ADR-0261.
 
+### COL-077 — a token pager never disposes the items it holds or drops
+
+**Given** a `TokenPagedComposition` with auto-construct-on-add enabled that
+loaded a page of two component VMs
+**When** a refresh replaces the accumulator with a page of two other VMs
+**Then** the two replaced VMs stay `Constructed`
+**And** after `dispose()`, and after a second `dispose()`, all four VMs stay
+`Constructed`
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0273.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
 ### COL-076 — each paging trigger publishes its property sequence in order
