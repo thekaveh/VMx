@@ -1,11 +1,11 @@
-// Conformance tests: DPROP-001..013 — derived properties.
+// Conformance tests: DPROP-001..014 — derived properties.
 // See spec/15-derived-properties.md, ADR-0011 and ADR-0191.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { BehaviorSubject } from "rxjs";
+import { BehaviorSubject, Subject } from "rxjs";
 import { describe, expect, it } from "vitest";
 
 import { fromSources } from "../../src/properties/index.js";
@@ -132,6 +132,26 @@ describe("DPROP-009", () => {
     s1.next(2);
     s1.next(3);
     expect(observed).toEqual([2, 3]);
+    sub.unsubscribe();
+    dp.dispose();
+  });
+});
+
+describe("DPROP-014", () => {
+  it("value raises until every source emits, and the first value is silent", () => {
+    const s1 = new Subject<number>();
+    const s2 = new Subject<number>();
+    const dp = fromSources<number>(
+      [s1, s2],
+      (...vs) => (vs[0] as number) + (vs[1] as number),
+    );
+    const observed: number[] = [];
+    const sub = dp.valueChanged.subscribe((v) => observed.push(v));
+    s1.next(1);
+    expect(() => dp.value).toThrow(Error);
+    s2.next(2);
+    expect(dp.value).toBe(3);
+    expect(observed).toEqual([]);
     sub.unsubscribe();
     dp.dispose();
   });

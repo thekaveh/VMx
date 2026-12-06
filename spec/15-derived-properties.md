@@ -14,11 +14,11 @@ every flavor).
 
 ```
 DerivedProperty<TValue>:
-    Value : TValue                              # current value; recomputed on source change
-    ValueChanged : Observable<TValue>           # emits when Value changes (distinct)
+    Value : TValue                              # current value; raises before the first value (§2.1)
+    ValueChanged : Observable<TValue>           # emits each later distinct value; never the first value
 
-    CanSet(value: TValue) : bool                # validator; default returns false (read-only)
-    SetValue(value: TValue) : void              # write-back; raises if CanSet returns false
+    CanSet(value: TValue) : bool                # validator; false without a validator or after Dispose
+    SetValue(value: TValue) : void              # raises if CanSet returns false; else calls the write-back, if any (§5)
 
     Dispose() : void                            # tear down source subscriptions
 ```
@@ -49,18 +49,38 @@ parameters in C# / Python, an options-bag field in TS, and the optional
 `canSet:` / `setAction:` arguments in Swift). Rust supplies them through the
 separate `with_write_back` and `from_sources_with_write_back` constructors.
 
+### 2.1 Value before the first value
+
+C#, Python, TypeScript and Swift join the sources with `combineLatest`, which
+computes nothing until every source has emitted at least once. Until then the
+property has no value (ADR-0272, `DPROP-014`):
+
+- A read of `Value` raises: `InvalidOperationException` in C#, `RuntimeError`
+  in Python, `Error` in TypeScript and `DerivedPropertyError.noValueYet` in
+  Swift.
+- The first computed value is stored without a `ValueChanged` emission, also
+  when it arrives after a subscriber attached. `ValueChanged` emits only the
+  later distinct values (§6, `DPROP-009`).
+
+A Rust property always has a value. `DerivedProperty::new` and
+`with_write_back` take it as an argument, and the `from_*` constructors compute
+it from the current values of their `ValueStream` sources.
+
+An empty source list is an error. C# raises `ArgumentException`, Python
+`ValueError` and TypeScript `Error`. Swift `fromSources` traps, and
+`fromSourcesResult` returns `.failure(.noSources)` (ADR-0009 §2.34). Rust
+`from_sources` panics.
+
 ## 3. Source semantics
 
 Sources are plain `Observable<T>` instances. A common pattern is to derive a
-source from the message hub:
+source from the message hub with the value helper of chapter 03 §7.1:
 
 ```
-source = hub.Messages
-              .filter(msg => msg is PropertyChangedMessage
-                          && msg.SenderObject == sourceVm
-                          && msg.PropertyName == "ModelField")
-              .map(_ => sourceVm.ModelField)
+source = PropertyValueChangedMessagesFor(hub, sourceVm, "ModelField")
 ```
+
+A Rust source is a `ValueStream`; chapter 03 §7.1 names the Rust alternatives.
 
 The spec does not prescribe how sources are created; it only requires that
 the transform receive each source's most recent value at the moment any
@@ -69,17 +89,24 @@ source emits.
 ## 4. Lifecycle
 
 A derived property holds one or more subscriptions to its sources. These
-remain active until `Dispose()` is called. Consumers SHOULD treat derived
-properties as owning resources and dispose them when their owning VM
-destructs.
+remain active until `Dispose()` is called. The owning VM disposes it by the
+rule of chapter 02 §2.2 and §2.3 (ADR-0272):
+
+- A property that lives as long as its VM is registered with the
+  owned-resource helper (`Own` in C#, `_own` in Python, `own` in TypeScript,
+  Swift and Rust). The helper disposes it when the VM disposes, not when it
+  destructs.
+- A property that the VM creates in its construct hook (`OnConstruct`,
+  `_on_construct`, `_onConstruct`, or the closure given to Rust
+  `on_construct`) is disposed in the matching destruct hook.
 
 When `Dispose()` is called:
 
 - All source subscriptions are unsubscribed.
 - `ValueChanged` completes.
 - Subsequent reads of `Value` return the last-computed value.
-- Subsequent calls to `SetValue` are no-ops (or raise — implementation
-  defined; the spec only forbids further emissions on `ValueChanged`).
+- `CanSet` returns false for every value, so `SetValue` raises the §5 rejection
+  error (Rust `set_value` returns `VmxError::InvalidArgument`).
 
 ### 4.1 Failing `ValueChanged` subscribers (spec v3.30)
 
@@ -96,17 +123,29 @@ does not define (#374).
 
 ## 5. Write-back
 
-If both a validator and a write-back action are configured, `SetValue(v)`:
+`SetValue(v)`:
 
 1. Calls `CanSet(v)`. If false, raises the idiomatic rejection
    (`InvalidOperationException` in C#, `ValueError` in Python, `Error` in
    TypeScript, `DerivedPropertyError.cannotSet` in Swift, or
    `VmxError::InvalidArgument` in Rust).
-1. Otherwise, invokes the write-back action with `v`.
+1. Otherwise, invokes the write-back action with `v`, if one is configured.
 
 The write-back action is responsible for propagating `v` to the source(s).
 The next emission from that source flows through the transform and updates
 `Value`. The derived property does NOT short-circuit the source path.
+
+Each configuration has this outcome (ADR-0272):
+
+| Validator | Write-back | `SetValue(v)`                                                         |
+| --------- | ---------- | --------------------------------------------------------------------- |
+| yes       | yes        | Validates, then calls the write-back with `v`.                        |
+| yes       | no         | Validates: raises when the validator refuses, otherwise does nothing. |
+| no        | yes        | `CanSet` is false, so `SetValue` raises.                              |
+| no        | no         | Read-only (`DPROP-006`): `SetValue` raises.                           |
+
+Rust builds only the first and last forms: `with_write_back` and
+`from_sources_with_write_back` take both parts.
 
 ## 6. Distinct-until-changed
 
@@ -157,13 +196,9 @@ If you find yourself wanting an init-token pattern:
 
 - Use a `DerivedProperty<T>` instead. It memoizes the source subscription and shares
   value emissions across all consumers via its internal subject.
-- Dispose the `DerivedProperty` instance when its owning VM disposes; the source
-  subscription releases automatically (see §4 above).
+- Dispose the `DerivedProperty` as §4 states; its source subscriptions are released with it.
 
-The `InitializationTokens` dictionary pattern found in some GuideArch-era codebases
-is therefore obsolete in v2.x and should be replaced with `DerivedProperty` (the
-single-source-subscription / shared-multicast design that supersedes it is
-specified in [ADR-0011](ADRs/0011-derived-properties.md)).
+An `InitializationTokens` dictionary of such tokens is therefore unnecessary; replace it with `DerivedProperty` (the single-source-subscription / shared-multicast design that supersedes it is specified in [ADR-0011](ADRs/0011-derived-properties.md)).
 
 ## 9. Conformance
 
@@ -180,4 +215,5 @@ of each ID.
 | `DPROP-011`              | §4 lifecycle                                                               |
 | `DPROP-012`              | §7 fixture                                                                 |
 | `DPROP-013`              | §4.1 failing `ValueChanged` subscribers                                    |
+| `DPROP-014`              | §2.1 value before the first value                                          |
 | `DISP-005`               | §4 repeated disposal                                                       |

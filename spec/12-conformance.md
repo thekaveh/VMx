@@ -1802,6 +1802,23 @@ structure and the delivery to both subscribers
 
 > Spec: `15-derived-properties.md` §4.1, `03-messages.md` §3.6, ADR-0191.
 
+### DPROP-014 — `Value` raises until every source has emitted, and the first value is silent
+
+**Given** a `DerivedProperty<int>` from two sources `s1` and `s2` that hold no
+value, with transform `(a, b) => a + b`, and a subscriber to `ValueChanged`
+**When** only `s1` emits `1`
+**Then** a read of `Value` raises the flavor's no-value error (C#
+`InvalidOperationException`, Python `RuntimeError`, TypeScript `Error`, Swift
+`DerivedPropertyError.noValueYet`)
+**When** `s2` emits `2`
+**Then** `Value` is `3`
+**And** the subscriber observed no emission
+**And** Rust, whose properties always have a value, asserts that
+`DerivedProperty::new(5).value()` is `5` and that a `from_one` property has its
+computed value at construction without an emission
+
+> Spec: `15-derived-properties.md` §2.1, ADR-0272.
+
 ______________________________________________________________________
 
 ## 18. Command decorators (`CMDD-NNN`) — spec v2.0
