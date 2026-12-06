@@ -205,6 +205,8 @@ below for them.
 
 ### Fixed
 
+- A failing `IsExpandedChanged` subscriber no longer stops the expansion commands' triggers, and the verb call returns normally (#1882, spec 03 §3.6).
+
 - A failing `Pending` subscriber no longer drops the snapshots queued behind it. Each snapshot reaches every subscriber, and a caller raises only its own failure (ADR-0274, `NOTIF-022`).
 
 - An externally cancelled `AsyncRelayCommand` run stays in flight until its body ends.

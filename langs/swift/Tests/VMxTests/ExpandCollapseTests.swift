@@ -220,4 +220,20 @@ final class ExpandCollapseTests: XCTestCase {
         XCTAssertNil(weakState)
         XCTAssertFalse(command?.canExecute() ?? true)
     }
+
+    /// EXP-009 — a change subscriber does not stop the expansion command triggers (Swift subscribers cannot fail)
+    func testExp009ChangeSubscriberDoesNotStopTriggers() {
+        let state = ExpandableState()
+        var values: [Bool] = []
+        var signals = 0
+        var cancellables = Set<AnyCancellable>()
+        state.isExpandedChanged.sink { values.append($0) }.store(in: &cancellables)
+        state.expandCommand.canExecuteChanged.sink { signals += 1 }.store(in: &cancellables)
+
+        state.expand()
+        state.collapse()
+
+        XCTAssertEqual(values, [true, false])
+        XCTAssertEqual(signals, 2)
+    }
 }

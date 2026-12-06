@@ -3198,6 +3198,21 @@ and the subscriber observes no value
 **And** on a second helper that is disposed before any command is read, each
 command read after disposal is also inert (ADR-0068, ADR-0159)
 
+### EXP-009 — A failing change subscriber does not stop the expansion command triggers
+
+**Given** an `ExpandableState` with a subscriber to `IsExpandedChanged` that
+fails on every value, a second subscriber attached after it, and its
+`ExpandCommand` read after both
+**When** `Expand()` and then `Collapse()` are called
+**Then** each call returns normally, and `IsExpanded` is `true` and then
+`false`
+**And** the second subscriber observes `true` and then `false`
+**And** `ExpandCommand` raises `CanExecuteChanged` once per call
+**And** each failure takes the stream-fed route of chapter 03 §3.6; Swift
+subscribers cannot fail, so Swift attaches an ordinary first subscriber
+
+> Spec: `05-component-vm.md` §8.1, `03-messages.md` §3.6, ADR-0275.
+
 ______________________________________________________________________
 
 ## 23. Localization (`LOC-NNN`) — spec v2.0

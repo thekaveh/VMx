@@ -5,6 +5,7 @@ Per spec/05-component-vm.md, spec/13-tree-utilities.md, ADR-0015, ADR-0159.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -213,3 +214,30 @@ def test_EXP_008_helper_dispose_makes_commands_inert() -> None:
         command.execute()
     assert late.is_expanded is False
     assert late.expand_command is late.expand_command
+
+
+@pytest.mark.conformance("EXP-009")
+def test_EXP_009_failing_change_subscriber_does_not_stop_triggers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    s = ExpandableState()
+
+    def fail(_value: bool) -> None:
+        raise RuntimeError("consumer fails")
+
+    s.is_expanded_changed.subscribe(on_next=fail)
+    late: list[bool] = []
+    s.is_expanded_changed.subscribe(on_next=late.append)
+    command = s.expand_command
+    signals: list[None] = []
+    command.can_execute_changed.subscribe(on_next=lambda _: signals.append(None))
+
+    with caplog.at_level(logging.ERROR, logger="vmx.capabilities.expandable_state"):
+        s.expand()
+        s.collapse()
+
+    assert s.is_expanded is False
+    assert late == [True, False]
+    assert len(signals) == 2
+    errors = [r for r in caplog.records if r.name == "vmx.capabilities.expandable_state"]
+    assert len(errors) == 2

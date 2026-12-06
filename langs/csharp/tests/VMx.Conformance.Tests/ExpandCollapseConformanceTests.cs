@@ -187,6 +187,25 @@ public class ExpandCollapseConformanceTests
 
     // ── fixtures ────────────────────────────────────────────────────────────
 
+    /// <summary>EXP-009: a failing change subscriber does not stop the expansion command triggers.</summary>
+    [Fact, Trait("Conformance", "EXP-009")]
+    public void EXP_009_Failing_Change_Subscriber_Does_Not_Stop_The_Triggers()
+    {
+        using var state = new ExpandableState();
+        using var bad = state.IsExpandedChanged.Subscribe(_ => throw new InvalidOperationException("consumer fails"));
+        var late = new List<bool>();
+        using var lateSub = state.IsExpandedChanged.Subscribe(late.Add);
+        var signals = 0;
+        state.ExpandCommand.CanExecuteChanged += (_, _) => signals++;
+        state.Expand();
+        state.IsExpanded.Should().BeTrue();
+        signals.Should().Be(1);
+        state.Collapse();
+        state.IsExpanded.Should().BeFalse();
+        signals.Should().Be(2);
+        late.Should().Equal(true, false);
+    }
+
     private sealed class FakeLeaf(string name) : FakeVm
     {
         public override string Name => name;

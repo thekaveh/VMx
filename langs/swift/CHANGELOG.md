@@ -17,6 +17,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `EXP-009` conformance test: a failing change subscriber does not stop the expansion command triggers (ADR-0275).
+
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
 
 - `CMDD-020` conformance test: the composite runs its children in order; a Swift child cannot throw (ADR-0269).

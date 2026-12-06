@@ -210,6 +210,7 @@ These rules apply to the hub and to the library channels below (ADR-0191):
 - the hub `Messages` stream and the §7.1 and §7.2 helpers;
 - `DerivedProperty.ValueChanged` (chapter 15 §4.1);
 - `SearchableState.Filtered` and its recompute (chapter 06 §8.2);
+- `ExpandableState.IsExpandedChanged` (chapter 05 §8);
 - command `CanExecuteChanged` and the trigger subscriptions (chapter 04 §4);
 - the local collection-change channels of the hub-publishing collections and
   of `CompositeVM` and `GroupVM`, and the dictionary's granular events
@@ -232,8 +233,9 @@ Only these deliveries are *call-fed*:
   21 §6.2).
 
 Every other delivery is *stream-fed*. This includes a hub `Send`, a source or
-trigger emission, a debounce timer, a `SearchableState` term change and a
-`search()` call (chapter 06 §8.2).
+trigger emission, a debounce timer, a `SearchableState` term change, a
+`search()` call (chapter 06 §8.2), and an `ExpandableState` verb call (`Expand`,
+`Collapse`, `ToggleExpansion`; chapter 05 §8.1).
 
 1. **Every subscriber.** A delivery MUST reach each subscriber that is attached
    when it starts, once, even when an earlier subscriber fails. Completion
