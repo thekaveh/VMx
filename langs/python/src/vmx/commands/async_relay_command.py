@@ -211,7 +211,7 @@ class AsyncRelayCommand:
         first_error: tuple[BaseException, TracebackType | None] | None = None
         try:
             if not start_notified:
-                self.raise_can_execute_changed()
+                self._raise_start_notification()
             inner: asyncio.Task[None] | None = None
             try:
                 inner = asyncio.ensure_future(task_factory())
@@ -269,7 +269,7 @@ class AsyncRelayCommand:
         # The start notification goes out with the flag flip, before the task
         # is scheduled, so observers see is_executing and the event together.
         try:
-            self.raise_can_execute_changed()
+            self._raise_start_notification()
         except BaseException:
             # No run was scheduled: release the admission so the command is
             # not left executing with nothing to clear it, and tell the
@@ -419,6 +419,19 @@ class AsyncRelayCommand:
             None,
             self._can_execute_changed_delivery_gate,
         )
+
+    def _raise_start_notification(self) -> None:
+        """Raise the execution-start ``can_execute_changed`` (stream-fed, ADR-0276).
+
+        A failing observer is logged and the run still starts (spec/03 §3.6).
+        """
+        try:
+            self.raise_can_execute_changed()
+        except Exception:
+            _logger.exception(
+                "can_execute_changed handler raised on the execution-start notification; "
+                "isolating per ADR-0276"
+            )
 
     def _raise_from_trigger(self) -> None:
         """Raise ``can_execute_changed`` for a trigger emission (stream-fed).

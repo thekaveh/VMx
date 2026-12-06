@@ -203,6 +203,8 @@ below for them.
   declares `typing-extensions>=4.12.0` as a runtime dependency. The next Python
   release is a major version; the owner sets its number at release time.
 
+- `CMD-023` conformance test and stream-fed start notifications (ADR-0276, #1909): a failing `CanExecuteChanged` observer on the execution-start notification no longer cancels an `AsyncRelayCommand` run, an `AsyncResourceVM` load or a `FormVM` approval.
+
 ### Fixed
 
 - A failing `IsExpandedChanged` subscriber no longer stops the expansion commands' triggers, and the verb call returns normally (#1882, spec 03 §3.6).

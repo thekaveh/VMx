@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import logging
 from collections.abc import Awaitable, Callable
 from enum import Enum
 from threading import RLock
@@ -22,6 +23,9 @@ from vmx.lifecycle.status import ConstructionStatus
 from vmx.messages.protocols import Message
 from vmx.services.dispatcher import Dispatcher
 from vmx.services.message_hub import MessageHubProto
+
+_logger = logging.getLogger(__name__)
+
 
 T = TypeVar("T")
 
@@ -293,6 +297,10 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
             return
         try:
             self._publish_state(identity, loading)
+        except Exception:
+            # The Loading publication is stream-fed (spec/03 §3.6): an observer
+            # failure is logged, and the load continues (ADR-0276).
+            _logger.exception("observer raised on the Loading publication; isolating per ADR-0276")
         except BaseException:
             self._rollback(operation)
             self._cancel_operation(operation)

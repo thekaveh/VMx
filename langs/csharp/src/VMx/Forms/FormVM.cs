@@ -892,29 +892,21 @@ public sealed class FormVM<TM> : IDisposable
         }
     }
 
+    // The admission notification is stream-fed: a failing observer is discarded
+    // and the persister still runs (spec/03 §3.6, ADR-0276).
     private void RaiseAdmissionCanExecuteChanged()
     {
-        var admissionFailed = false;
         try
         {
             RaiseCanExecuteChanged();
         }
         catch
         {
-            // A throwing admission observer abandons this approval before the
-            // persister runs; release the mark so the form is not left busy,
-            // and tell observers that saw the admission edge (#732). The
-            // original failure wins over one from the release notification.
-            admissionFailed = true;
-            lock (_stateGate)
-                _approvalInFlight = false;
-            try { RaiseCanExecuteChanged(); }
-            catch { /* The admission failure is the one the caller sees. */ }
-            throw;
+            // stream-fed route: discard (spec/03 §3.6, ADR-0276)
         }
         finally
         {
-            EndMutation(admissionFailed);
+            EndMutation(mutationFailed: false);
         }
     }
 

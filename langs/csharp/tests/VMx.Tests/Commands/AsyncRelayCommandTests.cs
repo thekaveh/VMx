@@ -229,7 +229,7 @@ public class AsyncRelayCommandTests
     }
 
     [Fact]
-    public async Task Start_Observer_Failure_Restores_Idle_Without_Running_Task()
+    public async Task Start_Observer_Failure_Runs_The_Task_And_Restores_Idle()
     {
         var calls = 0;
         var command = AsyncRelayCommand.Builder()
@@ -245,7 +245,7 @@ public class AsyncRelayCommandTests
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("start observer");
-        calls.Should().Be(0);
+        calls.Should().Be(1);
         command.IsExecuting.Should().BeFalse();
         command.CanExecute(null).Should().BeTrue();
     }

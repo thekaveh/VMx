@@ -237,6 +237,13 @@ trigger emission, a debounce timer, a `SearchableState` term change, a
 `search()` call (chapter 06 §8.2), and an `ExpandableState` verb call (`Expand`,
 `Collapse`, `ToggleExpansion`; chapter 05 §8.1).
 
+The notifications that a run raises for itself when it starts are stream-fed too:
+the `AsyncRelayCommand` execution-start `CanExecuteChanged` (chapter 04 §10.2), the
+`AsyncResourceVM` `Loading` publication (chapter 23), and the `CanExecuteChanged` of
+an outermost `FormVM` approval admission (chapter 20 §5.3). A failure there does not
+stop the run, load or persister (ADR-0276). The call-fed `RaiseCanExecuteChanged`
+call stays a consumer's call.
+
 1. **Every subscriber.** A delivery MUST reach each subscriber that is attached
    when it starts, once, even when an earlier subscriber fails. Completion
    follows the same rule.

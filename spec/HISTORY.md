@@ -952,3 +952,7 @@ channel list covers `Pending`, and the C# and Python hubs deliver every queued s
 v3.30.0 also lists `ExpandableState.IsExpandedChanged` as a stream-fed channel of chapter 03
 §3.6 (ADR-0275, #1882, `EXP-009`). A failing subscriber no longer stops the expansion
 commands' triggers in C# and Python.
+
+v3.30.0 also makes the start notifications of a run stream-fed (ADR-0276, #1909, `CMD-023`):
+a failing `CanExecuteChanged` observer no longer cancels an `AsyncRelayCommand` run, an
+`AsyncResourceVM` load or a `FormVM` approval in C# and Python.

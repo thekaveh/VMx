@@ -42,7 +42,7 @@ async def test_predicate_cannot_reentrantly_admit_a_second_execution() -> None:
 
 
 @pytest.mark.asyncio
-async def test_start_observer_failure_restores_idle_without_running_task() -> None:
+async def test_start_observer_failure_runs_the_task_and_restores_idle() -> None:
     calls = 0
 
     async def task() -> None:
@@ -57,7 +57,7 @@ async def test_start_observer_failure_restores_idle_without_running_task() -> No
     with pytest.raises(RuntimeError, match="start observer"):
         await command.execute_async()
 
-    assert calls == 0
+    assert calls == 1
     assert command.is_executing is False
     assert command.can_execute() is True
 
@@ -532,12 +532,16 @@ async def test_execute_raises_the_start_notification_before_returning() -> None:
 
 
 @pytest.mark.asyncio
-async def test_throwing_start_observer_releases_the_admission() -> None:
+async def test_throwing_start_observer_does_not_cancel_the_run() -> None:
     import asyncio
 
     from vmx.commands.async_relay_command import AsyncRelayCommand
 
+    calls = 0
+
     async def task() -> None:
+        nonlocal calls
+        calls += 1
         await asyncio.sleep(0)
 
     command = AsyncRelayCommand.builder().task(task).build()
@@ -550,16 +554,18 @@ async def test_throwing_start_observer_releases_the_admission() -> None:
 
     command.can_execute_changed.subscribe(observer)
 
-    with pytest.raises(RuntimeError):
-        command.execute()
+    command.execute()
+    for _ in range(10):
+        await asyncio.sleep(0)
 
+    assert calls == 1
     assert not command.is_executing
     assert command.can_execute()
     command.dispose()
 
 
 @pytest.mark.asyncio
-async def test_throwing_start_observer_sends_a_compensating_notification() -> None:
+async def test_throwing_start_observer_still_runs_the_body_and_notifies_the_release() -> None:
     """Issue #1328: observers that saw the start edge also see the release."""
     calls = 0
 
@@ -582,12 +588,11 @@ async def test_throwing_start_observer_sends_a_compensating_notification() -> No
     command.can_execute_changed.subscribe(recorder)
     command.can_execute_changed.subscribe(thrower)
 
-    with pytest.raises(RuntimeError, match="start observer failed"):
-        command.execute()
+    command.execute()
 
     for _ in range(10):
         await asyncio.sleep(0)
-    assert calls == 0, "the task body does not run"
+    assert calls == 1, "the task body runs once"
     assert seen == [(True, False), (False, True)]
     assert not command.is_executing
     assert command.can_execute()
@@ -596,13 +601,13 @@ async def test_throwing_start_observer_sends_a_compensating_notification() -> No
     deadline = time.monotonic() + HANG_GUARD
     while command.is_executing and time.monotonic() < deadline:
         await asyncio.sleep(0.01)
-    assert calls == 1, "a later execute() runs the task body once"
+    assert calls == 2, "a later execute() runs the task body once more"
     command.dispose()
 
 
 @pytest.mark.asyncio
-async def test_start_observer_failure_wins_over_a_release_notification_failure() -> None:
-    """Issue #1328: the start-notification exception reaches the caller."""
+async def test_start_observer_failure_does_not_cancel_the_run() -> None:
+    """Issue #1909: a failing start observer is isolated; the run still starts."""
 
     async def task() -> None:
         await asyncio.sleep(0)
@@ -622,10 +627,11 @@ async def test_start_observer_failure_wins_over_a_release_notification_failure()
 
     command.can_execute_changed.subscribe(thrower)
 
-    with pytest.raises(StartObserverError):
-        command.execute()
+    command.execute()
+    for _ in range(10):
+        await asyncio.sleep(0)
 
-    assert raised == [], "the release notification also ran"
+    assert raised == [], "the start and release notifications both ran"
     assert not command.is_executing
     assert command.can_execute()
     command.dispose()

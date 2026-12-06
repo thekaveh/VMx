@@ -1682,3 +1682,36 @@ fn async_execution_stays_in_flight_until_body_ends_after_handle_drop() {
         "one notification at start and one at completion"
     );
 }
+
+/// CMD-023 — a failing start observer does not cancel the run (AsyncRelayCommand).
+/// The first start notification panics; the hub isolates that handler, so the task runs once,
+/// the handle joins without error, and the second handler sees both notifications (ADR-0276).
+#[test]
+fn async_relay_failing_start_observer_does_not_cancel_the_run() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let task_runs = runs.clone();
+    let command = AsyncRelayCommand::builder()
+        .task(move |_| {
+            task_runs.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .build();
+    let failing = Arc::new(AtomicBool::new(true));
+    let notified = Arc::new(AtomicUsize::new(0));
+    let failing_handler = failing.clone();
+    let _a = command.can_execute_changed().subscribe(move |_| {
+        if failing_handler.swap(false, Ordering::SeqCst) {
+            panic!("start observer failed");
+        }
+    });
+    let counted = notified.clone();
+    let _b = command.can_execute_changed().subscribe(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+    });
+
+    command.execute_async().join().unwrap().unwrap();
+
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    assert!(!command.is_executing());
+    assert_eq!(notified.load(Ordering::SeqCst), 2);
+}
