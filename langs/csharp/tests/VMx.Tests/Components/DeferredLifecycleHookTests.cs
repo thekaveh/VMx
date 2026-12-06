@@ -405,6 +405,17 @@ public class DeferredLifecycleHookTests
     public async Task BackgroundChild_RejectedForegroundResumption_FaultsTheParentTransition()
     {
         using var loop = new ForegroundLoop();
+        // The background child cannot settle before the test sets `release`, so the
+        // walk always sees it pending and resumes through the rejecting foreground
+        // scheduler (#2386). Without the gate, a child that settles before the walk
+        // checks it lets the walk continue on the caller with no error.
+        using var release = new ManualResetEventSlim();
+        var background = ComponentVM.Builder()
+            .Name("background")
+            .Services(loop.Hub, loop.Dispatcher)
+            .Background(true)
+            .OnConstruct(() => { release.Wait(Liveness.HangGuard); })
+            .Build();
         var siblingConstructed = 0;
         var sibling = ComponentVM.Builder()
             .Name("sibling")
@@ -416,10 +427,14 @@ public class DeferredLifecycleHookTests
             .Services(new MessageHub(), new RxDispatcher(new RejectingForeground(), ImmediateScheduler.Instance))
             .Children(() => [])
             .Build();
-        parent.Add(BackgroundChild(loop));
+        parent.Add(background);
         parent.Add(sibling);
 
-        var construct = () => parent.ConstructAsync().WaitAsync(Liveness.HangGuard);
+        // ConstructAsync runs the walk on this thread until it awaits the pending
+        // background child, so the walk has checked the child before it returns.
+        var pending = parent.ConstructAsync();
+        release.Set();
+        var construct = () => pending.WaitAsync(Liveness.HangGuard);
 
         await construct.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("foreground rejected work");
