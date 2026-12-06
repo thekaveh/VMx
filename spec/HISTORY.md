@@ -956,3 +956,6 @@ commands' triggers in C# and Python.
 v3.30.0 also makes the start notifications of a run stream-fed (ADR-0276, #1909, `CMD-023`):
 a failing `CanExecuteChanged` observer no longer cancels an `AsyncRelayCommand` run, an
 `AsyncResourceVM` load or a `FormVM` approval in C# and Python.
+
+v3.30.0 also adds `TreeSelection.CurrentChanged` to the library channels whose failing subscriber
+stops no delivery (ADR-0277, #2302, `HIER-046`). C# and Python now reach every subscriber.

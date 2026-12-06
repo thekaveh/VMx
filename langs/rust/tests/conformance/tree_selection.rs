@@ -370,3 +370,27 @@ fn tree_selection_tracks_node_data_nodes() {
     assert_eq!(selection.current().unwrap().node_data().size, 3);
     assert_eq!(seen.lock().unwrap().last().copied(), Some(Some(3)));
 }
+
+/// HIER-046 — a panicking `current_changed` subscriber stops no other subscriber.
+/// Rust catches each subscriber's panic, so every call returns normally (ADR-0277).
+#[test]
+fn panicking_current_changed_subscriber_reaches_every_subscriber() {
+    let [root, a, aa, _] = tree();
+    let selection = TreeSelection::new(&root);
+    let failing: Seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&failing);
+    let _panicking = selection.current_changed().subscribe(move |node| {
+        sink.lock().unwrap().push(node.map(|node| node.model()));
+        panic!("subscriber failed");
+    });
+    let (seen, _subscription) = record(selection.current_changed());
+
+    selection.select(&a).unwrap();
+    selection.clear();
+    selection.select(&aa).unwrap();
+    root.remove_child(&a).unwrap();
+
+    let expected = vec![some("a"), None, some("aa"), None];
+    assert_eq!(*failing.lock().unwrap(), expected);
+    assert_eq!(*seen.lock().unwrap(), expected);
+}

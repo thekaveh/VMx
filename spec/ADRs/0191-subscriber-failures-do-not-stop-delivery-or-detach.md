@@ -1,6 +1,6 @@
 # ADR 0191 — Subscriber failures do not stop delivery or detach a subscription
 
-- **Status:** Accepted (Extended by ADR-0220, ADR-0239, ADR-0257, ADR-0274, ADR-0275 and ADR-0276; §2.5 note on
+- **Status:** Accepted (Extended by ADR-0220, ADR-0239, ADR-0257, ADR-0274, ADR-0275, ADR-0276 and ADR-0277; §2.5 note on
   `PropertyChanged` handlers and key views superseded by ADR-0220; decision rules
   2 and 6 amended by ADR-0232)
 - **Date:** 2026-11-09

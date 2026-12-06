@@ -4635,6 +4635,25 @@ yet materialized
 **Then** neither call throws, the root is `Constructed`, `b` is `Constructed`, and `a` stays `Disposed`
 **And** no construction-status change is published for `a` after it was disposed
 
+### HIER-046 — A failing `TreeSelection` subscriber stops no other subscriber
+
+**Given** a `TreeSelection` on a tree root → A → AA with two `CurrentChanged`
+subscribers, F then L, where F records each value and then fails
+**When** A is selected, the selection is cleared, AA is selected, and A is
+removed from the root
+**Then** F and L each record A, null, AA, null, once each, and `Current` is null
+**And** C# and Python rethrow F's failure from each `Select` and `Clear`
+**And** TypeScript reports it through rxjs, Rust catches the panic, and each
+call returns normally
+**And** the removal returns normally in every flavor
+**And** in C#, Python and TypeScript, a completion observer that fails does
+not stop a later one when the helper is disposed, and C# and Python rethrow
+that failure from `Dispose`
+**And** Swift, whose `CurrentChanged` has the failure type `Never`, asserts
+that structure and the delivery to both subscribers
+
+> Spec: `18-hierarchical-vm.md` §10.3, `03-messages.md` §3.6, ADR-0191, ADR-0277.
+
 ## 26. DIA — IDialogService (chapter 19) — spec v2.1
 
 ### DIA-001 — `PickFileToOpen` contract

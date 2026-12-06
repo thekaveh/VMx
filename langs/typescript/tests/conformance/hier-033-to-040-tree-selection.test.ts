@@ -9,6 +9,7 @@ import {
   ViewModelType,
 } from "../../src/index.js";
 import type { IMessage } from "../../src/index.js";
+import { withUnhandledErrors } from "../support/helpers.js";
 
 let factoryCalls = 0;
 
@@ -277,5 +278,47 @@ describe("HIER-040", () => {
     }).not.toThrow();
     expect(selection.current).toBeNull();
     expect(values).toEqual([]);
+  });
+});
+
+describe("HIER-046", () => {
+  it("a failing currentChanged subscriber stops no other subscriber", async () => {
+    const { root, a, aa } = buildTree();
+    const selection = new TreeSelection(root);
+    const label = (node: Node | null): string =>
+      node === null ? "nil" : node === a ? "A" : node === aa ? "AA" : "other";
+    const failing: string[] = [];
+    selection.currentChanged.subscribe({
+      next: (node) => {
+        failing.push(label(node));
+        throw new Error("subscriber failed");
+      },
+      complete: () => {
+        throw new Error("completion failed");
+      },
+    });
+    const values: string[] = [];
+    let completed = false;
+    selection.currentChanged.subscribe({
+      next: (node) => values.push(label(node)),
+      complete: () => {
+        completed = true;
+      },
+    });
+
+    // rxjs reports each subscriber failure; every call returns normally.
+    const unhandled = await withUnhandledErrors(() => {
+      expect(() => selection.select(a)).not.toThrow();
+      expect(() => selection.clear()).not.toThrow();
+      expect(() => selection.select(aa)).not.toThrow();
+      expect(() => root.removeChild(a)).not.toThrow();
+      expect(() => selection.dispose()).not.toThrow();
+    });
+
+    expect(unhandled).toHaveLength(5);
+    expect(failing).toEqual(["A", "nil", "AA", "nil"]);
+    expect(values).toEqual(["A", "nil", "AA", "nil"]);
+    expect(completed).toBe(true);
+    expect(selection.current).toBeNull();
   });
 });

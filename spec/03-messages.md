@@ -223,12 +223,14 @@ These rules apply to the hub and to the library channels below (ADR-0191):
   notifications, and the command re-signal of `TokenPagedComposition`, including
   its `PropertyChanged` handlers (chapter 21 §6.2, ADR-0239);
 - `NotificationHub.Pending` (chapter 16 §2.3, ADR-0274).
+- `TreeSelection.CurrentChanged` (chapter 18 §10.3, ADR-0277).
 
 Only these deliveries are *call-fed*:
 
 - a mutation or disposal of a collection or container;
-- the disposal of a `DerivedProperty` or `SearchableState`;
+- the disposal of a `DerivedProperty`, `SearchableState` or `TreeSelection`;
 - a `RaiseCanExecuteChanged` call;
+- a `TreeSelection` `Select` or `Clear` call;
 - a token-paging load or refresh, with all of its notification steps (chapter
   21 §6.2).
 
