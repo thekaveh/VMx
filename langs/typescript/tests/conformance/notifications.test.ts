@@ -731,3 +731,26 @@ describe("NOTIF-023", () => {
     expect(reports).toEqual([failure]);
   });
 });
+
+describe("NOTIF-024", () => {
+  it("a post from inside a Pending subscriber returns before its snapshot is delivered, and the snapshot follows the current one", () => {
+    const hub = new NotificationHub();
+    const n1 = new Notification(NotificationType.Notification, "n1");
+    const n3 = new Notification(NotificationType.Notification, "n3");
+    const lengths: number[] = [];
+    let postedFromSubscriber = false;
+    hub.pending.subscribe((list) => {
+      lengths.push(list.length);
+      if (list.length === 1 && !postedFromSubscriber) {
+        postedFromSubscriber = true;
+        const before = lengths.length;
+        void hub.post(n3);
+        // The post returned before its snapshot was delivered (single-threaded path).
+        expect(lengths.length).toBe(before);
+      }
+    });
+
+    void hub.post(n1);
+    expect(lengths).toEqual([0, 1, 2]);
+  });
+});

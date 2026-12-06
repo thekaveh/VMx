@@ -59,6 +59,11 @@ pub(crate) enum Resource {
     /// One accepted `ValueStream` value or terminal, which the stream's
     /// drainer delivers (#1298).
     StreamDelivery(usize),
+    /// One committed notification snapshot or terminal, which the hub's
+    /// drainer delivers (ADR-0172). Constructed only by the `notifications`
+    /// feature, so the variant has the same gate.
+    #[cfg(feature = "notifications")]
+    NotificationDelivery(usize),
     /// A `DerivedProperty`'s recompute gate (#1463).
     RecomputeGate(usize),
     /// A serviced collection's change delivery, which its draining thread

@@ -334,6 +334,7 @@ column instead of blocking.
 | A `FormVM` call, settlement, or `Dispose()` waits for a form publication scope          | A thread that holds a scope on that form     | `SetModel` and deny are queued for the publisher, an approve call is admitted, a settlement opens its own scope, and `Dispose()` leaves the teardown to the publisher (chapter 20 §5.5, ADR-0176)                |
 | A Rust `ObservableMultiDictionary` mutation waits for another thread's delivery         | The thread that delivers the changes         | The mutation commits and queues its change for that thread, which delivers it in commit order (chapter 21 §4.2, ADR-0208)                                                                                        |
 | A Rust `ValueStream` send or `dispose()` waits for another thread's delivery            | The thread that drains the stream            | The call returns without waiting. The value or terminal stays queued, and the drainer delivers it in order (ADR-0209)                                                                                            |
+| A notification-hub `Post`, `Resolve` or `Dispose` waits for a snapshot                  | The hub's drainer                            | The call returns without waiting. Its snapshot stays queued, and the drainer delivers it in order (ADR-0280)                                                                                                     |
 | A Rust `DerivedProperty::recompute` waits for another thread's recompute gate           | The thread that holds the gate               | The call runs its transform at once, without the gate. Its result is discarded if another commit lands after its snapshot (ADR-0209)                                                                             |
 | A Rust serviced collection mutation waits for another thread's delivery                 | The thread that delivers the changes         | The mutation commits and queues its change for that thread, which delivers it in commit order (chapter 21 §2.13, ADR-0260). A panic that escapes the drain can leave the change unnotified.                      |
 | A Rust `TokenPagedComposition` load or refresh waits for another commit                 | The thread that holds the commit             | The commit is discarded: nothing is stored or published, and the call returns (chapter 21 §6, ADR-0260)                                                                                                          |
@@ -347,7 +348,8 @@ column instead of blocking.
    a hub send, so the hub row covers it.
 1. **Edges per resource instance.** An edge names the waiting thread, the
    resource instance it waits for, and the thread that owns that resource. The
-   resource instance is one hub, one lifecycle delivery, one hook lease, one
+   resource instance is one hub, one notification-hub snapshot delivery, one
+   lifecycle delivery, one hook lease, one
    container's membership transaction, one ownership gate or lock object, one
    form's publication scope, one Rust dictionary's delivery, one Rust stream
    value or terminal delivery, one Rust recompute gate, one Rust serviced
@@ -367,7 +369,8 @@ column instead of blocking.
    the ownership records, that name it as the owner of that resource before it
    wakes the waiters. This applies when a thread finishes a hook, delivers a
    publication, ends a membership transaction, releases an ownership gate,
-   ends a batch, releases a drain, closes its outermost form publication
+   ends a batch, releases a drain, delivers a notification-hub snapshot, closes
+   its outermost form publication
    scope, ends a Rust dictionary delivery, delivers a Rust stream value or
    terminal, releases a Rust recompute gate, ends a Rust serviced delivery,
    ends a Rust token pager commit or disposal, ends a Rust children

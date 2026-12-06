@@ -1,6 +1,6 @@
 # ADR 0209 — Rust stream delivery and recompute gate waits join the wait-for graph
 
-- **Status:** Accepted
+- **Status:** Accepted (§3 amended by ADR-0280)
 - **Date:** 2026-11-09
 - **Spec version:** 3.30.0 (chapter 03 §4.1)
 - **Extends:** [ADR-0172](0172-one-wait-for-graph-per-flavor.md)

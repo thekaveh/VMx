@@ -968,3 +968,7 @@ Python `ConfirmationVM` raise their resolution changes even when `Resolve` throw
 v3.30.0 also gives the Python stream-fed subscriber-failure log records a stable
 `vmx_channel` attribute (ADR-0279, #1636). A redaction filter matches the channel, not
 the message text.
+
+v3.30.0 also makes a cross-thread notification-hub wait join the wait-for graph (ADR-0280,
+#1877, `NOTIF-024`). A cyclic wait is refused and returns at once; its snapshot is delivered
+later, in order. The C# members that `VMx.Notifications` calls stay internal and frozen.

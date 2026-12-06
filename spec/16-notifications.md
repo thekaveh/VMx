@@ -139,6 +139,10 @@ Every flavor follows these rules (ADR-0037, ADR-0197):
   enqueues nothing, and a `Resolve` call is a no-op.
 - A second dispose has no effect.
 
+A call on another thread that waits for the drainer joins the wait-for graph (chapter
+03 §4.1). When the wait is refused, the call returns at once and its snapshot is
+delivered later, in order (ADR-0280).
+
 ## 3. Null variant — `NullNotificationHub`
 
 Per the convention from ADR-0017, `NullNotificationHub` is the null-object
@@ -398,5 +402,6 @@ of each ID.
 | `NOTIF-021`                                        | §6 timer and decay-tick failures (ADR-0257)                      |
 | `NOTIF-022`                                        | §2.3 a failing `Pending` subscriber drops no snapshot (ADR-0274) |
 | `NOTIF-023`                                        | §2.3 `Post`/`Resolve`/`Dispose` call-fed (ADR-0278)              |
+| `NOTIF-024`                                        | §2 cross-thread delivery wait (ADR-0280)                         |
 | `DISP-003`                                         | §2.4 hub disposal                                                |
 | `DISP-004`                                         | §6 and §7 repeated rendering-VM disposal                         |

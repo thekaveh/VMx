@@ -259,7 +259,16 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             drainerThread = caller
             return (delivery, true, false)
         }
-        let shouldWait = drainerThread != caller && NotificationDeliveryContext.depth == 0
+        let wantsWait = drainerThread != caller && NotificationDeliveryContext.depth == 0
+        // The wait joins the process-wide wait-for graph under the hub lock, in the same
+        // critical section that makes the delivery visible to the drainer, so the drainer
+        // cannot release this edge before it is recorded (ADR-0172). A refused wait does
+        // not block: the drainer delivers this snapshot in order.
+        let shouldWait = wantsWait && ThreadWaitGraph.shared.beginWait(
+            caller: caller,
+            owner: drainerThread,
+            resource: ObjectIdentifier(delivery)
+        )
         return (delivery, false, shouldWait)
     }
 
@@ -269,6 +278,7 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             drainDeliveries()
         } else if plan.shouldWait {
             plan.delivery.completed.wait()
+            ThreadWaitGraph.shared.endWait(caller: Self.currentThreadID)
         }
     }
 
@@ -300,6 +310,8 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             }
             delivery.afterDelivery()
             NotificationDeliveryContext.depth -= 1
+            // Remove the waits on this delivery before its waiter wakes (ADR-0172).
+            ThreadWaitGraph.shared.release(resource: ObjectIdentifier(delivery))
             delivery.completed.signal()
         }
     }
