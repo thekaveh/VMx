@@ -7,7 +7,7 @@ using Xunit;
 namespace VMx.Conformance.Tests;
 
 /// <summary>
-/// Conformance tests for derived properties, DPROP-001..012.
+/// Conformance tests for derived properties, DPROP-001..014.
 /// See spec/15-derived-properties.md and ADR-0011.
 /// </summary>
 public class DerivedPropertiesConformanceTests
@@ -143,6 +143,25 @@ public class DerivedPropertiesConformanceTests
         s1.OnNext(2);
         s1.OnNext(3);
         observed.Should().Equal(2, 3);
+    }
+
+    // ── DPROP-014 ───────────────────────────────────────────────────────────
+
+    /// <summary>DPROP-014: Value raises until every source has emitted; the first value is silent.</summary>
+    [Fact, Trait("Conformance", "DPROP-014")]
+    public void DPROP_014_No_Value_Until_Every_Source_Emits()
+    {
+        using var s1 = new Subject<int>();
+        using var s2 = new Subject<int>();
+        using var dp = DerivedProperty.From(s1, s2, (a, b) => a + b);
+        var observed = new List<int>();
+        using var sub = dp.ValueChanged.Subscribe(observed.Add);
+        s1.OnNext(1);
+        Action read = () => _ = dp.Value;
+        read.Should().Throw<InvalidOperationException>();
+        s2.OnNext(2);
+        dp.Value.Should().Be(3);
+        observed.Should().BeEmpty();
     }
 
     // ── DPROP-010 ───────────────────────────────────────────────────────────

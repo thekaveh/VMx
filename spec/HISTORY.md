@@ -937,3 +937,7 @@ now asserts. No behavior changes.
 v3.30.0 also states the `PagedComposition` property-change sequences in chapter 21 §5.7 and
 adds the property-changed member to the §5.1 shape (ADR-0271, #1782, `COL-076`). No flavor's
 behavior changes.
+
+v3.30.0 also states the `DerivedProperty` value before the first value, the write-back
+configurations, the empty-source-list outcomes and one disposal rule in chapter 15 (ADR-0272,
+#1767, `DPROP-014`).
