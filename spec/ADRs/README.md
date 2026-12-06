@@ -285,6 +285,7 @@ cross-references each ADR carries.
 | [0268](0268-one-hub-failure-rule-and-drain-bound-id.md)                             | One hub failure rule, and the development drain bound gets a value and an ID                                          | 3.30.0       | Accepted                                                                                            |
 | [0269](0269-composite-command-order-and-throwing-child.md)                          | CompositeCommand runs children in order and stops at a throwing child                                                 | 3.30.0       | Accepted                                                                                            |
 | [0270](0270-form-vm-summaries-follow-the-detailed-rules.md)                         | FormVM summaries state the approval, validation and disposal rules of §5.1 to §5.5                                    | 3.30.0       | Accepted                                                                                            |
+| [0271](0271-paged-composition-property-notifications.md)                            | PagedComposition publishes its paging properties in a stated order                                                    | 3.30.0       | Accepted                                                                                            |
 
 ### 1.1 Consolidation opportunities (informative — VMX-120)
 

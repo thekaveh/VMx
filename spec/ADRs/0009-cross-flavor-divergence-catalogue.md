@@ -378,6 +378,7 @@ major, the change rides in it.
   (`event PropertyChangedEventHandler?`)
 - **Python**: `on_property_changed: Observable[str]` (emits the changed property name)
 - **TypeScript**: `propertyChanged: Observable<string>` (emits the changed property name)
+- **Swift**: `propertyChanged: AnyPublisher<String, Never>` (emits the changed property name)
 - **Rust**: a `PropertyChangedMessage` on the pager's `MessageHub` (`hub()`),
   with snake_case names, as Rust `TokenPagedComposition` does (ADR-0208)
 - **Rationale**: C# implements the .NET-standard `INotifyPropertyChanged` contract
