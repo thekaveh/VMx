@@ -1,4 +1,4 @@
-"""Conformance tests: CMDD-001..013 and CMDD-018 — command decorators.
+"""Conformance tests: CMDD-001..013, CMDD-018 and CMDD-020 — command decorators.
 
 Per spec/04-commands.md §Decorators, ADR-0012 and ADR-0195.
 """
@@ -64,6 +64,26 @@ def test_CMDD_002_composite_execute_invokes_only_enabled() -> None:
     composite = CompositeCommand(c1, c2, c3)
     composite.execute()
     assert log == ["c1", "c3"]
+
+
+@pytest.mark.conformance("CMDD-020")
+def test_CMDD_020_composite_stops_at_a_throwing_child() -> None:
+    log: list[str] = []
+    boom = RuntimeError("c2")
+
+    def _raise() -> None:
+        raise boom
+
+    c1 = _recording_command(log, "c1", True)
+    c2 = RelayCommand.builder().task(_raise).build()
+    c3 = _recording_command(log, "c3", True)
+    composite = CompositeCommand(c1, c2, c3)
+
+    with pytest.raises(RuntimeError) as raised:
+        composite.execute()
+
+    assert raised.value is boom
+    assert log == ["c1"]
 
 
 # ---------------------------------------------------------------------------

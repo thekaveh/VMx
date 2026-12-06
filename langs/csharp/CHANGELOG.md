@@ -16,6 +16,8 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ### Added
 
+- `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
+
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 
 - `HIER-045` conformance tests (ADR-0258, #1919). An eager `HierarchicalVM`
