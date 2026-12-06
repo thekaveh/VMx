@@ -13,6 +13,8 @@ from typing import Any
 
 from reactivex.abc import DisposableBase, SchedulerBase
 
+from vmx._subscriber_failures import log_stream_fed_failure
+
 _logger = logging.getLogger(__name__)
 
 
@@ -117,7 +119,11 @@ class DelayedTask:
         try:
             action()
         except Exception:
-            _logger.exception("DelayedTask action raised; the failure is logged per spec/03 §3.6")
+            log_stream_fed_failure(
+                _logger,
+                "DelayedTask.action",
+                "DelayedTask action raised; the failure is logged per spec/03 §3.6",
+            )
 
 
 def _clamp(delay: float | timedelta) -> float | timedelta:

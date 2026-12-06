@@ -35,7 +35,7 @@ from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
-from vmx._subscriber_failures import FanOutSubject
+from vmx._subscriber_failures import FanOutSubject, log_stream_fed_failure
 
 T = TypeVar("T")
 
@@ -43,8 +43,10 @@ _logger = logging.getLogger(__name__)
 
 
 def _log_trigger_failure() -> None:
-    _logger.exception(
-        "can_execute_changed handler raised on a trigger emission; isolating per ADR-0191"
+    log_stream_fed_failure(
+        _logger,
+        "RelayCommand.can_execute_changed",
+        "can_execute_changed handler raised on a trigger emission; isolating per ADR-0191",
     )
 
 

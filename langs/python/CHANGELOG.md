@@ -205,6 +205,8 @@ below for them.
 
 - `CMD-023` conformance test and stream-fed start notifications (ADR-0276, #1909): a failing `CanExecuteChanged` observer on the execution-start notification no longer cancels an `AsyncRelayCommand` run, an `AsyncResourceVM` load or a `FormVM` approval.
 
+- Stream-fed subscriber-failure log records carry a stable `vmx_channel` attribute (ADR-0279, #1636).
+
 ### Fixed
 
 - `ConfirmationVM` and `NotificationVM` raise their resolution changes even when the hub's `Resolve` throws, as `Dismiss` does (ADR-0278, `NOTIF-023`, #1847).

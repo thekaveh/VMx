@@ -15,6 +15,7 @@ from typing import Generic, Literal, TypeAlias, TypeVar
 
 from vmx._asyncio_runner import post_to_loop
 from vmx._disposal import _run_disposal_steps
+from vmx._subscriber_failures import log_stream_fed_failure
 from vmx.commands.async_relay_command import AsyncRelayCommand
 from vmx.commands.relay_command import RelayCommand
 from vmx.components.base import _ComponentVMBase
@@ -300,7 +301,11 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         except Exception:
             # The Loading publication is stream-fed (spec/03 §3.6): an observer
             # failure is logged, and the load continues (ADR-0276).
-            _logger.exception("observer raised on the Loading publication; isolating per ADR-0276")
+            log_stream_fed_failure(
+                _logger,
+                "AsyncResourceVM.loading",
+                "observer raised on the Loading publication; isolating per ADR-0276",
+            )
         except BaseException:
             self._rollback(operation)
             self._cancel_operation(operation)

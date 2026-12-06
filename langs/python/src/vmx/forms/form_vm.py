@@ -22,6 +22,7 @@ from reactivex.subject import Subject
 
 from vmx._asyncio_runner import ScheduledRun, submit_background
 from vmx._disposal import _run_disposal_steps
+from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
 from vmx.commands.relay_command import RelayCommand
 from vmx.forms.builders import FormVMBuilder
@@ -836,9 +837,11 @@ class FormVM(Generic[TM]):
             except Exception:
                 # The admission notification is stream-fed (spec/03 §3.6): an
                 # observer failure is logged, and the persister still runs (ADR-0276).
-                _logger.exception(
+                log_stream_fed_failure(
+                    _logger,
+                    "FormVM.approve_admission",
                     "can_execute_changed handler raised on the approval admission; "
-                    "isolating per ADR-0276"
+                    "isolating per ADR-0276",
                 )
         except BaseException as error:
             # The persister never runs; do not leave the form wedged in flight,
