@@ -247,4 +247,38 @@ final class NotificationHubTests: XCTestCase {
         hub.resolve(posted, .approve)
         _ = await t.value
     }
+
+    // MARK: NOTIF-022
+
+    /// NOTIF-022 — every Pending subscriber gets the same snapshots in order; none is dropped.
+    func testNotif022PendingSnapshotsReachEverySubscriber() async {
+        let hub = NotificationHub()
+        let n1 = Notif(type: .notification, message: "n1")
+        let n2 = Notif(type: .notification, message: "n2")
+        let s0 = SnapshotRecorder()
+        let s3 = SnapshotRecorder()
+        var cancellables = Set<AnyCancellable>()
+        let sawPair = expectation(description: "NOTIF-022: S3 sees n1 and n2")
+        sawPair.assertForOverFulfill = false
+
+        hub.pending.sink { s0.append($0) }.store(in: &cancellables)
+        hub.pending.sink { snapshot in
+            s3.append(snapshot)
+            if snapshot.count == 2 { sawPair.fulfill() }
+        }.store(in: &cancellables)
+
+        let t1 = Task { await hub.post(n1) }
+        let t2 = Task { await hub.post(n2) }
+        await fulfillment(of: [sawPair], timeout: hangGuard)
+
+        XCTAssertEqual(
+            s0.snapshots.map { $0.count },
+            s3.snapshots.map { $0.count },
+            "NOTIF-022: both subscribers receive the same snapshots in the same order"
+        )
+        hub.resolve(n1, .approve)
+        hub.resolve(n2, .approve)
+        _ = await t1.value
+        _ = await t2.value
+    }
 }

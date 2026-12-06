@@ -631,3 +631,36 @@ describe("NOTIF-021", () => {
     sut.dispose();
   });
 });
+
+describe("NOTIF-022", () => {
+  it("a failing Pending subscriber drops no snapshot: every subscriber gets each one, and Post returns", async () => {
+    const reports = captureRxUnhandledErrors();
+    const hub = new NotificationHub();
+    const n1 = new Notification(NotificationType.Notification, "n1");
+    const n2 = new Notification(NotificationType.Notification, "n2");
+    const first = hub.post(n1);
+    const names = (list: readonly Notification[]): string[] => list.map((n) => (n === n1 ? "n1" : "n2"));
+    const s0: string[][] = [];
+    const s3: string[][] = [];
+    let armed = true;
+    hub.pending.subscribe((list) => s0.push(names(list)));
+    hub.pending.subscribe((list) => {
+      if (list.includes(n2)) hub.resolve(n1, NotificationReaction.Approve);
+    });
+    hub.pending.subscribe((list) => {
+      if (armed && list.includes(n2)) {
+        armed = false;
+        throw new Error("pending subscriber failed");
+      }
+    });
+    hub.pending.subscribe((list) => s3.push(names(list)));
+
+    hub.post(n2);
+    await drainReports();
+
+    expect(await first).toBe(NotificationReaction.Approve);
+    expect(s0).toEqual([["n1"], ["n1", "n2"], ["n2"]]);
+    expect(s3).toEqual([["n1"], ["n1", "n2"], ["n2"]]);
+    expect(reports).toHaveLength(1);
+  });
+});

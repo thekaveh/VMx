@@ -2300,6 +2300,21 @@ the scheduler, as chapter 16 §6 states.
 A flavor whose subscribers cannot throw (Swift, chapter 03 §3.6) asserts the
 same timeline with no failing subscriber or handler.
 
+### NOTIF-022 — A failing `Pending` subscriber drops no snapshot
+
+**Given** a hub with `n1` posted and `Pending` subscribers S0, S1 (resolves `n1` when
+it sees `n2`), S2 (fails on its first armed delivery of `[n1, n2]`), and S3
+**When** `n2` is posted
+**Then** S0 and S3 each receive `[n1, n2]` then `[n2]`
+**And** the `n1` awaitable has completed
+**And** a subscriber that subscribes afterwards receives `[n2]`
+
+A flavor whose subscribers cannot fail (Swift) asserts that every subscriber
+receives the same snapshots in the same order. Whether the post raises is the
+call-fed route of §3.6 (C# and Python raise, TypeScript and Rust return normally).
+
+> Spec: `03-messages.md` §3.6, `16-notifications.md` §2.3, ADR-0274.
+
 ______________________________________________________________________
 
 ## 20. CompositeVM additions and SearchableState (`COMP-NNN`, `SRCH-NNN`)

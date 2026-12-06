@@ -16,8 +16,8 @@ from reactivex import Observable
 from reactivex.abc import DisposableBase, ObserverBase, SchedulerBase
 from reactivex.disposable import Disposable
 from reactivex.internal.exceptions import DisposedException
-from reactivex.subject import BehaviorSubject
 
+from vmx._subscriber_failures import FanOutBehaviorSubject
 from vmx.notifications.notification import Notification
 from vmx.notifications.notification_reaction import NotificationReaction
 
@@ -28,6 +28,7 @@ class _PendingEmission:
     complete: bool = False
     completed: threading.Event = field(default_factory=threading.Event)
     error: BaseException | None = None
+    waited: bool = False
 
 
 _delivery_context = threading.local()
@@ -94,7 +95,7 @@ class NotificationHub:
         self._lock = threading.Condition(threading.RLock())
         self._pending: list[Notification] = []
         self._waiters: dict[Notification, asyncio.Future[NotificationReaction]] = {}
-        self._pending_subject: BehaviorSubject[list[Notification]] = BehaviorSubject([])
+        self._pending_subject: FanOutBehaviorSubject[list[Notification]] = FanOutBehaviorSubject([])
         self._disposed = False
         self._emissions: deque[_PendingEmission] = deque()
         self._emitter_thread: int | None = None
@@ -206,6 +207,7 @@ class NotificationHub:
             self._emitter_thread = caller
             return emission, True, False
         should_wait = self._emitter_thread != caller and _delivery_depth() == 0
+        emission.waited = should_wait
         return emission, False, should_wait
 
     def _publish_emission(
@@ -218,53 +220,34 @@ class NotificationHub:
         if emission.error is not None:
             raise emission.error
 
-    def _complete_pending_after_failure(self, *, completion_started: bool) -> None:
-        # The delivery failure that abandoned the queue is the one the caller
-        # sees; a completion observer failure must not replace it.
-        try:
-            if not completion_started:
-                self._pending_subject.on_completed()
-        except Exception:
-            pass
-        finally:
-            self._pending_subject.dispose()
-
     def _drain_emissions(self) -> None:
+        drainer_error: BaseException | None = None
         while True:
             with self._lock:
                 if not self._emissions:
                     self._emitter_thread = None
                     self._lock.notify_all()
-                    return
+                    break
                 emission = self._emissions.popleft()
+            depth = _delivery_depth()
+            _delivery_context.depth = depth + 1
             try:
-                depth = _delivery_depth()
-                _delivery_context.depth = depth + 1
                 if emission.complete:
-                    self._pending_subject.on_completed()
-                    self._pending_subject.dispose()
+                    try:
+                        self._pending_subject.on_completed()
+                    finally:
+                        self._pending_subject.dispose()
                 else:
                     assert emission.snapshot is not None
                     self._pending_subject.on_next(emission.snapshot)
             except BaseException as error:
+                # The failure belongs to this emission. The queue keeps going, so
+                # later snapshots still reach every subscriber (ADR-0274).
                 emission.error = error
-                with self._lock:
-                    abandoned = list(self._emissions)
-                    self._emissions.clear()
-                    self._emitter_thread = None
-                    self._lock.notify_all()
-                # A dispose queued behind the failed delivery cannot retry: it
-                # has returned, or it is waiting, and it is idempotent. Finish
-                # the terminal step before waking any waiter, so ``pending``
-                # completes once and no waiter sees it still open.
-                try:
-                    if emission.complete or any(item.complete for item in abandoned):
-                        self._complete_pending_after_failure(completion_started=emission.complete)
-                finally:
-                    for item in abandoned:
-                        item.error = error
-                        item.completed.set()
-                raise
+                if not emission.waited and drainer_error is None:
+                    drainer_error = error
             finally:
                 _delivery_context.depth = depth
                 emission.completed.set()
+        if drainer_error is not None:
+            raise drainer_error
