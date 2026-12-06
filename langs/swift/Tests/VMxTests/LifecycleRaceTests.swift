@@ -308,10 +308,20 @@ final class LifecycleRaceTests: XCTestCase {
         XCTAssertEqual(destructEntered.wait(timeout: .now() + hangGuard), .success)
         let disposeDone = DispatchSemaphore(value: 0)
         let secondDisposeDone = DispatchSemaphore(value: 0)
+        // The first dispose() publishes Disposed, then waits for the hook's lease.
+        // The second starts only after that, so the first one always owns the
+        // disposal and the second returns at once (dispose() is idempotent).
+        let disposedPublished = DispatchSemaphore(value: 0)
+        let disposedProbe = hub.messages
+            .compactMap { $0 as? ConstructionStatusChangedMessage }
+            .filter { $0.sender === vm && $0.status == .disposed }
+            .sink { _ in disposedPublished.signal() }
         DispatchQueue.global().async {
             vm.dispose()
             disposeDone.signal()
         }
+        XCTAssertEqual(disposedPublished.wait(timeout: .now() + hangGuard), .success,
+                       "the first dispose publishes Disposed before it waits for the hook")
         DispatchQueue.global().async {
             vm.dispose()
             secondDisposeDone.signal()
@@ -346,6 +356,7 @@ final class LifecycleRaceTests: XCTestCase {
                        "cleanup completes exactly once after the hook releases its lease")
         XCTAssertFalse(overlapped, "terminal cleanup must not overlap the admitted hook")
         XCTAssertEqual(vm.status, .disposed)
+        disposedProbe.cancel()
     }
 
     /// A `dispose()` that lands while a background `construct()` is in flight
