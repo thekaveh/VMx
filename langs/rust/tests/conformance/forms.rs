@@ -345,8 +345,17 @@ fn disposed_form_is_inert() {
         false,
         MessageHub::new(),
     );
+    let errors_completed = Arc::new(AtomicUsize::new(0));
+    let completed = Arc::clone(&errors_completed);
+    let _errors_subscription = form.errors_changed().subscribe_with_completion(
+        |_| {},
+        move || {
+            completed.fetch_add(1, Ordering::SeqCst);
+        },
+    );
     form.set_model(2);
     form.dispose();
+    assert_eq!(errors_completed.load(Ordering::SeqCst), 1);
 
     form.approve_command().execute();
     form.deny_command().execute();

@@ -929,3 +929,7 @@ development drain bound of 10,000 deliveries with its abandoned queue (ADR-0268,
 v3.30.0 also states that a `CompositeCommand` runs its children in constructor order and
 stops at a child whose `Execute` throws, and that a decorator's post-action runs when its
 inner command throws (ADR-0269, #1760, `CMDD-020`).
+v3.30.0 also corrects the chapter 20 summaries to match §5.1 to §5.5 (ADR-0270, #1771).
+The `CanExecute` formulas include the in-flight gate, `ApproveErrors` names every
+command-path failure, and `Dispose()` also completes `ErrorsChanged`, which `FORM-014`
+now asserts. No behavior changes.

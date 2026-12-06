@@ -345,10 +345,13 @@ async def test_FORM_014_disposed_form_is_inert() -> None:
         persisted.append(m)
 
     sut: FormVM[_Model] = FormVM(_Model("Alice", 1), persister)
+    errors_completed: list[str] = []
+    sut.errors_changed.subscribe(on_completed=lambda: errors_completed.append("completed"))
     sut.set_model(_Model("Bob", 2))
     assert sut.is_dirty is True
 
     sut.dispose()
+    assert errors_completed == ["completed"], "dispose completes errors_changed"
 
     await sut.approve_async()
     sut.deny_command.execute()

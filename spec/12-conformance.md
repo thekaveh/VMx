@@ -4865,6 +4865,9 @@ approve entry point) and `DenyCommand` are executed
 **Then** the persister is never invoked
 **And** `Model` retains its pre-dispose value (no revert)
 **And** no exception is raised
+**And** an `ErrorsChanged` subscriber that subscribed before `Dispose()`
+receives its completion exactly once, at `Dispose()` (Rust: a
+`subscribe_with_completion` subscriber of the `errors_changed` hub)
 
 *(Added in v2.5.0 via ADR-0038 — the guards shipped as v2.5.0 maintenance;
 this ID pins them normatively.)*

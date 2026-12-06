@@ -22,17 +22,18 @@ Key properties:
   semantics for struct/enum models (ADR-0077). The snapshot mechanism is
   injectable in every flavor (Rust: `FormVmBuilder::snapshotter`).
 - **`IsDirty`** is derived automatically from structural inequality of `Model` vs
-  `Snapshot`, using an **injectable equality function** (default: a structural
-  deep-equal — §4).
+  `Snapshot` (§4). TypeScript and Swift accept an injected `equals` predicate;
+  C#, Python, and Rust use the model type's own equality (§2).
 - **`DenyCommand`** (Cancel) reverts `Model` to `Snapshot` and publishes hub
   messages.
 - **`ApproveCommand`** (Save) invokes the persister; on success updates `Snapshot`
-  and raises `OnApproved`. A persister failure on the fire-and-forget command path
-  is surfaced on `ApproveErrors` (§8). One approval runs at a time; a second
+  and raises `OnApproved`. An approval failure on the fire-and-forget command path
+  is surfaced on `ApproveErrors` (§8.2). One approval runs at a time; a second
   approve while one is in flight does nothing (§5.3).
 - **Validation** (opt-in): field/model validators produce `Errors`; approval is
   disabled while invalid (§5).
-- **Strict mode** (opt-in): `ApproveCommand.CanExecute = IsValid && IsDirty`.
+- **Strict mode** (opt-in): `ApproveCommand.CanExecute = IsValid && IsDirty`, and
+  `false` while an approval is in flight (§5.3, §9).
 
 ### 1.1 Relationship to `ComponentVM<M>`, validation, and persistence
 
@@ -74,7 +75,7 @@ FormVM<TM>:
     DenyCommand    : ICommand      # reverts Model to Snapshot; publishes hub messages
     ApproveCommand : ICommand      # invokes persister; updates Snapshot on success
     OnApproved     : event/obs     # fires the persisted value after successful persist
-    ApproveErrors  : observable    # surfaces a persister failure from the command path
+    ApproveErrors  : observable    # surfaces an approval failure from the command path (§8.2)
     Errors         : map<string,string> # current field-name validation errors
     IsValid        : bool          # Errors is empty
     ErrorsChanged  : observable    # fires only when the effective error map changes
@@ -184,6 +185,8 @@ Each flavor uses its idiomatic value-equality, which is overridable:
 - Swift: `==` for `Equatable` models through the constrained initializer/build
   path. Non-`Equatable` class models default to reference identity; non-`Equatable`
   value models default to "changed" unless the consumer injects `equals`.
+- Rust: the model type's `PartialEq` (`FormVm<M>` requires `M: PartialEq`).
+  Override it by implementing `PartialEq` for the model.
 
 The TypeScript default deep-equal is the dirty-tracking counterpart of the
 default `structuredClone` snapshotter — it compares to the same depth the
@@ -257,8 +260,11 @@ entry from that map. `ErrorsChanged` emits a fresh error map only when validatio
 changes the effective map; a model mutation that leaves errors identical emits
 nothing.
 
-Validation runs at construction, on an accepted unequal `SetModel`, and after
-`DenyCommand` reverts the model. An equal candidate is rejected before validation
+Validation runs at construction, on an accepted unequal `SetModel`, on a deny,
+in an approval's post-persist commit when `resetOnApproved` is configured
+(§5.1), and, in Rust, when a validator is registered on a live form (§5.5). A
+deny validates the reverted model during its preparation, before it commits
+(§5.4). An equal candidate is rejected before validation
 under §5.2. `ApproveCommand.CanExecute` returns `false` while invalid, regardless
 of strict mode. `ApproveAsync` is a no-op while invalid and does not invoke the
 persister. It is likewise a no-op while another approval is in flight (§5.3).
@@ -800,18 +806,23 @@ This section adds no public member.
 stateDiagram-v2
     [*] --> Pristine : construct
     Pristine --> Dirty : mutate Model
+    Pristine --> Approved : ApproveCommand (default mode, §9)
     Dirty --> Approved : ApproveCommand (persist success)
+    Dirty --> Dirty : ApproveCommand (SetModel raced the persist, §8.2)
     Dirty --> Pristine : DenyCommand (revert)
     Approved --> Dirty : mutate Model (again)
     Approved --> [*] : dispose
     Pristine --> [*] : dispose
+    Dirty --> [*] : dispose
 ```
 
 Notes:
 
 - `Pristine` means `IsDirty == false`; `Dirty` means `IsDirty == true`.
-- `Approved` is a transient state: `Snapshot` advances to equal `Model`, so
-  `IsDirty` becomes `false` immediately after `OnApproved`.
+- `Approved` is a transient state. The post-persist commit advances `Snapshot`
+  to the persisted value, or applies the reset (§5.1), before `OnApproved`
+  fires, so an `OnApproved` observer reads `IsDirty == false` unless a
+  `SetModel` raced the persist without a reset (§8.2).
 - After approval, a subsequent mutation transitions back to `Dirty`.
 
 ## 7. `IDialogService` integration
@@ -857,7 +868,7 @@ FormRevertedMessage:
 
 ### 8.2 Approve signals: `OnApproved` and `ApproveErrors`
 
-- **`OnApproved`** — fires exactly once after a *successful* persist. It carries
+- **`OnApproved`** — fires exactly once after a *successful* persist and post-persist commit (§5.1). It carries
   the value that was **actually persisted**: the `Model` captured at the start of
   the approve flow, *before* the persister await. If `SetModel` is called while a
   persist is in flight, the snapshot still advances to the persisted value (leaving
@@ -870,33 +881,42 @@ FormRevertedMessage:
   `OnApproved`). With `resetOnApproved`, the authoritative reset replaces the
   racing model before this event and the observer sees the pristine reset state
   while still receiving the captured persisted value (§5.1, ADR-0087).
+  When the post-persist commit fails, `OnApproved` does not fire (§5.1).
 - **`ApproveErrors`** (`ApproveErrors` / `approve_errors` / `approveErrors`) — an
-  observable that surfaces the persister exception when the **fire-and-forget
-  command path** (`ApproveCommand.Execute()`) fails (§2). Because `Execute` returns
+  observable that surfaces an approval failure on the **fire-and-forget
+  command path** (`ApproveCommand.Execute()`, §2): a persister failure, a failed
+  post-persist commit (a reset or snapshot preparation failure, §5.1), or a
+  failure that §5.3 routes to the approval, such as the first replay failure
+  (§5.3 rule 6). Rust `approve_errors` carries only the `Err` that `approve()`
+  returns, so a replay panic does not reach it (§5.3 flavor notes). Because `Execute` returns
   `void`, the failure cannot propagate to the caller, so it is emitted here rather
   than swallowed with the discarded faulted task. It emits **only** on the command
   path; the awaitable `ApproveAsync()` path instead throws to its awaiter and emits
   nothing on this channel. The observable **completes on `Dispose()`**, and a
   persister failure that lands *after* `Dispose()` is dropped (not emitted). A
-  successful persist emits nothing on `ApproveErrors`.
+  successful approval emits nothing on `ApproveErrors`.
 
 ## 9. Strict mode
 
 Strict mode (opt-in via `strict = true` at construction):
 
-- `ApproveCommand.CanExecute` returns `false` when `IsValid == false` or
-  `IsDirty == false`.
+- `ApproveCommand.CanExecute` returns `false` when `IsValid == false`,
+  `IsDirty == false`, or an approval is in flight (§5.3).
 - Prevents saving an unchanged form.
 
 Default mode (strict = false):
 
-- `ApproveCommand.CanExecute` returns `false` only while `IsValid == false`.
+- `ApproveCommand.CanExecute` returns `false` while `IsValid == false` or while
+  an approval is in flight (§5.3).
 - Allows re-saving without a change (e.g., triggering a re-sync).
 
 ## 10. Disposal
 
-`Dispose()` completes and disposes the `OnApproved` and `ApproveErrors`
-observables and the command surface. A disposed form is **inert** (added in
+`Dispose()` completes and disposes the `OnApproved`, `ApproveErrors`, and
+`ErrorsChanged` observables and the command surface. Rust disposes the
+`errors_changed` and `approve_errors` hubs, which completes each
+`subscribe_with_completion` subscriber, and completes its approval
+subscribers (ADR-0210). A disposed form is **inert** (added in
 v2.5.0 via ADR-0038; the guards shipped in all flavors as v2.5.0 maintenance):
 
 - `ApproveCommand.Execute()` / the awaitable approve entry point are full

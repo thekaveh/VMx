@@ -347,10 +347,13 @@ describe("FORM-014", () => {
         return Promise.resolve();
       },
     });
+    let errorsCompleted = 0;
+    sut.errorsChanged.subscribe({ complete: () => (errorsCompleted += 1) });
     sut.setModel(makeModel("Bob", 2));
     expect(sut.isDirty).toBe(true);
 
     sut.dispose();
+    expect(errorsCompleted).toBe(1);
 
     await sut.approveAsync();
     sut.denyCommand.execute();

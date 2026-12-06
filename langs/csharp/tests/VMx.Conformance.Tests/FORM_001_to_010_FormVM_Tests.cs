@@ -285,10 +285,13 @@ public class FORM_001_to_010_FormVM_Tests
         var sut = new FormVM<Model>(
             new Model("Alice", 1),
             m => { persisted.Add(m); return Task.CompletedTask; });
+        var errorsCompleted = 0;
+        using var errorsSubscription = sut.ErrorsChanged.Subscribe(_ => { }, () => errorsCompleted++);
         sut.SetModel(new Model("Bob", 2));
         sut.IsDirty.Should().BeTrue();
 
         sut.Dispose();
+        errorsCompleted.Should().Be(1, "Dispose completes ErrorsChanged");
 
         await sut.ApproveAsync();
         sut.DenyCommand.Execute(null);
