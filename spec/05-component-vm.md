@@ -406,7 +406,9 @@ The helper is composition-friendly: VMs that want expand/collapse hold an
 
 The names follow each flavor's idiom (ADR-0006): C# `ExpandCommand`, Python
 `expand_command`, TypeScript and Swift `expandCommand`, and Rust
-`expand_command()`. The other two commands follow the same pattern.
+`expand_command()`. The other two commands follow the same pattern. A subscriber of
+`IsExpandedChanged` that fails does not stop the triggers; the change stream follows
+the stream-fed rules of chapter 03 §3.6.
 
 1. The predicate of each command is the matching `can*` check, and its task
    calls the matching verb. The task runs only when the predicate is true
@@ -451,6 +453,6 @@ behavior of each ID.
 | `CVM-011`              | §5 built-in commands, §6.1 `Parent` back-reference                  |
 | `CVM-012`              | §5 built-in commands, `ReconstructCommand` failure channel          |
 | `EXP-001`..`EXP-004`   | §8 `IExpandable` integration                                        |
-| `EXP-006`..`EXP-008`   | §8.1 expansion commands                                             |
+| `EXP-006`..`EXP-009`   | §8.1 expansion commands                                             |
 | `DISP-007`..`DISP-013` | §2.2 hub exposure and owned-resource registration (chapter 02 §2.3) |
 | `DISP-014`             | §3 modeled assignment after disposal (chapter 02 §7)                |

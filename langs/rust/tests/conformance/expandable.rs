@@ -360,3 +360,20 @@ fn disposing_the_helper_makes_expansion_commands_inert() {
     }
     assert!(!late.is_expanded());
 }
+
+/// EXP-009 — a failing change subscriber does not stop the expansion command triggers
+#[test]
+fn exp_009_failing_change_subscriber_does_not_stop_the_triggers() {
+    let state = ExpandableState::new();
+    let _failing = state
+        .expansion_changes()
+        .subscribe(|_| panic!("consumer fails"));
+    let (changes, _subscription) = record_expansion_changes(&state);
+    let signals = state.expand_command().can_execute_changed().record(16);
+
+    state.expand();
+    state.collapse();
+
+    assert_eq!(*changes.lock().unwrap(), vec![true, false]);
+    assert_eq!(signals.messages().len(), 2);
+}

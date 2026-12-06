@@ -948,3 +948,7 @@ disposes an item (ADR-0273, #2282, `COL-077`).
 v3.30.0 also states that a failing `Pending` subscriber drops no snapshot: the chapter 03 §3.6
 channel list covers `Pending`, and the C# and Python hubs deliver every queued snapshot
 (ADR-0274, #1876, `NOTIF-022`).
+
+v3.30.0 also lists `ExpandableState.IsExpandedChanged` as a stream-fed channel of chapter 03
+§3.6 (ADR-0275, #1882, `EXP-009`). A failing subscriber no longer stops the expansion
+commands' triggers in C# and Python.

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `EXP-009` conformance test: a failing change subscriber does not stop the expansion command triggers (ADR-0275).
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).

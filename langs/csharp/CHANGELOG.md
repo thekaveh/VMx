@@ -290,6 +290,8 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ### Fixed
 
+- A failing `IsExpandedChanged` subscriber no longer stops the expansion commands' triggers, and the verb call returns normally (#1882, spec 03 §3.6).
+
 - A structural call on a `GroupVM` or `CompositeVM` made during that container's own
   publication is refused (ADR-0264, ADR-0266, #1915, `GRP-018`, `COMP-055`). Every
   structural mutator (`Add`, `Insert`, indexer set, `Remove`, `RemoveAt`, `Clear`,
