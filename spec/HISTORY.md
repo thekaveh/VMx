@@ -944,3 +944,7 @@ configurations, the empty-source-list outcomes and one disposal rule in chapter 
 
 v3.30.0 also records that the caller owns the items of a token pager: the pager never
 disposes an item (ADR-0273, #2282, `COL-077`).
+
+v3.30.0 also states that a failing `Pending` subscriber drops no snapshot: the chapter 03 §3.6
+channel list covers `Pending`, and the C# and Python hubs deliver every queued snapshot
+(ADR-0274, #1876, `NOTIF-022`).

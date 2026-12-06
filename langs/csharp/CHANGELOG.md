@@ -1087,11 +1087,16 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ## [VMx.Notifications 1.2.0] — unreleased source version
 
+### Fixed
+
+- A failing `Pending` subscriber no longer drops the snapshots queued behind it. Each snapshot reaches every subscriber, and a caller raises only its own failure (ADR-0274, `NOTIF-022`).
+
 - Fixed: every command of a disposing `NotificationVM` or `ConfirmationVM` now
   reports `CanExecute` false from the start of `Dispose()` (ADR-0196, spec/16
   §6.2, #1458, `NOTIF-018`). Before, a command that was not yet disposed
   reported true inside a disposal `CanExecuteChanged` notification, while its
   `Execute` did nothing.
+
 - Fixed: `NotificationVM` and `ConfirmationVM` keep `RemainingTime` and
   `Opacity` from their first resolution or disposal (ADR-0197, `NOTIF-019`,
   #1306). Before, both values kept decaying with the scheduler clock after
@@ -1099,21 +1104,26 @@ All notable changes to the C# flavor are documented here. The format is based on
   values.
   After auto-dismiss both values are 0, even when the expiry timer fires while
   the clock still reads a little before expiry.
+
 - Fixed: a `Pending` subscription made after `NotificationHub` disposal
   receives completion only, with no snapshot and no error (ADR-0197,
   `NOTIF-020`, #1476). Before, it received `ObjectDisposedException`, and a
   `NotificationVM` built over a disposed hub threw.
+
 - Fixed: when a `Pending` subscriber disposes the hub and then throws, the
   queued completion still runs, so `Pending` completes and its subject is
   disposed before any waiting thread wakes. Before, the abandoned queue
   dropped it for good.
+
 - Fixed: `NotificationHub.Resolve` and `Dispose` complete their waiters even
   when a `Pending` subscriber throws. The waiters had already left the hub, so
   their `Post` tasks stayed pending forever.
+
 - Fixed: `NotificationVM` disposes every subscription and its dismiss command
   when one disposal throws, and `ConfirmationVM` disposes its approve and reject
   commands even when the base teardown throws. The first failure is rethrown
   after every step (#538).
+
 - Fixed: a `Pending` subscriber or `PropertyChanged` handler that fails during
   `NotificationVM` auto-dismiss or a decay tick no longer escapes to the scheduler.
   On `DefaultScheduler.Instance` the failure ended the process, and under a test
@@ -1121,15 +1131,19 @@ All notable changes to the C# flavor are documented here. The format is based on
   even when the hub resolve throws, and a decay tick reschedules after a handler
   failure. An override of `OnExpire` is not contained, so its failure still reaches
   the scheduler (spec/16 §6, ADR-0257, #1875, `NOTIF-021`).
+
 - The NuGet package ships its own README describing the notification hub and
   its dependency on `VMx` (#351).
+
 - Changed: the independently versioned notification package is prepared for
   its first public NuGet artifact, including symbols. It depends on
   `VMx >= 3.30.0`, the version of the `VMx` package built from the same
   source. The public API does not change.
+
 - The `netstandard2.0` dependency floors move to the 10.0.14 servicing releases
   of `System.Text.Json`, `System.Collections.Immutable`, and
   `Microsoft.Bcl.AsyncInterfaces` (#519, #646).
+
 - Changed: the declared `MinSpecVersion` is 3.30.0, not 2.6.0. The package
   implements `NOTIF-018` to `NOTIF-020`, which spec 3.30.0 added (#1812). The
   value is assembly metadata, and the public API does not change.

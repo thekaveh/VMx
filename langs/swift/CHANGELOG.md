@@ -17,6 +17,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
+
 - `CMDD-020` conformance test: the composite runs its children in order; a Swift child cannot throw (ADR-0269).
 
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).

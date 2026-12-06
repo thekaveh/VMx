@@ -119,6 +119,10 @@ returns an empty list; a caller subscribes to `pending_stream()` instead
   subscription that races a dispose on another thread MAY first receive the
   current snapshot (ADR-0197). Rust applies both rules to `pending_stream()`.
   Rust dispose also sends no `pending` message on `pending_changed()`.
+- A failing `Pending` subscriber follows chapter 03 §3.6: every subscriber
+  receives each snapshot, and the hub still delivers every queued snapshot in
+  order. A caller that waits for the drainer raises only the failure of its own
+  snapshot (ADR-0274).
 
 ### 2.4 Hub disposal
 
@@ -375,19 +379,20 @@ Chapter 12 §19 holds the `NOTIF` IDs, and §30 holds the `DISP` IDs. The table
 maps each ID to the rules of this chapter, and chapter 12 states the behavior
 of each ID.
 
-| IDs                                                | Rules                                                   |
-| -------------------------------------------------- | ------------------------------------------------------- |
-| `NOTIF-001`..`NOTIF-003`                           | §2.1 `Post`, §2.2 `Resolve`, §2.3 `Pending`             |
-| `NOTIF-004`, `NOTIF-005`                           | §1 primitives                                           |
-| `NOTIF-006`..`NOTIF-008`                           | §2.2 `Resolve` semantics                                |
-| `NOTIF-009`                                        | §3 `NullNotificationHub`                                |
-| `NOTIF-010`                                        | §4 bridging command decorators                          |
-| `NOTIF-011`, `NOTIF-012`, `NOTIF-014`..`NOTIF-016` | §6 `NotificationVM`, §6.1 lifespan timeline (ADR-0031)  |
-| `NOTIF-013`                                        | §7 `ConfirmationVM` (ADR-0031)                          |
-| `NOTIF-017`                                        | §2.4 hub disposal (ADR-0037, ADR-0197)                  |
-| `NOTIF-018`                                        | §6.2 commands during disposal (ADR-0196)                |
-| `NOTIF-019`                                        | §6 render state after resolution or disposal (ADR-0197) |
-| `NOTIF-020`                                        | §2.3 a `Pending` subscription after dispose (ADR-0197)  |
-| `NOTIF-021`                                        | §6 timer and decay-tick failures (ADR-0257)             |
-| `DISP-003`                                         | §2.4 hub disposal                                       |
-| `DISP-004`                                         | §6 and §7 repeated rendering-VM disposal                |
+| IDs                                                | Rules                                                            |
+| -------------------------------------------------- | ---------------------------------------------------------------- |
+| `NOTIF-001`..`NOTIF-003`                           | §2.1 `Post`, §2.2 `Resolve`, §2.3 `Pending`                      |
+| `NOTIF-004`, `NOTIF-005`                           | §1 primitives                                                    |
+| `NOTIF-006`..`NOTIF-008`                           | §2.2 `Resolve` semantics                                         |
+| `NOTIF-009`                                        | §3 `NullNotificationHub`                                         |
+| `NOTIF-010`                                        | §4 bridging command decorators                                   |
+| `NOTIF-011`, `NOTIF-012`, `NOTIF-014`..`NOTIF-016` | §6 `NotificationVM`, §6.1 lifespan timeline (ADR-0031)           |
+| `NOTIF-013`                                        | §7 `ConfirmationVM` (ADR-0031)                                   |
+| `NOTIF-017`                                        | §2.4 hub disposal (ADR-0037, ADR-0197)                           |
+| `NOTIF-018`                                        | §6.2 commands during disposal (ADR-0196)                         |
+| `NOTIF-019`                                        | §6 render state after resolution or disposal (ADR-0197)          |
+| `NOTIF-020`                                        | §2.3 a `Pending` subscription after dispose (ADR-0197)           |
+| `NOTIF-021`                                        | §6 timer and decay-tick failures (ADR-0257)                      |
+| `NOTIF-022`                                        | §2.3 a failing `Pending` subscriber drops no snapshot (ADR-0274) |
+| `DISP-003`                                         | §2.4 hub disposal                                                |
+| `DISP-004`                                         | §6 and §7 repeated rendering-VM disposal                         |

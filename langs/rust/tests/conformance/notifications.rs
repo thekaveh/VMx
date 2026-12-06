@@ -1431,3 +1431,33 @@ fn notification_vm_auto_dismiss_timeline_with_a_panicking_pending_changed_subscr
         "the awaitable from Post completes"
     );
 }
+
+/// NOTIF-022 — a failing Pending subscriber drops no snapshot
+#[test]
+fn failing_pending_subscriber_drops_no_snapshot() {
+    let hub = NotificationHub::new();
+    let n1 = hub.post(NotificationType::Notification, "n1");
+    let n1_id = n1.id;
+    let resolver = hub.clone();
+    let _resolve = hub.pending_stream().subscribe(move |pending| {
+        if pending.len() == 2 {
+            resolver.resolve(n1_id, NotificationReaction::Approve);
+        }
+    });
+    let armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let fail = armed.clone();
+    let _failing = hub.pending_stream().subscribe(move |pending| {
+        if pending.len() == 2 && fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            panic!("subscriber fails");
+        }
+    });
+    let (_recorder, committed) = record_committed_snapshots(&hub);
+
+    let n2 = hub.post(NotificationType::Notification, "n2");
+
+    assert_eq!(
+        *committed.lock().unwrap(),
+        vec![vec![n1.clone(), n2.clone()], vec![n2.clone()]]
+    );
+    assert_eq!(hub.pending(), vec![n2]);
+}

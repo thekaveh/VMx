@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import timedelta
-from threading import Barrier, Thread
+from threading import Barrier, Event, Thread
 from typing import Any
 
 import pytest
@@ -822,4 +823,83 @@ async def test_notif021_on_expire_override_failure_reaches_the_scheduler() -> No
     with pytest.raises(RuntimeError, match="override failure"):
         scheduler.advance_by(10)  # the override's failure is not contained (ADR-0257)
     sut.dispose()
+    hub.dispose()
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-022 — A failing Pending subscriber drops no snapshot
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("NOTIF-022")
+async def test_NOTIF_022_failing_pending_subscriber_drops_no_snapshot() -> None:
+    hub = NotificationHub()
+    n1 = Notification(NotificationType.NOTIFICATION, "n1")
+    n2 = Notification(NotificationType.NOTIFICATION, "n2")
+    first = hub.post(n1)
+    s0: list[list[Notification]] = []
+    s3: list[list[Notification]] = []
+    armed = [True]
+
+    def resolve_on_pair(snapshot: list[Notification]) -> None:
+        if n2 in snapshot:
+            hub.resolve(n1, NotificationReaction.APPROVE)
+
+    def fail_once(snapshot: list[Notification]) -> None:
+        if armed[0] and n2 in snapshot:
+            armed[0] = False
+            raise RuntimeError("subscriber fails")
+
+    hub.pending.subscribe(on_next=lambda snapshot: s0.append(list(snapshot)))
+    hub.pending.subscribe(on_next=resolve_on_pair)
+    hub.pending.subscribe(on_next=fail_once)
+    hub.pending.subscribe(on_next=lambda snapshot: s3.append(list(snapshot)))
+
+    with pytest.raises(RuntimeError, match="subscriber fails"):
+        hub.post(n2)
+
+    assert await first == NotificationReaction.APPROVE, "n1 completed"
+    assert s0 == [[n1], [n1, n2], [n2]]
+    assert s3 == [[n1], [n1, n2], [n2]]
+    assert _pending(hub) == [n2], "a later subscriber receives the current snapshot"
+    hub.dispose()
+
+
+@pytest.mark.conformance("NOTIF-022")
+async def test_NOTIF_022_queued_post_does_not_raise_an_earlier_delivery_failure() -> None:
+    hub = NotificationHub()
+    n1 = Notification(NotificationType.NOTIFICATION, "n1")
+    n2 = Notification(NotificationType.NOTIFICATION, "n2")
+    entered = Event()
+    release = Event()
+
+    def fail_on_first(snapshot: list[Notification]) -> None:
+        if snapshot == [n1] and not entered.is_set():
+            entered.set()
+            release.wait(HANG_GUARD)
+            raise RuntimeError("delivery failed")
+
+    hub.pending.subscribe(on_next=fail_on_first)
+    errors: dict[str, BaseException] = {}
+
+    def post_from_thread(name: str, notification: Notification) -> None:
+        async def run() -> None:
+            hub.post(notification)
+
+        try:
+            asyncio.run(run())
+        except BaseException as error:
+            errors[name] = error
+
+    thread_a = Thread(target=post_from_thread, args=("a", n1), daemon=True)
+    thread_a.start()
+    assert entered.wait(HANG_GUARD), "thread A entered its delivery"
+    thread_b = Thread(target=post_from_thread, args=("b", n2), daemon=True)
+    thread_b.start()
+    time.sleep(0.1)  # let thread B queue behind thread A's delivery
+    release.set()
+    join_thread(thread_a, HANG_GUARD)
+    join_thread(thread_b, HANG_GUARD)
+    assert isinstance(errors.get("a"), RuntimeError), "thread A raises its own failure"
+    assert "b" not in errors, "thread B does not raise thread A's failure"
     hub.dispose()

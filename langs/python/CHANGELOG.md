@@ -205,6 +205,8 @@ below for them.
 
 ### Fixed
 
+- A failing `Pending` subscriber no longer drops the snapshots queued behind it. Each snapshot reaches every subscriber, and a caller raises only its own failure (ADR-0274, `NOTIF-022`).
+
 - An externally cancelled `AsyncRelayCommand` run stays in flight until its body ends.
   Before, the awaiter released the in-flight state while the body could still
   run, so `can_execute()` returned `True` and a second call started a second
