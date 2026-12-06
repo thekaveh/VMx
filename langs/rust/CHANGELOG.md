@@ -74,6 +74,10 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Changed
 
+- `VmxError::ContainerRollback` displays as `lifecycle operation failed: {original}; lifecycle compensation also failed: {compensation}`, the text of Swift's `ContainerRollbackError` (#2384).
+  The old text named a container change, which was wrong for a token-paged load or
+  refresh (ADR-0261). The variant and its fields do not change.
+
 - Internal: the auto-construct token pager shares its build path with the other
   pagers, and each serviced collection has a test for its sender name (#1954).
 

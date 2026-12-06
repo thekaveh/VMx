@@ -246,12 +246,14 @@ pub enum VmxError {
     /// An application-defined error message.
     Other(String),
     #[error(
-        "container change failed: {original}; lifecycle compensation also failed: {compensation}"
+        "lifecycle operation failed: {original}; lifecycle compensation also failed: {compensation}"
     )]
-    /// A failed add, insert, replacement or population whose lifecycle
-    /// compensation also failed (spec/06 §4.2, ADR-0218). `original` is the
-    /// failure that started the rollback, and `compensation` is the first
-    /// compensation failure.
+    /// A lifecycle operation whose compensation also failed: a failed add,
+    /// insert, replacement or population (spec/06 §4.2, ADR-0218), or a
+    /// token-paged load or refresh with auto-construct (ADR-0261). `original`
+    /// is the failure that started the rollback, and `compensation` is the
+    /// first compensation failure. The text matches Swift's
+    /// `ContainerRollbackError` (#2384).
     ContainerRollback {
         /// The failure that started the rollback.
         original: Box<VmxError>,
