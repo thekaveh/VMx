@@ -318,8 +318,8 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     {
         if (!TryClaimResolution(out var timerSub, out var tickSub)) return;
         DisposeResolutionSubscriptions(timerSub, tickSub);
-        _hub.Resolve(Notification, reaction);
-        RaiseResolvedChanges();
+        try { _hub.Resolve(Notification, reaction); }
+        finally { RaiseResolvedChanges(); }
     }
 
     /// <summary>

@@ -105,7 +105,8 @@ final class RelayCommandTests: XCTestCase {
     /// CMD-021 — structural: `canExecuteChanged` has the failure type `Never`
     /// and a Combine sink cannot throw, so no handler can fail. With a trigger
     /// built through an operator, two handlers each see both trigger
-    /// notifications and the imperative raise.
+    /// notifications, the imperative raise, and the final notification that
+    /// disposal sends.
     func testCmd021CanExecuteChangedHandlersCannotFailAndAllReceive() {
         let source = PassthroughSubject<Int, Never>()
         let cmd = RelayCommand.builder()
@@ -125,6 +126,11 @@ final class RelayCommandTests: XCTestCase {
         cmd.raiseCanExecuteChanged()
         XCTAssertEqual(first, 3)
         XCTAssertEqual(second, 3)
+
+        // Disposal sends one final notification before it finishes the channel.
+        cmd.dispose()
+        XCTAssertEqual(first, 4)
+        XCTAssertEqual(second, 4)
         a.cancel()
         b.cancel()
         cmd.dispose()

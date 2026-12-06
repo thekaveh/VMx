@@ -46,7 +46,8 @@ class DisposalSignal:
         """Notify every wrapper subscriber once, then complete the signal.
 
         Every subscriber runs even when one raises; the first failure is
-        re-raised afterwards (spec/03 §3.6). The subject is completed but not
+        re-raised afterwards: command disposal is call-fed (spec/03 §3.6,
+        ADR-0278). The subject is completed but not
         disposed, so a later subscription to the wrapper stream still works
         and receives no disposal value.
         """

@@ -664,3 +664,70 @@ describe("NOTIF-022", () => {
     expect(reports).toHaveLength(1);
   });
 });
+
+describe("NOTIF-023", () => {
+  it("a failing Pending subscriber takes the call-fed route of resolve: every subscriber gets the change", async () => {
+    const reports = captureRxUnhandledErrors();
+    const failure = new Error("pending subscriber failed");
+    const hub = new NotificationHub();
+    const notification = new Notification(NotificationType.Notification, "saved");
+    const posted = hub.post(notification);
+    let armed = false;
+    hub.pending.subscribe(() => {
+      if (armed) throw failure;
+    });
+    const later: unknown[] = [];
+    hub.pending.subscribe((list) => later.push(list));
+    armed = true;
+
+    expect(() => hub.resolve(notification, NotificationReaction.Approve)).not.toThrow();
+
+    expect(later[later.length - 1]).toEqual([]);
+    await expect(posted).resolves.toBe(NotificationReaction.Approve);
+    await drainReports();
+    expect(reports).toEqual([failure]);
+  });
+
+  it("a failing Pending subscriber does not stop ConfirmationVM from raising IsResolved", async () => {
+    const reports = captureRxUnhandledErrors();
+    const failure = new Error("pending subscriber failed");
+    const scheduler = new FakeScheduler();
+    const hub = new NotificationHub();
+    const notification = new Notification(NotificationType.Confirmation, "confirm?");
+    const posted = hub.post(notification);
+    let armed = false;
+    hub.pending.subscribe(() => {
+      if (armed) throw failure;
+    });
+    const vm = new ConfirmationVM(notification, hub, scheduler);
+    const changes: string[] = [];
+    vm.propertyChanged.subscribe((name) => changes.push(name));
+    armed = true;
+
+    expect(() => vm.approveCommand.execute()).not.toThrow();
+
+    expect(changes).toContain("isResolved");
+    await expect(posted).resolves.toBe(NotificationReaction.Approve);
+    await drainReports();
+    expect(reports).toEqual([failure]);
+    vm.dispose();
+  });
+
+  it("a failing Pending completion is reported by dispose, and the waiter completes with pending", async () => {
+    const reports = captureRxUnhandledErrors();
+    const failure = new Error("pending completion failed");
+    const hub = new NotificationHub();
+    const posted = hub.post(new Notification(NotificationType.Notification, "saved"));
+    hub.pending.subscribe({
+      complete: () => {
+        throw failure;
+      },
+    });
+
+    expect(() => hub.dispose()).not.toThrow();
+
+    await expect(posted).resolves.toBe(NotificationReaction.Pending);
+    await drainReports();
+    expect(reports).toEqual([failure]);
+  });
+});

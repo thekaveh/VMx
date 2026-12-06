@@ -107,6 +107,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   time (#1265). A notification VM stops its clock when it observes a hub
   resolution, not at the next read (ADR-0197).
 
+- `CMD-021` disposal step and `NOTIF-023` conformance tests (#1847).
+
 ### Removed
 
 - `NotificationVm::advance_by_ms` and `ConfirmationVm::advance_by_ms`. Advance

@@ -291,6 +291,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   construct the VMs are not affected. ADR-0225 records this decision and its
   version consequence: the change ships in this major release.
 
+- `CMD-021` disposal step and `NOTIF-023` conformance tests (#1847).
+
 ### Fixed
 
 - A failed built-in `reconstruct()` is reported on its command's `errors` channel,

@@ -231,8 +231,12 @@ Only these deliveries are *call-fed*:
 - the disposal of a `DerivedProperty`, `SearchableState` or `TreeSelection`;
 - a `RaiseCanExecuteChanged` call;
 - a `TreeSelection` `Select` or `Clear` call;
+- a command disposal, with its final `CanExecuteChanged` (chapter 04 §5, §8.4);
+- a `NotificationHub` `Post`, `Resolve` or `Dispose` call (chapter 16 §2.3);
 - a token-paging load or refresh, with all of its notification steps (chapter
   21 §6.2).
+
+`ExpandableState` disposal follows its own rule (chapter 05 §8.1).
 
 Every other delivery is *stream-fed*. This includes a hub `Send`, a source or
 trigger emission, a debounce timer, a `SearchableState` term change, a
