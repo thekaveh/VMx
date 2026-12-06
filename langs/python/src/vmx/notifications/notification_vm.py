@@ -399,8 +399,10 @@ class NotificationVM:
         """
         if not self._try_claim_resolution():
             return
-        self._hub.resolve(self._notification, reaction)
-        self._raise_resolved_changes()
+        try:
+            self._hub.resolve(self._notification, reaction)
+        finally:
+            self._raise_resolved_changes()
 
     def _notify_external_resolve(self) -> None:
         """Handle external hub resolution: set is_resolved + cancel timer."""

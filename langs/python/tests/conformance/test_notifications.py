@@ -903,3 +903,77 @@ async def test_NOTIF_022_queued_post_does_not_raise_an_earlier_delivery_failure(
     assert isinstance(errors.get("a"), RuntimeError), "thread A raises its own failure"
     assert "b" not in errors, "thread B does not raise thread A's failure"
     hub.dispose()
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-023 — A failing Pending subscriber takes the call-fed route of Post, Resolve and Dispose
+# ---------------------------------------------------------------------------
+
+
+class _PendingSubscriberError(Exception):
+    """A Pending subscriber's failure in the NOTIF-023 tests."""
+
+
+@pytest.mark.conformance("NOTIF-023")
+async def test_NOTIF_023_failing_pending_subscriber_takes_the_call_fed_route_of_resolve() -> None:
+    hub = NotificationHub()
+    notification = Notification(NotificationType.NOTIFICATION, "saved")
+    post = hub.post(notification)
+    armed = [False]
+
+    def fail_when_armed(_: list[Notification]) -> None:
+        if armed[0]:
+            raise _PendingSubscriberError
+
+    hub.pending.subscribe(on_next=fail_when_armed)
+    snapshots: list[list[Notification]] = []
+    hub.pending.subscribe(on_next=snapshots.append)
+    armed[0] = True
+
+    with pytest.raises(_PendingSubscriberError):
+        hub.resolve(notification, NotificationReaction.APPROVE)
+
+    assert snapshots[-1] == [], "the later subscriber receives the empty list"
+    assert await asyncio.wait_for(post, timeout=HANG_GUARD) is NotificationReaction.APPROVE
+    hub.dispose()
+
+
+@pytest.mark.conformance("NOTIF-023")
+async def test_NOTIF_023_confirmation_raises_is_resolved_when_resolve_throws() -> None:
+    hub = NotificationHub()
+    notification = Notification(NotificationType.CONFIRMATION, "confirm?")
+    hub.post(notification)
+    armed = [False]
+
+    def fail_when_armed(_: list[Notification]) -> None:
+        if armed[0]:
+            raise _PendingSubscriberError
+
+    hub.pending.subscribe(on_next=fail_when_armed)
+    vm = ConfirmationVM(notification=notification, hub=hub, scheduler=TestScheduler())
+    changed: list[str] = []
+    vm.property_changed.subscribe(on_next=changed.append)
+    armed[0] = True
+
+    with pytest.raises(_PendingSubscriberError):
+        vm.approve_command.execute()
+
+    assert "is_resolved" in changed, "the IsResolved change is raised whether or not resolve raises"
+    vm.dispose()
+    hub.dispose()
+
+
+@pytest.mark.conformance("NOTIF-023")
+async def test_NOTIF_023_failing_pending_completion_is_raised_from_dispose() -> None:
+    hub = NotificationHub()
+    post = hub.post(Notification(NotificationType.NOTIFICATION, "saved"))
+
+    def fail_on_completion() -> None:
+        raise _PendingSubscriberError
+
+    hub.pending.subscribe(on_completed=fail_on_completion)
+
+    with pytest.raises(_PendingSubscriberError):
+        hub.dispose()
+
+    assert await asyncio.wait_for(post, timeout=HANG_GUARD) is NotificationReaction.PENDING

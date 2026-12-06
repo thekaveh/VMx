@@ -959,3 +959,8 @@ a failing `CanExecuteChanged` observer no longer cancels an `AsyncRelayCommand` 
 
 v3.30.0 also adds `TreeSelection.CurrentChanged` to the library channels whose failing subscriber
 stops no delivery (ADR-0277, #2302, `HIER-046`). C# and Python now reach every subscriber.
+
+v3.30.0 also records the subscriber-failure route of command disposal and of
+`NotificationHub` `Post`, `Resolve` and `Dispose` (ADR-0278, #1847, `NOTIF-023`). Both are
+call-fed, as C# and Python already behaved. `CMD-021` gains a disposal step, and C# and
+Python `ConfirmationVM` raise their resolution changes even when `Resolve` throws.

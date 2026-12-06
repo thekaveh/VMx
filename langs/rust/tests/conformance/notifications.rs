@@ -1461,3 +1461,106 @@ fn failing_pending_subscriber_drops_no_snapshot() {
     );
     assert_eq!(hub.pending(), vec![n2]);
 }
+
+/// NOTIF-023 — A failing Pending subscriber takes the call-fed route of Resolve: the call
+/// returns, the later subscriber receives the empty list, and the Post waiter completes.
+#[test]
+fn resolve_with_a_failing_pending_subscriber_returns_and_later_subscribers_see_empty() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let hub = NotificationHub::new();
+    let (notification, waiter) = hub.post_with_waiter(NotificationType::Notification, "resolve");
+    // A fails on the empty list, which only the resolution publishes. It is armed
+    // after its replayed snapshot, so the subscription itself does not fail.
+    let armed = Arc::new(AtomicBool::new(false));
+    let fail = armed.clone();
+    let _failing = hub.pending_stream().subscribe(move |pending| {
+        if pending.is_empty() && fail.load(Ordering::SeqCst) {
+            panic!("the Pending subscriber A fails on the empty list");
+        }
+    });
+    armed.store(true, Ordering::SeqCst);
+    // B subscribes after A, so it receives each committed snapshot after A's failure.
+    let (_recorder, committed) = record_committed_snapshots(&hub);
+
+    let id = notification.id;
+    let resolved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        hub.resolve(id, NotificationReaction::Approve);
+    }));
+
+    assert!(
+        resolved.is_ok(),
+        "Resolve returns normally although A fails"
+    );
+    assert_eq!(
+        committed.lock().unwrap().last(),
+        Some(&Vec::new()),
+        "the later subscriber B receives the empty list"
+    );
+    assert_eq!(waiter.try_get(), Some(NotificationReaction::Approve));
+}
+
+/// NOTIF-023 — A failing Pending subscriber does not stop ConfirmationVM from resolving: the
+/// approve call returns normally, and the VM reports the resolution it raised.
+#[test]
+fn confirmation_approve_with_a_failing_pending_subscriber_still_resolves_the_vm() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let hub = NotificationHub::new();
+    let (notification, waiter) = hub.post_with_waiter(NotificationType::Confirmation, "confirm?");
+    // Fails on the empty list, which only the approval publishes.
+    let ran_at_resolution = Arc::new(AtomicBool::new(false));
+    let flag = ran_at_resolution.clone();
+    let _failing = hub.pending_stream().subscribe(move |pending| {
+        if pending.is_empty() {
+            flag.store(true, Ordering::SeqCst);
+            panic!("the Pending subscriber fails on the empty list");
+        }
+    });
+    let vm = ConfirmationVm::with_hub(notification.clone(), hub.clone());
+    let approve = vm.approve_command();
+
+    let approved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| approve.execute()));
+
+    assert!(
+        ran_at_resolution.load(Ordering::SeqCst),
+        "the failing subscriber ran on the resolve emission, so the failure was exercised"
+    );
+    assert!(approved.is_ok(), "the approve call returns normally");
+    // Rust exposes no IsResolved change stream. The VM sets its resolved state before it
+    // calls the hub, so the state it reports is raised even though A failed.
+    assert!(vm.is_resolved(), "the IsResolved state is raised");
+    assert_eq!(hub.reaction(notification.id), NotificationReaction::Approve);
+    assert_eq!(waiter.try_get(), Some(NotificationReaction::Approve));
+}
+
+/// NOTIF-023 — A Pending subscriber whose completion fails does not make Dispose raise, and
+/// every open waiter completes with Pending.
+#[test]
+fn hub_dispose_with_a_failing_pending_completion_returns_and_completes_waiters() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let hub = NotificationHub::new();
+    let (_notification, waiter) = hub.post_with_waiter(NotificationType::Notification, "dispose");
+    let completions = Arc::new(AtomicUsize::new(0));
+    let observed = completions.clone();
+    let _failing = hub.pending_stream().subscribe_with_completion(
+        |_pending| {},
+        move || {
+            observed.fetch_add(1, Ordering::SeqCst);
+            panic!("the Pending completion fails");
+        },
+    );
+
+    let disposed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hub.dispose()));
+
+    assert!(
+        disposed.is_ok(),
+        "Dispose returns normally although the completion fails"
+    );
+    assert_eq!(completions.load(Ordering::SeqCst), 1, "the completion ran");
+    assert_eq!(waiter.try_get(), Some(NotificationReaction::Pending));
+}

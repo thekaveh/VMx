@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (Extended by ADR-0220, ADR-0239, ADR-0257, ADR-0274, ADR-0275, ADR-0276 and ADR-0277; §2.5 note on
   `PropertyChanged` handlers and key views superseded by ADR-0220; decision rules
-  2 and 6 amended by ADR-0232)
+  2 and 6 amended by ADR-0232; call-fed list amended by ADR-0278)
 - **Date:** 2026-11-09
 - **Spec version:** 3.30.0 (chapter 03 §3.4 and §3.6, chapter 01 §1.4,
   chapter 04 §4, chapter 06 §8.2, chapter 15 §4.1, chapter 21 §2.5, `HUB-007`,

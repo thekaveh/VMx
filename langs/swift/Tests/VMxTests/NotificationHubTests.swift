@@ -46,6 +46,11 @@ private final class SnapshotRecorder {
     }
 }
 
+/// Records the property names a VM raises, in order. Reference type for `sink` captures.
+private final class NameLog {
+    var names: [String] = []
+}
+
 // MARK: - Tests
 
 final class NotificationHubTests: XCTestCase {
@@ -280,5 +285,70 @@ final class NotificationHubTests: XCTestCase {
         hub.resolve(n2, .approve)
         _ = await t1.value
         _ = await t2.value
+    }
+
+    /// Posts `n` in a task and returns once `n` is in the pending snapshot, so its
+    /// waiter is registered before any later resolve or dispose.
+    private func postRegistered(_ hub: NotificationHub, _ n: Notif) async -> Task<NotificationReaction, Never> {
+        let registered = expectation(description: "NOTIF-023: \(n.message) is pending")
+        registered.assertForOverFulfill = false
+        var cancellables = Set<AnyCancellable>()
+        hub.pending
+            .sink { snapshot in
+                if snapshot.contains(where: { $0 === n }) { registered.fulfill() }
+            }
+            .store(in: &cancellables)
+        let task = Task { await hub.post(n) }
+        await fulfillment(of: [registered], timeout: hangGuard)
+        return task
+    }
+
+    // MARK: NOTIF-023
+
+    /// NOTIF-023 — with non-failing Pending subscribers, Resolve delivers the empty list to the
+    /// later subscriber and completes the Post waiter with approve; a ConfirmationVM approve
+    /// raises the IsResolved change; and hub dispose completes an open waiter with pending.
+    func testNotif023PendingTimelineWithNonFailingSubscribers() async {
+        let hub = NotificationHub()
+        let s0 = SnapshotRecorder()
+        let s3 = SnapshotRecorder()
+        var cancellables = Set<AnyCancellable>()
+        hub.pending.sink { s0.append($0) }.store(in: &cancellables)
+        hub.pending.sink { s3.append($0) }.store(in: &cancellables)
+
+        let n1 = Notif(type: .notification, message: "n1")
+        let post1 = await postRegistered(hub, n1)
+        hub.resolve(n1, .approve)
+        XCTAssertEqual(s0.snapshots.last?.isEmpty, true,
+                       "NOTIF-023: the first subscriber receives the empty list")
+        XCTAssertEqual(s3.snapshots.last?.isEmpty, true,
+                       "NOTIF-023: the later subscriber receives the empty list")
+        let reaction1 = await post1.value
+        XCTAssertEqual(reaction1, .approve,
+                       "NOTIF-023: the Post waiter completes with approve")
+
+        let nC = Notif(type: .confirmation, message: "confirm")
+        let postC = await postRegistered(hub, nC)
+        let names = NameLog()
+        let confirmation = ConfirmationVM(notification: nC, hub: hub, scheduler: VirtualTimeScheduler())
+        confirmation.propertyChanged
+            .sink { names.names.append($0) }
+            .store(in: &cancellables)
+        confirmation.approveCommand.execute()
+        XCTAssertTrue(confirmation.isResolved)
+        XCTAssertTrue(names.names.contains("isResolved"),
+                      "NOTIF-023: the ConfirmationVM approve raises the IsResolved change")
+        let reactionC = await postC.value
+        XCTAssertEqual(reactionC, .approve,
+                       "NOTIF-023: the confirmation's waiter completes with approve")
+        confirmation.dispose()
+
+        let nOpen = Notif(type: .notification, message: "open")
+        let postOpen = await postRegistered(hub, nOpen)
+        hub.dispose()
+        let reactionOpen = await postOpen.value
+        XCTAssertEqual(reactionOpen, .pending,
+                       "NOTIF-023: hub dispose completes the open waiter with pending")
+        cancellables.removeAll()
     }
 }

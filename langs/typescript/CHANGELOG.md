@@ -259,6 +259,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   that passed before still passes. `$id` and `$schema-version` are unchanged,
   and `parseConsumerConformance` still rejects duplicate IDs.
 
+- `CMD-021` disposal step and `NOTIF-023` conformance tests (#1847).
+
 ### Deprecated
 
 - The owning-parent members of `CompositeVMBase` (`owner`, `ownerParent`,

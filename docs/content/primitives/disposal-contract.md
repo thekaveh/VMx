@@ -220,6 +220,10 @@ flavor unless the exceptions below say otherwise.
   registration.
 - `AggregateChangeStream<T>.Batch` throws `ObjectDisposedException` after
   disposal.
+- Disposing a command rethrows the first `CanExecuteChanged` handler failure after the
+  triggers are released. `NotificationHub` `Post`, `Resolve` and `Dispose` rethrow the
+  first `Pending` subscriber failure after the hub state is committed (chapter 03 §3.6
+  call-fed route, ADR-0278, `NOTIF-023`).
 
 ### 6.8.5.2. Python
 
@@ -245,6 +249,10 @@ flavor unless the exceptions below say otherwise.
   cancellation and late-value cleanup run on the operation loop; see
   [Ownership Rules](#683-ownership-rules).
 - `AggregateChangeStream.batch()` raises `RuntimeError` after disposal.
+- Disposing a command rethrows the first `CanExecuteChanged` handler failure after the
+  triggers are released. `NotificationHub` `post`, `resolve` and `dispose` rethrow the
+  first `Pending` subscriber failure after the hub state is committed (chapter 03 §3.6
+  call-fed route, ADR-0278, `NOTIF-023`).
 
 ### 6.8.5.3. TypeScript
 

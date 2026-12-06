@@ -292,6 +292,8 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ### Fixed
 
+- `ConfirmationVM` and `NotificationVM` raise their resolution changes even when the hub's `Resolve` throws, as `Dismiss` does (ADR-0278, `NOTIF-023`, #1847).
+
 - A `TreeSelection.CurrentChanged` subscriber that throws no longer stops later subscribers or detaches itself. `Select`, `Clear` and `Dispose` rethrow the first failure after every subscriber has run (#2302, ADR-0277, `HIER-046`).
 
 - A failing `IsExpandedChanged` subscriber no longer stops the expansion commands' triggers, and the verb call returns normally (#1882, spec 03 §3.6).

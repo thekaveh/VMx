@@ -521,6 +521,15 @@ def test_CMD_021_failing_can_execute_changed_handler_is_isolated(
         cmd.raise_can_execute_changed()
     assert (a_count, b_count) == (3, 3)
 
+    # Command disposal is call-fed (spec/03 §3.6, ADR-0278). The async kind sends no
+    # final notification until #1849 lands, so it is not checked here yet.
+    if kind != "async_relay":
+        with pytest.raises(CanExecuteHandlerError):
+            cmd.dispose()
+        assert (a_count, b_count) == (4, 4)
+        subject.on_next(3)
+        assert (a_count, b_count) == (4, 4)
+
 
 @pytest.mark.conformance("CMD-022")
 @pytest.mark.asyncio

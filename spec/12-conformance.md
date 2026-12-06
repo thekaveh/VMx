@@ -790,6 +790,10 @@ notification
 **Then** A and B each observe one more notification
 **And** C# and Python rethrow A's failure from the raise call after B has run,
 while TypeScript and Rust return normally
+**When** the command is disposed
+**Then** A and B each observe one more notification
+**And** C# and Python rethrow A's failure from the dispose call after the
+triggers are released, while TypeScript and Rust return normally
 **And** Rust, whose triggers are hubs, uses a hub trigger, and the operator
 form does not apply
 **And** Swift, whose handlers cannot fail, asserts that structure
@@ -2324,6 +2328,28 @@ receives the same snapshots in the same order. Whether the post raises is the
 call-fed route of §3.6 (C# and Python raise, TypeScript and Rust return normally).
 
 > Spec: `03-messages.md` §3.6, `16-notifications.md` §2.3, ADR-0274.
+
+### NOTIF-023 — A failing `Pending` subscriber takes the call-fed route of `Post`, `Resolve` and `Dispose` — spec v3.30.0
+
+**Given** a `NotificationHub` with one posted notification and two `Pending`
+subscribers, A then B, where A fails on every snapshot after its first
+**When** `Resolve` is called for the notification
+**Then** B receives the empty list
+**And** C# and Python raise A's failure from `Resolve`, while TypeScript and
+Rust return normally
+**And** the awaitable returned by `Post` has completed with the reaction
+**Given** a `ConfirmationVM` over that hub
+**When** its approve command runs
+**Then** the `IsResolved` change is raised, whether or not the call raises
+**Given** a `Pending` subscriber whose completion fails
+**When** the hub is disposed
+**Then** every open awaitable has completed with `Pending`, and C# and Python
+raise the failure from `Dispose`
+
+A flavor whose subscribers cannot throw (Swift, chapter 03 §3.6) asserts the
+same timeline with no failing subscriber.
+
+> Spec: `03-messages.md` §3.6, `16-notifications.md` §2.3, ADR-0278.
 
 ______________________________________________________________________
 

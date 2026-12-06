@@ -123,6 +123,9 @@ returns an empty list; a caller subscribes to `pending_stream()` instead
   receives each snapshot, and the hub still delivers every queued snapshot in
   order. A caller that waits for the drainer raises only the failure of its own
   snapshot (ADR-0274).
+- `Post`, `Resolve` and `Dispose` are call-fed (chapter 03 §3.6, ADR-0278): C#
+  and Python rethrow the first `Pending` subscriber failure after the hub has
+  committed the change and completed its waiters.
 
 ### 2.4 Hub disposal
 
@@ -394,5 +397,6 @@ of each ID.
 | `NOTIF-020`                                        | §2.3 a `Pending` subscription after dispose (ADR-0197)           |
 | `NOTIF-021`                                        | §6 timer and decay-tick failures (ADR-0257)                      |
 | `NOTIF-022`                                        | §2.3 a failing `Pending` subscriber drops no snapshot (ADR-0274) |
+| `NOTIF-023`                                        | §2.3 `Post`/`Resolve`/`Dispose` call-fed (ADR-0278)              |
 | `DISP-003`                                         | §2.4 hub disposal                                                |
 | `DISP-004`                                         | §6 and §7 repeated rendering-VM disposal                         |

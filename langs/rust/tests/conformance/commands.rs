@@ -1561,11 +1561,15 @@ fn deferred_call_survives_disposal_of_the_outer_cloned_builder_command() {
 }
 
 /// Asserts CMD-021 for one command: A panics on every notification, B counts.
-/// Rust triggers are hubs, so the trigger has no operator form.
+/// Rust triggers are hubs, so the trigger has no operator form. When `dispose`
+/// is given, it disposes the command after the imperative raise, and the
+/// helper asserts that disposal returns normally, sends one final notification
+/// to each handler, and that a later trigger pulse adds nothing.
 fn assert_failing_handler_isolated(
     trigger: &MessageHub,
     can_execute_changed: MessageHub,
     raise: impl Fn(),
+    dispose: Option<&dyn Fn()>,
 ) {
     let counts = Arc::new(Mutex::new([0_usize; 2]));
     let (a_seen, b_seen) = (counts.clone(), counts.clone());
@@ -1589,6 +1593,22 @@ fn assert_failing_handler_isolated(
 
     raise();
     assert_eq!(*counts.lock().unwrap(), [3, 3]);
+
+    if let Some(dispose) = dispose {
+        let disposed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(dispose));
+        assert!(
+            disposed.is_ok(),
+            "disposal returns normally although handler A fails"
+        );
+        assert_eq!(*counts.lock().unwrap(), [4, 4]);
+
+        pulse();
+        assert_eq!(
+            *counts.lock().unwrap(),
+            [4, 4],
+            "a trigger pulse after disposal adds nothing"
+        );
+    }
 }
 
 /// CMD-021 — a failing CanExecuteChanged handler stops neither other handlers nor a trigger (RelayCommand)
@@ -1596,9 +1616,15 @@ fn assert_failing_handler_isolated(
 fn relay_failing_can_execute_changed_handler_is_isolated() {
     let trigger = MessageHub::new();
     let command = RelayCommand::builder().trigger(trigger.clone()).build();
-    assert_failing_handler_isolated(&trigger, command.can_execute_changed(), || {
-        command.raise_can_execute_changed();
-    });
+    let dispose = || command.dispose();
+    assert_failing_handler_isolated(
+        &trigger,
+        command.can_execute_changed(),
+        || {
+            command.raise_can_execute_changed();
+        },
+        Some(&dispose),
+    );
 }
 
 /// CMD-021 — a failing CanExecuteChanged handler stops neither other handlers nor a trigger (AsyncRelayCommand)
@@ -1609,9 +1635,14 @@ fn async_relay_failing_can_execute_changed_handler_is_isolated() {
         .task(|_| Ok(()))
         .trigger(trigger.clone())
         .build();
-    assert_failing_handler_isolated(&trigger, command.can_execute_changed(), || {
-        command.raise_can_execute_changed();
-    });
+    assert_failing_handler_isolated(
+        &trigger,
+        command.can_execute_changed(),
+        || {
+            command.raise_can_execute_changed();
+        },
+        None,
+    );
 }
 
 /// CMD-022 — An externally cancelled async execution stays in flight until its body ends.
