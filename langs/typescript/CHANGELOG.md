@@ -316,6 +316,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Batch attachment: a structural root that gains a parent hands its parked items to the new structural root, and a resent parked instance is reported once (ADR-0281, `HIER-047`, `HIER-048`, #1880).
+
 - `walk`, `walkExpanded` and `find` close the child iterators they still hold when
   they stop early (a `find` match, a broken-off `for...of`) or when a child
   iterator throws. Before, the iterative walk never closed them, so a custom
