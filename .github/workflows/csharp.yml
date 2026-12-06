@@ -148,6 +148,13 @@ jobs:
             done
           done
 
+      - name: Test development-build diagnostics
+        if: matrix.os == 'ubuntu-latest'
+        run: >-
+          dotnet test tests/VMx.Conformance.Tests/VMx.Conformance.Tests.csproj
+          -c Debug --filter "Conformance=HUB-014"
+          -- RunConfiguration.TreatNoTestsAsError=true
+
       - name: Enforce library coverage floors
         if: matrix.os == 'ubuntu-latest'
         working-directory: .

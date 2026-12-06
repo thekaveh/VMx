@@ -265,14 +265,6 @@ def test_reentrant_dispose_completes_after_in_flight_message_reaches_subscribers
     ]
 
 
-def test_development_drain_diagnostic_names_message_type() -> None:
-    hub: MessageHub[PropertyChangedMessage[object]] = MessageHub(development_diagnostics=True)
-    hub.messages.subscribe(lambda message: hub.send(message))
-
-    with pytest.raises(RuntimeError, match="PropertyChangedMessage"):
-        hub.send(_make_msg("cycle"))
-
-
 def _count_serviced_batch_deliveries(hub: MessageHub) -> int:
     """Send one transaction of ``_FINITE_BATCH`` collection appends; count deliveries."""
     delivered = 0

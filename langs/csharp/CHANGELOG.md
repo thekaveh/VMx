@@ -16,6 +16,8 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ### Added
 
+- `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
+
 - `HIER-045` conformance tests (ADR-0258, #1919). An eager `HierarchicalVM`
   skips a disposed child in `Construct()` and `Reconstruct()`, and the live
   sibling is constructed. C# already behaved this way, so the test passes with

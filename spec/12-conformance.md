@@ -508,6 +508,19 @@ deadlock by escaping only the actual wait cycle
 The two cross-hub clauses apply to the multi-threaded flavors (C#, Python,
 Swift, Rust). TypeScript runs on one thread, so only the same-hub clauses apply.
 
+### HUB-014 — The development drain bound reports a publish cycle
+
+Per spec/03-messages.md §3.3 and ADR-0268.
+
+**Given** a hub with the development drain bound on, and a subscriber that
+sends every message it receives back to the hub
+**When** the producer sends one message
+**Then** the hub reports an overflow once 10,000 messages are delivered
+**And** the report names the message type
+(C# and Swift: a `DEBUG` build; Rust: `debug_assertions`; Python: a hub built
+with `development_diagnostics=True`; TypeScript: a hub built with
+`developmentDiagnostics: true`. Swift reports through its diagnostic handler.)
+
 ______________________________________________________________________
 
 ## 5. Property change and selected-state subscription (`PROP-NNN`, `SUBV-NNN`)

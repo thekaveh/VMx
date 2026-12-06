@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 - `ForwardingVMBase` is exported from the root. It is the shared base of
   `ForwardingComponentVM` and `ForwardingCompositeVM`, and it defines their
   eleven construction, destruction, reconstruction and selection forwarders

@@ -161,8 +161,10 @@ synchronous: it drains its message (and any finite re-entrant descendants)
 before returning. A re-entrant `Send` itself returns after enqueueing; the
 outermost `Send` does not return until the shared queue is empty.
 
-Development builds MUST bound a single drain cycle and emit a loud overflow
-diagnostic that names the message types involved. This is a cycle detector,
+Development builds MUST bound a single drain cycle at 10,000 deliveries. When
+a drain cycle has delivered 10,000 messages and messages are still pending, the
+hub abandons the pending queue and emits a loud overflow diagnostic that names
+the queued message types (ADR-0082 §2.4, `HUB-014`). This is a cycle detector,
 not a production limit: optimized/release configurations MUST disable or
 compile out the bound and continue the correctness-preserving iterative drain
 without dropping a finite message sequence. The Swift flavor reports through its development
@@ -184,12 +186,10 @@ built with `development_diagnostics=True` enables the bound, and one built with
 
 ### 3.4 Subscriber resilience
 
-If a subscriber's handler raises, the hub MUST swallow the exception (the stream
-continues for other subscribers and for future `Send` calls). Raising subscribers
-are a contributor concern, not a hub concern. The raising subscriber stays
-attached and receives later messages. The same holds for a subscription to the
-§7.1 and §7.2 helpers. Section 3.6 extends these rules to the other library
-channels (ADR-0191).
+A subscriber whose handler raises follows §3.6: the delivery still reaches the
+other subscribers, the raising subscriber stays attached and receives later
+messages, and the failure takes the stream-fed route of §3.6, so it never
+reaches the caller of `Send` (ADR-0191, ADR-0268).
 
 If a subscriber disposes its subscription during the delivery of a message (e.g.,
 the handler calls `subscription.Dispose()`), the in-flight dispatch of *that* message
@@ -659,9 +659,11 @@ chapter 12 states the behavior of each ID.
 | ------------------------------- | --------------------------------------------- |
 | `HUB-001`, `HUB-002`, `HUB-005` | §3.1 hot stream semantics                     |
 | `HUB-003`                       | §3.2 ordering                                 |
-| `HUB-004`, `HUB-007`            | §3.4 subscriber resilience (ADR-0191)         |
+| `HUB-004`                       | §3.4 subscriber resilience                    |
+| `HUB-007`                       | §3.6 subscriber failures (ADR-0191)           |
 | `HUB-006`                       | §5 fixture (`fixtures/message-ordering.json`) |
 | `HUB-008`..`HUB-013`            | §3.3 hub transactions and re-entrant delivery |
+| `HUB-014`                       | §3.3 development drain bound (ADR-0268)       |
 | `PROP-001`..`PROP-004`          | §2.1 `PropertyChangedMessage<TSender>`        |
 | `SUBV-001`..`SUBV-004`          | §7.4 `subscribeValue`                         |
 | `FWD-007`                       | §7.1, §7.2 sender rule and §7.4 (ADR-0233)    |
