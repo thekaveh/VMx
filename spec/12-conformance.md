@@ -4081,6 +4081,23 @@ failure
 
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
+### COL-076 — each paging trigger publishes its property sequence in order
+
+**Given** a `PagedComposition<TVM>` over a six-item source that it observes (Swift
+and Rust: a stored array updated by the §5.2 calls), with `PageSize` 2, and a
+recorder of its property-change names
+**When** the same `PageSize` is written and a previous-page move runs on the
+first page
+**Then** nothing is recorded
+**And** setting `PageSize` to 3 records `PageSize`, `IsPagingEnabled`,
+`PageCount`, `CurrentPageIndex`, `Items`
+**And** a next-page move records `CurrentPageIndex`, `Items`
+**And** a delivered source change that keeps the page count records
+`PageCount`, `Items`
+**And** a delivered source change that clamps the index records `PageCount`,
+`CurrentPageIndex`, `Items`
+**And** `Count` is never recorded; names follow the flavor idiom (chapter 21 §5.7)
+
 ### HIER-001 — Recursive generic constraint compiles
 
 **Given** a concrete subclass `MyNode : HierarchicalVM<MyModel, MyNode>`

@@ -933,3 +933,7 @@ v3.30.0 also corrects the chapter 20 summaries to match §5.1 to §5.5 (ADR-0270
 The `CanExecute` formulas include the in-flight gate, `ApproveErrors` names every
 command-path failure, and `Dispose()` also completes `ErrorsChanged`, which `FORM-014`
 now asserts. No behavior changes.
+
+v3.30.0 also states the `PagedComposition` property-change sequences in chapter 21 §5.7 and
+adds the property-changed member to the §5.1 shape (ADR-0271, #1782, `COL-076`). No flavor's
+behavior changes.

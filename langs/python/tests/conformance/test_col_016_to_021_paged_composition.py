@@ -285,3 +285,34 @@ def test_COL_074_page_move_clamps_stale_index_after_unobserved_shrink(
 
     subscription.dispose()
     sut.dispose()
+
+
+@pytest.mark.conformance("COL-076")
+def test_COL_076_each_trigger_publishes_its_sequence_in_order() -> None:
+    source: ObservableList[int] = ObservableList()
+    for i in range(6):
+        source.append(i)
+    sut: PagedComposition[int] = PagedComposition(source, page_size=2)
+    names: list[str] = []
+    sut.on_property_changed.subscribe(names.append)
+
+    sut.page_size = 2  # no change
+    sut.move_to_previous_page()  # at the lower bound
+    assert names == []
+
+    sut.page_size = 3
+    assert names == ["page_size", "is_paging_enabled", "page_count", "current_page_index", "items"]
+    names.clear()
+
+    sut.move_to_next_page()
+    assert names == ["current_page_index", "items"]
+    names.clear()
+
+    source.replace(0, 10)  # same count: page count unchanged
+    assert names == ["page_count", "items"]
+    names.clear()
+
+    source.remove_at(5)
+    source.remove_at(4)
+    source.remove_at(3)  # 3 items: one page, index 1 clamps to 0
+    assert names == ["page_count", "items"] * 2 + ["page_count", "current_page_index", "items"]

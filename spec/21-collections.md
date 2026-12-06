@@ -914,6 +914,9 @@ PagedComposition<TVM>:
 
     Items : Iterable<TVM>      # read-only; current page slice
     Count : int                # count of items in current page (not total)
+    PropertyChanged : event/Observable<string>   # paging property names (§5.7): C# event,
+                                                 # Python on_property_changed, TypeScript and
+                                                 # Swift propertyChanged, Rust PropertyChangedMessage on hub()
 ```
 
 The state fields are integers. TypeScript's `number`-typed constructor and
@@ -1025,7 +1028,7 @@ Rust observes only a `CompositeVm` source, through
 caller updates through the calls that §5.2 names. Rust publishes each paging
 change as a `PropertyChangedMessage` on the pager's hub, with the snake_case
 names `page_size`, `is_paging_enabled`, `page_count`, `current_page_index`,
-and `items`, in the Swift order. A call that changes nothing publishes nothing.
+and `items`, in the order of §5.7. A call that changes nothing publishes nothing.
 `dispose` stops the source observation and the publication (ADR-0208). §5.6
 gives the rest of the disposal rule.
 
@@ -1041,6 +1044,26 @@ change no state after disposal. A Rust `remove_at` removes nothing and returns
 page count and items. All five flavors follow this rule (ADR-0214 rule 1,
 corrected by ADR-0254). It is the post-disposal behavior that `DISP-006`
 requires of this helper.
+
+### 5.7 Property notifications
+
+A pager publishes the name of each paging property that a call changes on its
+property-changed member (§5.1), in the flavor idiom (ADR-0006): `PageSize` in
+C#, `page_size` in Python and Rust, `pageSize` in TypeScript and Swift.
+
+| Trigger                                                        | Notifications, in order                                                       |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| A `PageSize` change                                            | `PageSize`, `IsPagingEnabled`, `PageCount`, `CurrentPageIndex`, `Items`       |
+| A `CurrentPageIndex` change by the setter or a page move       | `CurrentPageIndex`, `Items`                                                   |
+| A delivered source change (§5.5, or a §5.2 source-update call) | `PageCount`, then `CurrentPageIndex` only when the index clamps, then `Items` |
+| A call that changes nothing                                    | none                                                                          |
+
+A page-size change publishes all five names, also when `IsPagingEnabled` or the
+index does not change. A page move that first clamps a stale index (ADR-0251)
+publishes `CurrentPageIndex` and `Items` only when the stored index changes, and
+never `PageCount`. A delivered source change publishes `PageCount` and `Items`
+also when the page count does not change. No flavor publishes `Count`. After
+disposal nothing is published (§5.6). `COL-076` is normative.
 
 ## 6. Token paging: `TokenPagedComposition<TVM, TToken>`
 
@@ -1190,8 +1213,8 @@ pattern.
 When a `BatchUpdate()` scope is active, `ObservableList<T>` suppresses granular
 events and emits a single `Reset` on completion (per §3.5). In C#, Python and
 TypeScript, a `PagedComposition<TVM>` wrapping that list observes the `Reset`
-once. It clamps `CurrentPageIndex` and publishes its `PageCount` and `Items`
-notifications once after the batch, not once per item.
+once. It publishes the delivered-source-change sequence of §5.7 once after the batch,
+not once per item.
 
 ### 7.3 Serviced collections with composition helpers
 
@@ -1220,7 +1243,7 @@ behavior of each ID.
 | `COL-056`..`COL-064`                                                        | §2.7–§2.14 keyed serviced collection (ADR-0097, ADR-0214)                                              |
 | `COL-005`..`COL-009`, `COL-023`, `COL-040`..`COL-047`                       | §3 `ObservableList<T>` (ADR-0026, ADR-0089)                                                            |
 | `COL-010`..`COL-015`, `COL-022`, `COL-067`, `COL-068`, `COL-070`, `COL-071` | §4 `ObservableDictionary` (ADR-0025, ADR-0177, ADR-0214)                                               |
-| `COL-016`..`COL-021`, `COL-031`, `COL-074`                                  | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251)                                                        |
+| `COL-016`..`COL-021`, `COL-031`, `COL-074`, `COL-076`                       | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251, ADR-0271)                                              |
 | `COL-024`..`COL-030`, `COL-065`, `COL-075`                                  | §6 `TokenPagedComposition<TVM, TToken>` (ADR-0069, ADR-0202, ADR-0261)                                 |
 | `COL-032`..`COL-039`                                                        | chapter 01 §1.4 shared `Move` (ADR-0085)                                                               |
 | `COL-066`, `COL-069`, `COL-072`, `COL-073`                                  | §2, §3, §4 and §6.2 failing subscribers (ADR-0171, ADR-0191, ADR-0220, ADR-0239)                       |

@@ -333,4 +333,31 @@ final class PagedCompositionTests: XCTestCase {
         XCTAssertEqual(sut.items, [1, 2])
         XCTAssertEqual(events, [])
     }
+
+    /// COL-076 — each paging trigger publishes its sequence in order
+    func testCOL076EachTriggerPublishesItsSequence() {
+        let sut = PagedComposition(source: Array(0..<6), pageSize: 2)
+        var names: [String] = []
+        var cancellables = Set<AnyCancellable>()
+        sut.propertyChanged.sink { names.append($0) }.store(in: &cancellables)
+
+        sut.pageSize = 2
+        sut.moveToPreviousPage()
+        XCTAssertEqual(names, [])
+
+        sut.pageSize = 3
+        XCTAssertEqual(names, ["pageSize", "isPagingEnabled", "pageCount", "currentPageIndex", "items"])
+        names.removeAll()
+
+        sut.moveToNextPage()
+        XCTAssertEqual(names, ["currentPageIndex", "items"])
+        names.removeAll()
+
+        sut.setSource(Array(10..<16))
+        XCTAssertEqual(names, ["pageCount", "items"], "same page count")
+        names.removeAll()
+
+        sut.setSource([0, 1, 2])
+        XCTAssertEqual(names, ["pageCount", "currentPageIndex", "items"])
+    }
 }
