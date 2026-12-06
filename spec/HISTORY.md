@@ -964,3 +964,7 @@ v3.30.0 also records the subscriber-failure route of command disposal and of
 `NotificationHub` `Post`, `Resolve` and `Dispose` (ADR-0278, #1847, `NOTIF-023`). Both are
 call-fed, as C# and Python already behaved. `CMD-021` gains a disposal step, and C# and
 Python `ConfirmationVM` raise their resolution changes even when `Resolve` throws.
+
+v3.30.0 also gives the Python stream-fed subscriber-failure log records a stable
+`vmx_channel` attribute (ADR-0279, #1636). A redaction filter matches the channel, not
+the message text.

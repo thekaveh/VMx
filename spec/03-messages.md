@@ -263,7 +263,10 @@ call stays a consumer's call.
    before it delivers. A failure does not roll that state back.
 1. **Stream-fed route.** A stream-fed failure MUST NOT reach the upstream
    publisher. C# discards it, as the hub does. Python logs it with
-   `logger.exception`. TypeScript reports it through rxjs
+   `logger.exception`, at level `ERROR` with `exc_info`, on a logger under the
+   `vmx` namespace. The record carries the attribute `vmx_channel`, a stable name
+   of the failing channel (ADR-0279). The message text is not a stable interface.
+   TypeScript reports it through rxjs
    `config.onUnhandledError`. Rust catches the panic for each subscriber.
    Swift subscribers on these channels cannot fail.
 1. **Call-fed route.** After the delivery and any hub send, C# and Python

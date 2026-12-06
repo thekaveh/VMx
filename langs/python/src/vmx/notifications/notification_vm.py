@@ -17,6 +17,7 @@ from reactivex.internal.exceptions import DisposedException
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._subscriber_failures import log_stream_fed_failure
 from vmx.commands.relay_command import RelayCommand
 from vmx.notifications.notification import Notification
 from vmx.notifications.notification_hub import INotificationHub
@@ -329,7 +330,9 @@ class NotificationVM:
         try:
             self._raise_property_changed(property_name)
         except Exception:
-            _logger.exception(
+            log_stream_fed_failure(
+                _logger,
+                "NotificationVM.decay_tick",
                 "NotificationVM decay tick raised for %s; the failure is logged per spec/16 §6",
                 property_name,
             )
@@ -376,8 +379,10 @@ class NotificationVM:
         try:
             self._dismiss()
         except Exception:
-            _logger.exception(
-                "NotificationVM auto-dismiss raised; the failure is logged per spec/16 §6"
+            log_stream_fed_failure(
+                _logger,
+                "NotificationVM.auto_dismiss",
+                "NotificationVM auto-dismiss raised; the failure is logged per spec/16 §6",
             )
 
     def _dismiss(self) -> None:

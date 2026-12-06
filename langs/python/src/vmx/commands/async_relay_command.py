@@ -38,7 +38,7 @@ from reactivex.subject import Subject
 
 from vmx._asyncio_runner import ScheduledRun, post_to_loop, submit_background
 from vmx._disposal import _run_disposal_steps
-from vmx._subscriber_failures import FanOutSubject
+from vmx._subscriber_failures import FanOutSubject, log_stream_fed_failure
 
 TEmission = TypeVar("TEmission")
 
@@ -428,9 +428,11 @@ class AsyncRelayCommand:
         try:
             self.raise_can_execute_changed()
         except Exception:
-            _logger.exception(
+            log_stream_fed_failure(
+                _logger,
+                "AsyncRelayCommand.execution_start",
                 "can_execute_changed handler raised on the execution-start notification; "
-                "isolating per ADR-0276"
+                "isolating per ADR-0276",
             )
 
     def _raise_from_trigger(self) -> None:
@@ -442,8 +444,10 @@ class AsyncRelayCommand:
         try:
             self.raise_can_execute_changed()
         except Exception:
-            _logger.exception(
-                "can_execute_changed handler raised on a trigger emission; isolating per ADR-0191"
+            log_stream_fed_failure(
+                _logger,
+                "AsyncRelayCommand.can_execute_changed",
+                "can_execute_changed handler raised on a trigger emission; isolating per ADR-0191",
             )
 
     def dispose(self) -> None:

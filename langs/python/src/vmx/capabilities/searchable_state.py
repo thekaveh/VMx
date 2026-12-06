@@ -19,7 +19,7 @@ from reactivex.scheduler import TimeoutScheduler
 from reactivex.subject import BehaviorSubject, Subject
 
 from vmx._disposal import _run_disposal_steps
-from vmx._subscriber_failures import FanOutBehaviorSubject, isolated
+from vmx._subscriber_failures import FanOutBehaviorSubject, isolated, log_stream_fed_failure
 from vmx.capabilities.search import ISearchable
 
 T = TypeVar("T")
@@ -152,8 +152,10 @@ class SearchableState(ISearchable, Generic[T]):
         try:
             snapshot = self._apply_filter(term)
         except Exception:
-            _logger.exception(
-                "SearchableState filter raised; keeping the last snapshot per ADR-0191"
+            log_stream_fed_failure(
+                _logger,
+                "SearchableState.filter",
+                "SearchableState filter raised; keeping the last snapshot per ADR-0191",
             )
             return
         try:
