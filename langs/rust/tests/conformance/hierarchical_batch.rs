@@ -632,3 +632,167 @@ fn factory_children_join_the_index_only_in_the_next_batch() {
     assert!(z.parent() == Some(f));
     assert_eq!(root.parked_attach_count(), 0);
 }
+
+/// HIER-047 — parked items join the receiver's structural root on `add_child`,
+/// and the moved node no longer holds them.
+#[test]
+fn parked_items_move_to_the_receiver_root_on_add_child() -> VmxResult<()> {
+    let root = node("root", None);
+    let detached = node("detached", None);
+    let orphan = node("orphan", Some("parent"));
+    attach(&detached, vec![orphan.clone()], MissingParentPolicy::Park);
+    assert_eq!(detached.parked_attach_count(), 1);
+
+    root.add_child(detached.clone())?;
+    assert_eq!(root.parked_attach_count(), 1);
+    assert_eq!(detached.parked_attach_count(), 1);
+
+    // The move cleared the child's own list, so detaching it again leaves nothing.
+    root.remove_child(&detached)?;
+    assert_eq!(detached.parked_attach_count(), 0);
+    assert_eq!(root.parked_attach_count(), 1);
+
+    let parent = node("parent", None);
+    let result = attach(&root, vec![parent.clone()], MissingParentPolicy::Park);
+    assert!(result.added == vec![parent.clone(), orphan.clone()]);
+    assert!(orphan.parent() == Some(parent));
+    assert_eq!(root.parked_attach_count(), 0);
+    Ok(())
+}
+
+/// HIER-047 — `reparent_child` moves a root's parked items the same way.
+#[test]
+fn parked_items_move_to_the_receiver_root_on_reparent_child() -> VmxResult<()> {
+    let root = node("root", None);
+    let detached = node("detached", None);
+    let orphan = node("orphan", Some("parent"));
+    attach(&detached, vec![orphan.clone()], MissingParentPolicy::Park);
+
+    root.reparent_child(&detached)?;
+    assert_eq!(root.parked_attach_count(), 1);
+    assert_eq!(detached.parked_attach_count(), 1);
+
+    let parent = node("parent", None);
+    let result = attach(&root, vec![parent.clone()], MissingParentPolicy::Park);
+    assert!(result.added == vec![parent.clone(), orphan.clone()]);
+    assert!(orphan.parent() == Some(parent));
+    assert_eq!(root.parked_attach_count(), 0);
+    Ok(())
+}
+
+/// HIER-047 — a cycle-refused attach moves nothing, so both parked counts hold.
+#[test]
+fn cycle_refused_attach_leaves_both_parked_counts_unchanged() -> VmxResult<()> {
+    let ancestor = node("ancestor", None);
+    let receiver = node("receiver", None);
+    attach(
+        &ancestor,
+        vec![node("x", Some("missing-x"))],
+        MissingParentPolicy::Park,
+    );
+    attach(
+        &receiver,
+        vec![node("y", Some("missing-y"))],
+        MissingParentPolicy::Park,
+    );
+    ancestor.add_child(receiver.clone())?;
+    assert_eq!(ancestor.parked_attach_count(), 2);
+    assert_eq!(receiver.parked_attach_count(), 2);
+
+    assert!(receiver.add_child(ancestor.clone()).is_err());
+
+    assert_eq!(ancestor.parked_attach_count(), 2);
+    assert_eq!(receiver.parked_attach_count(), 2);
+    Ok(())
+}
+
+/// HIER-048 — a parked item that the batch sends again is neither reported nor
+/// attached twice.
+#[test]
+fn parked_item_sent_again_in_the_same_batch_is_not_reported() -> VmxResult<()> {
+    let root = node("root", None);
+    let orphan = node("orphan", Some("parent"));
+    attach(&root, vec![orphan.clone()], MissingParentPolicy::Park);
+    let parent = node("parent", None);
+
+    let result = attach(
+        &root,
+        vec![parent.clone(), orphan.clone()],
+        MissingParentPolicy::Park,
+    );
+
+    assert!(result.added == vec![parent.clone(), orphan.clone()]);
+    assert!(result.duplicates.is_empty());
+    assert!(result.rejections.is_empty());
+    assert!(orphan.parent() == Some(parent));
+    assert_eq!(root.parked_attach_count(), 0);
+    Ok(())
+}
+
+/// HIER-048 — a different instance with a parked item's key is a batch duplicate.
+#[test]
+fn different_instance_with_a_parked_key_is_a_batch_duplicate() -> VmxResult<()> {
+    let root = node("root", None);
+    let orphan = node("orphan", Some("parent"));
+    attach(&root, vec![orphan.clone()], MissingParentPolicy::Park);
+    let parent = node("parent", None);
+    let impostor = node("orphan", Some("parent"));
+
+    let result = attach(
+        &root,
+        vec![parent.clone(), impostor.clone()],
+        MissingParentPolicy::Park,
+    );
+
+    assert!(result.added == vec![parent.clone(), orphan.clone()]);
+    assert!(result.duplicates == vec![impostor.clone()]);
+    assert_eq!(result.rejections.len(), 1);
+    assert!(result.rejections[0].item == impostor);
+    assert_eq!(
+        result.rejections[0].reason,
+        BatchAttachRejectionReason::DuplicateBatchKey
+    );
+    Ok(())
+}
+
+/// HIER-048 — a second copy of one new instance in the same batch is skipped
+/// without a report.
+#[test]
+fn second_copy_of_one_new_instance_is_skipped_without_a_report() {
+    let root = node("root", None);
+    let child = node("child", None);
+
+    let result = attach(
+        &root,
+        vec![child.clone(), child.clone()],
+        MissingParentPolicy::Park,
+    );
+
+    assert!(result.added == vec![child.clone()]);
+    assert!(result.duplicates.is_empty());
+    assert!(result.rejections.is_empty());
+}
+
+/// HIER-048 — a moved parked copy of an item that the same batch attaches is
+/// dropped, so the item is counted once and reported in no later batch.
+#[test]
+fn moved_parked_copy_of_an_attached_item_is_dropped() {
+    let root = node("root", None);
+    let detached = node("detached", None);
+    let orphan = node("orphan", Some("parent"));
+    attach(&detached, vec![orphan.clone()], MissingParentPolicy::Park);
+    let parent = node("parent", None);
+
+    let result = attach(
+        &root,
+        vec![detached.clone(), parent.clone(), orphan.clone()],
+        MissingParentPolicy::Park,
+    );
+
+    assert!(result.added.iter().any(|item| item == &orphan));
+    assert_eq!(root.parked_attach_count(), 0);
+
+    let next = attach(&root, vec![], MissingParentPolicy::Park);
+    assert!(next.duplicates.is_empty());
+    assert!(next.rejections.is_empty());
+}

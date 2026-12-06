@@ -357,6 +357,12 @@ export abstract class HierarchicalVM<
     }
 
     const reparented = explicitReparent || oldParent !== null;
+    // HIER-047: items parked while the child was a structural root join the
+    // receiver's structural root. This runs only after the link succeeded.
+    if (child.#parkedAttachItems.length > 0) {
+      this.#treeRoot().#parkedAttachItems.push(...child.#parkedAttachItems);
+      child.#parkedAttachItems = [];
+    }
     this._hub.send(
       new TreeStructureChangedMessage(
         this.#self,
@@ -416,6 +422,9 @@ export abstract class HierarchicalVM<
 
     const candidates: BatchAttachCandidate<TVM, TKey>[] = [];
     const candidateKeys = new Set<TKey>();
+    // Each accepted candidate's own key, by key (HIER-048). The subtree claims
+    // stay in candidateKeys only.
+    const candidateOwnKeys = new Map<TKey, TVM>();
     // The descendant claims of accepted candidates, by key (ADR-0212).
     const descendantClaims = new Map<TKey, TVM>();
     const activeItems: Array<readonly [TVM, boolean]> = [
@@ -449,6 +458,11 @@ export abstract class HierarchicalVM<
         // The item is a descendant of an earlier candidate, so it is attached
         // outside the indexed tree (spec/18 §6, ADR-0212).
         rejections.push({ item, reason: BatchAttachRejectionReason.AlreadyAttached });
+        continue;
+      }
+      if (candidateOwnKeys.get(key) === item) {
+        // HIER-048: the same instance as the candidate that holds its key is one
+        // entry, so a parked item sent again is neither reported nor attached twice.
         continue;
       }
       if (candidateKeys.has(key)) {
@@ -500,6 +514,7 @@ export abstract class HierarchicalVM<
       }
 
       for (const claim of claimed) candidateKeys.add(claim);
+      candidateOwnKeys.set(key, item);
       for (const [subtreeKey, node] of subtree) descendantClaims.set(subtreeKey, node);
       candidates.push({
         item,
@@ -522,10 +537,19 @@ export abstract class HierarchicalVM<
           next.push(candidate);
           continue;
         }
+        // HIER-047: the candidate's parked items, read before its attach. A
+        // rolled-back attach returns them to the candidate.
+        const carriedParked = [...candidate.item.#parkedAttachItems];
         try {
           parent.addChild(candidate.item);
         } catch (error) {
           this.#rollbackBatchAttach(parent, candidate.item);
+          if (carriedParked.length > 0) {
+            root.#parkedAttachItems = root.#parkedAttachItems.filter(
+              (item) => !carriedParked.includes(item),
+            );
+            candidate.item.#parkedAttachItems = carriedParked;
+          }
           rejections.push(this.#rejection(
             candidate.item,
             BatchAttachRejectionReason.AttachmentFailed,
@@ -541,6 +565,11 @@ export abstract class HierarchicalVM<
       unresolved = next;
       if (!progressed) break;
     }
+
+    // An item this batch attached is in the tree now, so an earlier move of its parked
+    // copy onto the root's list is stale and is dropped (ADR-0281).
+    const attachedHere = new Set<TVM>(added);
+    root.#parkedAttachItems = root.#parkedAttachItems.filter((item) => !attachedHere.has(item));
 
     // A subtree key maps to the candidate that claims it, so a parent key
     // that names the candidate's own descendant is a cycle (ADR-0212).

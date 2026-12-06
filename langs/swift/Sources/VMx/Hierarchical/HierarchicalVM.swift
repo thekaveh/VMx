@@ -455,6 +455,12 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         }
         _children!.append(child)
         setHierarchicalParent(of: child, to: selfNode) // → PropertyChangedMessage
+        // HIER-047: items parked while the child was a structural root join the
+        // receiver's structural root. This runs only after the link succeeded.
+        if !node(child).parkedAttachItems.isEmpty {
+            node(treeRoot()).parkedAttachItems.append(contentsOf: node(child).parkedAttachItems)
+            node(child).parkedAttachItems.removeAll()
+        }
         let reparented = explicitReparent || oldParent != nil
         hub.send(TreeStructureChangedMessage(
             sender: selfNode,
@@ -545,6 +551,9 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
 
         var candidates: [BatchAttachCandidate<TVM, Key>] = []
         var candidateKeys = Set<Key>()
+        // Each accepted candidate's own key, by key (HIER-048). The subtree claims
+        // stay in candidateKeys only.
+        var candidateOwnKeys: [Key: TVM] = [:]
         // The descendant claims of accepted candidates, by key (ADR-0212).
         var descendantClaims: [Key: TVM] = [:]
         let active = parked.map { ($0, true) } + items.map { ($0, false) }
@@ -573,6 +582,11 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
                 // The item is a descendant of an earlier candidate, so it is
                 // attached outside the indexed tree (spec/18 §6, ADR-0212).
                 rejections.append(BatchAttachRejection(item: item, reason: .alreadyAttached))
+                continue
+            }
+            if let holder = candidateOwnKeys[key], holder === item {
+                // HIER-048: the same instance as the candidate that holds its key is
+                // one entry, so a parked item sent again is neither reported nor attached twice.
                 continue
             }
             if candidateKeys.contains(key) {
@@ -627,6 +641,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             }
 
             candidateKeys.formUnion(claimed)
+            candidateOwnKeys[key] = item
             for claim in subtree { descendantClaims[claim.key] = claim.node }
             candidates.append(BatchAttachCandidate(
                 item: item,
@@ -671,6 +686,10 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             unresolved = next
             if !progressed { break }
         }
+
+        // An item this batch attached is in the tree now, so an earlier move of its parked
+        // copy onto the root's list is stale and is dropped (ADR-0281).
+        root.parkedAttachItems.removeAll { item in added.contains { $0 === item } }
 
         // A subtree key maps to the candidate that claims it, so a parent key
         // that names the candidate's own descendant is a cycle (ADR-0212).

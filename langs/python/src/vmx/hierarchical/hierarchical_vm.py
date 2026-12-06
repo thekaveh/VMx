@@ -392,6 +392,12 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                 child._set_hierarchical_parent(old_parent)
             raise
 
+        # A structural root that gains a parent hands its parked items to the new
+        # structural root, so they stay reachable and counted (spec/18 §6, ADR-0281).
+        if child._parked_attach_items:
+            self._tree_root()._parked_attach_items.extend(child._parked_attach_items)
+            child._parked_attach_items.clear()
+
         reparented = explicit_reparent or old_parent is not None
         self._hub.send(
             TreeStructureChangedMessage(
@@ -485,6 +491,8 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
 
         candidates: list[_BatchAttachCandidate[TVM]] = []
         candidate_keys: set[Hashable] = set()
+        # Each candidate's own key and item; its subtree claims stay in candidate_keys only.
+        candidate_items: dict[Hashable, TVM] = {}
         # The descendant claims of accepted candidates, by key (ADR-0212).
         descendant_claims: dict[Hashable, TVM] = {}
         for item, was_parked in [
@@ -528,6 +536,10 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                         BatchAttachRejectionReason.ALREADY_ATTACHED,
                     )
                 )
+                continue
+            # The same instance as the candidate that holds its key is reported once,
+            # by that candidate (ADR-0281), so it is skipped here with no report.
+            if candidate_items.get(key) is item:
                 continue
             if key in candidate_keys:
                 duplicates.append(item)
@@ -581,6 +593,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                 continue
 
             candidate_keys.update(claimed)
+            candidate_items[key] = item
             descendant_claims.update(subtree)
             candidates.append(
                 _BatchAttachCandidate(
@@ -606,10 +619,20 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                     next_unresolved.append(candidate)
                     continue
 
+                parked_before = list(candidate.item._parked_attach_items)
                 try:
                     parent.add_child(candidate.item)
                 except Exception as exc:
                     self._rollback_batch_attach(parent, candidate.item)
+                    # A link that succeeded moved the candidate's parked items to the root;
+                    # the rolled-back attach returns them, in order (ADR-0281).
+                    if parked_before and not candidate.item._parked_attach_items:
+                        root._parked_attach_items[:] = [
+                            moved
+                            for moved in root._parked_attach_items
+                            if not any(moved is earlier for earlier in parked_before)
+                        ]
+                        candidate.item._parked_attach_items.extend(parked_before)
                     rejections.append(
                         BatchAttachRejection(
                             candidate.item,
@@ -626,6 +649,14 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             unresolved = next_unresolved
             if not progressed:
                 break
+
+        # An item this batch attached is in the tree now, so an earlier move of its parked
+        # copy onto the root's list is stale and is dropped (ADR-0281).
+        root._parked_attach_items[:] = [
+            item
+            for item in root._parked_attach_items
+            if not any(item is attached for attached in added)
+        ]
 
         # A subtree key maps to the candidate that claims it, so a parent key
         # that names the candidate's own descendant is a cycle (ADR-0212).

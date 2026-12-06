@@ -972,3 +972,7 @@ the message text.
 v3.30.0 also makes a cross-thread notification-hub wait join the wait-for graph (ADR-0280,
 #1877, `NOTIF-024`). A cyclic wait is refused and returns at once; its snapshot is delivered
 later, in order. The C# members that `VMx.Notifications` calls stay internal and frozen.
+
+v3.30.0 also fixes batch attachment: a structural root that gains a parent hands its parked
+items to the new structural root, and a resent parked instance is reported once (ADR-0281,
+#1880, `HIER-047`, `HIER-048`).

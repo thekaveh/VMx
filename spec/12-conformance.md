@@ -4696,6 +4696,29 @@ that structure and the delivery to both subscribers
 
 > Spec: `18-hierarchical-vm.md` §10.3, `03-messages.md` §3.6, ADR-0191, ADR-0277.
 
+### HIER-047 — A root that gains a parent hands its parked items to the new structural root
+
+**Given** detached root `A` that parked `X` (parent key `P`) and root `R`
+**When** `R.AddChild(A)`
+**Then** `R.ParkedAttachCount == 1` and `A.ParkedAttachCount == 1`, the one parked list
+**And** a later batch on `R` with `P` attaches `X` under `P`
+**And** the same holds for `ReparentChild`
+**Given** `R` a child of `A`
+**When** `R.AddChild(A)` fails with a cycle (`HIER-018`)
+**Then** both counts are unchanged
+
+> Spec: `18-hierarchical-vm.md` §6, ADR-0281.
+
+### HIER-048 — A resent parked instance is reported once
+
+**Given** a batch `[X]` that parked `X`
+**When** a batch `[P, X]` sends the same `X` instance
+**Then** `Added == [P, X]`, and `Duplicates` and `Rejections` are empty
+**And** a different instance with the key of `X` in that batch is a `DuplicateBatchKey`
+duplicate
+
+> Spec: `18-hierarchical-vm.md` §6, ADR-0281.
+
 ## 26. DIA — IDialogService (chapter 19) — spec v2.1
 
 ### DIA-001 — `PickFileToOpen` contract

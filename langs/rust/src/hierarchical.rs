@@ -552,6 +552,14 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                         children.push(child.clone());
                     }
                     child.set_parent_state(Some(self.clone()));
+                    // HIER-047: items parked while the child was a structural root
+                    // join the receiver's structural root. This runs only after the
+                    // link succeeded, and under the topology gate.
+                    let moved = std::mem::take(&mut *lock(&child.inner.parked_attach_items));
+                    if !moved.is_empty() {
+                        let receiver_root = self.root_unlocked();
+                        lock(&receiver_root.inner.parked_attach_items).extend(moved);
+                    }
                     Some((reparented, index))
                 }
             };
@@ -690,6 +698,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
 
         let mut candidates = Vec::<BatchAttachCandidate<Self, K>>::new();
         let mut candidate_keys = HashSet::<K>::new();
+        // Each accepted candidate's own key, by key (HIER-048). The subtree claims
+        // stay in candidate_keys only.
+        let mut candidate_own_keys = HashMap::<K, Self>::new();
         // The descendant claims of accepted candidates, by key (ADR-0212).
         let mut descendant_claims = HashMap::<K, Self>::new();
         let active = parked
@@ -739,6 +750,14 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                     reason: BatchAttachRejectionReason::AlreadyAttached,
                     detail: None,
                 });
+                continue;
+            }
+            if candidate_own_keys
+                .get(&key)
+                .is_some_and(|holder| holder.id() == item.id())
+            {
+                // HIER-048: the same instance as the candidate that holds its key is
+                // one entry, so a parked item sent again is neither reported nor attached twice.
                 continue;
             }
             if candidate_keys.contains(&key) {
@@ -806,6 +825,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
             }
 
             candidate_keys.extend(claimed);
+            candidate_own_keys.insert(key.clone(), item.clone());
             descendant_claims.extend(subtree.iter().cloned());
             candidates.push(BatchAttachCandidate {
                 item,
@@ -833,8 +853,17 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                     next.push(candidate);
                     continue;
                 };
+                // HIER-047: the candidate's parked items, read before its attach.
+                let carried = lock(&candidate.item.inner.parked_attach_items).clone();
                 if let Err(error) = parent.add_child(candidate.item.clone()) {
                     Self::rollback_batch_attach(&parent, &candidate.item);
+                    if !carried.is_empty() {
+                        // A rolled-back attach returns the moved items to the candidate.
+                        lock(&root.inner.parked_attach_items).retain(|pending| {
+                            !carried.iter().any(|item| item.id() == pending.id())
+                        });
+                        *lock(&candidate.item.inner.parked_attach_items) = carried;
+                    }
                     rejections.push(BatchAttachRejection {
                         item: candidate.item,
                         reason: BatchAttachRejectionReason::AttachmentFailed,
@@ -852,6 +881,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                 break;
             }
         }
+
+        // An item this batch attached is in the tree now, so an earlier move of its parked
+        // copy onto the root's list is stale and is dropped (ADR-0281).
+        lock(&root.inner.parked_attach_items)
+            .retain(|pending| !added.iter().any(|attached| attached.id() == pending.id()));
 
         // A subtree key leads to the candidate that claims it, so a parent key
         // that names the candidate's own descendant is a cycle (ADR-0212).
