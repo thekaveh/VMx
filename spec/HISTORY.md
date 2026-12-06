@@ -923,3 +923,6 @@ anything. No behavior changes in this release on account of it.
 v3.30.0 also records how a failed built-in reconstruct reaches its caller in Swift and
 Rust (ADR-0263, #1920). Option B is chosen: a command-level error channel. No behavior
 changes in this release on account of it, because the implementation lands later.
+v3.30.0 also gives the hub one subscriber-failure rule, chapter 03 §3.6, and states the
+development drain bound of 10,000 deliveries with its abandoned queue (ADR-0268, #1761,
+`HUB-014`).

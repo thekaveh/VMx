@@ -988,6 +988,7 @@ fn concurrent_producer_waits_for_batch_and_delivers_on_own_thread() {
     assert_eq!(*delivery_thread.lock().unwrap(), Some(producer_thread));
 }
 
+/// HUB-014 — The development drain bound reports a publish cycle
 #[cfg(debug_assertions)]
 #[test]
 fn development_drain_diagnostic_names_message_type() {

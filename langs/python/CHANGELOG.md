@@ -14,6 +14,7 @@ below for them.
 
 ### Added
 
+- `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 - `HIER-045` conformance tests (ADR-0258, #1919). An eager `HierarchicalVM`
   skips a disposed child in `construct()` and `reconstruct()`, and the live
   sibling is constructed. Python already behaved this way, so the test passes

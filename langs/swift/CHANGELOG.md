@@ -17,6 +17,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
+
 - `HIER-045` conformance markers (ADR-0258, #1919).
   `testEagerConstructSkipsDisposedChild` and
   `testEagerReconstructSkipsDisposedChild` carry the marker. The fix that these
