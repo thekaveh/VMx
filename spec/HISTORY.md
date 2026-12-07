@@ -1014,3 +1014,5 @@ v3.30.0 also clarifies ADR-0058 §3.5 for Rust: one declarative macro generates 
 v3.30.0 also states that `AsyncResourceVM` is constructor-only in every flavor, with no builder or `create` factory, and gives Rust an associated constructor `AsyncResourceVm::with_hint` that fixes the presentation hint (ADR-0296, #1589). ARES-001 gains the hint assertion in every flavor; no conformance ID is added.
 
 v3.30.0 also adds `vmx::delegate_vm_node!`, which implements `VmNode`, `PartialEq` and `Eq` for a Rust wrapper view-model by forwarding every method to one field (ADR-0297, #1606). No conformance ID is added.
+
+v3.30.0 also stops Rust containers from sending a hub `PropertyChanged("Count")` per membership change, so every flavor sends one `CollectionChangedMessage` (ADR-0298, #2505). `ObservableList::with_hub` is unchanged. No conformance ID is added.

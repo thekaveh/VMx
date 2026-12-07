@@ -8,8 +8,8 @@
 //! stream. These tests assert that each effective
 //! mutation delivers exactly one `CollectionChangedMessage` before the
 //! mutating call returns, in mutation order, sent by the container, with the
-//! positions of chapter 21 §2.4, and that the local event comes first. Rust's
-//! additional `PropertyChanged("Count")` message (ADR-0085) is ignored.
+//! positions of chapter 21 §2.4, and that the local event comes first. A container
+//! sends no hub `Count` message, as in every flavor (ADR-0298).
 
 use std::sync::{Arc, Mutex};
 
@@ -352,6 +352,36 @@ fn comp_042_each_composite_mutation_publishes_one_hub_message() {
         "each message carries the container's name (ADR-0194)"
     );
     assert!(parent.is_empty());
+}
+
+/// COMP-042 — a composite and a group send only their collection change on the
+/// hub: no `PropertyChanged("Count")`, as in every flavor (ADR-0298)
+#[test]
+fn comp_042_containers_send_no_hub_count_message() {
+    let hub = MessageHub::new();
+    let recorder = hub.record(64);
+    let notes = composite(&hub, "notes");
+    let actions = group(&hub, "actions");
+
+    notes.add(child(&hub, "a")).unwrap();
+    actions.add(child(&hub, "b")).unwrap();
+    notes.remove_at(0).unwrap();
+
+    let ids = [notes.id(), actions.id()];
+    let count_messages = recorder
+        .messages()
+        .iter()
+        .filter(|message| {
+            matches!(message, Message::PropertyChanged(change)
+                if ids.contains(&change.sender_id) && change.property_name == "Count")
+        })
+        .count();
+    assert_eq!(count_messages, 0);
+    assert_eq!(
+        accepted(&recorder),
+        vec![add(ids[0], 0), add(ids[1], 0), remove(ids[0], 0)]
+    );
+    assert_eq!(notes.len(), 0, "the local count still changes");
 }
 
 /// COMP-042 — the composite's hub message observes the committed membership

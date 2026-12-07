@@ -242,7 +242,7 @@ fn container_collection_messages_carry_the_container_name() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(names, vec!["notes", "notes", "actions", "actions"]);
+    assert_eq!(names, vec!["notes", "actions"]);
 }
 
 /// COMP-057 — a disposed container rejects removal, clear, and selection.

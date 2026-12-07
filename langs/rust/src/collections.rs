@@ -1399,6 +1399,10 @@ pub struct ObservableList<T: Clone + Send + 'static> {
     streams: Arc<ListStreams<T>>,
     owner_id: usize,
     owner_name: Arc<str>,
+    /// Whether a `Count` change is also sent to the hub. Only a list made with
+    /// [`with_hub`](Self::with_hub) sends it; a container's list sends only its
+    /// `CollectionChangedMessage`, as in every flavor (ADR-0298).
+    hub_count: bool,
     batch: Arc<Mutex<BatchState>>,
     /// Test-only seam: runs in `publish` after it sees an open batch and
     /// before it marks the batch dirty. Only the `test-seams` feature
@@ -1423,12 +1427,12 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     /// Creates an empty list without a message hub. Its mutations reach only
     /// the local streams.
     pub fn new(owner_id: usize) -> Self {
-        Self::build(owner_id, "ObservableList", None)
+        Self::build(owner_id, "ObservableList", None, false)
     }
 
     /// Creates an empty list that also publishes its changes to `hub`.
     pub fn with_hub(owner_id: usize, hub: MessageHub) -> Self {
-        Self::build(owner_id, "ObservableList", Some(hub))
+        Self::build(owner_id, "ObservableList", Some(hub), true)
     }
 
     /// Creates an empty list whose messages carry the owning container's
@@ -1439,10 +1443,15 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         owner_name: impl Into<Arc<str>>,
         hub: MessageHub,
     ) -> Self {
-        Self::build(owner_id, owner_name, Some(hub))
+        Self::build(owner_id, owner_name, Some(hub), false)
     }
 
-    fn build(owner_id: usize, owner_name: impl Into<Arc<str>>, hub: Option<MessageHub>) -> Self {
+    fn build(
+        owner_id: usize,
+        owner_name: impl Into<Arc<str>>,
+        hub: Option<MessageHub>,
+        hub_count: bool,
+    ) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Shared::default())),
             hub,
@@ -1450,6 +1459,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             streams: Arc::new(ListStreams::new()),
             owner_id,
             owner_name: owner_name.into(),
+            hub_count,
             batch: Arc::new(Mutex::new(BatchState::default())),
             #[cfg(feature = "test-seams")]
             batch_publish_probe: Arc::default(),
@@ -2147,7 +2157,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
                 return;
             }
             self.streams.property_changed.notify("Count");
-            if self.hub_publication_is_closed() {
+            if !self.hub_count || self.hub_publication_is_closed() {
                 return;
             }
             if let Some(hub) = &self.hub {
