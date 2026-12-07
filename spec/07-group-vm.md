@@ -79,6 +79,11 @@ Group membership follows chapter 06 §4.2 exactly:
    A nested structural call on the group made during that publication fails before
    it mutates anything (ADR-0264, `GRP-018`).
 
+### 1.2 Membership changes after disposal (spec v3.30)
+
+A disposed group refuses `add`, `remove`, `clear` and `move` as chapter 06 §4.4
+states, with the same per-flavor results (ADR-0285, `COMP-057`).
+
 ## 2. Children construction orchestration
 
 Identical to `CompositeVM`: `construct()` waits for every child to reach
@@ -174,4 +179,5 @@ behavior of each ID.
 | `GRP-018`                       | §1.1 publication, §5 batch exit                                      |
 | `COMP-038`..`COMP-041`          | §1.1 transfer, rejection and rollback (chapter 06 §4.2)              |
 | `COMP-049`                      | §1 disposal during publication (ADR-0190)                            |
+| `COMP-057`                      | §1.2 membership changes after disposal (chapter 06 §4.4)             |
 | `DISP-001`, `DISP-006`          | chapter 01 §4 repeated cascades and batch-handle disposal (ADR-0084) |

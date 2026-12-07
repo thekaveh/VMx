@@ -2938,6 +2938,16 @@ still the one named when the prompt opened.
 
 > Spec: `06-composite-vm.md` §7, ADR-0283.
 
+### COMP-057 — A disposed composite or group refuses membership changes
+
+**Given** a `CompositeVM<VM>` with children `a` and `b`, `a` current, and a `GroupVM<VM>` with children `x` and `y`, both disposed, and a hub recorder
+**When** `Add(c)`, `Remove(a)`, `Clear()` and `Move(0, 1)` are called on the composite, and the same calls on the group
+**Then** each call refuses on the flavor's channel of chapter 06 §4.4
+**And** the composite holds `[a, b]` and the group holds `[x, y]`, in that order, and `c` has no parent
+**And** the recorder holds no message after the disposals
+
+> Normatively defined in `06-composite-vm.md` §4.4 and `07-group-vm.md` §1.2. See ADR-0285.
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change

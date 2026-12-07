@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { TestScheduler } from "rxjs/testing";
 import { observeOn } from "rxjs";
 import {
+  CollectionChangedMessage,
   ConstructionStatus,
   MessageHub,
   RxDispatcher,
@@ -1584,5 +1585,49 @@ describe("COMP-041", () => {
     expect(observed).toEqual(["old:remove", "new:add"]);
     expect(oldParent.snapshot()).toEqual([]);
     expect(destination.snapshot()).toEqual([child]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// COMP-057
+// ---------------------------------------------------------------------------
+
+describe("COMP-057", () => {
+  it("refuses add, remove, clear and move on a disposed composite and group, with no change or message", () => {
+    const hub = makeHub();
+    const dispatcher = makeDispatcher();
+    const composite = CompositeVM.builder<ComponentVM>()
+      .name("composite").services(hub, dispatcher).children(() => []).build();
+    const [a, b] = [makeChild(hub, "a"), makeChild(hub, "b")];
+    composite.add(a);
+    composite.add(b);
+    composite.current = a;
+    const peers = GroupVM.builder<ComponentVM>()
+      .name("group").services(hub, dispatcher).children(() => []).build();
+    const [x, y] = [makeChild(hub, "x"), makeChild(hub, "y")];
+    peers.add(x);
+    peers.add(y);
+    const [c, d] = [makeChild(hub, "c"), makeChild(hub, "d")];
+    composite.dispose();
+    peers.dispose();
+    const messages: CollectionChangedMessage<unknown>[] = [];
+    hub.messages.subscribe((message) => {
+      if (message instanceof CollectionChangedMessage) messages.push(message);
+    });
+
+    expect(() => composite.add(c)).toThrow();
+    expect(() => composite.remove(a)).toThrow();
+    expect(() => composite.clear()).toThrow();
+    expect(() => composite.move(0, 1)).toThrow();
+    expect(() => peers.add(d)).toThrow();
+    expect(() => peers.remove(x)).toThrow();
+    expect(() => peers.clear()).toThrow();
+    expect(() => peers.move(0, 1)).toThrow();
+
+    expect(composite.snapshot()).toEqual([a, b]);
+    expect(peers.snapshot()).toEqual([x, y]);
+    expect(c._parent).toBeNull();
+    expect(d._parent).toBeNull();
+    expect(messages).toEqual([]);
   });
 });

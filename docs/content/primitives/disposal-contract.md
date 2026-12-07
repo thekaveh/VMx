@@ -184,7 +184,9 @@ flavor-specific difference.
 In the VM families row, a container change is a composite or group membership
 or selection change: add, insert, remove, remove by index, replace, clear,
 move, or a selection. These changes can refuse after disposal; the flavor
-exceptions below state the result in each flavor. Every other change is inert.
+exceptions below state the result in each flavor. The refusal of `add`,
+`remove`, `clear` and `move` is normative as `COMP-057` (chapter 06 §4.4).
+Every other change is inert.
 
 In the `AggregateChangeStream` row, a reconciliation that runs at the same
 time as disposal can hold a selected-item subscription that it staged but did
