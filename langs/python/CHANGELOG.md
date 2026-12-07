@@ -136,6 +136,8 @@ below for them.
 
 ### Changed
 
+- A `TokenPagedComposition` load whose page is empty no longer publishes a `Reset` collection event. It still publishes the `Items`, `CurrentToken` and `HasMore` notifications and re-signals both commands (ADR-0287, spec/21 §6.2, `COL-078`, #2310).
+
 - `COMP-057`: a disposed composite or group refuses membership changes (ADR-0285, #1800).
 
 - Structural calls send the receiver's `TreeStructureChangedMessage` before the moved child's `Parent` message, so a change made by a `Parent` subscriber is published after the call's own structure message (ADR-0284, `HIER-049`, #1908). Counts and values are unchanged.

@@ -637,4 +637,19 @@ public class COL_024_to_031_TokenPagedCompositionTests
              ConstructionStatus.Constructed, ConstructionStatus.Constructed]);
     }
 
+    /// <summary>COL-078: a load whose page is empty publishes no Reset, only the property notifications.</summary>
+    [Fact, Trait("Conformance", "COL-078")]
+    public async Task COL_078_Empty_Page_Publishes_No_Reset()
+    {
+        var sut = new TokenPagedComposition<int, string>(_ =>
+            Task.FromResult(new TokenPage<int, string>([], null)));
+        var notifications = new List<string>();
+        sut.CollectionChanged += (_, _) => notifications.Add("Reset");
+        sut.PropertyChanged += (_, e) => notifications.Add(e.PropertyName ?? string.Empty);
+
+        await sut.LoadMoreCommand.ExecuteAsync().WaitAsync(HangGuard);
+
+        notifications.Should().Equal("Items", "CurrentToken", "HasMore");
+        sut.HasMore.Should().BeFalse();
+    }
 }

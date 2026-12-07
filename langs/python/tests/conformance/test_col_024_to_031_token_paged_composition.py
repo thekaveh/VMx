@@ -612,3 +612,19 @@ async def test_COL_077_token_pager_never_disposes_the_items_it_holds() -> None:
     sut.dispose()
     sut.dispose()
     assert [vm.status for vm in (a1, a2, b1, b2)] == [ConstructionStatus.CONSTRUCTED] * 4
+
+
+@pytest.mark.conformance("COL-078")
+async def test_COL_078_empty_token_page_publishes_no_reset() -> None:
+    async def fetch(token: str | None) -> tuple[list[ComponentVM], str | None]:
+        return ([], None)
+
+    sut = TokenPagedComposition(fetch_next=fetch)
+    events: list[str] = []
+    sut.on_collection_changed.subscribe(lambda event: events.append(event.action))
+    sut.on_property_changed.subscribe(events.append)
+
+    await sut.load_more_command.execute_async()
+
+    assert events == ["items", "current_token", "has_more"]
+    assert sut.has_more is False

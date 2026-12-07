@@ -629,6 +629,21 @@ final class TokenPagedCompositionTests: XCTestCase {
         sut.dispose()
         XCTAssertEqual([a1, a2, b1, b2].map(\.status), [.constructed, .constructed, .constructed, .constructed])
     }
+
+    /// COL-078 — a token-paged load of an empty page publishes no Reset.
+    func testCOL078EmptyPagePublishesNoReset() async throws {
+        let sut = TokenPagedComposition<Int, String>(
+            fetchNext: { _ in ([], nil) }
+        )
+        var events: [String] = []
+        sut.collectionChanged.sink { _ in events.append("reset") }.store(in: &cancellables)
+        sut.propertyChanged.sink { events.append($0) }.store(in: &cancellables)
+
+        try await sut.loadMoreCommand.executeAsync()
+
+        XCTAssertEqual(events, ["items", "currentToken", "hasMore"])
+        XCTAssertFalse(sut.hasMore)
+    }
 }
 
 /// A counter that is safe to update from any thread.

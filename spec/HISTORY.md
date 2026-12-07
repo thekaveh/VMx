@@ -992,3 +992,5 @@ first, then the moved child's `Parent` message (ADR-0284, #1908, `HIER-049`). A 
 subscriber makes is now published after the call's own structure message.
 
 v3.30.0 also makes a refused `CompositeVMOf` projection dispose its unowned candidates in every flavor (ADR-0286, #2299, `COMP-058`). A failure after a child's construct starts still rolls back and stays retryable.
+
+v3.30.0 also makes a token pager load whose page is empty publish no `Reset` (ADR-0287, #2310, `COL-078`). It still publishes the `Items`, `CurrentToken` and `HasMore` notifications. C#, Python, TypeScript and Swift published a `Reset`; Rust already did not.

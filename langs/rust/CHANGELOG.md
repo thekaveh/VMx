@@ -16,6 +16,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `COL-078` conformance test (ADR-0287, #2310). Rust already published no `Reset` for an empty page.
 - `EXP-009` conformance test: a failing change subscriber does not stop the expansion command triggers (ADR-0275).
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).

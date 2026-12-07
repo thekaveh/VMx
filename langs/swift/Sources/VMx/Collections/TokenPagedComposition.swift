@@ -108,7 +108,13 @@ public final class TokenPagedComposition<TVM, TToken> {
         }
         withExtendedLifetime(commit.released) {}
         guard commit.committed else { return }
-        notifyResetIfLive()
+        // An empty page does not mutate the accumulator: no collection event,
+        // only the property notifications (spec 21 §6.2, ADR-0287).
+        if page.0.isEmpty {
+            notifyPropertiesIfLive()
+        } else {
+            notifyResetIfLive()
+        }
     }
 
     private func refresh() async throws {

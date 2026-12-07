@@ -4251,6 +4251,17 @@ loaded a page of two component VMs
 
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
+### COL-078 — a token-paged load of an empty page publishes no Reset
+
+**Given** a token-paged composition with collection-changed and
+property-changed subscribers
+**When** a load returns a page with no items and a terminal token
+**Then** no collection event is emitted
+**And** the `Items`, `CurrentToken` and `HasMore` property notifications are
+emitted in that order, and `HasMore` is false
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0287.
+
 ### COL-076 — each paging trigger publishes its property sequence in order
 
 **Given** a `PagedComposition<TVM>` over a six-item source that it observes (Swift

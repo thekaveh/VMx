@@ -1101,7 +1101,9 @@ Each load reads the token the same way.
 
 `LoadMoreCommand` calls `fetch_next(CurrentToken)`, appends returned items to the
 accumulator, stores the returned next token, and emits a coarse `Reset`
-collection event. When the returned token is terminal, `HasMore` becomes false
+collection event when the page has at least one item. A load whose page is empty
+does not mutate the accumulator and emits no collection event (ADR-0287). When
+the returned token is terminal, `HasMore` becomes false
 and `LoadMoreCommand.CanExecute` returns false.
 
 `RefreshCommand` calls `fetch_next(null)` and treats the result as a new first
@@ -1138,9 +1140,9 @@ match (Rust uses the item type's `PartialEq` as its hook), which makes each
 refresh take the replacement branch.
 
 Refresh and load notifications follow one order. A refresh that does not mutate
-the accumulator publishes no `CollectionChanged`, then `Items`, `CurrentToken`,
-and `HasMore` property notifications in that order, then re-signals both
-commands' `CanExecuteChanged`. A refresh that replaces the accumulator, and a
+the accumulator, and a load whose page is empty, publish no `CollectionChanged`,
+then `Items`, `CurrentToken`, and `HasMore` property notifications in that order,
+then re-signal both commands' `CanExecuteChanged`. A refresh that replaces the accumulator, and a
 load that appends items, publishes one `Reset` before that same sequence. A
 fetch or equality hook that fails leaves `Items`, `CurrentToken`, and `HasMore`
 unchanged, publishes nothing, and surfaces the failure through the command.
@@ -1250,7 +1252,7 @@ behavior of each ID.
 | `COL-005`..`COL-009`, `COL-023`, `COL-040`..`COL-047`                       | §3 `ObservableList<T>` (ADR-0026, ADR-0089)                                                            |
 | `COL-010`..`COL-015`, `COL-022`, `COL-067`, `COL-068`, `COL-070`, `COL-071` | §4 `ObservableDictionary` (ADR-0025, ADR-0177, ADR-0214)                                               |
 | `COL-016`..`COL-021`, `COL-031`, `COL-074`, `COL-076`                       | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251, ADR-0271)                                              |
-| `COL-024`..`COL-030`, `COL-065`, `COL-075`, `COL-077`                       | §6 `TokenPagedComposition<TVM, TToken>` (ADR-0069, ADR-0202, ADR-0261, ADR-0273)                       |
+| `COL-024`..`COL-030`, `COL-065`, `COL-075`, `COL-077`, `COL-078`            | §6 `TokenPagedComposition<TVM, TToken>` (ADR-0069, ADR-0202, ADR-0261, ADR-0273, ADR-0287)             |
 | `COL-032`..`COL-039`                                                        | chapter 01 §1.4 shared `Move` (ADR-0085)                                                               |
 | `COL-066`, `COL-069`, `COL-072`, `COL-073`                                  | §2, §3, §4 and §6.2 failing subscribers (ADR-0171, ADR-0191, ADR-0220, ADR-0239)                       |
 | `AGCH-001`..`AGCH-012`                                                      | §9 dynamic aggregate change stream (ADR-0098, ADR-0192, ADR-0214)                                      |
