@@ -1008,3 +1008,5 @@ v3.30.0 also makes `Clear()` on an empty `ObservableDictionary`, `CompositeVM` o
 v3.30.0 also makes a raising command predicate a MUST rule (`CanExecute` returns `false` and nothing propagates), makes the consumer the subject of the throwing cancellation option, names the dialog-service `Confirm` helpers in chapter 04 §9.1, and rewrites the §4.1 trigger recipe with `whenPropertyChanged` and a Rust hub form (ADR-0293, #1762, `CMD-024`).
 
 v3.30.0 also records that Rust built-in commands refresh from a VM-local status trigger instead of a hub subscription (ADR-0294, #1608); they now notify inside a hub batch and on a null hub, as in the other flavors.
+
+v3.30.0 also clarifies ADR-0058 §3.5 for Rust: one declarative macro generates the constructors and inherent impls of `AggregateVm1` to `AggregateVm6`, with the public surface unchanged (ADR-0295, #1952). No conformance ID is added.
