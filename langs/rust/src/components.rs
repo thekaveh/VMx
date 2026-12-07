@@ -510,6 +510,14 @@ pub struct ComponentVm<M = (), D: Dispatcher = NullDispatcher> {
     walks: Arc<MemberWalks<D>>,
 }
 
+/// What a model install that replaced the retained model produced (CVM-013).
+pub(crate) struct ModelInstall {
+    /// The model generation the install produced.
+    generation: u64,
+    /// Whether the new model's modeled hint differs from the previous one.
+    hint_changed: bool,
+}
+
 impl ComponentVm<(), NullDispatcher> {
     /// Creates an unmodeled component with null services.
     pub fn new(name: impl Into<String>) -> Self {
@@ -618,33 +626,41 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
 
     /// Replaces the model and publishes effective model and modeled-hint changes.
     ///
-    /// After the `model` notification and any `modeled_hint` notification, the
-    /// builder's `on_model_changed` callback receives the new model.
-    /// Equal assignments and assignments after disposal are inert.
+    /// The hint of the new model is computed before anything is committed, so a
+    /// hinter that panics changes nothing. After the `model` notification, a
+    /// `modeled_hint` notification (when the hint changed) and the builder's
+    /// `on_model_changed` callback receive the new model. A nested assignment
+    /// from a `model` observer already did both for a newer model, so this call
+    /// stops there (CVM-013). Equal assignments and assignments after disposal
+    /// are inert.
     pub fn set_model(&self, model: M) {
         if self.status() == ConstructionStatus::Disposed {
             return;
         }
-        let old_hint = self.modeled_hint();
         let accepted = self.on_model_changed.as_ref().map(|_| model.clone());
-        let changed = self.replace_model(model);
-        if changed {
-            self.core.notify_property_changed("model");
-            if self.modeled_hint() != old_hint {
-                self.core.notify_property_changed("modeled_hint");
-            }
-            if let (Some(callback), Some(accepted)) = (&self.on_model_changed, accepted) {
-                callback(&accepted);
-            }
+        let Some(install) = self.replace_model(model) else {
+            return;
+        };
+        self.core.notify_property_changed("model");
+        if self.model_generation() != install.generation {
+            return;
+        }
+        if install.hint_changed {
+            self.core.notify_property_changed("modeled_hint");
+        }
+        if let (Some(callback), Some(accepted)) = (&self.on_model_changed, accepted) {
+            callback(&accepted);
         }
     }
 
-    /// Installs `model` unless it equals the live model. `PartialEq` runs on
-    /// a copy with no lock held, so an `eq` may read this component; the
-    /// install re-checks the model generation under the lock and compares
-    /// again when another writer got there first. The replaced model is
-    /// dropped after the lock is released.
-    pub(crate) fn replace_model(&self, model: M) -> bool {
+    /// Installs `model` unless it equals the live model, and describes the install.
+    /// The new and previous hints are computed before the install, with no lock
+    /// held, so a failing hinter leaves the model unchanged (CVM-013). `PartialEq`
+    /// runs on a copy with no lock held, so an `eq` may read this component; the
+    /// install re-checks the model generation under the lock and starts again
+    /// when another writer got there first. The replaced model is dropped after
+    /// the lock is released.
+    pub(crate) fn replace_model(&self, model: M) -> Option<ModelInstall> {
         loop {
             let (generation, live) = {
                 let current = lock(&self.model);
@@ -654,19 +670,24 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
                 )
             };
             if live == model {
-                return false;
+                return None;
             }
+            let old_hint = (self.model_hint)(&live);
+            let new_hint = (self.model_hint)(&model);
             drop(live);
-            let replaced = {
+            let (installed, replaced) = {
                 let mut current = lock(&self.model);
                 if self.model_generation.load(Ordering::SeqCst) != generation {
                     continue;
                 }
-                self.model_generation.fetch_add(1, Ordering::SeqCst);
-                std::mem::replace(&mut *current, model)
+                let installed = self.model_generation.fetch_add(1, Ordering::SeqCst) + 1;
+                (installed, std::mem::replace(&mut *current, model))
             };
             drop(replaced);
-            return true;
+            return Some(ModelInstall {
+                generation: installed,
+                hint_changed: old_hint != new_hint,
+            });
         }
     }
 

@@ -1,3 +1,5 @@
+using System.Runtime.ExceptionServices;
+using VMx.Internal;
 using VMx.Services;
 
 namespace VMx.Components;
@@ -15,6 +17,8 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
     private string _modeledHint;
     private readonly Func<M, string> _modeledHinter;
     private readonly Action<M>? _onModelChanged;
+    // Counts accepted assignments; a nested assignment makes an outer one stale (CVM-012).
+    private int _modelGeneration;
 
     /// <summary>Derived hint string computed from the current model.</summary>
     public string ModeledHint => _modeledHint;
@@ -99,19 +103,27 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
         if (IsDisposed()) return;
         if (EqualityComparer<M>.Default.Equals(_model, value)) return;
 
-        _model = value;
-
-        NotifyPropertyChanged("Model");
-
-        // Recompute ModeledHint.
+        // Prepare the hint first: a hinter failure propagates and changes nothing.
+        // Then commit Model and ModeledHint together, so every observer sees a
+        // consistent pair (spec/05 §3, CVM-012).
         var newHint = _modeledHinter(value);
-        if (!string.Equals(_modeledHint, newHint, StringComparison.Ordinal))
-        {
-            _modeledHint = newHint;
-            NotifyPropertyChanged(nameof(ModeledHint));
-        }
+        var hintChanged = !string.Equals(_modeledHint, newHint, StringComparison.Ordinal);
+        var generation = ++_modelGeneration;
+        _model = value;
+        _modeledHint = newHint;
 
-        // Invoke OnModelChanged callback.
-        _onModelChanged?.Invoke(value);
+        // A local-handler failure is held until the remaining steps have run, then the
+        // first failure is rethrown (the call-fed route, spec/03 §3.6).
+        ExceptionDispatchInfo? firstError = null;
+        FirstFailure.Capture(ref firstError, () => NotifyPropertyChanged("Model"));
+        // A nested assignment already published the newer hint and callback, so this
+        // outer call stops here (CVM-012).
+        if (generation == _modelGeneration)
+        {
+            if (hintChanged)
+                FirstFailure.Capture(ref firstError, () => NotifyPropertyChanged(nameof(ModeledHint)));
+            FirstFailure.Capture(ref firstError, () => _onModelChanged?.Invoke(value));
+        }
+        firstError?.Throw();
     }
 }

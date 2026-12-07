@@ -77,6 +77,8 @@ open class ComponentVMOf<Model>: ComponentVMBase {
     private let onModelChangedCb: ((Model) -> Void)?
     private var _modeledHint: String
     private let modelEquals: (Model, Model) -> Bool
+    /// Counts model replacements, so an outer assignment can detect a nested one (CVM-013).
+    private var modelGeneration: UInt64 = 0
 
     public init(
         name: String,
@@ -159,13 +161,23 @@ open class ComponentVMOf<Model>: ComponentVMBase {
     func _setModel(_ value: Model) {
         guard status != .disposed else { return }
         if modelEquals(_model, value) { return }
+
+        // Prepare the hint first. The hinter cannot throw, so nothing is committed
+        // before the hint is known; then commit Model and ModeledHint together
+        // (spec/05 §3, CVM-013).
+        let newHint = modeledHinter(value)
+        let hintChanged = newHint != _modeledHint
+        modelGeneration &+= 1
+        let generation = modelGeneration
         _model = value
+        _modeledHint = newHint
 
         _notifyPropertyChanged("model")
 
-        let newHint = modeledHinter(value)
-        if newHint != _modeledHint {
-            _modeledHint = newHint
+        // A nested assignment from a "model" observer already published the newer
+        // hint and callback, so this outer call stops here (CVM-013).
+        guard generation == modelGeneration else { return }
+        if hintChanged {
             _notifyPropertyChanged("modeledHint")
         }
 

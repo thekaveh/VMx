@@ -981,3 +981,124 @@ fn options_on_model_changed_runs_on_model_assignment() {
 
     assert_eq!(*seen.lock().unwrap(), vec![5]);
 }
+
+/// CVM-013 — A model observer reads the new modeled hint
+#[test]
+fn model_observer_reads_the_new_modeled_hint() {
+    let vm = ComponentVm::<i32>::builder()
+        .name("vm")
+        .model(1)
+        .model_hint(|model| format!("hint:{model}"))
+        .services(MessageHub::new(), NullDispatcher::new())
+        .build()
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    let observer = vm.clone();
+    let _subscription = vm.property_changed().subscribe(move |name| {
+        if name == "model" {
+            sink.lock()
+                .unwrap()
+                .push((observer.model(), observer.modeled_hint()));
+        }
+    });
+
+    vm.set_model(2);
+
+    assert_eq!(*seen.lock().unwrap(), vec![(2, "hint:2".to_string())]);
+}
+
+/// CVM-013 — A hinter failure for the new model leaves the model and hint unchanged
+#[test]
+fn hinter_failure_for_the_new_model_changes_nothing() {
+    let vm = ComponentVm::<i32>::builder()
+        .name("vm")
+        .model(2)
+        .model_hint(|model| {
+            assert_ne!(*model, 3, "hinter failed for model 3");
+            format!("hint:{model}")
+        })
+        .services(MessageHub::new(), NullDispatcher::new())
+        .build()
+        .unwrap();
+
+    let assign = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vm.set_model(3)));
+
+    assert!(assign.is_err(), "the hinter failure must propagate");
+    assert_eq!(vm.model(), 2);
+    assert_eq!(vm.modeled_hint(), "hint:2");
+}
+
+/// CVM-013 — A nested assignment from a model observer supersedes the outer call
+#[test]
+fn nested_assignment_from_a_model_observer_supersedes_the_outer_call() {
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let callbacks = Arc::new(Mutex::new(Vec::new()));
+    let callback_sink = callbacks.clone();
+    let vm = ComponentVm::<i32>::builder()
+        .name("vm")
+        .model(1)
+        .model_hint(|model| format!("hint:{model}"))
+        .on_model_changed(move |model| callback_sink.lock().unwrap().push(*model))
+        .services(MessageHub::new(), NullDispatcher::new())
+        .build()
+        .unwrap();
+    let observer = vm.clone();
+    let observer_trace = trace.clone();
+    let _subscription = vm.property_changed().subscribe(move |name| {
+        observer_trace.lock().unwrap().push(name.to_string());
+        if name == "model" && observer.model() == 2 {
+            observer.set_model(3);
+        }
+    });
+
+    vm.set_model(2);
+
+    assert_eq!(vm.model(), 3);
+    assert_eq!(vm.modeled_hint(), "hint:3");
+    assert_eq!(
+        *callbacks.lock().unwrap(),
+        vec![3],
+        "the nested assignment ran the callback for the newer model only"
+    );
+    assert_eq!(
+        *trace.lock().unwrap(),
+        vec!["model", "model", "modeled_hint"],
+        "the outer call publishes no modeled_hint after the nested assignment"
+    );
+}
+
+/// CVM-013 — A failing local model observer does not stop the remaining steps
+#[test]
+fn failing_local_model_observer_does_not_stop_the_remaining_steps() {
+    let callbacks = Arc::new(Mutex::new(Vec::new()));
+    let callback_sink = callbacks.clone();
+    let vm = ComponentVm::<i32>::builder()
+        .name("vm")
+        .model(1)
+        .model_hint(|model| format!("hint:{model}"))
+        .on_model_changed(move |model| callback_sink.lock().unwrap().push(*model))
+        .services(MessageHub::new(), NullDispatcher::new())
+        .build()
+        .unwrap();
+    let hints = Arc::new(Mutex::new(Vec::new()));
+    let hint_sink = hints.clone();
+    let observer = vm.clone();
+    let _subscription = vm.property_changed().subscribe(move |name| {
+        if name == "model" {
+            panic!("local model observer failed");
+        }
+        if name == "modeled_hint" {
+            hint_sink.lock().unwrap().push(observer.modeled_hint());
+        }
+    });
+
+    // A failing local subscriber is isolated on the Rust notification path, so the
+    // assignment returns normally and the remaining steps still run.
+    vm.set_model(2);
+
+    assert_eq!(vm.model(), 2);
+    assert_eq!(vm.modeled_hint(), "hint:2");
+    assert_eq!(*callbacks.lock().unwrap(), vec![2]);
+    assert_eq!(*hints.lock().unwrap(), vec!["hint:2".to_string()]);
+}

@@ -161,9 +161,14 @@ The setter for `Model`:
    message occurs.
 1. If the new value equals the old (`==` semantics per language), no message is
    emitted and no derived properties update.
-1. Otherwise, the field is replaced, `PropertyChangedMessage("Model")` is emitted,
-   `ModeledHint` (see below) is recomputed. `PropertyChangedMessage("ModeledHint")`
-   is emitted only when the recomputed hint differs from the previous hint.
+1. Otherwise, the hinter runs on the new value first; a hinter failure propagates
+   and changes nothing. Then the field and `ModeledHint` (see below) are committed
+   together, `PropertyChangedMessage("Model")` is emitted, and
+   `PropertyChangedMessage("ModeledHint")` is emitted only when the new hint differs
+   from the previous hint. Then `OnModelChanged` runs (§3.2). A nested assignment that
+   runs during the `"Model"` emission makes the outer call skip its `"ModeledHint"`
+   emission and its `OnModelChanged` call. A local-handler failure is held until those
+   steps have run, and then the first failure is raised (ADR-0282).
 
 ### 3.1 `ModeledHint`
 
@@ -180,7 +185,9 @@ If no `ModeledHinter` is configured, `ModeledHint` returns the empty string.
 
 The builder accepts an `OnModelChanged` callback (`(M) -> void`). When the model
 setter accepts a new value, this callback is invoked AFTER the
-`PropertyChangedMessage` is emitted. Use it to wire model-driven side effects.
+`PropertyChangedMessage` is emitted. A nested assignment during that emission
+supersedes the outer call, which then does not invoke it (ADR-0282). Use it to wire
+model-driven side effects.
 
 ### 3.3 Explicit model republish
 
@@ -440,19 +447,20 @@ Chapter 12 §7 holds the `CVM` IDs, §22 the `EXP` IDs, and §30 the `DISP` IDs.
 The table maps each ID to the rules of this chapter, and chapter 12 states the
 behavior of each ID.
 
-| IDs                    | Rules                                                               |
-| ---------------------- | ------------------------------------------------------------------- |
-| `CVM-001`              | §7 construction                                                     |
-| `CVM-002`              | §3 modeled variant                                                  |
-| `CVM-003`              | §4 readonly variant                                                 |
-| `CVM-004`              | §3.1 `ModeledHint`                                                  |
-| `CVM-005`              | §2 members                                                          |
-| `CVM-006`              | §5 built-in commands, §6 selection predicates                       |
-| `CVM-007`..`CVM-009`   | §2.3 dual-channel property notification helper                      |
-| `CVM-010`              | §3.3 explicit model republish                                       |
-| `CVM-011`              | §5 built-in commands, §6.1 `Parent` back-reference                  |
-| `CVM-012`              | §5 built-in commands, `ReconstructCommand` failure channel          |
-| `EXP-001`..`EXP-004`   | §8 `IExpandable` integration                                        |
-| `EXP-006`..`EXP-009`   | §8.1 expansion commands                                             |
-| `DISP-007`..`DISP-013` | §2.2 hub exposure and owned-resource registration (chapter 02 §2.3) |
-| `DISP-014`             | §3 modeled assignment after disposal (chapter 02 §7)                |
+| IDs                    | Rules                                                                   |
+| ---------------------- | ----------------------------------------------------------------------- |
+| `CVM-001`              | §7 construction                                                         |
+| `CVM-002`              | §3 modeled variant                                                      |
+| `CVM-003`              | §4 readonly variant                                                     |
+| `CVM-004`              | §3.1 `ModeledHint`                                                      |
+| `CVM-005`              | §2 members                                                              |
+| `CVM-006`              | §5 built-in commands, §6 selection predicates                           |
+| `CVM-007`..`CVM-009`   | §2.3 dual-channel property notification helper                          |
+| `CVM-010`              | §3.3 explicit model republish                                           |
+| `CVM-011`              | §5 built-in commands, §6.1 `Parent` back-reference                      |
+| `CVM-012`              | §5 built-in commands, `ReconstructCommand` failure channel              |
+| `CVM-013`              | §3 modeled setter commits `Model` and `ModeledHint` together (ADR-0282) |
+| `EXP-001`..`EXP-004`   | §8 `IExpandable` integration                                            |
+| `EXP-006`..`EXP-009`   | §8.1 expansion commands                                                 |
+| `DISP-007`..`DISP-013` | §2.2 hub exposure and owned-resource registration (chapter 02 §2.3)     |
+| `DISP-014`             | §3 modeled assignment after disposal (chapter 02 §7)                    |
