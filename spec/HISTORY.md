@@ -1012,3 +1012,5 @@ v3.30.0 also records that Rust built-in commands refresh from a VM-local status 
 v3.30.0 also clarifies ADR-0058 §3.5 for Rust: one declarative macro generates the constructors and inherent impls of `AggregateVm1` to `AggregateVm6`, with the public surface unchanged (ADR-0295, #1952). No conformance ID is added.
 
 v3.30.0 also states that `AsyncResourceVM` is constructor-only in every flavor, with no builder or `create` factory, and gives Rust an associated constructor `AsyncResourceVm::with_hint` that fixes the presentation hint (ADR-0296, #1589). ARES-001 gains the hint assertion in every flavor; no conformance ID is added.
+
+v3.30.0 also adds `vmx::delegate_vm_node!`, which implements `VmNode`, `PartialEq` and `Eq` for a Rust wrapper view-model by forwarding every method to one field (ADR-0297, #1606). No conformance ID is added.
