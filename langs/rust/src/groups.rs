@@ -13,7 +13,7 @@ use super::{
     VmNode, VmxError, VmxResult,
 };
 use crate::collections::into_item;
-use crate::components::{BuilderLifecycleHook, ComponentCommands};
+use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
 use crate::selection_inputs::membership_section;
 use crate::{TreeNode, TreeNodeRef};
 
@@ -38,7 +38,7 @@ type ChildrenFactory<T> = Arc<dyn Fn() -> Vec<T> + Send + Sync>;
 /// This residual of #1925 is documented here and is not changed.
 pub struct GroupVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     core: ComponentCore<D>,
-    commands: Arc<ComponentCommands>,
+    commands: Arc<LazyCommands>,
     items: ObservableList<T>,
     ownership: ParentRegistration,
     auto_construct_on_add: Arc<Mutex<bool>>,
@@ -83,6 +83,52 @@ impl<T: VmNode> GroupVm<T, NullDispatcher> {
 }
 
 impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
+    /// Builds the group's baseline command set on its first read (#2504).
+    fn baseline_commands(&self) -> ComponentCommands {
+        let table = Arc::downgrade(&self.commands);
+        let destruct_order = self.destruct_order;
+        let command_core = self.core.clone();
+        let items = self.items.clone();
+        let ownership = self.ownership.handle();
+        let alive = {
+            let table = Arc::downgrade(&self.commands);
+            let ownership = ownership.clone();
+            move || table.strong_count() > 0 && ownership.is_alive()
+        };
+        let population = Arc::clone(&self.population);
+        let auto_construct_on_add = Arc::clone(&self.auto_construct_on_add);
+        let late_starts = self.late_starts.clone();
+        let dispose_requested = Arc::clone(&self.dispose_requested);
+        let membership_gate = Arc::clone(&self.membership_gate);
+        let membership_transaction_active = Arc::clone(&self.membership_transaction_active);
+        let membership_transaction_control = Arc::clone(&self.membership_transaction_control);
+        ComponentCommands::with_liveness(&self.core, alive, move || {
+            let (Some(commands), Some(ownership)) = (table.upgrade(), ownership.registration())
+            else {
+                return Ok(());
+            };
+            let group = Self {
+                core: command_core.clone(),
+                commands,
+                items: items.clone(),
+                ownership,
+                auto_construct_on_add: Arc::clone(&auto_construct_on_add),
+                destruct_order,
+                late_starts: late_starts.clone(),
+                dispose_requested: Arc::clone(&dispose_requested),
+                membership_gate: Arc::clone(&membership_gate),
+                membership_transaction_active: Arc::clone(&membership_transaction_active),
+                membership_transaction_control: Arc::clone(&membership_transaction_control),
+                population: Arc::clone(&population),
+            };
+            group.reconstruct()
+        })
+    }
+
+    fn commands_set(&self) -> ComponentCommands {
+        self.commands.get_or_build(|| self.baseline_commands())
+    }
+
     /// Creates an empty group with explicit message and dispatch services.
     pub fn with_services(name: impl Into<String>, hub: MessageHub, dispatcher: D) -> Self {
         Self::with_destruct_order(name, hub, dispatcher, ChildOrder::Insertion)
@@ -183,51 +229,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
         let auto_construct_on_add = Arc::new(Mutex::new(false));
         let late_starts = LateStarts::new(Arc::clone(&membership_gate));
         let population = Arc::new(Mutex::new(None));
-        // The command runs the full `reconstruct()` (spec/05 §5), so a fix to
-        // the walk lands in one place. The command table and the ownership
-        // registration are held weakly, so the stored command can keep
-        // neither its container alive nor that container registered as its
-        // children's parent. Its predicate checks the same handles, so a
-        // command that outlives its container is disabled (#1483).
-        let commands = Arc::new_cyclic(|table| {
-            let table = table.clone();
-            let command_core = core.clone();
-            let items = items.clone();
-            let ownership = ownership.handle();
-            let alive = {
-                let table = table.clone();
-                let ownership = ownership.clone();
-                move || table.strong_count() > 0 && ownership.is_alive()
-            };
-            let population = Arc::clone(&population);
-            let auto_construct_on_add = Arc::clone(&auto_construct_on_add);
-            let late_starts = late_starts.clone();
-            let dispose_requested = Arc::clone(&dispose_requested);
-            let membership_gate = Arc::clone(&membership_gate);
-            let membership_transaction_active = Arc::clone(&membership_transaction_active);
-            let membership_transaction_control = Arc::clone(&membership_transaction_control);
-            ComponentCommands::with_liveness(&core, alive, move || {
-                let (Some(commands), Some(ownership)) = (table.upgrade(), ownership.registration())
-                else {
-                    return Ok(());
-                };
-                let group = Self {
-                    core: command_core.clone(),
-                    commands,
-                    items: items.clone(),
-                    ownership,
-                    auto_construct_on_add: Arc::clone(&auto_construct_on_add),
-                    destruct_order,
-                    late_starts: late_starts.clone(),
-                    dispose_requested: Arc::clone(&dispose_requested),
-                    membership_gate: Arc::clone(&membership_gate),
-                    membership_transaction_active: Arc::clone(&membership_transaction_active),
-                    membership_transaction_control: Arc::clone(&membership_transaction_control),
-                    population: Arc::clone(&population),
-                };
-                group.reconstruct()
-            })
-        });
+        let commands = Arc::new(LazyCommands::default());
         Self {
             core,
             commands,
@@ -1079,27 +1081,27 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
 
     /// Returns the stable command that selects this group through its parent.
     pub fn select_command(&self) -> RelayCommand {
-        self.commands.select()
+        self.commands_set().select()
     }
 
     /// Returns the stable command that deselects this group through its parent.
     pub fn deselect_command(&self) -> RelayCommand {
-        self.commands.deselect()
+        self.commands_set().deselect()
     }
 
     /// Returns the inert baseline next-sibling command.
     pub fn select_next_command(&self) -> RelayCommand {
-        self.commands.select_next()
+        self.commands_set().select_next()
     }
 
     /// Returns the inert baseline previous-sibling command.
     pub fn select_previous_command(&self) -> RelayCommand {
-        self.commands.select_previous()
+        self.commands_set().select_previous()
     }
 
     /// Returns the stable command that reconstructs the group and its children.
     pub fn reconstruct_command(&self) -> RelayCommand {
-        self.commands.reconstruct()
+        self.commands_set().reconstruct()
     }
 }
 

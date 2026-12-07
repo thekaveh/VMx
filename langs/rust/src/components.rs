@@ -33,6 +33,58 @@ pub enum ViewModelType {
     Composite,
 }
 
+/// The built-in command set of a view-model, built on its first read (#2504).
+///
+/// A set first built after `dispose` is disposed at once, so it holds no
+/// subscription; a read after disposal returns the same disposed set.
+#[derive(Default)]
+pub(crate) struct LazyCommands {
+    state: Mutex<LazyCommandsState>,
+}
+
+#[derive(Default)]
+struct LazyCommandsState {
+    commands: Option<ComponentCommands>,
+    disposed: bool,
+}
+
+impl LazyCommands {
+    /// Returns the set, building it with `build` on the first read.
+    pub(crate) fn get_or_build(
+        &self,
+        build: impl FnOnce() -> ComponentCommands,
+    ) -> ComponentCommands {
+        let mut state = lock(&self.state);
+        if let Some(commands) = &state.commands {
+            return commands.clone();
+        }
+        let commands = build();
+        if state.disposed {
+            commands.dispose();
+        }
+        state.commands = Some(commands.clone());
+        commands
+    }
+
+    /// Reports whether the set has been built (test-only).
+    #[cfg(all(test, feature = "test-seams"))]
+    pub(crate) fn is_built(&self) -> bool {
+        lock(&self.state).commands.is_some()
+    }
+
+    /// Marks the slot disposed and disposes a built set after releasing the lock.
+    pub(crate) fn dispose(&self) {
+        let built = {
+            let mut state = lock(&self.state);
+            state.disposed = true;
+            state.commands.clone()
+        };
+        if let Some(commands) = built {
+            commands.dispose();
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ComponentCommands {
     select: RelayCommand,
@@ -503,7 +555,7 @@ pub struct ComponentVm<M = (), D: Dispatcher = NullDispatcher> {
     on_model_changed: Option<ModelChangedCallback<M>>,
     view_model_type: ViewModelType,
     /// `None` only for a component built by `with_model_without_commands`.
-    commands: Option<ComponentCommands>,
+    commands: Option<Arc<LazyCommands>>,
     walks: Arc<MemberWalks<D>>,
 }
 
@@ -538,11 +590,8 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     pub fn with_model(name: impl Into<String>, model: M, hub: MessageHub, dispatcher: D) -> Self {
         let core = ComponentCore::new(name, hub, dispatcher);
         let walks = Arc::new(MemberWalks::new());
-        let (command_core, command_walks) = (core.clone(), Arc::clone(&walks));
-        let commands = ComponentCommands::new(&core, move || {
-            reconstruct_component(&command_core, &command_walks)
-        });
-        Self::assemble(core, model, walks, Some(commands))
+        // The command set is built on its first read (#2504).
+        Self::assemble(core, model, walks, Some(Arc::new(LazyCommands::default())))
     }
 
     /// Creates a modeled component that builds no command set, so it adds no
@@ -564,7 +613,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         core: ComponentCore<D>,
         model: M,
         walks: Arc<MemberWalks<D>>,
-        commands: Option<ComponentCommands>,
+        commands: Option<Arc<LazyCommands>>,
     ) -> Self {
         Self {
             core,
@@ -1031,10 +1080,18 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         self.core.parent_id()
     }
 
-    fn commands(&self) -> &ComponentCommands {
-        self.commands
+    fn commands(&self) -> ComponentCommands {
+        let lazy = self
+            .commands
             .as_ref()
-            .expect("a component built without commands has no command accessors")
+            .expect("a component built without commands has no command accessors");
+        lazy.get_or_build(|| {
+            let command_core = self.core.clone();
+            let command_walks = Arc::clone(&self.walks);
+            ComponentCommands::new(&self.core, move || {
+                reconstruct_component(&command_core, &command_walks)
+            })
+        })
     }
 
     /// Returns the stable command that selects this component through its parent.
@@ -1729,4 +1786,27 @@ impl<M: Clone + PartialEq + Send + 'static> ComponentVmOptions<M> {
 fn unit_model<M: 'static>() -> Option<M> {
     let unit: Box<dyn Any> = Box::new(());
     unit.downcast::<M>().ok().map(|model| *model)
+}
+
+#[cfg(all(test, feature = "test-seams"))]
+mod lazy_command_tests {
+    use super::*;
+    use crate::MessageHub;
+
+    #[test]
+    fn a_component_builds_its_commands_on_first_read() {
+        let hub = MessageHub::new();
+        let vm = ComponentVm::with_model("note", (), hub.clone(), NullDispatcher::new());
+        let slot = vm
+            .commands
+            .as_ref()
+            .expect("a component has a command slot");
+        assert_eq!(hub.subscriber_count_for_testing(), 0);
+        assert!(!slot.is_built());
+
+        let _ = vm.select_command();
+
+        assert!(slot.is_built());
+        assert_eq!(hub.subscriber_count_for_testing(), 0);
+    }
 }
