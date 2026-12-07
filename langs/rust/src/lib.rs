@@ -23,6 +23,7 @@ mod component_family;
 mod aggregate_change_stream;
 mod async_resource_vm;
 mod async_value;
+mod node_delegation;
 mod value_stream;
 mod wait_for_graph;
 pub use aggregate_change_stream::{

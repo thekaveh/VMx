@@ -85,8 +85,9 @@ complete their two-phase transition synchronously.
 Containers stay Constructing or Destructing until their background children
 settle, so a container call can return `Ok` while the container is transient.
 A child failure rolls the container back and arrives on its
-`background_errors()` stream. Wrapper nodes should forward
-`VmNode::when_lifecycle_settled`.
+`background_errors()` stream. Wrapper nodes implement `VmNode` with
+`vmx::delegate_vm_node!(Wrapper => field)`, which forwards every method, including
+`when_lifecycle_settled`.
 
 Without background children, reconstruct remains a synchronous
 destruct/construct operation. A rejected background or foreground scheduling

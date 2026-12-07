@@ -119,6 +119,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 - `AsyncResourceCleanup<T>` names the cleanup type of `AsyncResourceVm::with_options`
   (#2562).
 
+- `delegate_vm_node!` implements `VmNode`, `PartialEq` and `Eq` for wrapper view-models by forwarding to one field (ADR-0297, #1606).
+
 ### Changed
 
 - A trigger emission of `RelayCommand` now names the sender `RelayCommand`, as a raise does (was `RelayCommandBuilder`). `RelayCommand` and `RelayCommandOf` share one internal core, and the `can_execute_changed` message is built in one function (#1932).
