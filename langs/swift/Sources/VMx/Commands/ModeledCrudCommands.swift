@@ -67,12 +67,22 @@ public final class ModeledCrudCommands<VM: AnyObject> {
 
         innerRelays = [create, update, remove]
 
+        // The prompt names the item current when it opens; a later selection change skips the action (spec/06 §7, ADR-0283).
+        func bind(_ confirm: @escaping () async throws -> Bool) -> () async throws -> Bool {
+            return {
+                let target = current()
+                let approved = try await confirm()
+                guard approved, let target else { return false }
+                return current() === target
+            }
+        }
+
         createNewCommand = create
         updateCurrentCommand = confirmUpdate.map { gate in
-            ConfirmationDecoratorCommand(update, confirm: gate)
+            ConfirmationDecoratorCommand(update, confirm: bind(gate))
         } ?? update
         deleteCurrentCommand = confirmDelete.map { gate in
-            ConfirmationDecoratorCommand(remove, confirm: gate)
+            ConfirmationDecoratorCommand(remove, confirm: bind(gate))
         } ?? remove
     }
 

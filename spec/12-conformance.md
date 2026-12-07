@@ -2924,6 +2924,20 @@ that calls `p.Remove(W)` and records the error
 **Then** the batch's `Reset` and its hub message wait until the add's transaction ends, and are
 published after the add's own `CollectionChanged` and hub message
 
+### COMP-056 — A confirmed Update or Delete runs only on the confirmed item
+
+**Given** a `ModeledCrudCommands` whose `current` returns `A`, with a confirm
+delegate for Update or for Delete that records `current()` and waits on a gate
+**When** the awaited action starts, the selection changes to `B`, and the gate
+resolves `true`
+**Then** the delegate recorded `A`, and the action did not run
+**And** with an unchanged selection, an approved Delete runs on `A` (`COMP-024`)
+
+TypeScript reports a failing confirm delegate through rxjs; the confirmed item is
+still the one named when the prompt opened.
+
+> Spec: `06-composite-vm.md` §7, ADR-0283.
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change

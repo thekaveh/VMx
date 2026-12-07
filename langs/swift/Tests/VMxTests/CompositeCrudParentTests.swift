@@ -2,7 +2,7 @@
 // CompositeCrudParentTests.swift
 //
 // Conformance IDs: COMP-019, COMP-020, COMP-021, COMP-022, COMP-023,
-//                  and also COMP-024, COMP-027.
+//                  and also COMP-024, COMP-027, COMP-056.
 // See spec/06-composite-vm.md §7 (Modeled CRUD + parent reference) and ADR-0016.
 //
 // NOTE: `swift test` cannot run on a CommandLineTools-only host (no XCTest
@@ -34,6 +34,25 @@ private final class VMRecorder {
 private final class CurrentHolder {
     var value: TestVM?
     init(_ v: TestVM? = nil) { value = v }
+}
+
+/// One confirm prompt driven by a test: `opened` yields when the prompt opens,
+/// and `answers` delivers the test's answer. Both streams buffer, so the
+/// prompt and the test may reach their steps in either order.
+private final class PromptGate {
+    let opened: AsyncStream<Void>
+    let answers: AsyncStream<Bool>
+    let openedSink: AsyncStream<Void>.Continuation
+    let answerSink: AsyncStream<Bool>.Continuation
+
+    init() {
+        var openedSink: AsyncStream<Void>.Continuation?
+        opened = AsyncStream { openedSink = $0 }
+        var answerSink: AsyncStream<Bool>.Continuation?
+        answers = AsyncStream { answerSink = $0 }
+        self.openedSink = openedSink!
+        self.answerSink = answerSink!
+    }
 }
 
 // ── Test class ────────────────────────────────────────────────────────────────
@@ -159,6 +178,64 @@ final class CompositeCrudParentTests: XCTestCase {
         XCTAssertTrue(recorderYes.calls.first === vm,
             "confirm→true: deleteCurrent must receive the current() VM")
         crudYes.dispose()
+    }
+
+    // MARK: — Confirmed selection (COMP-056)
+
+    /// COMP-056 — a selection change while confirming skips the action.
+    /// Update and Delete each record `a` as the prompt opens, see `b` current
+    /// when the prompt is approved, and so run no action.
+    func testCOMP056SelectionChangeWhileConfirmingSkipsTheAction() async throws {
+        let a = TestVM()
+        let b = TestVM()
+        for updateOperation in [true, false] {
+            let operation = updateOperation ? "Update" : "Delete"
+            let result = try await runSelectionChangeWhileConfirming(
+                updateOperation: updateOperation, from: a, to: b)
+            XCTAssertEqual(result.asked.count, 1,
+                "\(operation): the prompt must record the item current when it opened")
+            XCTAssertTrue(result.asked.first === a,
+                "\(operation): the prompt must record A, the item current when it opened")
+            XCTAssertTrue(result.acted.isEmpty,
+                "\(operation): the selection changed while the prompt was open, so no action must run")
+        }
+    }
+
+    /// Starts a confirmed Update (`updateOperation`) or Delete with `from` current,
+    /// moves the selection to `to` while the prompt is open, then approves.
+    /// Returns what the prompt recorded and what the action received.
+    private func runSelectionChangeWhileConfirming(
+        updateOperation: Bool, from a: TestVM, to b: TestVM
+    ) async throws -> (asked: [TestVM], acted: [TestVM]) {
+        let holder = CurrentHolder(a)
+        let asked = VMRecorder()
+        let acted = VMRecorder()
+        let prompt = PromptGate()
+        let confirm: () async throws -> Bool = {
+            if let named = holder.value { asked.record(named) }
+            prompt.openedSink.yield(())
+            for await answer in prompt.answers { return answer }
+            return false
+        }
+        let crud = ModeledCrudCommands<TestVM>(
+            current: { holder.value },
+            createNew: { },
+            updateCurrent: { acted.record($0) },
+            deleteCurrent: { acted.record($0) },
+            confirmUpdate: updateOperation ? confirm : nil,
+            confirmDelete: updateOperation ? nil : confirm
+        )
+        let command = updateOperation ? crud.updateCurrentCommand : crud.deleteCurrentCommand
+        let decorator = command as! ConfirmationDecoratorCommand
+
+        let running = Task { try await decorator.executeAsync() }
+        var opened = prompt.opened.makeAsyncIterator()
+        _ = await opened.next()          // the prompt is open and has recorded `from`
+        holder.value = b                 // the selection moves while the prompt is open
+        prompt.answerSink.yield(true)    // the user approves
+        try await running.value
+        crud.dispose()
+        return (asked.calls, acted.calls)
     }
 
     // MARK: — Parent reference (COMP-027)

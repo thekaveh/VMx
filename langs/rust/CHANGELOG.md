@@ -109,6 +109,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 - `CMD-021` disposal step and `NOTIF-023` conformance tests (#1847).
 
+- **Breaking:** `ModeledCrudCommands` and its confirmation helper require `VM: PartialEq`. A confirmed Update or Delete runs only on the item that was current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
+
 ### Removed
 
 - `NotificationVm::advance_by_ms` and `ConfirmationVm::advance_by_ms`. Advance
