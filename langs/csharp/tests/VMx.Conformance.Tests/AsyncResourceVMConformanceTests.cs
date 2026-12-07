@@ -37,6 +37,18 @@ public sealed class AsyncResourceVMConformanceTests
         vm.CancelCommand.CanExecute(null).Should().BeFalse();
     }
 
+    [Fact, Trait("Conformance", "ARES-001")]
+    public void ARES_001_Construction_Hint()
+    {
+        using var hub = new MessageHub();
+        var plain = new AsyncResourceVM<int>("plain", _ => Task.FromResult(1), hub, new TestDispatcher());
+        var hinted = new AsyncResourceVM<int>(
+            "hinted", _ => Task.FromResult(1), hub, new TestDispatcher(), hint: "Orders");
+
+        plain.Hint.Should().Be("");
+        hinted.Hint.Should().Be("Orders");
+    }
+
     [Fact, Trait("Conformance", "ARES-002")]
     public async Task ARES_002_Success_Publishes_Ordinary_State_Pairs()
     {

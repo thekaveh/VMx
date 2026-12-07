@@ -17,6 +17,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `ARES-001` tests assert the construction hint (ADR-0296, #1589). This flavor already behaved this way.
+
 - `CMD-024` structural test: a Swift predicate cannot throw (ADR-0293).
 
 - `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).

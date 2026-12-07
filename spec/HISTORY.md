@@ -1010,3 +1010,5 @@ v3.30.0 also makes a raising command predicate a MUST rule (`CanExecute` returns
 v3.30.0 also records that Rust built-in commands refresh from a VM-local status trigger instead of a hub subscription (ADR-0294, #1608); they now notify inside a hub batch and on a null hub, as in the other flavors.
 
 v3.30.0 also clarifies ADR-0058 §3.5 for Rust: one declarative macro generates the constructors and inherent impls of `AggregateVm1` to `AggregateVm6`, with the public surface unchanged (ADR-0295, #1952). No conformance ID is added.
+
+v3.30.0 also states that `AsyncResourceVM` is constructor-only in every flavor, with no builder or `create` factory, and gives Rust an associated constructor `AsyncResourceVm::with_hint` that fixes the presentation hint (ADR-0296, #1589). ARES-001 gains the hint assertion in every flavor; no conformance ID is added.

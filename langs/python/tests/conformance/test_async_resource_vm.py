@@ -1286,3 +1286,19 @@ async def _settled(vm: AsyncResourceVM[int]) -> None:
     """Wait until the load command's run has finished (admitted runs report executing)."""
     while vm.load_command.is_executing:
         await asyncio.sleep(0.01)
+
+
+@pytest.mark.conformance("ARES-001")
+def test_ares_001_construction_hint() -> None:
+    async def loader() -> int:
+        return 1
+
+    plain = AsyncResourceVM(
+        name="plain", loader=loader, hub=MessageHub(), dispatcher=NULL_DISPATCHER
+    )
+    hinted = AsyncResourceVM(
+        name="hinted", loader=loader, hub=MessageHub(), dispatcher=NULL_DISPATCHER, hint="Orders"
+    )
+
+    assert plain.hint == ""
+    assert hinted.hint == "Orders"

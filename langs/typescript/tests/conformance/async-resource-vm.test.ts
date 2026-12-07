@@ -53,6 +53,27 @@ async function flush(): Promise<void> {
 
 describe("AsyncResourceVM conformance", () => {
   describe("ARES-001", () => {
+    it("keeps the construction hint", () => {
+      const hub = new MessageHub();
+      const loader = () => Promise.resolve(1);
+      const plain = new AsyncResourceVM<number>({
+        name: "plain",
+        hub,
+        dispatcher: NullDispatcher.INSTANCE,
+        loader,
+      });
+      const hinted = new AsyncResourceVM<number>({
+        name: "hinted",
+        hub,
+        dispatcher: NullDispatcher.INSTANCE,
+        loader,
+        hint: "Orders",
+      });
+
+      expect(plain.hint).toBe("");
+      expect(hinted.hint).toBe("Orders");
+    });
+
     it("starts idle without invoking the loader and exposes exact command eligibility", () => {
       const hub = new MessageHub();
       const stateNotifications: string[] = [];

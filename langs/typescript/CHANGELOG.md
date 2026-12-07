@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ARES-001` tests assert the construction hint (ADR-0296, #1589). This flavor already behaved this way.
+
 - `CMD-024` conformance test: a raising predicate makes `CanExecute` return `false` (ADR-0293).
 
 - `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
