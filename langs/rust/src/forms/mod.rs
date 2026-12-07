@@ -8,6 +8,7 @@ use super::{
     NullDispatcher, NullMessageHub, OnceLock, Ordering, RelayCommand, RelayCommandBuilder,
     ThreadId, VmxError, VmxResult, Weak,
 };
+use crate::commands::can_execute_changed_message;
 
 type FormPersister<M> = Arc<dyn Fn(&M) -> VmxResult<()> + Send + Sync>;
 type FormSnapshotter<M> = Arc<dyn Fn(&M) -> M + Send + Sync>;
@@ -2102,11 +2103,11 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         if *lock(&self.disposed) {
             return;
         }
-        self.approve_can_execute_changed.send(Message::Custom {
-            sender_id: self.component.id(),
-            sender_name: self.component.name(),
-            name: "can_execute_changed".to_string(),
-        });
+        self.approve_can_execute_changed
+            .send(can_execute_changed_message(
+                self.component.id(),
+                &self.component.name(),
+            ));
     }
 }
 
