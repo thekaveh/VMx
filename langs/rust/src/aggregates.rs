@@ -2728,6 +2728,10 @@ macro_rules! impl_fixed_aggregate_baseline {
             }
 
             /// Replaces the hook invoked during aggregate construction.
+            ///
+            /// The closure is released when disposal completes, and a closure set after that is
+            /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+            /// alive until `dispose()`.
             pub fn on_construct<F>(&self, hook: F)
             where
                 F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -2739,6 +2743,10 @@ macro_rules! impl_fixed_aggregate_baseline {
             }
 
             /// Replaces the hook invoked during aggregate destruction.
+            ///
+            /// The closure is released when disposal completes, and a closure set after that is
+            /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+            /// alive until `dispose()`.
             pub fn on_destruct<F>(&self, hook: F)
             where
                 F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -2750,6 +2758,10 @@ macro_rules! impl_fixed_aggregate_baseline {
             }
 
             /// Replaces the hook invoked during aggregate disposal.
+            ///
+            /// The closure is released when disposal completes, and a closure set after that is
+            /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+            /// alive until `dispose()`.
             pub fn on_dispose<F>(&self, hook: F)
             where
                 F: FnMut() -> VmxResult<()> + Send + 'static,

@@ -104,6 +104,8 @@ hook with a closure returning `VmxResult<()>`. `HierarchicalVm`,
   terminal work. Long-lived resources SHOULD use the owned-resource helper in
   §2.3 when their cleanup fits an accepted resource shape.
 
+A Rust view-model releases its stored hooks, and a Rust `CompositeVm` its current selector and current-changed callback, when disposal completes; a closure set after that is dropped. A hook may therefore capture a clone of its own view-model: `dispose()` breaks the reference cycle (ADR-0289).
+
 The hooks preserve the per-construct vs. long-lived cleanup split without two
 public bags (ADR-0041, refined by ADR-0090). The container VMs of §6 and §7 use
 them to drive their child construct/destruct/dispose cascades. A leaf

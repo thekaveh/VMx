@@ -3867,12 +3867,22 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     pub(crate) fn set_hook(&self, operation: LifecycleOperation, hook: Hook) {
-        let mut inner = lock(&self.inner);
-        match operation {
-            LifecycleOperation::Construct => inner.on_construct = Some(hook),
-            LifecycleOperation::Destruct => inner.on_destruct = Some(hook),
-            LifecycleOperation::Dispose => inner.on_dispose = Some(hook),
-        }
+        // A hook set after disposal completes is dropped after the lock is
+        // released (ADR-0289): its captures may run `Drop` code.
+        let rejected = {
+            let mut inner = lock(&self.inner);
+            if inner.disposal_complete {
+                Some(hook)
+            } else {
+                match operation {
+                    LifecycleOperation::Construct => inner.on_construct = Some(hook),
+                    LifecycleOperation::Destruct => inner.on_destruct = Some(hook),
+                    LifecycleOperation::Dispose => inner.on_dispose = Some(hook),
+                }
+                None
+            }
+        };
+        drop(rejected);
     }
 
     pub(crate) fn transition(&self, operation: LifecycleOperation) -> VmxResult<()> {
@@ -6056,8 +6066,26 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     fn complete_disposal(&self) {
-        lock(&self.inner).disposal_complete = true;
+        // Release the stored hooks once disposal completes (ADR-0289). They are
+        // dropped after the lock is released, because their captures may run
+        // `Drop` code.
+        let hooks = {
+            let mut inner = lock(&self.inner);
+            inner.disposal_complete = true;
+            (
+                inner.on_construct.take(),
+                inner.on_destruct.take(),
+                inner.on_dispose.take(),
+            )
+        };
+        drop(hooks);
         self.run_terminal_cleanups();
+    }
+
+    /// Reports whether disposal has completed, so a setter can drop a closure
+    /// that it stored concurrently with the terminal release (ADR-0289).
+    pub(crate) fn is_disposal_complete(&self) -> bool {
+        lock(&self.inner).disposal_complete
     }
 
     fn run_terminal_cleanups(&self) {

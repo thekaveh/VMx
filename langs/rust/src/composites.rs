@@ -875,6 +875,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     }
 
     /// Replaces the hook invoked during composite construction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -884,6 +888,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     }
 
     /// Replaces the hook invoked during composite destruction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -893,6 +901,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     }
 
     /// Replaces the hook invoked during composite disposal.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -1577,19 +1589,35 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     }
 
     /// Sets the selector applied after children construct.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn set_current_selector<F>(&self, selector: F)
     where
         F: Fn(Vec<T>) -> Option<T> + Send + Sync + 'static,
     {
         replace_locked(&self.current_selector, Some(Arc::new(selector)));
+        // Storing first and re-checking afterwards closes the race with a
+        // concurrent dispose (ADR-0289).
+        if self.core.is_disposal_complete() {
+            replace_locked(&self.current_selector, None);
+        }
     }
 
     /// Sets the callback invoked after effective current changes.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_current_changed<F>(&self, callback: F)
     where
         F: Fn(Option<T>) + Send + Sync + 'static,
     {
         replace_locked(&self.on_current_changed, Some(Arc::new(callback)));
+        if self.core.is_disposal_complete() {
+            replace_locked(&self.on_current_changed, None);
+        }
     }
 
     /// Coalesces child-collection notifications produced by `action`.
@@ -1755,6 +1783,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         let snapshot: Vec<T> = snapshot.into_iter().map(into_item).collect();
         let children = self.destruct_order.arrange(snapshot);
         let commands = self.commands.clone();
+        // The selector and the callback are released with the terminal cleanups,
+        // so a closure that captures this composite does not keep it alive (ADR-0289).
+        let selector = Arc::clone(&self.current_selector);
+        let changed = Arc::clone(&self.on_current_changed);
         self.core.dispose_container_then(
             Box::new(move || {
                 let mut first_failure = None;
@@ -1763,7 +1795,11 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 }
                 first_failure
             }),
-            move || commands.dispose(),
+            move || {
+                commands.dispose();
+                replace_locked(&selector, None);
+                replace_locked(&changed, None);
+            },
         )
     }
 
@@ -2754,6 +2790,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     /// [`CompositeVm::on_construct`] does, before the children are projected
     /// and constructed (spec/06 §5). The hook must not capture this composite
     /// (#750).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -2764,6 +2804,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     /// Replaces the hook invoked during destruction, including the destruct
     /// phase of `reconstruct` (spec/02 §2.2, ADR-0203). The hook must not
     /// capture this composite (#750).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -2773,6 +2817,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
 
     /// Replaces the hook invoked during disposal (spec/02 §2.2, ADR-0203).
     /// The hook must not capture this composite (#750).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,

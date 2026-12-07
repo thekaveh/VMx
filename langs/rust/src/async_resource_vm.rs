@@ -406,6 +406,10 @@ where
     }
 
     /// Replaces the hook invoked during construction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -414,6 +418,10 @@ where
     }
 
     /// Replaces the hook invoked during destruction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -422,11 +430,26 @@ where
     }
 
     /// Replaces the hook invoked during disposal.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
     {
-        lock(&self.inner.machine).dispose_hook = Some(Arc::new(Mutex::new(hook)));
+        let hook: DisposeHook = Arc::new(Mutex::new(hook));
+        // A hook set after disposal is dropped after the lock is released (ADR-0289).
+        let rejected: Option<DisposeHook> = {
+            let mut machine = lock(&self.inner.machine);
+            if machine.disposed {
+                Some(hook)
+            } else {
+                machine.dispose_hook = Some(hook);
+                None
+            }
+        };
+        drop(rejected);
     }
 
     /// Transitions the component to constructed state without starting a load.
@@ -580,7 +603,7 @@ where
                 machine.teardown = Some(ResourceTeardown {
                     operation,
                     accepted: owned_value(stable),
-                    dispose_hook: machine.dispose_hook.clone(),
+                    dispose_hook: machine.dispose_hook.take(),
                 });
             }
         }
