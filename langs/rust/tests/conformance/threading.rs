@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use super::bounded_wait::within_timeout;
 use vmx::{
-    Command, ComponentVm, CompositeVm, ConstructionStatus, DefaultDispatcher, Dispatcher,
-    ManualDispatcher, Message, MessageHub, ReadonlyComponentVm,
+    ComponentVm, CompositeVm, ConstructionStatus, DefaultDispatcher, Dispatcher, ManualDispatcher,
+    Message, MessageHub, ReadonlyComponentVm,
 };
 
 /// The bound on every drain wait in this file.

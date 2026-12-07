@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(feature = "test-seams")]
 use vmx::wait_registered_for_testing;
-use vmx::{Command, FormVm, Subscription, VmxError};
+use vmx::{FormVm, Subscription, VmxError};
 
 /// The hang guard of every wait in this file.
 const BOUND: Duration = Duration::from_secs(10);

@@ -14,8 +14,8 @@ use std::thread;
 use std::time::Duration;
 
 use vmx::{
-    ApprovalSubscription, Command, FormVm, FormVmBuilder, Message, MessageHub, Subscription,
-    VmxError, VmxResult,
+    ApprovalSubscription, FormVm, FormVmBuilder, Message, MessageHub, Subscription, VmxError,
+    VmxResult,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);

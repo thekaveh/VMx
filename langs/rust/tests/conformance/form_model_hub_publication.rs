@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use vmx::{Command, FormVm, Message, MessageHub};
+use vmx::{FormVm, Message, MessageHub};
 
 /// FORM-030 — unequal assignment publishes one settled model hub message.
 #[test]

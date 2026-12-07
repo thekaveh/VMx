@@ -17,8 +17,7 @@ use std::thread;
 use std::time::Duration;
 
 use vmx::{
-    ApprovalSubscription, Command, FormVm, FormVmBuilder, Message, MessageHub, Subscription,
-    VmxError,
+    ApprovalSubscription, FormVm, FormVmBuilder, Message, MessageHub, Subscription, VmxError,
 };
 
 // The cross-thread case observes the wait-for graph through a test seam.

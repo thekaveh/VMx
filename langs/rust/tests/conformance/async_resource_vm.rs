@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use vmx::{
-    AsyncResourceRetention, AsyncResourceState, AsyncResourceStatus, AsyncResourceVm, Command,
-    CompositeVm, ConstructionStatus, ManualDispatcher, Message, MessageHub, NullDispatcher,
-    TreeNode, VmNode, VmxError, VmxResult,
+    AsyncResourceRetention, AsyncResourceState, AsyncResourceStatus, AsyncResourceVm, CompositeVm,
+    ConstructionStatus, ManualDispatcher, Message, MessageHub, NullDispatcher, TreeNode, VmNode,
+    VmxError, VmxResult,
 };
 
 type ResultChannel = (Sender<VmxResult<i32>>, Receiver<VmxResult<i32>>);

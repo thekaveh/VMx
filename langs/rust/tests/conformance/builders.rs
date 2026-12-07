@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    ChildOrder, Command, ComponentVm, ComponentVmOptions, CompositeVm, CompositeVmOptions, GroupVm,
+    ChildOrder, ComponentVm, ComponentVmOptions, CompositeVm, CompositeVmOptions, GroupVm,
     GroupVmOptions, Message, MessageHub, NullDispatcher, RelayCommand, ViewModelType,
 };
 

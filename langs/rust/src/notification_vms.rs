@@ -534,7 +534,7 @@ impl ConfirmationVm {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Command, NotificationType, VirtualTimeScheduler};
+    use crate::{NotificationType, VirtualTimeScheduler};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn posted(kind: NotificationType) -> (NotificationHub, Notification) {

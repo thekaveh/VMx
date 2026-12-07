@@ -4,9 +4,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use vmx::{
-    CollectionChangeAction, Command, ConstructionStatus, Dispatcher, ImmediateDispatcher,
-    ManualDispatcher, Message, MessageHub, NullDispatcher, ObservableMembershipSource, VmNode,
-    VmxError,
+    CollectionChangeAction, ConstructionStatus, Dispatcher, ImmediateDispatcher, ManualDispatcher,
+    Message, MessageHub, NullDispatcher, ObservableMembershipSource, VmNode, VmxError,
 };
 
 type Child = vmx::ComponentVm<&'static str>;
@@ -2299,7 +2298,7 @@ mod reentrant_selection {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
-    use vmx::{Command, CompositeVm, Message, VmxResult};
+    use vmx::{CompositeVm, Message, VmxResult};
 
     type Composite = CompositeVm<Child>;
 

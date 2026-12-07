@@ -89,6 +89,7 @@ Representative naming differences:
 | Parameterized command | `RelayCommand<T>`                          | `RelayCommandOf[T]`                | `RelayCommandOf<T>`             | `RelayCommandOf<T>`             | `RelayCommandOf<T>`               |
 | Parameterized builder | `RelayCommand<T>.Builder()`                | `RelayCommandOf.builder()`         | `RelayCommandOf.builder<T>()`   | `RelayCommandOf<T>.builder()`   | `RelayCommandOf::<T>::builder()`  |
 | Trigger setter        | `Triggers(...)`                            | `triggers(...)`                    | `triggers(...)`                 | `triggers(...)`                 | `trigger(...)`                    |
+| Filtered trigger | `Triggers(hub.Messages.Where(...).Select(_ => Unit.Default))` | `triggers(hub.messages.pipe(ops.filter(...)))` | `triggers(hub.messages.pipe(filter(...)))` | `triggers(hub.messages.filter(...).map { _ in () }.eraseToAnyPublisher())` | `trigger_when(hub, filter)` |
 | Imperative raise      | `RaiseCanExecuteChanged()`                 | `raise_can_execute_changed()`      | `raiseCanExecuteChanged()`      | `raiseCanExecuteChanged()`      | `raise_can_execute_changed()`     |
 | Confirm helper        | extension `Confirm(...)`                   | `confirm(...)` helper              | `confirm(...)` helper           | `confirm(...)` helper           | `confirm(...)`                    |
 | Dialog confirm helper | extension `Confirm(dialogService, prompt)` | `confirm_with_dialog_service(...)` | `confirmWithDialogService(...)` | `confirmWithDialogService(...)` | Rust has no dialog-service helper |
@@ -97,8 +98,9 @@ Representative naming differences:
 
 In Rust, the fluent helpers come from the `CommandExt` trait
 (`use vmx::CommandExt;`). Every `Command + Clone + 'static` type implements it.
-`RelayCommand` also has the same methods inherently, so its calls need no
-import.
+`RelayCommand`, `CompositeCommand`, `DecoratorCommand` and
+`ConfirmationDecoratorCommand` also have `can_execute` and `execute` inherently,
+so their calls need no import.
 
 A command that is not `Clone`, or an `Arc<dyn Command>`, uses the helpers
 through an `Arc`. Pass `NO_PREDICATE` or `NO_HOOK` for an absent `wrap_with`

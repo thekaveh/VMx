@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use vmx::{
-    AsyncRelayCommand, Command, ComponentVm, ForwardingComponentVm, MessageHub, NullDispatcher,
+    AsyncRelayCommand, ComponentVm, ForwardingComponentVm, MessageHub, NullDispatcher,
     ReadonlyComponentVm, RelayCommand, RelayCommandOf, SearchableState, VirtualTimeScheduler,
 };
 
