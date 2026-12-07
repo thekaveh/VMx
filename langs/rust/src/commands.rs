@@ -171,6 +171,10 @@ pub trait CommandOf<T>: Send + Sync {
     fn can_execute(&self, parameter: &T) -> bool;
     /// Executes the command with `parameter` when admitted.
     fn execute(&self, parameter: T);
+    /// Returns the hub that announces eligibility changes.
+    fn can_execute_changed(&self) -> MessageHub {
+        NullMessageHub::hub()
+    }
 }
 
 /// How a relay command runs an admitted execution.
@@ -322,7 +326,7 @@ type CommandPredicate = Arc<dyn Fn() -> bool + Send + Sync + 'static>;
 struct RelayCore {
     disposed: Arc<Mutex<bool>>,
     can_execute_changed: MessageHub,
-    _trigger_subscriptions: Arc<Vec<Subscription>>,
+    trigger_subscriptions: Arc<Mutex<Vec<Subscription>>>,
     sender_name: &'static str,
 }
 
@@ -335,7 +339,7 @@ impl RelayCore {
         Self {
             disposed: Arc::new(Mutex::new(false)),
             can_execute_changed,
-            _trigger_subscriptions: Arc::new(trigger_subscriptions),
+            trigger_subscriptions: Arc::new(Mutex::new(trigger_subscriptions)),
             sender_name,
         }
     }
@@ -374,6 +378,10 @@ impl RelayCore {
         if should_dispose {
             self.can_execute_changed
                 .send(can_execute_changed_message(0, self.sender_name));
+            // Release the trigger subscriptions outside the lock, so a
+            // subscription's drop never runs while this mutex is held.
+            let released = std::mem::take(&mut *lock(&self.trigger_subscriptions));
+            drop(released);
             self.can_execute_changed.dispose();
         }
         should_dispose
@@ -636,6 +644,12 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
         }
     }
 
+    /// Returns a builder for a parameterized command with a task, a predicate
+    /// and any number of trigger hubs.
+    pub fn builder() -> RelayCommandOfBuilder<T> {
+        RelayCommandOfBuilder::default()
+    }
+
     /// Creates an executable parameterized command with no action.
     pub fn noop() -> Self {
         Self {
@@ -705,6 +719,86 @@ impl<T: Clone + Send + 'static> CommandOf<T> for RelayCommandOf<T> {
         if let Some(action) = &self.action {
             action.execute(parameter, self.core.disposed_flag());
         }
+    }
+
+    fn can_execute_changed(&self) -> MessageHub {
+        self.core.can_execute_changed.clone()
+    }
+}
+
+#[derive(Clone)]
+/// A fluent builder for [`RelayCommandOf`].
+///
+/// Each `trigger` hub is subscribed when the command is built. Its messages
+/// raise eligibility changes until the command is disposed or dropped.
+pub struct RelayCommandOfBuilder<T: Clone + Send + 'static> {
+    action: Option<RelayAction<T>>,
+    predicate: Option<ParameterizedCommandPredicate<T>>,
+    triggers: Vec<MessageHub>,
+}
+
+impl<T: Clone + Send + 'static> Default for RelayCommandOfBuilder<T> {
+    fn default() -> Self {
+        Self {
+            action: None,
+            predicate: None,
+            triggers: Vec::new(),
+        }
+    }
+}
+
+impl<T: Clone + Send + 'static> RelayCommandOfBuilder<T> {
+    /// Sets the action that runs with each admitted parameter.
+    ///
+    /// See [Nested execution](RelayCommand#nested-execution) for an `execute`
+    /// made while `task` runs.
+    pub fn task<F>(mut self, task: F) -> Self
+    where
+        F: FnMut(T) + Send + 'static,
+    {
+        self.action = Some(RelayAction::exclusive(task));
+        self
+    }
+
+    /// Sets the parameter-sensitive execution predicate.
+    pub fn predicate<F>(mut self, predicate: F) -> Self
+    where
+        F: Fn(&T) -> bool + Send + Sync + 'static,
+    {
+        self.predicate = Some(Arc::new(predicate));
+        self
+    }
+
+    /// Adds a hub whose messages raise eligibility changes.
+    pub fn trigger(mut self, trigger: MessageHub) -> Self {
+        self.triggers.push(trigger);
+        self
+    }
+
+    /// Creates a command and attaches every configured trigger.
+    pub fn build(self) -> RelayCommandOf<T> {
+        let command = RelayCommandOf {
+            action: self.action,
+            predicate: self.predicate,
+            core: RelayCore::new("RelayCommandOf", MessageHub::new(), Vec::new()),
+        };
+        // The subscriptions capture the disposal flag and the command's own
+        // hub, never the command, so a trigger cannot keep the command alive.
+        let subscriptions = self
+            .triggers
+            .into_iter()
+            .map(|trigger| {
+                let disposed = command.core.disposed.clone();
+                let hub = command.core.can_execute_changed.clone();
+                trigger.subscribe(move |_| {
+                    if !*lock(&disposed) {
+                        hub.send(can_execute_changed_message(0, "RelayCommandOf"));
+                    }
+                })
+            })
+            .collect::<Vec<_>>();
+        *lock(&command.core.trigger_subscriptions) = subscriptions;
+        command
     }
 }
 
@@ -2359,5 +2453,23 @@ mod relay_core_tests {
         command.raise_can_execute_changed();
 
         assert_eq!(*senders.lock().unwrap(), ["RelayCommand", "RelayCommand"]);
+    }
+}
+
+#[cfg(all(test, feature = "test-seams"))]
+mod relay_command_of_tests {
+    use super::*;
+
+    #[test]
+    fn dispose_releases_the_trigger_subscriptions() {
+        let trigger = MessageHub::new();
+        let command = RelayCommandOf::<i32>::builder()
+            .trigger(trigger.clone())
+            .build();
+        assert_eq!(trigger.subscriber_count_for_testing(), 1);
+
+        command.dispose();
+
+        assert_eq!(trigger.subscriber_count_for_testing(), 0);
     }
 }

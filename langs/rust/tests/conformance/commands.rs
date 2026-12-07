@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 use vmx::{
-    AsyncRelayCommand, CancellationToken, Command, CompositeCommand, DecoratorCommand, Message,
-    MessageHub, RelayCommand, RelayCommandOf, VmxError, VmxResult, NO_PREDICATE,
+    AsyncRelayCommand, CancellationToken, Command, CommandOf, CompositeCommand, DecoratorCommand,
+    Message, MessageHub, RelayCommand, RelayCommandOf, VmxError, VmxResult, NO_PREDICATE,
 };
 
 use super::bounded_wait::within_timeout;
@@ -107,6 +107,85 @@ fn relay_command_of_passes_parameter() {
     command.execute(42);
 
     assert_eq!(*values.lock().unwrap(), vec![42]);
+}
+
+#[test]
+fn relay_command_of_builder_runs_task_and_predicate() {
+    let values = Arc::new(Mutex::new(Vec::new()));
+    let sink = values.clone();
+    let command = RelayCommandOf::<i32>::builder()
+        .task(move |value| sink.lock().unwrap().push(value))
+        .predicate(|value: &i32| *value > 0)
+        .build();
+
+    command.execute(1);
+    command.execute(-1);
+    assert_eq!(*values.lock().unwrap(), vec![1]);
+
+    let without_task = RelayCommandOf::<i32>::builder().build();
+    without_task.execute(1);
+    assert!(without_task.can_execute(&5));
+}
+
+#[test]
+fn relay_command_of_trigger_raises_once() {
+    let trigger = MessageHub::new();
+    let command = RelayCommandOf::<i32>::builder()
+        .trigger(trigger.clone())
+        .build();
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let observed = notifications.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        observed.fetch_add(1, Ordering::SeqCst);
+    });
+
+    trigger.send(Message::Custom {
+        sender_id: 0,
+        sender_name: "test".to_string(),
+        name: "changed".to_string(),
+    });
+
+    assert_eq!(notifications.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn relay_command_of_keeps_every_trigger() {
+    let first = MessageHub::new();
+    let second = MessageHub::new();
+    let command = RelayCommandOf::<i32>::builder()
+        .trigger(first.clone())
+        .trigger(second.clone())
+        .build();
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let observed = notifications.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        observed.fetch_add(1, Ordering::SeqCst);
+    });
+    let changed = || Message::Custom {
+        sender_id: 0,
+        sender_name: "test".to_string(),
+        name: "changed".to_string(),
+    };
+
+    first.send(changed());
+    second.send(changed());
+
+    assert_eq!(notifications.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn command_of_trait_exposes_the_change_hub() {
+    let command = RelayCommandOf::new(|_: i32| {});
+    let dyn_command: &dyn CommandOf<i32> = &command;
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let observed = notifications.clone();
+    let _subscription = dyn_command.can_execute_changed().subscribe(move |_| {
+        observed.fetch_add(1, Ordering::SeqCst);
+    });
+
+    command.raise_can_execute_changed();
+
+    assert_eq!(notifications.load(Ordering::SeqCst), 1);
 }
 
 /// CMD-006 — execute with null task is a no-op
@@ -1468,6 +1547,28 @@ fn a_dropped_async_command_with_a_trigger_is_released() {
         .task(move |_| {
             let _ = &captured;
             Ok(())
+        })
+        .trigger(trigger.clone())
+        .build();
+
+    drop(command);
+    trigger.send(Message::Custom {
+        sender_id: 0,
+        sender_name: "test".to_string(),
+        name: "changed".to_string(),
+    });
+
+    assert_eq!(Arc::strong_count(&marker), 1, "the command was freed");
+}
+
+#[test]
+fn a_dropped_relay_command_of_with_a_trigger_is_released() {
+    let trigger = MessageHub::new();
+    let marker = Arc::new(());
+    let captured = marker.clone();
+    let command = RelayCommandOf::<i32>::builder()
+        .task(move |_| {
+            let _ = &captured;
         })
         .trigger(trigger.clone())
         .build();

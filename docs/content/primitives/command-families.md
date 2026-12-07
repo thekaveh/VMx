@@ -87,6 +87,7 @@ Representative naming differences:
 | --------------------- | ------------------------------------------ | ---------------------------------- | ------------------------------- | ------------------------------- | --------------------------------- |
 | Builder entry         | `RelayCommand.Builder()`                   | `RelayCommand.builder()`           | `RelayCommand.builder()`        | `RelayCommand.builder()`        | `RelayCommand::builder()`         |
 | Parameterized command | `RelayCommand<T>`                          | `RelayCommandOf[T]`                | `RelayCommandOf<T>`             | `RelayCommandOf<T>`             | `RelayCommandOf<T>`               |
+| Parameterized builder | `RelayCommand<T>.Builder()`                | `RelayCommandOf.builder()`         | `RelayCommandOf.builder<T>()`   | `RelayCommandOf<T>.builder()`   | `RelayCommandOf::<T>::builder()`  |
 | Trigger setter        | `Triggers(...)`                            | `triggers(...)`                    | `triggers(...)`                 | `triggers(...)`                 | `trigger(...)`                    |
 | Imperative raise      | `RaiseCanExecuteChanged()`                 | `raise_can_execute_changed()`      | `raiseCanExecuteChanged()`      | `raiseCanExecuteChanged()`      | `raise_can_execute_changed()`     |
 | Confirm helper        | extension `Confirm(...)`                   | `confirm(...)` helper              | `confirm(...)` helper           | `confirm(...)` helper           | `confirm(...)`                    |

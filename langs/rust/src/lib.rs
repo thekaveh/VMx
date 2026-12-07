@@ -193,7 +193,8 @@ mod commands;
 pub use commands::{
     AsyncRelayCommand, AsyncRelayCommandBuilder, CancellationToken, Command, CommandErrorStream,
     CommandExt, CommandOf, CompositeCommand, ConfirmationDecoratorCommand, ConfirmationExecution,
-    DecoratorCommand, RelayCommand, RelayCommandBuilder, RelayCommandOf, NO_HOOK, NO_PREDICATE,
+    DecoratorCommand, RelayCommand, RelayCommandBuilder, RelayCommandOf, RelayCommandOfBuilder,
+    NO_HOOK, NO_PREDICATE,
 };
 
 mod collections;

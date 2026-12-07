@@ -77,6 +77,10 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   built-in reconstruct command publishes a failed `reconstruct()` on it, once per
   failed `execute`. Other relay commands publish nothing, and the stream completes
   when the command is disposed (ADR-0263, spec/05 §5, #1920, `CVM-012`).
+- `RelayCommandOf::<T>::builder()` with `task`, `predicate` and additive `trigger`
+  steps. `dispose()` on `RelayCommand` and `RelayCommandOf` releases the trigger
+  subscriptions, and `CommandOf<T>` gains a defaulted `can_execute_changed()` hub
+  (#1604).
 
 ### Changed
 
