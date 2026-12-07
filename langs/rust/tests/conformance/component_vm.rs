@@ -1102,3 +1102,189 @@ fn failing_local_model_observer_does_not_stop_the_remaining_steps() {
     assert_eq!(*callbacks.lock().unwrap(), vec![2]);
     assert_eq!(*hints.lock().unwrap(), vec!["hint:2".to_string()]);
 }
+
+/// A model whose `Clone` counts calls, for the clone-budget tests (#2513).
+#[derive(Debug)]
+struct Counted {
+    value: u32,
+    clones: Arc<AtomicUsize>,
+}
+
+impl Clone for Counted {
+    fn clone(&self) -> Self {
+        self.clones.fetch_add(1, Ordering::SeqCst);
+        Self {
+            value: self.value,
+            clones: self.clones.clone(),
+        }
+    }
+}
+
+impl PartialEq for Counted {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+fn counted(value: u32, clones: &Arc<AtomicUsize>) -> Counted {
+    Counted {
+        value,
+        clones: clones.clone(),
+    }
+}
+
+#[test]
+fn replace_model_returns_previous_after_effective_change() {
+    let vm = ComponentVm::with_model("note", 1, MessageHub::new(), NullDispatcher::new());
+
+    assert_eq!(vm.replace_model(2), Some(1));
+    assert_eq!(vm.model(), 2);
+}
+
+#[test]
+fn replace_model_returns_none_for_equal_value() {
+    let vm = ComponentVm::with_model("note", 1, MessageHub::new(), NullDispatcher::new());
+
+    assert_eq!(vm.replace_model(1), None);
+    assert_eq!(vm.model(), 1);
+}
+
+#[test]
+fn replace_model_returns_none_after_disposal() {
+    let vm = ComponentVm::with_model("note", 1, MessageHub::new(), NullDispatcher::new());
+    vm.dispose().unwrap();
+
+    assert_eq!(vm.replace_model(2), None);
+}
+
+#[test]
+fn replace_model_does_not_run_hinter_on_equal_assignment() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let vm = ComponentVm::with_model("note", 1, MessageHub::new(), NullDispatcher::new())
+        .with_model_hint(move |model: &i32| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            model.to_string()
+        });
+
+    assert_eq!(vm.replace_model(1), None);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "an equal assignment runs no hinter"
+    );
+    assert_eq!(vm.replace_model(2), Some(1));
+    assert!(
+        calls.load(Ordering::SeqCst) > 0,
+        "a changed model runs the hinter"
+    );
+}
+
+#[test]
+fn replace_model_forwarding_returns_previous_after_effective_change() {
+    let forwarding = ForwardingComponentVm::new(ComponentVm::with_model(
+        "note",
+        1,
+        MessageHub::new(),
+        NullDispatcher::new(),
+    ));
+
+    assert_eq!(forwarding.replace_model(1), None);
+    assert_eq!(forwarding.replace_model(2), Some(1));
+    assert_eq!(forwarding.model(), 2);
+}
+
+#[test]
+fn clone_count_equal_assignment_clones_once_with_or_without_a_callback() {
+    let clones = Arc::new(AtomicUsize::new(0));
+    let plain = ComponentVm::with_model(
+        "plain",
+        counted(1, &clones),
+        MessageHub::new(),
+        NullDispatcher::new(),
+    );
+    let with_callback = ComponentVm::builder()
+        .name("callback")
+        .model(counted(1, &clones))
+        .services(MessageHub::new(), NullDispatcher::new())
+        .on_model_changed(|_| {})
+        .build()
+        .unwrap();
+
+    for vm in [&plain, &with_callback] {
+        clones.store(0, Ordering::SeqCst);
+        assert_eq!(vm.replace_model(counted(1, &clones)), None);
+        assert!(
+            clones.load(Ordering::SeqCst) <= 1,
+            "equal assignment clones at most once"
+        );
+    }
+}
+
+#[test]
+fn clone_count_changed_model_without_hinter_or_callback_clones_at_most_once() {
+    let clones = Arc::new(AtomicUsize::new(0));
+    let vm = ComponentVm::with_model(
+        "note",
+        counted(1, &clones),
+        MessageHub::new(),
+        NullDispatcher::new(),
+    );
+
+    clones.store(0, Ordering::SeqCst);
+    assert!(vm.replace_model(counted(2, &clones)).is_some());
+    assert!(clones.load(Ordering::SeqCst) <= 1);
+}
+
+#[test]
+fn clone_count_changed_model_with_callback_clones_at_most_twice() {
+    let clones = Arc::new(AtomicUsize::new(0));
+    let vm = ComponentVm::builder()
+        .name("callback")
+        .model(counted(1, &clones))
+        .services(MessageHub::new(), NullDispatcher::new())
+        .on_model_changed(|_| {})
+        .build()
+        .unwrap();
+
+    clones.store(0, Ordering::SeqCst);
+    assert!(vm.replace_model(counted(2, &clones)).is_some());
+    assert!(clones.load(Ordering::SeqCst) <= 2);
+}
+
+#[test]
+fn clone_count_changed_model_with_hinter_clones_at_most_twice() {
+    let clones = Arc::new(AtomicUsize::new(0));
+    let vm = ComponentVm::with_model(
+        "note",
+        counted(1, &clones),
+        MessageHub::new(),
+        NullDispatcher::new(),
+    )
+    .with_model_hint(|model: &Counted| model.value.to_string());
+
+    clones.store(0, Ordering::SeqCst);
+    assert!(vm.replace_model(counted(2, &clones)).is_some());
+    assert!(clones.load(Ordering::SeqCst) <= 2);
+}
+
+#[test]
+fn clone_count_modeled_hint_without_hinter_clones_nothing() {
+    let clones = Arc::new(AtomicUsize::new(0));
+    let vm = ComponentVm::with_model(
+        "note",
+        counted(1, &clones),
+        MessageHub::new(),
+        NullDispatcher::new(),
+    );
+
+    clones.store(0, Ordering::SeqCst);
+    assert_eq!(vm.modeled_hint(), "");
+    assert_eq!(clones.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn send_sync_cell_model_component_is_send_and_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<ComponentVm<std::cell::Cell<u32>>>();
+}
