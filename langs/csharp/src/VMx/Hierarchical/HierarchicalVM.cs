@@ -243,13 +243,16 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         if (index < 0) return;
 
         _children.RemoveAt(index);
-        child.SetHierarchicalParent(null);
+        child.SetHierarchicalParent(null, notify: false);
 
+        // The structure message goes first; the child's Parent message follows, so a
+        // change made by a Parent subscriber is published after it (ADR-0284).
         Hub.Send(new TreeStructureChangedMessage(
             Source: this,
             Change: TreeStructureChange.Removed,
             Affected: child,
             Index: index));
+        child.NotifyHierarchicalParentChanged();
     }
 
     /// <summary>
@@ -292,14 +295,14 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         try
         {
             _children.Add(child);
-            child.SetHierarchicalParent((TVM)this);
+            child.SetHierarchicalParent((TVM)this, notify: false);
         }
         catch
         {
             _children.RemoveAll(candidate => ReferenceEquals(candidate, child));
             if (oldIndex >= 0) oldParent!._children!.Insert(oldIndex, child);
             if (!ReferenceEquals(child._hierarchicalParent, oldParent))
-                child.SetHierarchicalParent(oldParent);
+                child.SetHierarchicalParent(oldParent, notify: false);
             throw;
         }
 
@@ -313,11 +316,14 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         }
 
         var reparented = explicitReparent || oldParent is not null;
+        // The structure message goes first; the child's Parent message follows, so a
+        // change made by a Parent subscriber is published after it (ADR-0284).
         Hub.Send(new TreeStructureChangedMessage(
             Source: this,
             Change: reparented ? TreeStructureChange.Reparented : TreeStructureChange.Added,
             Affected: child,
             Index: reparented ? -1 : newIndex));
+        child.NotifyHierarchicalParentChanged();
     }
 
     /// <summary>Number of missing-parent items retained on the structural root.</summary>
@@ -814,7 +820,7 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         return chain.AsReadOnly();
     }
 
-    private void SetHierarchicalParent(TVM? parent)
+    private void SetHierarchicalParent(TVM? parent, bool notify = true)
     {
         if (ReferenceEquals(_hierarchicalParent, parent)) return;
 
@@ -824,9 +830,14 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         // in the same traversal (ADR-0247 §2.1).
         RestampSubtree(parent is null ? (TVM)this : parent._treeRoot);
 
+        if (notify) NotifyHierarchicalParentChanged();
+    }
+
+    // Publishes this node's Parent property change on its own hub. A structural call
+    // sends it after the receiver's TreeStructureChangedMessage (spec/18 §7, ADR-0284).
+    private void NotifyHierarchicalParentChanged() =>
         Hub.Send(PropertyChangedMessage<IComponentVM>.Create(
             this, Name, nameof(HierarchicalParent)));
-    }
 
     // Sets the tree root of this node and of every materialized descendant to root, and
     // clears their path caches. One explicit stack covers the subtree, so a deep chain

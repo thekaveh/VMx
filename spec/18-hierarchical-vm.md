@@ -306,6 +306,14 @@ Two messages flow on `IMessageHub`:
 - **`TreeStructureChangedMessage`** (defined in §8) — emitted on structural
   mutations: add, remove, or reparent of descendants.
 
+A structural call changes the child lists and the parent link first, then sends
+its `TreeStructureChangedMessage` on the receiver's hub, and then the moved
+child's `Parent` `PropertyChangedMessage` on the child's hub. A structural call
+that a subscriber makes during either send is legal, and its messages follow.
+Structure messages therefore leave each hub in the order of the changes they
+describe, so a consumer that applies them in hub order matches `Children`. A
+call that rolls back sends neither message (`HIER-049`, ADR-0284).
+
 Structural mutators MUST reject operations that would corrupt the tree:
 reparenting a node under itself or under one of its own descendants (an
 ancestor cycle) raises the flavor's standard invalid-operation error
@@ -518,7 +526,7 @@ this chapter, and chapter 12 states the behavior of each ID.
 | `HIER-001`..`HIER-006`                                                 | §2 shape                                                   |
 | `HIER-007`, `HIER-008`, `HIER-031`, `HIER-032`                         | §4 lazy vs eager children and factory hydration (ADR-0127) |
 | `HIER-009`                                                             | §3 construction order                                      |
-| `HIER-010`, `HIER-011`                                                 | §7 hub messages, §8 `TreeStructureChangedMessage`          |
+| `HIER-010`, `HIER-011`, `HIER-049`                                     | §7 hub messages, §8 `TreeStructureChangedMessage`          |
 | `HIER-012`..`HIER-014`                                                 | §9 integration                                             |
 | `HIER-015`..`HIER-017`                                                 | §2.1 `HierarchicalVMBuilder<M, VM>` (ADR-0035)             |
 | `HIER-018`                                                             | §7 structural mutators (ADR-0037, ADR-0105)                |

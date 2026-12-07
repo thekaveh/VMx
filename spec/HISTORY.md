@@ -984,3 +984,7 @@ nested assignment supersedes the outer call's hint notification and callback.
 v3.30.0 also makes a confirmed modeled-CRUD Update or Delete run only on the item that was
 current when the prompt opened (ADR-0283, #1906, `COMP-056`). A selection change while the prompt
 is open skips the action. Rust's helper requires `VM: PartialEq`.
+
+v3.30.0 also orders the two messages of a structural tree call: the `TreeStructureChangedMessage`
+first, then the moved child's `Parent` message (ADR-0284, #1908, `HIER-049`). A change that a `Parent`
+subscriber makes is now published after the call's own structure message.

@@ -1127,6 +1127,254 @@ fn structural_mutations_publish_tree_structure_changed() {
     assert_eq!(changes[3].index, -1);
 }
 
+/// A node on `hub` with no children, for the HIER-049 cases.
+fn node_on(hub: &MessageHub, name: &str) -> HierarchicalVm<String> {
+    HierarchicalVm::with_children_factory(
+        name,
+        name.to_string(),
+        |_| Vec::new(),
+        false,
+        hub.clone(),
+    )
+}
+
+/// Ids of a node's children, in order.
+fn child_ids(node: &HierarchicalVm<String>) -> Vec<usize> {
+    node.children().iter().map(|child| child.id()).collect()
+}
+
+/// The structure messages `sender` published, as (change, affected id, index),
+/// in publish order.
+fn structure_log(messages: &[Message], sender: usize) -> Vec<(TreeStructureChange, usize, isize)> {
+    messages
+        .iter()
+        .filter_map(|message| match message {
+            Message::TreeStructureChanged(change) if change.sender_id == sender => {
+                Some((change.change.clone(), change.affected_id, change.index))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The number of TreeStructureChanged messages.
+fn structure_count(messages: &[Message]) -> usize {
+    messages
+        .iter()
+        .filter(|message| matches!(message, Message::TreeStructureChanged(_)))
+        .count()
+}
+
+/// The number of Parent PropertyChanged messages.
+fn parent_count(messages: &[Message]) -> usize {
+    messages
+        .iter()
+        .filter(|message| {
+            matches!(message, Message::PropertyChanged(change) if change.property_name == "parent")
+        })
+        .count()
+}
+
+/// Replays `log` on `before` as a mirror does (Added inserts at Index, Removed
+/// deletes at Index, Reparented appends) and asserts the mirror equals the
+/// receiver's children. An index outside the list fails the test and names every
+/// message.
+fn assert_mirror_matches_children(
+    receiver: &HierarchicalVm<String>,
+    before: &[usize],
+    log: &[(TreeStructureChange, usize, isize)],
+) {
+    let trace = format!("{log:?}");
+    let mut mirror = before.to_vec();
+    for (change, affected, index) in log {
+        let position = usize::try_from(*index).ok();
+        let len = mirror.len();
+        match (change, position) {
+            (TreeStructureChange::Reparented, _) => mirror.push(*affected),
+            (TreeStructureChange::Added, Some(at)) if at <= len => mirror.insert(at, *affected),
+            (TreeStructureChange::Removed, Some(at)) if at < len => {
+                mirror.remove(at);
+            }
+            _ => panic!("index {index} is out of range for {change:?}; messages: {trace}"),
+        }
+    }
+    assert_eq!(mirror, child_ids(receiver), "messages: {trace}");
+}
+
+/// HIER-049 — structure messages follow the order of the tree changes.
+/// Add case: a Parent subscriber of the moved child removes it during add_child.
+#[test]
+fn hier_049_add_case_parent_subscriber_removes_the_child() {
+    let hub = MessageHub::new();
+    let recorder = hub.record(1024);
+    let root = node_on(&hub, "root");
+    let child = node_on(&hub, "child");
+    let (root_in, child_in) = (root.clone(), child.clone());
+    let _subscription = hub.subscribe(move |message| {
+        let child_parent = matches!(
+            message,
+            Message::PropertyChanged(change)
+                if change.property_name == "parent" && change.sender_id == child_in.id()
+        );
+        if child_parent && child_in.parent().as_ref() == Some(&root_in) {
+            root_in.remove_child(&child_in).unwrap();
+        }
+    });
+
+    let before = child_ids(&root);
+    root.add_child(child.clone()).unwrap();
+
+    let messages = recorder.messages();
+    let log = structure_log(&messages, root.id());
+    assert_mirror_matches_children(&root, &before, &log);
+    assert_eq!(log.len(), 2, "Added, then the nested Removed");
+    assert_eq!(
+        parent_count(&messages),
+        2,
+        "the add's Parent message, then the nested one"
+    );
+}
+
+/// HIER-049 — structure messages follow the order of the tree changes.
+/// Remove case: a Parent subscriber of the removed child adds another node during
+/// remove_child.
+#[test]
+fn hier_049_remove_case_parent_subscriber_adds_a_node() {
+    let hub = MessageHub::new();
+    let root = node_on(&hub, "root");
+    let a = node_on(&hub, "a");
+    let b = node_on(&hub, "b");
+    let c = node_on(&hub, "c");
+    let d = node_on(&hub, "d");
+    root.add_child(a.clone()).unwrap();
+    root.add_child(b.clone()).unwrap();
+    root.add_child(c.clone()).unwrap();
+    let recorder = hub.record(1024);
+    let (root_in, a_in, d_in) = (root.clone(), a.clone(), d.clone());
+    let _subscription = hub.subscribe(move |message| {
+        let a_parent = matches!(
+            message,
+            Message::PropertyChanged(change)
+                if change.property_name == "parent" && change.sender_id == a_in.id()
+        );
+        if a_parent && a_in.parent().is_none() {
+            root_in.add_child(d_in.clone()).unwrap();
+        }
+    });
+
+    let before = child_ids(&root);
+    root.remove_child(&a).unwrap();
+
+    let messages = recorder.messages();
+    let log = structure_log(&messages, root.id());
+    assert_mirror_matches_children(&root, &before, &log);
+    assert_eq!(log.len(), 2, "Removed a, then the nested Added d");
+    assert_eq!(parent_count(&messages), 2, "a's Parent message, then d's");
+}
+
+/// HIER-049 — structure messages follow the order of the tree changes.
+/// Reparent case: a Parent subscriber of the moved child adds another node to the
+/// receiver during reparent_child.
+#[test]
+fn hier_049_reparent_case_parent_subscriber_adds_a_node_to_the_receiver() {
+    let hub = MessageHub::new();
+    let old = node_on(&hub, "old");
+    let receiver = node_on(&hub, "new");
+    let x = node_on(&hub, "x");
+    let e = node_on(&hub, "e");
+    old.add_child(x.clone()).unwrap();
+    let recorder = hub.record(1024);
+    let (receiver_in, x_in, e_in) = (receiver.clone(), x.clone(), e.clone());
+    let _subscription = hub.subscribe(move |message| {
+        let x_parent = matches!(
+            message,
+            Message::PropertyChanged(change)
+                if change.property_name == "parent" && change.sender_id == x_in.id()
+        );
+        if x_parent && x_in.parent().as_ref() == Some(&receiver_in) && e_in.parent().is_none() {
+            receiver_in.add_child(e_in.clone()).unwrap();
+        }
+    });
+
+    let before = child_ids(&receiver);
+    receiver.reparent_child(&x).unwrap();
+
+    let messages = recorder.messages();
+    let log = structure_log(&messages, receiver.id());
+    assert_mirror_matches_children(&receiver, &before, &log);
+    assert_eq!(log.len(), 2, "Reparented x, then the nested Added e");
+    assert_eq!(parent_count(&messages), 2, "x's Parent message, then e's");
+}
+
+/// HIER-049 — structure messages follow the order of the tree changes.
+/// Add case with the child on a second hub: the child's Parent subscriber removes it.
+#[test]
+fn hier_049_add_case_with_the_child_on_a_second_hub() {
+    let parent_hub = MessageHub::new();
+    let child_hub = MessageHub::new();
+    let structure = parent_hub.record(1024);
+    let parents = child_hub.record(1024);
+    let root = node_on(&parent_hub, "root");
+    let child = node_on(&child_hub, "child");
+    let (root_in, child_in) = (root.clone(), child.clone());
+    let _subscription = child_hub.subscribe(move |message| {
+        let child_parent = matches!(
+            message,
+            Message::PropertyChanged(change)
+                if change.property_name == "parent" && change.sender_id == child_in.id()
+        );
+        if child_parent && child_in.parent().as_ref() == Some(&root_in) {
+            root_in.remove_child(&child_in).unwrap();
+        }
+    });
+
+    let before = child_ids(&root);
+    root.add_child(child.clone()).unwrap();
+
+    let log = structure_log(&structure.messages(), root.id());
+    assert_mirror_matches_children(&root, &before, &log);
+    assert_eq!(log.len(), 2, "Added, then the nested Removed");
+    assert_eq!(
+        parent_count(&parents.messages()),
+        2,
+        "the add's Parent message, then the nested one"
+    );
+}
+
+/// HIER-049 — without re-entry, each plain structural call sends one structure
+/// message and one Parent message.
+#[test]
+fn hier_049_plain_calls_send_one_structure_and_one_parent_message() {
+    let hub = MessageHub::new();
+    let recorder = hub.record(1024);
+    let first = node_on(&hub, "first");
+    let second = node_on(&hub, "second");
+    let child = node_on(&hub, "child");
+
+    first.add_child(child.clone()).unwrap();
+    let after_add = recorder.messages();
+    assert_eq!(
+        structure_count(&after_add),
+        1,
+        "one structure message for add"
+    );
+    assert_eq!(parent_count(&after_add), 1, "one Parent message for add");
+
+    second.reparent_child(&child).unwrap();
+    let after_reparent = recorder.messages();
+    assert_eq!(structure_count(&after_reparent), 2, "one more for reparent");
+    assert_eq!(
+        parent_count(&after_reparent),
+        2,
+        "one more Parent for reparent"
+    );
+
+    second.remove_child(&child).unwrap();
+    let after_remove = recorder.messages();
+    assert_eq!(structure_count(&after_remove), 3, "one more for remove");
+    assert_eq!(parent_count(&after_remove), 3, "one more Parent for remove");
+}
+
 #[test]
 fn explicit_reparent_of_detached_child_reports_reparented() {
     let hub = MessageHub::new();

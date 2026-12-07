@@ -490,7 +490,6 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         let Some((removed, index)) = removed else {
             return Ok(());
         };
-        removed.publish_parent_changed();
         self.inner
             .hub
             .send(Message::TreeStructureChanged(TreeStructureChangedMessage {
@@ -500,6 +499,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                 affected_id: removed.id(),
                 index: index as isize,
             }));
+        // The structure message goes first; the child's Parent message follows,
+        // so a change made by a Parent subscriber is published after it (ADR-0284).
+        removed.publish_parent_changed();
         Ok(())
     }
 
@@ -567,7 +569,6 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                 break attached;
             }
         };
-        child.publish_parent_changed();
         self.inner
             .hub
             .send(Message::TreeStructureChanged(TreeStructureChangedMessage {
@@ -581,6 +582,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                 affected_id: child.id(),
                 index: if reparented { -1 } else { index as isize },
             }));
+        // The structure message goes first; the child's Parent message follows,
+        // so a change made by a Parent subscriber is published after it (ADR-0284).
+        child.publish_parent_changed();
         Ok(())
     }
 
