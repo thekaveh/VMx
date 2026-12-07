@@ -376,6 +376,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// constructs its children. An `Err` (or a panic) rolls the node back to
     /// `Destructed`, as for [`ComponentVm::on_construct`]. The hook must not
     /// capture this node or a value that holds it (#750).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -385,6 +389,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
 
     /// Replaces the hook invoked during destruction (spec/02 §2.2,
     /// ADR-0203). The hook must not capture this node (#750).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -394,6 +402,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
 
     /// Replaces the hook invoked during disposal (spec/02 §2.2, ADR-0203).
     /// The hook must not capture this node (#750).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,

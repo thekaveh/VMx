@@ -996,3 +996,5 @@ v3.30.0 also makes a refused `CompositeVMOf` projection dispose its unowned cand
 v3.30.0 also makes a token pager load whose page is empty publish no `Reset` (ADR-0287, #2310, `COL-078`). It still publishes the `Items`, `CurrentToken` and `HasMore` notifications. C#, Python, TypeScript and Swift published a `Reset`; Rust already did not.
 
 v3.30.0 also treats a panicking Rust slot factory or `ModeledCompositeVm` projector as a failed population: the fresh candidates that nobody owns are disposed, and the panic then resumes (ADR-0288, #2317).
+
+Rust view-models release their stored hooks and composite callbacks when disposal completes, so a hook may capture its own view-model (ADR-0289, #1605).

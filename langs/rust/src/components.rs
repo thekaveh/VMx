@@ -312,7 +312,7 @@ impl<'a, D: Dispatcher> ChildTransitions<'a, D> {
     /// parent and runs when that child settles. It must therefore not capture
     /// the parent `ComponentVm` or a value that holds it: the parent would then
     /// own itself, and a parent waiting on a child that never settles would
-    /// never be freed (#750). Capture the members or a weak handle instead.
+    /// never be freed (#750). Capture the members (for example clones of the hub or of the children) instead.
     ///
     /// Once the component is disposed, `after` does not run, and this returns
     /// `Ok(())` (spec/02 §2.4).
@@ -708,6 +708,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     }
 
     /// Replaces the hook invoked during construction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -717,6 +721,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     }
 
     /// Replaces the hook invoked during destruction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -726,6 +734,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     }
 
     /// Replaces the hook invoked during disposal.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -1171,6 +1183,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M
     }
 
     /// Replaces the hook invoked during construction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -1179,6 +1195,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M
     }
 
     /// Replaces the hook invoked during destruction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -1187,6 +1207,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M
     }
 
     /// Replaces the hook invoked during disposal.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,

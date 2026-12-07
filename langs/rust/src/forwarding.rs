@@ -167,6 +167,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
     }
 
     /// Replaces the wrapped component's construction hook.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -178,6 +182,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
     }
 
     /// Replaces the wrapped component's destruction hook.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -189,6 +197,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
     }
 
     /// Replaces the wrapped component's disposal hook.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -527,6 +539,10 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
 
     /// Replaces the wrapped composite's construction hook (spec/02 §2.2,
     /// ADR-0203).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -535,6 +551,10 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
     }
 
     /// Replaces the wrapped composite's destruction hook.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -543,6 +563,10 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
     }
 
     /// Replaces the wrapped composite's disposal hook.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -599,6 +623,10 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
     }
 
     /// Sets the wrapped composite's selector applied after children construct.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn set_current_selector<F>(&self, selector: F)
     where
         F: Fn(Vec<T>) -> Option<T> + Send + Sync + 'static,
@@ -607,6 +635,10 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
     }
 
     /// Sets the wrapped composite's callback for effective current changes.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_current_changed<F>(&self, callback: F)
     where
         F: Fn(Option<T>) + Send + Sync + 'static,
