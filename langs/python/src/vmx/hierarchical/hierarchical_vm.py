@@ -324,7 +324,9 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         if index < 0:
             return  # not a child — no-op
         self._children_list.pop(index)
-        child._set_hierarchical_parent(None)
+        child._set_hierarchical_parent(None, notify=False)
+        # The structure message goes first; the child's Parent message follows, so a
+        # change made by a Parent subscriber is published after it (ADR-0284).
         self._hub.send(
             TreeStructureChangedMessage(
                 sender=self,
@@ -334,6 +336,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                 index=index,
             )
         )
+        child._notify_parent_changed()
 
     def reparent_child(self, child: TVM) -> None:
         """Move *child* from its current parent to this node and publish a
@@ -380,7 +383,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             del old_parent._children_list[old_index]
         try:
             self._children_list.append(child)
-            child._set_hierarchical_parent(self)
+            child._set_hierarchical_parent(self, notify=False)
         except BaseException:
             self._children_list[:] = [
                 candidate for candidate in self._children_list if candidate is not child
@@ -389,7 +392,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                 assert old_parent is not None and old_parent._children_list is not None
                 old_parent._children_list.insert(old_index, child)
             if child._hierarchical_parent is not old_parent:
-                child._set_hierarchical_parent(old_parent)
+                child._set_hierarchical_parent(old_parent, notify=False)
             raise
 
         # A structural root that gains a parent hands its parked items to the new
@@ -399,6 +402,8 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             child._parked_attach_items.clear()
 
         reparented = explicit_reparent or old_parent is not None
+        # The structure message goes first; the child's Parent message follows, so a
+        # change made by a Parent subscriber is published after it (ADR-0284).
         self._hub.send(
             TreeStructureChangedMessage(
                 sender=self,
@@ -410,6 +415,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                 index=-1 if reparented else new_index,
             )
         )
+        child._notify_parent_changed()
 
     def _reject_reparent_cycle(self, child: TVM) -> None:
         """Refuse a move that would make *child* this node or its ancestor (HIER-018).
@@ -846,7 +852,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         chain.reverse()
         return chain
 
-    def _set_hierarchical_parent(self, parent: TVM | None) -> None:
+    def _set_hierarchical_parent(self, parent: TVM | None, *, notify: bool = True) -> None:
         if self._hierarchical_parent is parent:
             return
         self._hierarchical_parent = parent
@@ -856,6 +862,12 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             self._restamp_subtree(self)  # type: ignore[arg-type]  # a root stores itself
         else:
             self._restamp_subtree(parent._structural_root)
+        if notify:
+            self._notify_parent_changed()
+
+    # Publishes this node's parent property change on its own hub. A structural call
+    # sends it after the receiver's TreeStructureChangedMessage (spec/18 §7, ADR-0284).
+    def _notify_parent_changed(self) -> None:
         self._hub.send(PropertyChangedMessage.create(self, self._name, "parent"))
 
     def _restamp_subtree(self, root: TVM) -> None:

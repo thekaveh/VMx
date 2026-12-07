@@ -291,7 +291,7 @@ export abstract class HierarchicalVM<
     const index = list.indexOf(child);
     if (index < 0) return; // not a child — no-op
     list.splice(index, 1);
-    child.#setHierarchicalParent(null);
+    child.#setHierarchicalParent(null, false);
     this._hub.send(
       new TreeStructureChangedMessage(
         this.#self,
@@ -301,6 +301,9 @@ export abstract class HierarchicalVM<
         index,
       ),
     );
+    // The structure message goes first; the child's Parent message follows,
+    // so a change made by a Parent subscriber is published after it (ADR-0284).
+    child.#notifyParentChanged();
   }
 
   /**
@@ -345,13 +348,13 @@ export abstract class HierarchicalVM<
     if (oldList !== null && oldIndex >= 0) oldList.splice(oldIndex, 1);
     try {
       list.push(child);
-      child.#setHierarchicalParent(this.#self);
+      child.#setHierarchicalParent(this.#self, false);
     } catch (error) {
       const inserted = list.indexOf(child);
       if (inserted >= 0) list.splice(inserted, 1);
       if (oldList !== null && oldIndex >= 0) oldList.splice(oldIndex, 0, child);
       if (child.#hierarchicalParent !== oldParent) {
-        child.#setHierarchicalParent(oldParent);
+        child.#setHierarchicalParent(oldParent, false);
       }
       throw error;
     }
@@ -372,6 +375,9 @@ export abstract class HierarchicalVM<
         reparented ? -1 : newIndex,
       ),
     );
+    // The structure message goes first; the child's Parent message follows,
+    // so a change made by a Parent subscriber is published after it (ADR-0284).
+    child.#notifyParentChanged();
   }
 
   /** Number of missing-parent items retained on this node's structural root. */
@@ -835,12 +841,22 @@ export abstract class HierarchicalVM<
     return chain;
   }
 
-  #setHierarchicalParent(parent: TVM | null): void {
+  /**
+   * Links this node to parent and restamps its subtree. When notify is true it
+   * also publishes the Parent message; a structural call passes false and calls
+   * #notifyParentChanged after its own TreeStructureChangedMessage (ADR-0284).
+   */
+  #setHierarchicalParent(parent: TVM | null, notify = true): void {
     if (this.#hierarchicalParent === parent) return;
     this.#hierarchicalParent = parent;
     this.#root = parent === null ? this.#self : parent.#root;
     this.#pathCache = null; // Invalidate path cache.
     this.#invalidatePathCacheDescendants();
+    if (notify) this.#notifyParentChanged();
+  }
+
+  /** Publishes the Parent PropertyChangedMessage for this node on its hub. */
+  #notifyParentChanged(): void {
     this._hub.send(
       PropertyChangedMessage.create(
         this.#self,

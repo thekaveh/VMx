@@ -4754,6 +4754,15 @@ duplicate
 
 > Spec: `18-hierarchical-vm.md` §6, ADR-0281.
 
+### HIER-049 — Structure messages follow the order of the tree changes
+
+**Given** a root and a moved child whose `Parent` subscriber makes a structural call during the call's `Parent` message
+**When** the subscriber (a) removes the child during `AddChild`, (b) adds a node during `RemoveChild`, (c) adds a node to the receiver during `ReparentChild`, or (d) runs case (a) with the child on a second hub
+**Then** a mirror that applies the receiver's structure messages in hub order (`Added` inserts at `Index`, `Removed` deletes at `Index`, `Reparented` appends) equals `Children` after each call
+**And** each call sent one structure message and one `Parent` message
+
+> Normatively defined in `18-hierarchical-vm.md` §7. See ADR-0284.
+
 ## 26. DIA — IDialogService (chapter 19) — spec v2.1
 
 ### DIA-001 — `PickFileToOpen` contract

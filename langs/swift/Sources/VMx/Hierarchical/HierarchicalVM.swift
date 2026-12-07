@@ -353,8 +353,8 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     /// Appends `child` to this node's children list, wires its parent backpointer,
     /// invalidates path caches in the subtree, and publishes two messages on the hub:
     ///
-    /// 1. `PropertyChangedMessage("parent")` with `sender == child` (HIER-010).
-    /// 2. `TreeStructureChangedMessage(.added, …)` (HIER-011).
+    /// 1. `TreeStructureChangedMessage(.added, …)` (HIER-011).
+    /// 2. `PropertyChangedMessage("parent")` with `sender == child` (HIER-010, HIER-049).
     ///
     /// Returns `.failure(.disposed)` and changes nothing when this node or the
     /// child's current parent is disposed (spec/18 §7.1, HIER-041).
@@ -386,7 +386,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         }
         guard let idx = current.firstIndex(where: { $0 === child }) else { return .success(()) }
         _children!.remove(at: idx)
-        setHierarchicalParent(of: child, to: nil) // → PropertyChangedMessage
+        setHierarchicalParent(of: child, to: nil, notify: false)
         hub.send(TreeStructureChangedMessage(
             sender: selfNode,
             senderName: name,
@@ -394,6 +394,9 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             affected: node(child),
             index: idx
         ))
+        // The structure message goes first; the child's Parent message follows,
+        // so a change made by a Parent subscriber is published after it (ADR-0284).
+        notifyParentChanged(of: child) // → PropertyChangedMessage
         return .success(())
     }
 
@@ -454,7 +457,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             node(oldParent)._children!.remove(at: oldIndex)
         }
         _children!.append(child)
-        setHierarchicalParent(of: child, to: selfNode) // → PropertyChangedMessage
+        setHierarchicalParent(of: child, to: selfNode, notify: false)
         // HIER-047: items parked while the child was a structural root join the
         // receiver's structural root. This runs only after the link succeeded.
         if !node(child).parkedAttachItems.isEmpty {
@@ -469,6 +472,9 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             affected: node(child),
             index: reparented ? -1 : newIndex
         ))
+        // The structure message goes first; the child's Parent message follows,
+        // so a change made by a Parent subscriber is published after it (ADR-0284).
+        notifyParentChanged(of: child) // → PropertyChangedMessage
         return .success(())
     }
 
@@ -859,10 +865,12 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         return chain
     }
 
-    /// Sets `child`'s parent backpointer to `newParent`, invalidates path caches
-    /// for the child's subtree, and publishes `PropertyChangedMessage("parent")`
-    /// with `sender == child` on the hub. No-op when the parent is unchanged.
-    private func setHierarchicalParent(of child: TVM, to newParent: TVM?) {
+    /// Sets `child`'s parent backpointer to `newParent` and invalidates path caches
+    /// for the child's subtree. No-op when the parent is unchanged. With `notify`
+    /// true it also publishes `PropertyChangedMessage("parent")` through
+    /// `notifyParentChanged(of:)`. A structural call passes `false` and notifies
+    /// after its own `TreeStructureChangedMessage` (ADR-0284).
+    private func setHierarchicalParent(of child: TVM, to newParent: TVM?, notify: Bool = true) {
         let childNode = node(child)
         // Skip when parent is already newParent (compare by reference identity).
         let alreadySame: Bool = {
@@ -878,6 +886,13 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         // The moved subtree takes the root of its new parent, or stands alone
         // as a root when it is detached (ADR-0247 D1).
         restampSubtree(child, root: newParent.map { node($0).treeRoot() } ?? child)
+        if notify { notifyParentChanged(of: child) }
+    }
+
+    /// Publishes `PropertyChangedMessage("parent")` with `sender == child` on the
+    /// child's hub.
+    private func notifyParentChanged(of child: TVM) {
+        let childNode = node(child)
         childNode.hub.send(PropertyChangedMessage(
             sender: child,
             senderName: childNode.name,
