@@ -5628,6 +5628,20 @@ Swift equality cannot fail, so the Swift test checks the call counts only.
 
 > Spec: `20-form-vm.md §5.2/§5.4`, ADR-0216.
 
+### FORM-046 — a deny sends its hub messages before `CanExecuteChanged`
+
+**Given** a non-strict `FormVM<TM>` whose validator rejects `x`, with `Model`
+set to `x`, so the form is dirty and invalid
+**And** observers that log each `ErrorsChanged`,
+`ApproveCommand.CanExecuteChanged`, `FormRevertedMessage`, and model
+`PropertyChangedMessage`
+**When** `DenyCommand.Execute()` is called at top level
+**Then** the log is `ErrorsChanged`, `FormRevertedMessage`, the model message,
+`CanExecuteChanged`
+**And** `Model` equals `Snapshot`, and `IsValid == true`
+
+> Spec: `20-form-vm.md §8`, ADR-0290.
+
 ## 28. DISC — DiscriminatorVM (chapter 22) — spec v3.1 and v3.23
 
 ### DISC-001 — Initial active key and `IsActive`

@@ -635,7 +635,8 @@ notification follows §5.3 and is not nested either. These rules apply:
    form lock held. First it sends each `ErrorsChanged`, in commit order, inside
    the update scope of its commit (§5.5). Then it sends the other
    notifications in the order the calls committed or were admitted. Each
-   update keeps its §5.2 order.
+   update keeps its own order: a deny the order of §8, and any other update
+   the order of §5.2.
 1. **Persister start.** The persister of a nested approval starts after the
    outermost update sends the queue, and before that update returns, unless
    a send failed (rule 7). A flavor
@@ -712,7 +713,7 @@ that its own thread holds. There are two kinds:
    changes the effective error map opens a scope at its commit. It releases
    the state lock, delivers its `ErrorsChanged`, and closes the scope. An
    update that leaves the error map unchanged opens no scope (ADR-0215). Its `CanExecuteChanged` and hub messages follow after the
-   scope, in the order of §5.2. Error maps therefore reach observers in commit
+   scope, in the order of §5.2, or of §8 for a deny. Error maps therefore reach observers in commit
    order.
 1. **Settlement scope.** An approval's settlement opens a scope at settlement
    step 1 (§5.3). A successful settlement closes it when the `OnApproved`
@@ -854,6 +855,19 @@ reverting and revalidating:
 1. **`PropertyChangedMessage("Model" / "model")`** — one standard property-change
    notification for `Model`, using the flavor idiom per chapter 03 §2 rules.
 
+**Deny notification order (ADR-0290, `FORM-046`).** A deny that commits sends
+its notifications in this order in every flavor:
+
+1. `ErrorsChanged`, when the revert changed the effective error map (§5);
+1. `FormRevertedMessage`;
+1. the model `PropertyChangedMessage`; and
+1. `ApproveCommand.CanExecuteChanged`, when the deny changed `IsValid`, or
+   `IsDirty` in strict mode (§5.2, ADR-0196).
+
+Unlike `SetModel` (§5.2), a deny raises `CanExecuteChanged` after its hub
+messages. It commits its state before it sends any notification (§5.4), so a
+hub subscriber already reads the settled `ApproveCommand.CanExecute()`.
+
 `ApproveCommand` does not publish hub messages directly; two observables carry the
 approve outcome instead (see *Approve signals* below). A configured
 `resetOnApproved` may replace the live model as part of that outcome but does not
@@ -968,5 +982,6 @@ of each ID.
 | `FORM-031`..`FORM-034`                                     | §5.3 approval admission (ADR-0143)                               |
 | `FORM-035`..`FORM-038`, `FORM-041`, `FORM-042`, `FORM-044` | §5.4 failure-atomic model updates (ADR-0144, ADR-0216)           |
 | `FORM-039`, `FORM-040`                                     | §5.1, §5.3 and §5.4 queued updates                               |
+| `FORM-046`                                                 | §8 deny notification order (ADR-0290)                            |
 | `DISP-004`                                                 | §10 repeated disposal                                            |
 | `DISP-014`                                                 | §10 modeled assignment after disposal                            |

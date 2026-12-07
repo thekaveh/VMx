@@ -998,3 +998,5 @@ v3.30.0 also makes a token pager load whose page is empty publish no `Reset` (AD
 v3.30.0 also treats a panicking Rust slot factory or `ModeledCompositeVm` projector as a failed population: the fresh candidates that nobody owns are disposed, and the panic then resumes (ADR-0288, #2317).
 
 Rust view-models release their stored hooks and composite callbacks when disposal completes, so a hook may capture its own view-model (ADR-0289, #1605).
+
+v3.30.0 also states the notification order of a deny (ADR-0290, #1772, `FORM-046`): `ErrorsChanged`, `FormRevertedMessage`, the model message, then `CanExecuteChanged`. Every flavor already sends this order.

@@ -236,6 +236,23 @@ describe("FORM-041", () => {
   });
 });
 
+describe("FORM-046", () => {
+  it("sends a deny's hub messages before its CanExecuteChanged", () => {
+    const log: string[] = [];
+    const { form } = makeForm(log, {
+      validators: { value: (model) => (model.value === "x" ? "rejected" : null) },
+    });
+    form.setModel(m("x"));
+    log.length = 0;
+
+    form.denyCommand.execute();
+
+    expect(log).toEqual(["errors {}", "reverted", "model initial", "can_execute"]);
+    expect(form.model).toBe(form.snapshot);
+    expect(form.isValid).toBe(true);
+  });
+});
+
 describe("FORM-042", () => {
   /** Counts every channel the scenarios watch. */
   function counted(form: FormVM<Model>, hub: MessageHub) {

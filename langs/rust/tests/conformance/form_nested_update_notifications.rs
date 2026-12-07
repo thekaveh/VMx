@@ -757,3 +757,22 @@ fn a_nested_call_takes_the_refused_wait_result_while_another_thread_holds_a_scop
     assert_eq!(form.model(), NESTED);
     assert!(form.is_valid());
 }
+
+/// FORM-046 — a top-level deny sends errors_changed, FormReverted and the model message before the eligibility change
+#[test]
+fn a_deny_sends_its_hub_messages_before_the_eligibility_change() {
+    let log = Log::default();
+    let form = builder("i", "x", |_| {}).build().unwrap();
+    form.set_model("x");
+    assert!(form.is_dirty() && !form.is_valid());
+    let _observers = observe(&form, &log);
+
+    form.deny_command().execute();
+
+    assert_eq!(
+        log.take(),
+        ["errors {}", "reverted", "model", "can_execute"]
+    );
+    assert_eq!(form.model(), form.snapshot());
+    assert!(form.is_valid());
+}
