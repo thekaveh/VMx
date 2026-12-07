@@ -122,6 +122,10 @@ public sealed class FormVM<TM> : IDisposable
     /// <param name="validators">Optional field validators keyed by field/property name.</param>
     /// <param name="modelValidator">Optional model-level validator returning field-name errors.</param>
     /// <param name="resetOnApproved">Optional post-persist callback that derives the next pristine model.</param>
+#if NET8_0_OR_GREATER
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(FormVMTrimming.DefaultSnapshotterMessage)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(FormVMTrimming.DefaultSnapshotterMessage)]
+#endif
     public FormVM(
         TM initial,
         Func<TM, Task> persister,
@@ -131,14 +135,30 @@ public sealed class FormVM<TM> : IDisposable
         IReadOnlyDictionary<string, Func<TM, string?>>? validators = null,
         Func<TM, IReadOnlyDictionary<string, string?>>? modelValidator = null,
         Func<TM, TM>? resetOnApproved = null)
+        : this(snapshotter ?? DefaultSnapshotter, initial, persister, hub, strict, validators, modelValidator, resetOnApproved)
     {
+    }
+
+    // Core constructor (#1713): the snapshotter is required, so this path never
+    // reaches DefaultSnapshotter. FormVMBuilder<TM>.BuildWithSnapshotter() calls it.
+    internal FormVM(
+        Func<TM, TM> snapshotter,
+        TM initial,
+        Func<TM, Task> persister,
+        IMessageHub? hub,
+        bool strict,
+        IReadOnlyDictionary<string, Func<TM, string?>>? validators,
+        Func<TM, IReadOnlyDictionary<string, string?>>? modelValidator,
+        Func<TM, TM>? resetOnApproved)
+    {
+        ThrowHelper.ThrowIfNull(snapshotter, nameof(snapshotter));
         ThrowHelper.ThrowIfNull(initial, nameof(initial));
         ThrowHelper.ThrowIfNull(persister, nameof(persister));
 
         _persister = persister;
         _hub = hub ?? NullMessageHub.Instance;
         _strict = strict;
-        _snapshotter = snapshotter ?? DefaultSnapshotter;
+        _snapshotter = snapshotter;
         _validators = CopyValidators(validators);
         _modelValidator = modelValidator;
         _resetOnApproved = resetOnApproved;
@@ -204,6 +224,10 @@ public sealed class FormVM<TM> : IDisposable
     /// <summary>
     /// Creates a <see cref="FormVM{TM}"/> with an <see cref="IFormPersister{TM}"/> interface collaborator.
     /// </summary>
+#if NET8_0_OR_GREATER
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(FormVMTrimming.DefaultSnapshotterMessage)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(FormVMTrimming.DefaultSnapshotterMessage)]
+#endif
     public FormVM(
         TM initial,
         IFormPersister<TM> persister,
@@ -1416,6 +1440,10 @@ public sealed class FormVM<TM> : IDisposable
     /// documented escape hatch and always overrides this default.
     /// </para>
     /// </summary>
+#if NET8_0_OR_GREATER
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(FormVMTrimming.DefaultSnapshotterMessage)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(FormVMTrimming.DefaultSnapshotterMessage)]
+#endif
     private static TM DefaultSnapshotter(TM model)
     {
         var json = System.Text.Json.JsonSerializer.Serialize(model, DefaultSnapshotJsonOptions);
@@ -1469,4 +1497,11 @@ public sealed class FormVM<TM> : IDisposable
             copy[kvp.Key] = kvp.Value;
         return copy;
     }
+}
+
+internal static class FormVMTrimming
+{
+    internal const string DefaultSnapshotterMessage =
+        "The default FormVM snapshotter round-trips the model through reflection-based "
+        + "System.Text.Json. Set a snapshotter and call FormVMBuilder<TM>.BuildWithSnapshotter() instead.";
 }

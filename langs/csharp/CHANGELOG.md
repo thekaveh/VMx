@@ -16,6 +16,10 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ### Added
 
+- `FormVMBuilder<TM>.BuildWithSnapshotter()`, trim-safe (#1713). The `net8.0`
+  build declares `IsAotCompatible`; both `FormVM<TM>` constructors and `Build()`
+  carry `RequiresUnreferencedCode` and `RequiresDynamicCode`.
+
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
 
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
@@ -297,6 +301,9 @@ All notable changes to the C# flavor are documented here. The format is based on
 - `CMD-023` conformance test and stream-fed start notifications (ADR-0276, #1909): a failing `CanExecuteChanged` observer on the execution-start notification no longer cancels an `AsyncRelayCommand` run, an `AsyncResourceVM` load or a `FormVM` approval.
 
 ### Fixed
+
+- The lifecycle table loads through a source-generated context. Before, the
+  first `Construct()` in a trimmed or NativeAOT app threw (#1713).
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
 
@@ -1113,6 +1120,8 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ## [VMx.Notifications 1.2.0] — unreleased source version
 
+- Changed: the `net8.0` build declares `IsAotCompatible` (#1713).
+
 ### Fixed
 
 - A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877).
@@ -1178,6 +1187,7 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ## [VMx.Extensions.DependencyInjection 2.1.1] — unreleased source version
 
+- Changed: the `net8.0` build declares `IsAotCompatible` (#1713).
 - Changed: packaging-only patch for the first public NuGet artifact. The
   package keeps its 2.1.x API and min-spec declaration and depends on
   `VMx >= 3.30.0`, the version of the `VMx` package built from the same

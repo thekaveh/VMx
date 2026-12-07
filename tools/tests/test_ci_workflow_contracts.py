@@ -527,6 +527,7 @@ def test_csharp_example_projects_are_format_checked_in_ci_and_pre_commit() -> No
             "examples/csharp/avalonia/NotesShowcase/NotesShowcase.csproj",
             "examples/csharp/avalonia/NotesShowcase.Tests/NotesShowcase.Tests.csproj",
             "examples/csharp/console/HelloVMx/HelloVMx.csproj",
+            "examples/csharp/console/AotHostCheck/AotHostCheck.csproj",
         ),
         "wpf-example": (
             "examples/csharp/wpf/TodoApp/WpfTodoApp.csproj",
@@ -543,6 +544,20 @@ def test_csharp_example_projects_are_format_checked_in_ci_and_pre_commit() -> No
     hook = (REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
     assert r"files: ^(langs|examples)/csharp/.*\.(cs|csproj|props)$" in hook
     assert 'dotnet format "$project" --verify-no-changes --no-restore --include "$f"' in hook
+
+
+def test_csharp_examples_job_publishes_and_runs_the_nativeaot_host_check() -> None:
+    # #1713: the examples job restores, publishes and runs the NativeAOT host
+    # check, and the negative build with the default snapshotter must fail.
+    jobs = workflow_jobs((WORKFLOWS / "csharp.yml").read_text(encoding="utf-8"))
+    project = "examples/csharp/console/AotHostCheck/AotHostCheck.csproj"
+    commands = "\n".join(run_commands(jobs["examples"]))
+    restore = commands.index(f"dotnet restore {project}")
+    publish = commands.index(f"dotnet publish {project} -c Release --no-restore")
+    assert restore < publish
+    assert commands.index('"$RUNNER_TEMP/aot-host-check/AotHostCheck"') > publish
+    assert "-p:AotHostCheckDefaultSnapshotter=true" in commands
+    assert 'grep -q "error IL2026"' in commands
 
 
 def test_spec_discipline_holds_no_scenario_prefix_list_or_marker_regex() -> None:

@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Exercise the supported runtime floor, previous runtime, and current LTS. -->
+    <TargetFrameworks>net8.0;net9.0;net10.0</TargetFrameworks>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- Tests don't ship as a package; relax doc/naming rules. -->
+    <NoWarn>$(NoWarn);CS1591;CA1707</NoWarn>
+    <!-- Process-wide: reflection-based JSON is off, as in a trimmed or NativeAOT
+         app (#1713). It is set here, not in VMx.Consumer.Tests, because it applies
+         to the whole test host. -->
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+  </PropertyGroup>
+
+  <!--
+    Each test runs the lifecycle with reflection-based serialization disabled,
+    so a reflection-based call that a trimmed or NativeAOT app cannot make fails
+    here first.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="coverlet.collector" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\VMx\VMx.csproj" />
+  </ItemGroup>
+</Project>
