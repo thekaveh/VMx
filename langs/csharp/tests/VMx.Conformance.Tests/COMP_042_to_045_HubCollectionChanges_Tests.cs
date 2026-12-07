@@ -312,11 +312,7 @@ public class COMP_042_to_045_HubCollectionChanges_Tests
 
         parent.Dispose();
         batch.Dispose();
-        try { parent.Add(Child(hub, "late")); }
-        catch (ObjectDisposedException)
-        {
-            // A disposed container may reject the mutation; either way it publishes nothing.
-        }
+        Assert.Throws<ObjectDisposedException>(() => parent.Add(Child(hub, "late")));
 
         messages.Where(message => ReferenceEquals(message.Sender, parent)).Should().BeEmpty();
     }
@@ -392,11 +388,7 @@ public class COMP_042_to_045_HubCollectionChanges_Tests
 
         peers.Dispose();
         batch.Dispose();
-        try { peers.Add(Child(hub, "late")); }
-        catch (ObjectDisposedException)
-        {
-            // A disposed container may reject the mutation; either way it publishes nothing.
-        }
+        Assert.Throws<ObjectDisposedException>(() => peers.Add(Child(hub, "late")));
 
         messages.Should().BeEmpty();
     }

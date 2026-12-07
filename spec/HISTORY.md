@@ -860,6 +860,8 @@ v3.30.0 also corrects spec prose that disagreed with the code and names all
 five flavors where ADR-0121 requires it. It moves the spec release history from
 `spec/README.md` to this file. These changes add no behavior.
 
+v3.30.0 also states that a disposed composite or group refuses `add`, `remove`, `clear` and `move`, with the result of each flavor (chapter 06 §4.4, chapter 07 §1.2, ADR-0285, `COMP-057`). No library code changes.
+
 The 72 new conformance IDs bring the catalog to 497 library IDs plus 5
 scenario IDs. Chapter count stays at 24.
 

@@ -2696,3 +2696,54 @@ def test_colliding_bulk_wait_does_not_block_unrelated_callback_transfer() -> Non
     assert list(bulk_destination) == [child]
     assert list(unrelated_old) == []
     assert list(unrelated_destination) == [unrelated]
+
+
+@pytest.mark.conformance("COMP-057")
+def test_COMP_057_disposed_composite_and_group_refuse_membership_changes() -> None:
+    hub = _hub()
+    composite, _ = _build_composite(hub=hub)
+    composite.construct()
+    a = _build_child("a", hub)
+    b = _build_child("b", hub)
+    composite.add(a)
+    composite.add(b)
+    composite.current = a
+
+    group: GroupVM[ComponentVM] = (
+        GroupVMBuilder().name("group").services(hub, _dispatcher()).children(lambda: ()).build()
+    )
+    group.construct()
+    x = _build_child("x", hub)
+    y = _build_child("y", hub)
+    group.add(x)
+    group.add(y)
+
+    composite.dispose()
+    group.dispose()
+
+    messages: list[object] = []
+    hub.messages.subscribe(on_next=messages.append)
+    c = _build_child("c", hub)
+
+    with pytest.raises(RuntimeError):
+        composite.add(c)
+    with pytest.raises(RuntimeError):
+        composite.remove(a)
+    with pytest.raises(RuntimeError):
+        composite.clear()
+    with pytest.raises(RuntimeError):
+        composite.move(0, 1)
+
+    with pytest.raises(RuntimeError):
+        group.add(c)
+    with pytest.raises(RuntimeError):
+        group.remove(x)
+    with pytest.raises(RuntimeError):
+        group.clear()
+    with pytest.raises(RuntimeError):
+        group.move(0, 1)
+
+    assert list(composite) == [a, b]
+    assert list(group) == [x, y]
+    assert c._parent is None
+    assert messages == []

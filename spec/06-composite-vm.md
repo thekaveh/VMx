@@ -495,6 +495,25 @@ case. The Swift `current` property setter cannot throw, so it traps
 every flavor: a refused child `select()` or `deselect()` (chapter 05 §6), and a
 selection that only rule 8 refuses (ADR-0188).
 
+### 4.4 Membership changes after disposal (spec v3.30)
+
+After `Disposed`, a composite or group refuses `add`, `remove`, `clear` and
+`move` (ADR-0285). A refused call changes no member, order, parent link or
+`Current`, and publishes no message. Each flavor reports the refusal on this
+channel:
+
+| Flavor     | add                                                      | remove                       | clear                            | move                                                               |
+| ---------- | -------------------------------------------------------- | ---------------------------- | -------------------------------- | ------------------------------------------------------------------ |
+| C#         | throws `ObjectDisposedException`                         | throws the same              | throws the same                  | throws the same                                                    |
+| Python     | raises `RuntimeError`                                    | raises the same              | raises the same                  | raises the same                                                    |
+| TypeScript | throws `Error`                                           | throws the same              | throws the same                  | throws the same                                                    |
+| Swift      | `addResult(_:)` returns `.failure(.attachmentFailed(_))` | `remove(_:)` returns `false` | `clear()` returns with no change | `move(from:to:)` throws `ContainerOwnershipError.attachmentFailed` |
+| Rust       | returns `Err(VmxError::Disposed)`                        | returns the same             | returns the same                 | returns the same                                                   |
+
+`insert`, remove by index, replacement and selection after disposal follow
+`docs/content/primitives/disposal-contract.md` §6.8.5 and are not part of
+`COMP-057`.
+
 ## 5. Children construction orchestration
 
 The non-modeled `CompositeVM<VM>` may be built with the fluent builder or the
@@ -913,6 +932,7 @@ the behavior of each ID.
 | `COMP-049`                                     | §4 disposal during publication (ADR-0190)                                                       |
 | `COMP-050`..`COMP-052`                         | §3, §3.1, §4.3 and §5 `Disposed` child, `Destructing` and child `select()` (ADR-0188, ADR-0189) |
 | `COMP-055`                                     | §4.1 batch exit, §4.2 publication                                                               |
+| `COMP-057`                                     | §4.4 membership changes after disposal (ADR-0285)                                               |
 | `SRCH-001`..`SRCH-008`                         | §8, §8.1 and §8.2 source changes, timing and ownership (ADR-0198)                               |
 | `SRCH-009`                                     | §8.2 failing predicate or subscriber (ADR-0191)                                                 |
 | `SRCH-010`                                     | §8.2 failed post-subscribe reconcile releases the signal (ADR-0232)                             |

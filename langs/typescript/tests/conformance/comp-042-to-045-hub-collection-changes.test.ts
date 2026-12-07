@@ -215,11 +215,7 @@ describe("COMP-045", () => {
     const messages = hubMessages(hub);
 
     parent.dispose();
-    try {
-      parent.add(child(hub, "late"));
-    } catch {
-      // A disposed container may reject the mutation; either way it publishes nothing.
-    }
+    expect(() => parent.add(child(hub, "late"))).toThrow();
 
     expect(messages.filter((message) => message.sender === parent)).toEqual([]);
   });
@@ -292,11 +288,7 @@ describe("GRP-012", () => {
     const messages = hubMessages(hub);
 
     peers.dispose();
-    try {
-      peers.add(child(hub, "late"));
-    } catch {
-      // A disposed container may reject the mutation; either way it publishes nothing.
-    }
+    expect(() => peers.add(child(hub, "late"))).toThrow();
 
     expect(messages).toEqual([]);
   });
