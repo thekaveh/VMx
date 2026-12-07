@@ -137,18 +137,47 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Minimum language-neutral VMx specification version implemented by this package.
 pub const MIN_SPEC_VERSION: &str = "3.30.0";
 
-mod runtime;
+mod child_walk;
+mod component_core;
+mod errors;
+mod lifecycle;
+mod membership;
+mod messages;
 mod selection_inputs;
-pub use runtime::*;
-pub(crate) use runtime::{
-    begin_membership_transaction, begin_parent_transfer, clone_locked, compensate_auto_start,
-    evaluate_command_predicate, finish_with_first_error, finish_with_first_failure, lock, next_id,
-    publish_in_membership_transaction, replace_locked, retain_first_error, retain_first_failure,
-    retain_parent_transfer_commit, rollback_error, spawn_worker, wait, ComponentCore, FirstFailure,
-    LateStarts, MembershipDisposeDisposition, MembershipTransactionControl,
-    MembershipTransactionGuard, ModelHint, ParentRegistration, ParentTransfer, PublicationLease,
-    StartAttempt, HIERARCHY_TOPOLOGY_GATE,
+mod services;
+mod sync_support;
+mod tree;
+pub(crate) use child_walk::{compensate_auto_start, LateStarts, StartAttempt};
+pub(crate) use component_core::{ComponentCore, ModelHint};
+pub(crate) use errors::{
+    finish_with_first_error, finish_with_first_failure, retain_first_error, retain_first_failure,
+    rollback_error, FirstFailure,
 };
+pub use errors::{VmxError, VmxResult};
+pub use lifecycle::{ChildOrder, ConstructionStatus, LifecycleOperation, LifecycleSettleCallback};
+pub(crate) use membership::{
+    begin_membership_transaction, publish_in_membership_transaction, MembershipDisposeDisposition,
+    MembershipTransactionControl, MembershipTransactionGuard, PublicationLease,
+};
+pub use messages::{
+    CollectionChangeAction, CollectionChangedMessage, ConstructionStatusChangedMessage,
+    FormRevertedMessage, Message, MessageHub, MessageRecorder, NullMessageHub,
+    PropertyChangedMessage, PropertyChangedStream, PropertyChangedSubscription,
+    SubscribeValueOptions, Subscription, TreeStructureChange, TreeStructureChangedMessage,
+};
+pub use services::{
+    DefaultDispatcher, Dispatcher, ImmediateDispatcher, LifecycleErrorStream, ManualDispatcher,
+    NullDispatcher,
+};
+pub(crate) use sync_support::{
+    clone_locked, evaluate_command_predicate, lock, next_id, replace_locked, spawn_worker, wait,
+    HIERARCHY_TOPOLOGY_GATE,
+};
+pub(crate) use tree::{
+    begin_ownership_claim, begin_parent_transfer, ownership_claim_active,
+    retain_parent_transfer_commit, OwnershipClaim, ParentRegistration, ParentTransfer,
+};
+pub use tree::{ParentHandle, TreeNode, TreeNodeRef, VmNode};
 
 mod components;
 pub use components::{
@@ -206,9 +235,9 @@ pub use notifications::{
     NotificationType, NotificationWaiter, NullNotificationHub,
 };
 mod dialogs;
-pub use dialogs::{
-    DialogService, FileFilter, Localizer, NotificationSeverity, NullDialogService, NullLocalizer,
-};
+pub use dialogs::{DialogService, FileFilter, NotificationSeverity, NullDialogService};
+mod localization;
+pub use localization::{Localizer, NullLocalizer};
 mod forms;
 pub use forms::{ApprovalSubscription, FormVm, FormVmBuilder};
 
@@ -249,7 +278,9 @@ pub use token_paging::TokenPagedComposition;
 mod specialized_vms;
 pub use specialized_vms::ModalVm;
 #[cfg(feature = "notifications")]
-pub use specialized_vms::{ConfirmationVm, NotificationVm};
+mod notification_vms;
+#[cfg(feature = "notifications")]
+pub use notification_vms::{ConfirmationVm, NotificationVm};
 
 #[cfg(test)]
 mod tests {

@@ -394,7 +394,7 @@ impl<T: crate::TreeNode, D: Dispatcher> crate::TreeNode for ForwardingCompositeV
 
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm<M, D> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         self.inner().node_core()
     }
 }
@@ -722,7 +722,7 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
 /// one ownership identity, current flag and lifecycle (spec/09 §2).
 impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         self.inner.node_core()
     }
 }

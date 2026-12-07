@@ -10,7 +10,7 @@ use super::{
     VmxResult, Weak, HIERARCHY_TOPOLOGY_GATE,
 };
 use crate::components::ComponentCommands;
-use crate::runtime::wait_for_owner;
+use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 
 type HierChildrenFactory<M, N> =
@@ -1638,7 +1638,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Eq
 
 impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> HierarchicalVm<M, N> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore {
         self.inner.component.node_core()
     }
 }

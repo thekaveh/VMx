@@ -2092,7 +2092,7 @@ mod worker_tests {
     use super::{
         AsyncRelayCommand, AsyncValue, Command, ConfirmationDecoratorCommand, RelayCommand,
     };
-    use crate::runtime::worker_spawns;
+    use crate::sync_support::worker_spawns;
     use std::sync::{mpsc, Mutex};
     use std::time::Duration;
 

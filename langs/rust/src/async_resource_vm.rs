@@ -632,7 +632,7 @@ impl<T, D: Dispatcher> fmt::Debug for AsyncResourceVm<T, D> {
 
 impl<T: Clone + Send + 'static, D: Dispatcher> AsyncResourceVm<T, D> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         self.inner.component.node_core()
     }
 }
@@ -1136,7 +1136,7 @@ mod load_waits {
 #[cfg(test)]
 mod tests {
     use super::{load_waits, run_intent, StartIntent};
-    use crate::runtime::worker_spawns;
+    use crate::sync_support::worker_spawns;
     use crate::{AsyncResourceStatus, AsyncResourceVm, CancellationToken};
     use std::sync::{mpsc, Mutex};
     use std::thread;
