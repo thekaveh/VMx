@@ -81,6 +81,10 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   steps. `dispose()` on `RelayCommand` and `RelayCommandOf` releases the trigger
   subscriptions, and `CommandOf<T>` gains a defaulted `can_execute_changed()` hub
   (#1604).
+- `ModeledCompositeVm` forwards the `CompositeVm` membership, selection,
+  expansion, command and lifecycle operations, implements `VmCollection` and
+  `SelectableVmCollection`, and adds `as_composite()` for the filter, pager and
+  forwarding decorator constructors (#1603).
 
 ### Changed
 
