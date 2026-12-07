@@ -1202,7 +1202,7 @@ declare abstract class CompositeVMBase<VM extends ComponentVMBase> extends Compo
     dispose(): void;
     protected _onDispose(): void;
     protected _populateChildren(): void;
-    protected _attachPopulation(children: Iterable<VM>): void;
+    protected _attachPopulation(children: Iterable<VM>, disposeRefused?: boolean): void;
     protected _setCurrent(value: VM | null, asyncSel: boolean, requireConstructed?: boolean, silent?: boolean): void;
 }
 

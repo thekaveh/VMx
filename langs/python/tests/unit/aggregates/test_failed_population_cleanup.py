@@ -151,6 +151,33 @@ def test_throwing_factory_on_reconstruct_keeps_old_slots_and_disposes_fresh_cand
     assert all(candidate.status is ConstructionStatus.DISPOSED for candidate in fresh)
 
 
+def test_null_projected_child_disposes_earlier_children_and_leaves_the_composite_empty() -> None:
+    projected: list[ComponentVM] = []
+
+    def project(model: str) -> ComponentVM | None:
+        if model == "b":
+            return None
+        leaf = _leaf(model)
+        projected.append(leaf)
+        return leaf
+
+    composite = (
+        CompositeVMOfBuilder[str, ComponentVM]()
+        .name("c")
+        .services(HUB, DISPATCHER)
+        .children_models(lambda: ["a", "b"])
+        .child_model_to_child_view_model(project)
+        .build()
+    )
+
+    with pytest.raises(ValueError, match="child must not be None"):
+        composite.construct()
+
+    assert len(projected) == 1
+    assert projected[0].status is ConstructionStatus.DISPOSED
+    assert len(composite) == 0
+
+
 def test_throwing_projector_disposes_earlier_children_and_leaves_the_composite_empty() -> None:
     projected: list[ComponentVM] = []
 

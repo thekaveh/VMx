@@ -2948,6 +2948,21 @@ still the one named when the prompt opened.
 
 > Normatively defined in `06-composite-vm.md` §4.4 and `07-group-vm.md` §1.2. See ADR-0285.
 
+### COMP-058 — A refused `CompositeVMOf` projection disposes its unowned candidates
+
+**Given** a `CompositeVMOf` whose projector maps the models `fresh`, `borrowed`, `fresh` to a fresh child `f` and a child `b` that a constructed composite `owner` owns
+**When** `construct()` is called
+**Then** the duplicate-identity refusal propagates
+**And** `f` is `Disposed`
+**And** `b` keeps its `Constructed` status and its parent, and `owner` still holds it
+**And** the modeled composite has no children
+**And** given a `CompositeVMOf` that projects two parentless children whose second construct hook fails
+**When** `construct()` is called
+**Then** the hook failure propagates, both children are `Destructed`, and the composite has no children
+**And** after the hook is fixed, a second `construct()` attaches and constructs both children
+
+> Normatively defined in `06-composite-vm.md §6`. See ADR-0224 and ADR-0286.
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change

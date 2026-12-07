@@ -203,6 +203,8 @@ export function removeAttached<VM extends ComponentVMBase>(
 export interface PopulationSteps<VM extends ComponentVMBase> extends AttachSteps<VM> {
   /** Joins a child that the population started to the construct walk. */
   join(child: VM): void;
+  /** Runs after the rollback when the population fails before any child hook runs. */
+  refused?(): void;
 }
 
 /**
@@ -270,6 +272,7 @@ export function attachPopulation<VM extends ComponentVMBase>(
 ): Error | undefined {
   const transfers: ParentTransfer[] = [];
   const placed: { child: VM; originalStatus: ConstructionStatus }[] = [];
+  let hooksStarted = false;
   try {
     tx.requireCanContinue();
     for (const child of children) {
@@ -280,6 +283,7 @@ export function attachPopulation<VM extends ComponentVMBase>(
       steps.stage?.(child);
     }
     // Make the entire snapshot visible before any child hook runs.
+    hooksStarted = true;
     for (const child of children) {
       if (
         steps.owner.status === ConstructionStatus.Constructing &&
@@ -307,6 +311,7 @@ export function attachPopulation<VM extends ComponentVMBase>(
       steps.admit?.();
       tx.end(false);
     }
+    if (!hooksStarted) steps.refused?.();
     if (compensationError !== undefined) {
       throw new ContainerRollbackError(error, compensationError);
     }

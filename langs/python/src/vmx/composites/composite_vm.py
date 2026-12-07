@@ -1120,24 +1120,37 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
     def _join_if_pending(self, child: VM) -> None:
         join_if_pending(self, child)
 
-    def _attach_population(self, children: Iterable[VM]) -> None:
+    def _attach_population(self, children: Iterable[VM], *, dispose_refused: bool = False) -> None:
         """Attach one factory population as an all-or-nothing transaction.
 
         Until the population commits, its candidates are not members for
         selection: the ``current`` setter raises ValueError and the construct
         walk's assignment ignores them (spec/06 §4.3, ADR-0173).
+
+        With ``dispose_refused``, a refusal before the first candidate's construct
+        starts disposes the candidates nobody owns. A failure after a construct
+        starts rolls back and disposes nothing, so the population stays retryable
+        (spec/06 §6, ADR-0224, COMP-040).
         """
         candidates = list(children)
-        if len({id(child._ownership_identity) for child in candidates}) != len(candidates):
-            raise ValueError(
-                "factory population contains a duplicate child identity "
-                "(duplicate canonical child identity)"
-            )
-        self._begin_membership_transaction()
+        try:
+            if any(child is None for child in candidates):
+                raise child_is_none()
+            if len({id(child._ownership_identity) for child in candidates}) != len(candidates):
+                raise ValueError(
+                    "factory population contains a duplicate child identity "
+                    "(duplicate canonical child identity)"
+                )
+            self._begin_membership_transaction()
+        except BaseException:
+            if dispose_refused:
+                dispose_unowned_candidates(self, candidates)
+            raise
         transfers: list[_ParentTransfer | None] = []
         original_statuses: list[ConstructionStatus] = []
         parent: _ParentCompositeVM = self
         succeeded = False
+        hooks_started = False
         try:
             with _ownership_reservation_batch(candidates):
                 for child in candidates:
@@ -1155,6 +1168,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             # Populate the complete snapshot before invoking any child hook,
             # but never execute user lifecycle hooks while holding the
             # destination membership gate.
+            hooks_started = True
             for child in candidates:
                 if (
                     self.status is ConstructionStatus.CONSTRUCTING
@@ -1228,6 +1242,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             succeeded = True
         finally:
             self._end_membership_transaction(propagate_dispose_failure=succeeded)
+            if dispose_refused and not hooks_started:
+                dispose_unowned_candidates(self, candidates)
 
     # ── Private helpers ───────────────────────────────────────────────────────
 
@@ -1683,7 +1699,10 @@ class CompositeVMOf(Generic[M, VM], _CompositeVMBase[VM]):
         except BaseException:
             dispose_unowned_candidates(self, children)
             raise
-        self._attach_population(children)
+        # A projector that raises, or a population that the preflight refuses,
+        # disposes the children nobody owns (spec/06 §6, ADR-0224); the composite
+        # keeps no children.
+        self._attach_population(children, dispose_refused=True)
 
 
 # Deferred import to avoid circular references.

@@ -113,14 +113,14 @@ fn validate_fixed_aggregate_candidate<T: VmNode>(
 }
 
 /// A fresh lazy-slot candidate that a refused population may dispose.
-struct PopulationCandidate {
+pub(crate) struct PopulationCandidate {
     id: usize,
     has_parent: Box<dyn Fn() -> bool>,
     dispose: Box<dyn FnOnce()>,
 }
 
 impl PopulationCandidate {
-    fn new<T: VmNode>(child: &T) -> Self {
+    pub(crate) fn new<T: VmNode>(child: &T) -> Self {
         let probe = child.clone();
         let target = child.clone();
         Self {
@@ -202,7 +202,10 @@ impl<'a> FixedPopulationPreflight<'a> {
 /// so another thread that starts to claim a candidate after the checks can
 /// still lose it to this cleanup. A factory's fresh output is normally
 /// reachable only by the refused population, so the window is narrow.
-fn dispose_unowned_candidates(owner: &ParentHandle, candidates: Vec<PopulationCandidate>) {
+pub(crate) fn dispose_unowned_candidates(
+    owner: &ParentHandle,
+    candidates: Vec<PopulationCandidate>,
+) {
     let mut seen = HashSet::new();
     for candidate in candidates {
         if !seen.insert(candidate.id)

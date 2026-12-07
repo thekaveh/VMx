@@ -186,6 +186,7 @@ or selection change: add, insert, remove, remove by index, replace, clear,
 move, or a selection. These changes can refuse after disposal; the flavor
 exceptions below state the result in each flavor. The refusal of `add`,
 `remove`, `clear` and `move` is normative as `COMP-057` (chapter 06 §4.4).
+A refused `CompositeVMOf` projection disposes the candidates nobody owns, as `COMP-058` (chapter 06 §6) states.
 Every other change is inert.
 
 In the `AggregateChangeStream` row, a reconciliation that runs at the same

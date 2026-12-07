@@ -309,3 +309,85 @@ fn candidate_held_by_another_transaction_is_not_disposed() {
     assert_eq!(shared.parent_id(), Some(holder.id()));
     assert!(refused.component_1().is_none());
 }
+
+/// COMP-058 — a refused modeled projection (a duplicate identity) disposes
+/// the fresh candidate, keeps the owned candidate's status and parent, and
+/// leaves the composite with no children.
+#[test]
+fn refused_projection_disposes_the_unowned_candidates() {
+    let fresh = text("fresh");
+    let (borrowed, owner) = owned("borrowed");
+    let (fresh_for_mapper, borrowed_for_mapper) = (fresh.clone(), borrowed.clone());
+    let projection = vmx::ModeledCompositeVm::<&'static str, TextVm, NullDispatcher>::new(
+        "projection",
+        MessageHub::new(),
+        NullDispatcher::new(),
+        || vec!["fresh", "borrowed", "fresh"],
+        move |model| {
+            if model == "borrowed" {
+                borrowed_for_mapper.clone()
+            } else {
+                fresh_for_mapper.clone()
+            }
+        },
+    );
+
+    assert_eq!(projection.construct(), Err(VmxError::DuplicateChild));
+
+    assert_eq!(fresh.status(), ConstructionStatus::Disposed);
+    assert_eq!(fresh.parent_id(), None);
+    assert_eq!(borrowed.status(), ConstructionStatus::Constructed);
+    assert_eq!(borrowed.parent_id(), Some(owner.id()));
+    assert_eq!(owner.items(), vec![borrowed]);
+    assert!(projection.items().is_empty());
+}
+
+/// COMP-058 — a projected child whose construct hook fails after the
+/// population starts rolls the population back and disposes nothing, so a
+/// later construct attaches both children.
+#[test]
+fn failed_projected_child_construct_disposes_nothing_and_stays_retryable() {
+    let first = text("first");
+    let second = text("second");
+    let fail = Arc::new(AtomicBool::new(true));
+    let fail_hook = Arc::clone(&fail);
+    second.on_construct(move || {
+        if fail_hook.load(Ordering::SeqCst) {
+            Err(VmxError::Other("boom".to_string()))
+        } else {
+            Ok(())
+        }
+    });
+    let (first_for_mapper, second_for_mapper) = (first.clone(), second.clone());
+    let projection = vmx::ModeledCompositeVm::<&'static str, TextVm, NullDispatcher>::new(
+        "projection",
+        MessageHub::new(),
+        NullDispatcher::new(),
+        || vec!["first", "second"],
+        move |model| {
+            if model == "first" {
+                first_for_mapper.clone()
+            } else {
+                second_for_mapper.clone()
+            }
+        },
+    );
+
+    assert_eq!(
+        projection.construct(),
+        Err(VmxError::Other("boom".to_string()))
+    );
+
+    assert_eq!(first.status(), ConstructionStatus::Destructed);
+    assert_eq!(second.status(), ConstructionStatus::Destructed);
+    assert_eq!(first.parent_id(), None);
+    assert_eq!(second.parent_id(), None);
+    assert!(projection.items().is_empty());
+
+    fail.store(false, Ordering::SeqCst);
+    projection.construct().unwrap();
+
+    assert_eq!(projection.items(), vec![first.clone(), second.clone()]);
+    assert_eq!(first.status(), ConstructionStatus::Constructed);
+    assert_eq!(second.status(), ConstructionStatus::Constructed);
+}

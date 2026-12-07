@@ -66,6 +66,8 @@ open class CompositeVM<Child: ComponentVMBase>:
     private let currentSelector: (([Child]) -> Child?)?
     private let onCurrentChanged: ((Child?) -> Void)?
     private var populated = false
+    /// Set by CompositeVMOf: a refused projection disposes its unowned candidates (spec/06 §6, ADR-0224, ADR-0286).
+    var _disposesRefusedPopulation = false
     /// Collects the children population started constructing (see `_onConstruct`).
     private var populationJoined: [ComponentVMBase]?
     private let _autoConstructOnAdd: Bool
@@ -950,21 +952,33 @@ open class CompositeVM<Child: ComponentVMBase>:
         membershipGate.withLock { children.contains { $0 === child } }
     }
 
+    /// Attaches a factory population. A CompositeVMOf refusal before the first
+    /// child hook disposes the candidates nobody owns (spec/06 §6, ADR-0224,
+    /// ADR-0286); a failure after a hook starts rolls back and disposes nothing.
     private func attachPopulation(
         _ candidates: [Child]
     ) -> Result<Void, ContainerOwnershipError> {
+        var refused = false
+        defer {
+            if refused && _disposesRefusedPopulation {
+                disposeUnownedCandidates(parent: self, candidates.map { $0 as ComponentVMBase })
+            }
+        }
         var identities = Set<ObjectIdentifier>()
         guard candidates.allSatisfy({
             identities.insert(ObjectIdentifier($0._ownershipIdentity)).inserted
         }) else {
+            refused = true
             return .failure(.duplicate)
         }
         let transaction: ContainerOwnershipTransaction
         do {
             transaction = try beginMembershipTransaction()
         } catch let error as ContainerOwnershipError {
+            refused = true
             return .failure(error)
         } catch {
+            refused = true
             return .failure(.attachmentFailed(error))
         }
         defer { endMembershipTransaction() }
@@ -972,6 +986,7 @@ open class CompositeVM<Child: ComponentVMBase>:
 
         var transfers: [ParentTransfer] = []
         var originalStatuses: [ConstructionStatus] = []
+        var hooksStarted = false
         do {
             try withOwnershipReservationBatch(candidates) {
                 for child in candidates {
@@ -995,6 +1010,7 @@ open class CompositeVM<Child: ComponentVMBase>:
                 }
             }
             // Make the entire snapshot visible before any child hook runs.
+            hooksStarted = true
             for child in candidates {
                 if _autoConstructOnAdd && isConstructed { try child.construct() }
                 if status == .constructing && child.status != .constructed {
@@ -1007,6 +1023,7 @@ open class CompositeVM<Child: ComponentVMBase>:
             }
             try membershipGate.withLock { try requireTransactionCanContinueLocked() }
         } catch let attachmentError {
+            refused = !hooksStarted
             var compensationError: Error?
             for (offset, child) in candidates.enumerated().reversed() {
                 guard offset < originalStatuses.count else { continue }
