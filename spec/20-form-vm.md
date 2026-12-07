@@ -267,7 +267,7 @@ deny validates the reverted model during its preparation, before it commits
 (§5.4). An equal candidate is rejected before validation
 under §5.2. `ApproveCommand.CanExecute` returns `false` while invalid, regardless
 of strict mode. `ApproveAsync` is a no-op while invalid and does not invoke the
-persister. It is likewise a no-op while another approval is in flight (§5.3).
+persister. Strict mode does not gate `ApproveAsync` (§9). It is likewise a no-op while another approval is in flight (§5.3).
 
 `SetModel` first applies the lifecycle admission rule from chapter 02 §7. If the
 form is already disposed, it returns before null checks or equality, model or
@@ -917,7 +917,8 @@ Strict mode (opt-in via `strict = true` at construction):
 
 - `ApproveCommand.CanExecute` returns `false` when `IsValid == false`,
   `IsDirty == false`, or an approval is in flight (§5.3).
-- Prevents saving an unchanged form.
+- Disables the Save command for an unchanged form. It does not gate `ApproveAsync`:
+  a direct call on a valid, unchanged form is admitted (§5.3) and invokes the persister.
 
 Default mode (strict = false):
 

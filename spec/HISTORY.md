@@ -1000,3 +1000,5 @@ v3.30.0 also treats a panicking Rust slot factory or `ModeledCompositeVm` projec
 Rust view-models release their stored hooks and composite callbacks when disposal completes, so a hook may capture its own view-model (ADR-0289, #1605).
 
 v3.30.0 also states the notification order of a deny (ADR-0290, #1772, `FORM-046`): `ErrorsChanged`, `FormRevertedMessage`, the model message, then `CanExecuteChanged`. Every flavor already sends this order.
+
+v3.30.0 also states that strict mode gates only `ApproveCommand.CanExecute()`: an awaited approve on a valid, unchanged strict form invokes the persister (chapter 20 §9, ADR-0291, `FORM-009`). Every flavor already behaved this way.

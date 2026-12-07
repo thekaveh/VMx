@@ -5056,6 +5056,10 @@ TypeScript, Swift, and Rust)
 **When** `Model` is updated to a structurally different value (so `IsDirty == true`)
 **Then** `ApproveCommand.CanExecute()` returns `true`
 
+**Given** a valid `FormVM<TM>` constructed with `strict = true` and `IsDirty == false`
+**When** `ApproveAsync()` is awaited
+**Then** the persister is invoked once with the current model (strict mode gates only `ApproveCommand`, §9)
+
 **Given** a `FormVM<TM>` constructed with `strict = false` (default)
 **When** `IsDirty == false`
 **Then** `ApproveCommand.CanExecute()` returns `true` (consumer-controlled)
