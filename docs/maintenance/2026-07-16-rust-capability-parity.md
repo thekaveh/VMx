@@ -425,7 +425,8 @@ lazy-slot candidate that nobody owns. The cleanup skips a candidate that has a
 parent, that another ownership claim holds, or that is an owner on the
 aggregate's ancestor chain. It disposes each identity once, and the preflight
 error propagates. An eager slot keeps its existing value. `AGG-008` covers the
-rule in all five flavors.
+rule in all five flavors. A panicking slot factory or `ModeledCompositeVm`
+projector is a failed population too (ADR-0288, #2317).
 
 Evidence: the Rust `failed_population_cleanup` conformance tests cover
 `construct()` and `reconstruct()`, arities two to six, a duplicate

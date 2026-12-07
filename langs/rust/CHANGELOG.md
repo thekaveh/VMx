@@ -123,6 +123,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Fixed
 
+- A slot factory of `AggregateVm1` to `AggregateVm6` that panics during `construct()` or `reconstruct()`, and a `ModeledCompositeVm` projector that panics during `construct()`, dispose the fresh candidates that nobody owns before the panic resumes. Before, their `on_dispose` hooks and `own()` cleanups never ran (ADR-0288, #2317).
+
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
 
 - A modeled leaf's setter prepares the hint, commits `Model` and `ModeledHint` together, then notifies. A failing hinter changes nothing, and a nested assignment supersedes the outer hint notification and callback (ADR-0282, `CVM-013`, #1879).

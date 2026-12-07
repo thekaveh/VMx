@@ -2679,7 +2679,8 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         self.inner.hint()
     }
 
-    /// Creates a modeled composite from model and mapping factories.
+    /// Creates a modeled composite from model and mapping factories. A mapper that
+    /// panics fails the population (ADR-0288).
     pub fn new<F, G>(
         name: impl Into<String>,
         hub: MessageHub,
@@ -2706,11 +2707,23 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         children_models: ModelFactory<M>,
         mapper: ChildModelMapper<M, T>,
     ) -> Self {
+        let owner = inner.ownership.handle();
         let children: ChildrenFactory<T> = Arc::new(move || {
-            children_models()
-                .into_iter()
-                .map(|model| mapper(model))
-                .collect::<Vec<T>>()
+            let mut projected = Vec::new();
+            for model in children_models() {
+                match catch_unwind(AssertUnwindSafe(|| mapper(model))) {
+                    Ok(child) => projected.push(child),
+                    Err(payload) => {
+                        // A panicking projector fails the population: the
+                        // children it already projected that nobody owns are
+                        // disposed before the panic resumes (spec/06 §6, ADR-0288).
+                        let candidates = projected.iter().map(PopulationCandidate::new).collect();
+                        dispose_unowned_candidates(&owner, candidates);
+                        resume_unwind(payload)
+                    }
+                }
+            }
+            projected
         });
         *lock(&inner.population) = Some(children);
         inner.projected.store(true, Ordering::Release);
@@ -2961,7 +2974,8 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         self
     }
 
-    /// Supplies the required model-to-view-model mapper.
+    /// Supplies the required model-to-view-model mapper. A mapper that panics fails
+    /// the population (ADR-0288).
     pub fn child_model_to_child_view_model<G>(mut self, mapper: G) -> Self
     where
         G: Fn(M) -> T + Send + Sync + 'static,
