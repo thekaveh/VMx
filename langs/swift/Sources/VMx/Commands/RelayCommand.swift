@@ -44,15 +44,15 @@ public final class RelayCommand: Command {
         triggers: [AnyPublisher<Void, Never>],
         concurrentDelivery: Bool
     ) {
-        let coreTask: ((Void) -> Void)?
+        let coreTask: ((()) -> Void)?
         if let body = task {
-            coreTask = { (_: Void) in body() }
+            coreTask = { (_: ()) in body() }
         } else {
             coreTask = nil
         }
-        let corePredicate: ((Void) -> Bool)?
+        let corePredicate: ((()) -> Bool)?
         if let check = predicate {
-            corePredicate = { (_: Void) in check() }
+            corePredicate = { (_: ()) in check() }
         } else {
             corePredicate = nil
         }
