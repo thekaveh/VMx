@@ -137,3 +137,39 @@ def test_COMP_024_delete_confirm_gate() -> None:
     )
     asyncio.run(crud_yes.delete_current_command.execute_async())
     assert log == [vm1]
+
+
+@pytest.mark.conformance("COMP-056")
+@pytest.mark.parametrize("operation", ["update", "delete"])
+@pytest.mark.asyncio
+async def test_COMP_056_selection_change_while_confirming_skips_the_action(operation: str) -> None:
+    a, b = object(), object()
+    selection: dict[str, object] = {"current": a}
+    asked: list[object] = []
+    acted: list[object] = []
+    gate: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+
+    async def confirm() -> bool:
+        asked.append(selection["current"])
+        return await gate
+
+    confirm_kwargs = (
+        {"confirm_update": confirm} if operation == "update" else {"confirm_delete": confirm}
+    )
+    crud = ModeledCrudCommands(
+        current=lambda: selection["current"],
+        create_new=lambda: None,
+        update_current=acted.append,
+        delete_current=acted.append,
+        **confirm_kwargs,
+    )
+    command = crud.update_current_command if operation == "update" else crud.delete_current_command
+
+    task = asyncio.create_task(command.execute_async())
+    await asyncio.sleep(0)
+    selection["current"] = b
+    gate.set_result(True)
+    await task
+
+    assert asked == [a], "the prompt named the item current when it opened"
+    assert acted == [], "the selection changed while the prompt was open"

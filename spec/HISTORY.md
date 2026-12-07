@@ -980,3 +980,7 @@ items to the new structural root, and a resent parked instance is reported once 
 v3.30.0 also makes a modeled leaf's setter prepare the hint, commit `Model` and `ModeledHint`
 together, and then notify (ADR-0282, #1879, `CVM-013`). A failing hinter changes nothing, and a
 nested assignment supersedes the outer call's hint notification and callback.
+
+v3.30.0 also makes a confirmed modeled-CRUD Update or Delete run only on the item that was
+current when the prompt opened (ADR-0283, #1906, `COMP-056`). A selection change while the prompt
+is open skips the action. Rust's helper requires `VM: PartialEq`.

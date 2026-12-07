@@ -682,7 +682,10 @@ Behavior:
 - `DeleteCurrentCommand.CanExecute` returns `true` iff `current != null`.
 - When a confirm delegate is supplied, the command is wrapped in a
   `ConfirmationDecoratorCommand` and `Execute` resolves the confirm gate
-  before invoking the action.
+  before invoking the action. The helper reads `current()` immediately before it
+  calls the delegate (the confirmed item). After the delegate resolves `true`, the
+  action runs only when `current()` returns that same item. Otherwise the command
+  completes without running the action and without an error (ADR-0283).
 - The `CanExecute` predicate **values** above (`true` iff `current != null`) are
   verified by `COMP-021` / `COMP-023`. Their **reactivity** is separate: because
   the predicates read the mutable `current` provider, `CanExecuteChanged` cannot
