@@ -44,8 +44,18 @@ public final class RelayCommand: Command {
         triggers: [AnyPublisher<Void, Never>],
         concurrentDelivery: Bool
     ) {
-        let coreTask: ((Void) -> Void)? = task.map { body in { _ in body() } }
-        let corePredicate: ((Void) -> Bool)? = predicate.map { body in { _ in body() } }
+        let coreTask: ((Void) -> Void)?
+        if let body = task {
+            coreTask = { (_: Void) in body() }
+        } else {
+            coreTask = nil
+        }
+        let corePredicate: ((Void) -> Bool)?
+        if let check = predicate {
+            corePredicate = { (_: Void) in check() }
+        } else {
+            corePredicate = nil
+        }
         core = RelayCore(
             task: coreTask,
             predicate: corePredicate,
