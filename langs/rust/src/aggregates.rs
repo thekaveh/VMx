@@ -506,6 +506,213 @@ fn replace_fixed_aggregate_child<T: VmNode, D: Dispatcher>(
     true
 }
 
+/// Generates the null-dispatcher constructors and the inherent impl of one
+/// fixed-arity aggregate (ADR-0295). Each slot tuple is: the type parameter,
+/// the field (also the deprecated alias), the accessor, the property-change
+/// name and the slot number for the docs. The structs, builders, `VmNode`,
+/// `TreeNode` and baseline impls come from their own code and macros.
+macro_rules! define_fixed_aggregate {
+    (
+        $name:ident,
+        $builder:ident,
+        $expect:literal,
+        $(($T:ident, $field:ident, $accessor:ident, $property:literal, $n:literal)),+
+    ) => {
+        impl<$($T: VmNode,)+> $name<$($T,)+ NullDispatcher> {
+            /// Creates an immutable builder for this aggregate arity.
+            pub fn builder() -> $builder<$($T,)+ NullDispatcher> {
+                $builder::default()
+            }
+
+            /// Creates a new aggregate from the supplied components.
+            #[allow(clippy::too_many_arguments)]
+            pub fn new(name: impl Into<String>, $($field: $T),+) -> Self {
+                Self::try_new(name, $($field),+).expect($expect)
+            }
+
+            /// Tries to create an aggregate and returns ownership-validation failures.
+            #[allow(clippy::too_many_arguments)]
+            pub fn try_new(name: impl Into<String>, $($field: $T),+) -> VmxResult<Self> {
+                Self::try_with_services(
+                    name,
+                    MessageHub::new(),
+                    NullDispatcher::new(),
+                    $($field),+
+                )
+            }
+        }
+
+        impl<$($T: VmNode,)+ D: Dispatcher> $name<$($T,)+ D> {
+            /// Creates an aggregate with explicit hub and dispatcher services.
+            #[allow(clippy::too_many_arguments)]
+            pub fn with_services(
+                name: impl Into<String>,
+                hub: MessageHub,
+                dispatcher: D,
+                $($field: $T),+
+            ) -> Self {
+                Self::try_with_services(name, hub, dispatcher, $($field),+).expect($expect)
+            }
+
+            /// Tries to create an aggregate with explicit services and ownership validation.
+            #[allow(clippy::too_many_arguments)]
+            pub fn try_with_services(
+                name: impl Into<String>,
+                hub: MessageHub,
+                dispatcher: D,
+                $($field: $T),+
+            ) -> VmxResult<Self> {
+                let mut ids = HashSet::new();
+                let mut claims = Vec::new();
+                $(validate_fixed_aggregate_child(&$field, &mut ids, &mut claims)?;)+
+                let core = ComponentCore::new(name, hub, dispatcher);
+                let ownership = fixed_aggregate_parent(&core, ids);
+                let parent = ownership.handle();
+                $(attach_fixed_aggregate_child(&$field, &parent);)+
+                Ok(Self {
+                    core,
+                    commands: Arc::new(OnceLock::new()),
+                    ownership,
+                    $($field: AggregateSlot::eager($field),)+
+                })
+            }
+
+            #[allow(clippy::too_many_arguments)]
+            fn from_factories(
+                name: impl Into<String>,
+                hint: Option<String>,
+                hub: MessageHub,
+                dispatcher: D,
+                $($field: AggregateFactory<$T>),+
+            ) -> Self {
+                let core = ComponentCore::new(name, hub, dispatcher);
+                if let Some(hint) = hint {
+                    core.set_hint(hint);
+                }
+                Self {
+                    ownership: fixed_aggregate_parent(&core, HashSet::new()),
+                    core,
+                    commands: Arc::new(OnceLock::new()),
+                    $($field: AggregateSlot::lazy($field),)+
+                }
+            }
+
+            $(
+                #[doc = concat!("Returns aggregate component ", $n, ".")]
+                pub fn $accessor(&self) -> Option<$T> {
+                    self.$field.value()
+                }
+            )+
+
+            // Deprecated aliases; #1607 removes this block.
+            $(
+                #[doc = concat!("Returns aggregate component ", $n, ".")]
+                pub fn $field(&self) -> Option<$T> {
+                    self.$accessor()
+                }
+            )+
+
+            /// Returns the aggregate's stable identity.
+            pub fn id(&self) -> usize {
+                self.core.id()
+            }
+
+            /// Returns the aggregate's local property-change stream.
+            pub fn property_changed(&self) -> PropertyChangedStream {
+                self.core.property_changed_stream()
+            }
+
+            /// Returns the aggregate message hub.
+            pub fn hub(&self) -> MessageHub {
+                self.core.hub()
+            }
+
+            /// Publishes one named aggregate property change.
+            pub fn notify_property_changed(&self, property_name: impl Into<String>) {
+                self.core.notify_property_changed(property_name);
+            }
+
+            /// Constructs every aggregate component in order.
+            /// A slot factory that panics fails the population (ADR-0288).
+            pub fn construct(&self) -> VmxResult<()> {
+                self.core.transition_with(LifecycleOperation::Construct, || {
+                    self.ownership.with_transaction(|| {
+                        let parent = self.ownership.handle();
+                        let mut preflight = FixedPopulationPreflight::new(&parent);
+                        $(let $field = preflight.next(&self.$field)?;)+
+                        $(preflight.check(&$field, self.$field.is_lazy());)+
+                        let (ids, claims) = preflight.finish()?;
+                        let mut first_error = None;
+                        let mut replacement_committed = true;
+                        $(
+                            if self.$field.is_lazy() {
+                                replacement_committed &= replace_fixed_aggregate_child(
+                                    &self.$field,
+                                    $field.clone(),
+                                    &parent,
+                                    &self.ownership,
+                                    &self.core,
+                                    &mut first_error,
+                                );
+                            }
+                        )+
+                        drop(claims);
+                        if !replacement_committed {
+                            if first_error == Some(VmxError::Disposed) {
+                                return Ok(());
+                            }
+                            return finish_with_first_error(first_error);
+                        }
+                        self.ownership.replace_ids(ids);
+                        if let Err(error) = finish_with_first_error(first_error) {
+                            $(self.core.notify_property_changed($property);)+
+                            return Err(error);
+                        }
+                        $(self.core.notify_property_changed($property);)+
+                        $(
+                            self.core
+                                .transition_or_join_child(&$field, LifecycleOperation::Construct)?;
+                        )+
+                        Ok(())
+                    })
+                })
+            }
+
+            /// Destructs every aggregate component in order.
+            pub fn destruct(&self) -> VmxResult<()> {
+                self.core.transition_with(LifecycleOperation::Destruct, || {
+                    $(
+                        if let Some($field) = self.$accessor() {
+                            self.core
+                                .transition_child(&$field, LifecycleOperation::Destruct)?;
+                        }
+                    )+
+                    Ok(())
+                })
+            }
+
+            /// Disposes every aggregate component while preserving the first failure.
+            pub fn dispose(&self) -> VmxResult<()> {
+                let deferred = self.clone();
+                if !self.ownership.begin_dispose(move || deferred.dispose()) {
+                    return Ok(());
+                }
+                dispose_fixed_aggregate(
+                    &self.core,
+                    &self.ownership,
+                    &self.commands,
+                    [$(fixed_child_disposal(self.$accessor())),+],
+                )
+            }
+
+            /// Returns the aggregate lifecycle status.
+            pub fn status(&self) -> ConstructionStatus {
+                self.core.status()
+            }
+        }
+    };
+}
+
 #[derive(Clone)]
 /// A fixed-arity aggregate with typed component slots and coordinated lifecycle.
 pub struct AggregateVm1<T1: VmNode, D: Dispatcher = NullDispatcher> {
@@ -515,179 +722,12 @@ pub struct AggregateVm1<T1: VmNode, D: Dispatcher = NullDispatcher> {
     component1: AggregateSlot<T1>,
 }
 
-impl<T1: VmNode> AggregateVm1<T1, NullDispatcher> {
-    /// Creates an immutable builder for this aggregate arity.
-    pub fn builder() -> AggregateVm1Builder<T1, NullDispatcher> {
-        AggregateVm1Builder::default()
-    }
-
-    /// Creates a new aggregate from the supplied components.
-    pub fn new(name: impl Into<String>, component1: T1) -> Self {
-        Self::try_new(name, component1)
-            .expect("aggregate component must be unowned and identity-unique")
-    }
-
-    /// Tries to create an aggregate and returns ownership-validation failures.
-    pub fn try_new(name: impl Into<String>, component1: T1) -> VmxResult<Self> {
-        Self::try_with_services(name, MessageHub::new(), NullDispatcher::new(), component1)
-    }
-}
-
-impl<T1: VmNode, D: Dispatcher> AggregateVm1<T1, D> {
-    /// Creates an aggregate with explicit hub and dispatcher services.
-    pub fn with_services(
-        name: impl Into<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        component1: T1,
-    ) -> Self {
-        Self::try_with_services(name, hub, dispatcher, component1)
-            .expect("aggregate component must be unowned and identity-unique")
-    }
-
-    /// Tries to create an aggregate with explicit services and ownership validation.
-    pub fn try_with_services(
-        name: impl Into<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        component1: T1,
-    ) -> VmxResult<Self> {
-        let mut ids = HashSet::new();
-        let mut claims = Vec::new();
-        validate_fixed_aggregate_child(&component1, &mut ids, &mut claims)?;
-        let core = ComponentCore::new(name, hub, dispatcher);
-        let ownership = fixed_aggregate_parent(&core, ids);
-        attach_fixed_aggregate_child(&component1, &ownership.handle());
-        Ok(Self {
-            core,
-            commands: Arc::new(OnceLock::new()),
-            ownership,
-            component1: AggregateSlot::eager(component1),
-        })
-    }
-
-    fn from_factory(
-        name: impl Into<String>,
-        hint: Option<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        factory1: AggregateFactory<T1>,
-    ) -> Self {
-        let core = ComponentCore::new(name, hub, dispatcher);
-        if let Some(hint) = hint {
-            core.set_hint(hint);
-        }
-        Self {
-            ownership: fixed_aggregate_parent(&core, HashSet::new()),
-            core,
-            commands: Arc::new(OnceLock::new()),
-            component1: AggregateSlot::lazy(factory1),
-        }
-    }
-
-    /// Returns aggregate component 1.
-    pub fn component_1(&self) -> Option<T1> {
-        self.component1.value()
-    }
-
-    /// Returns aggregate component 1.
-    pub fn component1(&self) -> Option<T1> {
-        self.component_1()
-    }
-
-    /// Returns the aggregate's stable identity.
-    pub fn id(&self) -> usize {
-        self.core.id()
-    }
-
-    /// Returns the aggregate's local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.core.property_changed_stream()
-    }
-
-    /// Returns the aggregate message hub.
-    pub fn hub(&self) -> MessageHub {
-        self.core.hub()
-    }
-
-    /// Publishes one named aggregate property change.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.core.notify_property_changed(property_name);
-    }
-
-    /// Constructs every aggregate component in order.
-    /// A slot factory that panics fails the population (ADR-0288).
-    pub fn construct(&self) -> VmxResult<()> {
-        self.core
-            .transition_with(LifecycleOperation::Construct, || {
-                self.ownership.with_transaction(|| {
-                    let parent = self.ownership.handle();
-                    let mut preflight = FixedPopulationPreflight::new(&parent);
-                    let next1 = preflight.next(&self.component1)?;
-                    preflight.check(&next1, self.component1.is_lazy());
-                    let (ids, claims) = preflight.finish()?;
-                    let mut first_error = None;
-                    let mut replacement_committed = true;
-                    if self.component1.is_lazy() {
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component1,
-                            next1.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                    }
-                    drop(claims);
-                    if !replacement_committed {
-                        if first_error == Some(VmxError::Disposed) {
-                            return Ok(());
-                        }
-                        return finish_with_first_error(first_error);
-                    }
-                    self.ownership.replace_ids(ids);
-                    if let Err(error) = finish_with_first_error(first_error) {
-                        self.core.notify_property_changed("component_1");
-                        return Err(error);
-                    }
-                    self.core.notify_property_changed("component_1");
-                    self.core
-                        .transition_or_join_child(&next1, LifecycleOperation::Construct)?;
-                    Ok(())
-                })
-            })
-    }
-
-    /// Destructs every aggregate component in order.
-    pub fn destruct(&self) -> VmxResult<()> {
-        self.core.transition_with(LifecycleOperation::Destruct, || {
-            if let Some(component1) = self.component_1() {
-                self.core
-                    .transition_child(&component1, LifecycleOperation::Destruct)?;
-            }
-            Ok(())
-        })
-    }
-
-    /// Disposes every aggregate component while preserving the first failure.
-    pub fn dispose(&self) -> VmxResult<()> {
-        let deferred = self.clone();
-        if !self.ownership.begin_dispose(move || deferred.dispose()) {
-            return Ok(());
-        }
-        dispose_fixed_aggregate(
-            &self.core,
-            &self.ownership,
-            &self.commands,
-            [fixed_child_disposal(self.component_1())],
-        )
-    }
-
-    /// Returns the aggregate lifecycle status.
-    pub fn status(&self) -> ConstructionStatus {
-        self.core.status()
-    }
-}
+define_fixed_aggregate!(
+    AggregateVm1,
+    AggregateVm1Builder,
+    "aggregate component must be unowned and identity-unique",
+    (T1, component1, component_1, "component_1", "1")
+);
 
 #[derive(Clone)]
 /// A fixed-arity aggregate with typed component slots and coordinated lifecycle.
@@ -754,7 +794,7 @@ impl<T1: VmNode, D: Dispatcher> AggregateVm1Builder<T1, D> {
         let factory1 = self
             .factory1
             .ok_or_else(|| VmxError::BuilderValidation("component_1 is required".to_string()))?;
-        Ok(AggregateVm1::from_factory(
+        Ok(AggregateVm1::from_factories(
             name, self.hint, hub, dispatcher, factory1,
         ))
     }
@@ -770,226 +810,13 @@ pub struct AggregateVm2<T1: VmNode, T2: VmNode, D: Dispatcher = NullDispatcher> 
     component2: AggregateSlot<T2>,
 }
 
-impl<T1: VmNode, T2: VmNode> AggregateVm2<T1, T2, NullDispatcher> {
-    /// Creates an immutable builder for this aggregate arity.
-    pub fn builder() -> AggregateVm2Builder<T1, T2, NullDispatcher> {
-        AggregateVm2Builder::default()
-    }
-
-    /// Creates a new aggregate from the supplied components.
-    pub fn new(name: impl Into<String>, component1: T1, component2: T2) -> Self {
-        Self::try_new(name, component1, component2)
-            .expect("aggregate components must be unowned and identity-unique")
-    }
-
-    /// Tries to create an aggregate and returns ownership-validation failures.
-    pub fn try_new(name: impl Into<String>, component1: T1, component2: T2) -> VmxResult<Self> {
-        Self::try_with_services(
-            name,
-            MessageHub::new(),
-            NullDispatcher::new(),
-            component1,
-            component2,
-        )
-    }
-}
-
-impl<T1: VmNode, T2: VmNode, D: Dispatcher> AggregateVm2<T1, T2, D> {
-    /// Creates an aggregate with explicit hub and dispatcher services.
-    pub fn with_services(
-        name: impl Into<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        component1: T1,
-        component2: T2,
-    ) -> Self {
-        Self::try_with_services(name, hub, dispatcher, component1, component2)
-            .expect("aggregate components must be unowned and identity-unique")
-    }
-
-    /// Tries to create an aggregate with explicit services and ownership validation.
-    pub fn try_with_services(
-        name: impl Into<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        component1: T1,
-        component2: T2,
-    ) -> VmxResult<Self> {
-        let mut ids = HashSet::new();
-        let mut claims = Vec::new();
-        validate_fixed_aggregate_child(&component1, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component2, &mut ids, &mut claims)?;
-        let core = ComponentCore::new(name, hub, dispatcher);
-        let ownership = fixed_aggregate_parent(&core, ids);
-        let parent = ownership.handle();
-        attach_fixed_aggregate_child(&component1, &parent);
-        attach_fixed_aggregate_child(&component2, &parent);
-        Ok(Self {
-            core,
-            commands: Arc::new(OnceLock::new()),
-            ownership,
-            component1: AggregateSlot::eager(component1),
-            component2: AggregateSlot::eager(component2),
-        })
-    }
-
-    fn from_factories(
-        name: impl Into<String>,
-        hint: Option<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        factory1: AggregateFactory<T1>,
-        factory2: AggregateFactory<T2>,
-    ) -> Self {
-        let core = ComponentCore::new(name, hub, dispatcher);
-        if let Some(hint) = hint {
-            core.set_hint(hint);
-        }
-        Self {
-            ownership: fixed_aggregate_parent(&core, HashSet::new()),
-            core,
-            commands: Arc::new(OnceLock::new()),
-            component1: AggregateSlot::lazy(factory1),
-            component2: AggregateSlot::lazy(factory2),
-        }
-    }
-
-    /// Returns aggregate component 1.
-    pub fn component_1(&self) -> Option<T1> {
-        self.component1.value()
-    }
-
-    /// Returns aggregate component 2.
-    pub fn component_2(&self) -> Option<T2> {
-        self.component2.value()
-    }
-
-    /// Returns aggregate component 1.
-    pub fn component1(&self) -> Option<T1> {
-        self.component_1()
-    }
-
-    /// Returns aggregate component 2.
-    pub fn component2(&self) -> Option<T2> {
-        self.component_2()
-    }
-
-    /// Returns the aggregate's local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.core.property_changed_stream()
-    }
-
-    /// Returns the aggregate message hub.
-    pub fn hub(&self) -> MessageHub {
-        self.core.hub()
-    }
-
-    /// Publishes one named aggregate property change.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.core.notify_property_changed(property_name);
-    }
-
-    /// Returns the aggregate's stable identity.
-    pub fn id(&self) -> usize {
-        self.core.id()
-    }
-
-    /// Constructs every aggregate component in order.
-    /// A slot factory that panics fails the population (ADR-0288).
-    pub fn construct(&self) -> VmxResult<()> {
-        self.core
-            .transition_with(LifecycleOperation::Construct, || {
-                self.ownership.with_transaction(|| {
-                    let parent = self.ownership.handle();
-                    let mut preflight = FixedPopulationPreflight::new(&parent);
-                    let next1 = preflight.next(&self.component1)?;
-                    let next2 = preflight.next(&self.component2)?;
-                    preflight.check(&next1, self.component1.is_lazy());
-                    preflight.check(&next2, self.component2.is_lazy());
-                    let (ids, claims) = preflight.finish()?;
-                    let mut first_error = None;
-                    let mut replacement_committed = true;
-                    if self.component1.is_lazy() {
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component1,
-                            next1.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                    }
-                    if self.component2.is_lazy() {
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component2,
-                            next2.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                    }
-                    drop(claims);
-                    if !replacement_committed {
-                        if first_error == Some(VmxError::Disposed) {
-                            return Ok(());
-                        }
-                        return finish_with_first_error(first_error);
-                    }
-                    self.ownership.replace_ids(ids);
-                    if let Err(error) = finish_with_first_error(first_error) {
-                        self.core.notify_property_changed("component_1");
-                        self.core.notify_property_changed("component_2");
-                        return Err(error);
-                    }
-                    self.core.notify_property_changed("component_1");
-                    self.core.notify_property_changed("component_2");
-                    self.core
-                        .transition_or_join_child(&next1, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next2, LifecycleOperation::Construct)?;
-                    Ok(())
-                })
-            })
-    }
-
-    /// Destructs every aggregate component in order.
-    pub fn destruct(&self) -> VmxResult<()> {
-        self.core.transition_with(LifecycleOperation::Destruct, || {
-            if let Some(component1) = self.component_1() {
-                self.core
-                    .transition_child(&component1, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component2) = self.component_2() {
-                self.core
-                    .transition_child(&component2, LifecycleOperation::Destruct)?;
-            }
-            Ok(())
-        })
-    }
-
-    /// Disposes every aggregate component while preserving the first failure.
-    pub fn dispose(&self) -> VmxResult<()> {
-        let deferred = self.clone();
-        if !self.ownership.begin_dispose(move || deferred.dispose()) {
-            return Ok(());
-        }
-        dispose_fixed_aggregate(
-            &self.core,
-            &self.ownership,
-            &self.commands,
-            [
-                fixed_child_disposal(self.component_1()),
-                fixed_child_disposal(self.component_2()),
-            ],
-        )
-    }
-
-    /// Returns the aggregate lifecycle status.
-    pub fn status(&self) -> ConstructionStatus {
-        self.core.status()
-    }
-}
+define_fixed_aggregate!(
+    AggregateVm2,
+    AggregateVm2Builder,
+    "aggregate components must be unowned and identity-unique",
+    (T1, component1, component_1, "component_1", "1"),
+    (T2, component2, component_2, "component_2", "2")
+);
 
 #[derive(Clone)]
 /// A fixed-arity aggregate with typed component slots and coordinated lifecycle.
@@ -1002,266 +829,14 @@ pub struct AggregateVm3<T1: VmNode, T2: VmNode, T3: VmNode, D: Dispatcher = Null
     component3: AggregateSlot<T3>,
 }
 
-impl<T1: VmNode, T2: VmNode, T3: VmNode> AggregateVm3<T1, T2, T3, NullDispatcher> {
-    /// Creates an immutable builder for this aggregate arity.
-    pub fn builder() -> AggregateVm3Builder<T1, T2, T3, NullDispatcher> {
-        AggregateVm3Builder::default()
-    }
-
-    /// Creates a new aggregate from the supplied components.
-    pub fn new(name: impl Into<String>, component1: T1, component2: T2, component3: T3) -> Self {
-        Self::try_new(name, component1, component2, component3)
-            .expect("aggregate components must be unowned and identity-unique")
-    }
-
-    /// Tries to create an aggregate and returns ownership-validation failures.
-    pub fn try_new(
-        name: impl Into<String>,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-    ) -> VmxResult<Self> {
-        Self::try_with_services(
-            name,
-            MessageHub::new(),
-            NullDispatcher::new(),
-            component1,
-            component2,
-            component3,
-        )
-    }
-}
-
-impl<T1: VmNode, T2: VmNode, T3: VmNode, D: Dispatcher> AggregateVm3<T1, T2, T3, D> {
-    /// Creates an aggregate with explicit hub and dispatcher services.
-    pub fn with_services(
-        name: impl Into<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-    ) -> Self {
-        Self::try_with_services(name, hub, dispatcher, component1, component2, component3)
-            .expect("aggregate components must be unowned and identity-unique")
-    }
-
-    /// Tries to create an aggregate with explicit services and ownership validation.
-    pub fn try_with_services(
-        name: impl Into<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-    ) -> VmxResult<Self> {
-        let mut ids = HashSet::new();
-        let mut claims = Vec::new();
-        validate_fixed_aggregate_child(&component1, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component2, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component3, &mut ids, &mut claims)?;
-        let core = ComponentCore::new(name, hub, dispatcher);
-        let ownership = fixed_aggregate_parent(&core, ids);
-        let parent = ownership.handle();
-        attach_fixed_aggregate_child(&component1, &parent);
-        attach_fixed_aggregate_child(&component2, &parent);
-        attach_fixed_aggregate_child(&component3, &parent);
-        Ok(Self {
-            core,
-            commands: Arc::new(OnceLock::new()),
-            ownership,
-            component1: AggregateSlot::eager(component1),
-            component2: AggregateSlot::eager(component2),
-            component3: AggregateSlot::eager(component3),
-        })
-    }
-
-    fn from_factories(
-        name: impl Into<String>,
-        hint: Option<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        factory1: AggregateFactory<T1>,
-        factory2: AggregateFactory<T2>,
-        factory3: AggregateFactory<T3>,
-    ) -> Self {
-        let core = ComponentCore::new(name, hub, dispatcher);
-        if let Some(hint) = hint {
-            core.set_hint(hint);
-        }
-        Self {
-            ownership: fixed_aggregate_parent(&core, HashSet::new()),
-            core,
-            commands: Arc::new(OnceLock::new()),
-            component1: AggregateSlot::lazy(factory1),
-            component2: AggregateSlot::lazy(factory2),
-            component3: AggregateSlot::lazy(factory3),
-        }
-    }
-
-    /// Returns aggregate component 1.
-    pub fn component_1(&self) -> Option<T1> {
-        self.component1.value()
-    }
-
-    /// Returns aggregate component 2.
-    pub fn component_2(&self) -> Option<T2> {
-        self.component2.value()
-    }
-
-    /// Returns aggregate component 3.
-    pub fn component_3(&self) -> Option<T3> {
-        self.component3.value()
-    }
-
-    /// Returns aggregate component 1.
-    pub fn component1(&self) -> Option<T1> {
-        self.component_1()
-    }
-
-    /// Returns aggregate component 2.
-    pub fn component2(&self) -> Option<T2> {
-        self.component_2()
-    }
-
-    /// Returns aggregate component 3.
-    pub fn component3(&self) -> Option<T3> {
-        self.component_3()
-    }
-
-    /// Returns the aggregate's stable identity.
-    pub fn id(&self) -> usize {
-        self.core.id()
-    }
-
-    /// Returns the aggregate's local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.core.property_changed_stream()
-    }
-
-    /// Returns the aggregate message hub.
-    pub fn hub(&self) -> MessageHub {
-        self.core.hub()
-    }
-
-    /// Publishes one named aggregate property change.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.core.notify_property_changed(property_name);
-    }
-
-    /// Constructs every aggregate component in order.
-    /// A slot factory that panics fails the population (ADR-0288).
-    pub fn construct(&self) -> VmxResult<()> {
-        self.core
-            .transition_with(LifecycleOperation::Construct, || {
-                self.ownership.with_transaction(|| {
-                    let parent = self.ownership.handle();
-                    let mut preflight = FixedPopulationPreflight::new(&parent);
-                    let next1 = preflight.next(&self.component1)?;
-                    let next2 = preflight.next(&self.component2)?;
-                    let next3 = preflight.next(&self.component3)?;
-                    preflight.check(&next1, self.component1.is_lazy());
-                    preflight.check(&next2, self.component2.is_lazy());
-                    preflight.check(&next3, self.component3.is_lazy());
-                    let (ids, claims) = preflight.finish()?;
-                    let mut first_error = None;
-                    let mut replacement_committed = true;
-                    if self.component1.is_lazy() {
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component1,
-                            next1.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component2,
-                            next2.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component3,
-                            next3.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                    }
-                    drop(claims);
-                    if !replacement_committed {
-                        if first_error == Some(VmxError::Disposed) {
-                            return Ok(());
-                        }
-                        return finish_with_first_error(first_error);
-                    }
-                    self.ownership.replace_ids(ids);
-                    if let Err(error) = finish_with_first_error(first_error) {
-                        self.core.notify_property_changed("component_1");
-                        self.core.notify_property_changed("component_2");
-                        self.core.notify_property_changed("component_3");
-                        return Err(error);
-                    }
-                    self.core.notify_property_changed("component_1");
-                    self.core.notify_property_changed("component_2");
-                    self.core.notify_property_changed("component_3");
-                    self.core
-                        .transition_or_join_child(&next1, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next2, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next3, LifecycleOperation::Construct)?;
-                    Ok(())
-                })
-            })
-    }
-
-    /// Destructs every aggregate component in order.
-    pub fn destruct(&self) -> VmxResult<()> {
-        self.core.transition_with(LifecycleOperation::Destruct, || {
-            if let Some(component1) = self.component_1() {
-                self.core
-                    .transition_child(&component1, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component2) = self.component_2() {
-                self.core
-                    .transition_child(&component2, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component3) = self.component_3() {
-                self.core
-                    .transition_child(&component3, LifecycleOperation::Destruct)?;
-            }
-            Ok(())
-        })
-    }
-
-    /// Disposes every aggregate component while preserving the first failure.
-    pub fn dispose(&self) -> VmxResult<()> {
-        let deferred = self.clone();
-        if !self.ownership.begin_dispose(move || deferred.dispose()) {
-            return Ok(());
-        }
-        dispose_fixed_aggregate(
-            &self.core,
-            &self.ownership,
-            &self.commands,
-            [
-                fixed_child_disposal(self.component_1()),
-                fixed_child_disposal(self.component_2()),
-                fixed_child_disposal(self.component_3()),
-            ],
-        )
-    }
-
-    /// Returns the aggregate lifecycle status.
-    pub fn status(&self) -> ConstructionStatus {
-        self.core.status()
-    }
-}
+define_fixed_aggregate!(
+    AggregateVm3,
+    AggregateVm3Builder,
+    "aggregate components must be unowned and identity-unique",
+    (T1, component1, component_1, "component_1", "1"),
+    (T2, component2, component_2, "component_2", "2"),
+    (T3, component3, component_3, "component_3", "3")
+);
 
 #[derive(Clone)]
 /// A fixed-arity aggregate with typed component slots and coordinated lifecycle.
@@ -1281,312 +856,15 @@ pub struct AggregateVm4<
     component4: AggregateSlot<T4>,
 }
 
-impl<T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode> AggregateVm4<T1, T2, T3, T4, NullDispatcher> {
-    /// Creates an immutable builder for this aggregate arity.
-    pub fn builder() -> AggregateVm4Builder<T1, T2, T3, T4, NullDispatcher> {
-        AggregateVm4Builder::default()
-    }
-
-    /// Creates a new aggregate from the supplied components.
-    pub fn new(
-        name: impl Into<String>,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-        component4: T4,
-    ) -> Self {
-        Self::try_new(name, component1, component2, component3, component4)
-            .expect("aggregate components must be unowned and identity-unique")
-    }
-
-    /// Tries to create an aggregate and returns ownership-validation failures.
-    pub fn try_new(
-        name: impl Into<String>,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-        component4: T4,
-    ) -> VmxResult<Self> {
-        Self::try_with_services(
-            name,
-            MessageHub::new(),
-            NullDispatcher::new(),
-            component1,
-            component2,
-            component3,
-            component4,
-        )
-    }
-}
-
-impl<T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, D: Dispatcher>
-    AggregateVm4<T1, T2, T3, T4, D>
-{
-    /// Creates an aggregate with explicit hub and dispatcher services.
-    pub fn with_services(
-        name: impl Into<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-        component4: T4,
-    ) -> Self {
-        Self::try_with_services(
-            name, hub, dispatcher, component1, component2, component3, component4,
-        )
-        .expect("aggregate components must be unowned and identity-unique")
-    }
-
-    /// Tries to create an aggregate with explicit services and ownership validation.
-    pub fn try_with_services(
-        name: impl Into<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-        component4: T4,
-    ) -> VmxResult<Self> {
-        let mut ids = HashSet::new();
-        let mut claims = Vec::new();
-        validate_fixed_aggregate_child(&component1, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component2, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component3, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component4, &mut ids, &mut claims)?;
-        let core = ComponentCore::new(name, hub, dispatcher);
-        let ownership = fixed_aggregate_parent(&core, ids);
-        let parent = ownership.handle();
-        attach_fixed_aggregate_child(&component1, &parent);
-        attach_fixed_aggregate_child(&component2, &parent);
-        attach_fixed_aggregate_child(&component3, &parent);
-        attach_fixed_aggregate_child(&component4, &parent);
-        Ok(Self {
-            core,
-            commands: Arc::new(OnceLock::new()),
-            ownership,
-            component1: AggregateSlot::eager(component1),
-            component2: AggregateSlot::eager(component2),
-            component3: AggregateSlot::eager(component3),
-            component4: AggregateSlot::eager(component4),
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn from_factories(
-        name: impl Into<String>,
-        hint: Option<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        factory1: AggregateFactory<T1>,
-        factory2: AggregateFactory<T2>,
-        factory3: AggregateFactory<T3>,
-        factory4: AggregateFactory<T4>,
-    ) -> Self {
-        let core = ComponentCore::new(name, hub, dispatcher);
-        if let Some(hint) = hint {
-            core.set_hint(hint);
-        }
-        Self {
-            ownership: fixed_aggregate_parent(&core, HashSet::new()),
-            core,
-            commands: Arc::new(OnceLock::new()),
-            component1: AggregateSlot::lazy(factory1),
-            component2: AggregateSlot::lazy(factory2),
-            component3: AggregateSlot::lazy(factory3),
-            component4: AggregateSlot::lazy(factory4),
-        }
-    }
-
-    /// Returns aggregate component 1.
-    pub fn component_1(&self) -> Option<T1> {
-        self.component1.value()
-    }
-
-    /// Returns aggregate component 2.
-    pub fn component_2(&self) -> Option<T2> {
-        self.component2.value()
-    }
-
-    /// Returns aggregate component 3.
-    pub fn component_3(&self) -> Option<T3> {
-        self.component3.value()
-    }
-
-    /// Returns aggregate component 4.
-    pub fn component_4(&self) -> Option<T4> {
-        self.component4.value()
-    }
-
-    /// Returns aggregate component 1.
-    pub fn component1(&self) -> Option<T1> {
-        self.component_1()
-    }
-    /// Returns aggregate component 2.
-    pub fn component2(&self) -> Option<T2> {
-        self.component_2()
-    }
-    /// Returns aggregate component 3.
-    pub fn component3(&self) -> Option<T3> {
-        self.component_3()
-    }
-    /// Returns aggregate component 4.
-    pub fn component4(&self) -> Option<T4> {
-        self.component_4()
-    }
-
-    /// Returns the aggregate's stable identity.
-    pub fn id(&self) -> usize {
-        self.core.id()
-    }
-
-    /// Returns the aggregate's local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.core.property_changed_stream()
-    }
-
-    /// Returns the aggregate message hub.
-    pub fn hub(&self) -> MessageHub {
-        self.core.hub()
-    }
-
-    /// Publishes one named aggregate property change.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.core.notify_property_changed(property_name);
-    }
-
-    /// Constructs every aggregate component in order.
-    /// A slot factory that panics fails the population (ADR-0288).
-    pub fn construct(&self) -> VmxResult<()> {
-        self.core
-            .transition_with(LifecycleOperation::Construct, || {
-                self.ownership.with_transaction(|| {
-                    let parent = self.ownership.handle();
-                    let mut preflight = FixedPopulationPreflight::new(&parent);
-                    let next1 = preflight.next(&self.component1)?;
-                    let next2 = preflight.next(&self.component2)?;
-                    let next3 = preflight.next(&self.component3)?;
-                    let next4 = preflight.next(&self.component4)?;
-                    preflight.check(&next1, self.component1.is_lazy());
-                    preflight.check(&next2, self.component2.is_lazy());
-                    preflight.check(&next3, self.component3.is_lazy());
-                    preflight.check(&next4, self.component4.is_lazy());
-                    let (ids, claims) = preflight.finish()?;
-                    let mut first_error = None;
-                    let mut replacement_committed = true;
-                    if self.component1.is_lazy() {
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component1,
-                            next1.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component2,
-                            next2.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component3,
-                            next3.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component4,
-                            next4.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                    }
-                    drop(claims);
-                    if !replacement_committed {
-                        if first_error == Some(VmxError::Disposed) {
-                            return Ok(());
-                        }
-                        return finish_with_first_error(first_error);
-                    }
-                    self.ownership.replace_ids(ids);
-                    if let Err(error) = finish_with_first_error(first_error) {
-                        self.core.notify_property_changed("component_1");
-                        self.core.notify_property_changed("component_2");
-                        self.core.notify_property_changed("component_3");
-                        self.core.notify_property_changed("component_4");
-                        return Err(error);
-                    }
-                    self.core.notify_property_changed("component_1");
-                    self.core.notify_property_changed("component_2");
-                    self.core.notify_property_changed("component_3");
-                    self.core.notify_property_changed("component_4");
-                    self.core
-                        .transition_or_join_child(&next1, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next2, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next3, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next4, LifecycleOperation::Construct)?;
-                    Ok(())
-                })
-            })
-    }
-
-    /// Destructs every aggregate component in order.
-    pub fn destruct(&self) -> VmxResult<()> {
-        self.core.transition_with(LifecycleOperation::Destruct, || {
-            if let Some(component1) = self.component_1() {
-                self.core
-                    .transition_child(&component1, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component2) = self.component_2() {
-                self.core
-                    .transition_child(&component2, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component3) = self.component_3() {
-                self.core
-                    .transition_child(&component3, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component4) = self.component_4() {
-                self.core
-                    .transition_child(&component4, LifecycleOperation::Destruct)?;
-            }
-            Ok(())
-        })
-    }
-
-    /// Disposes every aggregate component while preserving the first failure.
-    pub fn dispose(&self) -> VmxResult<()> {
-        let deferred = self.clone();
-        if !self.ownership.begin_dispose(move || deferred.dispose()) {
-            return Ok(());
-        }
-        dispose_fixed_aggregate(
-            &self.core,
-            &self.ownership,
-            &self.commands,
-            [
-                fixed_child_disposal(self.component_1()),
-                fixed_child_disposal(self.component_2()),
-                fixed_child_disposal(self.component_3()),
-                fixed_child_disposal(self.component_4()),
-            ],
-        )
-    }
-
-    /// Returns the aggregate lifecycle status.
-    pub fn status(&self) -> ConstructionStatus {
-        self.core.status()
-    }
-}
+define_fixed_aggregate!(
+    AggregateVm4,
+    AggregateVm4Builder,
+    "aggregate components must be unowned and identity-unique",
+    (T1, component1, component_1, "component_1", "1"),
+    (T2, component2, component_2, "component_2", "2"),
+    (T3, component3, component_3, "component_3", "3"),
+    (T4, component4, component_4, "component_4", "4")
+);
 
 #[derive(Clone)]
 /// A fixed-arity aggregate with typed component slots and coordinated lifecycle.
@@ -1608,351 +886,16 @@ pub struct AggregateVm5<
     component5: AggregateSlot<T5>,
 }
 
-impl<T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, T5: VmNode>
-    AggregateVm5<T1, T2, T3, T4, T5, NullDispatcher>
-{
-    /// Creates an immutable builder for this aggregate arity.
-    pub fn builder() -> AggregateVm5Builder<T1, T2, T3, T4, T5, NullDispatcher> {
-        AggregateVm5Builder::default()
-    }
-
-    /// Creates a new aggregate from the supplied components.
-    pub fn new(
-        name: impl Into<String>,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-        component4: T4,
-        component5: T5,
-    ) -> Self {
-        Self::try_new(
-            name, component1, component2, component3, component4, component5,
-        )
-        .expect("aggregate components must be unowned and identity-unique")
-    }
-
-    /// Tries to create an aggregate and returns ownership-validation failures.
-    pub fn try_new(
-        name: impl Into<String>,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-        component4: T4,
-        component5: T5,
-    ) -> VmxResult<Self> {
-        Self::try_with_services(
-            name,
-            MessageHub::new(),
-            NullDispatcher::new(),
-            component1,
-            component2,
-            component3,
-            component4,
-            component5,
-        )
-    }
-}
-
-impl<T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, T5: VmNode, D: Dispatcher>
-    AggregateVm5<T1, T2, T3, T4, T5, D>
-{
-    #[allow(clippy::too_many_arguments)]
-    /// Creates an aggregate with explicit hub and dispatcher services.
-    pub fn with_services(
-        name: impl Into<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-        component4: T4,
-        component5: T5,
-    ) -> Self {
-        Self::try_with_services(
-            name, hub, dispatcher, component1, component2, component3, component4, component5,
-        )
-        .expect("aggregate components must be unowned and identity-unique")
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    /// Tries to create an aggregate with explicit services and ownership validation.
-    pub fn try_with_services(
-        name: impl Into<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-        component4: T4,
-        component5: T5,
-    ) -> VmxResult<Self> {
-        let mut ids = HashSet::new();
-        let mut claims = Vec::new();
-        validate_fixed_aggregate_child(&component1, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component2, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component3, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component4, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component5, &mut ids, &mut claims)?;
-        let core = ComponentCore::new(name, hub, dispatcher);
-        let ownership = fixed_aggregate_parent(&core, ids);
-        let parent = ownership.handle();
-        attach_fixed_aggregate_child(&component1, &parent);
-        attach_fixed_aggregate_child(&component2, &parent);
-        attach_fixed_aggregate_child(&component3, &parent);
-        attach_fixed_aggregate_child(&component4, &parent);
-        attach_fixed_aggregate_child(&component5, &parent);
-        Ok(Self {
-            core,
-            commands: Arc::new(OnceLock::new()),
-            ownership,
-            component1: AggregateSlot::eager(component1),
-            component2: AggregateSlot::eager(component2),
-            component3: AggregateSlot::eager(component3),
-            component4: AggregateSlot::eager(component4),
-            component5: AggregateSlot::eager(component5),
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn from_factories(
-        name: impl Into<String>,
-        hint: Option<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        factory1: AggregateFactory<T1>,
-        factory2: AggregateFactory<T2>,
-        factory3: AggregateFactory<T3>,
-        factory4: AggregateFactory<T4>,
-        factory5: AggregateFactory<T5>,
-    ) -> Self {
-        let core = ComponentCore::new(name, hub, dispatcher);
-        if let Some(hint) = hint {
-            core.set_hint(hint);
-        }
-        Self {
-            ownership: fixed_aggregate_parent(&core, HashSet::new()),
-            core,
-            commands: Arc::new(OnceLock::new()),
-            component1: AggregateSlot::lazy(factory1),
-            component2: AggregateSlot::lazy(factory2),
-            component3: AggregateSlot::lazy(factory3),
-            component4: AggregateSlot::lazy(factory4),
-            component5: AggregateSlot::lazy(factory5),
-        }
-    }
-
-    /// Returns aggregate component 1.
-    pub fn component_1(&self) -> Option<T1> {
-        self.component1.value()
-    }
-    /// Returns aggregate component 2.
-    pub fn component_2(&self) -> Option<T2> {
-        self.component2.value()
-    }
-    /// Returns aggregate component 3.
-    pub fn component_3(&self) -> Option<T3> {
-        self.component3.value()
-    }
-    /// Returns aggregate component 4.
-    pub fn component_4(&self) -> Option<T4> {
-        self.component4.value()
-    }
-    /// Returns aggregate component 5.
-    pub fn component_5(&self) -> Option<T5> {
-        self.component5.value()
-    }
-    /// Returns aggregate component 1.
-    pub fn component1(&self) -> Option<T1> {
-        self.component_1()
-    }
-    /// Returns aggregate component 2.
-    pub fn component2(&self) -> Option<T2> {
-        self.component_2()
-    }
-    /// Returns aggregate component 3.
-    pub fn component3(&self) -> Option<T3> {
-        self.component_3()
-    }
-    /// Returns aggregate component 4.
-    pub fn component4(&self) -> Option<T4> {
-        self.component_4()
-    }
-    /// Returns aggregate component 5.
-    pub fn component5(&self) -> Option<T5> {
-        self.component_5()
-    }
-
-    /// Returns the aggregate's stable identity.
-    pub fn id(&self) -> usize {
-        self.core.id()
-    }
-
-    /// Returns the aggregate's local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.core.property_changed_stream()
-    }
-
-    /// Returns the aggregate message hub.
-    pub fn hub(&self) -> MessageHub {
-        self.core.hub()
-    }
-
-    /// Publishes one named aggregate property change.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.core.notify_property_changed(property_name);
-    }
-
-    /// Constructs every aggregate component in order.
-    /// A slot factory that panics fails the population (ADR-0288).
-    pub fn construct(&self) -> VmxResult<()> {
-        self.core
-            .transition_with(LifecycleOperation::Construct, || {
-                self.ownership.with_transaction(|| {
-                    let parent = self.ownership.handle();
-                    let mut preflight = FixedPopulationPreflight::new(&parent);
-                    let next1 = preflight.next(&self.component1)?;
-                    let next2 = preflight.next(&self.component2)?;
-                    let next3 = preflight.next(&self.component3)?;
-                    let next4 = preflight.next(&self.component4)?;
-                    let next5 = preflight.next(&self.component5)?;
-                    preflight.check(&next1, self.component1.is_lazy());
-                    preflight.check(&next2, self.component2.is_lazy());
-                    preflight.check(&next3, self.component3.is_lazy());
-                    preflight.check(&next4, self.component4.is_lazy());
-                    preflight.check(&next5, self.component5.is_lazy());
-                    let (ids, claims) = preflight.finish()?;
-                    let mut first_error = None;
-                    let mut replacement_committed = true;
-                    if self.component1.is_lazy() {
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component1,
-                            next1.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component2,
-                            next2.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component3,
-                            next3.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component4,
-                            next4.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component5,
-                            next5.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                    }
-                    drop(claims);
-                    if !replacement_committed {
-                        if first_error == Some(VmxError::Disposed) {
-                            return Ok(());
-                        }
-                        return finish_with_first_error(first_error);
-                    }
-                    self.ownership.replace_ids(ids);
-                    if let Err(error) = finish_with_first_error(first_error) {
-                        self.core.notify_property_changed("component_1");
-                        self.core.notify_property_changed("component_2");
-                        self.core.notify_property_changed("component_3");
-                        self.core.notify_property_changed("component_4");
-                        self.core.notify_property_changed("component_5");
-                        return Err(error);
-                    }
-                    self.core.notify_property_changed("component_1");
-                    self.core.notify_property_changed("component_2");
-                    self.core.notify_property_changed("component_3");
-                    self.core.notify_property_changed("component_4");
-                    self.core.notify_property_changed("component_5");
-                    self.core
-                        .transition_or_join_child(&next1, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next2, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next3, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next4, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next5, LifecycleOperation::Construct)?;
-                    Ok(())
-                })
-            })
-    }
-
-    /// Destructs every aggregate component in order.
-    pub fn destruct(&self) -> VmxResult<()> {
-        self.core.transition_with(LifecycleOperation::Destruct, || {
-            if let Some(component1) = self.component_1() {
-                self.core
-                    .transition_child(&component1, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component2) = self.component_2() {
-                self.core
-                    .transition_child(&component2, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component3) = self.component_3() {
-                self.core
-                    .transition_child(&component3, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component4) = self.component_4() {
-                self.core
-                    .transition_child(&component4, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component5) = self.component_5() {
-                self.core
-                    .transition_child(&component5, LifecycleOperation::Destruct)?;
-            }
-            Ok(())
-        })
-    }
-
-    /// Disposes every aggregate component while preserving the first failure.
-    pub fn dispose(&self) -> VmxResult<()> {
-        let deferred = self.clone();
-        if !self.ownership.begin_dispose(move || deferred.dispose()) {
-            return Ok(());
-        }
-        dispose_fixed_aggregate(
-            &self.core,
-            &self.ownership,
-            &self.commands,
-            [
-                fixed_child_disposal(self.component_1()),
-                fixed_child_disposal(self.component_2()),
-                fixed_child_disposal(self.component_3()),
-                fixed_child_disposal(self.component_4()),
-                fixed_child_disposal(self.component_5()),
-            ],
-        )
-    }
-
-    /// Returns the aggregate lifecycle status.
-    pub fn status(&self) -> ConstructionStatus {
-        self.core.status()
-    }
-}
+define_fixed_aggregate!(
+    AggregateVm5,
+    AggregateVm5Builder,
+    "aggregate components must be unowned and identity-unique",
+    (T1, component1, component_1, "component_1", "1"),
+    (T2, component2, component_2, "component_2", "2"),
+    (T3, component3, component_3, "component_3", "3"),
+    (T4, component4, component_4, "component_4", "4"),
+    (T5, component5, component_5, "component_5", "5")
+);
 
 #[derive(Clone)]
 /// A fixed-arity aggregate with typed component slots and coordinated lifecycle.
@@ -1976,389 +919,17 @@ pub struct AggregateVm6<
     component6: AggregateSlot<T6>,
 }
 
-impl<T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, T5: VmNode, T6: VmNode>
-    AggregateVm6<T1, T2, T3, T4, T5, T6, NullDispatcher>
-{
-    /// Creates an immutable builder for this aggregate arity.
-    pub fn builder() -> AggregateVm6Builder<T1, T2, T3, T4, T5, T6, NullDispatcher> {
-        AggregateVm6Builder::default()
-    }
-
-    /// Creates a new aggregate from the supplied components.
-    pub fn new(
-        name: impl Into<String>,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-        component4: T4,
-        component5: T5,
-        component6: T6,
-    ) -> Self {
-        Self::try_new(
-            name, component1, component2, component3, component4, component5, component6,
-        )
-        .expect("aggregate components must be unowned and identity-unique")
-    }
-
-    /// Tries to create an aggregate and returns ownership-validation failures.
-    pub fn try_new(
-        name: impl Into<String>,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-        component4: T4,
-        component5: T5,
-        component6: T6,
-    ) -> VmxResult<Self> {
-        Self::try_with_services(
-            name,
-            MessageHub::new(),
-            NullDispatcher::new(),
-            component1,
-            component2,
-            component3,
-            component4,
-            component5,
-            component6,
-        )
-    }
-}
-
-impl<T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, T5: VmNode, T6: VmNode, D: Dispatcher>
-    AggregateVm6<T1, T2, T3, T4, T5, T6, D>
-{
-    #[allow(clippy::too_many_arguments)]
-    /// Creates an aggregate with explicit hub and dispatcher services.
-    pub fn with_services(
-        name: impl Into<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-        component4: T4,
-        component5: T5,
-        component6: T6,
-    ) -> Self {
-        Self::try_with_services(
-            name, hub, dispatcher, component1, component2, component3, component4, component5,
-            component6,
-        )
-        .expect("aggregate components must be unowned and identity-unique")
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    /// Tries to create an aggregate with explicit services and ownership validation.
-    pub fn try_with_services(
-        name: impl Into<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        component1: T1,
-        component2: T2,
-        component3: T3,
-        component4: T4,
-        component5: T5,
-        component6: T6,
-    ) -> VmxResult<Self> {
-        let mut ids = HashSet::new();
-        let mut claims = Vec::new();
-        validate_fixed_aggregate_child(&component1, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component2, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component3, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component4, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component5, &mut ids, &mut claims)?;
-        validate_fixed_aggregate_child(&component6, &mut ids, &mut claims)?;
-        let core = ComponentCore::new(name, hub, dispatcher);
-        let ownership = fixed_aggregate_parent(&core, ids);
-        let parent = ownership.handle();
-        attach_fixed_aggregate_child(&component1, &parent);
-        attach_fixed_aggregate_child(&component2, &parent);
-        attach_fixed_aggregate_child(&component3, &parent);
-        attach_fixed_aggregate_child(&component4, &parent);
-        attach_fixed_aggregate_child(&component5, &parent);
-        attach_fixed_aggregate_child(&component6, &parent);
-        Ok(Self {
-            core,
-            commands: Arc::new(OnceLock::new()),
-            ownership,
-            component1: AggregateSlot::eager(component1),
-            component2: AggregateSlot::eager(component2),
-            component3: AggregateSlot::eager(component3),
-            component4: AggregateSlot::eager(component4),
-            component5: AggregateSlot::eager(component5),
-            component6: AggregateSlot::eager(component6),
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn from_factories(
-        name: impl Into<String>,
-        hint: Option<String>,
-        hub: MessageHub,
-        dispatcher: D,
-        factory1: AggregateFactory<T1>,
-        factory2: AggregateFactory<T2>,
-        factory3: AggregateFactory<T3>,
-        factory4: AggregateFactory<T4>,
-        factory5: AggregateFactory<T5>,
-        factory6: AggregateFactory<T6>,
-    ) -> Self {
-        let core = ComponentCore::new(name, hub, dispatcher);
-        if let Some(hint) = hint {
-            core.set_hint(hint);
-        }
-        Self {
-            ownership: fixed_aggregate_parent(&core, HashSet::new()),
-            core,
-            commands: Arc::new(OnceLock::new()),
-            component1: AggregateSlot::lazy(factory1),
-            component2: AggregateSlot::lazy(factory2),
-            component3: AggregateSlot::lazy(factory3),
-            component4: AggregateSlot::lazy(factory4),
-            component5: AggregateSlot::lazy(factory5),
-            component6: AggregateSlot::lazy(factory6),
-        }
-    }
-
-    /// Returns aggregate component 1.
-    pub fn component_1(&self) -> Option<T1> {
-        self.component1.value()
-    }
-    /// Returns aggregate component 2.
-    pub fn component_2(&self) -> Option<T2> {
-        self.component2.value()
-    }
-    /// Returns aggregate component 3.
-    pub fn component_3(&self) -> Option<T3> {
-        self.component3.value()
-    }
-    /// Returns aggregate component 4.
-    pub fn component_4(&self) -> Option<T4> {
-        self.component4.value()
-    }
-    /// Returns aggregate component 5.
-    pub fn component_5(&self) -> Option<T5> {
-        self.component5.value()
-    }
-    /// Returns aggregate component 6.
-    pub fn component_6(&self) -> Option<T6> {
-        self.component6.value()
-    }
-    /// Returns aggregate component 1.
-    pub fn component1(&self) -> Option<T1> {
-        self.component_1()
-    }
-    /// Returns aggregate component 2.
-    pub fn component2(&self) -> Option<T2> {
-        self.component_2()
-    }
-    /// Returns aggregate component 3.
-    pub fn component3(&self) -> Option<T3> {
-        self.component_3()
-    }
-    /// Returns aggregate component 4.
-    pub fn component4(&self) -> Option<T4> {
-        self.component_4()
-    }
-    /// Returns aggregate component 5.
-    pub fn component5(&self) -> Option<T5> {
-        self.component_5()
-    }
-    /// Returns aggregate component 6.
-    pub fn component6(&self) -> Option<T6> {
-        self.component_6()
-    }
-
-    /// Returns the aggregate's local property-change stream.
-    pub fn property_changed(&self) -> PropertyChangedStream {
-        self.core.property_changed_stream()
-    }
-
-    /// Returns the aggregate message hub.
-    pub fn hub(&self) -> MessageHub {
-        self.core.hub()
-    }
-
-    /// Publishes one named aggregate property change.
-    pub fn notify_property_changed(&self, property_name: impl Into<String>) {
-        self.core.notify_property_changed(property_name);
-    }
-
-    /// Returns the aggregate's stable identity.
-    pub fn id(&self) -> usize {
-        self.core.id()
-    }
-
-    /// Constructs every aggregate component in order.
-    /// A slot factory that panics fails the population (ADR-0288).
-    pub fn construct(&self) -> VmxResult<()> {
-        self.core
-            .transition_with(LifecycleOperation::Construct, || {
-                self.ownership.with_transaction(|| {
-                    let parent = self.ownership.handle();
-                    let mut preflight = FixedPopulationPreflight::new(&parent);
-                    let next1 = preflight.next(&self.component1)?;
-                    let next2 = preflight.next(&self.component2)?;
-                    let next3 = preflight.next(&self.component3)?;
-                    let next4 = preflight.next(&self.component4)?;
-                    let next5 = preflight.next(&self.component5)?;
-                    let next6 = preflight.next(&self.component6)?;
-                    preflight.check(&next1, self.component1.is_lazy());
-                    preflight.check(&next2, self.component2.is_lazy());
-                    preflight.check(&next3, self.component3.is_lazy());
-                    preflight.check(&next4, self.component4.is_lazy());
-                    preflight.check(&next5, self.component5.is_lazy());
-                    preflight.check(&next6, self.component6.is_lazy());
-                    let (ids, claims) = preflight.finish()?;
-                    let mut first_error = None;
-                    let mut replacement_committed = true;
-                    if self.component1.is_lazy() {
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component1,
-                            next1.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component2,
-                            next2.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component3,
-                            next3.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component4,
-                            next4.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component5,
-                            next5.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                        replacement_committed &= replace_fixed_aggregate_child(
-                            &self.component6,
-                            next6.clone(),
-                            &parent,
-                            &self.ownership,
-                            &self.core,
-                            &mut first_error,
-                        );
-                    }
-                    drop(claims);
-                    if !replacement_committed {
-                        if first_error == Some(VmxError::Disposed) {
-                            return Ok(());
-                        }
-                        return finish_with_first_error(first_error);
-                    }
-                    self.ownership.replace_ids(ids);
-                    if let Err(error) = finish_with_first_error(first_error) {
-                        self.core.notify_property_changed("component_1");
-                        self.core.notify_property_changed("component_2");
-                        self.core.notify_property_changed("component_3");
-                        self.core.notify_property_changed("component_4");
-                        self.core.notify_property_changed("component_5");
-                        self.core.notify_property_changed("component_6");
-                        return Err(error);
-                    }
-                    self.core.notify_property_changed("component_1");
-                    self.core.notify_property_changed("component_2");
-                    self.core.notify_property_changed("component_3");
-                    self.core.notify_property_changed("component_4");
-                    self.core.notify_property_changed("component_5");
-                    self.core.notify_property_changed("component_6");
-                    self.core
-                        .transition_or_join_child(&next1, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next2, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next3, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next4, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next5, LifecycleOperation::Construct)?;
-                    self.core
-                        .transition_or_join_child(&next6, LifecycleOperation::Construct)?;
-                    Ok(())
-                })
-            })
-    }
-
-    /// Destructs every aggregate component in order.
-    pub fn destruct(&self) -> VmxResult<()> {
-        self.core.transition_with(LifecycleOperation::Destruct, || {
-            if let Some(component1) = self.component_1() {
-                self.core
-                    .transition_child(&component1, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component2) = self.component_2() {
-                self.core
-                    .transition_child(&component2, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component3) = self.component_3() {
-                self.core
-                    .transition_child(&component3, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component4) = self.component_4() {
-                self.core
-                    .transition_child(&component4, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component5) = self.component_5() {
-                self.core
-                    .transition_child(&component5, LifecycleOperation::Destruct)?;
-            }
-            if let Some(component6) = self.component_6() {
-                self.core
-                    .transition_child(&component6, LifecycleOperation::Destruct)?;
-            }
-            Ok(())
-        })
-    }
-
-    /// Disposes every aggregate component while preserving the first failure.
-    pub fn dispose(&self) -> VmxResult<()> {
-        let deferred = self.clone();
-        if !self.ownership.begin_dispose(move || deferred.dispose()) {
-            return Ok(());
-        }
-        dispose_fixed_aggregate(
-            &self.core,
-            &self.ownership,
-            &self.commands,
-            [
-                fixed_child_disposal(self.component_1()),
-                fixed_child_disposal(self.component_2()),
-                fixed_child_disposal(self.component_3()),
-                fixed_child_disposal(self.component_4()),
-                fixed_child_disposal(self.component_5()),
-                fixed_child_disposal(self.component_6()),
-            ],
-        )
-    }
-
-    /// Returns the aggregate lifecycle status.
-    pub fn status(&self) -> ConstructionStatus {
-        self.core.status()
-    }
-}
+define_fixed_aggregate!(
+    AggregateVm6,
+    AggregateVm6Builder,
+    "aggregate components must be unowned and identity-unique",
+    (T1, component1, component_1, "component_1", "1"),
+    (T2, component2, component_2, "component_2", "2"),
+    (T3, component3, component_3, "component_3", "3"),
+    (T4, component4, component_4, "component_4", "4"),
+    (T5, component5, component_5, "component_5", "5"),
+    (T6, component6, component_6, "component_6", "6")
+);
 
 macro_rules! impl_fixed_aggregate_vm_node {
     ($name:ident, $($component:ident),+) => {

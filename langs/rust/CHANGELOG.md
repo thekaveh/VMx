@@ -141,6 +141,9 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 - The rustdoc of nine consuming `with_*` methods states that they change only
   the returned handle (#2562).
 
+- `AggregateVm1` to `AggregateVm6` constructors and inherent impls come from one internal
+  macro; the public API is unchanged (#1952, ADR-0295).
+
 ### Removed
 
 - `NotificationVm::advance_by_ms` and `ConfirmationVm::advance_by_ms`. Advance
