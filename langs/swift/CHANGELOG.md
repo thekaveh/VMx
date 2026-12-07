@@ -17,6 +17,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `CMD-024` structural test: a Swift predicate cannot throw (ADR-0293).
+
 - `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
 
 - `EXP-009` conformance test: a failing change subscriber does not stop the expansion command triggers (ADR-0275).

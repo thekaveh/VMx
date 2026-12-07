@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `CMD-024` conformance test: a raising predicate makes `CanExecute` return `false` (ADR-0293).
+
 - `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
 
 - `NOTIF-024` conformance test: a `Post` from inside a `Pending` subscriber returns before its snapshot is delivered (#1877).

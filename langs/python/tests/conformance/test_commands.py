@@ -16,6 +16,7 @@ CMD-020  A fire-and-forget fault reaches errors after the completion notificatio
 CMD-021  A failing can_execute_changed handler stops neither other handlers nor a trigger
 CMD-022  An externally cancelled async execution stays in flight until its body ends
 CMD-023  A failing start observer does not cancel the run
+CMD-024  A raising predicate makes can_execute return False
 """
 
 from __future__ import annotations
@@ -56,6 +57,15 @@ def test_CMD_003_can_execute_returns_predicate_result() -> None:
     cmd_false = RelayCommand.builder().predicate(lambda: False).build()
     assert cmd_true.can_execute() is True
     assert cmd_false.can_execute() is False
+
+
+@pytest.mark.conformance("CMD-024")
+def test_CMD_024_raising_predicate_gives_false() -> None:
+    def boom() -> bool:
+        raise RuntimeError("predicate error")
+
+    cmd = RelayCommand.builder().predicate(boom).build()
+    assert cmd.can_execute() is False
 
 
 @pytest.mark.conformance("CMD-004")
