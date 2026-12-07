@@ -1,7 +1,7 @@
 //! #799 — a container's reconstruct command runs `reconstruct()`, so both
 //! publish the same hub messages in the same order.
 
-use vmx::{Command, ConstructionStatus, Message, MessageHub, NullDispatcher};
+use vmx::{ConstructionStatus, Message, MessageHub, NullDispatcher};
 
 type Child = vmx::ComponentVm<&'static str>;
 

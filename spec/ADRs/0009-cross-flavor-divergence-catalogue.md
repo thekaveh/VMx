@@ -707,6 +707,11 @@ each failed execution's error once, and a successful reconstruct reports
 nothing. The rule is chapter 05 §5 and CVM-012. ADR-0263 records the decision
 and why option B was chosen over the other options.
 
+### 2.39 Rust filtered command trigger
+
+Rust triggers are hubs (spec 04 §4), so Rust adds `trigger_when(hub, filter)` where the other
+flavors filter a trigger observable with an operator (#2512).
+
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.

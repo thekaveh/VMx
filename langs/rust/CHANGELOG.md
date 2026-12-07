@@ -121,6 +121,12 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 - `delegate_vm_node!` implements `VmNode`, `PartialEq` and `Eq` for wrapper view-models by forwarding to one field (ADR-0297, #1606).
 
+- `trigger_when(hub, filter)` on `RelayCommandBuilder`, `AsyncRelayCommandBuilder` and
+  `RelayCommandOfBuilder` adds a trigger that raises only for the messages the filter admits.
+  `RelayCommand`, `CompositeCommand`, `DecoratorCommand` and `ConfirmationDecoratorCommand`
+  gain inherent `can_execute()` and `execute()`, so a `use vmx::Command` that only those
+  calls need now warns as unused (#2512).
+
 ### Changed
 
 - A trigger emission of `RelayCommand` now names the sender `RelayCommand`, as a raise does (was `RelayCommandBuilder`). `RelayCommand` and `RelayCommandOf` share one internal core, and the `can_execute_changed` message is built in one function (#1932).

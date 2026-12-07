@@ -4,8 +4,7 @@ use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::time::Duration;
 
 use vmx::{
-    AsyncValue, Command, DialogService, FormVm, Message, MessageHub, ModalVm, NullDialogService,
-    VmxError,
+    AsyncValue, DialogService, FormVm, Message, MessageHub, ModalVm, NullDialogService, VmxError,
 };
 
 /// FORM-001 — Snapshot captured at construct

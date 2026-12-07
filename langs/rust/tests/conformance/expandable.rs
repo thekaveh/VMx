@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    walk_expanded, Command, ComponentVm, ExpandableState, HierarchicalVm, Message, TreeNodeRef,
+    walk_expanded, ComponentVm, ExpandableState, HierarchicalVm, Message, TreeNodeRef,
     ValueSubscription,
 };
 

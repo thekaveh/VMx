@@ -8,8 +8,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    Command, ComponentVm, CompositeVm, ConstructionStatus, MessageHub, NullDispatcher,
-    RelayCommand, ValueSubscription, VmxError,
+    ComponentVm, CompositeVm, ConstructionStatus, MessageHub, NullDispatcher, RelayCommand,
+    ValueSubscription, VmxError,
 };
 
 type Leaf = ComponentVm<i32>;

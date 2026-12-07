@@ -3,9 +3,9 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use vmx::{
     AggregateVm1, AggregateVm2, AggregateVm3, AggregateVm4, AggregateVm5, AggregateVm6,
-    AsyncResourceVm, Command, ComponentVm, CompositeVm, ConstructionStatus, FilteredCompositeVm,
-    FormVm, ForwardingComponentVm, ForwardingCompositeVm, GroupVm, HierarchicalVm, Message,
-    MessageHub, ModeledCompositeVm, NullDispatcher, NullMessageHub, ReadonlyComponentVm, TreeNode,
+    AsyncResourceVm, ComponentVm, CompositeVm, ConstructionStatus, FilteredCompositeVm, FormVm,
+    ForwardingComponentVm, ForwardingCompositeVm, GroupVm, HierarchicalVm, Message, MessageHub,
+    ModeledCompositeVm, NullDispatcher, NullMessageHub, ReadonlyComponentVm, TreeNode,
     ViewModelType, VmNode,
 };
 

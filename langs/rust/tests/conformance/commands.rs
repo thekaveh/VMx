@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 use vmx::{
-    AsyncRelayCommand, CancellationToken, Command, CommandOf, CompositeCommand, DecoratorCommand,
-    Message, MessageHub, RelayCommand, RelayCommandOf, VmxError, VmxResult, NO_PREDICATE,
+    AsyncRelayCommand, CancellationToken, CommandOf, CompositeCommand, DecoratorCommand, Message,
+    MessageHub, RelayCommand, RelayCommandOf, VmxError, VmxResult, NO_PREDICATE,
 };
 
 use super::bounded_wait::within_timeout;
@@ -1579,6 +1579,113 @@ fn a_dropped_relay_command_of_with_a_trigger_is_released() {
         sender_name: "test".to_string(),
         name: "changed".to_string(),
     });
+
+    assert_eq!(Arc::strong_count(&marker), 1, "the command was freed");
+}
+
+fn custom(name: &str) -> Message {
+    Message::Custom {
+        sender_id: 0,
+        sender_name: "test".to_string(),
+        name: name.to_string(),
+    }
+}
+
+#[test]
+fn trigger_when_async_raises_once_per_matching_message() {
+    let trigger = MessageHub::new();
+    let command = AsyncRelayCommand::builder()
+        .task(|_| Ok(()))
+        .trigger_when(
+            trigger.clone(),
+            |message| matches!(message, Message::Custom { name, .. } if name == "credits"),
+        )
+        .build();
+    let raised = Arc::new(AtomicUsize::new(0));
+    let observed = raised.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        observed.fetch_add(1, Ordering::SeqCst);
+    });
+
+    trigger.send(custom("credits"));
+    trigger.send(custom("other"));
+
+    assert_eq!(raised.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn trigger_when_relay_raises_once_per_matching_message() {
+    let trigger = MessageHub::new();
+    let command = RelayCommand::builder()
+        .action(|| {})
+        .trigger_when(
+            trigger.clone(),
+            |message| matches!(message, Message::Custom { name, .. } if name == "credits"),
+        )
+        .build();
+    let raised = Arc::new(AtomicUsize::new(0));
+    let observed = raised.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        observed.fetch_add(1, Ordering::SeqCst);
+    });
+
+    trigger.send(custom("other"));
+    trigger.send(custom("credits"));
+
+    assert_eq!(raised.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn trigger_when_panicking_filter_raises_nothing_then_next_match_raises() {
+    let trigger = MessageHub::new();
+    let command = RelayCommand::builder()
+        .trigger_when(trigger.clone(), |message| match message {
+            Message::Custom { name, .. } if name == "boom" => panic!("filter failure"),
+            Message::Custom { name, .. } => name == "ok",
+            _ => false,
+        })
+        .build();
+    let raised = Arc::new(AtomicUsize::new(0));
+    let observed = raised.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        observed.fetch_add(1, Ordering::SeqCst);
+    });
+
+    trigger.send(custom("boom"));
+    assert_eq!(
+        raised.load(Ordering::SeqCst),
+        0,
+        "a panicking filter admits nothing"
+    );
+    trigger.send(custom("ok"));
+    assert_eq!(raised.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn trigger_when_trigger_count_counts_both_steps() {
+    let hub = MessageHub::new();
+    let builder = RelayCommand::builder()
+        .trigger(hub.clone())
+        .trigger_when(hub.clone(), |_| true);
+
+    assert_eq!(builder.trigger_count(), 2);
+}
+
+#[test]
+fn trigger_when_dropped_async_command_is_released() {
+    let trigger = MessageHub::new();
+    let marker = Arc::new(());
+    let captured = marker.clone();
+    let command = AsyncRelayCommand::builder()
+        .task(move |_| {
+            let _ = &captured;
+            Ok(())
+        })
+        .trigger_when(trigger.clone(), |_| true)
+        .build();
+
+    drop(command);
+    trigger.send(custom("changed"));
 
     assert_eq!(Arc::strong_count(&marker), 1, "the command was freed");
 }

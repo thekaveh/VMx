@@ -135,7 +135,7 @@ zero or more trigger hubs that announce when eligibility may have changed. Use
 ```rust
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use vmx::{Command, RelayCommand};
+use vmx::RelayCommand;
 
 fn main() {
     let is_dirty = Arc::new(AtomicBool::new(false));
@@ -191,13 +191,32 @@ Pass a trigger hub to the builder to re-evaluate `can_execute` when that hub
 announces a change:
 
 ```rust
-use vmx::{Command, MessageHub, RelayCommand};
+use vmx::{MessageHub, RelayCommand};
 
 fn main() {
     let hub = MessageHub::new();
     let save = RelayCommand::builder()
         .action(|| println!("Saving..."))
         .trigger(hub.clone())
+        .build();
+
+    assert!(save.can_execute());
+}
+```
+
+Use `trigger_when` to re-evaluate `can_execute` only for messages that a filter
+admits:
+
+```rust
+use vmx::{Message, MessageHub, RelayCommand};
+
+fn main() {
+    let hub = MessageHub::new();
+    let save = RelayCommand::builder()
+        .action(|| println!("Saving..."))
+        .trigger_when(hub.clone(), |m| {
+            matches!(m, Message::PropertyChanged(c) if c.property_name == "title")
+        })
         .build();
 
     assert!(save.can_execute());

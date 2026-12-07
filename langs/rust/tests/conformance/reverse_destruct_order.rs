@@ -2,7 +2,7 @@
 //! group and composite children (ADR-0161).
 
 use vmx::{
-    ChildOrder, Command, ComponentVm, CompositeVm, CompositeVmOptions, ConstructionStatus, GroupVm,
+    ChildOrder, ComponentVm, CompositeVm, CompositeVmOptions, ConstructionStatus, GroupVm,
     GroupVmOptions, Message, MessageHub, MessageRecorder, ModeledCompositeVm, NullDispatcher,
     VmNode,
 };

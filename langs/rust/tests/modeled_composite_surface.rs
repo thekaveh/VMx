@@ -5,9 +5,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use vmx::{
-    Command, ComponentVm, CompositeVm, ConstructionStatus, FilteredCompositeVm,
-    FilteredCursorPolicy, ForwardingCompositeVm, MessageHub, ModeledCompositeVm, NullDispatcher,
-    PagedComposition, SelectableVmCollection, VmCollection,
+    ComponentVm, CompositeVm, ConstructionStatus, FilteredCompositeVm, FilteredCursorPolicy,
+    ForwardingCompositeVm, MessageHub, ModeledCompositeVm, NullDispatcher, PagedComposition,
+    SelectableVmCollection, VmCollection,
 };
 
 type Child = ComponentVm<u8>;
