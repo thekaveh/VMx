@@ -3196,13 +3196,16 @@ where
         Some(retired)
     }
 
-    /// Removes every entry and publishes one `Reset`, as every flavor's
-    /// dictionary does, even when it was already empty.
+    /// Removes every entry and publishes one `Reset`. Clearing an empty
+    /// dictionary changes nothing and publishes nothing (spec/21 §4.2).
     pub fn clear(&self) {
         let admission = self.admit();
         let removed = {
             let mut inner = lock(&self.inner);
             let state = &mut *inner;
+            if state.entries.values.is_empty() {
+                return;
+            }
             state.entries.revision = state.entries.revision.wrapping_add(1);
             state.slots.clear();
             state.ids.clear();

@@ -421,4 +421,23 @@ describe("COL-022", () => {
     }).not.toThrow();
     expect(published).toHaveLength(0);
   });
+
+  it("clear() on an empty dictionary sends no key-view, local or hub notification", () => {
+    const hub = new MessageHub();
+    const sut = new ObservableDictionary<string, number, number>(hub);
+    const log: string[] = [];
+    sut.itemAdded.subscribe(() => log.push("local:add"));
+    sut.itemRemoved.subscribe(() => log.push("local:remove"));
+    sut.itemReplaced.subscribe(() => log.push("local:replace"));
+    sut.reset.subscribe(() => log.push("local:reset"));
+    sut.keys1.reset.subscribe(() => log.push("keys1:reset"));
+    sut.keys2.reset.subscribe(() => log.push("keys2:reset"));
+    hub.messages.subscribe((m) => {
+      if (m instanceof CollectionChangedMessage) log.push(`hub:${m.action}`);
+    });
+
+    sut.clear();
+
+    expect(log).toEqual([]);
+  });
 });

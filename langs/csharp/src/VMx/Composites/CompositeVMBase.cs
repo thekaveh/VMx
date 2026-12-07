@@ -742,12 +742,14 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
         {
             VM? previous;
             var previousFlagChanged = false;
+            var removedAny = false;
             lock (CompositeCurrentChangeCoordinator.Gate)
             {
                 lock (_membershipGate)
                 {
                     previous = _current;
                     _current = null;
+                    removedAny = _children.Count > 0;
                     foreach (var child in _children)
                         if (ReferenceEquals(child.GetParent(), this))
                             child.SetParent(null);
@@ -756,14 +758,15 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 if (previous is not null)
                     previousFlagChanged = previous.CommitIsCurrent(false);
             }
-            PublishEvery(
-                () =>
-                {
-                    if (previous is not null)
-                        FinishCurrentChange(previous, null, previousFlagChanged, false);
-                },
-                () => RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
-                    NotifyCollectionChangedAction.Reset)));
+            if (removedAny)
+                PublishEvery(
+                    () =>
+                    {
+                        if (previous is not null)
+                            FinishCurrentChange(previous, null, previousFlagChanged, false);
+                    },
+                    () => RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
+                        NotifyCollectionChangedAction.Reset)));
         }
         catch
         {

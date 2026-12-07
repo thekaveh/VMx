@@ -478,10 +478,14 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       if (child._parent === this) child._parent = null;
     }
     this._children = [];
-    this.#publishCommittedMembership([
-      () => this.#clearDetached(detached),
-      () => this._emitCollectionChanged(makeCollectionChangedEvent("reset")),
-    ]);
+    this.#publishCommittedMembership(
+      detached.length === 0
+        ? []
+        : [
+            () => this.#clearDetached(detached),
+            () => this._emitCollectionChanged(makeCollectionChangedEvent("reset")),
+          ],
+    );
   }
 
   move(fromIndex: number, toIndex: number): void {

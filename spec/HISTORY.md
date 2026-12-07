@@ -1002,3 +1002,5 @@ Rust view-models release their stored hooks and composite callbacks when disposa
 v3.30.0 also states the notification order of a deny (ADR-0290, #1772, `FORM-046`): `ErrorsChanged`, `FormRevertedMessage`, the model message, then `CanExecuteChanged`. Every flavor already sends this order.
 
 v3.30.0 also states that strict mode gates only `ApproveCommand.CanExecute()`: an awaited approve on a valid, unchanged strict form invokes the persister (chapter 20 §9, ADR-0291, `FORM-009`). Every flavor already behaved this way.
+
+v3.30.0 also makes `Clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` a true no-op: no key-view, local or hub notification, and no batch `Reset` (ADR-0292, #1781, `COL-022`, `COMP-042`, `COMP-043`, `GRP-012`, `GRP-013`). Rust changes only `ObservableMultiDictionary`.

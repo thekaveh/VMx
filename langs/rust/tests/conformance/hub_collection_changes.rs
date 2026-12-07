@@ -378,6 +378,18 @@ fn comp_042_hub_message_observes_committed_membership() {
     );
 }
 
+/// COMP-042 — clearing an empty composite publishes nothing
+#[test]
+fn comp_042_empty_clear_publishes_nothing() {
+    let hub = MessageHub::new();
+    let empty = composite(&hub, "empty");
+    let recorder = hub.record(64);
+
+    empty.clear().unwrap();
+
+    assert_eq!(accepted(&recorder), vec![]);
+}
+
 /// COMP-043 — nested composite batches publish nothing inside and one Reset on outermost exit
 #[test]
 fn comp_043_nested_batch_publishes_one_reset_on_outermost_exit() {
@@ -707,6 +719,7 @@ fn grp_012_no_op_and_post_dispose_mutations_publish_nothing() {
     assert_eq!(peers.remove(&child(&hub, "stranger")), Ok(()));
     assert_eq!(accepted(&recorder), vec![]);
 
+    assert_eq!(group(&hub, "empty").clear(), Ok(()));
     peers.dispose().unwrap();
     // A disposed group may reject a mutation; either way it publishes nothing.
     assert_eq!(peers.add(child(&hub, "late")), Err(VmxError::Disposed));
@@ -733,6 +746,7 @@ fn grp_013_nested_group_batch_publishes_one_reset() {
 
     peers.batch_update(|| {});
     peers.batch_update(|| peers.batch_update(|| {}));
+    peers.batch_update(|| peers.clear().unwrap());
     assert!(delivered.changes().is_empty());
 
     peers.batch_update(|| {

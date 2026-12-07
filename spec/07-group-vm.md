@@ -151,7 +151,9 @@ it holds the membership transaction. If a transaction is already open when the b
 completes, the `Reset` is deferred until it ends (chapter 06 §4.1, ADR-0266).
 
 A same-index move is not a mutation and does not dirty the batch. A non-no-op
-move inside a batch contributes to the one outer `Reset`.
+move inside a batch contributes to the one outer `Reset`. `Clear()` on an empty
+group is not a mutation either: it raises no event and publishes nothing
+(ADR-0292).
 
 ## 6. Search / filter (spec v2.0)
 

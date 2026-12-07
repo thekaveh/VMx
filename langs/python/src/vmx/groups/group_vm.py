@@ -466,11 +466,13 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         succeeded = False
         try:
             with self._membership_gate:
+                removed_any = bool(self._children)
                 for child in self._children:
                     if child._parent is self._as_parent():
                         child._set_parent(None)
                 self._children.clear()
-            self._emit_collection_changed(CollectionChangedEvent(action="reset"))
+            if removed_any:
+                self._emit_collection_changed(CollectionChangedEvent(action="reset"))
             succeeded = True
         finally:
             self._end_membership_transaction(propagate_dispose_failure=succeeded)

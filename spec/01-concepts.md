@@ -131,7 +131,8 @@ container, with the same action, positions, and (in typed flavors) items as the
 local event; replacement keeps each flavor's local decomposition. The local
 event is delivered first. A batch publishes nothing inside its scope and one
 `Reset` after the local `Reset` on outermost completion; a mutation that raises
-no local event publishes nothing. An ownership transfer publishes the old
+no local event publishes nothing. `Clear()` on an empty container is such a
+mutation: it raises no local event and does not dirty a batch (ADR-0292). An ownership transfer publishes the old
 container's `Remove` before the new container's `Add`. Publication uses the
 hub's ordinary `Send`, so hub transactions defer it (chapter 03 §3.3); a
 disposed container publishes nothing, and a forwarding wrapper publishes

@@ -208,7 +208,9 @@ The collection raises `INotifyCollectionChanged.CollectionChanged` events:
 - `Insert(i, vm)` → `CollectionChanged(action=Add, newItems=[vm], newIndex=i)`.
 - `RemoveAt(i)` → `CollectionChanged(action=Remove, oldItems=[old], oldIndex=i)`.
 - `Move(from, to)` → one `CollectionChanged(action=Move, oldItems=[vm], newItems=[vm], oldIndex=from, newIndex=to)`.
-- `Clear()` → `CollectionChanged(action=Reset)`.
+- `Clear()` → `CollectionChanged(action=Reset)` when it removes at least one child.
+  `Clear()` on an empty composite raises nothing, publishes nothing and does not
+  dirty a batch (ADR-0292).
 
 Move follows chapter 01 §1.4 exactly: indices are validated before mutation,
 same-index moves emit nothing, and a successful move preserves child identity,
