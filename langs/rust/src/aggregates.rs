@@ -3,10 +3,10 @@
 //! Spec: `spec/08-aggregate-vm.md`; ADR-0013 and ADR-0094.
 
 use super::{
-    begin_membership_transaction, begin_ownership_claim, finish_with_first_error,
-    finish_with_first_failure, lock, ownership_claim_active, retain_first_error,
-    retain_first_failure, Arc, AtomicBool, ComponentCore, ConstructionStatus, Dispatcher,
-    FirstFailure, HashSet, LifecycleOperation, MembershipDisposeDisposition,
+    begin_membership_transaction, begin_ownership_claim, catch_unwind, finish_with_first_error,
+    finish_with_first_failure, lock, ownership_claim_active, resume_unwind, retain_first_error,
+    retain_first_failure, Arc, AssertUnwindSafe, AtomicBool, ComponentCore, ConstructionStatus,
+    Dispatcher, FirstFailure, HashSet, LifecycleOperation, MembershipDisposeDisposition,
     MembershipTransactionControl, MessageHub, Mutex, NullDispatcher, OnceLock, Ordering,
     OwnershipClaim, ParentHandle, ParentRegistration, PropertyChangedStream, RelayCommand,
     TreeNode, TreeNodeRef, ViewModelType, VmNode, VmxError, VmxResult,
@@ -112,7 +112,7 @@ fn validate_fixed_aggregate_candidate<T: VmNode>(
     Ok(())
 }
 
-/// A fresh lazy-slot candidate that a refused population may dispose.
+/// A fresh candidate that a failed population may dispose.
 pub(crate) struct PopulationCandidate {
     id: usize,
     has_parent: Box<dyn Fn() -> bool>,
@@ -161,10 +161,30 @@ impl<'a> FixedPopulationPreflight<'a> {
         }
     }
 
-    fn check<T: VmNode>(&mut self, child: &T, lazy: bool) {
-        if lazy {
-            self.fresh.push(PopulationCandidate::new(child));
+    /// Calls one slot's factory, or reads its eager value. A lazy slot's
+    /// value is a fresh candidate. When the factory panics, the fresh
+    /// candidates of the earlier slots that nobody owns are disposed before
+    /// the panic resumes (ADR-0288, #2317).
+    fn next<T: VmNode>(&mut self, slot: &AggregateSlot<T>) -> VmxResult<T> {
+        match catch_unwind(AssertUnwindSafe(|| slot.next())) {
+            Ok(Ok(child)) => {
+                if slot.is_lazy() {
+                    self.fresh.push(PopulationCandidate::new(&child));
+                }
+                Ok(child)
+            }
+            Ok(Err(error)) => {
+                dispose_unowned_candidates(self.owner, std::mem::take(&mut self.fresh));
+                Err(error)
+            }
+            Err(payload) => {
+                dispose_unowned_candidates(self.owner, std::mem::take(&mut self.fresh));
+                resume_unwind(payload)
+            }
         }
+    }
+
+    fn check<T: VmNode>(&mut self, child: &T, lazy: bool) {
         if self.refusal.is_none() {
             if let Err(error) = validate_fixed_aggregate_candidate(
                 child,
@@ -596,13 +616,14 @@ impl<T1: VmNode, D: Dispatcher> AggregateVm1<T1, D> {
     }
 
     /// Constructs every aggregate component in order.
+    /// A slot factory that panics fails the population (ADR-0288).
     pub fn construct(&self) -> VmxResult<()> {
         self.core
             .transition_with(LifecycleOperation::Construct, || {
                 self.ownership.with_transaction(|| {
-                    let next1 = self.component1.next()?;
                     let parent = self.ownership.handle();
                     let mut preflight = FixedPopulationPreflight::new(&parent);
+                    let next1 = preflight.next(&self.component1)?;
                     preflight.check(&next1, self.component1.is_lazy());
                     let (ids, claims) = preflight.finish()?;
                     let mut first_error = None;
@@ -874,14 +895,15 @@ impl<T1: VmNode, T2: VmNode, D: Dispatcher> AggregateVm2<T1, T2, D> {
     }
 
     /// Constructs every aggregate component in order.
+    /// A slot factory that panics fails the population (ADR-0288).
     pub fn construct(&self) -> VmxResult<()> {
         self.core
             .transition_with(LifecycleOperation::Construct, || {
                 self.ownership.with_transaction(|| {
-                    let next1 = self.component1.next()?;
-                    let next2 = self.component2.next()?;
                     let parent = self.ownership.handle();
                     let mut preflight = FixedPopulationPreflight::new(&parent);
+                    let next1 = preflight.next(&self.component1)?;
+                    let next2 = preflight.next(&self.component2)?;
                     preflight.check(&next1, self.component1.is_lazy());
                     preflight.check(&next2, self.component2.is_lazy());
                     let (ids, claims) = preflight.finish()?;
@@ -1128,15 +1150,16 @@ impl<T1: VmNode, T2: VmNode, T3: VmNode, D: Dispatcher> AggregateVm3<T1, T2, T3,
     }
 
     /// Constructs every aggregate component in order.
+    /// A slot factory that panics fails the population (ADR-0288).
     pub fn construct(&self) -> VmxResult<()> {
         self.core
             .transition_with(LifecycleOperation::Construct, || {
                 self.ownership.with_transaction(|| {
-                    let next1 = self.component1.next()?;
-                    let next2 = self.component2.next()?;
-                    let next3 = self.component3.next()?;
                     let parent = self.ownership.handle();
                     let mut preflight = FixedPopulationPreflight::new(&parent);
+                    let next1 = preflight.next(&self.component1)?;
+                    let next2 = preflight.next(&self.component2)?;
+                    let next3 = preflight.next(&self.component3)?;
                     preflight.check(&next1, self.component1.is_lazy());
                     preflight.check(&next2, self.component2.is_lazy());
                     preflight.check(&next3, self.component3.is_lazy());
@@ -1433,16 +1456,17 @@ impl<T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, D: Dispatcher>
     }
 
     /// Constructs every aggregate component in order.
+    /// A slot factory that panics fails the population (ADR-0288).
     pub fn construct(&self) -> VmxResult<()> {
         self.core
             .transition_with(LifecycleOperation::Construct, || {
                 self.ownership.with_transaction(|| {
-                    let next1 = self.component1.next()?;
-                    let next2 = self.component2.next()?;
-                    let next3 = self.component3.next()?;
-                    let next4 = self.component4.next()?;
                     let parent = self.ownership.handle();
                     let mut preflight = FixedPopulationPreflight::new(&parent);
+                    let next1 = preflight.next(&self.component1)?;
+                    let next2 = preflight.next(&self.component2)?;
+                    let next3 = preflight.next(&self.component3)?;
+                    let next4 = preflight.next(&self.component4)?;
                     preflight.check(&next1, self.component1.is_lazy());
                     preflight.check(&next2, self.component2.is_lazy());
                     preflight.check(&next3, self.component3.is_lazy());
@@ -1779,17 +1803,18 @@ impl<T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, T5: VmNode, D: Dispatcher>
     }
 
     /// Constructs every aggregate component in order.
+    /// A slot factory that panics fails the population (ADR-0288).
     pub fn construct(&self) -> VmxResult<()> {
         self.core
             .transition_with(LifecycleOperation::Construct, || {
                 self.ownership.with_transaction(|| {
-                    let next1 = self.component1.next()?;
-                    let next2 = self.component2.next()?;
-                    let next3 = self.component3.next()?;
-                    let next4 = self.component4.next()?;
-                    let next5 = self.component5.next()?;
                     let parent = self.ownership.handle();
                     let mut preflight = FixedPopulationPreflight::new(&parent);
+                    let next1 = preflight.next(&self.component1)?;
+                    let next2 = preflight.next(&self.component2)?;
+                    let next3 = preflight.next(&self.component3)?;
+                    let next4 = preflight.next(&self.component4)?;
+                    let next5 = preflight.next(&self.component5)?;
                     preflight.check(&next1, self.component1.is_lazy());
                     preflight.check(&next2, self.component2.is_lazy());
                     preflight.check(&next3, self.component3.is_lazy());
@@ -2165,18 +2190,19 @@ impl<T1: VmNode, T2: VmNode, T3: VmNode, T4: VmNode, T5: VmNode, T6: VmNode, D: 
     }
 
     /// Constructs every aggregate component in order.
+    /// A slot factory that panics fails the population (ADR-0288).
     pub fn construct(&self) -> VmxResult<()> {
         self.core
             .transition_with(LifecycleOperation::Construct, || {
                 self.ownership.with_transaction(|| {
-                    let next1 = self.component1.next()?;
-                    let next2 = self.component2.next()?;
-                    let next3 = self.component3.next()?;
-                    let next4 = self.component4.next()?;
-                    let next5 = self.component5.next()?;
-                    let next6 = self.component6.next()?;
                     let parent = self.ownership.handle();
                     let mut preflight = FixedPopulationPreflight::new(&parent);
+                    let next1 = preflight.next(&self.component1)?;
+                    let next2 = preflight.next(&self.component2)?;
+                    let next3 = preflight.next(&self.component3)?;
+                    let next4 = preflight.next(&self.component4)?;
+                    let next5 = preflight.next(&self.component5)?;
+                    let next6 = preflight.next(&self.component6)?;
                     preflight.check(&next1, self.component1.is_lazy());
                     preflight.check(&next2, self.component2.is_lazy());
                     preflight.check(&next3, self.component3.is_lazy());

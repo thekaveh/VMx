@@ -1,6 +1,6 @@
 # ADR 0226 — Rust applies the candidate cleanup, and AGG-008 covers it in all five flavors
 
-- **Status:** Accepted
+- **Status:** Accepted (Decision rule 1 extended by ADR-0288)
 - **Date:** 2026-11-09
 - **Spec version:** 3.30.0 (chapter 08 §2 and §8, `AGG-008`)
 - **Amends:** [ADR-0224](0224-failed-population-disposes-unowned-candidates.md)
