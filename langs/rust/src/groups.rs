@@ -1154,7 +1154,7 @@ impl<T: TreeNode, D: Dispatcher> TreeNode for GroupVm<T, D> {
 
 impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         &self.core
     }
 }

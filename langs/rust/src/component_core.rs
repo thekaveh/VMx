@@ -1,0 +1,2846 @@
+//! The shared component lifecycle core.
+//!
+//! Spec: `spec/02-lifecycle.md` §2.4.
+
+use super::{
+    catch_unwind, resume_unwind, thread, Arc, AssertUnwindSafe, Condvar, HashSet, Mutex, Ordering,
+    ThreadId, VecDeque, Weak,
+};
+#[cfg(test)]
+use super::{HashMap, OnceLock};
+use crate::child_walk::{
+    construct_started, destruct_started, next_late_member, AwaitedChild, ChildObserver,
+    ChildSettle, ChildStep, ChildWalkOutcome, LateStarts, LateWalk, StartRecord, WalkClaim,
+    WalkEdge, WalkThen, NEXT_WALK_TOKEN, WAIT_ENDED_AT_ONCE, WAIT_PENDING, WAIT_REGISTERING,
+    WALK_TARGETS,
+};
+use crate::errors::{
+    finish_with_first_failure, retain_first_failure, run_disposal_cascade, DisposalCascade,
+    FirstFailure, VmxError, VmxResult,
+};
+use crate::lifecycle::{
+    invalid_transition, ConstructionStatus, LifecycleOperation, LifecycleSettleCallback,
+};
+#[cfg(test)]
+use crate::messages::Subscription;
+use crate::messages::{
+    ConstructionStatusChangedMessage, Message, MessageHub, NullMessageHub, PropertyChangedMessage,
+    PropertyChangedStream,
+};
+use crate::services::{Dispatcher, LifecycleErrorStream, NullDispatcher};
+use crate::sync_support::{lock, next_id, wait_for_owner};
+use crate::tree::{walk_child_result, MemberCheck, ParentHandle, VmNode};
+use crate::wait_for_graph::{waits, Resource};
+use std::sync::atomic::AtomicU8;
+
+type Hook = Arc<Mutex<dyn FnMut() -> VmxResult<()> + Send + 'static>>;
+
+/// Work a construct or destruct runs after the hook succeeds, inside the
+/// transition: a component's member walk (spec/02 §6.1, ADR-0203). For a
+/// background component it runs on the background dispatcher.
+pub(crate) type TransitionBody<D> = Box<dyn FnOnce(&ComponentCore<D>) -> VmxResult<()> + Send>;
+type OwnedCleanup = Box<dyn FnOnce() + Send + 'static>;
+/// Disposes one member registered through `ComponentVm::own_member`.
+pub(crate) type MemberDisposal = Box<dyn FnOnce() -> VmxResult<()> + Send + 'static>;
+
+/// Where a component's member disposal stands (spec/02 §7.1).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MemberPhase {
+    /// No dispose has started: registrations are kept.
+    Open,
+    /// A dispose is disposing the members; any other dispose is a no-op.
+    Running,
+    /// The members are disposed: a registration disposes its member now.
+    Done,
+}
+pub(crate) type ModelHint<M> = Arc<dyn Fn(&M) -> String + Send + Sync>;
+
+#[derive(Clone)]
+pub(crate) struct ComponentCore<D: Dispatcher = NullDispatcher> {
+    inner: Arc<Mutex<ComponentCoreInner<D>>>,
+    hook_ready: Arc<Condvar>,
+}
+
+/// A core reference that does not keep the core alive. A container's child
+/// steps and settle callbacks hold one: the core stores the steps, and the
+/// child stores the callback, so a strong reference would keep a container
+/// waiting on a child that never settles alive after its last handle drops
+/// (#750).
+pub(crate) struct WeakComponentCore<D: Dispatcher = NullDispatcher> {
+    inner: Weak<Mutex<ComponentCoreInner<D>>>,
+    hook_ready: Arc<Condvar>,
+}
+
+impl<D: Dispatcher> Clone for WeakComponentCore<D> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Weak::clone(&self.inner),
+            hook_ready: Arc::clone(&self.hook_ready),
+        }
+    }
+}
+
+impl<D: Dispatcher> WeakComponentCore<D> {
+    /// The core, while any strong reference keeps it alive.
+    pub(crate) fn upgrade(&self) -> Option<ComponentCore<D>> {
+        Some(ComponentCore {
+            inner: self.inner.upgrade()?,
+            hook_ready: Arc::clone(&self.hook_ready),
+        })
+    }
+}
+
+struct ComponentCoreInner<D: Dispatcher> {
+    id: usize,
+    name: String,
+    hint: String,
+    status: ConstructionStatus,
+    transitioning: bool,
+    transition_generation: u64,
+    parent: Option<ParentHandle>,
+    legacy_parent_id: Option<usize>,
+    hub: MessageHub,
+    /// Private hub for the selection-input notification (ADR-0242). It is not
+    /// the public hub, so it adds no `Message` variant.
+    selection_inputs: MessageHub,
+    property_changed: PropertyChangedStream,
+    background_errors: LifecycleErrorStream,
+    foreground: D,
+    background: bool,
+    on_construct: Option<Hook>,
+    on_destruct: Option<Hook>,
+    on_dispose: Option<Hook>,
+    owned_cleanups: Vec<OwnedCleanup>,
+    terminal_cleanups: Vec<OwnedCleanup>,
+    disposal_complete: bool,
+    /// Set once this core reported its `Disposed` publication to its owner,
+    /// so the owner's dispose clear runs once (spec/06 §4.3 rule 9).
+    disposal_reported: bool,
+    active_hook_owner: Option<ThreadId>,
+    /// Threads blocked in a recorded wait for the active hook.
+    hook_waiters: usize,
+    deferred_core_disposal: bool,
+    /// Set once a container's or a leaf-with-members' disposal starts: no
+    /// construct or destruct is admitted after it, and no status other than
+    /// `Disposed` commits (LIFE-015, LIFE-021, spec/02 §7.2).
+    hook_admission_closed: bool,
+    /// A container's child cascade that waits for a hook admitted on another
+    /// thread; the thread that finishes the disposal runs it (LIFE-015).
+    disposal_cascade: Option<DisposalCascade>,
+    selected: bool,
+    expanded: bool,
+    child_settle: Option<ChildSettle>,
+    settle_waiters: Vec<LifecycleSettleCallback>,
+    /// Members disposed before this component, in registration order.
+    members: Vec<(usize, MemberDisposal)>,
+    member_phase: MemberPhase,
+}
+
+impl<D: Dispatcher> ComponentCoreInner<D> {
+    fn hook_waiters(&mut self) -> &mut usize {
+        &mut self.hook_waiters
+    }
+}
+
+/// Admits `reconstruct` from `status` with the error the lifecycle core
+/// returns: `InvalidLifecycleTransition` naming `status` and `reconstruct`
+/// from every status but `Constructed` (spec/02 §2.1, LIFE-008, ADR-0203).
+pub(crate) fn reconstruct_admission(status: ConstructionStatus) -> VmxResult<()> {
+    match status {
+        ConstructionStatus::Constructed => Ok(()),
+        other => Err(invalid_transition(other, "reconstruct")),
+    }
+}
+
+/// The status an illegal call names: a sealed construct whose `Constructed`
+/// publication has not started yet is still `Constructing` to every observer
+/// (spec/06 §5.1).
+fn observed_status<D: Dispatcher>(inner: &ComponentCoreInner<D>) -> ConstructionStatus {
+    if inner.transitioning && inner.status == ConstructionStatus::Constructed {
+        ConstructionStatus::Constructing
+    } else {
+        inner.status
+    }
+}
+
+/// Releases a component's settle waiters when dropped, so a transition body
+/// that unwinds from a panicking hook still runs them; otherwise a container
+/// waiting on the component stays transient (#738).
+struct ReleaseSettleWaiters<'a, D: Dispatcher>(&'a ComponentCore<D>);
+
+impl<D: Dispatcher> Drop for ReleaseSettleWaiters<'_, D> {
+    fn drop(&mut self) {
+        self.0.release_settle_waiters();
+    }
+}
+
+impl<D: Dispatcher> ComponentCore<D> {
+    pub(crate) fn new(name: impl Into<String>, hub: MessageHub, dispatcher: D) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(ComponentCoreInner {
+                id: next_id(),
+                name: name.into(),
+                hint: String::new(),
+                status: ConstructionStatus::Destructed,
+                transitioning: false,
+                transition_generation: 0,
+                parent: None,
+                legacy_parent_id: None,
+                hub,
+                selection_inputs: MessageHub::new(),
+                property_changed: PropertyChangedStream::default(),
+                background_errors: LifecycleErrorStream::new(),
+                foreground: dispatcher,
+                background: false,
+                on_construct: None,
+                on_destruct: None,
+                on_dispose: None,
+                owned_cleanups: Vec::new(),
+                terminal_cleanups: Vec::new(),
+                disposal_complete: false,
+                disposal_reported: false,
+                active_hook_owner: None,
+                hook_waiters: 0,
+                deferred_core_disposal: false,
+                hook_admission_closed: false,
+                disposal_cascade: None,
+                selected: false,
+                expanded: false,
+                child_settle: None,
+                settle_waiters: Vec::new(),
+                members: Vec::new(),
+                member_phase: MemberPhase::Open,
+            })),
+            hook_ready: Arc::new(Condvar::new()),
+        }
+    }
+
+    pub(crate) fn id(&self) -> usize {
+        lock(&self.inner).id
+    }
+
+    /// Identifies this core's hook lease in the wait-for graph.
+    fn hook_resource(&self) -> Resource {
+        Resource::Hook(Arc::as_ptr(&self.inner) as *const () as usize)
+    }
+
+    /// Wakes the threads that wait for this core's hook. A hook thread calls
+    /// it after it clears `active_hook_owner`: the edges that name a released
+    /// owner are removed first, so a woken waiter's stale edge cannot close a
+    /// cycle (spec/02 §2.4, spec/03 §4.1 rule 4).
+    fn release_hook_waiters(&self, inner: &mut ComponentCoreInner<D>) {
+        if inner.hook_waiters > 0 {
+            waits().release_waiters(self.hook_resource(), inner.active_hook_owner.as_slice());
+        }
+        self.hook_ready.notify_all();
+    }
+
+    /// A reference to this core that does not keep it alive.
+    pub(crate) fn downgrade(&self) -> WeakComponentCore<D> {
+        WeakComponentCore {
+            inner: Arc::downgrade(&self.inner),
+            hook_ready: Arc::clone(&self.hook_ready),
+        }
+    }
+
+    /// A child step that runs `step` on this core, holding the core weakly
+    /// while queued (#750). Once the core is gone or disposed, the step does
+    /// nothing. So a disposed container's walk starts no further child and
+    /// does not run its `then` (LIFE-015).
+    fn weak_step<F>(&self, step: F) -> ChildStep
+    where
+        F: FnOnce(&Self) -> VmxResult<()> + Send + 'static,
+    {
+        let core = self.downgrade();
+        Box::new(move || {
+            core.upgrade().map_or(Ok(()), |core| {
+                if core.status() == ConstructionStatus::Disposed {
+                    return Ok(());
+                }
+                step(&core)
+            })
+        })
+    }
+
+    pub(crate) fn name(&self) -> String {
+        lock(&self.inner).name.clone()
+    }
+
+    pub(crate) fn hint(&self) -> String {
+        lock(&self.inner).hint.clone()
+    }
+
+    pub(crate) fn set_hint(&self, hint: String) {
+        lock(&self.inner).hint = hint;
+    }
+
+    pub(crate) fn set_background(&self, background: bool) {
+        lock(&self.inner).background = background;
+    }
+
+    pub(crate) fn status(&self) -> ConstructionStatus {
+        lock(&self.inner).status
+    }
+
+    /// Whether a sealed construct walk already flipped the state to
+    /// Constructed and its publication has not started yet (spec/06 §5.1).
+    /// Only a container's seal produces this state; the publication clears it
+    /// as it starts, before any subscriber sees Constructed.
+    pub(crate) fn publication_pending(&self) -> bool {
+        let inner = lock(&self.inner);
+        inner.status == ConstructionStatus::Constructed && inner.transitioning
+    }
+
+    /// Whether `reconstruct` is admitted now: Constructed, and not a sealed
+    /// construct still publishing.
+    pub(crate) fn can_reconstruct(&self) -> bool {
+        let inner = lock(&self.inner);
+        inner.status == ConstructionStatus::Constructed && !inner.transitioning
+    }
+
+    pub(crate) fn background_errors(&self) -> LifecycleErrorStream {
+        lock(&self.inner).background_errors.clone()
+    }
+
+    pub(crate) fn set_hook(&self, operation: LifecycleOperation, hook: Hook) {
+        // A hook set after disposal completes is dropped after the lock is
+        // released (ADR-0289): its captures may run `Drop` code.
+        let rejected = {
+            let mut inner = lock(&self.inner);
+            if inner.disposal_complete {
+                Some(hook)
+            } else {
+                match operation {
+                    LifecycleOperation::Construct => inner.on_construct = Some(hook),
+                    LifecycleOperation::Destruct => inner.on_destruct = Some(hook),
+                    LifecycleOperation::Dispose => inner.on_dispose = Some(hook),
+                }
+                None
+            }
+        };
+        drop(rejected);
+    }
+
+    pub(crate) fn transition(&self, operation: LifecycleOperation) -> VmxResult<()> {
+        if operation != LifecycleOperation::Dispose && lock(&self.inner).background {
+            return self.transition_background(operation, None);
+        }
+        self.transition_with(operation, || Ok(()))
+    }
+
+    /// Runs a construct or destruct with `body` after the hook, where the
+    /// hook runs: on the background dispatcher for a background component,
+    /// otherwise on the calling thread (spec/02 §6.1, spec/11 §4, ADR-0203).
+    /// A rejected transition runs nothing.
+    pub(crate) fn transition_with_walk(
+        &self,
+        operation: LifecycleOperation,
+        body: TransitionBody<D>,
+    ) -> VmxResult<()> {
+        if operation != LifecycleOperation::Dispose && lock(&self.inner).background {
+            return self.transition_background(operation, Some(body));
+        }
+        self.transition_with(operation, || body(self))
+    }
+
+    pub(crate) fn reconstruct(&self) -> VmxResult<()> {
+        let _release = ReleaseSettleWaiters(self);
+        self.reconstruct_sync()
+    }
+
+    /// Admits `reconstruct` as [`reconstruct_admission`] does, after the
+    /// refusal of the inline dispose cascade: once that cascade has started,
+    /// the call fails as from `Disposed` whatever `Status` reads (spec/02
+    /// §7.2).
+    pub(crate) fn admit_reconstruct(&self) -> VmxResult<()> {
+        let status = {
+            let inner = lock(&self.inner);
+            if inner.hook_admission_closed {
+                return Err(invalid_transition(
+                    ConstructionStatus::Disposed,
+                    "reconstruct",
+                ));
+            }
+            if inner.transitioning {
+                return Err(invalid_transition(observed_status(&inner), "reconstruct"));
+            }
+            inner.status
+        };
+        reconstruct_admission(status)
+    }
+
+    fn run_sync_hook(&self, hook: Option<Hook>) -> thread::Result<VmxResult<()>> {
+        let execution = catch_unwind(AssertUnwindSafe(|| {
+            hook.map(|hook| (lock(&hook))()).unwrap_or(Ok(()))
+        }));
+        let deferred = {
+            let mut inner = lock(&self.inner);
+            if inner.active_hook_owner == Some(thread::current().id()) {
+                inner.active_hook_owner = None;
+            }
+            let deferred = inner.deferred_core_disposal;
+            inner.deferred_core_disposal = false;
+            self.release_hook_waiters(&mut inner);
+            deferred
+        };
+        if !deferred {
+            return execution;
+        }
+        let disposal = self.finish_deferred_core_disposal();
+        match execution {
+            Ok(Ok(())) => Ok(disposal),
+            other => other,
+        }
+    }
+
+    /// Publishes one hub `ConstructionStatusChanged` prepared by `prepare`,
+    /// then — when a status message was produced — the VM-local `status` and
+    /// `is_constructed` notifications (spec/01 §1, spec/02 §6). Computed
+    /// lifecycle properties raise only the local notification, never a hub
+    /// `PropertyChanged`.
+    fn send_status<R, F>(&self, hub: &MessageHub, prepare: F) -> R
+    where
+        F: FnOnce() -> (R, Option<Message>),
+    {
+        let mut published = false;
+        let result = hub.send_prepared(|| {
+            let (result, message) = prepare();
+            published = message.is_some();
+            (result, message)
+        });
+        if published {
+            self.raise_status_properties();
+        }
+        result
+    }
+
+    fn raise_status_properties(&self) {
+        let local = lock(&self.inner).property_changed.clone();
+        if !local.begin_notification() {
+            return;
+        }
+        local.send_admitted("status");
+        local.send_admitted("is_constructed");
+        local.end_notification();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn publish_reconstruct_status(
+        &self,
+        hub: &MessageHub,
+        sender_id: usize,
+        sender_name: &str,
+        generation: u64,
+        status: ConstructionStatus,
+        transitioning: bool,
+        claim_hook: bool,
+    ) -> bool {
+        self.send_status(hub, || {
+            let mut inner = lock(&self.inner);
+            if inner.transition_generation != generation
+                || inner.status == ConstructionStatus::Disposed
+            {
+                return (false, None);
+            }
+            if inner.hook_admission_closed {
+                // The inline dispose cascade has started: neither phase
+                // commits, and no construct hook is claimed (spec/02 §7.2).
+                inner.transitioning = false;
+                return (false, None);
+            }
+            inner.status = status;
+            inner.transitioning = transitioning;
+            if claim_hook {
+                inner.active_hook_owner = Some(thread::current().id());
+            }
+            (
+                true,
+                Some(Message::ConstructionStatusChanged(
+                    ConstructionStatusChangedMessage {
+                        sender_id,
+                        sender_name: sender_name.to_string(),
+                        status,
+                    },
+                )),
+            )
+        })
+    }
+
+    fn reconstruct_sync(&self) -> VmxResult<()> {
+        let hub = lock(&self.inner).hub.clone();
+        let (sender_id, sender_name, destruct_hook, construct_hook, generation) = self
+            .send_status(&hub, || {
+                let mut inner = lock(&self.inner);
+                // The inline dispose cascade refuses the call first (spec/02
+                // §7.2).
+                if inner.status == ConstructionStatus::Disposed || inner.hook_admission_closed {
+                    return (
+                        Err(invalid_transition(
+                            ConstructionStatus::Disposed,
+                            "reconstruct",
+                        )),
+                        None,
+                    );
+                }
+                if inner.transitioning || inner.status != ConstructionStatus::Constructed {
+                    return (
+                        Err(invalid_transition(observed_status(&inner), "reconstruct")),
+                        None,
+                    );
+                }
+                inner.transition_generation = inner.transition_generation.wrapping_add(1);
+                let generation = inner.transition_generation;
+                inner.transitioning = true;
+                inner.status = ConstructionStatus::Destructing;
+                inner.active_hook_owner = Some(thread::current().id());
+                (
+                    Ok((
+                        inner.id,
+                        inner.name.clone(),
+                        inner.on_destruct.clone(),
+                        inner.on_construct.clone(),
+                        generation,
+                    )),
+                    Some(Message::ConstructionStatusChanged(
+                        ConstructionStatusChangedMessage {
+                            sender_id: inner.id,
+                            sender_name: inner.name.clone(),
+                            status: ConstructionStatus::Destructing,
+                        },
+                    )),
+                )
+            })?;
+
+        match self.run_sync_hook(destruct_hook) {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                self.publish_reconstruct_status(
+                    &hub,
+                    sender_id,
+                    &sender_name,
+                    generation,
+                    ConstructionStatus::Constructed,
+                    false,
+                    false,
+                );
+                return Err(error);
+            }
+            Err(payload) => {
+                self.publish_reconstruct_status(
+                    &hub,
+                    sender_id,
+                    &sender_name,
+                    generation,
+                    ConstructionStatus::Constructed,
+                    false,
+                    false,
+                );
+                resume_unwind(payload);
+            }
+        }
+        if !self.publish_reconstruct_status(
+            &hub,
+            sender_id,
+            &sender_name,
+            generation,
+            ConstructionStatus::Destructed,
+            true,
+            false,
+        ) || !self.publish_reconstruct_status(
+            &hub,
+            sender_id,
+            &sender_name,
+            generation,
+            ConstructionStatus::Constructing,
+            true,
+            true,
+        ) {
+            return Ok(());
+        }
+
+        match self.run_sync_hook(construct_hook) {
+            Ok(Ok(())) => {
+                self.publish_reconstruct_status(
+                    &hub,
+                    sender_id,
+                    &sender_name,
+                    generation,
+                    ConstructionStatus::Constructed,
+                    false,
+                    false,
+                );
+                Ok(())
+            }
+            Ok(Err(error)) => {
+                self.publish_reconstruct_status(
+                    &hub,
+                    sender_id,
+                    &sender_name,
+                    generation,
+                    ConstructionStatus::Destructed,
+                    false,
+                    false,
+                );
+                Err(error)
+            }
+            Err(payload) => {
+                self.publish_reconstruct_status(
+                    &hub,
+                    sender_id,
+                    &sender_name,
+                    generation,
+                    ConstructionStatus::Destructed,
+                    false,
+                    false,
+                );
+                resume_unwind(payload);
+            }
+        }
+    }
+
+    fn run_background_hook(
+        &self,
+        hook: Option<Hook>,
+        body: Option<TransitionBody<D>>,
+        generation: u64,
+    ) -> Option<VmxResult<()>> {
+        {
+            let mut inner = lock(&self.inner);
+            if inner.transition_generation != generation
+                || inner.status == ConstructionStatus::Disposed
+            {
+                return None;
+            }
+            if inner.hook_admission_closed {
+                // No hook is admitted once the inline dispose cascade has
+                // started (spec/02 §7.2).
+                inner.transitioning = false;
+                return None;
+            }
+            inner.active_hook_owner = Some(thread::current().id());
+        }
+        // The body (a member walk) runs after the hook inside the same hook
+        // admission, as in the foreground transition (LIFE-015).
+        let execution = catch_unwind(AssertUnwindSafe(|| {
+            hook.map(|hook| (lock(&hook))())
+                .unwrap_or(Ok(()))
+                .and_then(|()| {
+                    let body_allowed = {
+                        let inner = lock(&self.inner);
+                        inner.transition_generation == generation
+                            && inner.status != ConstructionStatus::Disposed
+                    };
+                    match body {
+                        Some(body) if body_allowed => body(self),
+                        _ => Ok(()),
+                    }
+                })
+        }));
+        let deferred = {
+            let mut inner = lock(&self.inner);
+            if inner.active_hook_owner == Some(thread::current().id()) {
+                inner.active_hook_owner = None;
+            }
+            let deferred = inner.deferred_core_disposal;
+            inner.deferred_core_disposal = false;
+            self.release_hook_waiters(&mut inner);
+            deferred
+        };
+        let mut result = match execution {
+            Ok(result) => result,
+            Err(_) => Err(VmxError::Other(
+                "background lifecycle hook panicked".to_string(),
+            )),
+        };
+        if deferred {
+            let errors = self.background_errors();
+            let emission = errors.begin_emission();
+            let disposal = catch_unwind(AssertUnwindSafe(|| self.finish_deferred_core_disposal()));
+            if result.is_ok() {
+                result = match disposal {
+                    Ok(result) => result,
+                    Err(_) => Err(VmxError::Other(
+                        "deferred background disposal hook panicked".to_string(),
+                    )),
+                };
+            }
+            if let Err(error) = result {
+                errors.send(error);
+            }
+            drop(emission);
+            return None;
+        }
+        let mut inner = lock(&self.inner);
+        if inner.transition_generation != generation || inner.status == ConstructionStatus::Disposed
+        {
+            return None;
+        }
+        if inner.hook_admission_closed {
+            inner.transitioning = false;
+            return None;
+        }
+        drop(inner);
+        Some(result)
+    }
+
+    fn transition_background(
+        &self,
+        operation: LifecycleOperation,
+        body: Option<TransitionBody<D>>,
+    ) -> VmxResult<()> {
+        let hub = lock(&self.inner).hub.clone();
+        let started = self.send_status(&hub, || {
+            let mut inner = lock(&self.inner);
+            // The inline dispose cascade refuses the call before the
+            // idempotent no-op (spec/02 §7.2).
+            if inner.hook_admission_closed || inner.status == ConstructionStatus::Disposed {
+                return (
+                    Err(invalid_transition(
+                        ConstructionStatus::Disposed,
+                        operation.name(),
+                    )),
+                    None,
+                );
+            }
+            match (inner.status, operation) {
+                (ConstructionStatus::Constructed, LifecycleOperation::Construct)
+                | (ConstructionStatus::Destructed, LifecycleOperation::Destruct) => {
+                    return (Ok(None), None)
+                }
+                _ => {}
+            }
+            if inner.transitioning {
+                return (
+                    Err(invalid_transition(
+                        observed_status(&inner),
+                        operation.name(),
+                    )),
+                    None,
+                );
+            }
+            let transition_status = match operation {
+                LifecycleOperation::Construct => ConstructionStatus::Constructing,
+                LifecycleOperation::Destruct => ConstructionStatus::Destructing,
+                LifecycleOperation::Dispose => unreachable!(),
+            };
+            let target = match operation {
+                LifecycleOperation::Construct => ConstructionStatus::Constructed,
+                LifecycleOperation::Destruct => ConstructionStatus::Destructed,
+                LifecycleOperation::Dispose => unreachable!(),
+            };
+            inner.transition_generation = inner.transition_generation.wrapping_add(1);
+            let generation = inner.transition_generation;
+            inner.transitioning = true;
+            inner.status = transition_status;
+            let hook = match operation {
+                LifecycleOperation::Construct => inner.on_construct.clone(),
+                LifecycleOperation::Destruct => inner.on_destruct.clone(),
+                LifecycleOperation::Dispose => unreachable!(),
+            };
+            let message = Message::ConstructionStatusChanged(ConstructionStatusChangedMessage {
+                sender_id: inner.id,
+                sender_name: inner.name.clone(),
+                status: transition_status,
+            });
+            (
+                Ok(Some((
+                    inner.id,
+                    inner.name.clone(),
+                    inner.foreground.clone(),
+                    hook,
+                    target,
+                    generation,
+                ))),
+                Some(message),
+            )
+        })?;
+        let Some((sender_id, sender_name, dispatcher, hook, target, generation)) = started else {
+            return Ok(());
+        };
+        let rollback = match operation {
+            LifecycleOperation::Construct => ConstructionStatus::Destructed,
+            LifecycleOperation::Destruct => ConstructionStatus::Constructed,
+            LifecycleOperation::Dispose => unreachable!(),
+        };
+        let core = self.clone();
+        let scheduling_core = core.clone();
+        let scheduling_hub = hub.clone();
+        let scheduling_name = sender_name.clone();
+        let action_dispatcher = dispatcher.clone();
+        let background_action = Box::new(move || {
+            let Some(result) = core.run_background_hook(hook, body, generation) else {
+                return;
+            };
+            // A member walk still waiting on a child hands the terminal
+            // publication to the settle continuation (spec/02 §6.1). A
+            // member failure recorded while the walk ran rolls back through
+            // the foreground publication below (spec/11 §3).
+            let result = match result {
+                Ok(()) => match core.arm_children_settle(generation) {
+                    ChildWalkOutcome::Settled => Ok(()),
+                    ChildWalkOutcome::Deferred => return,
+                    ChildWalkOutcome::Failed(error) => Err(error),
+                },
+                Err(error) => Err(error),
+            };
+            let error = result.err();
+            let settled = if error.is_none() { target } else { rollback };
+            let publication_core = core.clone();
+            let errors = core.background_errors();
+            let fallback_error = error.clone().unwrap_or_else(|| {
+                VmxError::Other("foreground dispatcher rejected lifecycle completion".to_string())
+            });
+            let fallback_core = publication_core.clone();
+            let fallback_hub = hub.clone();
+            let fallback_name = sender_name.clone();
+            let foreground_action = Box::new(move || {
+                let emission = error.as_ref().and_then(|_| errors.begin_emission());
+                // A failed walk can leave a settle with queued steps; they
+                // drop after `send_status` releases the hub and core locks.
+                let mut cleared = None;
+                publication_core.send_status(&hub, || {
+                    let mut inner = lock(&publication_core.inner);
+                    if inner.transition_generation != generation
+                        || inner.status == ConstructionStatus::Disposed
+                    {
+                        return ((), None);
+                    }
+                    if inner.hook_admission_closed {
+                        // A commit queued before the inline dispose cascade
+                        // started publishes nothing (spec/02 §7.2).
+                        inner.transitioning = false;
+                        return ((), None);
+                    }
+                    cleared = inner.child_settle.take();
+                    inner.status = settled;
+                    inner.transitioning = false;
+                    (
+                        (),
+                        Some(Message::ConstructionStatusChanged(
+                            ConstructionStatusChangedMessage {
+                                sender_id,
+                                sender_name,
+                                status: settled,
+                            },
+                        )),
+                    )
+                });
+                if let Some(error) = error {
+                    errors.send(error);
+                }
+                drop(emission);
+                drop(cleared);
+                publication_core.release_settle_waiters();
+            });
+            if catch_unwind(AssertUnwindSafe(|| {
+                action_dispatcher.dispatch(foreground_action)
+            }))
+            .is_err()
+            {
+                fallback_core.recover_background_schedule_failure(
+                    &fallback_hub,
+                    sender_id,
+                    &fallback_name,
+                    generation,
+                    rollback,
+                    Some(fallback_error),
+                );
+            }
+        });
+        if catch_unwind(AssertUnwindSafe(|| {
+            dispatcher.clone().dispatch_background(background_action)
+        }))
+        .is_err()
+            && scheduling_core.recover_background_schedule_failure(
+                &scheduling_hub,
+                sender_id,
+                &scheduling_name,
+                generation,
+                rollback,
+                None,
+            )
+        {
+            return Err(VmxError::Other(
+                "background dispatcher rejected lifecycle work".to_string(),
+            ));
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn recover_background_schedule_failure(
+        &self,
+        hub: &MessageHub,
+        sender_id: usize,
+        sender_name: &str,
+        generation: u64,
+        rollback: ConstructionStatus,
+        error: Option<VmxError>,
+    ) -> bool {
+        let errors = self.background_errors();
+        let emission = error.as_ref().and_then(|_| errors.begin_emission());
+        let recovered = self.send_status(hub, || {
+            let mut inner = lock(&self.inner);
+            if inner.transition_generation != generation
+                || inner.status == ConstructionStatus::Disposed
+                || !inner.transitioning
+            {
+                return (false, None);
+            }
+            if inner.hook_admission_closed {
+                inner.transitioning = false;
+                return (false, None);
+            }
+            inner.status = rollback;
+            inner.transitioning = false;
+            (
+                true,
+                Some(Message::ConstructionStatusChanged(
+                    ConstructionStatusChangedMessage {
+                        sender_id,
+                        sender_name: sender_name.to_string(),
+                        status: rollback,
+                    },
+                )),
+            )
+        });
+        if recovered {
+            if let Some(error) = error {
+                errors.send(error);
+            }
+        }
+        drop(emission);
+        self.release_settle_waiters();
+        recovered
+    }
+
+    pub(crate) fn transition_with<F>(
+        &self,
+        operation: LifecycleOperation,
+        action: F,
+    ) -> VmxResult<()>
+    where
+        F: FnOnce() -> VmxResult<()>,
+    {
+        let _release = ReleaseSettleWaiters(self);
+        self.transition_with_body(operation, || Ok(()), action)
+    }
+
+    /// Runs `prelude` once the transition has started and before the hook,
+    /// then the hook and `action` as [`Self::transition_with`] does. A failed
+    /// hook rolls back `Status` only: what `prelude` committed stays. The
+    /// composite destruct clear is a prelude, so a failed destruct hook
+    /// leaves `Current` cleared (spec/06 §5, ADR-0173). A failure of the hook
+    /// or `action` is returned before a failure of `prelude`.
+    pub(crate) fn transition_with_prelude<P, F>(
+        &self,
+        operation: LifecycleOperation,
+        prelude: P,
+        action: F,
+    ) -> VmxResult<()>
+    where
+        P: FnOnce() -> VmxResult<()>,
+        F: FnOnce() -> VmxResult<()>,
+    {
+        let _release = ReleaseSettleWaiters(self);
+        self.transition_with_body(operation, prelude, action)
+    }
+
+    fn transition_with_body<P, F>(
+        &self,
+        operation: LifecycleOperation,
+        prelude: P,
+        action: F,
+    ) -> VmxResult<()>
+    where
+        P: FnOnce() -> VmxResult<()>,
+        F: FnOnce() -> VmxResult<()>,
+    {
+        let hub = lock(&self.inner).hub.clone();
+        // A stale settle can still queue a step that owns a view-model's last
+        // handle; it drops after `send_status` releases the hub lock.
+        let mut stale_settle = None;
+        let started = self.send_status(&hub, || {
+            let (sender_id, sender_name, hook, transition_status, target, generation) = {
+                let mut inner = lock(&self.inner);
+                // Once the inline dispose cascade has started, a construct or
+                // destruct fails as from Disposed, before the idempotent
+                // no-op, the legality check, and the concurrent-operation
+                // check (spec/02 §7.2, LIFE-021).
+                if operation != LifecycleOperation::Dispose
+                    && (inner.hook_admission_closed || inner.status == ConstructionStatus::Disposed)
+                {
+                    return (
+                        Err(invalid_transition(
+                            ConstructionStatus::Disposed,
+                            operation.name(),
+                        )),
+                        None,
+                    );
+                }
+                match (inner.status, operation) {
+                    // A sealed construct still publishing Constructed is in
+                    // flight: a second construct is concurrent, not idempotent.
+                    (ConstructionStatus::Constructed, LifecycleOperation::Construct)
+                        if inner.transitioning =>
+                    {
+                        return (
+                            Err(invalid_transition(
+                                ConstructionStatus::Constructing,
+                                operation.name(),
+                            )),
+                            None,
+                        )
+                    }
+                    (ConstructionStatus::Constructed, LifecycleOperation::Construct)
+                    | (ConstructionStatus::Destructed, LifecycleOperation::Destruct) => {
+                        return (Ok(None), None)
+                    }
+                    (_, LifecycleOperation::Dispose)
+                        if inner.status == ConstructionStatus::Disposed =>
+                    {
+                        return (Ok(None), None)
+                    }
+                    _ => {}
+                }
+                if inner.transitioning && operation != LifecycleOperation::Dispose {
+                    return (
+                        Err(invalid_transition(
+                            observed_status(&inner),
+                            operation.name(),
+                        )),
+                        None,
+                    );
+                }
+
+                let transition_status = match operation {
+                    LifecycleOperation::Construct => ConstructionStatus::Constructing,
+                    LifecycleOperation::Destruct => ConstructionStatus::Destructing,
+                    LifecycleOperation::Dispose => ConstructionStatus::Disposed,
+                };
+                let target = match operation {
+                    LifecycleOperation::Construct => ConstructionStatus::Constructed,
+                    LifecycleOperation::Destruct => ConstructionStatus::Destructed,
+                    LifecycleOperation::Dispose => ConstructionStatus::Disposed,
+                };
+                inner.transition_generation = inner.transition_generation.wrapping_add(1);
+                let generation = inner.transition_generation;
+                inner.transitioning = true;
+                inner.status = transition_status;
+                stale_settle = inner.child_settle.take();
+                if operation != LifecycleOperation::Dispose {
+                    inner.active_hook_owner = Some(thread::current().id());
+                }
+                let hook = match operation {
+                    LifecycleOperation::Construct => inner.on_construct.clone(),
+                    LifecycleOperation::Destruct => inner.on_destruct.clone(),
+                    LifecycleOperation::Dispose => inner.on_dispose.clone(),
+                };
+                (
+                    inner.id,
+                    inner.name.clone(),
+                    hook,
+                    transition_status,
+                    target,
+                    generation,
+                )
+            };
+
+            let message = Message::ConstructionStatusChanged(ConstructionStatusChangedMessage {
+                sender_id,
+                sender_name: sender_name.clone(),
+                status: transition_status,
+            });
+            (
+                Ok(Some((sender_id, sender_name, hook, target, generation))),
+                Some(message),
+            )
+        })?;
+        drop(stale_settle);
+        let Some((sender_id, sender_name, hook, target, generation)) = started else {
+            return Ok(());
+        };
+
+        let mut cascade_failure = None;
+        if operation == LifecycleOperation::Dispose {
+            let current = thread::current().id();
+            let mut inner = lock(&self.inner);
+            while let Some(owner) = inner.active_hook_owner {
+                if owner == current {
+                    inner.deferred_core_disposal = true;
+                    return Ok(());
+                }
+                let cyclic;
+                (inner, cyclic) = wait_for_owner(
+                    &self.inner,
+                    &self.hook_ready,
+                    inner,
+                    ComponentCoreInner::hook_waiters,
+                    self.hook_resource(),
+                    owner,
+                );
+                if cyclic {
+                    inner.deferred_core_disposal = true;
+                    return Ok(());
+                }
+            }
+            // The hook has returned: a child cascade that waited for it runs
+            // now, before the dispose hook (LIFE-015).
+            let cascade = inner.disposal_cascade.take();
+            drop(inner);
+            cascade_failure = cascade.and_then(run_disposal_cascade);
+        }
+
+        let execution = catch_unwind(AssertUnwindSafe(|| {
+            let prelude_result = prelude();
+            let hook_result = hook.map(|hook| (lock(&hook))()).unwrap_or(Ok(()));
+            let action_allowed = operation == LifecycleOperation::Dispose || {
+                let inner = lock(&self.inner);
+                inner.transition_generation == generation
+                    && inner.status != ConstructionStatus::Disposed
+            };
+            hook_result
+                .and_then(|_| if action_allowed { action() } else { Ok(()) })
+                .and(prelude_result)
+        }));
+        let deferred_disposal = if operation == LifecycleOperation::Dispose {
+            false
+        } else {
+            let mut inner = lock(&self.inner);
+            if inner.active_hook_owner == Some(thread::current().id()) {
+                inner.active_hook_owner = None;
+            }
+            let deferred = inner.deferred_core_disposal;
+            inner.deferred_core_disposal = false;
+            self.release_hook_waiters(&mut inner);
+            deferred
+        };
+        #[cfg(test)]
+        if operation != LifecycleOperation::Dispose {
+            commit_pause::run(sender_id);
+        }
+        let (mut operation_result, mut panic_payload) = match execution {
+            Ok(result) => (result, None),
+            Err(payload) => (Ok(()), Some(payload)),
+        };
+        match cascade_failure {
+            Some(FirstFailure::Error(error)) => {
+                (operation_result, panic_payload) = (Err(error), None)
+            }
+            Some(FirstFailure::Panic(payload)) => panic_payload = Some(payload),
+            None => {}
+        }
+        if deferred_disposal {
+            let disposal = catch_unwind(AssertUnwindSafe(|| self.finish_deferred_core_disposal()));
+            if operation_result.is_ok() && panic_payload.is_none() {
+                match disposal {
+                    Ok(result) => operation_result = result,
+                    Err(payload) => panic_payload = Some(payload),
+                }
+            }
+        }
+        if operation == LifecycleOperation::Dispose {
+            self.dispose_owned();
+            self.property_changed_stream().dispose();
+            self.background_errors().dispose();
+            self.complete_disposal();
+            let mut inner = lock(&self.inner);
+            if inner.transition_generation == generation {
+                inner.transitioning = false;
+            }
+            drop(inner);
+            if let Some(payload) = panic_payload {
+                resume_unwind(payload);
+            }
+            return operation_result;
+        }
+        // Disposal supersedes the transition once it published Disposed or
+        // started its inline cascade (spec/02 §2.4, §7.2): the transition
+        // commits nothing more and returns its own result.
+        let superseded = {
+            let mut inner = lock(&self.inner);
+            let superseded = inner.transition_generation != generation
+                || inner.status == ConstructionStatus::Disposed
+                || inner.hook_admission_closed;
+            if inner.transition_generation == generation && inner.hook_admission_closed {
+                inner.transitioning = false;
+            }
+            superseded
+        };
+        if superseded {
+            if let Some(payload) = panic_payload {
+                resume_unwind(payload);
+            }
+            return operation_result;
+        }
+        if operation_result.is_err() || panic_payload.is_some() {
+            let rollback = match operation {
+                LifecycleOperation::Construct => ConstructionStatus::Destructed,
+                LifecycleOperation::Destruct => ConstructionStatus::Constructed,
+                LifecycleOperation::Dispose => ConstructionStatus::Disposed,
+            };
+            // The rollback commits and publishes under one guard, so an
+            // inline dispose cascade that starts in between drops it
+            // (spec/02 §7.2).
+            let mut cleared = None;
+            self.send_status(&hub, || {
+                let mut inner = lock(&self.inner);
+                if inner.transition_generation != generation {
+                    return ((), None);
+                }
+                inner.transitioning = false;
+                if inner.status == ConstructionStatus::Disposed || inner.hook_admission_closed {
+                    return ((), None);
+                }
+                inner.status = rollback;
+                cleared = inner.child_settle.take();
+                (
+                    (),
+                    Some(Message::ConstructionStatusChanged(
+                        ConstructionStatusChangedMessage {
+                            sender_id,
+                            sender_name: sender_name.clone(),
+                            status: rollback,
+                        },
+                    )),
+                )
+            });
+            drop(cleared);
+            if let Some(payload) = panic_payload {
+                resume_unwind(payload);
+            }
+            return operation_result;
+        }
+
+        if self.defer_until_children_settle(generation) {
+            return Ok(());
+        }
+        // Dispose returned above, so `target` is Constructed or Destructed.
+        // The commit and its publication run under one guard: an inline
+        // dispose cascade that starts first drops both (spec/02 §7.2).
+        self.send_status(&hub, || {
+            let mut inner = lock(&self.inner);
+            if inner.transition_generation != generation {
+                return ((), None);
+            }
+            inner.transitioning = false;
+            if inner.status == ConstructionStatus::Disposed || inner.hook_admission_closed {
+                return ((), None);
+            }
+            inner.status = target;
+            (
+                (),
+                Some(Message::ConstructionStatusChanged(
+                    ConstructionStatusChangedMessage {
+                        sender_id,
+                        sender_name: sender_name.clone(),
+                        status: target,
+                    },
+                )),
+            )
+        });
+        Ok(())
+    }
+
+    fn finish_deferred_core_disposal(&self) -> VmxResult<()> {
+        let (cascade, hook, property_changed, background_errors) = {
+            let mut inner = lock(&self.inner);
+            (
+                inner.disposal_cascade.take(),
+                inner.on_dispose.clone(),
+                inner.property_changed.clone(),
+                inner.background_errors.clone(),
+            )
+        };
+        // A child cascade deferred behind this thread's hook runs before the
+        // dispose hook, and its failure comes first (LIFE-015).
+        let cascade_failure = cascade.and_then(run_disposal_cascade);
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            hook.map(|hook| (lock(&hook))()).unwrap_or(Ok(()))
+        }));
+        self.dispose_owned();
+        property_changed.dispose();
+        background_errors.dispose();
+        self.complete_disposal();
+        if cascade_failure.is_some() {
+            return finish_with_first_failure(cascade_failure);
+        }
+        match result {
+            Ok(result) => result,
+            Err(payload) => resume_unwind(payload),
+        }
+    }
+
+    /// Registers `callback` to run after the in-flight construct or destruct
+    /// publishes its terminal status; `false` when nothing is in flight.
+    pub(crate) fn when_settled(&self, callback: LifecycleSettleCallback) -> bool {
+        let mut inner = lock(&self.inner);
+        if !inner.transitioning || inner.status == ConstructionStatus::Disposed {
+            return false;
+        }
+        inner.settle_waiters.push(callback);
+        true
+    }
+
+    /// Runs `continuation` after the in-flight construct or destruct settles,
+    /// or immediately when nothing is in flight.
+    pub(crate) fn then_after_settle(&self, continuation: LifecycleSettleCallback) {
+        let continuation = {
+            let mut inner = lock(&self.inner);
+            if inner.transitioning && inner.status != ConstructionStatus::Disposed {
+                inner.settle_waiters.push(continuation);
+                None
+            } else {
+                Some(continuation)
+            }
+        };
+        if let Some(continuation) = continuation {
+            continuation();
+        }
+    }
+
+    /// Completes a container reconstruct after its destruct: constructs now
+    /// when the destruct settled synchronously, otherwise once the deferred
+    /// destruct reaches Destructed. A deferred construct failure that does
+    /// not surface through the settle path reaches `background_errors`.
+    /// `construct` receives this core and must not hold it: the deferred
+    /// continuation is stored on the core and holds it weakly, so a
+    /// container whose destruct never settles stays collectable (#750).
+    ///
+    /// Once the inline dispose cascade has started, the construct phase does
+    /// not start: the reconstruct is superseded by the disposal and returns
+    /// `Ok(())`, as the leaf reconstruct does (spec/02 §7.2, ADR-0175 §2.3
+    /// (b)). The deferred continuation skips it the same way and reports
+    /// nothing to `background_errors`.
+    pub(crate) fn construct_after_destruct<F>(&self, construct: F) -> VmxResult<()>
+    where
+        F: FnOnce(&Self) -> VmxResult<()> + Send + 'static,
+    {
+        let (status, superseded) = {
+            let inner = lock(&self.inner);
+            (inner.status, inner.hook_admission_closed)
+        };
+        if superseded {
+            return Ok(());
+        }
+        if status == ConstructionStatus::Destructed {
+            return construct(self);
+        }
+        let core = self.downgrade();
+        self.then_after_settle(Box::new(move || {
+            let Some(core) = core.upgrade() else {
+                return;
+            };
+            let (status, superseded) = {
+                let inner = lock(&core.inner);
+                (inner.status, inner.hook_admission_closed)
+            };
+            if status == ConstructionStatus::Destructed && !superseded {
+                if let Err(error) = construct(&core) {
+                    let errors = core.background_errors();
+                    let emission = errors.begin_emission();
+                    errors.send(error);
+                    drop(emission);
+                }
+            }
+        }));
+        Ok(())
+    }
+
+    /// Abandons a construct/destruct waiting on children, so a container
+    /// disposing its children does not publish a rollback for the children
+    /// it is about to dispose itself; the container then settles at Disposed.
+    pub(crate) fn abandon_child_settle(&self) {
+        // A queued step can own the last handle to a view-model whose `Drop`
+        // reads this container; drop it after the core guard is released.
+        let abandoned = lock(&self.inner).child_settle.take();
+        drop(abandoned);
+    }
+
+    /// Runs settle continuations once no construct or destruct is in flight.
+    /// Called after every terminal publication, outside every lock.
+    fn release_settle_waiters(&self) {
+        let waiters = {
+            let mut inner = lock(&self.inner);
+            if inner.transitioning && inner.status != ConstructionStatus::Disposed {
+                return;
+            }
+            std::mem::take(&mut inner.settle_waiters)
+        };
+        for waiter in waiters {
+            let _ = catch_unwind(AssertUnwindSafe(waiter));
+        }
+    }
+
+    /// Runs `step` now, or queues it behind a child this transition is still
+    /// waiting on so children keep transitioning in order (spec/02 §6).
+    pub(crate) fn child_step(&self, step: ChildStep) -> VmxResult<()> {
+        let step = {
+            let mut inner = lock(&self.inner);
+            let generation = inner.transition_generation;
+            match inner.child_settle.as_mut() {
+                Some(settle) if settle.generation == generation && settle.busy() => {
+                    settle.queue.push_back(step);
+                    None
+                }
+                _ => Some(step),
+            }
+        };
+        step.map_or(Ok(()), |step| step())
+    }
+
+    /// Claims this component's walk on `child_id` before the walk starts or
+    /// joins that child (ADR-0255). The claim is refused, with
+    /// [`VmxError::OwnershipCycle`] and no child started or joined, when the
+    /// child is this component, or when the walk targets reached from the
+    /// child lead back to this component. The returned claim ends with the
+    /// wait: drop it, or the last clone of it, when the walk stops waiting.
+    pub(crate) fn claim_walk_target(&self, child_id: usize) -> VmxResult<WalkEdge> {
+        let owner = self.id();
+        if child_id == owner {
+            return Err(VmxError::OwnershipCycle);
+        }
+        let token = NEXT_WALK_TOKEN.fetch_add(1, Ordering::Relaxed);
+        let mut targets = lock(&WALK_TARGETS);
+        let previous = targets.insert(owner, (child_id, token));
+        // Each accepted claim adds an edge that closes no cycle, so the chain
+        // from the child ends at a component without a claim. The bound only
+        // guards against a broken invariant.
+        let mut current = child_id;
+        for _ in 0..=targets.len() {
+            if current == owner {
+                break;
+            }
+            match targets.get(&current) {
+                Some(&(next, _)) => current = next,
+                None => {
+                    return Ok(Arc::new(WalkClaim { owner, token }));
+                }
+            }
+        }
+        match previous {
+            Some(entry) => {
+                targets.insert(owner, entry);
+            }
+            None => {
+                targets.remove(&owner);
+            }
+        }
+        Err(VmxError::OwnershipCycle)
+    }
+
+    /// Constructs or destructs `child` as one step of this container's
+    /// transition. A child that is still Constructing/Destructing when its
+    /// call returns (background lifecycle) holds the container transient
+    /// until it settles; a child that settles at any other status fails the
+    /// container transition.
+    pub(crate) fn transition_child<N: VmNode>(
+        &self,
+        child: &N,
+        operation: LifecycleOperation,
+    ) -> VmxResult<()> {
+        let child = child.clone();
+        self.child_step(self.weak_step(move |core| core.run_child_transition(&child, operation)))
+    }
+
+    /// Runs `after` as one step of the supported child-transition walk, once
+    /// the earlier steps settled. A disposed component skips it (LIFE-015).
+    pub(crate) fn child_then<F>(&self, after: F) -> VmxResult<()>
+    where
+        F: FnOnce() -> VmxResult<()> + Send + 'static,
+    {
+        self.child_step(self.weak_step(move |_| after()))
+    }
+
+    /// Constructs or destructs `child` as one step of the supported
+    /// child-transition walk (spec/02 §6.1). At its turn the step skips a
+    /// child already at the target, joins one already in the transient
+    /// status (or publishing a sealed construct), and otherwise runs the
+    /// transition like [`Self::transition_child`].
+    pub(crate) fn transition_or_join_child<N: VmNode>(
+        &self,
+        child: &N,
+        operation: LifecycleOperation,
+    ) -> VmxResult<()> {
+        let (transient, target) = match operation {
+            LifecycleOperation::Construct => (
+                ConstructionStatus::Constructing,
+                ConstructionStatus::Constructed,
+            ),
+            LifecycleOperation::Destruct => (
+                ConstructionStatus::Destructing,
+                ConstructionStatus::Destructed,
+            ),
+            LifecycleOperation::Dispose => return Ok(()),
+        };
+        let child = child.clone();
+        self.child_step(self.weak_step(move |core| {
+            let status = child.status();
+            if status == transient || child.lifecycle_publication_pending() {
+                let walk = core.claim_walk_target(child.id())?;
+                core.await_child(&child, target, None, Some(walk))
+            } else if status == target {
+                Ok(())
+            } else {
+                core.run_child_transition(&child, operation)
+            }
+        }))
+    }
+
+    /// Registers a member disposed before this component (spec/02 §7.1).
+    /// A registration after the members were disposed disposes the member
+    /// now. The component itself is rejected; a member already registered
+    /// is kept once.
+    pub(crate) fn own_member(&self, member_id: usize, dispose: MemberDisposal) -> VmxResult<()> {
+        let (now, duplicate) = {
+            let mut inner = lock(&self.inner);
+            if member_id == inner.id {
+                return Err(VmxError::OwnershipCycle);
+            }
+            if inner.member_phase != MemberPhase::Open
+                || inner.status == ConstructionStatus::Disposed
+            {
+                (Some(dispose), None)
+            } else if inner.members.iter().any(|(id, _)| *id == member_id) {
+                (None, Some(dispose))
+            } else {
+                inner.members.push((member_id, dispose));
+                (None, None)
+            }
+        };
+        // A member handle can be the last one; drop it outside the guard.
+        drop(duplicate);
+        now.map_or(Ok(()), |dispose| dispose())
+    }
+
+    /// Takes the registered members for disposal, in registration order,
+    /// and marks the member cascade running under the core lock (spec/02
+    /// §7.1). While it runs, every other dispose, re-entrant or from another
+    /// thread, gets `None` and returns at once without waiting: waiting could
+    /// deadlock against a member hook that disposes this component. The
+    /// first dispose disposes the members and then the component. A
+    /// component with no members never marks a cascade, so its disposal is
+    /// unchanged.
+    pub(crate) fn begin_member_disposal(&self) -> Option<Vec<MemberDisposal>> {
+        let mut inner = lock(&self.inner);
+        match inner.member_phase {
+            MemberPhase::Open if inner.members.is_empty() => {
+                inner.member_phase = MemberPhase::Done;
+                Some(Vec::new())
+            }
+            MemberPhase::Open => {
+                inner.member_phase = MemberPhase::Running;
+                let members = std::mem::take(&mut inner.members);
+                Some(members.into_iter().map(|(_, dispose)| dispose).collect())
+            }
+            MemberPhase::Running => None,
+            MemberPhase::Done => Some(Vec::new()),
+        }
+    }
+
+    /// Marks the member cascade finished.
+    pub(crate) fn finish_member_disposal(&self) {
+        lock(&self.inner).member_phase = MemberPhase::Done;
+    }
+
+    /// Whether auto-construct-on-add constructs a child added now without a
+    /// start record: only while the container is Constructed. While it is
+    /// Constructing, only an add that registered a start record starts its
+    /// child (see [`LateStarts`]).
+    pub(crate) fn auto_constructs_when_constructed(&self, enabled: bool) -> bool {
+        enabled && self.status() == ConstructionStatus::Constructed
+    }
+
+    /// The construct walk of a container: constructs each current member
+    /// (joining one already Constructing), then joins each member added while
+    /// the walk runs until none remain, then runs `then`.
+    /// The walk never starts a late member (spec/02 §6, spec/06 §5.1). It
+    /// takes the member's start record from `late` (see [`LateStarts`]):
+    /// without one, no add tried to start the member, so the walk skips it;
+    /// with one, it waits until that add's attempt is done and then joins the
+    /// member, so a member whose construct failed rolls the container back.
+    /// A failed add undoes its attach before its attempt ends. The walk
+    /// counts members only (ADR-0186): it skips a child that is no longer a
+    /// member when its turn comes, and ignores the settle result of a child
+    /// that stopped being a member while the walk waited on it.
+    pub(crate) fn construct_children<N: VmNode>(
+        &self,
+        members: Arc<dyn Fn() -> Vec<N> + Send + Sync>,
+        late: LateStarts,
+        then: WalkThen<D>,
+    ) -> VmxResult<()> {
+        // This walk's own scope: an add that registered a record before this
+        // point attached a member of the snapshot below.
+        let generation = lock(&self.inner).transition_generation;
+        let walk = Arc::new(late.begin_walk(generation));
+        let member: MemberCheck = {
+            let gate = Arc::clone(&late.gate);
+            let members = Arc::clone(&members);
+            Arc::new(move |child_id| {
+                let _gate = lock(&gate);
+                members().iter().any(|child| child.id() == child_id)
+            })
+        };
+        let snapshot = members();
+        let visited: HashSet<usize> = snapshot.iter().map(VmNode::id).collect();
+        for child in snapshot {
+            let member = Arc::clone(&member);
+            self.child_step(self.weak_step(move |core| core.construct_member(&child, &member)))?;
+        }
+        self.child_step(
+            self.weak_step(move |core| {
+                core.join_late_children(visited, members, member, walk, then)
+            }),
+        )
+    }
+
+    /// One snapshot step of a construct walk. A child that is no longer a
+    /// member is skipped (ADR-0186). A member already Constructing (started
+    /// by an auto-construct add before this walk began) is joined, not
+    /// restarted; a Constructed one passes and a Destructed one is
+    /// constructed (spec/02 §6). A construct failure of a child that is no
+    /// longer a member does not fail the walk. A `Disposed` child is skipped
+    /// with no lifecycle call (spec/02 §6, ADR-0189).
+    fn construct_member<N: VmNode>(&self, child: &N, member: &MemberCheck) -> VmxResult<()> {
+        if !member(child.id()) || child.status() == ConstructionStatus::Disposed {
+            return Ok(());
+        }
+        if child.status() == ConstructionStatus::Constructing {
+            let walk = self.claim_walk_target(child.id())?;
+            return self.await_child(
+                child,
+                ConstructionStatus::Constructed,
+                Some(member),
+                Some(walk),
+            );
+        }
+        // Claimed before the start call, so a child whose walk waits back on
+        // this container is refused here (ADR-0255).
+        let walk = self.claim_walk_target(child.id())?;
+        // Subscribed before the start call, as in `run_child_transition`, so
+        // a node without settle notification is still waited for (ADR-0205).
+        let observer = ChildObserver::start(self.hub(), child, ConstructionStatus::Constructing);
+        if let Err(error) = child.construct() {
+            // Another starter began the construct after the status read: the
+            // walk joins it (ADR-0218 rule 6).
+            if matches!(error, VmxError::InvalidLifecycleTransition { .. })
+                && construct_started(child)
+            {
+                drop(observer);
+                return self.await_child(
+                    child,
+                    ConstructionStatus::Constructed,
+                    Some(member),
+                    Some(walk),
+                );
+            }
+            return if member(child.id()) {
+                Err(error)
+            } else {
+                Ok(())
+            };
+        }
+        observer.note_queued_transient();
+        self.await_child_observed(
+            child,
+            ConstructionStatus::Constructed,
+            Some(member),
+            Some(observer),
+            Some(walk),
+        )
+    }
+
+    /// Scans for the next late member under the container's membership
+    /// gate, so it never sees a member whose add has not yet registered its
+    /// start record. `then` and every child step run outside the gate. When
+    /// no late member remains, the walk runs `then` once, then seals.
+    fn join_late_children<N: VmNode>(
+        &self,
+        mut visited: HashSet<usize>,
+        members: Arc<dyn Fn() -> Vec<N> + Send + Sync>,
+        member: MemberCheck,
+        walk: Arc<LateWalk>,
+        then: WalkThen<D>,
+    ) -> VmxResult<()> {
+        let next = {
+            let _gate = lock(&walk.starts.gate);
+            next_late_member(&mut visited, &members, &walk)
+        };
+        let Some((child, record)) = next else {
+            walk.starts.run_last_scan_probe();
+            then(self)?;
+            return self.seal_late_children(visited, members, member, walk);
+        };
+        let awaited = Arc::clone(&member);
+        self.child_step(
+            self.weak_step(move |core| core.await_add_then_child(&record, &child, awaited)),
+        )?;
+        self.child_step(
+            self.weak_step(move |core| {
+                core.join_late_children(visited, members, member, walk, then)
+            }),
+        )
+    }
+
+    /// Commits the walk or keeps walking (spec/02 §6, spec/06 §5.1). Under
+    /// the membership gate, an add either registers its record in this
+    /// walk's open scope or reads the container's status. So this step scans
+    /// once more: a member an add started meanwhile is joined like a late
+    /// member, then the walk seals again. With none left, it flips the core
+    /// state to Constructed in the same gated section, so a later add follows
+    /// the add-after-Constructed rule, and ends the walk's scope. The
+    /// transition then publishes Constructed once, as before. `then` (the
+    /// selector) is not run again.
+    fn seal_late_children<N: VmNode>(
+        &self,
+        mut visited: HashSet<usize>,
+        members: Arc<dyn Fn() -> Vec<N> + Send + Sync>,
+        member: MemberCheck,
+        walk: Arc<LateWalk>,
+    ) -> VmxResult<()> {
+        let next = {
+            let _gate = lock(&walk.starts.gate);
+            let next = next_late_member(&mut visited, &members, &walk);
+            if next.is_none() {
+                self.flip_constructed(walk.generation);
+                walk.end();
+            }
+            next
+        };
+        let Some((child, record)) = next else {
+            walk.starts.run_seal_probe();
+            drop(walk);
+            return Ok(());
+        };
+        let awaited = Arc::clone(&member);
+        self.child_step(
+            self.weak_step(move |core| core.await_add_then_child(&record, &child, awaited)),
+        )?;
+        self.child_step(
+            self.weak_step(move |core| core.seal_late_children(visited, members, member, walk)),
+        )
+    }
+
+    /// Flips a sealed construct walk's container to Constructed without
+    /// publishing; the transition publishes it when it completes. Called
+    /// under the container's membership gate.
+    fn flip_constructed(&self, generation: u64) {
+        let mut inner = lock(&self.inner);
+        if inner.transition_generation == generation
+            && inner.transitioning
+            && inner.status == ConstructionStatus::Constructing
+            && !inner.hook_admission_closed
+        {
+            inner.status = ConstructionStatus::Constructed;
+        }
+    }
+
+    /// Holds the container transition until the add attempt behind `record`
+    /// is done, then joins `child` like [`Self::await_child`]. A child that
+    /// is no longer a member by then, such as one a failed add undid, does
+    /// not change the container (ADR-0186).
+    fn await_add_then_child<N: VmNode>(
+        &self,
+        record: &Arc<StartRecord>,
+        child: &N,
+        member: MemberCheck,
+    ) -> VmxResult<()> {
+        // Claimed before the wait, so a late child whose walk waits back on
+        // this container is refused here (ADR-0255). The claim ends with the
+        // wait, on the record callback or on the join.
+        let walk = self.claim_walk_target(child.id())?;
+        let (generation, stale) = {
+            let mut inner = lock(&self.inner);
+            let generation = inner.transition_generation;
+            if !inner.transitioning || inner.status == ConstructionStatus::Disposed {
+                return Ok(());
+            }
+            (generation, Self::begin_child_wait(&mut inner, generation))
+        };
+        drop(stale);
+        // The record's waiter holds the core weakly: the record can outlive
+        // the container (#750).
+        let core = self.downgrade();
+        let awaited = child.clone();
+        let awaited_member = Arc::clone(&member);
+        let resumed_walk = walk.clone();
+        if record.when_done(Box::new(move || {
+            if let Some(core) = core.upgrade() {
+                core.resume_walk(move |core| {
+                    core.join_after_add(generation, &awaited, awaited_member, resumed_walk);
+                });
+            }
+        })) {
+            return Ok(());
+        }
+        {
+            let mut inner = lock(&self.inner);
+            if let Some(settle) = inner.child_settle.as_mut() {
+                if settle.generation == generation {
+                    settle.waiting = false;
+                }
+            }
+        }
+        self.await_child(
+            child,
+            ConstructionStatus::Constructed,
+            Some(&member),
+            Some(walk),
+        )
+    }
+
+    /// Marks this transition's settle as waiting on a child, replacing a
+    /// stale settle of an older transition. Returns the stale settle, so the
+    /// caller drops its queued steps after releasing the core guard.
+    fn begin_child_wait(inner: &mut ComponentCoreInner<D>, generation: u64) -> Option<ChildSettle> {
+        let settle = inner
+            .child_settle
+            .get_or_insert_with(|| ChildSettle::new(generation));
+        let stale = (settle.generation != generation)
+            .then(|| std::mem::replace(settle, ChildSettle::new(generation)));
+        settle.waiting = true;
+        stale
+    }
+
+    /// Continues a walk that waited for an add: joins `child`, keeping the
+    /// transition waiting until it settles.
+    fn join_after_add<N: VmNode>(
+        &self,
+        generation: u64,
+        child: &N,
+        member: MemberCheck,
+        walk: WalkEdge,
+    ) {
+        {
+            let inner = lock(&self.inner);
+            if !self.settle_is_current(&inner, generation) {
+                return;
+            }
+        }
+        if self.watch_child(
+            generation,
+            child,
+            ConstructionStatus::Constructed,
+            Some(Arc::clone(&member)),
+            Some(walk.clone()),
+        ) {
+            return;
+        }
+        // The walk no longer waits on the child, so its claim ends before the
+        // walk moves on (ADR-0255).
+        drop(walk);
+        {
+            let mut inner = lock(&self.inner);
+            if !self.settle_is_current(&inner, generation) {
+                return;
+            }
+            if let Some(settle) = inner.child_settle.as_mut() {
+                settle.waiting = false;
+            }
+        }
+        if child.status() == ConstructionStatus::Constructing {
+            // A node without settle notification is accepted in flight, as
+            // `await_child` does.
+            self.advance_children(generation, false);
+            return;
+        }
+        self.after_child_settled(
+            generation,
+            walk_child_result(child, ConstructionStatus::Constructed, Some(&member)),
+        );
+    }
+
+    /// Runs one child's transition. A walk skips a child that is `Disposed`
+    /// when it reaches it and calls no lifecycle operation on it (spec/02
+    /// §6, ADR-0189). A destruct refused because another thread started one
+    /// after the walk read the status is joined (ADR-0218 rule 6, ADR-0227).
+    fn run_child_transition<N: VmNode>(
+        &self,
+        child: &N,
+        operation: LifecycleOperation,
+    ) -> VmxResult<()> {
+        if operation != LifecycleOperation::Dispose
+            && child.status() == ConstructionStatus::Disposed
+        {
+            return Ok(());
+        }
+        let (transient, expected) = match operation {
+            LifecycleOperation::Construct => (
+                ConstructionStatus::Constructing,
+                ConstructionStatus::Constructed,
+            ),
+            LifecycleOperation::Destruct => (
+                ConstructionStatus::Destructing,
+                ConstructionStatus::Destructed,
+            ),
+            LifecycleOperation::Dispose => return child.dispose(),
+        };
+        // Claimed before the start or join, so a child whose walk waits back
+        // on this component is refused here (ADR-0255).
+        let walk = self.claim_walk_target(child.id())?;
+        // Subscribed before the start call, so it sees the child's transient
+        // status when the child publishes on this container's hub.
+        let observer = ChildObserver::start(self.hub(), child, transient);
+        let started = match operation {
+            LifecycleOperation::Construct => child.construct(),
+            _ => child.destruct(),
+        };
+        match started {
+            // A refusal from Destructing is a destruct in flight. A refusal
+            // from Disposed is the inline dispose cascade (spec/02 §7.2,
+            // LIFE-021): the child reads Destructed during it, and the walk
+            // keeps that error.
+            Err(VmxError::InvalidLifecycleTransition {
+                from: ConstructionStatus::Destructing,
+                ..
+            }) if operation == LifecycleOperation::Destruct && destruct_started(child) => {
+                // Another starter began the destruct after the walk read the
+                // status: the walk joins it (ADR-0218 rule 6, ADR-0227).
+                drop(observer);
+                self.await_child(child, expected, None, Some(walk))
+            }
+            result => {
+                result?;
+                observer.note_queued_transient();
+                self.await_child_observed(child, expected, None, Some(observer), Some(walk))
+            }
+        }
+    }
+
+    /// Holds the container transition until `child`, already started, settles
+    /// at `expected`; fails it when the child settled anywhere else. With
+    /// `member`, a construct walk's check, a child that is no longer a member
+    /// when it settles does not fail the transition (ADR-0186).
+    fn await_child<N: VmNode>(
+        &self,
+        child: &N,
+        expected: ConstructionStatus,
+        member: Option<&MemberCheck>,
+        walk: Option<WalkEdge>,
+    ) -> VmxResult<()> {
+        self.await_child_observed(child, expected, member, None, walk)
+    }
+
+    /// [`Self::await_child`] with the hub observer of a child this
+    /// container started. The observer is the fallback for a node without
+    /// settle notification.
+    fn await_child_observed<N: VmNode>(
+        &self,
+        child: &N,
+        expected: ConstructionStatus,
+        member: Option<&MemberCheck>,
+        observer: Option<ChildObserver>,
+        walk: Option<WalkEdge>,
+    ) -> VmxResult<()> {
+        let (generation, stale) = {
+            let mut inner = lock(&self.inner);
+            let generation = inner.transition_generation;
+            if !inner.transitioning || inner.status == ConstructionStatus::Disposed {
+                return Ok(());
+            }
+            (generation, Self::begin_child_wait(&mut inner, generation))
+        };
+        drop(stale);
+        if self.watch_child(generation, child, expected, member.cloned(), walk.clone()) {
+            return Ok(());
+        }
+        let in_flight = match expected {
+            ConstructionStatus::Constructed => ConstructionStatus::Constructing,
+            _ => ConstructionStatus::Destructing,
+        };
+        // A node that does not forward `when_lifecycle_settled` is watched
+        // on this container's hub when the container started it and the hub
+        // delivered or queued its transient status (ADR-0205).
+        if let Some(observer) = observer {
+            if child.status() == in_flight
+                && self.watch_observed(generation, child, expected, member.cloned(), observer, walk)
+            {
+                return Ok(());
+            }
+        }
+        {
+            let mut inner = lock(&self.inner);
+            if let Some(settle) = inner.child_settle.as_mut() {
+                if settle.generation == generation {
+                    settle.waiting = false;
+                }
+            }
+        }
+        // Otherwise the container cannot learn when the node's transition
+        // settles (it joined a node already in flight, or the node publishes
+        // on another hub). It accepts the node while it is still in flight
+        // rather than wait without limit.
+        if child.status() == in_flight {
+            return Ok(());
+        }
+        walk_child_result(child, expected, member)
+    }
+
+    /// Like [`Self::watch_child`], with `observer` in place of the child's
+    /// settle hook. The awaited check owns the observer, so its subscription
+    /// ends when the check runs or the settle is dropped.
+    fn watch_observed<N: VmNode>(
+        &self,
+        generation: u64,
+        child: &N,
+        expected: ConstructionStatus,
+        member: Option<MemberCheck>,
+        observer: ChildObserver,
+        walk: Option<WalkEdge>,
+    ) -> bool {
+        let ChildObserver {
+            state,
+            subscription,
+            ..
+        } = observer;
+        let awaited_child = child.clone();
+        let awaited: AwaitedChild = Box::new(move || {
+            drop(subscription);
+            let result = walk_child_result(&awaited_child, expected, member.as_ref());
+            // The walk stops waiting on the child once it settled (ADR-0255).
+            drop(walk);
+            result
+        });
+        let displaced = {
+            let mut inner = lock(&self.inner);
+            if !self.settle_is_current(&inner, generation) {
+                drop(inner);
+                drop(awaited);
+                return true;
+            }
+            inner
+                .child_settle
+                .as_mut()
+                .and_then(|settle| settle.awaited.replace(awaited))
+        };
+        drop(displaced);
+        let (callback, wait) = self.settle_continuation(generation);
+        if ChildObserver::arm(&state, callback) {
+            self.end_settle_registration(&wait, generation);
+            return true;
+        }
+        let unused = {
+            let mut inner = lock(&self.inner);
+            inner
+                .child_settle
+                .as_mut()
+                .filter(|settle| settle.generation == generation)
+                .and_then(|settle| settle.awaited.take())
+        };
+        drop(unused);
+        false
+    }
+
+    /// Registers this transition's settle callback on `child`. The container
+    /// keeps the awaited child and the callback holds the core weakly, so
+    /// neither the child nor the container keeps itself alive while the
+    /// child never settles (#750). Returns `false`, keeping nothing, when
+    /// `child` has no transition in flight or no settle notification; `true`
+    /// also when this transition is no longer current, as there is nothing
+    /// left to wait for.
+    fn watch_child<N: VmNode>(
+        &self,
+        generation: u64,
+        child: &N,
+        expected: ConstructionStatus,
+        member: Option<MemberCheck>,
+        walk: Option<WalkEdge>,
+    ) -> bool {
+        let awaited_child = child.clone();
+        let awaited: AwaitedChild = Box::new(move || {
+            let result = walk_child_result(&awaited_child, expected, member.as_ref());
+            // The walk stops waiting on the child once it settled (ADR-0255).
+            drop(walk);
+            result
+        });
+        let displaced = {
+            let mut inner = lock(&self.inner);
+            if !self.settle_is_current(&inner, generation) {
+                drop(inner);
+                drop(awaited);
+                return true;
+            }
+            inner
+                .child_settle
+                .as_mut()
+                .and_then(|settle| settle.awaited.replace(awaited))
+        };
+        drop(displaced);
+        let (callback, wait) = self.settle_continuation(generation);
+        if child.when_lifecycle_settled(callback) {
+            self.end_settle_registration(&wait, generation);
+            return true;
+        }
+        let unused = {
+            let mut inner = lock(&self.inner);
+            inner
+                .child_settle
+                .as_mut()
+                .filter(|settle| settle.generation == generation)
+                .and_then(|settle| settle.awaited.take())
+        };
+        drop(unused);
+        false
+    }
+
+    /// The settle callback of a child wait, and the state that tells whether
+    /// it ran while its registration was still running. Such a wait ended at
+    /// once: the registering thread continues the walk when the registration
+    /// returns (see [`Self::end_settle_registration`]). A later callback
+    /// resumes the walk on this component's foreground (ADR-0218 rule 3).
+    fn settle_continuation(&self, generation: u64) -> (LifecycleSettleCallback, Arc<AtomicU8>) {
+        let wait = Arc::new(AtomicU8::new(WAIT_REGISTERING));
+        let state = Arc::clone(&wait);
+        let core = self.downgrade();
+        let callback: LifecycleSettleCallback = Box::new(move || {
+            if state
+                .compare_exchange(
+                    WAIT_REGISTERING,
+                    WAIT_ENDED_AT_ONCE,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                )
+                .is_ok()
+            {
+                return;
+            }
+            if let Some(core) = core.upgrade() {
+                core.resume_walk(move |core| core.child_settled(generation));
+            }
+        });
+        (callback, wait)
+    }
+
+    /// Ends the registration of a settle callback from
+    /// [`Self::settle_continuation`]. When the callback already ran, the wait
+    /// ended at once, so the walk continues on this thread.
+    fn end_settle_registration(&self, wait: &AtomicU8, generation: u64) {
+        if wait
+            .compare_exchange(
+                WAIT_REGISTERING,
+                WAIT_PENDING,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+        {
+            self.child_settled(generation);
+        }
+    }
+
+    /// Continues a walk that waited and did not continue at once: `resume`
+    /// runs on this component's foreground dispatcher, not in the callback of
+    /// the child or the add that ended the wait (spec/02 §6, ADR-0218 rule
+    /// 3). The queued action holds the component weakly (#750).
+    fn resume_walk(&self, resume: impl FnOnce(&Self) + Send + 'static) {
+        let core = self.downgrade();
+        self.dispatch(Box::new(move || {
+            if let Some(core) = core.upgrade() {
+                resume(&core);
+            }
+        }));
+    }
+
+    /// The settle callback of the child this transition waits on.
+    fn child_settled(&self, generation: u64) {
+        let awaited = {
+            let mut inner = lock(&self.inner);
+            if !self.settle_is_current(&inner, generation) {
+                return;
+            }
+            let Some(settle) = inner.child_settle.as_mut() else {
+                return;
+            };
+            settle.awaited.take()
+        };
+        // The check consumes the awaited child, outside the core guard. The
+        // wait stays marked while it runs, so a walk that ends its own action
+        // meanwhile defers to this settle. Clearing the wait first let that
+        // walk publish success and drop a failure found by the check
+        // (ADR-0227 §2.8).
+        let result = awaited.map_or(Ok(()), |awaited| awaited());
+        if result.is_ok() {
+            let mut inner = lock(&self.inner);
+            if let Some(settle) = inner
+                .child_settle
+                .as_mut()
+                .filter(|settle| settle.generation == generation)
+            {
+                settle.waiting = false;
+            }
+        }
+        // A failure is recorded by `fail_children`, which also clears the wait.
+        self.after_child_settled(generation, result);
+    }
+
+    fn after_child_settled(&self, generation: u64, result: VmxResult<()>) {
+        match result {
+            Ok(()) => self.advance_children(generation, false),
+            Err(error) => self.fail_children(generation, error),
+        }
+    }
+
+    fn settle_is_current(&self, inner: &ComponentCoreInner<D>, generation: u64) -> bool {
+        inner.transition_generation == generation
+            && inner.transitioning
+            && inner.status != ConstructionStatus::Disposed
+            && inner
+                .child_settle
+                .as_ref()
+                .is_some_and(|settle| settle.generation == generation)
+    }
+
+    /// Runs queued child steps until one waits again; once the queue drains
+    /// after the container's own action returned, publishes the terminal
+    /// status. Only one thread drains at a time: a continuation arriving
+    /// while another drains leaves the queue to that drainer.
+    fn advance_children(&self, generation: u64, mut resuming: bool) {
+        loop {
+            let step = {
+                let mut inner = lock(&self.inner);
+                if !self.settle_is_current(&inner, generation) {
+                    return;
+                }
+                let Some(settle) = inner.child_settle.as_mut() else {
+                    return;
+                };
+                if settle.draining && !resuming {
+                    return;
+                }
+                settle.draining = false;
+                if settle.waiting {
+                    return;
+                }
+                match settle.queue.pop_front() {
+                    Some(step) => {
+                        settle.draining = true;
+                        step
+                    }
+                    None => {
+                        if settle.armed && !settle.failed {
+                            break;
+                        }
+                        return;
+                    }
+                }
+            };
+            resuming = true;
+            let result = catch_unwind(AssertUnwindSafe(step)).unwrap_or_else(|_| {
+                Err(VmxError::Other("child lifecycle step panicked".to_string()))
+            });
+            if let Err(error) = result {
+                self.fail_children(generation, error);
+                return;
+            }
+        }
+        self.settle_children(generation, None);
+    }
+
+    /// Records a child failure. Once the container's action has returned
+    /// (armed) it settles the transition now; while the action still runs it
+    /// is kept, and the remaining child steps dropped, until the action
+    /// returns, so the container publishes exactly one terminal status.
+    fn fail_children(&self, generation: u64, error: VmxError) {
+        let (error, dropped) = {
+            let mut inner = lock(&self.inner);
+            if !self.settle_is_current(&inner, generation) {
+                return;
+            }
+            let Some(settle) = inner.child_settle.as_mut() else {
+                return;
+            };
+            if settle.failed {
+                return;
+            }
+            if settle.armed {
+                (Some(error), VecDeque::new())
+            } else {
+                settle.failure = Some(error);
+                settle.failed = true;
+                settle.waiting = false;
+                settle.draining = false;
+                (None, std::mem::take(&mut settle.queue))
+            }
+        };
+        drop(dropped);
+        if let Some(error) = error {
+            self.settle_children(generation, Some(error));
+        }
+    }
+
+    /// Hands the terminal publication to the settle continuation when a
+    /// child step is still pending after the container's action returned,
+    /// or applies a child failure recorded while the action ran, on the
+    /// calling thread.
+    fn defer_until_children_settle(&self, generation: u64) -> bool {
+        match self.arm_children_settle(generation) {
+            ChildWalkOutcome::Settled => false,
+            ChildWalkOutcome::Deferred => true,
+            ChildWalkOutcome::Failed(error) => {
+                self.settle_children(generation, Some(error));
+                true
+            }
+        }
+    }
+
+    /// Arms the settle continuation once the container's action returned.
+    /// A child failure recorded while the action ran is returned, and the
+    /// caller publishes the rollback; the settle stays marked failed, so no
+    /// other path publishes a terminal status in the meantime.
+    fn arm_children_settle(&self, generation: u64) -> ChildWalkOutcome {
+        let mut inner = lock(&self.inner);
+        let pending = self.settle_is_current(&inner, generation)
+            && inner.child_settle.as_ref().is_some_and(ChildSettle::busy);
+        match inner.child_settle.as_mut() {
+            Some(settle) if pending => {
+                settle.armed = true;
+                settle
+                    .failure
+                    .take()
+                    .map_or(ChildWalkOutcome::Deferred, ChildWalkOutcome::Failed)
+            }
+            _ => {
+                let cleared = inner.child_settle.take();
+                drop(inner);
+                drop(cleared);
+                ChildWalkOutcome::Settled
+            }
+        }
+    }
+
+    /// Publishes a deferred container transition's terminal status: the
+    /// target on success, the rollback status after a child failure. The
+    /// failure reaches `background_errors`, as for a failing background
+    /// hook. Disposal or a newer transition suppresses both.
+    fn settle_children(&self, generation: u64, error: Option<VmxError>) {
+        let (hub, errors) = {
+            let inner = lock(&self.inner);
+            (inner.hub.clone(), inner.background_errors.clone())
+        };
+        let emission = error.as_ref().and_then(|_| errors.begin_emission());
+        // A queued step can own the last handle to a view-model, whose drop
+        // locks the hub; drop the cleared settle only after `send_status`
+        // releases the hub and core locks.
+        let mut cleared = None;
+        let published = self.send_status(&hub, || {
+            let mut inner = lock(&self.inner);
+            if !self.settle_is_current(&inner, generation) {
+                return (false, None);
+            }
+            if inner.hook_admission_closed {
+                // The inline dispose cascade has started: the commit is
+                // dropped and the in-flight guard is cleared (spec/02 §7.2,
+                // rule 4); dispose publishes Disposed.
+                inner.transitioning = false;
+                return (false, None);
+            }
+            // A sealed construct walk already flipped the state to
+            // Constructed (see `seal_late_children`).
+            let settled = match (inner.status, error.is_some()) {
+                (ConstructionStatus::Constructing, false)
+                | (ConstructionStatus::Constructed, false)
+                | (ConstructionStatus::Destructing, true) => ConstructionStatus::Constructed,
+                _ => ConstructionStatus::Destructed,
+            };
+            cleared = inner.child_settle.take();
+            inner.status = settled;
+            inner.transitioning = false;
+            (
+                true,
+                Some(Message::ConstructionStatusChanged(
+                    ConstructionStatusChangedMessage {
+                        sender_id: inner.id,
+                        sender_name: inner.name.clone(),
+                        status: settled,
+                    },
+                )),
+            )
+        });
+        if published {
+            if let Some(error) = error {
+                errors.send(error);
+            }
+        }
+        drop(emission);
+        drop(cleared);
+        self.release_settle_waiters();
+    }
+
+    pub(crate) fn hub(&self) -> MessageHub {
+        lock(&self.inner).hub.clone()
+    }
+
+    /// Detaches the core from its injected hub, so later lifecycle and
+    /// property publications go to a disposed no-op hub instead.
+    pub(crate) fn detach_hub(&self) {
+        lock(&self.inner).hub = NullMessageHub::hub();
+    }
+
+    pub(crate) fn own<F>(&self, cleanup: F)
+    where
+        F: FnOnce() + Send + 'static,
+    {
+        let cleanup = {
+            let mut inner = lock(&self.inner);
+            if inner.status == ConstructionStatus::Disposed {
+                Some(Box::new(cleanup) as OwnedCleanup)
+            } else {
+                inner.owned_cleanups.push(Box::new(cleanup));
+                None
+            }
+        };
+        if let Some(cleanup) = cleanup {
+            let _ = catch_unwind(AssertUnwindSafe(cleanup));
+        }
+    }
+
+    /// Disposes the component and then runs `terminal`, the wrapper's own
+    /// last teardown step (its commands, spec/02 §7). `terminal` runs only
+    /// after the dispose hook, owned resources, and streams finish: on this
+    /// thread when it completes the disposal, otherwise on the thread that
+    /// does, whether that finishes a disposal deferred behind an admitted hook
+    /// (§2.4) or is a concurrent disposer whose hook is still running.
+    pub(crate) fn dispose_then(&self, terminal: impl FnOnce() + Send + 'static) -> VmxResult<()> {
+        lock(&self.inner).terminal_cleanups.push(Box::new(terminal));
+        self.finish_dispose()
+    }
+
+    /// Disposes a container or a leaf with members like
+    /// [`Self::dispose_then`], with `cascade`, its child or member disposals,
+    /// at the admitted-hook boundary (spec/02 §2.4, §7.1, LIFE-015). Hook
+    /// admission closes first. With no hook admitted on another thread,
+    /// `cascade` runs now, before this core publishes `Disposed` (LIFE-013,
+    /// LIFE-018): this is the inline cascade, during which a construct,
+    /// destruct, or reconstruct fails as from `Disposed` and no
+    /// status other than `Disposed` commits (spec/02 §7.2, LIFE-021).
+    /// Otherwise this core publishes `Disposed`, and `cascade` runs after
+    /// that hook returns. It runs on this thread after its wait, or on the
+    /// hook's thread when the wait would close a cycle. The owner calls this
+    /// once, and it is the core's only disposal; a leaf without members uses
+    /// [`Self::dispose_then`] and closes no admission.
+    pub(crate) fn dispose_with_cascade_then(
+        &self,
+        cascade: DisposalCascade,
+        terminal: impl FnOnce() + Send + 'static,
+    ) -> VmxResult<()> {
+        let now = {
+            let mut inner = lock(&self.inner);
+            inner.terminal_cleanups.push(Box::new(terminal));
+            inner.hook_admission_closed = true;
+            match inner.active_hook_owner {
+                Some(owner) if owner != thread::current().id() => {
+                    inner.disposal_cascade = Some(cascade);
+                    None
+                }
+                _ => Some(cascade),
+            }
+        };
+        let mut first_failure = now.and_then(run_disposal_cascade);
+        retain_first_failure(&mut first_failure, || self.finish_dispose());
+        finish_with_first_failure(first_failure)
+    }
+
+    /// Disposes a container like [`Self::dispose_with_cascade_then`], with
+    /// its registered members (spec/02 §7.1) disposed after `children`, the
+    /// container's own child cascade (ADR-0179). The members are taken when
+    /// the disposal starts, so a member registered later is disposed by its
+    /// registration. The owner calls this once, behind its own disposal
+    /// guard.
+    pub(crate) fn dispose_container_then(
+        &self,
+        children: DisposalCascade,
+        terminal: impl FnOnce() + Send + 'static,
+    ) -> VmxResult<()> {
+        let members = self.begin_member_disposal().unwrap_or_default();
+        // The cascade can be stored on the core behind a running hook, so it
+        // holds the core weakly (#750).
+        let core = self.downgrade();
+        self.dispose_with_cascade_then(
+            Box::new(move || {
+                let mut first_failure = run_disposal_cascade(children);
+                for member in members {
+                    retain_first_failure(&mut first_failure, member);
+                }
+                if let Some(core) = core.upgrade() {
+                    core.finish_member_disposal();
+                }
+                first_failure
+            }),
+            terminal,
+        )
+    }
+
+    fn finish_dispose(&self) -> VmxResult<()> {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            self.transition(LifecycleOperation::Dispose)
+        }));
+        if lock(&self.inner).disposal_complete {
+            self.run_terminal_cleanups();
+        }
+        let cleared = catch_unwind(AssertUnwindSafe(|| self.report_disposal_to_parent()));
+        match (result, cleared) {
+            (Err(payload), _) | (Ok(_), Err(payload)) => resume_unwind(payload),
+            (Ok(result), Ok(cleared)) => result.and(cleared),
+        }
+    }
+
+    /// Reports the `Disposed` publication to the owner once, after it was
+    /// published and before `dispose()` returns, so a composite clears a
+    /// disposed `current` child (spec/06 §4.3 rule 9, ADR-0189). No lock is
+    /// held while the owner clears.
+    fn report_disposal_to_parent(&self) -> VmxResult<()> {
+        let report = {
+            let mut inner = lock(&self.inner);
+            if inner.status != ConstructionStatus::Disposed || inner.disposal_reported {
+                None
+            } else {
+                inner.disposal_reported = true;
+                inner.parent.clone().map(|parent| (inner.id, parent))
+            }
+        };
+        report.map_or(Ok(()), |(id, parent)| parent.child_disposed(id))
+    }
+
+    fn complete_disposal(&self) {
+        // Release the stored hooks once disposal completes (ADR-0289). They are
+        // dropped after the lock is released, because their captures may run
+        // `Drop` code.
+        let hooks = {
+            let mut inner = lock(&self.inner);
+            inner.disposal_complete = true;
+            (
+                inner.on_construct.take(),
+                inner.on_destruct.take(),
+                inner.on_dispose.take(),
+            )
+        };
+        drop(hooks);
+        self.run_terminal_cleanups();
+    }
+
+    /// Reports whether disposal has completed, so a setter can drop a closure
+    /// that it stored concurrently with the terminal release (ADR-0289).
+    pub(crate) fn is_disposal_complete(&self) -> bool {
+        lock(&self.inner).disposal_complete
+    }
+
+    fn run_terminal_cleanups(&self) {
+        let cleanups = std::mem::take(&mut lock(&self.inner).terminal_cleanups);
+        for cleanup in cleanups {
+            let _ = catch_unwind(AssertUnwindSafe(cleanup));
+        }
+    }
+
+    pub(crate) fn dispose_owned(&self) {
+        let resources = {
+            let mut inner = lock(&self.inner);
+            std::mem::take(&mut inner.owned_cleanups)
+        };
+        for cleanup in resources.into_iter().rev() {
+            let _ = catch_unwind(AssertUnwindSafe(cleanup));
+        }
+    }
+
+    pub(crate) fn set_parent_id(&self, parent_id: Option<usize>) {
+        let mut inner = lock(&self.inner);
+        inner.parent = None;
+        inner.legacy_parent_id = parent_id;
+    }
+
+    pub(crate) fn parent_id(&self) -> Option<usize> {
+        let inner = lock(&self.inner);
+        inner
+            .parent
+            .as_ref()
+            .and_then(ParentHandle::id)
+            .or(inner.legacy_parent_id)
+    }
+
+    pub(crate) fn set_parent_handle(&self, parent: Option<ParentHandle>) {
+        let changed = {
+            let mut inner = lock(&self.inner);
+            let changed = !Self::same_parent(inner.parent.as_ref(), parent.as_ref());
+            inner.parent = parent;
+            inner.legacy_parent_id = None;
+            changed
+        };
+        // A changed link re-raises the selection commands after the lock is free (ADR-0242).
+        if changed {
+            self.raise_selection_inputs();
+        }
+    }
+
+    fn same_parent(left: Option<&ParentHandle>, right: Option<&ParentHandle>) -> bool {
+        match (left, right) {
+            (None, None) => true,
+            (Some(left), Some(right)) => Weak::ptr_eq(&left.inner, &right.inner),
+            _ => false,
+        }
+    }
+
+    /// The private hub that carries the selection-input notification (ADR-0242).
+    pub(crate) fn selection_inputs_hub(&self) -> MessageHub {
+        lock(&self.inner).selection_inputs.clone()
+    }
+
+    /// Sends one selection-input notification to the selection commands. It
+    /// runs after the core lock is released, and sends nothing once the VM is
+    /// disposed (ADR-0242).
+    fn raise_selection_inputs(&self) {
+        let (sender_id, sender_name, hub) = {
+            let inner = lock(&self.inner);
+            if inner.status == ConstructionStatus::Disposed {
+                return;
+            }
+            (inner.id, inner.name.clone(), inner.selection_inputs.clone())
+        };
+        crate::selection_inputs::queue(Box::new(move || {
+            hub.send(Message::Custom {
+                sender_id,
+                sender_name,
+                name: "selection_inputs".to_string(),
+            });
+        }));
+    }
+
+    pub(crate) fn parent_handle(&self) -> Option<ParentHandle> {
+        let mut inner = lock(&self.inner);
+        if inner
+            .parent
+            .as_ref()
+            .is_some_and(|parent| !parent.is_alive())
+        {
+            inner.parent = None;
+        }
+        inner.parent.clone()
+    }
+
+    pub(crate) fn property_changed_stream(&self) -> PropertyChangedStream {
+        lock(&self.inner).property_changed.clone()
+    }
+
+    pub(crate) fn notify_property_changed(&self, property_name: impl Into<String>) {
+        let property_name = property_name.into();
+        let (sender_id, sender_name, hub, local) = {
+            let inner = lock(&self.inner);
+            if inner.status == ConstructionStatus::Disposed {
+                return;
+            }
+            (
+                inner.id,
+                inner.name.clone(),
+                inner.hub.clone(),
+                inner.property_changed.clone(),
+            )
+        };
+        if !local.begin_notification() {
+            return;
+        }
+        let hub_result = catch_unwind(AssertUnwindSafe(|| {
+            hub.send(Message::PropertyChanged(PropertyChangedMessage {
+                sender_id,
+                sender_name,
+                property_name: property_name.clone(),
+            }));
+        }));
+        // The stream admitted this call before disposal, so the pair completes
+        // even when a hub observer disposes the VM re-entrantly. Subscriber
+        // additions/removals during hub delivery still affect the local send.
+        local.send_admitted(&property_name);
+        local.end_notification();
+        if let Err(payload) = hub_result {
+            resume_unwind(payload);
+        }
+    }
+
+    pub(crate) fn dispatch(&self, action: Box<dyn FnOnce() + Send>) {
+        let foreground = lock(&self.inner).foreground.clone();
+        foreground.dispatch(action);
+    }
+
+    pub(crate) fn is_selected(&self) -> bool {
+        lock(&self.inner).selected
+    }
+
+    pub(crate) fn can_select(&self) -> bool {
+        let (id, status, parent) = {
+            let inner = lock(&self.inner);
+            (inner.id, inner.status, inner.parent.clone())
+        };
+        status == ConstructionStatus::Constructed
+            && parent
+                .as_ref()
+                .is_some_and(|parent| parent.supports_child_selection() && !parent.is_current(id))
+    }
+
+    pub(crate) fn can_deselect(&self) -> bool {
+        let (id, status, parent) = {
+            let inner = lock(&self.inner);
+            (inner.id, inner.status, inner.parent.clone())
+        };
+        status != ConstructionStatus::Disposed
+            && parent
+                .as_ref()
+                .is_some_and(|parent| parent.supports_child_selection() && parent.is_current(id))
+    }
+
+    pub(crate) fn select_via_parent(&self) {
+        let (id, status, parent) = {
+            let inner = lock(&self.inner);
+            (inner.id, inner.status, inner.parent.clone())
+        };
+        if status == ConstructionStatus::Disposed {
+            return;
+        }
+        if let Some(parent) = parent.filter(|parent| parent.supports_child_selection()) {
+            let _ = parent.select(id);
+        }
+    }
+
+    pub(crate) fn deselect_via_parent(&self) {
+        let (id, status, parent) = {
+            let inner = lock(&self.inner);
+            (inner.id, inner.status, inner.parent.clone())
+        };
+        if status == ConstructionStatus::Disposed {
+            return;
+        }
+        if let Some(parent) = parent.filter(|parent| parent.supports_child_selection()) {
+            let _ = parent.deselect(id);
+        }
+    }
+
+    /// Commits the current flag without publishing it; returns whether it
+    /// changed (spec/06 §4.3). On a `Disposed` node a commit to `false` sets
+    /// the flag and reports no change to publish, and a commit to `true`
+    /// changes nothing (spec/02 §3 invariant 3, ADR-0189).
+    pub(crate) fn commit_current_flag(&self, selected: bool) -> bool {
+        Self::commit_selected(&mut lock(&self.inner), selected)
+    }
+
+    fn commit_selected(inner: &mut ComponentCoreInner<D>, selected: bool) -> bool {
+        if inner.status == ConstructionStatus::Disposed {
+            if !selected {
+                inner.selected = false;
+            }
+            return false;
+        }
+        if inner.selected == selected {
+            false
+        } else {
+            inner.selected = selected;
+            true
+        }
+    }
+
+    /// Publishes the change of a flag that `commit_current_flag` committed.
+    pub(crate) fn publish_current_flag(&self) {
+        self.notify_property_changed("is_current");
+        self.raise_selection_inputs();
+    }
+
+    pub(crate) fn set_current_flag(&self, selected: bool) {
+        let changed = Self::commit_selected(&mut lock(&self.inner), selected);
+        if changed {
+            self.notify_property_changed("is_current");
+            self.raise_selection_inputs();
+        }
+    }
+
+    pub(crate) fn is_expanded(&self) -> bool {
+        lock(&self.inner).expanded
+    }
+
+    pub(crate) fn set_expanded(&self, expanded: bool) {
+        let changed = {
+            let mut inner = lock(&self.inner);
+            // A disposed view model's expansion is inert (disposal contract).
+            if inner.status == ConstructionStatus::Disposed || inner.expanded == expanded {
+                false
+            } else {
+                inner.expanded = expanded;
+                true
+            }
+        };
+        if changed {
+            self.notify_property_changed("is_expanded");
+        }
+    }
+}
+
+// Unit-test instrumentation only: pauses one core's construct or destruct on
+// the current thread after its hook released the hook lease and before the
+// transition commits (#1167).
+#[cfg(test)]
+pub(crate) mod commit_pause {
+    use std::cell::RefCell;
+
+    type Pause = Box<dyn FnOnce()>;
+
+    thread_local! {
+        static PAUSE: RefCell<Option<(usize, Pause)>> = const { RefCell::new(None) };
+    }
+
+    /// Runs `pause` once, in the next transition of core `core_id` on this
+    /// thread, between the hook and the commit.
+    pub(crate) fn arm(core_id: usize, pause: impl FnOnce() + 'static) {
+        PAUSE.with(|slot| *slot.borrow_mut() = Some((core_id, Box::new(pause))));
+    }
+
+    pub(super) fn run(core_id: usize) {
+        let pause = PAUSE.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            match slot.take() {
+                Some((id, pause)) if id == core_id => Some(pause),
+                other => {
+                    *slot = other;
+                    None
+                }
+            }
+        });
+        if let Some(pause) = pause {
+            pause();
+        }
+    }
+}
+
+#[cfg(test)]
+mod commit_after_cascade_tests;
+
+// Unit-test instrumentation only: holds a thread that a wait-for owner has
+// just woken, before it removes its own wait edge (#1180, #1183). The hold
+// runs without the waited-on lock, so other threads keep running.
+#[cfg(test)]
+pub(crate) mod wake_hold {
+    use super::{lock, HashMap, Mutex, OnceLock, ThreadId};
+
+    type Hold = Box<dyn FnOnce() + Send>;
+
+    static HOLDS: OnceLock<Mutex<HashMap<ThreadId, Hold>>> = OnceLock::new();
+
+    fn holds() -> &'static Mutex<HashMap<ThreadId, Hold>> {
+        HOLDS.get_or_init(Mutex::default)
+    }
+
+    /// Runs `hold` once, on `thread`, when it next wakes from a recorded
+    /// wait-for-owner wait.
+    pub(crate) fn arm(thread: ThreadId, hold: impl FnOnce() + Send + 'static) {
+        lock(holds()).insert(thread, Box::new(hold));
+    }
+
+    pub(crate) fn armed(thread: ThreadId) -> bool {
+        HOLDS
+            .get()
+            .is_some_and(|holds| lock(holds).contains_key(&thread))
+    }
+
+    pub(crate) fn run(thread: ThreadId) {
+        let hold = lock(holds()).remove(&thread);
+        if let Some(hold) = hold {
+            hold();
+        }
+    }
+}
+
+#[cfg(test)]
+mod wait_graph_tests;

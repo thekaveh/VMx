@@ -40,7 +40,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::thread::ThreadId;
 
-use crate::runtime::lock;
+use crate::sync_support::lock;
 
 /// A resource that a thread can own and another thread can wait for. Each key
 /// is the address of the object that guards the resource while it lives.
@@ -239,7 +239,7 @@ pub fn wait_registered_for_testing(thread: ThreadId) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{waits, Resource, WaitForGraph};
-    use crate::runtime::{begin_membership_transaction, MembershipTransactionControl};
+    use crate::membership::{begin_membership_transaction, MembershipTransactionControl};
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
     use std::thread::{self, ThreadId};

@@ -1,6 +1,6 @@
 //! VMx-owned typed value streams.
 
-use crate::runtime::wait_for_owner;
+use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 use crate::{
     lock, thread, wait, Arc, AssertUnwindSafe, AtomicBool, BTreeMap, Condvar, Mutex, Ordering,

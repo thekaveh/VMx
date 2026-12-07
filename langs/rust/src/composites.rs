@@ -1999,7 +1999,7 @@ impl<T: VmNode, D: Dispatcher> SelectableVmCollection<T> for CompositeVm<T, D> {
 
 impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         &self.core
     }
 }
@@ -2901,7 +2901,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     ModeledCompositeVm<M, T, D>
 {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         self.inner.node_core()
     }
 }

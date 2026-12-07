@@ -9,7 +9,7 @@ use super::{
     VmxResult,
 };
 use crate::clone_locked;
-use crate::runtime::wait_for_owner;
+use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
