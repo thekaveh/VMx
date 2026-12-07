@@ -2886,6 +2886,215 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     pub fn parent_id(&self) -> Option<usize> {
         self.inner.parent_id()
     }
+
+    /// Borrows the composite that holds the children. Clone it to build a
+    /// filter or a forwarding decorator; a clone shares the same children.
+    pub fn as_composite(&self) -> &CompositeVm<T, D> {
+        &self.inner
+    }
+
+    /// Appends a child, atomically transferring it from any previous parent.
+    ///
+    /// A child added before the first `construct()` stays ahead of the model
+    /// children, as with a `CompositeVm` built with a `children` factory.
+    pub fn add(&self, item: T) -> VmxResult<()> {
+        self.inner.add(item)
+    }
+
+    /// Inserts a child at `index` with atomic ownership transfer.
+    pub fn insert(&self, index: usize, item: T) -> VmxResult<()> {
+        self.inner.insert(index, item)
+    }
+
+    /// Removes a child, clearing ownership and current selection if needed.
+    pub fn remove(&self, item: &T) -> VmxResult<()> {
+        self.inner.remove(item)
+    }
+
+    /// Removes and returns the child at `index`.
+    ///
+    /// The returned child is copied after the removal is published and the
+    /// membership gate is released, so its `Clone` runs with no gate held
+    /// (#1925).
+    pub fn remove_at(&self, index: usize) -> VmxResult<T> {
+        self.inner.remove_at(index)
+    }
+
+    /// Replaces and returns a child using atomic ownership transfer.
+    pub fn replace(&self, index: usize, item: T) -> VmxResult<T> {
+        self.inner.replace(index, item)
+    }
+
+    /// Clears all children, ownership links, and current selection.
+    ///
+    /// Returns [`VmxError::Disposed`] after disposal. Returns
+    /// [`VmxError::OwnershipTransactionInProgress`] at once, and changes
+    /// nothing, while a membership transaction of this composite is open on
+    /// any thread (spec/06 §4.2, ADR-0187).
+    pub fn clear(&self) -> VmxResult<()> {
+        self.inner.clear()
+    }
+
+    /// Moves a child without changing its ownership or selection state.
+    pub fn move_item(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
+        self.inner.move_item(from_index, to_index)
+    }
+
+    /// Coalesces child-collection notifications produced by `action`.
+    ///
+    /// The outermost batch's `Reset` is sent while this composite holds its
+    /// membership transaction, or after the open one ends (spec/06 §4.1,
+    /// ADR-0266).
+    pub fn batch_update<F>(&self, action: F)
+    where
+        F: FnOnce(),
+    {
+        self.inner.batch_update(action);
+    }
+
+    /// Selects this composite through its owning selectable parent.
+    pub fn select(&self) {
+        self.inner.select();
+    }
+
+    /// Deselects this composite through its owning selectable parent.
+    pub fn deselect(&self) {
+        self.inner.deselect();
+    }
+
+    /// Reports whether this composite can select itself through its parent.
+    pub fn can_select(&self) -> bool {
+        self.inner.can_select()
+    }
+
+    /// Reports whether this composite can deselect itself through its parent.
+    pub fn can_deselect(&self) -> bool {
+        self.inner.can_deselect()
+    }
+
+    /// Deselects `item`, rejecting values that are not current. Refusals
+    /// follow [`Self::set_current`] for `None`.
+    pub fn deselect_component(&self, item: &T) -> VmxResult<()> {
+        self.inner.deselect_component(item)
+    }
+
+    /// Reports whether [`Self::select_component`] would succeed now: `item` is
+    /// an admitted, constructed child, no disposal is pending, the composite
+    /// is not `Destructing`, and this thread is not inside its own
+    /// uncommitted membership transaction of the composite (spec/06 §3.1).
+    pub fn can_select_component(&self, item: &T) -> bool {
+        self.inner.can_select_component(item)
+    }
+
+    /// Sets the callback invoked after effective current changes.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
+    pub fn on_current_changed<F>(&self, callback: F)
+    where
+        F: Fn(Option<T>) + Send + Sync + 'static,
+    {
+        self.inner.on_current_changed(callback);
+    }
+
+    /// Sets the selector applied after children construct.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
+    pub fn set_current_selector<F>(&self, selector: F)
+    where
+        F: Fn(Vec<T>) -> Option<T> + Send + Sync + 'static,
+    {
+        self.inner.set_current_selector(selector)
+    }
+
+    /// Controls whether selection assignments use the dispatcher. A delivered
+    /// selection has no caller to return to: if its publication fails (a
+    /// deferred dispose that fails), the error arrives on
+    /// [`CompositeVm::background_errors`], once.
+    pub fn set_async_selection(&self, enabled: bool) {
+        self.inner.set_async_selection(enabled);
+    }
+
+    /// Reports whether this composite is current in its parent.
+    pub fn is_current(&self) -> bool {
+        self.inner.is_current()
+    }
+
+    /// Controls construction of additions to a constructed composite.
+    pub fn set_auto_construct_on_add(&self, enabled: bool) {
+        self.inner.set_auto_construct_on_add(enabled);
+    }
+
+    /// Clears selection and destructs all children, in collection order or,
+    /// with [`ChildOrder::Reverse`], from the last child to the first.
+    ///
+    /// The clear opens no membership transaction and is never refused, so it
+    /// also runs while another thread holds one, inside this composite's own
+    /// transaction, and while disposal is deferred (spec/06 §5). A disposal
+    /// that `on_current_changed(None)` requests is deferred until the clear's
+    /// publication ends.
+    pub fn destruct(&self) -> VmxResult<()> {
+        self.inner.destruct()
+    }
+
+    /// Disposes all children and returns the first encountered error.
+    ///
+    /// Children are disposed in the composite's [`ChildOrder`], each before
+    /// the composite publishes `Disposed`. When a construct or destruct hook of
+    /// the composite runs on another thread, the composite publishes `Disposed`
+    /// first. It disposes no child until that hook returns (LIFE-015). A
+    /// second `dispose()` returns `Ok(())` at once.
+    pub fn dispose(&self) -> VmxResult<()> {
+        self.inner.dispose()
+    }
+
+    /// Marks the composite as expanded.
+    pub fn expand(&self) {
+        self.inner.expand();
+    }
+
+    /// Marks the composite as collapsed.
+    pub fn collapse(&self) {
+        self.inner.collapse();
+    }
+
+    /// Toggles the composite's expanded state.
+    pub fn toggle_expansion(&self) {
+        self.inner.toggle_expansion();
+    }
+
+    /// Reports whether the composite is expanded.
+    pub fn is_expanded(&self) -> bool {
+        self.inner.is_expanded()
+    }
+
+    /// Returns the stable command that selects this composite through its parent.
+    pub fn select_command(&self) -> RelayCommand {
+        self.inner.select_command()
+    }
+
+    /// Returns the stable command that deselects this composite through its parent.
+    pub fn deselect_command(&self) -> RelayCommand {
+        self.inner.deselect_command()
+    }
+
+    /// Returns the inert baseline next-sibling command.
+    pub fn select_next_command(&self) -> RelayCommand {
+        self.inner.select_next_command()
+    }
+
+    /// Returns the inert baseline previous-sibling command.
+    pub fn select_previous_command(&self) -> RelayCommand {
+        self.inner.select_previous_command()
+    }
+
+    /// Returns the stable command that reconstructs this composite and its children.
+    pub fn reconstruct_command(&self) -> RelayCommand {
+        self.inner.reconstruct_command()
+    }
 }
 
 impl<M: Clone + PartialEq + Send + Sync + 'static, T: TreeNode, D: Dispatcher> TreeNode
@@ -2953,6 +3162,70 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher> Par
 impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher> Eq
     for ModeledCompositeVm<M, T, D>
 {
+}
+
+impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher> VmCollection<T>
+    for ModeledCompositeVm<M, T, D>
+{
+    fn items(&self) -> Vec<T> {
+        ModeledCompositeVm::items(self)
+    }
+    fn get(&self, index: usize) -> Option<T> {
+        ModeledCompositeVm::get(self, index)
+    }
+    fn len(&self) -> usize {
+        ModeledCompositeVm::len(self)
+    }
+    fn is_empty(&self) -> bool {
+        ModeledCompositeVm::is_empty(self)
+    }
+    fn add(&self, item: T) -> VmxResult<()> {
+        ModeledCompositeVm::add(self, item)
+    }
+    fn insert(&self, index: usize, item: T) -> VmxResult<()> {
+        ModeledCompositeVm::insert(self, index, item)
+    }
+    fn remove(&self, item: &T) -> VmxResult<()> {
+        ModeledCompositeVm::remove(self, item)
+    }
+    fn remove_at(&self, index: usize) -> VmxResult<T> {
+        ModeledCompositeVm::remove_at(self, index)
+    }
+    fn replace(&self, index: usize, item: T) -> VmxResult<T> {
+        ModeledCompositeVm::replace(self, index, item)
+    }
+    fn clear(&self) -> VmxResult<()> {
+        ModeledCompositeVm::clear(self)
+    }
+    fn move_item(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
+        ModeledCompositeVm::move_item(self, from_index, to_index)
+    }
+    fn batch_update<F>(&self, action: F)
+    where
+        F: FnOnce(),
+    {
+        ModeledCompositeVm::batch_update(self, action);
+    }
+}
+
+impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
+    SelectableVmCollection<T> for ModeledCompositeVm<M, T, D>
+{
+    fn current(&self) -> Option<T> {
+        ModeledCompositeVm::current(self)
+    }
+    fn set_current(&self, item: Option<T>) -> VmxResult<()> {
+        ModeledCompositeVm::set_current(self, item)
+    }
+    fn select_component(&self, item: &T) -> VmxResult<()> {
+        ModeledCompositeVm::select_component(self, item)
+    }
+    fn deselect_component(&self, item: &T) -> VmxResult<()> {
+        ModeledCompositeVm::deselect_component(self, item)
+    }
+    fn can_select_component(&self, item: &T) -> bool {
+        ModeledCompositeVm::can_select_component(self, item)
+    }
 }
 
 #[derive(Clone)]
