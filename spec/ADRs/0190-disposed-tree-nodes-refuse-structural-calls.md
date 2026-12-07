@@ -1,6 +1,6 @@
 # ADR 0190 — Disposed tree nodes refuse structural calls, and a disposing container stops hub publication
 
-- **Status:** Accepted
+- **Status:** Accepted (§2.2 amended by ADR-0298)
 - **Date:** 2026-11-09
 - **Spec version:** 3.30.0 (chapter 01 §1.4; chapter 06 §4, §4.2 and §4.3;
   chapter 07 §1; chapter 18 §6 and §7.1)

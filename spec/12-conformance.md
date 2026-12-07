@@ -2804,9 +2804,7 @@ and `p` is `Disposed` after the call
 
 **And** a `GroupVM` gives the same results for the `Add` and `Move` cases
 
-In Rust, the local subscriber is
-`ObservableMembershipSource::subscribe_membership`, and `H` also receives no
-`Count` message from the disposed container.
+In Rust, the local subscriber is `ObservableMembershipSource::subscribe_membership`.
 
 > Spec: `01-concepts.md §1.4`, `06-composite-vm.md §4/§4.2/§4.3`,
 > `07-group-vm.md §1`, ADR-0190.
