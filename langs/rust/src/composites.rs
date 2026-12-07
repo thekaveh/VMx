@@ -15,7 +15,7 @@ use super::{
 };
 use crate::aggregates::{dispose_unowned_candidates, PopulationCandidate};
 use crate::collections::into_item;
-use crate::components::ComponentCommands;
+use crate::components::{BuilderLifecycleHook, ComponentCommands};
 use crate::selection_inputs::membership_section;
 use crate::{Message, Subscription, ValueStream};
 use std::thread::{self, ThreadId};
@@ -2515,6 +2515,9 @@ pub struct CompositeVmBuilder<T: VmNode, D: Dispatcher = NullDispatcher> {
     async_selection: bool,
     current_selector: Option<CurrentSelector<T>>,
     destruct_order: ChildOrder,
+    on_construct: Option<BuilderLifecycleHook>,
+    on_destruct: Option<BuilderLifecycleHook>,
+    on_current_changed: Option<CurrentChangedCallback<T>>,
 }
 
 impl<T: VmNode> Default for CompositeVmBuilder<T, NullDispatcher> {
@@ -2529,6 +2532,9 @@ impl<T: VmNode> Default for CompositeVmBuilder<T, NullDispatcher> {
             async_selection: false,
             current_selector: None,
             destruct_order: ChildOrder::Insertion,
+            on_construct: None,
+            on_destruct: None,
+            on_current_changed: None,
         }
     }
 }
@@ -2593,6 +2599,37 @@ impl<T: VmNode, D: Dispatcher> CompositeVmBuilder<T, D> {
         self
     }
 
+    /// Sets the optional construction hook (spec/10 §4). `build()` installs it
+    /// with [`CompositeVm::on_construct`]; clones of this builder share it.
+    pub fn on_construct<F>(mut self, hook: F) -> Self
+    where
+        F: FnMut() -> VmxResult<()> + Send + 'static,
+    {
+        self.on_construct = Some(Arc::new(Mutex::new(hook)));
+        self
+    }
+
+    /// Sets the optional destruction hook (spec/10 §4). `build()` installs it
+    /// with [`CompositeVm::on_destruct`]; clones of this builder share it.
+    pub fn on_destruct<F>(mut self, hook: F) -> Self
+    where
+        F: FnMut() -> VmxResult<()> + Send + 'static,
+    {
+        self.on_destruct = Some(Arc::new(Mutex::new(hook)));
+        self
+    }
+
+    /// Sets the callback that observes each change of the current child
+    /// (spec/06 §3.2). `build()` installs it before the initial selection, so
+    /// the initial selection is reported.
+    pub fn on_current_changed<F>(mut self, callback: F) -> Self
+    where
+        F: Fn(Option<T>) + Send + Sync + 'static,
+    {
+        self.on_current_changed = Some(Arc::new(callback));
+        self
+    }
+
     /// Validates required fields and creates the composite.
     ///
     /// The built composite has no children. Its first `construct()` calls
@@ -2620,6 +2657,15 @@ impl<T: VmNode, D: Dispatcher> CompositeVmBuilder<T, D> {
         vm.set_async_selection(self.async_selection);
         if let Some(selector) = self.current_selector {
             vm.set_current_selector(move |items| selector(items));
+        }
+        if let Some(hook) = self.on_construct {
+            vm.on_construct(move || (*lock(&hook))());
+        }
+        if let Some(hook) = self.on_destruct {
+            vm.on_destruct(move || (*lock(&hook))());
+        }
+        if let Some(callback) = self.on_current_changed {
+            vm.on_current_changed(move |current| callback(current));
         }
         *lock(&vm.population) = Some(children);
         Ok(vm)
@@ -3244,6 +3290,9 @@ pub struct ModeledCompositeVmBuilder<
     async_selection: bool,
     current_selector: Option<CurrentSelector<T>>,
     destruct_order: ChildOrder,
+    on_construct: Option<BuilderLifecycleHook>,
+    on_destruct: Option<BuilderLifecycleHook>,
+    on_current_changed: Option<CurrentChangedCallback<T>>,
 }
 
 impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher> Default
@@ -3260,6 +3309,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher> Def
             async_selection: false,
             current_selector: None,
             destruct_order: ChildOrder::Insertion,
+            on_construct: None,
+            on_destruct: None,
+            on_current_changed: None,
         }
     }
 }
@@ -3330,6 +3382,37 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         self
     }
 
+    /// Sets the optional construction hook (spec/10 §4). `build()` installs it
+    /// with [`CompositeVm::on_construct`]; clones of this builder share it.
+    pub fn on_construct<F>(mut self, hook: F) -> Self
+    where
+        F: FnMut() -> VmxResult<()> + Send + 'static,
+    {
+        self.on_construct = Some(Arc::new(Mutex::new(hook)));
+        self
+    }
+
+    /// Sets the optional destruction hook (spec/10 §4). `build()` installs it
+    /// with [`CompositeVm::on_destruct`]; clones of this builder share it.
+    pub fn on_destruct<F>(mut self, hook: F) -> Self
+    where
+        F: FnMut() -> VmxResult<()> + Send + 'static,
+    {
+        self.on_destruct = Some(Arc::new(Mutex::new(hook)));
+        self
+    }
+
+    /// Sets the callback that observes each change of the current child
+    /// (spec/06 §3.2). `build()` installs it before the initial selection, so
+    /// the initial selection is reported.
+    pub fn on_current_changed<F>(mut self, callback: F) -> Self
+    where
+        F: Fn(Option<T>) + Send + Sync + 'static,
+    {
+        self.on_current_changed = Some(Arc::new(callback));
+        self
+    }
+
     /// Validates required fields and creates the modeled composite.
     pub fn build(self) -> VmxResult<ModeledCompositeVm<M, T, D>> {
         let name = self
@@ -3361,6 +3444,16 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         vm.inner.set_async_selection(self.async_selection);
         if let Some(selector) = self.current_selector {
             vm.inner.set_current_selector(move |items| selector(items));
+        }
+        if let Some(hook) = self.on_construct {
+            vm.inner.on_construct(move || (*lock(&hook))());
+        }
+        if let Some(hook) = self.on_destruct {
+            vm.inner.on_destruct(move || (*lock(&hook))());
+        }
+        if let Some(callback) = self.on_current_changed {
+            vm.inner
+                .on_current_changed(move |current| callback(current));
         }
         Ok(vm)
     }

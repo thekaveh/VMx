@@ -1655,6 +1655,19 @@ fn hierarchical_builder_defaults_are_lazy() {
     assert!(node.is_children_materialized());
 }
 
+#[test]
+fn hierarchical_builder_name_step_sets_the_name() {
+    let node = HierarchicalVm::builder()
+        .model("root".to_string())
+        .name("root")
+        .children_factory(|_| Vec::new())
+        .services(MessageHub::new(), NullDispatcher::new())
+        .build()
+        .unwrap();
+
+    assert_eq!(node.name(), "root");
+}
+
 /// HIER-018 — ReparentChild rejects self- and ancestor-reparenting
 #[test]
 fn reparent_rejects_self_and_ancestor_cycles() {

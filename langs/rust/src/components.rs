@@ -1356,7 +1356,7 @@ impl<M: Clone + Send + 'static, D: Dispatcher> fmt::Debug for ReadonlyComponentV
     }
 }
 
-type BuilderLifecycleHook = Arc<Mutex<dyn FnMut() -> VmxResult<()> + Send + 'static>>;
+pub(crate) type BuilderLifecycleHook = Arc<Mutex<dyn FnMut() -> VmxResult<()> + Send + 'static>>;
 
 #[derive(Clone)]
 /// A fluent builder for modeled [`ComponentVm`] instances.
