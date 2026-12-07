@@ -1386,6 +1386,24 @@ pub struct GroupVmOptions<T: VmNode> {
     pub destruct_order: ChildOrder,
 }
 
+impl<T: VmNode> GroupVmOptions<T> {
+    /// Returns options with the required name, children and hub. The other
+    /// fields take the builder defaults: no hint, `NullDispatcher`, no
+    /// auto-construct on add and insertion order. Change a field with struct
+    /// update syntax: `GroupVmOptions { hint: Some(h), ..GroupVmOptions::new(n, c, hub) }`.
+    pub fn new(name: impl Into<String>, children: Vec<T>, hub: MessageHub) -> Self {
+        Self {
+            name: Some(name.into()),
+            hint: None,
+            hub,
+            dispatcher: NullDispatcher::new(),
+            children: Some(children),
+            auto_construct_on_add: false,
+            destruct_order: ChildOrder::Insertion,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -575,6 +575,9 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     }
 
     /// Returns this component with a model-derived presentation hint.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier hint, so call this before you clone or share the handle.
     pub fn with_model_hint<F>(self, hint: F) -> Self
     where
         F: Fn(&M) -> String + Send + Sync + 'static,
@@ -1136,6 +1139,9 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M
     }
 
     /// Returns this component with a model-derived presentation hint.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier hint, so call this before you clone or share the handle.
     pub fn with_model_hint<F>(mut self, hint: F) -> Self
     where
         F: Fn(&M) -> String + Send + Sync + 'static,
@@ -1674,6 +1680,25 @@ pub struct ComponentVmOptions<M: Clone + PartialEq + Send + 'static> {
     /// Optional callback that receives the new model after an accepted model
     /// change; see [`ComponentVmBuilder::on_model_changed`].
     pub on_model_changed: Option<ModelChangedCallback<M>>,
+}
+
+impl<M: Clone + PartialEq + Send + 'static> ComponentVmOptions<M> {
+    /// Returns options with the required name, model and hub. The other fields
+    /// take the builder defaults: no hint, `ViewModelType::Component`, foreground
+    /// hooks, `NullDispatcher` and no model callback. Change a field with struct
+    /// update syntax: `ComponentVmOptions { hint: Some(h), ..ComponentVmOptions::new(n, m, hub) }`.
+    pub fn new(name: impl Into<String>, model: M, hub: MessageHub) -> Self {
+        Self {
+            name: Some(name.into()),
+            hint: None,
+            model: Some(model),
+            view_model_type: ViewModelType::Component,
+            background: false,
+            hub,
+            dispatcher: NullDispatcher::new(),
+            on_model_changed: None,
+        }
+    }
 }
 
 /// Returns `Some(())` as an `M` when `M` is `()`, so an unmodeled builder

@@ -88,6 +88,10 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 - `CompositeVmBuilder`, `ModeledCompositeVmBuilder` and `GroupVmBuilder` gain
   `on_construct` and `on_destruct` steps; both composite builders gain
   `on_current_changed`; `HierarchicalVmBuilder` gains `name` (#2561).
+- `ComponentVmOptions::new`, `CompositeVmOptions::new` and `GroupVmOptions::new`
+  take only the required fields (#2562).
+- `AsyncResourceCleanup<T>` names the cleanup type of `AsyncResourceVm::with_options`
+  (#2562).
 
 ### Changed
 
@@ -133,6 +137,9 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 - `ObservableMultiDictionary::clear` on an empty dictionary no longer publishes a `Reset` (ADR-0292, #1781).
 
 - Built-in commands refresh from a VM-local status trigger instead of a hub subscription, so a view-model adds no hub subscriber for its commands (ADR-0294, #1608). Each command still notifies once per status change, and now also inside a hub batch and on a null hub. `MessageHub::subscriber_count_for_testing` is a `test-seams` item only.
+
+- The rustdoc of nine consuming `with_*` methods states that they change only
+  the returned handle (#2562).
 
 ### Removed
 

@@ -63,6 +63,9 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
 
     /// Configures the wrapped component's model-derived hint while retaining
     /// every forwarding layer.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier hint, so call this before you clone or share the handle.
     pub fn with_model_hint<F>(self, hint: F) -> Self
     where
         F: Fn(&M) -> String + Send + Sync + 'static,
@@ -86,6 +89,9 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
     }
 
     /// Overrides only the presentation hint for this decorator layer.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier hint, so call this before you clone or share the handle.
     pub fn with_hint_override<F>(mut self, override_hint: F) -> Self
     where
         F: Fn() -> String + Send + Sync + 'static,
