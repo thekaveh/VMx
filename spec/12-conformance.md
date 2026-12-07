@@ -2685,6 +2685,7 @@ on `H` whose sender is `p`
 flavors) items, with replacement keeping the flavor's local decomposition
 **And** the local event is delivered before its hub message, and both observe
 the committed membership
+**And** `Clear()` on an empty composite raises no local event and publishes nothing
 
 ### COMP-043 — Composite batches publish one hub Reset
 
@@ -2694,8 +2695,8 @@ the committed membership
 scope is active
 **And** exactly one `Reset` message from `p` follows the local `Reset` when the
 outermost scope completes
-**And** a batch that performs no mutation, or only a same-index move, publishes
-nothing
+**And** a batch that performs no mutation, a same-index move, or only `Clear()` of an
+empty composite, publishes nothing
 
 ### COMP-044 — Transfers publish removal before addition; failures publish nothing
 
@@ -3133,8 +3134,8 @@ on `H`
 is `g`, carrying the local event's action and positions
 **And** each message's sender name equals `g`'s `Name` (ADR-0194)
 **And** the local event is delivered first
-**And** a mutation that raises no local event, and any mutation after `g` is
-disposed, publishes nothing
+**And** a mutation that raises no local event, such as `Clear()` on an empty group, and
+any mutation after `g` is disposed, publishes nothing
 
 ### GRP-013 — Group batches publish one hub Reset
 
@@ -3142,7 +3143,8 @@ disposed, publishes nothing
 **When** a batch, including a nested batch, performs several mutations
 **Then** nothing from `g` reaches `H` inside the batch and exactly one `Reset`
 message follows the local `Reset` on outermost completion
-**And** an empty batch publishes nothing
+**And** an empty batch, or one whose only mutation is `Clear()` of an empty group,
+publishes nothing
 
 ### GRP-014 — Reverse destruct order tears down children last first
 
@@ -3548,6 +3550,7 @@ replaced, then `Clear()` is called
 the local `CollectionChanged` event fires
 **And** the `Action` field carries the correct value (`Add`, `Remove`, `Replace`,
 `Reset`) for each mutation
+**And** `Clear()` on an empty dictionary raises no local event and publishes no hub message
 
 **Given** an `ObservableDictionary` constructed with no hub (or an explicit null)
 **When** the same four mutations are performed

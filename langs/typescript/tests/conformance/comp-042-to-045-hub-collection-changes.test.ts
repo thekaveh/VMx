@@ -110,6 +110,18 @@ describe("COMP-042", () => {
 
     expect(seen).toEqual([true, false]);
   });
+
+  it("publishes nothing for clear() on an empty composite", () => {
+    const hub = new MessageHub();
+    const parent = composite(hub, "empty");
+    const log = interleaved(hub, parent);
+    const messages = hubMessages(hub);
+
+    parent.clear();
+
+    expect(log).toEqual([]);
+    expect(messages).toEqual([]);
+  });
 });
 
 describe("COMP-043", () => {
@@ -140,7 +152,13 @@ describe("COMP-043", () => {
     const batch = parent.batchUpdate();
     parent.move(0, 0);
     batch.dispose();
+    const empty = composite(hub, "empty");
+    const emptyLog = interleaved(hub, empty);
+    const emptyBatch = empty.batchUpdate();
+    empty.clear();
+    emptyBatch.dispose();
 
+    expect(emptyLog).toEqual([]);
     expect(messages).toEqual([]);
   });
 });
@@ -292,6 +310,18 @@ describe("GRP-012", () => {
 
     expect(messages).toEqual([]);
   });
+
+  it("publishes nothing for clear() on an empty group", () => {
+    const hub = new MessageHub();
+    const peers = group(hub, "empty");
+    const log = interleaved(hub, peers);
+    const messages = hubMessages(hub);
+
+    peers.clear();
+
+    expect(log).toEqual([]);
+    expect(messages).toEqual([]);
+  });
 });
 
 describe("GRP-012 disposal", () => {
@@ -329,6 +359,12 @@ describe("GRP-013", () => {
     const log = interleaved(hub, peers);
 
     peers.batchUpdate().dispose();
+    const empty = group(hub, "empty");
+    const emptyLog = interleaved(hub, empty);
+    const emptyBatch = empty.batchUpdate();
+    empty.clear();
+    emptyBatch.dispose();
+    expect(emptyLog).toEqual([]);
     const outer = peers.batchUpdate();
     peers.add(child(hub, "a"));
     const inner = peers.batchUpdate();

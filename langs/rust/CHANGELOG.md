@@ -116,6 +116,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 - **Breaking:** `ModeledCrudCommands` and its confirmation helper require `VM: PartialEq`. A confirmed Update or Delete runs only on the item that was current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
 
+- `ObservableMultiDictionary::clear` on an empty dictionary no longer publishes a `Reset` (ADR-0292, #1781).
+
 ### Removed
 
 - `NotificationVm::advance_by_ms` and `ConfirmationVm::advance_by_ms`. Advance

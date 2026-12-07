@@ -1907,6 +1907,7 @@ fn observable_dictionary_publishes_to_hub() {
     dictionary.remove(&"a", &1);
     dictionary.add("b", 2, "z").unwrap();
     dictionary.clear();
+    // The second clear finds the dictionary empty and publishes nothing.
     dictionary.clear();
 
     assert_eq!(
@@ -1916,7 +1917,6 @@ fn observable_dictionary_publishes_to_hub() {
             CollectionChangeAction::Replace,
             CollectionChangeAction::Remove,
             CollectionChangeAction::Add,
-            CollectionChangeAction::Reset,
             CollectionChangeAction::Reset,
         ]
     );

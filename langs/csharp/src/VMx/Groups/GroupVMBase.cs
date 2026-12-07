@@ -519,18 +519,21 @@ public abstract class GroupVMBase<VM> : ComponentVMBase, IGroupVM<VM>,
     public void Clear()
     {
         // Holds the transaction through publication (spec/07 §1.1, ADR-0264).
+        var removedAny = false;
         BeginMembershipTransaction();
         try
         {
             lock (_membershipGate)
             {
+                removedAny = _children.Count > 0;
                 foreach (var child in _children)
                     if (ReferenceEquals(child.GetParent(), this))
                         child.SetParent(null);
                 _children.Clear();
             }
-            RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
-                NotifyCollectionChangedAction.Reset));
+            if (removedAny)
+                RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
+                    NotifyCollectionChangedAction.Reset));
         }
         catch
         {

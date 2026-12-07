@@ -220,12 +220,15 @@ export class GroupVM<VM extends ComponentVMBase>
 
   clear(): void {
     this.#membership.begin();
+    const removedAny = this._children.length > 0;
     for (const child of this._children) {
       if (child._parent === this.#groupParent) child._parent = null;
     }
     this._children = [];
     this.#membership.publishAndEnd(() => {
-      this._emitCollectionChanged(makeCollectionChangedEvent("reset"));
+      if (removedAny) {
+        this._emitCollectionChanged(makeCollectionChangedEvent("reset"));
+      }
     });
   }
 

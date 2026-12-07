@@ -790,6 +790,8 @@ on one key view reads the updated entries, the updated `Count`, and its own
 updated view. It must not rely on the state of the other view. A handler on a
 dictionary event, and a hub subscriber, read both views updated for that
 mutation. A value replacement at an existing key pair changes no key view.
+`Clear()` on an empty dictionary changes nothing and sends nothing: no key-view
+notification, no local event and no hub message (ADR-0292).
 
 If a key-view handler changes the dictionary, the nested mutation follows the
 same order. The outer mutation then completes its remaining steps. No single

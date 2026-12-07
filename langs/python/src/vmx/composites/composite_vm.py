@@ -703,7 +703,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         self._remove_at(index)
 
     def clear(self) -> None:
-        """Remove all children, emitting a Reset event."""
+        """Remove all children, emitting a Reset event. An empty clear emits nothing."""
         self._begin_membership_transaction()
         succeeded = False
         try:
@@ -711,6 +711,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 with self._membership_gate:
                     previous = self._current
                     self._current = None
+                    removed_any = bool(self._children)
                     for child in self._children:
                         if child._parent is self:
                             child._set_parent(None)
@@ -729,10 +730,11 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
             # The clear is committed: the reset is emitted even when
             # on_current_changed raises; the first failure is re-raised.
-            run_every_step(
-                finish_current,
-                lambda: self._emit_collection_changed(CollectionChangedEvent(action="reset")),
-            )
+            if removed_any:
+                run_every_step(
+                    finish_current,
+                    lambda: self._emit_collection_changed(CollectionChangedEvent(action="reset")),
+                )
             succeeded = True
         finally:
             self._end_membership_transaction(propagate_dispose_failure=succeeded)

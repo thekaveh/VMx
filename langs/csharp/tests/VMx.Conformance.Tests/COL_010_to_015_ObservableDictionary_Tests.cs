@@ -346,6 +346,27 @@ public class COL_010_to_015_ObservableDictionaryTests
             "local:Reset", "hub:Reset");
     }
 
+    /// <summary>COL-022: Clear() on an empty dictionary raises no local event and sends no hub message.</summary>
+    [Fact, Trait("Conformance", "COL-022")]
+    public void COL_022_Empty_Clear_Publishes_Nothing()
+    {
+        using var hub = new MessageHub();
+        var sut = new ObservableDictionary<string, int, double>(hub);
+
+        var log = new List<string>();
+        hub.Messages
+            .OfType<ICollectionChangedMessage<KeyValuePair<(string, int), double>>>()
+            .Subscribe(m => log.Add($"hub:{m.Action}"));
+        sut.CollectionChanged += (_, e) => log.Add($"local:{e.Action}");
+        sut.Reset += (_, _) => log.Add("local:Reset");
+        sut.Keys1.CollectionChanged += (_, e) => log.Add($"keys1:{e.Action}");
+        sut.Keys2.CollectionChanged += (_, e) => log.Add($"keys2:{e.Action}");
+
+        sut.Clear();
+
+        log.Should().BeEmpty();
+    }
+
     /// <summary>COL-022 (no-hub path): ObservableDictionary with null hub does not throw and does not publish.</summary>
     [Fact, Trait("Conformance", "COL-022")]
     public void COL_022_NoHub_NoPublicationNoErrors()

@@ -755,17 +755,18 @@ open class CompositeVM<Child: ComponentVMBase>:
     public func clear() {
         guard (try? beginMembershipTransaction()) != nil else { return }
         defer { endMembershipTransaction() }
-        let cleared = _detachClearingCurrent { () -> (Void, Child?)? in
+        let cleared = _detachClearingCurrent { () -> (Bool, Child?)? in
             let previous = _current
+            let removedAny = !children.isEmpty
             for child in children {
                 child._unlinkParent(ifOwnedBy: self)
             }
             children.removeAll()
-            return ((), previous)
+            return (removedAny, previous)
         }
-        guard let (_, clear) = cleared else { return }
+        guard let (removedAny, clear) = cleared else { return }
         _publishSelection(clear, to: nil)
-        emit(.reset())
+        if removedAny { emit(.reset()) }
     }
 
     public func move(from fromIndex: Int, to toIndex: Int) throws {

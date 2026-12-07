@@ -182,6 +182,8 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ### Changed
 
+- `Clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` no longer raises a local `Reset`, publishes a hub `Reset` or dirties a batch (ADR-0292, #1781).
+
 - A `TokenPagedComposition` load whose page is empty no longer publishes a `Reset` collection event. It still publishes the `Items`, `CurrentToken` and `HasMore` notifications and re-signals both commands (ADR-0287, spec/21 §6.2, `COL-078`, #2310).
 
 - `COMP-057`: a disposed composite or group refuses membership changes (ADR-0285, #1800).

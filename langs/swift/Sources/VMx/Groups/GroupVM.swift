@@ -538,14 +538,15 @@ open class GroupVM<Child: ComponentVMBase>:
     public func clear() {
         guard (try? beginMembershipTransaction()) != nil else { return }
         defer { endMembershipTransaction() }
-        let accepted: Bool = membershipGate.withLock {
+        let removedAny: Bool = membershipGate.withLock {
+            let removedAny = !children.isEmpty
             for child in children {
                 child._unlinkParent(ifOwnedBy: groupParent)
             }
             children.removeAll()
-            return true
+            return removedAny
         }
-        guard accepted else { return }
+        guard removedAny else { return }
         emit(.reset())
     }
 

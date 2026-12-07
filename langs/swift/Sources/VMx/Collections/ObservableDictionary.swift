@@ -305,8 +305,9 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
     /// Remove all entries, empty both key views, and emit `reset`.
     ///
     /// Does NOT fire per-entry `itemRemoved` events (COL-015); the clear is a
-    /// single coarse-grained reset.
+    /// single coarse-grained reset. An empty clear emits nothing.
     public func clear() {
+        guard !data.isEmpty else { return }
         keyOrder.removeAll()
         data.removeAll()
         version &+= 1

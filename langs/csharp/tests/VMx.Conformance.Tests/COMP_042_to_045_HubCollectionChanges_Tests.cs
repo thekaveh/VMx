@@ -177,6 +177,18 @@ public class COMP_042_to_045_HubCollectionChanges_Tests
             .Should().Equal(0, 1);
     }
 
+    [Fact, Trait("Conformance", "COMP-042")]
+    public void COMP_042_Empty_Clear_Publishes_Nothing()
+    {
+        using var hub = new MessageHub();
+        var parent = Composite(hub, "empty");
+        var log = Interleaved(hub, parent);
+
+        parent.Clear();
+
+        log.Should().BeEmpty();
+    }
+
     // ── COMP-043 — Composite batches publish one hub Reset ─────────────────
 
     [Fact, Trait("Conformance", "COMP-043")]
@@ -208,11 +220,14 @@ public class COMP_042_to_045_HubCollectionChanges_Tests
         using var hub = new MessageHub();
         var parent = Composite(hub);
         parent.Add(Child(hub, "a"));
+        var empty = Composite(hub, "empty");
         var messages = HubMessages(hub);
 
         parent.BatchUpdate().Dispose();
         using (parent.BatchUpdate())
             parent.Move(0, 0);
+        using (empty.BatchUpdate())
+            empty.Clear();
 
         messages.Should().BeEmpty();
     }
@@ -377,6 +392,18 @@ public class COMP_042_to_045_HubCollectionChanges_Tests
     }
 
     [Fact, Trait("Conformance", "GRP-012")]
+    public void GRP_012_Empty_Clear_Publishes_Nothing()
+    {
+        using var hub = new MessageHub();
+        var peers = Group(hub, "empty");
+        var log = Interleaved(hub, peers);
+
+        peers.Clear();
+
+        log.Should().BeEmpty();
+    }
+
+    [Fact, Trait("Conformance", "GRP-012")]
     public void GRP_012_Disposed_Group_Publishes_Nothing()
     {
         using var hub = new MessageHub();
@@ -420,5 +447,11 @@ public class COMP_042_to_045_HubCollectionChanges_Tests
         using (peers.BatchUpdate())
             peers.Move(1, 1);
         log.Should().BeEmpty("a same-index move does not dirty the batch");
+
+        var empty = Group(hub, "empty");
+        var emptyLog = Interleaved(hub, empty);
+        using (empty.BatchUpdate())
+            empty.Clear();
+        emptyLog.Should().BeEmpty("an empty clear does not dirty the batch");
     }
 }
