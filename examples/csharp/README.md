@@ -26,17 +26,17 @@ cd examples/csharp
 dotnet restore      # restores Examples.sln
 ```
 
----
+______________________________________________________________________
 
 ## 2. Example 1 — `console/HelloVMx/` (console)
 
 Minimal console demo. Demonstrates:
 
 1. Building a `ComponentVM<UserModel>` with the fluent builder.
-2. Subscribing to hub messages (`ConstructionStatusChangedMessage` and
+1. Subscribing to hub messages (`ConstructionStatusChangedMessage` and
    `PropertyChangedMessage`).
-3. The full lifecycle: construct → model mutations → destruct → dispose.
-4. The equality guard: setting the same model value emits **no** hub
+1. The full lifecycle: construct → model mutations → destruct → dispose.
+1. The equality guard: setting the same model value emits **no** hub
    message.
 
 Diagram:
@@ -52,8 +52,7 @@ dotnet run --project console/HelloVMx
 
 Cross-platform — runs anywhere the .NET SDK runs. The project targets
 **`net8.0`**. A host that has only a newer runtime (for example .NET 9, no
-.NET 8) fails at launch with `You must install or update .NET … 8.0.0 …
-was not found`. On such a host, roll forward to the installed major version:
+.NET 8) fails at launch with `You must install or update .NET … 8.0.0 … was not found`. On such a host, roll forward to the installed major version:
 
 ```bash
 DOTNET_ROLL_FORWARD=Major dotnet run --project console/HelloVMx
@@ -62,7 +61,12 @@ DOTNET_ROLL_FORWARD=Major dotnet run --project console/HelloVMx
 (The `avalonia/NotesShowcase` flagship also targets `net8.0` and needs the same
 roll-forward when only a newer runtime is present.)
 
----
+`console/AotHostCheck/` is not an app: the Linux CI job publishes it with
+NativeAOT and runs it. Locally, install `clang`, run
+`dotnet publish console/AotHostCheck/AotHostCheck.csproj -c Release -o aot-out`,
+then `./aot-out/AotHostCheck`.
+
+______________________________________________________________________
 
 ## 3. Example 2 — `wpf/TodoApp/` (WPF + MVVM)
 
@@ -117,7 +121,7 @@ that the view-model is disposed and collectable. The same Windows CI job runs
 it. To run it locally on Windows, use
 `dotnet run --project wpf/TodoAppHostCheck/TodoAppHostCheck.csproj`.
 
----
+______________________________________________________________________
 
 ## 4. Example 3 — `avalonia/NotesShowcase/` (Avalonia + MVVM, flagship)
 
@@ -150,7 +154,7 @@ for the project layout, feature-traceability table, and keyboard shortcuts.
 The canonical scenario contract is at
 [`../../spec/proposals/2026-05-29-notes-showcase-scenario.md`](../../spec/proposals/2026-05-29-notes-showcase-scenario.md).
 
----
+______________________________________________________________________
 
 ## 5. IDE workflow
 
@@ -164,8 +168,10 @@ examples/csharp/
 ├── Examples.sln
 ├── README.md              # this file
 ├── console/
-│   └── HelloVMx/
-│       └── HelloVMx.csproj
+│   ├── HelloVMx/
+│   │   └── HelloVMx.csproj
+│   └── AotHostCheck/      # CI check: NativeAOT publish of VMx
+│       └── AotHostCheck.csproj
 ├── wpf/
 │   ├── TodoApp/
 │   │   └── WpfTodoApp.csproj
