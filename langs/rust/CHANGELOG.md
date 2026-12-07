@@ -190,6 +190,9 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   model clones at most once without a callback or hinter, and `modeled_hint()` clones nothing
   without a hinter. The hinter no longer runs on an equal assignment (#2513).
 
+- Built-in commands and the relay commands' eligibility hubs are created on first read, so a
+  view-model that never reads them builds no command set and no hub (#2504).
+
 ### Removed
 
 - `NotificationVm::advance_by_ms` and `ConfirmationVm::advance_by_ms`. Advance

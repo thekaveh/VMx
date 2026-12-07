@@ -5,7 +5,7 @@
 use super::{
     catch_unwind, evaluate_command_predicate, lock, resume_unwind, spawn_worker, thread, Arc,
     AssertUnwindSafe, AsyncValue, AtomicBool, AtomicU64, Context, Future, Message, MessageHub,
-    Mutex, NullMessageHub, Ordering, Pin, Poll, Subscription, ThreadId, ValueStream,
+    Mutex, NullMessageHub, OnceLock, Ordering, Pin, Poll, Subscription, ThreadId, ValueStream,
     ValueSubscription, VmxError, VmxResult, Weak,
 };
 use crate::wait_for_graph::{waits, Resource};
@@ -327,23 +327,36 @@ type TriggerFilter = Arc<dyn Fn(&Message) -> bool + Send + Sync + 'static>;
 #[derive(Clone)]
 struct RelayCore {
     disposed: Arc<Mutex<bool>>,
-    can_execute_changed: MessageHub,
+    /// The eligibility hub. It is created on the first read, so a command that
+    /// is never read allocates no hub (#2504).
+    can_execute_changed: Arc<OnceLock<MessageHub>>,
     trigger_subscriptions: Arc<Mutex<Vec<Subscription>>>,
     sender_name: &'static str,
 }
 
 impl RelayCore {
-    fn new(
-        sender_name: &'static str,
-        can_execute_changed: MessageHub,
-        trigger_subscriptions: Vec<Subscription>,
-    ) -> Self {
+    fn new(sender_name: &'static str, trigger_subscriptions: Vec<Subscription>) -> Self {
         Self {
             disposed: Arc::new(Mutex::new(false)),
-            can_execute_changed,
+            can_execute_changed: Arc::new(OnceLock::new()),
             trigger_subscriptions: Arc::new(Mutex::new(trigger_subscriptions)),
             sender_name,
         }
+    }
+
+    /// Returns the eligibility hub, creating it on first use. A hub created
+    /// after disposal is disposed at once, so no reader keeps it open.
+    fn hub(&self) -> MessageHub {
+        let disposed = lock(&self.disposed);
+        let created = self.can_execute_changed.get().is_none();
+        let hub = self
+            .can_execute_changed
+            .get_or_init(MessageHub::new)
+            .clone();
+        if created && *disposed {
+            hub.dispose();
+        }
+        hub
     }
 
     fn is_disposed(&self) -> bool {
@@ -360,8 +373,9 @@ impl RelayCore {
         if self.is_disposed() {
             return;
         }
-        self.can_execute_changed
-            .send(can_execute_changed_message(0, self.sender_name));
+        if let Some(hub) = self.can_execute_changed.get() {
+            hub.send(can_execute_changed_message(0, self.sender_name));
+        }
     }
 
     /// Makes the core inert and disposes its hub. Returns `true` only for the
@@ -378,13 +392,17 @@ impl RelayCore {
             }
         };
         if should_dispose {
-            self.can_execute_changed
-                .send(can_execute_changed_message(0, self.sender_name));
+            let hub = self.can_execute_changed.get();
+            if let Some(hub) = hub {
+                hub.send(can_execute_changed_message(0, self.sender_name));
+            }
             // Release the trigger subscriptions outside the lock, so a
             // subscription's drop never runs while this mutex is held.
             let released = std::mem::take(&mut *lock(&self.trigger_subscriptions));
             drop(released);
-            self.can_execute_changed.dispose();
+            if let Some(hub) = hub {
+                hub.dispose();
+            }
         }
         should_dispose
     }
@@ -517,7 +535,7 @@ impl RelayCommand {
         Self {
             action,
             predicate: None,
-            core: RelayCore::new("RelayCommand", MessageHub::new(), Vec::new()),
+            core: RelayCore::new("RelayCommand", Vec::new()),
             error_stream,
         }
     }
@@ -546,7 +564,7 @@ impl RelayCommand {
 
     /// Returns the eligibility-change hub.
     pub fn can_execute_changed(&self) -> MessageHub {
-        self.core.can_execute_changed.clone()
+        self.core.hub()
     }
 
     /// Returns the stream of failed executions.
@@ -637,7 +655,7 @@ impl Command for RelayCommand {
     }
 
     fn can_execute_changed(&self) -> MessageHub {
-        self.core.can_execute_changed.clone()
+        self.core.hub()
     }
 }
 
@@ -665,7 +683,7 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
         Self {
             action: Some(RelayAction::exclusive(action)),
             predicate: None,
-            core: RelayCore::new("RelayCommandOf", MessageHub::new(), Vec::new()),
+            core: RelayCore::new("RelayCommandOf", Vec::new()),
         }
     }
 
@@ -680,7 +698,7 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
         Self {
             action: None,
             predicate: None,
-            core: RelayCore::new("RelayCommandOf", MessageHub::new(), Vec::new()),
+            core: RelayCore::new("RelayCommandOf", Vec::new()),
         }
     }
 
@@ -708,7 +726,7 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
 
     /// Returns the eligibility-change hub.
     pub fn can_execute_changed(&self) -> MessageHub {
-        self.core.can_execute_changed.clone()
+        self.core.hub()
     }
 
     /// Makes the command inert and disposes its eligibility-change hub.
@@ -750,7 +768,7 @@ impl<T: Clone + Send + 'static> CommandOf<T> for RelayCommandOf<T> {
     }
 
     fn can_execute_changed(&self) -> MessageHub {
-        self.core.can_execute_changed.clone()
+        self.core.hub()
     }
 }
 
@@ -818,7 +836,7 @@ impl<T: Clone + Send + 'static> RelayCommandOfBuilder<T> {
         let command = RelayCommandOf {
             action: self.action,
             predicate: self.predicate,
-            core: RelayCore::new("RelayCommandOf", MessageHub::new(), Vec::new()),
+            core: RelayCore::new("RelayCommandOf", Vec::new()),
         };
         // The subscriptions capture the disposal flag and the command's own
         // hub, never the command, so a trigger cannot keep the command alive.
@@ -827,7 +845,7 @@ impl<T: Clone + Send + 'static> RelayCommandOfBuilder<T> {
             .into_iter()
             .map(|(trigger, filter)| {
                 let disposed = command.core.disposed.clone();
-                let hub = command.core.can_execute_changed.clone();
+                let slot = command.core.can_execute_changed.clone();
                 trigger.subscribe(move |message| {
                     if let Some(filter) = &filter {
                         if !evaluate_command_predicate(|| filter(message)) {
@@ -835,7 +853,9 @@ impl<T: Clone + Send + 'static> RelayCommandOfBuilder<T> {
                         }
                     }
                     if !*lock(&disposed) {
-                        hub.send(can_execute_changed_message(0, "RelayCommandOf"));
+                        if let Some(hub) = slot.get() {
+                            hub.send(can_execute_changed_message(0, "RelayCommandOf"));
+                        }
                     }
                 })
             })
@@ -1537,26 +1557,29 @@ impl RelayCommandBuilder {
 
     /// Creates a command and attaches every configured trigger.
     pub fn build(self) -> RelayCommand {
-        let can_execute_changed = MessageHub::new();
+        let core = RelayCore::new("RelayCommand", Vec::new());
         let subscriptions = self
             .triggers
             .into_iter()
             .map(|(trigger, filter)| {
-                let hub = can_execute_changed.clone();
+                let slot = core.can_execute_changed.clone();
                 trigger.subscribe(move |message| {
                     if let Some(filter) = &filter {
                         if !evaluate_command_predicate(|| filter(message)) {
                             return;
                         }
                     }
-                    hub.send(can_execute_changed_message(0, "RelayCommand"));
+                    if let Some(hub) = slot.get() {
+                        hub.send(can_execute_changed_message(0, "RelayCommand"));
+                    }
                 })
             })
             .collect::<Vec<_>>();
+        *lock(&core.trigger_subscriptions) = subscriptions;
         RelayCommand {
             action: self.action,
             predicate: self.predicate,
-            core: RelayCore::new("RelayCommand", can_execute_changed, subscriptions),
+            core,
             error_stream: CommandErrorStream::new(),
         }
     }

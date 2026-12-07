@@ -9,7 +9,7 @@ use super::{
     TreeNode, TreeNodeRef, TreeStructureChange, TreeStructureChangedMessage, VmNode, VmxError,
     VmxResult, Weak, HIERARCHY_TOPOLOGY_GATE,
 };
-use crate::components::ComponentCommands;
+use crate::components::{ComponentCommands, LazyCommands};
 use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 
@@ -150,7 +150,8 @@ struct HierarchicalVmInner<M: Clone + PartialEq + Send + Sync + 'static, N: Send
     /// The inner component has no commands. The node's commands are in
     /// `commands`, and they reconstruct with the eager child cascade (#1853).
     component: ComponentVm<M>,
-    commands: ComponentCommands,
+    /// The node's commands, built on their first read (#2504).
+    commands: LazyCommands,
     node_data: N,
     children: Arc<Mutex<Option<HierChildren<M, N>>>>,
     materializing_children: Arc<(Mutex<ChildrenMaterializationState>, Condvar)>,
@@ -281,10 +282,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                     hub.clone(),
                     NullDispatcher::new(),
                 );
-                let commands = Self::build_commands(&component, this);
                 HierarchicalVmInner {
                     component,
-                    commands,
+                    commands: LazyCommands::default(),
                     node_data,
                     children: Arc::new(Mutex::new(None)),
                     materializing_children: Arc::new((
@@ -1104,6 +1104,13 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         ComponentCommands::with_liveness(&component.core, alive, reconstruct)
     }
 
+    /// Returns the node's command set, building it on the first read (#2504).
+    fn commands_set(&self) -> ComponentCommands {
+        self.inner.commands.get_or_build(|| {
+            Self::build_commands(&self.inner.component, &Arc::downgrade(&self.inner))
+        })
+    }
+
     /// Destructs this node. Its children are not destructed (spec/18 §3).
     pub fn destruct(&self) -> VmxResult<()> {
         self.inner.component.destruct()
@@ -1177,28 +1184,28 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
 
     /// Returns the stable command that selects this node through its parent.
     pub fn select_command(&self) -> RelayCommand {
-        self.inner.commands.select()
+        self.commands_set().select()
     }
 
     /// Returns the stable command that deselects this node through its parent.
     pub fn deselect_command(&self) -> RelayCommand {
-        self.inner.commands.deselect()
+        self.commands_set().deselect()
     }
 
     /// Returns the inert baseline next-sibling command.
     pub fn select_next_command(&self) -> RelayCommand {
-        self.inner.commands.select_next()
+        self.commands_set().select_next()
     }
 
     /// Returns the inert baseline previous-sibling command.
     pub fn select_previous_command(&self) -> RelayCommand {
-        self.inner.commands.select_previous()
+        self.commands_set().select_previous()
     }
 
     /// Returns the stable command that destructs and reconstructs this node,
     /// with the eager child cascade (#1853).
     pub fn reconstruct_command(&self) -> RelayCommand {
-        self.inner.commands.reconstruct()
+        self.commands_set().reconstruct()
     }
 
     /// Detaches materialized children so the factory runs on the next read.
