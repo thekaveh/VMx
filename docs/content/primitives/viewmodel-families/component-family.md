@@ -46,7 +46,9 @@ other VM.
 Important behavior from the spec:
 
 - `Model` changes publish only on real value change.
-- `ModeledHint` recomputes only when the model actually changes.
+- `ModeledHint` recomputes only when the model actually changes. The hint is computed
+  before `Model` changes, so a failing hinter leaves both unchanged, and a `"model"`
+  observer reads the new hint.
 - A model assignment that begins after disposal is inert before equality,
   retained-state mutation, hint recomputation, callbacks, or either
   notification channel. The previous model and hint remain readable.
@@ -365,7 +367,9 @@ When an assignment to the model is accepted, the `onModelChanged` callback
 runs, if one was passed when the VM was constructed or built. §6.2.3.4 lists
 the spelling in each flavor. It runs after the `model` notification, and after the
 `modeledHint` notification when the hint changed. It receives only the new
-model, not the previous one. See spec/05 §3.2 for the contract.
+model, not the previous one. An assignment made during the `model` notification
+supersedes the outer call, which then does not run the callback. See spec/05 §3.2 for
+the contract.
 
 It does not run for the initial model, for an equal assignment, for an
 assignment after disposal, or for an explicit republish (§6.2.3.5).

@@ -973,6 +973,27 @@ ______________________________________________________________________
 
 ## 8. CompositeVM (`COMP-NNN`)
 
+### CVM-013 — A modeled setter commits Model and ModeledHint together, then notifies
+
+**Given** a modeled leaf whose hinter returns `"hint:n"` for model `n`
+**When** a `"Model"` observer reads the model and the hint during an assignment of `2`
+**Then** it reads `(2, "hint:2")`
+**Given** the hinter fails for `3`
+**When** `Model` is assigned `3` from `2`
+**Then** the assignment raises, `Model` stays `2`, and `ModeledHint` stays `"hint:2"`
+**Given** a `"Model"` observer that assigns `3` when the model is `2`
+**When** `Model` is assigned `2` from `1`
+**Then** `Model` is `3`, `ModeledHint` is `"hint:3"`, and `OnModelChanged` ran once, with `3`
+**Given** a local `"Model"` handler that fails
+**When** `Model` is assigned `2`
+**Then** the assignment raises that failure after `ModeledHint` and `OnModelChanged`
+have run, and `OnModelChanged` ran with `2`
+
+TypeScript reports a local-handler failure through rxjs and does not raise it. Swift
+and Rust are unaffected.
+
+> Spec: `05-component-vm.md` §3, `05-component-vm.md` §3.2, ADR-0282.
+
 ### COMP-001 — Add emits CollectionChanged(action=Add)
 
 **Given** an empty `CompositeVM<VM>` in `Constructed` state

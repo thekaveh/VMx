@@ -976,3 +976,7 @@ later, in order. The C# members that `VMx.Notifications` calls stay internal and
 v3.30.0 also fixes batch attachment: a structural root that gains a parent hands its parked
 items to the new structural root, and a resent parked instance is reported once (ADR-0281,
 #1880, `HIER-047`, `HIER-048`).
+
+v3.30.0 also makes a modeled leaf's setter prepare the hint, commit `Model` and `ModeledHint`
+together, and then notify (ADR-0282, #1879, `CVM-013`). A failing hinter changes nothing, and a
+nested assignment supersedes the outer call's hint notification and callback.
