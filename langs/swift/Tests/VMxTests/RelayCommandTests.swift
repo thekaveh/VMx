@@ -1,7 +1,7 @@
 //
 // RelayCommand conformance tests.
 //
-// Claimed IDs: CMD-001..004, CMD-006, CMD-014..016, CMD-021, plus BLD-005 (additive triggers on
+// Claimed IDs: CMD-001..004, CMD-006, CMD-014..016, CMD-021, CMD-024, plus BLD-005 (additive triggers on
 // the command builder). CMD-005 (parameterized RelayCommandOf) and CMD-007
 // (truth-table fixture) are covered by RelayCommandOfTests /
 // RelayCommandTruthTableTests (Phase 3 Inc 4).
@@ -49,6 +49,16 @@ final class RelayCommandTests: XCTestCase {
         let cmd = RelayCommand.builder()
             .task {}
             .predicate { false }
+            .build()
+        XCTAssertFalse(cmd.canExecute())
+    }
+
+    /// CMD-024 — structural: the predicate is `() -> Bool`, so a Swift predicate cannot throw, and `canExecute()` is called without `try`.
+    func testCmd024PredicateCannotThrow() {
+        let predicate: () -> Bool = { false }
+        let cmd = RelayCommand.builder()
+            .task {}
+            .predicate(predicate)
             .build()
         XCTAssertFalse(cmd.canExecute())
     }

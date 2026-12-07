@@ -1004,3 +1004,5 @@ v3.30.0 also states the notification order of a deny (ADR-0290, #1772, `FORM-046
 v3.30.0 also states that strict mode gates only `ApproveCommand.CanExecute()`: an awaited approve on a valid, unchanged strict form invokes the persister (chapter 20 §9, ADR-0291, `FORM-009`). Every flavor already behaved this way.
 
 v3.30.0 also makes `Clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` a true no-op: no key-view, local or hub notification, and no batch `Reset` (ADR-0292, #1781, `COL-022`, `COMP-042`, `COMP-043`, `GRP-012`, `GRP-013`). Rust changes only `ObservableMultiDictionary`.
+
+v3.30.0 also makes a raising command predicate a MUST rule (`CanExecute` returns `false` and nothing propagates), makes the consumer the subject of the throwing cancellation option, names the dialog-service `Confirm` helpers in chapter 04 §9.1, and rewrites the §4.1 trigger recipe with `whenPropertyChanged` and a Rust hub form (ADR-0293, #1762, `CMD-024`).

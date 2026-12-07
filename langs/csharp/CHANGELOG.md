@@ -16,6 +16,8 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ### Added
 
+- `CMD-024` conformance test: a raising predicate makes `CanExecute` return `false` (ADR-0293).
+
 - `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
 
 - `FormVMBuilder<TM>.BuildWithSnapshotter()`, trim-safe (#1713). The `net8.0`

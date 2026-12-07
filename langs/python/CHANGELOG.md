@@ -14,6 +14,7 @@ below for them.
 
 ### Added
 
+- `CMD-024` conformance test: a raising predicate makes `CanExecute` return `false` (ADR-0293).
 - `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).

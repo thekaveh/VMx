@@ -53,6 +53,7 @@ fn relay_command_can_execute_returns_predicate_result() {
         .can_execute());
 }
 
+/// CMD-024 — a panicking predicate makes can_execute return false
 #[test]
 fn command_predicate_panics_map_to_not_executable() {
     let relay = RelayCommand::noop().with_can_execute(|| panic!("relay predicate"));

@@ -826,6 +826,17 @@ ______________________________________________________________________
 
 > Spec: `04-commands.md §10.2`, `03-messages.md §3.6`, ADR-0276.
 
+### CMD-024 — a raising predicate makes `CanExecute` return false
+
+**Given** a `RelayCommand` built with a predicate that raises (Rust: panics)
+**When** `command.CanExecute()` is called
+**Then** it returns `false`
+**And** the caller receives no exception
+**And** Swift, whose predicate is `() -> Bool` and cannot throw, asserts that
+structure
+
+> Spec: `04-commands.md` §2, ADR-0293.
+
 ### CVM-001 — Construct emits ConstructionStatusChangedMessage(Constructed)
 
 **Given** a `ComponentVM<M>` in `Destructed` state

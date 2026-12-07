@@ -27,8 +27,9 @@ A command is built with an optional `predicate` (`() -> bool` or `(T) -> bool`):
 
 - If `predicate` is null/absent, `CanExecute` returns `true` unconditionally.
 - If `predicate` is present, `CanExecute` returns its result.
-- The predicate MUST NOT raise. If it does, the language flavor MAY treat the result
-  as `false` (defensive) but MUST NOT propagate the exception to the caller.
+- The predicate MUST NOT raise. If it does, `CanExecute` MUST return `false`
+  and MUST NOT propagate the exception to the caller (ADR-0293, `CMD-024`). A
+  Swift predicate is `() -> Bool` and cannot throw.
 
 ## 3. Task semantics
 
@@ -66,34 +67,41 @@ does not stop the run (chapter 03 §3.6, `CMD-023`).
 ### 4.1 Recipe: trigger from a hub property change
 
 A common pattern is firing `CanExecuteChanged` whenever a specific ViewModel
-property changes. Compose the hub's `Messages` stream (or the per-flavor
-`PropertyValueChangedMessagesFor` convenience helper) as the trigger:
+property changes. Use `whenPropertyChanged` (chapter 03 §7.2, ADR-0050) as the
+trigger; it emits each `PropertyChangedMessage` that the given sender publishes
+for the given property:
 
 ```
-# C# — filter the hub stream and project to Unit. VMs publish
-# PropertyChangedMessage<IComponentVM>, so match the covariant interface.
-hub.Messages
-   .OfType<IPropertyChangedMessage<IComponentVM>>()
-   .Where(m => ReferenceEquals(m.Sender, this) && m.PropertyName == nameof(IsValid))
-   .Select(_ => Unit.Default)
+# C# — Triggers takes IObservable<Unit>
+hub.WhenPropertyChanged(this, nameof(IsValid)).Select(_ => Unit.Default)
 
 # Python — triggers accept Observable[object]; any emission suffices
-hub.messages.pipe(
-    ops.filter(lambda m: isinstance(m, PropertyChangedMessage)
-                         and m.sender is self
-                         and m.property_name == "is_valid")
-)
+when_property_changed(hub, self, "is_valid")
 
-# TypeScript — same idea
-hub.messages.pipe(
-    filter(m => m instanceof PropertyChangedMessage
-             && m.sender === this
-             && m.propertyName === "isValid"),
-)
+# TypeScript — triggers accept Observable<unknown>
+whenPropertyChanged(hub, this, "isValid")
+
+# Swift — triggers take AnyPublisher<Void, Never>
+hub.whenPropertyChanged(self, "isValid").map { _ in () }.eraseToAnyPublisher()
 ```
 
-No new helper is needed — the existing `triggers` parameter and the
-`Messages`/`messages` stream compose naturally.
+Rust has no `whenPropertyChanged`, and a Rust trigger is a `MessageHub` (§4).
+Subscribe to the hub and forward each matching message to a trigger hub.
+`vm_id` is the sender id of the view-model. Keep the returned `Subscription`:
+dropping it ends the forwarding.
+
+```rust
+let trigger = MessageHub::new();
+let forward = trigger.clone();
+let subscription = hub.subscribe(move |message| {
+    if let Message::PropertyChanged(changed) = message {
+        if changed.sender_id == vm_id && changed.property_name == "is_valid" {
+            forward.send(message.clone());
+        }
+    }
+});
+let command = RelayCommand::builder().action(|| {}).trigger(trigger).build();
+```
 
 ### 4.2 Recipe: selection-driven `CanExecute` (spec v3, ADR-0049)
 
@@ -442,6 +450,15 @@ ship `confirm` as a free function that takes the command first; Rust ships it as
 a method. See ADR-0009
 §"Fluent `Confirm` overload with `INotificationHub`".
 
+**Dialog-service form (ADR-0029, chapter 19 §8, `DIA-008`).** Four flavors
+also ship a helper that builds the delegate from a dialog service. It is
+equivalent to `cmd.Confirm(() => dialogService.Confirm(prompt))`: C#
+`cmd.Confirm(dialogService, prompt)`, an overload of `Confirm`; Python
+`confirm_with_dialog_service(command, dialog_service, prompt)`; TypeScript
+`confirmWithDialogService(command, dialogService, prompt)`; Swift
+`confirmWithDialogService(command, dialog, prompt)`. Rust has none: write
+`command.confirm(move || service.confirm(prompt, None))`.
+
 ### 9.2 `PrecedeWith(other)`
 
 ```
@@ -544,7 +561,9 @@ cancel rather than surfacing an `OperationCanceledException` (C#) /
 non-executing state (`IsExecuting == false`, `CanExecute == true` once any
 predicate again permits it).
 
-A flavor MAY opt into a **throwing mode** (the builder's `ThrowOnCancel()`):
+A consumer MAY opt into a **throwing mode** with the builder's `ThrowOnCancel()`
+(`throw_on_cancel` in Python and Rust, `throwOnCancel` in TypeScript and Swift;
+ADR-0293):
 when enabled, a cancelled `ExecuteAsync` surfaces the flavor's cancellation
 exception to the awaiter instead of completing normally. This mirrors the
 `DIA-007` opt-in clause: non-throwing is the default, throwing is explicitly
@@ -604,6 +623,7 @@ behavior of each ID.
 | `CMD-021`                          | §4 failing `CanExecuteChanged` handlers (ADR-0191)                    |
 | `CMD-022`                          | §10.2 in-flight state until the body ends (ADR-0267)                  |
 | `CMD-023`                          | §10.2 a failing start observer does not cancel the run (ADR-0276)     |
+| `CMD-024`                          | §2 raising predicate (ADR-0293)                                       |
 | `CMDD-001`..`CMDD-003`, `CMDD-020` | §8.1 `CompositeCommand` (ADR-0269)                                    |
 | `CMDD-004`..`CMDD-006`             | §8.2 `DecoratorCommand`                                               |
 | `CMDD-007`..`CMDD-009`             | §8.3 `ConfirmationDecoratorCommand`                                   |

@@ -45,6 +45,20 @@ public class CommandConformanceTests
         cmd.CanExecute(null).Should().BeFalse("predicate returns false → CanExecute is false");
     }
 
+    // CMD-024 — a raising predicate makes CanExecute return false.
+    [Fact, Trait("Conformance", "CMD-024")]
+    public void CMD_024_Raising_Predicate_CanExecute_Returns_False()
+    {
+        var cmd = RelayCommand.Builder()
+            .Predicate(() => throw new InvalidOperationException("boom"))
+            .Build();
+
+        // Must not propagate — returns false defensively.
+        var act = () => cmd.CanExecute(null);
+        act.Should().NotThrow();
+        cmd.CanExecute(null).Should().BeFalse("throwing predicate is treated as false");
+    }
+
     // CMD-004 — Trigger emission fires CanExecuteChanged.
     [Fact, Trait("Conformance", "CMD-004")]
     public void CMD_004_Trigger_Emission_Fires_CanExecuteChanged()

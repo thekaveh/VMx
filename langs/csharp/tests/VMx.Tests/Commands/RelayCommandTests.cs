@@ -150,19 +150,6 @@ public class RelayCommandTests
     }
 
     [Fact]
-    public void Predicate_That_Throws_CanExecute_Returns_False()
-    {
-        var cmd = RelayCommand.Builder()
-            .Predicate(() => throw new InvalidOperationException("boom"))
-            .Build();
-
-        // Must not propagate — returns false defensively.
-        var act = () => cmd.CanExecute(null);
-        act.Should().NotThrow();
-        cmd.CanExecute(null).Should().BeFalse("throwing predicate is treated as false");
-    }
-
-    [Fact]
     public void Builder_Setter_Returns_New_Instance_BLD001()
     {
         var b1 = RelayCommand.Builder();
