@@ -712,6 +712,13 @@ and why option B was chosen over the other options.
 Rust triggers are hubs (spec 04 §4), so Rust adds `trigger_when(hub, filter)` where the other
 flavors filter a trigger observable with an operator (#2512).
 
+### 2.40 Rust `replace_model`
+
+Rust reads the model by clone under a lock, so `ComponentVm` and `ForwardingComponentVm` add
+`replace_model`, which returns the previous model; the other flavors read the stored model by
+property access, so they need no call (#2513). The Rust hinter also no longer runs on an equal
+assignment, as in the other four flavors.
+
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.

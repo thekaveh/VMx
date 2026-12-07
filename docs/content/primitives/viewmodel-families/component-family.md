@@ -61,17 +61,18 @@ Important behavior from the spec:
 
 ## 6.2.3.4. Cross-Language Surface
 
-| Concept               | C#                       | Python                     | TypeScript                 | Swift                      | Rust                     |
-| --------------------- | ------------------------ | -------------------------- | -------------------------- | -------------------------- | ------------------------ |
-| Unmodeled leaf        | `ComponentVM`            | `ComponentVM`              | `ComponentVM`              | `ComponentVM`              | `ComponentVm`            |
-| Modeled leaf          | `ComponentVM<M>`         | `ComponentVMOf[M]`         | `ComponentVMOf<M>`         | `ComponentVMOf<M>`         | `ComponentVm<M>`         |
-| Readonly leaf         | `ReadonlyComponentVM<M>` | `ReadonlyComponentVMOf[M]` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVm<M>` |
-| Builder entry         | `Builder()`              | `builder()`                | `builder()`                | `builder()`                | `builder()`              |
-| Property channel      | `INotifyPropertyChanged` | `property_changed`         | `propertyChanged`          | `propertyChanged`          | `property_changed()`     |
-| Shared hub            | `Hub`                    | `hub`                      | `hub`                      | `hub`                      | `hub()`                  |
-| Own until dispose     | `Own(...)`               | `_own(...)`                | `own(...)`                 | `own(...)`                 | `own(...)`               |
-| Republish model       | `RepublishModel()`       | `republish_model()`        | `republishModel()`         | `republishModel()`         | `republish_model()`      |
-| Model-change callback | `OnModelChanged(...)`    | `on_model_changed(...)`    | `onModelChanged(...)`      | `onModelChanged(...)`      | `on_model_changed(...)`  |
+| Concept                              | C#                       | Python                     | TypeScript                 | Swift                      | Rust                     |
+| ------------------------------------ | ------------------------ | -------------------------- | -------------------------- | -------------------------- | ------------------------ |
+| Unmodeled leaf                       | `ComponentVM`            | `ComponentVM`              | `ComponentVM`              | `ComponentVM`              | `ComponentVm`            |
+| Modeled leaf                         | `ComponentVM<M>`         | `ComponentVMOf[M]`         | `ComponentVMOf<M>`         | `ComponentVMOf<M>`         | `ComponentVm<M>`         |
+| Readonly leaf                        | `ReadonlyComponentVM<M>` | `ReadonlyComponentVMOf[M]` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVm<M>` |
+| Builder entry                        | `Builder()`              | `builder()`                | `builder()`                | `builder()`                | `builder()`              |
+| Property channel                     | `INotifyPropertyChanged` | `property_changed`         | `propertyChanged`          | `propertyChanged`          | `property_changed()`     |
+| Shared hub                           | `Hub`                    | `hub`                      | `hub`                      | `hub`                      | `hub()`                  |
+| Own until dispose                    | `Own(...)`               | `_own(...)`                | `own(...)`                 | `own(...)`                 | `own(...)`               |
+| Republish model                      | `RepublishModel()`       | `republish_model()`        | `republishModel()`         | `republishModel()`         | `republish_model()`      |
+| Model-change callback                | `OnModelChanged(...)`    | `on_model_changed(...)`    | `onModelChanged(...)`      | `onModelChanged(...)`      | `on_model_changed(...)`  |
+| Assign and return the previous model | —                        | —                          | —                          | —                          | `replace_model(...)`     |
 
 ## 6.2.3.5. Explicitly Republishing The Retained Model
 
@@ -404,6 +405,8 @@ on the flavor:
 - **Rust** has no subclassing. A Rust type wraps a `ComponentVm` and sets
   `on_model_changed` on its builder. The callback receives the new model by
   reference.
+  To compare the previous model, call `replace_model`, which returns it (`None`
+  when the assignment was inert).
 
 The TypeScript example below reads a `#private` field in its callback. The
 field is assigned after `super()` returns, and the callback runs on each later

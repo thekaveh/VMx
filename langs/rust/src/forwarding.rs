@@ -164,6 +164,15 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
         }
     }
 
+    /// Replaces the wrapped component's model and returns the model it replaced when
+    /// the assignment took effect (see [`ComponentVm::replace_model`]).
+    pub fn replace_model(&self, model: M) -> Option<M> {
+        match &self.inner {
+            ForwardingComponentInner::Component(inner) => inner.replace_model(model),
+            ForwardingComponentInner::Forwarding(inner) => inner.replace_model(model),
+        }
+    }
+
     /// Republishes the wrapped component's retained model notification.
     pub fn republish_model(&self) {
         match &self.inner {

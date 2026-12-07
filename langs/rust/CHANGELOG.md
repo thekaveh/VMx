@@ -127,6 +127,9 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   gain inherent `can_execute()` and `execute()`, so a `use vmx::Command` that only those
   calls need now warns as unused (#2512).
 
+- `ComponentVm::replace_model` and `ForwardingComponentVm::replace_model` set the model and
+  return the model it replaced when the assignment took effect (#2513).
+
 ### Changed
 
 - A trigger emission of `RelayCommand` now names the sender `RelayCommand`, as a raise does (was `RelayCommandBuilder`). `RelayCommand` and `RelayCommandOf` share one internal core, and the `can_execute_changed` message is built in one function (#1932).
@@ -182,6 +185,10 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   after a membership change. They send only the `CollectionChangedMessage`, as
   the other flavors do; read `len()` after the change. `ObservableList::with_hub`
   still sends both messages (ADR-0298, #2505).
+
+- `ComponentVm` reads the model with fewer clones: an equal assignment clones once, a changed
+  model clones at most once without a callback or hinter, and `modeled_hint()` clones nothing
+  without a hinter. The hinter no longer runs on an equal assignment (#2513).
 
 ### Removed
 
