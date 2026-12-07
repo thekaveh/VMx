@@ -300,6 +300,29 @@ describe("FORM-009", () => {
     const nonStrict = makeFormVM(initial);
     expect(nonStrict.approveCommand.canExecute()).toBe(true);
   });
+
+  it("Strict mode does not gate approveAsync on a clean valid form", async () => {
+    const initial = makeModel("Alice", 1);
+    const persisted: IModel[] = [];
+    const sut = new FormVM<IModel>({
+      initial,
+      persister: (m) => {
+        persisted.push(m);
+        return Promise.resolve();
+      },
+      strict: true,
+    });
+
+    // Clean and strict → the Save command is disabled.
+    expect(sut.isDirty).toBe(false);
+    expect(sut.approveCommand.canExecute()).toBe(false);
+
+    // A direct awaited approve is not gated by strict mode (spec/20 §5.3, §9).
+    await sut.approveAsync();
+
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]).toEqual(initial);
+  });
 });
 
 // ---------------------------------------------------------------------------

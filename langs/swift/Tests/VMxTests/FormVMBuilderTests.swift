@@ -71,6 +71,24 @@ final class FormVMBuilderTests: XCTestCase {
         nonStrict.dispose()
     }
 
+    /// FORM-009 — strict mode does not gate approveAsync.
+    func testForm009_strictModeDoesNotGateApproveAsync() async throws {
+        let recorder = PersistRecorder()
+        let initial = TestModel(name: "Alice", value: 1)
+        let sut = FormVM(initial: initial, persister: recorder.persister, strict: true)
+        XCTAssertFalse(sut.isDirty, "form should be clean at construction")
+        XCTAssertFalse(sut.approveCommand.canExecute(),
+                       "strict form: canExecute must be false when isDirty == false")
+
+        // A direct awaited approve is not gated by strict mode (spec/20 §5.3, §9).
+        try await sut.approveAsync()
+
+        XCTAssertEqual(recorder.calls, [initial],
+                       "persister must be invoked exactly once with the initial model")
+
+        sut.dispose()
+    }
+
     // ── FORM-010 ──────────────────────────────────────────────────────────────
 
     /// FORM-010 — confirm-guarded deny: ConfirmationDecoratorCommand over denyCommand

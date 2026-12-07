@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
+
 - `NOTIF-024` conformance test: a `Post` from inside a `Pending` subscriber returns before its snapshot is delivered (#1877).
 
 - `EXP-009` conformance test: a failing change subscriber does not stop the expansion command triggers (ADR-0275).

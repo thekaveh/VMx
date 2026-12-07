@@ -247,6 +247,28 @@ public class FORM_001_to_010_FormVM_Tests
         nonStrict.ApproveCommand.CanExecute(null).Should().BeTrue("non-strict: can approve even when not dirty");
     }
 
+    /// <summary>FORM-009: Strict mode gates only the Save command; a direct ApproveAsync on a clean valid strict form persists.</summary>
+    [Fact]
+    [Trait("Conformance", "FORM-009")]
+    public async Task FORM_009_Strict_Mode_Does_Not_Gate_ApproveAsync()
+    {
+        var initial = new Model("Alice", 1);
+        var persisted = new List<Model>();
+        using var sut = new FormVM<Model>(
+            initial,
+            m => { persisted.Add(m); return Task.CompletedTask; },
+            strict: true);
+
+        // Clean and strict → the Save command is disabled.
+        sut.IsDirty.Should().BeFalse();
+        sut.ApproveCommand.CanExecute(null).Should().BeFalse("strict: not dirty → Save is disabled");
+
+        // A direct awaited approve is not gated by strict mode (spec/20 §5.3, §9).
+        await sut.ApproveAsync();
+
+        persisted.Should().ContainSingle().Which.Should().Be(initial, "the persister is invoked once with the initial model");
+    }
+
     // ── FORM-010 ──────────────────────────────────────────────────────────────
 
     /// <summary>FORM-010: Integration with IDialogService.Confirm — confirm guard prevents revert on false.</summary>
