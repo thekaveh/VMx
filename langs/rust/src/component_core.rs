@@ -104,6 +104,10 @@ struct ComponentCoreInner<D: Dispatcher> {
     /// the public hub, so it adds no `Message` variant.
     selection_inputs: MessageHub,
     property_changed: PropertyChangedStream,
+    /// Local trigger fired after each published construction status (#1608).
+    /// The built-in commands refresh from it instead of the hub, so they add no
+    /// hub subscriber. It is disposed with `property_changed`.
+    status_trigger: PropertyChangedStream,
     background_errors: LifecycleErrorStream,
     foreground: D,
     background: bool,
@@ -189,6 +193,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                 hub,
                 selection_inputs: MessageHub::new(),
                 property_changed: PropertyChangedStream::default(),
+                status_trigger: PropertyChangedStream::default(),
                 background_errors: LifecycleErrorStream::new(),
                 foreground: dispatcher,
                 background: false,
@@ -410,6 +415,7 @@ impl<D: Dispatcher> ComponentCore<D> {
         });
         if published {
             self.raise_status_properties();
+            self.status_trigger().notify("status");
         }
         result
     }
@@ -1142,6 +1148,7 @@ impl<D: Dispatcher> ComponentCore<D> {
         if operation == LifecycleOperation::Dispose {
             self.dispose_owned();
             self.property_changed_stream().dispose();
+            self.status_trigger().dispose();
             self.background_errors().dispose();
             self.complete_disposal();
             let mut inner = lock(&self.inner);
@@ -1243,12 +1250,13 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     fn finish_deferred_core_disposal(&self) -> VmxResult<()> {
-        let (cascade, hook, property_changed, background_errors) = {
+        let (cascade, hook, property_changed, status_trigger, background_errors) = {
             let mut inner = lock(&self.inner);
             (
                 inner.disposal_cascade.take(),
                 inner.on_dispose.clone(),
                 inner.property_changed.clone(),
+                inner.status_trigger.clone(),
                 inner.background_errors.clone(),
             )
         };
@@ -1260,6 +1268,7 @@ impl<D: Dispatcher> ComponentCore<D> {
         }));
         self.dispose_owned();
         property_changed.dispose();
+        status_trigger.dispose();
         background_errors.dispose();
         self.complete_disposal();
         if cascade_failure.is_some() {
@@ -2617,6 +2626,12 @@ impl<D: Dispatcher> ComponentCore<D> {
 
     pub(crate) fn property_changed_stream(&self) -> PropertyChangedStream {
         lock(&self.inner).property_changed.clone()
+    }
+
+    /// The local trigger that built-in commands subscribe to. It fires after
+    /// each published construction status, and never through the hub (#1608).
+    pub(crate) fn status_trigger(&self) -> PropertyChangedStream {
+        lock(&self.inner).status_trigger.clone()
     }
 
     pub(crate) fn notify_property_changed(&self, property_name: impl Into<String>) {

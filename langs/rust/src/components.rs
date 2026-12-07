@@ -4,8 +4,8 @@
 
 use super::{
     clone_locked, fmt, lock, retain_first_failure, Arc, ComponentCore, ConstructionStatus,
-    Dispatcher, LifecycleOperation, Message, MessageHub, ModelHint, Mutex, NullDispatcher,
-    RelayCommand, Subscription, TreeNode, VmNode, VmxError, VmxResult,
+    Dispatcher, LifecycleOperation, MessageHub, ModelHint, Mutex, NullDispatcher,
+    PropertyChangedSubscription, RelayCommand, Subscription, TreeNode, VmNode, VmxError, VmxResult,
 };
 use std::any::Any;
 use std::cell::RefCell;
@@ -40,7 +40,7 @@ pub(crate) struct ComponentCommands {
     select_next: RelayCommand,
     select_previous: RelayCommand,
     reconstruct: RelayCommand,
-    status_subscription: Arc<Subscription>,
+    status_subscription: Arc<PropertyChangedSubscription>,
     selection_subscription: Arc<Subscription>,
 }
 
@@ -86,8 +86,10 @@ impl ComponentCommands {
         };
         let select_next = RelayCommand::noop().with_can_execute(|| false);
         let select_previous = RelayCommand::noop().with_can_execute(|| false);
+        // The commands refresh from the core's VM-local status trigger, which
+        // fires after each published status (#1608). A shared hub therefore
+        // gains no subscriber per command set, and a null hub still refreshes.
         let status_subscription = {
-            let sender_id = core.id();
             let commands = [
                 select.clone(),
                 deselect.clone(),
@@ -95,14 +97,9 @@ impl ComponentCommands {
                 select_previous.clone(),
                 reconstruct.clone(),
             ];
-            Arc::new(core.hub().subscribe(move |message| {
-                if matches!(
-                    message,
-                    Message::ConstructionStatusChanged(change) if change.sender_id == sender_id
-                ) {
-                    for command in &commands {
-                        command.raise_can_execute_changed();
-                    }
+            Arc::new(core.status_trigger().subscribe(move |_property| {
+                for command in &commands {
+                    command.raise_can_execute_changed();
                 }
             }))
         };

@@ -89,6 +89,7 @@ line up the same workload across reports without comparing their numbers.
 | `hub.observer/recorder` (Rust)                  | A `MessageRecorder` of capacity 1,024 attached (ADR-0141).                                                  |
 | `hub.batch/size=100`, `1000`                    | Bursts of 100 or 1,000 sends inside one `batch` transaction, one subscriber.                                |
 | `property.set`                                  | Assign a new model to a component view-model whose hub has one subscriber.                                  |
+| `property.set/idle_components=1000` (Rust)      | The `property.set` workload with 1,000 idle component view-models on the same hub.                          |
 | `collection.push/size=…`                        | Fill an observable list to 1,000, 10,000, or 100,000 items by appending.                                    |
 | `collection.insert0/size=…`                     | Fill a list to 1,000 or 10,000 items by inserting at the front.                                             |
 | `lifecycle.construct_dispose`                   | Build, construct, and dispose a component view-model on a shared hub.                                       |
