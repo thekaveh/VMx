@@ -13,7 +13,7 @@ use super::{
     VmNode, VmxError, VmxResult,
 };
 use crate::collections::into_item;
-use crate::components::ComponentCommands;
+use crate::components::{BuilderLifecycleHook, ComponentCommands};
 use crate::selection_inputs::membership_section;
 use crate::{TreeNode, TreeNodeRef};
 
@@ -1224,6 +1224,8 @@ pub struct GroupVmBuilder<T: VmNode, D: Dispatcher = NullDispatcher> {
     children: Option<ChildrenFactory<T>>,
     auto_construct_on_add: bool,
     destruct_order: ChildOrder,
+    on_construct: Option<BuilderLifecycleHook>,
+    on_destruct: Option<BuilderLifecycleHook>,
 }
 
 impl<T: VmNode> Default for GroupVmBuilder<T, NullDispatcher> {
@@ -1236,6 +1238,8 @@ impl<T: VmNode> Default for GroupVmBuilder<T, NullDispatcher> {
             children: None,
             auto_construct_on_add: false,
             destruct_order: ChildOrder::Insertion,
+            on_construct: None,
+            on_destruct: None,
         }
     }
 }
@@ -1284,6 +1288,26 @@ impl<T: VmNode, D: Dispatcher> GroupVmBuilder<T, D> {
 
     /// Validates the configuration and creates the group.
     ///
+    /// Sets the optional construction hook (spec/10 §4). `build()` installs it
+    /// with [`GroupVm::on_construct`]; clones of this builder share it.
+    pub fn on_construct<F>(mut self, hook: F) -> Self
+    where
+        F: FnMut() -> VmxResult<()> + Send + 'static,
+    {
+        self.on_construct = Some(Arc::new(Mutex::new(hook)));
+        self
+    }
+
+    /// Sets the optional destruction hook (spec/10 §4). `build()` installs it
+    /// with [`GroupVm::on_destruct`]; clones of this builder share it.
+    pub fn on_destruct<F>(mut self, hook: F) -> Self
+    where
+        F: FnMut() -> VmxResult<()> + Send + 'static,
+    {
+        self.on_destruct = Some(Arc::new(Mutex::new(hook)));
+        self
+    }
+
     /// The built group has no children. Its first `construct()` calls the
     /// children factory once and attaches the result atomically before the
     /// group's construct walk (spec/07 §3, ADR-0204); a factory error such as
@@ -1306,6 +1330,12 @@ impl<T: VmNode, D: Dispatcher> GroupVmBuilder<T, D> {
             vm.core.set_hint(hint);
         }
         vm.set_auto_construct_on_add(self.auto_construct_on_add);
+        if let Some(hook) = self.on_construct {
+            vm.on_construct(move || (*lock(&hook))());
+        }
+        if let Some(hook) = self.on_destruct {
+            vm.on_destruct(move || (*lock(&hook))());
+        }
         *lock(&vm.population) = Some(children);
         Ok(vm)
     }

@@ -1848,20 +1848,18 @@ fn on_current_changed_fires_after_current_changes() {
 fn initial_current_selector_invokes_on_current_changed_once() {
     let (a, b, c) = (child("a"), child("b"), child("c"));
     let children = vec![a.clone(), b, c];
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let seen = observed.clone();
     let composite = vmx::CompositeVm::builder()
         .name("root")
         .services(MessageHub::new(), NullDispatcher::new())
         .children(move || children.clone())
         .current(|items: Vec<Child>| items.first().cloned())
+        .on_current_changed(move |current| {
+            seen.lock().unwrap().push(current.map(|vm| vm.name()));
+        })
         .build()
         .unwrap();
-    // Rust's builder has no `on_current_changed`; registering on the built,
-    // still-Destructed composite is the equivalent configuration point.
-    let observed = Arc::new(Mutex::new(Vec::new()));
-    let seen = observed.clone();
-    composite.on_current_changed(move |current| {
-        seen.lock().unwrap().push(current.map(|vm| vm.name()));
-    });
 
     composite.construct().unwrap();
 
@@ -1870,6 +1868,35 @@ fn initial_current_selector_invokes_on_current_changed_once() {
         vec![Some("a".to_string())]
     );
     assert_eq!(composite.current(), Some(a));
+}
+
+/// COMP-026 — the modeled builder accepts OnCurrentChanged.
+#[test]
+fn modeled_builder_on_current_changed_reports_the_initial_selection() {
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let seen = observed.clone();
+    let modeled = vmx::ModeledCompositeVm::builder()
+        .name("modeled")
+        .services(MessageHub::new(), NullDispatcher::new())
+        .children_models(|| vec![1, 2])
+        .child_model_to_child_view_model(|model| {
+            vmx::ComponentVm::with_model(
+                format!("child-{model}"),
+                model,
+                MessageHub::new(),
+                NullDispatcher::new(),
+            )
+        })
+        .current(|items| items.first().cloned())
+        .on_current_changed(move |current| {
+            seen.lock().unwrap().push(current.map(|vm| vm.model()));
+        })
+        .build()
+        .unwrap();
+
+    modeled.construct().unwrap();
+
+    assert_eq!(observed.lock().unwrap().clone(), vec![Some(1)]);
 }
 
 /// COMP-026 — opposing callbacks selecting across two composites do not deadlock.

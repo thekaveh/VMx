@@ -1684,6 +1684,7 @@ pub struct HierarchicalVmBuilder<
     children_factory: Option<HierChildrenFactory<M, N>>,
     hub: Option<MessageHub>,
     hint: Option<String>,
+    name: Option<String>,
     eager_children: bool,
 }
 
@@ -1712,6 +1713,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static>
             children_factory: None,
             hub: None,
             hint: Some(String::new()),
+            name: None,
             eager_children: false,
         }
     }
@@ -1749,6 +1751,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static>
         self
     }
 
+    /// Sets the optional name of the root node. The default is `"HierarchicalVm"`.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
     /// Controls whether construction eagerly materializes and constructs this
     /// node's children.
     ///
@@ -1772,7 +1780,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static>
             .ok_or_else(|| VmxError::BuilderValidation("services are required".to_string()))?;
         let node_data = self.node_data;
         let node = HierarchicalVm::with_node_data(
-            "HierarchicalVm",
+            self.name.unwrap_or_else(|| "HierarchicalVm".to_string()),
             model,
             node_data,
             move |parent| factory(parent),

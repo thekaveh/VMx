@@ -453,3 +453,68 @@ fn unmodeled_component_builder_requires_only_name_and_services() {
         .unwrap();
     assert_eq!(readonly.name(), "readonly");
 }
+
+fn count() -> Arc<Mutex<usize>> {
+    Arc::new(Mutex::new(0))
+}
+
+fn counting(count: &Arc<Mutex<usize>>) -> impl FnMut() -> vmx::VmxResult<()> + Send + 'static {
+    let count = count.clone();
+    move || {
+        *count.lock().unwrap() += 1;
+        Ok(())
+    }
+}
+
+#[test]
+fn container_builders_install_lifecycle_hooks() {
+    let (composite_constructs, composite_destructs) = (count(), count());
+    let composite = CompositeVm::builder()
+        .name("composite")
+        .services(MessageHub::new(), NullDispatcher::new())
+        .children(Vec::<Child>::new)
+        .on_construct(counting(&composite_constructs))
+        .on_destruct(counting(&composite_destructs))
+        .build()
+        .unwrap();
+    composite.construct().unwrap();
+    composite.destruct().unwrap();
+    assert_eq!(*composite_constructs.lock().unwrap(), 1);
+    assert_eq!(*composite_destructs.lock().unwrap(), 1);
+
+    let (modeled_constructs, modeled_destructs) = (count(), count());
+    let modeled = vmx::ModeledCompositeVm::builder()
+        .name("modeled")
+        .services(MessageHub::new(), NullDispatcher::new())
+        .children_models(Vec::<i32>::new)
+        .child_model_to_child_view_model(|model: i32| {
+            ComponentVm::with_model(
+                format!("child-{model}"),
+                model,
+                MessageHub::new(),
+                NullDispatcher::new(),
+            )
+        })
+        .on_construct(counting(&modeled_constructs))
+        .on_destruct(counting(&modeled_destructs))
+        .build()
+        .unwrap();
+    modeled.construct().unwrap();
+    modeled.destruct().unwrap();
+    assert_eq!(*modeled_constructs.lock().unwrap(), 1);
+    assert_eq!(*modeled_destructs.lock().unwrap(), 1);
+
+    let (group_constructs, group_destructs) = (count(), count());
+    let group = GroupVm::builder()
+        .name("group")
+        .services(MessageHub::new(), NullDispatcher::new())
+        .children(Vec::<Child>::new)
+        .on_construct(counting(&group_constructs))
+        .on_destruct(counting(&group_destructs))
+        .build()
+        .unwrap();
+    group.construct().unwrap();
+    group.destruct().unwrap();
+    assert_eq!(*group_constructs.lock().unwrap(), 1);
+    assert_eq!(*group_destructs.lock().unwrap(), 1);
+}

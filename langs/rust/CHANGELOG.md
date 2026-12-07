@@ -85,6 +85,9 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   expansion, command and lifecycle operations, implements `VmCollection` and
   `SelectableVmCollection`, and adds `as_composite()` for the filter, pager and
   forwarding decorator constructors (#1603).
+- `CompositeVmBuilder`, `ModeledCompositeVmBuilder` and `GroupVmBuilder` gain
+  `on_construct` and `on_destruct` steps; both composite builders gain
+  `on_current_changed`; `HierarchicalVmBuilder` gains `name` (#2561).
 
 ### Changed
 
