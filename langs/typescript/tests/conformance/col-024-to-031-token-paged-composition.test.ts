@@ -433,3 +433,19 @@ describe("COL-077", () => {
     ]);
   });
 });
+
+describe("COL-078", () => {
+  it("a load of an empty page publishes no reset", async () => {
+    const sut = new TokenPagedComposition<number, string>(() =>
+      Promise.resolve({ items: [], nextToken: null }),
+    );
+    const events: string[] = [];
+    sut.collectionChanged.subscribe((event) => events.push(event.action));
+    sut.propertyChanged.subscribe((name) => events.push(name));
+
+    await sut.loadMoreCommand.executeAsync();
+
+    expect(events).toEqual(["items", "currentToken", "hasMore"]);
+    expect(sut.hasMore).toBe(false);
+  });
+});

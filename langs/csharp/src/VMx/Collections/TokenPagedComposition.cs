@@ -153,7 +153,12 @@ public sealed class TokenPagedComposition<TVM, TToken> :
             _currentToken = page.NextToken;
             _loadedOnce = true;
         }
-        NotifyResetIfLive();
+        // A page with no items mutates nothing, so it publishes no Reset; the
+        // property notifications and the command signal still follow (spec/21 §6.2, ADR-0287).
+        if (additions.Length == 0)
+            NotifyPropertiesIfLive()?.Throw();
+        else
+            NotifyResetIfLive();
     }
 
     private async Task RefreshAsync()

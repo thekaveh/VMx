@@ -2310,6 +2310,30 @@ fn token_load_uses_reset_collection_event() {
     );
 }
 
+/// COL-078 — a token-paged load of an empty page publishes no Reset
+#[test]
+fn token_load_of_an_empty_page_publishes_no_reset() {
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| (Vec::new(), None));
+    let pages_hub_record = pages.hub().record(1024);
+
+    pages.load_next();
+
+    assert_eq!(
+        collection_actions(&pages_hub_record),
+        Vec::<CollectionChangeAction>::new()
+    );
+    let property_names = pages_hub_record
+        .messages()
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::PropertyChanged(change) => Some(change.property_name),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(property_names, vec!["items", "current_token", "has_more"]);
+    assert!(!pages.has_more());
+}
+
 /// COL-030 — token-paged auto-construct-on-add
 #[test]
 fn token_auto_construct_constructs_before_reset_event() {
