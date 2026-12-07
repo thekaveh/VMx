@@ -6,7 +6,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use vmx::{
     ComponentVm, CompositeVm, ConstructionStatus, GroupVm, Message, MessageHub, NullDispatcher,
     VmxError,
@@ -365,6 +365,70 @@ failing_child_population_test!(
     CompositeVm
 );
 failing_child_population_test!(a_failing_group_child_rolls_back_the_population, GroupVm);
+
+/// LIFE-015 — a foreign `dispose()` that arrives while a child's construct
+/// hook runs inside a builder's first population waits for the population's
+/// membership boundary (spec/06 §4.2). It does not supersede the population:
+/// the later child still constructs, `construct()` and `dispose()` both
+/// succeed, and the disposal then disposes the container and every child.
+macro_rules! foreign_dispose_during_population_test {
+    ($name:ident, $container:ident) => {
+        #[test]
+        fn $name() {
+            let (c1, c2) = (child("c1"), child("c2"));
+            let (entered_tx, entered_rx) = mpsc::channel::<()>();
+            let (release_tx, release_rx) = mpsc::channel::<()>();
+            let entered_tx = Mutex::new(entered_tx);
+            let release_rx = Mutex::new(release_rx);
+            c1.on_construct(move || {
+                lock(&entered_tx).send(()).unwrap();
+                let _ = lock(&release_rx).recv_timeout(Duration::from_secs(10));
+                Ok(())
+            });
+            let c2_hook_runs = Arc::new(AtomicUsize::new(0));
+            c2.on_construct({
+                let c2_hook_runs = Arc::clone(&c2_hook_runs);
+                move || {
+                    c2_hook_runs.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                }
+            });
+            let container = built!($container, MessageHub::new(), {
+                let (c1, c2) = (c1.clone(), c2.clone());
+                move || vec![c1.clone(), c2.clone()]
+            });
+            let constructor = thread::spawn({
+                let container = container.clone();
+                move || container.construct()
+            });
+            entered_rx
+                .recv_timeout(Duration::from_secs(10))
+                .expect("c1's construct hook ran");
+            let disposer = thread::spawn({
+                let container = container.clone();
+                move || container.dispose()
+            });
+            // The disposal waits for the membership boundary while c1's hook blocks.
+            let deadline = Instant::now() + Duration::from_millis(200);
+            while Instant::now() < deadline {
+                assert_ne!(container.status(), ConstructionStatus::Disposed);
+                thread::sleep(Duration::from_millis(1));
+            }
+            release_tx.send(()).unwrap();
+            assert_eq!(constructor.join().unwrap(), Ok(()));
+            assert_eq!(disposer.join().unwrap(), Ok(()));
+            assert_eq!(c2_hook_runs.load(Ordering::SeqCst), 1);
+            assert_eq!(container.status(), ConstructionStatus::Disposed);
+            assert_eq!(c1.status(), ConstructionStatus::Disposed);
+            assert_eq!(c2.status(), ConstructionStatus::Disposed);
+        }
+    };
+}
+foreign_dispose_during_population_test!(
+    a_foreign_dispose_waits_for_a_composite_population,
+    CompositeVm
+);
+foreign_dispose_during_population_test!(a_foreign_dispose_waits_for_a_group_population, GroupVm);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
