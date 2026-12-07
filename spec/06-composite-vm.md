@@ -903,6 +903,7 @@ the behavior of each ID.
 | `COMP-013`                                     | §4.1 batch updates                                                                              |
 | `COMP-014`..`COMP-018`                         | §8 search / filter (ADR-0014)                                                                   |
 | `COMP-019`..`COMP-024`                         | §7 modeled CRUD commands (ADR-0016)                                                             |
+| `COMP-056`                                     | §7 modeled CRUD confirmed action (ADR-0283)                                                     |
 | `COMP-025`, `COMP-026`, `COMP-053`             | §3.2 builder hooks (ADR-0042, ADR-0218)                                                         |
 | `COMP-027`                                     | chapter 01 §1.3 and chapter 05 §6.1 `Parent` back-reference                                     |
 | `COMP-028`..`COMP-037`                         | §9 filtered composite views                                                                     |
