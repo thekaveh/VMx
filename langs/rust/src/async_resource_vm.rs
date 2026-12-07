@@ -267,9 +267,11 @@ where
         )
     }
 
-    /// Creates a resource VM with explicit services, retention, and cleanup.
-    pub fn with_services_and_options<F>(
+    /// Creates a resource VM with a static presentation hint, explicit services, retention, and
+    /// cleanup. The hint is fixed at construction; [`hint`](Self::hint) returns it.
+    pub fn with_hint<F>(
         name: impl Into<String>,
+        hint: impl Into<String>,
         hub: MessageHub,
         dispatcher: D,
         loader: F,
@@ -279,8 +281,10 @@ where
     where
         F: Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static,
     {
+        let component = ComponentVm::with_services(name, hub, dispatcher);
+        component.core.set_hint(hint.into());
         let inner = Arc::new(Inner {
-            component: ComponentVm::with_services(name, hub, dispatcher),
+            component,
             loader: Arc::new(loader),
             retention,
             cleanup,
@@ -354,6 +358,21 @@ where
             reload_command,
             cancel_command,
         }
+    }
+
+    /// Creates a resource VM with explicit services, retention, and cleanup.
+    pub fn with_services_and_options<F>(
+        name: impl Into<String>,
+        hub: MessageHub,
+        dispatcher: D,
+        loader: F,
+        retention: AsyncResourceRetention,
+        cleanup: Option<AsyncResourceCleanup<T>>,
+    ) -> Self
+    where
+        F: Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static,
+    {
+        Self::with_hint(name, "", hub, dispatcher, loader, retention, cleanup)
     }
 
     /// Returns the canonical component family discriminator.

@@ -125,6 +125,27 @@ impl NotificationCounter {
     }
 }
 
+/// ARES-001 — Initial state and command eligibility: the construction hint
+#[test]
+fn async_resource_construction_hint() {
+    let plain =
+        AsyncResourceVm::with_services("plain", MessageHub::new(), NullDispatcher::new(), |_| {
+            Ok(1)
+        });
+    let hinted = AsyncResourceVm::with_hint(
+        "hinted",
+        "Orders",
+        MessageHub::new(),
+        NullDispatcher::new(),
+        |_| Ok(1),
+        AsyncResourceRetention::DiscardPrevious,
+        None,
+    );
+
+    assert_eq!(plain.hint(), "");
+    assert_eq!(hinted.hint(), "Orders");
+}
+
 /// ARES-001 — Initial state and command eligibility
 #[test]
 fn async_resource_initial_state_and_commands() {

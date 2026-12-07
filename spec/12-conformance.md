@@ -6135,6 +6135,7 @@ and delivers only completion (ADR-0240)
 **Then** its immutable state is `Idle` with no value or error
 **And** load is enabled while reload and cancel are disabled
 **And** no loader call or state notification occurred during construction
+**And** a VM constructed with hint `h` reports hint `h`, and a VM constructed without one reports the empty string
 
 ### ARES-002 — Successful load publishes one ready state
 

@@ -16,15 +16,24 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `AsyncResourceVm::with_hint` constructs a resource with a static hint, as the other flavors' constructors do (ADR-0296, #1589).
+
 - `CMD-024` conformance test: a raising predicate makes `CanExecute` return `false` (ADR-0293).
+
 - `COL-078` conformance test (ADR-0287, #2310). Rust already published no `Reset` for an empty page.
+
 - `EXP-009` conformance test: a failing change subscriber does not stop the expansion command triggers (ADR-0275).
+
 - `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
+
 - `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
+
 - `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
+
 - `ForwardingCompositeVm` implements `TreeNode`. `walk`, `find` and
   `walk_expanded` cross a forwarding composite into the composite it wraps, and
   a container of forwarding composites walks too (ADR-0207, #2312).
+
 - `own_member` on `ReadonlyComponentVm`, `ForwardingComponentVm`,
   `ForwardingCompositeVm`, `AsyncResourceVm` and `HierarchicalVm`; `own` on
   `AggregateVm1` and `AggregateVm2`; and `background_errors` on
@@ -35,6 +44,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   their own `own_member` or `background_errors` with their contract docs. The
   aggregates keep their existing macros. The tests are in
   `tests/conformance/baseline_members.rs`.
+
 - `HierarchicalVm` exposes the component baseline (ADR-0259, #1853):
   `is_constructed`, `select`, `can_select`, `deselect`, `can_deselect`,
   `is_current`, `background_errors`, and the commands `select_command`,
@@ -42,54 +52,70 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   `reconstruct_command`. `reconstruct_command` runs the eager child cascade. A
   `CompositeVm` selection now sets the node's `VmNode::is_current`. The tests are
   in `tests/conformance/hierarchical.rs`.
+
 - `HIER-045` conformance tests (ADR-0258, #1919). An eager `HierarchicalVm`
   skips a disposed child in `construct()`, and the live sibling is constructed.
   Rust already behaved this way, so the test passes with no source change.
+
 - `ARES-013` conformance tests (ADR-0228, #671). A discard-mode retry
   cancelled from a value-less `Error` restores that `Error`.
+
 - `AGG-008` conformance tests (ADR-0224, ADR-0226, #1324). They cover the
   #1324 fix under Fixed.
+
 - `COL-072`, `FWD-006` and `CMDD-019` conformance tests (ADR-0220, ADR-0221,
   ADR-0222). `CMDD-019` covers the #1459 change below. Rust already met
   `COL-072` and `FWD-006`: each subscriber runs inside `catch_unwind`, and the
   forwarding decorators' `notify_property_changed` already called the wrapped
   VM's helper.
+
 - `COL-074` conformance tests (ADR-0251, #1917). After the stored copy shrinks
   through `set_source`, each of the four page moves lands on a page in range,
   and `current_page_index` stays in `[0, max(0, page_count - 1)]`. Rust already
   met the rule: `set_source` clamps the index on every write, so no Rust code
   changed.
+
 - `NOTIF-021` conformance tests (ADR-0257, #1875). The expiry timeline holds with a
   panicking Pending subscriber or hub resolve: the clock advance returns, the
   notification resolves, and the `Post` waiter completes. The tests do not isolate
   which catch contains the panic. No Rust code changed.
+
 - `DelayedTask`: a disposable helper that holds at most one delayed action on
   an injected scheduler. `schedule` replaces a pending action and restarts its
   delay, `cancel` stops it, `is_pending()` reports it, and disposal cancels it
   (ADR-0219, spec/11 §6.3, `DLY-001`..`DLY-005`, #670).
+
 - The `Scheduler` trait, `ScheduledAction`, `SystemScheduler` and
   `VirtualTimeScheduler` (ADR-0219, spec/11 §6.1, #670).
+
 - `SearchableState::with_debounce` and `SearchableState::with_scheduler`
   (#1261).
+
 - `NotificationVm::with_scheduler` and `ConfirmationVm::with_scheduler` take an
   injected scheduler, as in the other flavors (ADR-0219, spec/16 §6, #1265).
+
 - `RelayCommand::error_stream()` returns the command's `CommandErrorStream`. A
   built-in reconstruct command publishes a failed `reconstruct()` on it, once per
   failed `execute`. Other relay commands publish nothing, and the stream completes
   when the command is disposed (ADR-0263, spec/05 §5, #1920, `CVM-012`).
+
 - `RelayCommandOf::<T>::builder()` with `task`, `predicate` and additive `trigger`
   steps. `dispose()` on `RelayCommand` and `RelayCommandOf` releases the trigger
   subscriptions, and `CommandOf<T>` gains a defaulted `can_execute_changed()` hub
   (#1604).
+
 - `ModeledCompositeVm` forwards the `CompositeVm` membership, selection,
   expansion, command and lifecycle operations, implements `VmCollection` and
   `SelectableVmCollection`, and adds `as_composite()` for the filter, pager and
   forwarding decorator constructors (#1603).
+
 - `CompositeVmBuilder`, `ModeledCompositeVmBuilder` and `GroupVmBuilder` gain
   `on_construct` and `on_destruct` steps; both composite builders gain
   `on_current_changed`; `HierarchicalVmBuilder` gains `name` (#2561).
+
 - `ComponentVmOptions::new`, `CompositeVmOptions::new` and `GroupVmOptions::new`
   take only the required fields (#2562).
+
 - `AsyncResourceCleanup<T>` names the cleanup type of `AsyncResourceVm::with_options`
   (#2562).
 

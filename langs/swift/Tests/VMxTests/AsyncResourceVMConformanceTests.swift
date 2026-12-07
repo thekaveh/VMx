@@ -141,6 +141,21 @@ private func makeAsyncResourceVM<Value>(
 }
 
 final class AsyncResourceVMConformanceTests: XCTestCase {
+    /// ARES-001 — construction hint.
+    func testAres001ConstructionHint() {
+        let plain = makeAsyncResourceVM(loader: { 1 })
+        let hinted = AsyncResourceVM(
+            name: "hinted",
+            loader: { 1 },
+            hub: MessageHub(),
+            dispatcher: ImmediateDispatcher.INSTANCE,
+            hint: "Orders"
+        )
+
+        XCTAssertEqual(plain.hint, "")
+        XCTAssertEqual(hinted.hint, "Orders")
+    }
+
     /// ARES-001 — initial state and command eligibility.
     func testAres001InitialStateAndCommands() {
         let hub = MessageHub()
