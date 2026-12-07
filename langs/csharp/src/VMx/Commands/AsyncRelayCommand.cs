@@ -36,6 +36,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
     private CancellationTokenSource? _cts;
     private bool _isAdmitting;
     private bool _isExecuting;
+    // Read together with other state under _gate; see ADR-0068.
     private bool _disposed;
     // First cancellation channel to affect the current execution. Interlocked
     // ordering prevents a later command cancel from hiding an external one.

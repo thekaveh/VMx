@@ -3,9 +3,9 @@
 //! Spec: `spec/06-composite-vm.md` §Modeled CRUD commands; ADR-0016, ADR-0210.
 
 use super::{
-    Arc, AsyncValue, Command, ConfirmationDecoratorCommand, Message, MessageHub, RelayCommand,
-    Subscription,
+    Arc, AsyncValue, Command, ConfirmationDecoratorCommand, MessageHub, RelayCommand, Subscription,
 };
+use crate::commands::can_execute_changed_message;
 
 /// An absent confirmation gate for [`ModeledCrudCommands::with_options`],
 /// usable where `None` would need a type annotation.
@@ -168,8 +168,8 @@ impl<VM: Clone + PartialEq + Send + 'static> ModeledCrudCommands<VM> {
             let update_hub = update.can_execute_changed();
             let delete_hub = delete.can_execute_changed();
             trigger.subscribe(move |_| {
-                update_hub.send(can_execute_changed_message());
-                delete_hub.send(can_execute_changed_message());
+                update_hub.send(can_execute_changed_message(0, "ModeledCrudCommands"));
+                delete_hub.send(can_execute_changed_message(0, "ModeledCrudCommands"));
             })
         });
         let update_confirmation = confirm_update.map(|confirm| {
@@ -325,14 +325,6 @@ fn public_command(
     match confirmation {
         Some(confirmation) => Arc::new(confirmation.clone()),
         None => Arc::new(relay.clone()),
-    }
-}
-
-fn can_execute_changed_message() -> Message {
-    Message::Custom {
-        sender_id: 0,
-        sender_name: "ModeledCrudCommands".to_string(),
-        name: "can_execute_changed".to_string(),
     }
 }
 

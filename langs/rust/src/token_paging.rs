@@ -7,6 +7,7 @@ use super::{
     CollectionChangeAction, CollectionChangedMessage, ConstructionStatus, Message, MessageHub,
     Mutex, MutexGuard, PropertyChangedMessage, VmNode, VmxResult,
 };
+use crate::commands::can_execute_changed_message;
 use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 use std::{
@@ -235,11 +236,7 @@ fn publish_pager_changes(hub: &MessageHub, id: usize, reset: bool, commit: &Toke
 }
 
 fn publish_command_change(command_trigger: &MessageHub, id: usize) {
-    command_trigger.send(Message::Custom {
-        sender_id: id,
-        sender_name: "TokenPagedComposition".to_string(),
-        name: "can_execute_changed".to_string(),
-    });
+    command_trigger.send(can_execute_changed_message(id, "TokenPagedComposition"));
 }
 
 /// One accumulated item, held as two copies behind their own locks (#1277).

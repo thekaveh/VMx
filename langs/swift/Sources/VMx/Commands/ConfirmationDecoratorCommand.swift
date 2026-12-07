@@ -43,20 +43,12 @@ public final class ConfirmationDecoratorCommand: Command {
     private let inner: Command
     private let confirm: () async throws -> Bool
     private let errorsSubject = PassthroughSubject<Error, Never>()
-    private let disposalLock = NSLock()
-    private var disposed = false
+    private let disposal = DisposalFlag()
 
     // Test-only seam: called when the flow that a fire-and-forget `execute()`
     // starts has ended, so a test can check what it did not do.
     var onExecuteSettledForTesting: (@Sendable () -> Void)?
     private let changes: WrapperChangeStream
-
-    /// Re-reads disposal after a call-out that may have disposed this wrapper.
-    private var isDisposed: Bool {
-        disposalLock.lock()
-        defer { disposalLock.unlock() }
-        return disposed
-    }
 
     public init(_ inner: Command, confirm: @escaping () async throws -> Bool) {
         self.inner = inner
@@ -69,7 +61,7 @@ public final class ConfirmationDecoratorCommand: Command {
     public func canExecute() -> Bool {
         // Re-check after the call-out: the inner predicate may dispose this
         // wrapper (spec/04 §8.4).
-        !isDisposed && inner.canExecute() && !isDisposed
+        !disposal.isDisposed && inner.canExecute() && !disposal.isDisposed
     }
 
     /// Fire-and-forget. Awaits the confirm gate on a Swift Task and, when it
@@ -106,10 +98,10 @@ public final class ConfirmationDecoratorCommand: Command {
     /// decorator adds none and never cancels or disposes the inner.
     public func executeAsync() async throws {
         // The inner predicate may dispose the decorator.
-        guard canExecute(), !isDisposed else { return }
+        guard canExecute(), !disposal.isDisposed else { return }
         let ok = try await confirm()
         // A confirmation that resolves after disposal runs nothing (spec §8.4).
-        guard ok, !isDisposed else { return }
+        guard ok, !disposal.isDisposed else { return }
         switch inner {
         case let asyncInner as AsyncCommand:
             try await asyncInner.executeAsync()
@@ -145,11 +137,7 @@ public final class ConfirmationDecoratorCommand: Command {
     /// is neither cancelled nor disposed, and an inner operation already
     /// running keeps running to completion.
     public func dispose() {
-        disposalLock.lock()
-        let first = !disposed
-        disposed = true
-        disposalLock.unlock()
-        guard first else { return }
+        guard disposal.markDisposed() else { return }
         changes.close()
         errorsSubject.send(completion: .finished)
     }
@@ -161,7 +149,7 @@ public final class ConfirmationDecoratorCommand: Command {
     /// fire-and-forget `execute()` when confirmed (spec §8.3.1 / §8.3.2).
     private func confirmThenStartInner() async {
         // The inner predicate may dispose the decorator.
-        guard canExecute(), !isDisposed else { return }
+        guard canExecute(), !disposal.isDisposed else { return }
         let ok: Bool
         do {
             ok = try await confirm()
@@ -170,13 +158,13 @@ public final class ConfirmationDecoratorCommand: Command {
             return
         }
         // A confirmation that resolves after disposal runs nothing (spec §8.4).
-        guard ok, !isDisposed else { return }
+        guard ok, !disposal.isDisposed else { return }
         inner.execute()
     }
 
     /// `errors` completed at disposal, so a failure that arrives later is dropped.
     private func publishError(_ error: Error) {
-        guard !isDisposed else { return }
+        guard !disposal.isDisposed else { return }
         errorsSubject.send(error)
     }
 }

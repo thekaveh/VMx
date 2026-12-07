@@ -64,10 +64,8 @@ public class ComponentVMTests
             .GetField("_triggerDisposed", BindingFlags.Instance | BindingFlags.NonPublic)!
             .GetValue(vm);
         triggerDisposed.Should().Be(true);
-        typeof(RelayCommand).GetField("_disposed", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(select).Should().Be(true);
-        typeof(RelayCommand).GetField("_disposed", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .GetValue(deselect).Should().Be(true);
+        select.IsDisposed.Should().Be(true);
+        deselect.IsDisposed.Should().Be(true);
         vm.Dispose();
     }
 

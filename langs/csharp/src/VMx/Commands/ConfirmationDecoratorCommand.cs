@@ -30,6 +30,7 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IDisposable
     private readonly EventHandler _innerHandler;
     private readonly Subject<Exception> _errors = new();
     private readonly object _errorGate = new();
+    // Read together with other state under _errorGate; see ADR-0068.
     private volatile bool _disposed;
 
     /// <summary>Creates a new <see cref="ConfirmationDecoratorCommand"/>.</summary>

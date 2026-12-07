@@ -23,7 +23,7 @@ public sealed class ModeledCrudCommands<M, VM> : IDisposable
     public ICommand DeleteCurrentCommand { get; }
 
     private readonly List<IDisposable> _disposables = [];
-    private bool _disposed;
+    private int _disposed;
 
     /// <summary>Creates a new CRUD command set.</summary>
     /// <param name="current">Provider returning the current VM (or null).</param>
@@ -104,8 +104,7 @@ public sealed class ModeledCrudCommands<M, VM> : IDisposable
     /// <summary>Disposes the underlying commands. Idempotent.</summary>
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         ExceptionDispatchInfo? firstError = null;
         foreach (var disposable in _disposables)
             FirstFailure.Capture(ref firstError, disposable.Dispose);

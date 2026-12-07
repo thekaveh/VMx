@@ -39,6 +39,7 @@ from reactivex.subject import Subject
 from vmx._asyncio_runner import ScheduledRun, post_to_loop, submit_background
 from vmx._disposal import _run_disposal_steps
 from vmx._subscriber_failures import FanOutSubject, log_stream_fed_failure
+from vmx.commands.relay_command import _log_trigger_failure
 
 TEmission = TypeVar("TEmission")
 
@@ -444,11 +445,7 @@ class AsyncRelayCommand:
         try:
             self.raise_can_execute_changed()
         except Exception:
-            log_stream_fed_failure(
-                _logger,
-                "AsyncRelayCommand.can_execute_changed",
-                "can_execute_changed handler raised on a trigger emission; isolating per ADR-0191",
-            )
+            _log_trigger_failure(_logger, "AsyncRelayCommand.can_execute_changed")
 
     def dispose(self) -> None:
         """Cancel any in-flight task, release subscriptions, complete the subjects.
