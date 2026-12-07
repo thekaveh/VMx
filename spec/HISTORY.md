@@ -990,3 +990,5 @@ is open skips the action. Rust's helper requires `VM: PartialEq`.
 v3.30.0 also orders the two messages of a structural tree call: the `TreeStructureChangedMessage`
 first, then the moved child's `Parent` message (ADR-0284, #1908, `HIER-049`). A change that a `Parent`
 subscriber makes is now published after the call's own structure message.
+
+v3.30.0 also makes a refused `CompositeVMOf` projection dispose its unowned candidates in every flavor (ADR-0286, #2299, `COMP-058`). A failure after a child's construct starts still rolls back and stays retryable.

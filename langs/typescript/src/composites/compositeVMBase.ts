@@ -24,6 +24,7 @@ import {
   transactionInProgress,
 } from "../components/membershipTransaction.js";
 import { disposeBestEffort } from "../components/disposal.js";
+import { disposeUnownedCandidates } from "../components/unownedCandidates.js";
 import { emittedIndex } from "../collections/emittedIndex.js";
 import {
   constructWalk,
@@ -679,14 +680,30 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     ) this.#populationJoined?.add(child);
   }
 
-  protected _attachPopulation(children: Iterable<VM>): void {
+  /**
+   * Attaches a factory population. With `disposeRefused`, a refusal before any
+   * child hook runs also disposes the candidates nobody owns (spec/06 §6,
+   * ADR-0224, ADR-0286); a refusal after a hook starts disposes nothing.
+   */
+  protected _attachPopulation(children: Iterable<VM>, disposeRefused = false): void {
     const candidates = [...children];
-    if (new Set(candidates.map((child) => child._ownershipIdentity)).size !== candidates.length) {
-      throw new Error(
-        "Factory population contains a duplicate child identity (duplicate canonical child identity)",
-      );
+    const refuse = (): void => {
+      if (disposeRefused) disposeUnownedCandidates(this, candidates);
+    };
+    try {
+      if (candidates.some((child) => (child as unknown) == null)) {
+        throw new Error("child must not be null");
+      }
+      if (new Set(candidates.map((child) => child._ownershipIdentity)).size !== candidates.length) {
+        throw new Error(
+          "Factory population contains a duplicate child identity (duplicate canonical child identity)",
+        );
+      }
+      this.#membership.begin();
+    } catch (error) {
+      refuse();
+      throw error;
     }
-    this.#membership.begin();
     const start = this._children.length;
     const commitError = attachPopulation(this.#membership, candidates, {
       owner: this,
@@ -700,6 +717,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       stage: (child) => this.#stage([child]),
       admit: () => this.#admit(),
       join: (child) => this.#joinIfPending(child),
+      refused: refuse,
     });
     this.#populated = true;
     this.#membership.publishAndEnd(() => {

@@ -50,7 +50,9 @@ export class CompositeVMOf<M, VM extends ComponentVMBase> extends CompositeVMBas
       disposeUnownedCandidates(this, children);
       throw error;
     }
-    this._attachPopulation(children);
+    // A population that the attach step refuses disposes the children nobody
+    // owns (spec/06 §6, ADR-0286); the composite keeps no children.
+    this._attachPopulation(children, true);
   }
 
   static builder<M, VM extends ComponentVMBase>(): CompositeVMOfBuilder<M, VM> {

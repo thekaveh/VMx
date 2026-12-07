@@ -966,18 +966,35 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// selection: the <c>Current</c> setter raises the non-member error and the
     /// construct walk's assignment ignores them (spec/06 §4.3, ADR-0173).
     /// </summary>
-    protected void AttachPopulation(IEnumerable<VM> children, Action? onCommitted = null)
+    protected void AttachPopulation(IEnumerable<VM> children, Action? onCommitted = null) =>
+        AttachPopulation(children, onCommitted, disposeRefused: false);
+
+    // With disposeRefused, a refusal before the first candidate's construct starts
+    // disposes the candidates nobody owns. A failure after a construct starts rolls
+    // back and disposes nothing, so the population stays retryable (spec/06 §6,
+    // ADR-0224, COMP-040).
+    internal void AttachPopulation(IEnumerable<VM> children, Action? onCommitted, bool disposeRefused)
     {
         var candidates = children.ToArray();
-        if (candidates.Where((candidate, index) =>
-                candidates.Take(index).Any(previous => ReferenceEquals(
-                    previous.GetOwnershipIdentity(), candidate.GetOwnershipIdentity()))).Any())
-            throw new InvalidOperationException(
-                "Factory population contains a duplicate child identity " +
-                "(duplicate canonical child identity).");
-        BeginMembershipTransaction();
+        try
+        {
+            foreach (var candidate in candidates) ThrowHelper.ThrowIfNull(candidate, nameof(children));
+            if (candidates.Where((candidate, index) =>
+                    candidates.Take(index).Any(previous => ReferenceEquals(
+                        previous.GetOwnershipIdentity(), candidate.GetOwnershipIdentity()))).Any())
+                throw new InvalidOperationException(
+                    "Factory population contains a duplicate child identity " +
+                    "(duplicate canonical child identity).");
+            BeginMembershipTransaction();
+        }
+        catch
+        {
+            if (disposeRefused) UnownedCandidates.Dispose(this, candidates);
+            throw;
+        }
         var transfers = new List<ParentTransferToken?>();
         var originalStatuses = new List<ConstructionStatus>();
+        var hooksStarted = false;
         try
         {
             using (ComponentOwnership.BeginReservationBatch(candidates))
@@ -1003,6 +1020,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
 
             // Populate the complete snapshot before invoking hooks, but never
             // execute user lifecycle code while holding the membership gate.
+            hooksStarted = true;
             foreach (var child in candidates)
             {
                 if (Status == ConstructionStatus.Constructing)
@@ -1047,6 +1065,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 }
             }
             finally { EndMembershipTransaction(propagateDisposeFailure: false); }
+            if (disposeRefused && !hooksStarted) UnownedCandidates.Dispose(this, candidates);
             if (rollbackFailures.Count > 0)
                 throw new AggregateException(
                     "Container population failed and rollback could not restore lifecycle state.",

@@ -13,6 +13,7 @@ use super::{
     ParentTransfer, PublicationLease, RelayCommand, StartAttempt, TreeNode, TreeNodeRef,
     ViewModelType, VmNode, VmxError, VmxResult,
 };
+use crate::aggregates::{dispose_unowned_candidates, PopulationCandidate};
 use crate::collections::into_item;
 use crate::components::ComponentCommands;
 use crate::selection_inputs::membership_section;
@@ -588,6 +589,9 @@ pub struct CompositeVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     /// modeled projection) until its first construct commits it (spec/06 §1,
     /// ADR-0204).
     population: Arc<Mutex<Option<ChildrenFactory<T>>>>,
+    /// Set by a modeled projection: a refused projection disposes its unowned
+    /// candidates (spec/06 §6, ADR-0224, ADR-0286).
+    projected: Arc<AtomicBool>,
 }
 
 impl<T: VmNode> CompositeVm<T, NullDispatcher> {
@@ -770,6 +774,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         let auto_construct_on_add = Arc::new(Mutex::new(false));
         let late_starts = LateStarts::new(Arc::clone(&membership_gate));
         let population = Arc::new(Mutex::new(None));
+        let projected = Arc::new(AtomicBool::new(false));
         // The command runs the full `reconstruct()` (spec/05 §5), so a fix to
         // the walk lands in one place. The command table and the ownership
         // registration are held weakly, so the stored command can keep
@@ -787,6 +792,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 move || table.strong_count() > 0 && ownership.is_alive()
             };
             let population = Arc::clone(&population);
+            let projected = Arc::clone(&projected);
             let current = Arc::clone(&current);
             let auto_construct_on_add = Arc::clone(&auto_construct_on_add);
             let late_starts = late_starts.clone();
@@ -821,6 +827,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                     membership_transaction_control: Arc::clone(&membership_transaction_control),
                     selection: selection.clone(),
                     population: Arc::clone(&population),
+                    projected: Arc::clone(&projected),
                 };
                 composite.reconstruct()
             })
@@ -843,6 +850,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             membership_transaction_control,
             selection,
             population,
+            projected,
         }
     }
 
@@ -1000,20 +1008,49 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         finish_with_first_error(commit_error)
     }
 
-    fn attach_population(&self, candidates: Vec<T>, on_committed: impl FnOnce()) -> VmxResult<()> {
-        let transaction = begin_membership_transaction(
+    /// Disposes the candidates of a refused projection that nobody owns
+    /// (spec/06 §6, ADR-0224, ADR-0286).
+    fn dispose_refused_candidates(&self, candidates: &[T]) {
+        dispose_unowned_candidates(
+            &self.ownership.handle(),
+            candidates.iter().map(PopulationCandidate::new).collect(),
+        );
+    }
+
+    /// Attaches a factory population. With `dispose_refused`, a refusal before
+    /// the first child construct starts disposes the candidates nobody owns
+    /// (spec/06 §6, ADR-0224, ADR-0286); a failure after that point rolls back
+    /// and disposes nothing, so the population stays retryable (spec/06 §4.2).
+    fn attach_population(
+        &self,
+        candidates: Vec<T>,
+        dispose_refused: bool,
+        on_committed: impl FnOnce(),
+    ) -> VmxResult<()> {
+        let refuse = |error: VmxError| {
+            if dispose_refused {
+                self.dispose_refused_candidates(&candidates);
+            }
+            Err(error)
+        };
+        let transaction = match begin_membership_transaction(
             &self.membership_transaction_active,
             &self.membership_transaction_control,
-        )?;
+        ) {
+            Ok(transaction) => transaction,
+            Err(error) => return refuse(error),
+        };
         let mut identities = HashSet::with_capacity(candidates.len());
         if !candidates.iter().all(|child| identities.insert(child.id())) {
-            return Err(VmxError::DuplicateChild);
+            drop(transaction);
+            return refuse(VmxError::DuplicateChild);
         }
         let mut transfers = Vec::with_capacity(candidates.len());
         let mut original_statuses = Vec::with_capacity(candidates.len());
         let mut staged = self.selection.staging();
         // The stored copies are made before the membership gate is taken (#1925).
         let copies = candidates.clone();
+        let mut hooks_started = false;
         let result = (|| {
             for child in &candidates {
                 let transfer = begin_parent_transfer(child, &self.ownership.handle())?;
@@ -1036,6 +1073,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             // Make the entire snapshot visible before any child hook runs, then
             // construct each child inside the population: a failing child rolls
             // the whole population back (spec/06 §4.2).
+            hooks_started = true;
             for child in &candidates {
                 if child.status() != ConstructionStatus::Constructed {
                     child.construct()?;
@@ -1077,7 +1115,13 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             for transfer in transfers.into_iter().rev().flatten() {
                 let _ = transfer.rollback();
             }
-            return Err(rollback_error(error, compensation_error));
+            let error = rollback_error(error, compensation_error);
+            if !hooks_started {
+                // The transaction ends before the cleanup reads the owners.
+                drop(transaction);
+                return refuse(error);
+            }
+            return Err(error);
         }
 
         let mut commit_error = None;
@@ -1600,13 +1644,17 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             return Ok(());
         };
         let population = Arc::clone(&self.population);
+        let projected = self.projected.load(Ordering::Acquire);
         let candidates = factory();
         // A dispose that a membership transaction defers is refused here, before
         // attach_population opens its own transaction (ADR-0252 §2.4).
         if self.disposal_pending() {
+            if projected {
+                self.dispose_refused_candidates(&candidates);
+            }
             return Err(VmxError::Disposed);
         }
-        self.attach_population(candidates, move || *lock(&population) = None)
+        self.attach_population(candidates, projected, move || *lock(&population) = None)
     }
 
     /// The parts a construct walk needs besides the core.
@@ -2665,6 +2713,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
                 .collect::<Vec<T>>()
         });
         *lock(&inner.population) = Some(children);
+        inner.projected.store(true, Ordering::Release);
         Self {
             inner,
             _model: std::marker::PhantomData,

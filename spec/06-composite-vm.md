@@ -664,6 +664,14 @@ Identical to `CompositeVM<VM>` except the children come from a model factory:
   the composite's ancestor chain, and it disposes each canonical ownership
   identity once. The projector's failure propagates. Swift and Rust projectors
   return plain values and cannot fail.
+- When the attach step refuses the projected population before any child's
+  construct starts, the composite applies the same candidate-cleanup rule and
+  keeps no children. The refusals are a null child (C#, Python and
+  TypeScript), a duplicate child identity, a refused membership transaction,
+  a refused reservation or parent transfer, and a disposal request. The
+  refusal propagates. A failure after a child's construct starts rolls the
+  population back as §4.2 says and disposes nothing, so a later `construct()`
+  projects again (ADR-0286).
 
 The model values themselves are NOT exposed on the composite; the composite is a
 container of VMs, not models. Each child VM is responsible for holding its own
@@ -933,6 +941,7 @@ the behavior of each ID.
 | `COMP-050`..`COMP-052`                         | §3, §3.1, §4.3 and §5 `Disposed` child, `Destructing` and child `select()` (ADR-0188, ADR-0189) |
 | `COMP-055`                                     | §4.1 batch exit, §4.2 publication                                                               |
 | `COMP-057`                                     | §4.4 membership changes after disposal (ADR-0285)                                               |
+| `COMP-058`                                     | §6 refused projection cleanup (ADR-0224, ADR-0286)                                              |
 | `SRCH-001`..`SRCH-008`                         | §8, §8.1 and §8.2 source changes, timing and ownership (ADR-0198)                               |
 | `SRCH-009`                                     | §8.2 failing predicate or subscriber (ADR-0191)                                                 |
 | `SRCH-010`                                     | §8.2 failed post-subscribe reconcile releases the signal (ADR-0232)                             |
