@@ -119,6 +119,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 - `ObservableMultiDictionary::clear` on an empty dictionary no longer publishes a `Reset` (ADR-0292, #1781).
 
+- Built-in commands refresh from a VM-local status trigger instead of a hub subscription, so a view-model adds no hub subscriber for its commands (ADR-0294, #1608). Each command still notifies once per status change, and now also inside a hub batch and on a null hub. `MessageHub::subscriber_count_for_testing` is a `test-seams` item only.
+
 ### Removed
 
 - `NotificationVm::advance_by_ms` and `ConfirmationVm::advance_by_ms`. Advance

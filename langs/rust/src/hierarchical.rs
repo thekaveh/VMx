@@ -1907,13 +1907,14 @@ mod tests {
     use std::time::Duration;
 
     /// RS-10 (#2328): a node builds one command set. Its inner component's
-    /// commands are unreachable, so they must not subscribe to the hub. The
-    /// node's own commands subscribe once, for `ConstructionStatusChanged`.
+    /// commands are unreachable, so they add no hub subscriber. The node's own
+    /// commands refresh from the component's status trigger, not the hub
+    /// (#1608), so the node adds no hub subscriber either.
     #[test]
-    fn a_node_subscribes_to_its_hub_only_for_its_own_commands() {
+    fn a_node_adds_no_hub_subscriber_for_its_commands() {
         let hub = MessageHub::new();
         let before = hub.subscriber_count();
-        let _node = HierarchicalVm::with_node_data(
+        let node = HierarchicalVm::with_node_data(
             "node",
             (),
             (),
@@ -1921,7 +1922,8 @@ mod tests {
             false,
             hub.clone(),
         );
-        assert_eq!(hub.subscriber_count() - before, 1);
+        let _ = node.select_command();
+        assert_eq!(hub.subscriber_count() - before, 0);
     }
 
     #[test]

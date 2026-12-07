@@ -497,6 +497,17 @@ impl MessageHub {
         lock(&self.inner.state).subscribers.len()
     }
 
+    /// Returns the number of live hub subscribers, so a test can check that a
+    /// view-model adds no hub subscriber (#1608).
+    ///
+    /// Production code never calls it. Only the non-default `test-seams`
+    /// feature exports it.
+    #[cfg(feature = "test-seams")]
+    #[doc(hidden)]
+    pub fn subscriber_count_for_testing(&self) -> usize {
+        lock(&self.inner.state).subscribers.len()
+    }
+
     /// Subscribes to messages published after this call.
     pub fn subscribe<F>(&self, handler: F) -> Subscription
     where

@@ -272,6 +272,63 @@ fn property_case(assignments: u64, seed: u64) -> Case {
     }
 }
 
+/// The `property.set` assignment loop with 1,000 idle component view-models
+/// on the same hub (#1608). Setup builds them untimed, so the timed work is the
+/// assignments and the idle view-models are the only difference from
+/// `property_case`.
+fn property_idle_case(assignments: u64, seed: u64) -> Case {
+    const IDLE_COMPONENTS: u64 = 1_000;
+    Case {
+        id: "property.set/idle_components=1000".into(),
+        params: vec![
+            ("assignments", assignments.to_string()),
+            ("subscribers", "1".into()),
+            ("idle_components", IDLE_COMPONENTS.to_string()),
+        ],
+        ops: assignments,
+        work: prepared(move |spin_iterations| {
+            let hub = MessageHub::new();
+            let subscription = hub.subscribe(|_| {});
+            let idle: Rc<Vec<ComponentVm<u64>>> = Rc::new(
+                (0..IDLE_COMPONENTS)
+                    .map(|index| {
+                        ComponentVm::with_model(
+                            format!("idle{index}"),
+                            0u64,
+                            hub.clone(),
+                            NullDispatcher::new(),
+                        )
+                    })
+                    .collect(),
+            );
+            let vm = ComponentVm::with_model("bench", 0u64, hub.clone(), NullDispatcher::new());
+            let timed_vm = vm.clone();
+            Round {
+                timed: Box::new(move || -> Box<dyn Any> {
+                    let mut state = seed;
+                    for index in 0..assignments {
+                        state = state
+                            .wrapping_mul(6364136223846793005)
+                            .wrapping_add(1442695040888963407);
+                        timed_vm.set_model(index * 2 + (state >> 63) + 1);
+                        spin(spin_iterations);
+                    }
+                    Box::new(())
+                }),
+                release: Box::new(move || {
+                    vm.dispose().expect("dispose");
+                    for component in idle.iter() {
+                        component.dispose().expect("dispose");
+                    }
+                    drop(subscription);
+                    hub.dispose();
+                }),
+            }
+        }),
+        samples: Vec::new(),
+    }
+}
+
 fn collection_case(operation: &'static str, length: u64, total_ops: u64) -> Case {
     let repetitions = (total_ops / length).max(1);
     Case {
@@ -625,6 +682,7 @@ fn main() {
         batch_case(100, size(100_000)),
         batch_case(1000, size(100_000)),
         property_case(size(100_000), options.seed),
+        property_idle_case(size(100_000), options.seed),
         collection_case("push", 1_000, size(100_000)),
         collection_case("push", 10_000, size(100_000)),
         collection_case("push", 100_000, size(100_000)),
