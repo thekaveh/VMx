@@ -128,6 +128,9 @@ impl<T: Clone + Send + Sync + 'static> SearchableState<T> {
     /// A zero debounce sends the `filtered` message before
     /// [`set_search_term`](Self::set_search_term) returns. Call this before
     /// first use.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier debounce, so call this before you clone or share the handle.
     pub fn with_debounce(mut self, debounce: Duration) -> Self {
         self.debounce = debounce;
         self
@@ -137,8 +140,10 @@ impl<T: Clone + Send + Sync + 'static> SearchableState<T> {
     /// [`SystemScheduler`]; a test passes a
     /// [`VirtualTimeScheduler`](crate::VirtualTimeScheduler).
     ///
-    /// Call this before first use: it cancels a pending term delivery, and a
-    /// clone made before this call keeps the previous scheduler.
+    /// Call this before first use: it cancels a pending term delivery.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps the
+    /// previous scheduler, so call this before you clone or share the handle.
     pub fn with_scheduler(mut self, scheduler: impl Scheduler) -> Self {
         self.term_delivery.cancel();
         self.term_delivery = DelayedTask::new(scheduler);

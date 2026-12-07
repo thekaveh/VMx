@@ -2717,6 +2717,24 @@ pub struct CompositeVmOptions<T: VmNode> {
     pub destruct_order: ChildOrder,
 }
 
+impl<T: VmNode> CompositeVmOptions<T> {
+    /// Returns options with the required name, children and hub. The other
+    /// fields take the builder defaults: no hint, `NullDispatcher`, no
+    /// auto-construct on add and insertion order. Change a field with struct
+    /// update syntax: `CompositeVmOptions { hint: Some(h), ..CompositeVmOptions::new(n, c, hub) }`.
+    pub fn new(name: impl Into<String>, children: Vec<T>, hub: MessageHub) -> Self {
+        Self {
+            name: Some(name.into()),
+            hint: None,
+            hub,
+            dispatcher: NullDispatcher::new(),
+            children: Some(children),
+            auto_construct_on_add: false,
+            destruct_order: ChildOrder::Insertion,
+        }
+    }
+}
+
 type ModelFactory<M> = Arc<dyn Fn() -> Vec<M> + Send + Sync>;
 type ChildModelMapper<M, T> = Arc<dyn Fn(M) -> T + Send + Sync>;
 

@@ -165,14 +165,17 @@ struct Commands {
 }
 
 type Loader<T> = Arc<dyn Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static>;
-type Cleanup<T> = Arc<dyn Fn(T) + Send + Sync + 'static>;
+/// The value-cleanup callback of [`AsyncResourceVm::with_options`] and
+/// [`AsyncResourceVm::with_services_and_options`]. Pass `Some(Arc::new(|value| ...))`,
+/// or `None` for no cleanup.
+pub type AsyncResourceCleanup<T> = Arc<dyn Fn(T) + Send + Sync + 'static>;
 type DisposeHook = Arc<Mutex<dyn FnMut() -> VmxResult<()> + Send + 'static>>;
 
 struct Inner<T, D: Dispatcher> {
     component: ComponentVm<(), D>,
     loader: Loader<T>,
     retention: AsyncResourceRetention,
-    cleanup: Option<Cleanup<T>>,
+    cleanup: Option<AsyncResourceCleanup<T>>,
     machine: Mutex<Machine<T>>,
     commands: Mutex<Option<Commands>>,
 }
@@ -223,7 +226,7 @@ where
         name: impl Into<String>,
         loader: F,
         retention: AsyncResourceRetention,
-        cleanup: Option<Cleanup<T>>,
+        cleanup: Option<AsyncResourceCleanup<T>>,
     ) -> Self
     where
         F: Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static,
@@ -271,7 +274,7 @@ where
         dispatcher: D,
         loader: F,
         retention: AsyncResourceRetention,
-        cleanup: Option<Cleanup<T>>,
+        cleanup: Option<AsyncResourceCleanup<T>>,
     ) -> Self
     where
         F: Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static,

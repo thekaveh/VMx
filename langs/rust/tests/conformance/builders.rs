@@ -273,6 +273,36 @@ fn common_options_factories_match_builder_shape() {
     ));
 }
 
+/// The three options constructors take only the required fields (#2562).
+#[test]
+fn options_new_takes_only_the_required_fields() {
+    let component = ComponentVm::create(ComponentVmOptions::new(
+        "component",
+        "model",
+        MessageHub::new(),
+    ))
+    .unwrap();
+    assert_eq!(component.name(), "component");
+
+    let composite = CompositeVm::create(CompositeVmOptions::new(
+        "composite",
+        vec![child("a")],
+        MessageHub::new(),
+    ))
+    .unwrap();
+    assert_eq!(composite.name(), "composite");
+    composite.construct().unwrap();
+    assert_eq!(composite.len(), 1);
+
+    let group = GroupVm::create(GroupVmOptions::new(
+        "group",
+        vec![child("b")],
+        MessageHub::new(),
+    ))
+    .unwrap();
+    assert_eq!(group.name(), "group");
+}
+
 /// The senders of the Destructed messages that `destruct` publishes on `hub`,
 /// in publication order (ADR-0161).
 fn destruct_walk(hub: &MessageHub, destruct: impl FnOnce()) -> Vec<String> {

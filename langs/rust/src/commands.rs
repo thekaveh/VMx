@@ -501,6 +501,9 @@ impl RelayCommand {
     }
 
     /// Returns this command with an execution predicate.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier predicate, so call this before you clone or share the handle.
     pub fn with_can_execute<F>(mut self, predicate: F) -> Self
     where
         F: Fn() -> bool + Send + Sync + 'static,
@@ -660,6 +663,9 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
     }
 
     /// Returns this command with a parameter-sensitive predicate.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier predicate, so call this before you clone or share the handle.
     pub fn with_can_execute<F>(mut self, predicate: F) -> Self
     where
         F: Fn(&T) -> bool + Send + Sync + 'static,
@@ -1071,6 +1077,9 @@ impl AsyncRelayCommand {
 
     /// Returns this command with `predicate` as its execution predicate. It
     /// replaces any predicate set on the builder.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier predicate, so call this before you clone or share the handle.
     pub fn with_can_execute<F>(mut self, predicate: F) -> Self
     where
         F: Fn() -> bool + Send + Sync + 'static,
