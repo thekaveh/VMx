@@ -2973,6 +2973,27 @@ still the one named when the prompt opened.
 
 > Normatively defined in `06-composite-vm.md §6`. See ADR-0224 and ADR-0286.
 
+### COMP-059 — A comparer orders `Visible` with stable ties
+
+**Given** a `FilteredCompositeVM` over the source `[b1, a, b2, c]`, with no comparer, a predicate that matches every item, and `Current` set to `a`, where `b1` and `b2` both have the name `"b"`
+**When** a comparer that orders by name is set
+**Then** `Visible` is `[a, b1, b2, c]`, the setter fires one `Changed`, and `Current` is still `a`
+**When** the comparer is cleared
+**Then** `Visible` is `[b1, a, b2, c]`
+**And** after `Dispose()`, setting a comparer fires nothing
+**And** in C#, Python and TypeScript only, when a comparer that throws is set, the error propagates and `Visible` is unchanged
+
+> Spec: `06-composite-vm.md` §9, ADR-0306.
+
+### COMP-060 — A comparer breaks score ties on a scored view
+
+**Given** a `ScoredFilteredCompositeVM` over the source `p(1, "d")`, `q(2, "c")`, `r(2, "a")` and `s(1, "b")`, each given as (score, name), with no comparer
+**Then** `Visible` is `[q, r, p, s]`
+**When** a comparer that orders by name is set
+**Then** `Visible` is `[r, q, s, p]`
+
+> Spec: `06-composite-vm.md` §9, ADR-0306.
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change
