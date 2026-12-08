@@ -1,11 +1,10 @@
 use crate::models::{note_matches, InMemoryNoteRepository, NoteDraft, NoteModel, NotebookModel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use vmx::{
-    AggregateVm6, Command, ComponentVm, CompositeVm, ConfirmationVm, DecoratorCommand,
-    DiscriminatorVm, FilteredCompositeVm, FormVm, MessageHub, Notification, NotificationHub,
-    NotificationReaction, NotificationType, NotificationVm, NullDispatcher, PagedComposition,
-    RelayCommand, Scheduler, SearchableState, SystemScheduler, TokenPagedComposition, VmNode,
-    VmxError, VmxResult, NO_HOOK,
+    AggregateVm6, ComponentVm, CompositeVm, ConfirmationVm, DecoratorCommand, DiscriminatorVm,
+    FilteredCompositeVm, FormVm, MessageHub, Notification, NotificationHub, NotificationReaction,
+    NotificationType, NotificationVm, NullDispatcher, PagedComposition, RelayCommand, Scheduler,
+    SearchableState, SystemScheduler, TokenPagedComposition, VmNode, VmxError, VmxResult, NO_HOOK,
 };
 
 const PAGE_SIZE: usize = 2;

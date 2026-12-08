@@ -181,6 +181,13 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --locked --manifest-path langs/rust/Cargo.toml --all-features --no-deps
 
+      - name: Check examples and benchmark harness on the MSRV
+        # The examples and the benchmark crate declare rust-version = "1.88" (#1834).
+        run: |
+          cargo check --locked --all-targets --manifest-path examples/rust/console/hello-vmx/Cargo.toml
+          cargo check --locked --all-targets --manifest-path examples/rust/tui/notes-showcase/Cargo.toml
+          cargo check --locked --all-targets --manifest-path benchmarks/rust/Cargo.toml
+
   examples:
     timeout-minutes: 20
     name: examples
@@ -192,6 +199,7 @@ jobs:
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable 2026-07-16
         with:
           toolchain: stable
+          components: rustfmt, clippy
 
       - name: Run hello-vmx example
         run: cargo run --locked --manifest-path examples/rust/console/hello-vmx/Cargo.toml
@@ -207,6 +215,18 @@ jobs:
 
       - name: Check benchmark harness
         run: cargo check --locked --all-targets --manifest-path benchmarks/rust/Cargo.toml
+
+      - name: Format check examples and benchmark harness
+        run: |
+          cargo fmt --manifest-path examples/rust/console/hello-vmx/Cargo.toml -- --check
+          cargo fmt --manifest-path examples/rust/tui/notes-showcase/Cargo.toml -- --check
+          cargo fmt --manifest-path benchmarks/rust/Cargo.toml -- --check
+
+      - name: Clippy examples and benchmark harness
+        run: |
+          cargo clippy --locked --all-targets --manifest-path examples/rust/console/hello-vmx/Cargo.toml -- -D warnings
+          cargo clippy --locked --all-targets --manifest-path examples/rust/tui/notes-showcase/Cargo.toml -- -D warnings
+          cargo clippy --locked --all-targets --manifest-path benchmarks/rust/Cargo.toml -- -D warnings
 
       - name: Smoke benchmark harness
         run: cargo run --release --locked --manifest-path benchmarks/rust/Cargo.toml -- --quick --out "$RUNNER_TEMP/bench-rust.json"

@@ -6,8 +6,7 @@ use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::thread;
 use std::time::Duration;
 use vmx::{
-    Command, ConstructionStatus, NotificationReaction, NotificationType, VirtualTimeScheduler,
-    VmNode,
+    ConstructionStatus, NotificationReaction, NotificationType, VirtualTimeScheduler, VmNode,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);

@@ -170,6 +170,21 @@ all-feature Clippy, test and documentation gates, and the package check. Run
 Clippy on both toolchains before you push. Keep the committed library and
 example lockfiles current.
 
+The examples and the benchmark crate have their own manifests. CI formats and lints them on stable
+Rust and checks them on Rust 1.88.0; from the repository root:
+
+```bash
+cargo fmt --manifest-path examples/rust/console/hello-vmx/Cargo.toml -- --check
+cargo fmt --manifest-path examples/rust/tui/notes-showcase/Cargo.toml -- --check
+cargo fmt --manifest-path benchmarks/rust/Cargo.toml -- --check
+cargo clippy --locked --all-targets --manifest-path examples/rust/console/hello-vmx/Cargo.toml -- -D warnings
+cargo clippy --locked --all-targets --manifest-path examples/rust/tui/notes-showcase/Cargo.toml -- -D warnings
+cargo clippy --locked --all-targets --manifest-path benchmarks/rust/Cargo.toml -- -D warnings
+cargo +1.88.0 check --locked --all-targets --manifest-path examples/rust/console/hello-vmx/Cargo.toml
+cargo +1.88.0 check --locked --all-targets --manifest-path examples/rust/tui/notes-showcase/Cargo.toml
+cargo +1.88.0 check --locked --all-targets --manifest-path benchmarks/rust/Cargo.toml
+```
+
 ### 2.6 Cross-cutting checks (conformance + example-app contracts)
 
 The `coverage` job of `.github/workflows/conformance.yml` (its check is named
