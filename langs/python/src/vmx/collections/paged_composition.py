@@ -28,8 +28,11 @@ class PagedComposition(Pageable, Generic[TVM]):
 
     The source is never mutated; this class computes a read-only slice on
     demand.  If the source exposes ``on_collection_changed`` (an
-    :class:`~vmx.collections.observable_list.ObservableList`, a composite or a
-    group), mutations are observed through that one stream. Otherwise the pager
+    :class:`~vmx.collections.observable_list.ObservableList`, a composite, a
+    group or a :class:`~vmx.composites.filtered_composite_vm.FilteredCompositeVM`),
+    mutations are observed through that one stream. A filtered view is paged in
+    its view order (its ``Visible`` sequence), and the pager never reads or
+    changes its ``Current``. Otherwise the pager
     observes the granular ``on_item_added`` / ``on_item_removed`` /
     ``on_item_replaced`` / ``on_reset`` observables.
 
