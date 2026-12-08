@@ -890,14 +890,26 @@ value, so a cancel returns to that `Error`. The baseline is `Idle` only after a
 value was relinquished. Swift now matches the other flavors (`ARES-013`). See
 ADR-0228 and chapter 23 §7 and §8.
 
+v3.30.0 also fixes seven smaller behaviors and catalog clauses. The sender-filter
+hub helpers match a forwarding decorator by its canonical ownership identity
+(ADR-0233, `FWD-007`). A failing token-paging subscriber skips no later
+notification step (ADR-0239, `COL-073`). A TypeScript aggregate reconciliation
+that sees disposal releases what it staged (ADR-0240). The derived-property
+fixture scenarios record their `ValueChanged` emissions (ADR-0241).
+`SelectCommand` and `DeselectCommand` re-raise `CanExecuteChanged` on their
+selection inputs (ADR-0242, `CVM-011`). A load or reload from an observer of the
+`Disposed` publication starts no loader (ADR-0244). The catalog clauses of
+`UTIL-002` and `HIER-012` match the spec, and `LIFE-004` asserts `Disposed` in
+every flavor (ADR-0245).
+
 v3.30.0 also corrects spec prose that disagreed with the code and names all
 five flavors where ADR-0121 requires it. It moves the spec release history from
 `spec/README.md` to this file. These changes add no behavior.
 
 v3.30.0 also states that a disposed composite or group refuses `add`, `remove`, `clear` and `move`, with the result of each flavor (chapter 06 §4.4, chapter 07 §1.2, ADR-0285, `COMP-057`). No library code changes.
 
-The 72 new conformance IDs bring the catalog to 497 library IDs plus 5
-scenario IDs. Chapter count stays at 24.
+The new conformance IDs are named above. `spec/12-conformance.md` is the catalog of
+all IDs. The chapter count is unchanged.
 
 v3.30.0 also records five decisions on registered reactive state for
 view-models, which no flavor implements yet. They add no conformance ID.
