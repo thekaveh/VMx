@@ -234,6 +234,17 @@ pending, and for any value inside the caller's own uncommitted membership
 transaction (ADR-0173). A builder throws `BuilderValidationError` from `build()` when a
 required field is missing.
 
+Register each long-lived subscription or command with `own(...)` where the view-model
+creates it. `dispose()` then releases each one once, after the disposal hook, in reverse
+registration order:
+
+```swift
+own(subscription)                                 // a Combine Cancellable
+own { [closeCommand] in closeCommand.dispose() }  // a command
+```
+
+The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
+
 > See [Lifecycle & Messaging](../architecture/lifecycle-messaging.md) for the
 > transition table, the error of a refused operation, and the callback
 > ordering.

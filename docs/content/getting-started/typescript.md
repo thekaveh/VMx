@@ -262,6 +262,16 @@ Dispose the hub last, after every viewmodel that uses it. `MessageHub.dispose()`
 completes the underlying Rx subject. The later sections still use the hub, so
 the full shutdown sequence appears at the end of section 3.4.9.
 
+Register each long-lived command or subscription with `this.own(...)` where the
+view-model creates it. `dispose()` then releases each one once, after `onDispose`, in
+reverse registration order:
+
+```ts
+this.editorModeSub = this.own(editorMode.subscribe(/* ... */));
+```
+
+The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
+
 > See [Lifecycle & Messaging](../architecture/lifecycle-messaging.md) for the
 > transition table, the error of a refused operation, and the callback
 > ordering.
