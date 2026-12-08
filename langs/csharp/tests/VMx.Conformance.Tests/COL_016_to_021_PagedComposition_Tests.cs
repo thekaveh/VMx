@@ -1,12 +1,18 @@
 using FluentAssertions;
 using VMx.Capabilities;
 using VMx.Collections;
+using VMx.Components;
+using VMx.Composites;
+using VMx.Services;
 using Xunit;
 
 namespace VMx.Conformance.Tests;
 
 /// <summary>
-/// Conformance tests: COL-016..COL-021 and COL-074 — PagedComposition&lt;TVM&gt;.
+/// Conformance tests: COL-016..COL-021, COL-074, COL-084 and COL-085 — PagedComposition&lt;TVM&gt;,
+/// including a filtered view as its source (spec/06 §9, spec/21 §5.5, ADR-0305).
+/// COL-084: a filtered view publishes one collection Reset per recompute.
+/// COL-085: a pager over a filtered view follows Visible.
 /// See spec/21-collections.md §5 and ADR-0023.
 /// </summary>
 public class COL_016_to_021_PagedCompositionTests
@@ -305,7 +311,203 @@ public class COL_016_to_021_PagedCompositionTests
         names.Should().Equal("PageCount", "Items", "PageCount", "Items", "PageCount", "CurrentPageIndex", "Items");
     }
 
+    // ── COL-085 ──────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// COL-085: a pager over a filtered view pages its Visible sequence and clamps on Reset.
+    ///
+    /// Given a filtered view over 10 source items and a PagedComposition over the view with
+    /// PageSize == 3 and CurrentPageIndex == 3 (the last page),
+    /// When a predicate leaves 4 visible items,
+    /// Then PageCount == 2, CurrentPageIndex is clamped to 1, Items is the last visible item,
+    /// and the pager publishes PageCount, CurrentPageIndex and Items once each.
+    /// </summary>
+    [Fact, Trait("Conformance", "COL-085")]
+    public void COL_085_PagerOverFilteredView_PagesVisible_AndClampsOnReset()
+    {
+        var source = NamedSource(10);
+        var view = new FilteredCompositeVM<ComponentVM>(source, _ => true);
+        using var sut = new PagedComposition<ComponentVM>(view, pageSize: 3);
+        sut.CurrentPageIndex = 3;
+        sut.PageCount.Should().Be(4);
+        sut.Items.Select(vm => vm.Name).Should().Equal("item9");
+
+        var notified = new List<string>();
+        sut.PropertyChanged += (_, e) => notified.Add(e.PropertyName!);
+
+        view.SetPredicate(vm => vm.Name is "item0" or "item1" or "item2" or "item3");
+
+        sut.PageCount.Should().Be(2);
+        sut.CurrentPageIndex.Should().Be(1);
+        sut.Items.Select(vm => vm.Name).Should().Equal("item3");
+        notified.Should().Equal("PageCount", "CurrentPageIndex", "Items");
+    }
+
+    /// <summary>
+    /// COL-085: a pager over a filtered view never reads or changes Current.
+    ///
+    /// Given a source whose Current is item7 and a view whose Current is item5,
+    /// When the view's Current moves, the pager moves to its last page, and a predicate recomputes the view,
+    /// Then the source's Current is still item7, the view's Current is still item5,
+    /// and the Current move alone publishes nothing on the pager.
+    /// </summary>
+    [Fact, Trait("Conformance", "COL-085")]
+    public void COL_085_PagerNeverChangesCurrent_OfViewOrSource()
+    {
+        var source = NamedSource(10);
+        var item7 = source[7];
+        source.Current = item7;
+        var view = new FilteredCompositeVM<ComponentVM>(source, _ => true);
+        var item5 = view.Visible[5];
+        using var sut = new PagedComposition<ComponentVM>(view, pageSize: 3);
+        var notified = new List<string>();
+        sut.PropertyChanged += (_, e) => notified.Add(e.PropertyName!);
+
+        view.Current = item5;
+        notified.Should().BeEmpty("a Current change alone publishes no Reset");
+
+        sut.MoveToLastPage();
+        view.SetPredicate(vm => vm.Name != "item9");
+
+        source.Current.Should().BeSameAs(item7);
+        view.Current.Should().BeSameAs(item5);
+    }
+
+    /// <summary>
+    /// COL-085: after the view is disposed, the pager keeps paging the view's last Visible.
+    ///
+    /// Given a pager over a filtered view with 9 visible items on its last page,
+    /// When the view is disposed and a source item is added,
+    /// Then the pager's PageCount and Items are unchanged.
+    /// </summary>
+    [Fact, Trait("Conformance", "COL-085")]
+    public void COL_085_PagerKeepsLastVisible_AfterViewDispose()
+    {
+        var source = NamedSource(10);
+        var view = new FilteredCompositeVM<ComponentVM>(source, vm => vm.Name != "item0");
+        using var sut = new PagedComposition<ComponentVM>(view, pageSize: 3);
+        sut.CurrentPageIndex = 2;
+        var pageCount = sut.PageCount;
+        var items = sut.Items.Select(vm => vm.Name).ToArray();
+        items.Should().Equal("item7", "item8", "item9");
+
+        view.Dispose();
+        source.Add(Child("item10"));
+
+        sut.PageCount.Should().Be(pageCount);
+        sut.Items.Select(vm => vm.Name).Should().Equal(items);
+    }
+
+    /// <summary>
+    /// COL-085: a filtered view enumerates its Visible sequence and reports its count.
+    ///
+    /// Given a filtered view whose predicate keeps 2 of 3 source items,
+    /// Then enumeration yields Visible in view order and the collection Count equals VisibleCount.
+    /// </summary>
+    [Fact, Trait("Conformance", "COL-085")]
+    public void COL_085_FilteredView_EnumeratesVisible_InViewOrder()
+    {
+        var source = NamedSource(3);
+        var view = new FilteredCompositeVM<ComponentVM>(source, vm => vm.Name != "item1");
+
+        view.Select(vm => vm.Name).Should().Equal("item0", "item2");
+        ((IReadOnlyCollection<ComponentVM>)view).Count.Should().Be(view.VisibleCount);
+    }
+
+    // ── COL-084 ──────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// COL-084: a filtered view publishes one collection Reset after each recompute, before Changed.
+    ///
+    /// Given a filtered view over 3 source items with its Current on item0,
+    /// When the predicate drops item0, then a source item is added,
+    /// Then each recompute publishes exactly one Reset, after the new Visible and the reconciled Current
+    /// are installed and before Changed. A change of Current alone publishes no Reset.
+    /// </summary>
+    [Fact, Trait("Conformance", "COL-084")]
+    public void COL_084_FilteredView_PublishesOneReset_PerRecompute_BeforeChanged()
+    {
+        var source = NamedSource(3);
+        var view = new FilteredCompositeVM<ComponentVM>(source, _ => true);
+        var log = new List<string>();
+        view.CollectionChanged += (_, e) => log.Add($"reset:{e.Action}:{view.VisibleCount}:{view.Current?.Name}");
+        view.Changed += (_, _) => log.Add("changed");
+
+        view.SetPredicate(vm => vm.Name != "item0");
+        log.Should().Equal("reset:Reset:2:item1", "changed");
+
+        log.Clear();
+        source.Add(Child("item3"));
+        log.Should().Equal("reset:Reset:3:item1", "changed");
+
+        log.Clear();
+        view.Current = view.Visible[1];
+        log.Should().Equal("changed");
+    }
+
+    /// <summary>
+    /// COL-084: a scored view's RefreshScores publishes exactly one collection Reset before Changed.
+    ///
+    /// Given a scored filtered view over 2 source items with scores 1 and 2,
+    /// When one score changes and the view refreshes,
+    /// Then exactly one Reset is published, before Changed.
+    /// </summary>
+    [Fact, Trait("Conformance", "COL-084")]
+    public void COL_084_ScoredView_RefreshScores_PublishesOneReset_BeforeChanged()
+    {
+        var source = NamedSource(2);
+        var scores = new Dictionary<string, double> { ["item0"] = 1, ["item1"] = 2 };
+        var view = new ScoredFilteredCompositeVM<ComponentVM>(source, vm => scores[vm.Name]);
+        var log = new List<string>();
+        view.CollectionChanged += (_, e) => log.Add($"reset:{e.Action}");
+        view.Changed += (_, _) => log.Add("changed");
+
+        scores["item0"] = 3;
+        view.RefreshScores();
+
+        log.Should().Equal("reset:Reset", "changed");
+        view.Select(vm => vm.Name).Should().Equal("item0", "item1");
+    }
+
+    /// <summary>
+    /// COL-084: a disposed filtered view publishes no collection Reset.
+    ///
+    /// Given a filtered view that has been disposed,
+    /// When its predicate is set and a source item is added,
+    /// Then neither Reset nor Changed is published.
+    /// </summary>
+    [Fact, Trait("Conformance", "COL-084")]
+    public void COL_084_DisposedFilteredView_PublishesNoReset()
+    {
+        var source = NamedSource(2);
+        var view = new FilteredCompositeVM<ComponentVM>(source, _ => true);
+        var log = new List<string>();
+        view.CollectionChanged += (_, _) => log.Add("reset");
+        view.Changed += (_, _) => log.Add("changed");
+
+        view.Dispose();
+        view.SetPredicate(vm => vm.Name == "item0");
+        source.Add(Child("item2"));
+
+        log.Should().BeEmpty();
+        view.VisibleCount.Should().Be(2);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private static ComponentVM Child(string name) =>
+        ComponentVM.Builder().Name(name).WithNullServices().Build();
+
+    private static CompositeVM<ComponentVM> NamedSource(int count)
+    {
+        var source = CompositeVM<ComponentVM>.Builder()
+            .Name("source")
+            .Services(NullMessageHub.Instance, NullDispatcher.Instance)
+            .Children(() => [])
+            .Build();
+        for (var i = 0; i < count; i++) source.Add(Child($"item{i}"));
+        return source;
+    }
 
     /// <summary>
     /// Thin IReadOnlyCollection wrapper over a lazy factory, so that

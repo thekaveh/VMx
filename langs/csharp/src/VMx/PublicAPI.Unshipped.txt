@@ -11,6 +11,8 @@ VMx.Collections.ReadOnlyObservableList<T>.ItemReplaced -> System.EventHandler<VM
 VMx.Collections.ReadOnlyObservableList<T>.PropertyChanged -> System.ComponentModel.PropertyChangedEventHandler?
 VMx.Collections.ReadOnlyObservableList<T>.Reset -> System.EventHandler?
 VMx.Collections.ReadOnlyObservableList<T>.this[int index].get -> T
+VMx.Composites.FilteredCompositeVM<VM>.CollectionChanged -> System.Collections.Specialized.NotifyCollectionChangedEventHandler?
+VMx.Composites.FilteredCompositeVM<VM>.GetEnumerator() -> System.Collections.Generic.IEnumerator<VM!>!
 VMx.Messages.CollectionChangedMessage<T>.SenderName.init -> void
 override VMx.Collections.ServicedObservableCollection<T>.CollectionChanged -> System.Collections.Specialized.NotifyCollectionChangedEventHandler?
 VMx.Services.DelayedTask

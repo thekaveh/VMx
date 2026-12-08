@@ -1,4 +1,6 @@
+using System.Collections;
 using System.Collections.Specialized;
+using System.Diagnostics.CodeAnalysis;
 using VMx.Components;
 using VMx.Internal;
 
@@ -17,8 +19,14 @@ public enum FilteredCursorPolicy
     PreserveIfVisible,
 }
 
-/// <summary>Maintains a filtered visible projection over a source composite.</summary>
-public class FilteredCompositeVM<VM> : IDisposable
+/// <summary>
+/// Maintains a filtered visible projection over a source composite. The view
+/// enumerates as its <see cref="Visible"/> sequence and is an observed paging
+/// source: after each projection recompute it raises one
+/// <see cref="NotifyCollectionChangedAction.Reset"/> (spec/06 §9, ADR-0305).
+/// </summary>
+[SuppressMessage("Naming", "CA1710", Justification = "The public name FilteredCompositeVM is fixed by spec/06 §9 and ADR-0070; the collection interface is the paging-source contract (ADR-0305).")]
+public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectionChanged, IDisposable
     where VM : class, IComponentVM
 {
     private readonly Func<VM, bool> _defaultPredicate;
@@ -85,6 +93,21 @@ public class FilteredCompositeVM<VM> : IDisposable
 
     /// <summary>Fires whenever projection or current state changes.</summary>
     public event EventHandler? Changed;
+
+    /// <summary>
+    /// Fires one <see cref="NotifyCollectionChangedAction.Reset"/> after each
+    /// projection recompute, after <see cref="Current"/> is reconciled and
+    /// before <see cref="Changed"/>. A change of <see cref="Current"/> alone
+    /// fires nothing here, and nothing fires after <see cref="Dispose"/>.
+    /// </summary>
+    public event NotifyCollectionChangedEventHandler? CollectionChanged;
+
+    /// <summary>Enumerates the visible projection in view order.</summary>
+    public IEnumerator<VM> GetEnumerator() => Visible.GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    int IReadOnlyCollection<VM>.Count => _visible.Count;
 
     /// <summary>Replace the predicate and recompute the projection.</summary>
     public void SetPredicate(Func<VM, bool> predicate)
@@ -193,6 +216,7 @@ public class FilteredCompositeVM<VM> : IDisposable
         {
             _current = _visible.FirstOrDefault();
         }
+        CollectionChanged?.Invoke(this, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
         Changed?.Invoke(this, EventArgs.Empty);
     }
 

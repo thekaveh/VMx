@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- `FilteredCompositeVM<VM>` is an observed paging source (ADR-0305, #1629). The view enumerates as its `Visible` sequence, implements `IReadOnlyCollection<VM>` and `INotifyCollectionChanged`, and raises one `Reset` after each projection recompute, after `Current` is reconciled and before `Changed`. A change of `Current` alone raises none, and nothing is raised after `Dispose`. `PagedComposition<TVM>` accepts the view as its source with no change to the pager. `COL-084` and `COL-085` conformance tests cover the paging rules and the `Reset` rules.
+
 - `COL-082` and `COL-083` conformance tests for the any-change stream of `ObservableList<T>` (ADR-0304, #1632). The existing `CollectionChanged` event already fires once per effective change, after the granular event and before `Count`, and once at the outermost batch exit. C# adds no member and changes no behavior.
 
 - `AsyncResourceVM<T>.RefreshAsync(CancellationToken)` and `EnsureLoadedAsync(CancellationToken)` intents (ADR-0302, `ARES-014`, `ARES-015`). `RefreshAsync` loads from `Idle` and reloads from `Loading`, `Ready` or `Error`, superseding a current operation. `EnsureLoadedAsync` loads from `Idle` and retries from `Error`, and in `Loading` or `Ready` starts nothing and completes at once without waiting. Both are admitted in one step under the resource gate, and a disposed resource is a silent no-op. Neither adds a command.
