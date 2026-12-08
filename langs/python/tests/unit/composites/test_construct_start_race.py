@@ -246,3 +246,143 @@ def test_destruct_walk_joins_a_destruct_another_thread_started() -> None:
     assert root.status is S.DESTRUCTED
     assert child.status is S.DESTRUCTED
     assert len(runs) == 1, "the child's destruct hook ran once"
+
+
+def test_destruct_walk_accepts_a_destruct_that_finished_before_the_join_check() -> None:
+    """The other destruct finishes between the walk's refusal and its join check."""
+    hub: MessageHub[object] = MessageHub()
+    dispatcher = RxDispatcher.immediate()
+    entered = threading.Event()
+    release = threading.Event()
+    runs: list[str] = []
+
+    def on_destruct() -> None:
+        runs.append(threading.current_thread().name)
+        entered.set()
+        assert wait_event(release)
+
+    child = (
+        ComponentVMBuilder()
+        .name("child")
+        .services(hub, dispatcher)
+        .on_destruct(on_destruct)
+        .build()
+    )
+    root: Any = (
+        CompositeVMBuilder[ComponentVM]()
+        .name("root")
+        .services(hub, dispatcher)
+        .children(lambda: [child])
+        .build()
+    )
+    root.construct()
+    original = child.destruct
+    original_join = child._join_raced_transition
+    go = threading.Event()
+    errors: list[BaseException] = []
+
+    def other() -> None:
+        assert wait_event(go)
+        try:
+            original()
+        except BaseException as error:
+            errors.append(error)
+
+    other_thread = threading.Thread(target=other, daemon=True)
+    other_thread.start()
+
+    def seam() -> None:
+        if _on_thread(other_thread):
+            original()
+            return
+        go.set()
+        assert wait_event(entered), "the other thread starts the destruct"
+        original()
+
+    def join_after_finish(*, construct: bool) -> Any:
+        # The other destruct finishes before the walk checks for a join.
+        release.set()
+        join_thread(other_thread)
+        return original_join(construct=construct)
+
+    child.destruct = seam  # type: ignore[method-assign]
+    child._join_raced_transition = join_after_finish  # type: ignore[method-assign]
+    root.destruct()
+
+    assert errors == []
+    assert child.status is S.DESTRUCTED
+    assert root.status is S.DESTRUCTED, "the walk accepted the finished destruct"
+    assert len(runs) == 1, "the child's destruct hook ran once"
+
+
+def test_construct_walk_accepts_a_construct_that_finished_before_the_join_check() -> None:
+    """The other construct finishes between the walk's refusal and its join check."""
+    hub: MessageHub[object] = MessageHub()
+    dispatcher = RxDispatcher.immediate()
+    entered = threading.Event()
+    release = threading.Event()
+    runs: list[str] = []
+
+    def on_construct() -> None:
+        runs.append(threading.current_thread().name)
+        entered.set()
+        if hold.is_set():
+            assert wait_event(release)
+
+    hold = threading.Event()
+    child = (
+        ComponentVMBuilder()
+        .name("child")
+        .services(hub, dispatcher)
+        .on_construct(on_construct)
+        .build()
+    )
+    root: Any = (
+        CompositeVMBuilder[ComponentVM]()
+        .name("root")
+        .services(hub, dispatcher)
+        .children(lambda: [child])
+        .build()
+    )
+    # The first construct runs the children factory; the second is the walk.
+    root.construct()
+    root.destruct()
+    hold.set()
+    runs.clear()
+    entered.clear()
+    original = child.construct
+    original_join = child._join_raced_transition
+    go = threading.Event()
+    errors: list[BaseException] = []
+
+    def other() -> None:
+        assert wait_event(go)
+        try:
+            original()
+        except BaseException as error:
+            errors.append(error)
+
+    other_thread = threading.Thread(target=other, daemon=True)
+    other_thread.start()
+
+    def seam() -> None:
+        if _on_thread(other_thread):
+            original()
+            return
+        go.set()
+        assert wait_event(entered), "the other thread starts the construct"
+        original()
+
+    def join_after_finish(*, construct: bool) -> Any:
+        release.set()
+        join_thread(other_thread)
+        return original_join(construct=construct)
+
+    child.construct = seam  # type: ignore[method-assign]
+    child._join_raced_transition = join_after_finish  # type: ignore[method-assign]
+    root.construct()
+
+    assert errors == []
+    assert child.status is S.CONSTRUCTED
+    assert root.status is S.CONSTRUCTED, "the walk accepted the finished construct"
+    assert len(runs) == 1, "the child's construct hook ran once"
