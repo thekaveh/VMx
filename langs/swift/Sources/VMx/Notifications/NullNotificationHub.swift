@@ -26,6 +26,9 @@ public final class NullNotificationHub: NotificationHubProtocol, @unchecked Send
         return .approve
     }
 
+    /// No-op: emits nothing.
+    public func postWithoutWaiting(_ n: Notification) {}
+
     /// No-op: there are no pending notifications to resolve.
     public func resolve(_ n: Notification, _ reaction: NotificationReaction) {
         // intentional no-op

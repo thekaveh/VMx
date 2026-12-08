@@ -8,14 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [4.0.0] — unreleased source version
 
-Swift 4.0.0 is a major release because one change below breaks existing
-callers: `walk(_:)`, `walkExpanded(_:)` and `find(_:where:)` now throw. README
+Swift 4.0.0 is a major release because two changes below break existing
+callers: `walk(_:)`, `walkExpanded(_:)` and `find(_:where:)` now throw, and
+`NotificationHubProtocol` gains a requirement. README
 §6.1 requires a flavor major bump for the flavor's own source-breaking change,
 even when the spec bump is minor. Swift 4.0.0 still implements spec 3.30.0. The
 last public Swift release is 3.24.0. This package also contains the changes in
 the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
+
+- `NotificationHubProtocol.postWithoutWaiting(_:)`, a non-suspending post. It adds the
+  notification to `pending` before it returns, and a later `resolve` removes it
+  (ADR-0300, #1641).
 
 - `ARES-001` tests assert the construction hint (ADR-0296, #1589). This flavor already behaved this way.
 
@@ -210,6 +215,9 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   error.
 
 ### Changed
+
+- **Breaking:** `NotificationHubProtocol` gains the requirement `postWithoutWaiting(_:)`; a
+  type outside VMx that conforms to the protocol must implement it (ADR-0300).
 
 - Internal: `RelayCommand` and `RelayCommandOf` share one internal core for the trigger, notification and disposal code, and the command wrappers keep their disposal state in one internal type. No public member changes (#1932).
 
