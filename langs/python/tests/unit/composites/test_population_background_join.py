@@ -45,7 +45,7 @@ class _LifoScheduler:
 def test_later_failing_child_is_joined_and_rolls_the_container_back(kind: str) -> None:
     bg = _LifoScheduler()
     dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     bad_hook_runs: list[None] = []
 
     def fail() -> None:
@@ -113,7 +113,7 @@ def test_joined_child_that_settles_during_the_join_check_is_never_restarted(kind
     """A joined child that settles right after the join reads its status stays final."""
     bg = _LifoScheduler()
     dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     bad_hook_runs: list[None] = []
 
     def fail() -> None:

@@ -194,7 +194,7 @@ def _wait_until(condition: Callable[[], bool]) -> bool:
 def test_destruct_clears_current_while_another_thread_holds_a_transaction(
     operation: str, owner_waits_for_destruct: bool
 ) -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     first = _child(hub, dispatcher, "first")
     late = _child(hub, dispatcher, "late")
@@ -231,7 +231,7 @@ def test_destruct_clears_current_while_another_thread_holds_a_transaction(
 
 
 def test_destruct_clears_current_while_disposal_is_deferred() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     a = _child(hub, dispatcher, "a")
     seen: list[tuple[ConstructionStatus, ComponentVM | None]] = []
@@ -255,7 +255,7 @@ def test_destruct_clears_current_while_disposal_is_deferred() -> None:
 
 
 def test_dispose_from_the_destruct_clear_callback_is_deferred() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     a = _child(hub, dispatcher, "a")
     seen: list[ConstructionStatus] = []
@@ -277,7 +277,7 @@ def test_dispose_from_the_destruct_clear_callback_is_deferred() -> None:
 
 
 def test_destruct_from_the_own_add_publication_clears_current() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     first = _child(hub, dispatcher, "first")
     late = _child(hub, dispatcher, "late")
@@ -299,7 +299,7 @@ def test_destruct_from_the_own_add_publication_clears_current() -> None:
 def test_selection_calls_commit_while_another_thread_holds_a_transaction(
     async_selection: bool,
 ) -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     first = _child(hub, dispatcher, "first")
     second = _child(hub, dispatcher, "second")
@@ -328,7 +328,7 @@ def test_selection_calls_commit_while_another_thread_holds_a_transaction(
 
 
 def test_late_child_hook_selects_during_another_threads_add_without_rolling_back() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     _fg, bg, dispatcher = _queued()
     first = _child(hub, dispatcher, "first", background=True)
     hook_errors: list[BaseException] = []
@@ -389,7 +389,7 @@ def test_late_child_hook_selects_during_another_threads_add_without_rolling_back
 def test_owner_thread_selection_before_a_failed_admission_is_refused(
     operation: str, target: str, keep_current: bool
 ) -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     keep = _child(hub, dispatcher, "keep")
     spare = _child(hub, dispatcher, "spare")
@@ -444,7 +444,7 @@ def test_owner_thread_selection_before_a_failed_admission_is_refused(
 
 
 def test_owner_thread_selection_from_a_failed_factory_population_is_refused() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     hook_errors: list[BaseException] = []
 
@@ -475,7 +475,7 @@ def test_owner_thread_selection_from_a_failed_factory_population_is_refused() ->
 
 
 def test_owner_thread_selection_from_the_add_publication_commits() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     keep = _child(hub, dispatcher, "keep")
     late = _child(hub, dispatcher, "late")
@@ -498,7 +498,7 @@ def test_owner_thread_selection_from_the_add_publication_commits() -> None:
 
 
 def test_async_delivery_inside_the_owner_uncommitted_transaction_is_dropped() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     fg, _bg, dispatcher = _queued(foreground=True)
     immediate = _immediate()
     keep = _child(hub, immediate, "keep")
@@ -519,7 +519,7 @@ def test_async_delivery_inside_the_owner_uncommitted_transaction_is_dropped() ->
 
 
 def test_another_thread_cannot_select_an_unadmitted_child_but_can_select_a_member() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     keep = _child(hub, dispatcher, "keep")
     in_hook = threading.Event()
@@ -565,7 +565,7 @@ class _Repopulating(CompositeVM[ComponentVM]):
 
 
 def test_walk_ignores_a_staged_population_candidate() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     _fg, bg, dispatcher = _queued()
     immediate = _immediate()
     first = _child(hub, dispatcher, "first", background=True)
@@ -626,7 +626,7 @@ def test_walk_ignores_a_staged_population_candidate() -> None:
 
 
 def test_pending_disposal_refuses_a_non_null_selection_but_not_a_null_clear() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     a = _child(hub, dispatcher, "a")
     b = _child(hub, dispatcher, "b")
@@ -670,7 +670,7 @@ def test_reassigning_the_current_child_while_disposing_is_refused(async_selectio
     # non-null selection is refused, also one of the child that is already
     # current (spec/06 §4.3 rule 3), as in TS, Swift and Rust. Only after
     # DISPOSED does the re-assignment stay a no-op.
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     a = _child(hub, dispatcher, "a")
     b = _child(hub, dispatcher, "b")
@@ -701,7 +701,7 @@ def test_reassigning_the_current_child_while_disposing_is_refused(async_selectio
 
 @pytest.mark.parametrize("async_selection", [False, True])
 def test_reassigning_the_current_child_after_disposed_is_a_no_op(async_selection: bool) -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     a = _child(hub, dispatcher, "a")
     root = _Root(hub, dispatcher, lambda: [a], async_selection=async_selection)
@@ -724,7 +724,7 @@ def test_child_paths_are_silent_inside_the_owner_transaction(
     # A child path refused on the thread that owns an uncommitted transaction
     # (spec/06 §4.3 rule 4) changes nothing and raises nothing (spec/05 §6,
     # ADR-0188, #1424).
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     keep = _child(hub, dispatcher, "keep")
     outsider = _child(hub, dispatcher, "outsider")
@@ -759,7 +759,7 @@ def test_old_parent_refuses_owner_thread_selection_until_a_transfer_commits(
     # has an uncommitted transaction on the transferring thread (spec/06 §4.3
     # rule 4). From the commit on, including the old parent's own
     # collection-changed publication, a selection commits (rule 1).
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     hook_errors: list[BaseException] = []
     publication_errors: list[BaseException] = []
@@ -835,7 +835,7 @@ def test_transfer_destination_admits_the_moved_child_after_the_old_parents_detac
     child that is current in the destination (spec/06 §4.3 rule 2, COMP-006).
     From inside that commit, another thread's selection is refused.
     """
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = _immediate()
     destination: CompositeVM[ComponentVM] | None = None
     observed: dict[str, Any] = {}

@@ -6,10 +6,10 @@ from __future__ import annotations
 
 import pytest
 
-from vmx.commands import DecoratorCommand, RelayCommandBuilder
+from vmx.commands import Command, DecoratorCommand, RelayCommandBuilder
 
 
-def _build_throwing() -> object:
+def _build_throwing() -> Command:
     def _raise() -> None:
         raise RuntimeError("boom")
 

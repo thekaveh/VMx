@@ -30,6 +30,7 @@ from vmx.collections.observable_dictionary import ObservableDictionary
 from vmx.collections.observable_list import ObservableList
 from vmx.commands.relay_command import RelayCommand
 from vmx.components.builders import ComponentVMBuilder
+from vmx.components.component_vm import ComponentVM
 from vmx.groups.builders import GroupVMBuilder
 from vmx.groups.group_vm import GroupVM
 from vmx.hierarchical import HierarchicalVM
@@ -99,8 +100,12 @@ def test_vmx_013_observable_list_streams_are_sealed() -> None:
 
 
 def test_vmx_013_group_on_collection_changed_is_sealed() -> None:
-    grp: GroupVM[object] = (
-        GroupVMBuilder().name("g").services(_hub(), _dispatcher()).children(lambda: ()).build()
+    grp: GroupVM[ComponentVM] = (
+        GroupVMBuilder[ComponentVM]()
+        .name("g")
+        .services(_hub(), _dispatcher())
+        .children(lambda: ())
+        .build()
     )
     # Was typed (and returned) as a raw Subject — now a sealed Observable.
     _assert_sealed(grp.on_collection_changed)
@@ -167,8 +172,12 @@ def test_vmx_077_group_child_select_command_is_disabled() -> None:
     hub = _hub()
     dispatcher = _dispatcher()
     child = ComponentVMBuilder().name("child").services(hub, dispatcher).build()
-    grp: GroupVM[object] = (
-        GroupVMBuilder().name("g").services(hub, dispatcher).children(lambda: [child]).build()
+    grp: GroupVM[ComponentVM] = (
+        GroupVMBuilder[ComponentVM]()
+        .name("g")
+        .services(hub, dispatcher)
+        .children(lambda: [child])
+        .build()
     )
     grp.construct()  # constructs the child too
 
@@ -178,8 +187,12 @@ def test_vmx_077_group_child_select_command_is_disabled() -> None:
 
 
 def test_vmx_077_group_reuses_single_parent_adaptor() -> None:
-    grp: GroupVM[object] = (
-        GroupVMBuilder().name("g").services(_hub(), _dispatcher()).children(lambda: ()).build()
+    grp: GroupVM[ComponentVM] = (
+        GroupVMBuilder[ComponentVM]()
+        .name("g")
+        .services(_hub(), _dispatcher())
+        .children(lambda: ())
+        .build()
     )
     assert grp._as_parent() is grp._as_parent()
 
@@ -229,7 +242,7 @@ def test_vmx_078_path_is_read_only_and_list_comparable() -> None:
     assert path == [root, child, grandchild]  # list-comparable
     assert grandchild.path is path  # cached identity
     with pytest.raises((AttributeError, TypeError)):
-        path.append(root)  # type: ignore[attr-defined]
+        path.append(root)
 
 
 # ---------------------------------------------------------------------------

@@ -31,7 +31,7 @@ from vmx.services.message_hub import MessageHub
 # ---------------------------------------------------------------------------
 
 
-def _hub() -> MessageHub[object]:
+def _hub() -> MessageHub:
     return MessageHub()
 
 
@@ -47,8 +47,8 @@ def _make_child(name: str = "child") -> object:
 
 def _make_group(
     name: str = "grp",
-    hub: MessageHub[object] | None = None,
-) -> tuple[GroupVM[object], MessageHub[object]]:
+    hub: MessageHub | None = None,
+) -> tuple[GroupVM[object], MessageHub]:
     h = hub if hub is not None else _hub()
     d = _dispatcher()
     grp: GroupVM[object] = GroupVMBuilder().name(name).services(h, d).children(lambda: ()).build()
@@ -265,7 +265,7 @@ def test_GRP_006_batch_update_emits_one_reset() -> None:
 class _CleanupProbe(ComponentVM):
     """Records each terminal cleanup in a shared log."""
 
-    def __init__(self, name: str, hub: MessageHub[object], log: list[str]) -> None:
+    def __init__(self, name: str, hub: MessageHub, log: list[str]) -> None:
         super().__init__(name=name, hint="", hub=hub, dispatcher=_dispatcher())
         self._log = log
         self.cleanups = 0

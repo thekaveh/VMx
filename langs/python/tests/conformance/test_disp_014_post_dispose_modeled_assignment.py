@@ -30,7 +30,7 @@ class FormModel:
 
 @pytest.mark.conformance("DISP-014")
 def test_disp_014_modeled_assignment_after_disposal_is_inert() -> None:
-    component_hub: MessageHub[object] = MessageHub()
+    component_hub: MessageHub = MessageHub()
     equality_calls: list[int] = []
     hinter_calls: list[int] = []
     callback_calls: list[CountingModel] = []
@@ -81,7 +81,7 @@ def test_disp_014_modeled_assignment_after_disposal_is_inert() -> None:
     assert local_changes == []
     assert component_hub_changes == []
 
-    form_hub: MessageHub[object] = MessageHub()
+    form_hub: MessageHub = MessageHub()
     validator_calls: list[str] = []
 
     async def persist(_: FormModel) -> None:

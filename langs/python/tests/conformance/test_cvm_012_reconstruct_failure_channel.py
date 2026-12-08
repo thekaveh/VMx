@@ -65,7 +65,7 @@ def test_CVM_012_failed_composite_child_reconstruct_raises_from_command_and_dest
     ``reconstruct_command.execute()`` on the composite raises the child's exception once,
     and the composite status is Destructed.
     """
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     error = _ReconstructHookError("child reconstruct construct failure")
     child = (

@@ -61,7 +61,7 @@ class _Root:
     def __init__(
         self,
         children: list[ComponentVM],
-        hub: MessageHub[object],
+        hub: MessageHub,
         dispatcher: Any,
         on_current: Any = None,
     ):
@@ -107,7 +107,7 @@ class _Root:
         assert self.order.index("current") < self.order.index("root:CONSTRUCTED")
 
 
-def _services() -> tuple[_QueueScheduler, RxDispatcher, MessageHub[object]]:
+def _services() -> tuple[_QueueScheduler, RxDispatcher, MessageHub]:
     bg = _QueueScheduler()
     dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
     return bg, dispatcher, MessageHub()

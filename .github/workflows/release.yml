@@ -360,6 +360,9 @@ jobs:
       - name: mypy --strict
         working-directory: langs/python
         run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m mypy --strict src/vmx
+      - name: Mypy on the tests (mypy-tests.ini, #1944)
+        working-directory: langs/python
+        run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m mypy --config-file mypy-tests.ini tests
       - name: pytest
         working-directory: langs/python
         run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m pytest

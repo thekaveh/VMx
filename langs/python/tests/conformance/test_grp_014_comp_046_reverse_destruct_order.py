@@ -33,7 +33,7 @@ class _Recorder:
     """Records child hook calls and the Disposed messages on the hub."""
 
     def __init__(self) -> None:
-        self.hub: MessageHub[object] = MessageHub()
+        self.hub: MessageHub = MessageHub()
         self.dispatcher = RxDispatcher.immediate()
         self.events: list[str] = []
         self.disposed: list[str] = []
@@ -240,7 +240,7 @@ class _FifoScheduler:
 def test_reverse_order_waits_on_background_children_last_first(marker: str, kind: str) -> None:
     bg = _FifoScheduler()
     dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     events: list[str] = []
 
     def child(name: str) -> ComponentVM:

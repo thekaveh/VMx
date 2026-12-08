@@ -40,7 +40,7 @@ class _Queue:
 @pytest.mark.conformance("COMP-053")
 def test_COMP_053_selector_receives_the_live_membership() -> None:
     bg = _Queue()
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
 
     def child(name: str, *, background: bool = False) -> ComponentVM:

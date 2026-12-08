@@ -41,7 +41,7 @@ class _Queue:
 
 
 def _composite(
-    hub: MessageHub[object],
+    hub: MessageHub,
     dispatcher: RxDispatcher,
     children: Iterable[ComponentVM],
     **options: Any,
@@ -59,7 +59,7 @@ def _composite(
 class _PanelVM(ComponentVM):
     """A leaf VM whose construct hook walks its members with the helper."""
 
-    def __init__(self, hub: MessageHub[object], dispatcher: RxDispatcher, members: list[Any]):
+    def __init__(self, hub: MessageHub, dispatcher: RxDispatcher, members: list[Any]):
         super().__init__(name="panel", hub=hub, dispatcher=dispatcher)
         self.members = members
 
@@ -70,7 +70,7 @@ class _PanelVM(ComponentVM):
 def test_helper_stops_waiting_for_a_background_member_that_is_disposed() -> None:
     fg, bg = _Queue(), _Queue()
     dispatcher = RxDispatcher(fg, bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     slow = ComponentVM(name="slow", hub=hub, dispatcher=dispatcher, background=True)
     fast = ComponentVM(name="fast", hub=hub, dispatcher=dispatcher)
     panel = _PanelVM(hub, dispatcher, [slow, fast])
@@ -90,7 +90,7 @@ def test_helper_stops_waiting_for_a_background_member_that_is_disposed() -> None
 def test_composite_walk_stops_waiting_for_a_background_child_that_is_disposed() -> None:
     fg, bg = _Queue(), _Queue()
     dispatcher = RxDispatcher(fg, bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     slow = ComponentVM(name="slow", hub=hub, dispatcher=dispatcher, background=True)
     fast = ComponentVM(name="fast", hub=hub, dispatcher=dispatcher)
     p = _composite(hub, dispatcher, [slow, fast])
@@ -108,7 +108,7 @@ def test_composite_walk_stops_waiting_for_a_background_child_that_is_disposed() 
 
 
 def test_selection_from_another_thread_during_the_destruct_walk_changes_nothing() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     errors: list[BaseException] = []
 
@@ -148,7 +148,7 @@ def test_selection_from_another_thread_during_the_destruct_walk_changes_nothing(
 def test_async_selection_delivered_while_destructing_is_dropped() -> None:
     fg = _Queue()
     dispatcher = RxDispatcher(fg, fg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     a = ComponentVMBuilder().name("a").services(hub, dispatcher).on_destruct(fg.drain).build()
     b = ComponentVMBuilder().name("b").services(hub, dispatcher).build()
     p = _composite(hub, dispatcher, [a, b], async_selection=True)
@@ -167,7 +167,7 @@ def test_async_selection_delivered_while_destructing_is_dropped() -> None:
 
 
 def test_disposing_a_forwarding_current_child_clears_current() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     inner = ComponentVMBuilder().name("inner").services(hub, dispatcher).build()
     decorator: Any = ForwardingComponentVM(inner)
@@ -188,7 +188,7 @@ def test_disposing_a_forwarding_current_child_clears_current() -> None:
 
 
 def test_reselecting_the_disposed_child_from_the_dispose_clear_is_refused() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     errors: list[BaseException] = []
 
@@ -215,7 +215,7 @@ def test_reselecting_the_disposed_child_from_the_dispose_clear_is_refused() -> N
 
 
 def test_disposing_a_child_that_is_not_current_publishes_nothing() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     a = ComponentVMBuilder().name("a").services(hub, dispatcher).build()
     b = ComponentVMBuilder().name("b").services(hub, dispatcher).build()
@@ -239,7 +239,7 @@ def test_dispose_clear_rechecks_the_composite_disposal_at_the_commit() -> None:
     # The composite's own dispose can start between the dispose clear's first
     # check and its commit. The commit checks again and clears nothing, so the
     # composite's dispose cascade publishes no Current change (ADR-0189 rule 6).
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     a = ComponentVMBuilder().name("a").services(hub, dispatcher).build()
     changes: list[object] = []

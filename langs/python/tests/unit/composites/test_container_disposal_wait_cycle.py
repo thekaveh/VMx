@@ -28,7 +28,7 @@ S = ConstructionStatus
 _KINDS = ("composite", "group")
 
 
-def _container(kind: str, name: str, hub: MessageHub[object]) -> Any:
+def _container(kind: str, name: str, hub: MessageHub) -> Any:
     builder: Any = CompositeVMBuilder() if kind == "composite" else GroupVMBuilder()
     container = (
         builder.name(name).services(hub, RxDispatcher.immediate()).children(lambda: []).build()
@@ -37,7 +37,7 @@ def _container(kind: str, name: str, hub: MessageHub[object]) -> Any:
     return container
 
 
-def _child(name: str, hub: MessageHub[object]) -> ComponentVM:
+def _child(name: str, hub: MessageHub) -> ComponentVM:
     return ComponentVMBuilder().name(name).services(hub, RxDispatcher.immediate()).build()
 
 
@@ -48,7 +48,7 @@ def _add(container: Any, child: ComponentVM) -> None:
         container.add(child)
 
 
-def _disposals(hub: MessageHub[object]) -> Counter[str]:
+def _disposals(hub: MessageHub) -> Counter[str]:
     counts: Counter[str] = Counter()
     hub.messages.subscribe(
         lambda message: (
@@ -75,7 +75,7 @@ def _start(action: Any, errors: list[BaseException]) -> threading.Thread:
 
 @pytest.mark.parametrize("kind", _KINDS)
 def test_opposing_disposals_inside_transactions_complete(kind: str) -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     disposals = _disposals(hub)
     x = _container(kind, "x", hub)
     z = _container(kind, "z", hub)
@@ -110,7 +110,7 @@ def test_opposing_disposals_inside_transactions_complete(kind: str) -> None:
 def test_one_sided_disposal_still_waits_for_the_transaction(kind: str) -> None:
     # No wait cycle: z.dispose() waits until z's transaction on the other
     # thread ends, then disposes z.
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     x = _container(kind, "x", hub)
     z = _container(kind, "z", hub)
     a, b = _child("a", hub), _child("b", hub)

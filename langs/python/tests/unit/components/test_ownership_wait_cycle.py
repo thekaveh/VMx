@@ -29,7 +29,7 @@ S = ConstructionStatus
 _KINDS = ("composite", "group")
 
 
-def _container(kind: str, name: str, hub: MessageHub[object]) -> Any:
+def _container(kind: str, name: str, hub: MessageHub) -> Any:
     builder: Any = CompositeVMBuilder() if kind == "composite" else GroupVMBuilder()
     container = (
         builder.name(name)
@@ -42,7 +42,7 @@ def _container(kind: str, name: str, hub: MessageHub[object]) -> Any:
     return container
 
 
-def _child(name: str, hub: MessageHub[object], hook: Any) -> ComponentVM:
+def _child(name: str, hub: MessageHub, hook: Any) -> ComponentVM:
     acted = False
 
     def once() -> None:
@@ -100,7 +100,7 @@ def _memberships(child: ComponentVM, *containers: Any) -> int:
 def test_crossed_ownership_lock_waits_raise_instead_of_hanging(kind: str) -> None:
     # Case 1: T1 holds aa's lock and waits for bb's; T2 holds bb's and waits
     # for aa's. The wait that closes the cycle raises RuntimeError.
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     g1, g2, g3, g4 = (_container(kind, name, hub) for name in ("g1", "g2", "g3", "g4"))
     barrier = threading.Barrier(2)
     aa = _child("aa", hub, lambda: (barrier.wait(HANG_GUARD), _add(g3, bb)))
@@ -123,7 +123,7 @@ def test_an_ownership_lock_wait_and_a_disposal_wait_do_not_hang(kind: str) -> No
     # Case 2: T1 holds b's lock and its disposal of g2 waits for T2's g2
     # transaction. T2 then waits for b's lock, which closes the cycle, so T2's
     # add raises RuntimeError and T1's disposal completes (spec/06 §4.2).
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     g1, g2, g3 = (_container(kind, name, hub) for name in ("g1", "g2", "g3"))
     b_entered = threading.Event()
     y_entered = threading.Event()
@@ -159,7 +159,7 @@ def test_an_ownership_lock_wait_and_a_disposal_wait_do_not_hang(kind: str) -> No
 
 @pytest.mark.parametrize("kind", _KINDS)
 def test_a_contested_ownership_wait_without_a_cycle_still_waits(kind: str) -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     g1, g2 = _container(kind, "g1", hub), _container(kind, "g2", hub)
     hook_entered = threading.Event()
     release_hook = threading.Event()
@@ -190,7 +190,7 @@ def test_a_contested_ownership_wait_without_a_cycle_still_waits(kind: str) -> No
 def test_a_recursive_hold_stays_recorded_until_its_last_release() -> None:
     # Factory population reserves a child and then takes its lock again, so
     # the holder must stay recorded until its last hold ends (#1155).
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     child = _child("c", hub, lambda: None)
     lock = child._ownership_lock
     assert _hold_ownership_identity(child)

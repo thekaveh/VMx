@@ -113,9 +113,10 @@ def test_forwarding_component_background_child_is_joined_by_its_composite() -> N
     dispatcher = RxDispatcher(foreground, background)
     hub = MessageHub()
     leaf = ComponentVM.builder().name("leaf").services(hub, dispatcher).background(True).build()
-    decorator = ForwardingComponentVM(leaf)
+    decorator: ForwardingComponentVM[Any] = ForwardingComponentVM(leaf)  # type: ignore[arg-type]
     composite = (
-        CompositeVM.builder()
+        CompositeVM[ForwardingComponentVM[Any]]
+        .builder()
         .name("c")
         .services(hub, dispatcher)
         .children(lambda: [decorator])

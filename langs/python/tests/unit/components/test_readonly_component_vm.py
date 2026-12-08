@@ -19,7 +19,7 @@ from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
 
 
-def make_hub() -> MessageHub[object]:
+def make_hub() -> MessageHub:
     return MessageHub()
 
 
