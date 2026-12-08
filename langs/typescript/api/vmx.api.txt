@@ -931,6 +931,7 @@ declare class AsyncResourceVM<T> extends ComponentVMBase {
     refresh(signal?: AbortSignal): Promise<void>;
     ensureLoaded(signal?: AbortSignal): Promise<void>;
     cancel(): void;
+    reset(): void;
     protected _onDispose(): void;
 }
 
