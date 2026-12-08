@@ -1007,6 +1007,12 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
   still raises `IsResolved` when the hub resolve raises, and a decay tick reschedules
   after a handler failed (`NOTIF-021`, ADR-0257, #1875).
 
+- A container construct or destruct walk no longer fails when another thread
+  started the same child transition after the walk read the status, and that
+  transition finished before the walk checked for it. The walk accepts the
+  finished transition, as C#, Swift and Rust do (spec/02 §6, ADR-0227 §5,
+  #2293).
+
 ## [3.29.0] — unreleased source version
 
 ### Added
@@ -1354,7 +1360,7 @@ this change.
   independent notification and error channels no longer block one another
   across observer callbacks.
 
-## [3.22.1] — 2026-07-23
+## [3.22.1] — source version of 2026-07-23, not tagged
 
 ### Fixed
 
@@ -1407,7 +1413,7 @@ this change.
   subscription release, stream teardown, and owned command before rethrowing the
   first observer failure.
 
-## [3.22.0] — 2026-07-14
+## [3.22.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 
@@ -1416,7 +1422,7 @@ Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 - The existing best-effort disposal cascade is now part of the normative
   cross-flavor contract (LIFE-013, ADR-0108).
 
-## [3.21.0] — 2026-07-14
+## [3.21.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 
@@ -1442,7 +1448,7 @@ Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 - Synchronous command entry points now schedule coroutine work on a shared
   background loop instead of blocking the caller with `asyncio.run`.
 
-## [3.20.1] — 2026-07-14
+## [3.20.1] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 
@@ -1461,7 +1467,7 @@ Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
   remain consistent, while reiterable sources stay live.
 - Tree walking no longer swallows a `TypeError` raised during iteration.
 
-## [3.20.0] — 2026-07-12
+## [3.20.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.20.0` and keeps Python at full library parity: 391/391
 conformance IDs covered.
@@ -1478,7 +1484,7 @@ conformance IDs covered.
   keeps the accepted value visible, and acquisition-based cleanup releases
   discarded, replaced, stale, and terminal values exactly once.
 
-## [3.19.0] — 2026-07-12
+## [3.19.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.19.0` and keeps Python at full library parity: 380/380
 conformance IDs covered.
@@ -1495,7 +1501,7 @@ conformance IDs covered.
   boundaries and value-equal emissions, isolate signal failure/completion, and
   cancel only the helper-owned subscription on disposal.
 
-## [3.18.0] — 2026-07-12
+## [3.18.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.18.0` and keeps Python at full library parity: 373/373
 conformance IDs covered.
@@ -1516,7 +1522,7 @@ conformance IDs covered.
   aggregate output, and idempotent disposal detaches only aggregate-owned
   subscriptions without owning source items.
 
-## [3.17.0] — 2026-07-12
+## [3.17.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.17.0` and keeps Python at full library parity: 363/363
 conformance IDs covered.
@@ -1534,7 +1540,7 @@ conformance IDs covered.
 - Key lookup and present-key upsert use the captured-key index; item lifecycle
   remains caller-owned and external transactions still defer only hub delivery.
 
-## [3.16.0] — 2026-07-12
+## [3.16.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.16.0` and keeps Python at full library parity: 354/354
 conformance IDs covered.
@@ -1554,7 +1560,7 @@ conformance IDs covered.
 - Empty clear, empty-to-empty replacement, and same-index move no-ops are
   notification-free; serviced mutations never acquire item lifecycle ownership.
 
-## [3.15.0] — 2026-07-11
+## [3.15.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.15.0` and keeps Python at full library parity: 346/346
 conformance IDs covered.
@@ -1567,7 +1573,7 @@ conformance IDs covered.
   Re-entrant ordering, batching, disposal, and subscriber failure behavior follow
   the existing hub contract (`SUBV-001..004`, ADR-0095).
 
-## [3.14.0] — 2026-07-11
+## [3.14.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.14.0` and keeps Python at full library parity: 342/342
 conformance IDs covered.
@@ -1578,7 +1584,7 @@ conformance IDs covered.
   surface is unchanged because ADR-0094 records TypeScript-only message
   predicate ergonomics and adds no language-neutral conformance requirement.
 
-## [3.13.0] — 2026-07-11
+## [3.13.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.13.0` and keeps Python at full library parity: 342/342
 conformance IDs covered.
@@ -1590,7 +1596,7 @@ conformance IDs covered.
   hinter, and callback work, and emits one ordinary `"model"` hub/local pair
   (`CVM-010`, ADR-0093).
 
-## [3.12.0] — 2026-07-11
+## [3.12.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.12.0` and keeps Python at full library parity: 341/341
 conformance IDs covered.
@@ -1604,7 +1610,7 @@ conformance IDs covered.
   distinct value-equal candidate is retained silently instead of replacing the
   live model and rerunning validators.
 
-## [3.11.0] — 2026-07-11
+## [3.11.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.11.0` and keeps Python at full library parity: 340/340
 conformance IDs covered.
@@ -1616,7 +1622,7 @@ conformance IDs covered.
   ADR-0091). The existing `FormVM.set_model` terminal guard satisfies the same
   contract.
 
-## [3.10.0] — 2026-07-10
+## [3.10.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.10.0` and keeps Python at full library parity: 339/339
 conformance IDs covered.
@@ -1627,7 +1633,7 @@ conformance IDs covered.
 - `_ComponentVMBase._own(...)` registers callables or `dispose()` resources for
   exactly-once LIFO terminal cleanup (`DISP-007..013`).
 
-## [3.9.0] — 2026-07-10
+## [3.9.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.9.0` and keeps Python at full library parity: 332/332
 conformance IDs covered.
@@ -1637,7 +1643,7 @@ conformance IDs covered.
 - `ObservableList.replace_all(...)` snapshots iterable input and emits one
   Reset plus cardinality-dependent `Count` (`COL-040..047`).
 
-## [3.8.0] — 2026-07-10
+## [3.8.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.8.0` and keeps Python at full library parity: 324/324
 conformance IDs covered.
@@ -1648,7 +1654,7 @@ conformance IDs covered.
   non-replacing deduplication, park/reject orphan policy, structured rejection
   results, and root-owned disposal cleanup (`HIER-023..030`).
 
-## [3.7.0] — 2026-07-10
+## [3.7.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.7.0` and keeps Python at full library parity: 316/316
 conformance IDs covered.
@@ -1659,7 +1665,7 @@ conformance IDs covered.
   reset, including independent snapshots, revalidation, deterministic race
   semantics, and existing approval error routing (`FORM-024..029`).
 
-## [3.6.0] — 2026-07-10
+## [3.6.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.6.0` and keeps Python at full library parity: 310/310
 conformance IDs covered.
@@ -1670,7 +1676,7 @@ conformance IDs covered.
   `AsyncRelayCommand`, including exact live, repeated, trigger-additive,
   in-flight, and post-dispose behavior (`CMD-014..019`).
 
-## [3.5.0] — 2026-07-10
+## [3.5.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.5.0` and keeps Python at full library parity: 304/304
 conformance IDs covered.
@@ -1682,7 +1688,7 @@ conformance IDs covered.
 - Atomic identity-preserving `move(from_index, to_index)` with one move event
   and explicit cross-flavor bounds (`COL-032..039`).
 
-## [3.4.0] — 2026-07-10
+## [3.4.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.4.0` and keeps Python at full library parity: 296/296
 conformance IDs covered.
@@ -1695,7 +1701,7 @@ conformance IDs covered.
 - A public disposal-surface inventory documenting completion, owned teardown,
   post-dispose behavior, and second-call behavior.
 
-## [3.3.0] — 2026-07-10
+## [3.3.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.3.0` and keeps Python at full library parity: 290/290
 conformance IDs covered.
@@ -1711,7 +1717,7 @@ conformance IDs covered.
 - Component, modeled-component, composite, aggregate, and flagship Notes
   Showcase emission sites now use the shared dual-channel helper.
 
-## [3.2.0] — 2026-07-10
+## [3.2.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.2.0` and keeps Python at full library parity: 287/287
 conformance IDs covered.
@@ -1758,7 +1764,7 @@ conformance IDs covered.
 - `TokenPagedComposition` skips in-flight load/refresh mutation and notifications
   if it is disposed before the fetch completes.
 
-## [3.0.0] — 2026-06-28
+## [3.0.0] — source version of 2026-06-28, not tagged
 
 The **v3 framework overhaul** — a breaking release that hardens the
 lifecycle/dispose concurrency path and reconciles the public surface across
@@ -1846,7 +1852,7 @@ composite builders, plus four ADRs capturing absorption-audit decisions.
 - ADR-0041 — Single disposable lifecycle, no two-tier bags (teaching).
 - ADR-0042 — `CompositeVMBuilder.current` + `on_current_changed` (behavior change).
 
-## [2.5.0] — 2026-06-10
+## [2.5.0] — source version of 2026-06-10, not tagged
 
 Implements `spec-v2.5.0` (ADR-0037).
 
@@ -2153,7 +2159,7 @@ opt-in notifications sub-package, and a localization hook.
   `AggregateVMBuilder1..5` continue to ship in v2.0.0; their removal has
   been deferred to **vmx v3.0.0** (next major). See ADR-0009.
 
-## [1.2.0] — 2026-05-23
+## [1.2.0] — source version of 2026-05-23, not tagged
 
 ### Added
 
@@ -2183,7 +2189,7 @@ opt-in notifications sub-package, and a localization hook.
 - `vmx.components.base` empty B027-silenced override hooks now carry an inline
   reason in their `noqa` comment.
 
-## [1.1.0] — 2026-05-23
+## [1.1.0] — source version of 2026-05-23, not tagged
 
 ### Added
 

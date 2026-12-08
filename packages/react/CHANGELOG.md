@@ -37,10 +37,11 @@ this package also contains the changes in the 0.1.2 section of
 
 ### Fixed
 
-- The locked development dependency graph now uses `minimatch` 11.0.10 through
-  an `overrides` entry. This removes the glob-pattern denial-of-service
-  advisories GHSA-g3hv-75wg-m249 and GHSA-cf2h-pxjq-68xw (#2413). The published
-  package does not depend on `minimatch`.
+- The locked development dependency graph uses `minimatch` 11.0.10, which removes the
+  glob-pattern denial-of-service advisories GHSA-g3hv-75wg-m249 and
+  GHSA-cf2h-pxjq-68xw (#2413). ESLint 10.15.0 and typescript-eslint 8.73.0
+  declare `minimatch` `^11`, so no `overrides` entry is needed (#1389). The
+  published package does not depend on `minimatch`.
 - A `useCommand` binding to a disposed `DecoratorCommand`, `CompositeCommand`
   or `ConfirmationDecoratorCommand` now renders as disabled. The adapter code
   is unchanged; this needs the next `@thekaveh/vmx` release, where those
@@ -110,7 +111,7 @@ First version published to npm. It also contains everything listed under
   internal first-value seam, so the `@thekaveh/vmx` peer minimum rises to
   3.24.1 (#415).
 
-## [0.1.0] - 2026-08-10
+## [0.1.0] - source version of 2026-08-10, not tagged
 
 ### Added
 

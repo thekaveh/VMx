@@ -300,9 +300,8 @@ flavor unless the exceptions below say otherwise.
   its state queue.
 - `MessageHub` releases only its pending transaction queue.
 - Commands release cancellables and one active task.
-- `NotificationHub` continuations resume `.pending`, and post returns
-  `.pending`. `NotificationVM` and `ConfirmationVM` release a timer, tick,
-  pending subscription, and commands.
+- `NotificationHub` continuations resume `.pending`, `post` returns `.pending`,
+  and `postWithoutWaiting` enqueues nothing.
 - The modal type is `BasicModalVM`; its continuations resume once.
 - `PagedComposition` finishes its property-change publisher once and releases
   the source-composite cancellable. Reads remain available. `pageSize` and

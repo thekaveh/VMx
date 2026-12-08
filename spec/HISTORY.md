@@ -4,7 +4,38 @@ This file records how each spec release changed the chapters and the
 conformance catalog. [`README.md`](README.md) lists the current chapters. The
 ADRs in [`ADRs/`](ADRs/README.md) hold the rationale for each change.
 
-## 1. v2.1.0 chapter extensions
+## 1. v1.0.0 to v2.1.0 releases
+
+### 1.1 v1.0.0
+
+v1.0.0 is the first spec release. It holds chapters `00-overview.md` to
+`12-conformance.md` and 68 conformance IDs: `LIFE-001..013`, `HUB-001..007`,
+`PROP-001..004`, `CMD-001..007`, `CVM-001..006`, `COMP-001..011`,
+`GRP-001..004`, `AGG-001..005`, `FWD-001..003`, `BLD-001..004` and
+`THR-001..004`.
+
+See ADR-0001 through ADR-0007.
+
+### 1.2 v1.0.0 → v2.0.0 changes
+
+v2.0.0 adds chapters `13-tree-utilities.md`, `14-capabilities.md`,
+`15-derived-properties.md`, `16-notifications.md` and `17-localization.md`. Its
+84 new conformance IDs bring the catalog to 152: `COMP-012..024`,
+`GRP-005..010`, `UTIL-001..003`, `CAP-001..020`, `NULL-001..003`,
+`LOC-001..003`, `EXP-001..005`, `NOTIF-001..010`, `CMDD-001..009` and
+`DPROP-001..012`.
+
+See ADR-0008 through ADR-0019. ADR-0008 and ADR-0009 carry the label 1.1.0, a
+version with no tag.
+
+### 1.3 v2.0.0 → v2.1.0 changes
+
+v2.1.0 adds chapters `18-hierarchical-vm.md`, `19-dialogs.md`, `20-form-vm.md`
+and `21-collections.md`. Its 67 new conformance IDs bring the catalog to 219:
+`CMD-008..011`, `CAP-021..022`, `NOTIF-011..016`, `COL-001..023`,
+`HIER-001..014`, `DIA-001..008` and `FORM-001..010`.
+
+It also extends these chapters:
 
 - `03-messages.md` — §7 Convenience helpers (ADR-0032, informative):
   `PropertyValueChangedMessagesFor` batch publisher.
@@ -16,6 +47,8 @@ ADRs in [`ADRs/`](ADRs/README.md) hold the rationale for each change.
   lazy initialization.
 - `16-notifications.md` — §6–§7 render-side VMs `NotificationVM` and
   `ConfirmationVM` (ADR-0031, NOTIF-011..016) with auto-dismiss lifecycle.
+
+See ADR-0020 through ADR-0033.
 
 ## 2. v2.1.x → v2.2.0 changes
 
@@ -540,7 +573,8 @@ boundaries, callback-safe lifecycle publication, isolated container membership
 transactions, cycle-aware cross-hub coordination, and the intentional Rust
 ID-based sender identity. It also records targeted TypeScript and documentation
 contract corrections, current five-flavor catalog clarifications, and stable
-membership ordering for disposal racing ownership transfer. The final
+membership ordering for disposal racing ownership transfer. The aggregate
+reconstruction transaction rule (ADR-0125) adds `AGG-007`, and the final
 forwarding-ownership clarification adds `FWD-004`, bringing the current catalog
 to 397 library IDs plus 5 scenario IDs.
 
@@ -856,14 +890,26 @@ value, so a cancel returns to that `Error`. The baseline is `Idle` only after a
 value was relinquished. Swift now matches the other flavors (`ARES-013`). See
 ADR-0228 and chapter 23 §7 and §8.
 
+v3.30.0 also fixes seven smaller behaviors and catalog clauses. The sender-filter
+hub helpers match a forwarding decorator by its canonical ownership identity
+(ADR-0233, `FWD-007`). A failing token-paging subscriber skips no later
+notification step (ADR-0239, `COL-073`). A TypeScript aggregate reconciliation
+that sees disposal releases what it staged (ADR-0240). The derived-property
+fixture scenarios record their `ValueChanged` emissions (ADR-0241).
+`SelectCommand` and `DeselectCommand` re-raise `CanExecuteChanged` on their
+selection inputs (ADR-0242, `CVM-011`). A load or reload from an observer of the
+`Disposed` publication starts no loader (ADR-0244). The catalog clauses of
+`UTIL-002` and `HIER-012` match the spec, and `LIFE-004` asserts `Disposed` in
+every flavor (ADR-0245).
+
 v3.30.0 also corrects spec prose that disagreed with the code and names all
 five flavors where ADR-0121 requires it. It moves the spec release history from
 `spec/README.md` to this file. These changes add no behavior.
 
 v3.30.0 also states that a disposed composite or group refuses `add`, `remove`, `clear` and `move`, with the result of each flavor (chapter 06 §4.4, chapter 07 §1.2, ADR-0285, `COMP-057`). No library code changes.
 
-The 72 new conformance IDs bring the catalog to 497 library IDs plus 5
-scenario IDs. Chapter count stays at 24.
+The new conformance IDs are named above. `spec/12-conformance.md` is the catalog of
+all IDs. The chapter count is unchanged.
 
 v3.30.0 also records five decisions on registered reactive state for
 view-models, which no flavor implements yet. They add no conformance ID.
@@ -1018,3 +1064,5 @@ v3.30.0 also adds `vmx::delegate_vm_node!`, which implements `VmNode`, `PartialE
 v3.30.0 also stops Rust containers from sending a hub `PropertyChanged("Count")` per membership change, so every flavor sends one `CollectionChangedMessage` (ADR-0298, #2505). `ObservableList::with_hub` is unchanged. No conformance ID is added.
 
 v3.30.0 also corrects chapter 02 §6: since #2418, the Rust builder composites and groups start factory-populated children during population, as the other four flavors do, so background children in those containers can run concurrently (ADR-0299, #2429). No code or conformance ID changes.
+
+v3.30.0 also adds the Swift non-suspending `postWithoutWaiting(_:)` to `NotificationHubProtocol` (ADR-0300, #1641).

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted (clarified by ADR-0211)
 - **Date:** 2026-10-17
-- **Spec version:** 3.29.0
+- **Spec version:** 3.30.0
 - **Related:** [ADR-0009](0009-cross-flavor-divergence-catalogue.md)
   (cross-flavor divergence catalogue, fluent `Confirm` overload),
   [ADR-0006](0006-idiomatic-api-per-language.md) (idiomatic names),

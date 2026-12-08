@@ -457,8 +457,7 @@ destruct that the child refuses because another starter began it. A joined
 destruct that fails after the walk registers its join returns `Ok` and reports
 on `background_errors()`. A failure the walk learns of before its call returns
 is returned from the call (ADR-0227 §3). The regression tests are
-`langs/rust/tests/conformance/destruct_start_race.rs`. #1569 tracks the
-item. The C# sibling, #1375, closed on 2026-11-09 and is cited only as
+`langs/rust/tests/conformance/destruct_start_race.rs`. #1569 tracked the item and is closed; the construct-side gap is #2591. The C# sibling, #1375, closed on 2026-11-09 and is cited only as
 history.
 
 ## 12.15. Closed: Hierarchy Node Component Baseline

@@ -191,6 +191,7 @@ export function isTreeStructureChanged(
   if (!hasTreeStructureShape(message)) {
     return false;
   }
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- hasTreeStructureShape checked the shape; the predicate narrows by shape, not by constructor
   const tree = message as TreeStructureChangedMessage<unknown, unknown>;
   return (
     (match === undefined ||

@@ -127,6 +127,7 @@ def test_forbidden_link_matrix_keeps_surfaces_self_contained() -> None:
     assert is_forbidden("https://thekaveh.github.io/VMx/quickstart/", "wiki")
     assert is_forbidden("https://github.com/thekaveh/VMx/wiki", "repo")
     assert not is_forbidden("https://example.com/VMx", "site")
+    assert not is_forbidden("https://thekaveh.github.io/VMx/quickstart/", "repo")
 
 
 @pytest.mark.parametrize(
@@ -165,7 +166,7 @@ def test_repo_self_containment_scans_current_facing_markdown(tmp_path: Path) -> 
     example = tmp_path / "examples/example.md"
     example.parent.mkdir(parents=True)
     example.write_text(
-        "[Published copy](https://thekaveh.github.io/VMx/examples/example/).\n",
+        "[Wiki copy](https://github.com/thekaveh/VMx/wiki/Example).\n",
         encoding="utf-8",
     )
 
@@ -173,6 +174,85 @@ def test_repo_self_containment_scans_current_facing_markdown(tmp_path: Path) -> 
 
     assert len(findings) == 1
     assert "examples/example.md" in findings[0].message
+
+
+def _site_page(tmp_path: Path, relative: str, text: str) -> None:
+    page = tmp_path / "generated/site" / relative
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(text, encoding="utf-8")
+
+
+def test_repo_readme_may_not_link_the_wiki(tmp_path: Path) -> None:
+    readme = tmp_path / "packages/react/README.md"
+    readme.parent.mkdir(parents=True)
+    readme.write_text("[Wiki](https://github.com/thekaveh/VMx/wiki)\n", encoding="utf-8")
+
+    findings = check_self_containment(tmp_path)
+
+    assert [finding.message for finding in findings] == [
+        "packages/react/README.md: forbidden repo-surface link https://github.com/thekaveh/VMx/wiki"
+    ]
+
+
+def test_docs_content_page_may_not_link_the_site(tmp_path: Path) -> None:
+    guide = tmp_path / "docs/content/guide.md"
+    guide.parent.mkdir(parents=True)
+    guide.write_text("[Published](https://thekaveh.github.io/VMx/)\n", encoding="utf-8")
+
+    findings = check_self_containment(tmp_path)
+
+    assert len(findings) == 1
+    assert "docs/content page links the site" in findings[0].message
+
+
+def test_repo_markdown_may_link_resolvable_site_pages(tmp_path: Path) -> None:
+    _site_page(tmp_path, "index.md", "# VMx\n")
+    _site_page(
+        tmp_path,
+        "examples/example.md",
+        "# Example\n\n## 7.4.3 Serviced collections\n",
+    )
+    example = tmp_path / "examples/example.md"
+    example.parent.mkdir(parents=True, exist_ok=True)
+    example.write_text(
+        "[Home](https://thekaveh.github.io/VMx/)\n"
+        "[Example](https://thekaveh.github.io/VMx/examples/example/)\n"
+        "[Section](https://thekaveh.github.io/VMx/examples/example/#743-serviced-collections)\n",
+        encoding="utf-8",
+    )
+
+    assert check_self_containment(tmp_path) == []
+    assert check_canonical_links(tmp_path) == []
+
+
+def test_canonical_links_reject_a_missing_site_page(tmp_path: Path) -> None:
+    readme = tmp_path / "langs/python/README.md"
+    readme.parent.mkdir(parents=True)
+    readme.write_text("[Missing](https://thekaveh.github.io/VMx/missing/page/)\n", encoding="utf-8")
+
+    findings = check_canonical_links(tmp_path)
+
+    assert [finding.message for finding in findings] == [
+        "langs/python/README.md: site page does not exist: "
+        "https://thekaveh.github.io/VMx/missing/page/"
+    ]
+
+
+def test_canonical_links_reject_a_missing_site_heading(tmp_path: Path) -> None:
+    _site_page(tmp_path, "examples/example.md", "# Example\n")
+    readme = tmp_path / "packages/react/README.md"
+    readme.parent.mkdir(parents=True)
+    readme.write_text(
+        "[Missing](https://thekaveh.github.io/VMx/examples/example/#missing)\n",
+        encoding="utf-8",
+    )
+
+    findings = check_canonical_links(tmp_path)
+
+    assert [finding.message for finding in findings] == [
+        "packages/react/README.md: site heading fragment does not exist: "
+        "https://thekaveh.github.io/VMx/examples/example/#missing"
+    ]
 
 
 def test_canonical_links_reject_site_style_directory_fallback(tmp_path: Path) -> None:

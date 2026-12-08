@@ -160,7 +160,7 @@ The crate uses idiomatic Rust naming and error handling:
 - UI integrations belong in examples or adapter crates, not in the core crate.
 
 See the
-[Rust flavor guide](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/rust.md)
+[Rust flavor guide](https://thekaveh.github.io/VMx/flavors/rust/)
 for runtime behavior, threading, and nested command execution.
 
 ## 5. Fixed aggregates
@@ -168,7 +168,7 @@ for runtime behavior, threading, and nested command execution.
 `AggregateVm1` through `AggregateVm6` use immutable builders and populate typed
 slots from factories at construct time. Accessors return `None` before
 construction. A failed candidate leaves previous slots intact. See
-[Rust fixed aggregates](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/rust.md#764-fixed-aggregates).
+[Rust fixed aggregates](https://thekaveh.github.io/VMx/flavors/rust/#764-fixed-aggregates).
 
 ## 6. Serviced collections
 
@@ -177,7 +177,7 @@ an always-present local stream and can also publish to an external hub.
 `KeyedServicedObservableCollection<K, T>` adds captured-key lookup
 (`get_by_key`), upsert, and deletion; keys need `Eq + Hash + Send`, not
 `Clone`. Neither type batches or owns stored-item lifecycle. See
-[Rust serviced collections](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/rust.md#765-serviced-collections).
+[Rust serviced collections](https://thekaveh.github.io/VMx/flavors/rust/#765-serviced-collections).
 
 ## 7. Imperative engine bridge
 
@@ -185,7 +185,7 @@ an always-present local stream and can also publish to an external hub.
 `sender_id` into an imperative host as `(current, previous)`. It returns a
 host-owned `Subscription`; VMx does not attach it to the observed VM's
 lifetime. See
-[Rust imperative engine bridge](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/rust.md#766-imperative-engine-bridge).
+[Rust imperative engine bridge](https://thekaveh.github.io/VMx/flavors/rust/#766-imperative-engine-bridge).
 
 ## 8. Conformance
 

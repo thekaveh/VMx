@@ -132,6 +132,11 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Changed
 
+- The Cargo `homepage` names the documentation site,
+  `https://thekaveh.github.io/VMx/`, instead of the repository, and the crate
+  README links its guide pages on the site (#1870). `repository` and
+  `documentation` are unchanged.
+
 - A trigger emission of `RelayCommand` now names the sender `RelayCommand`, as a raise does (was `RelayCommandBuilder`). `RelayCommand` and `RelayCommandOf` share one internal core, and the `can_execute_changed` message is built in one function (#1932).
 
 - `COMP-057`: a disposed composite or group refuses membership changes (ADR-0285, #1800).
@@ -199,6 +204,12 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   a `VirtualTimeScheduler` instead (ADR-0219, #1265).
 
 ### Fixed
+
+- The shared child-transition helper joins a child construct that another
+  thread started after the walk read the status, as it joins a raced destruct.
+  A `ComponentVm` leaf walk or an aggregate construct no longer fails with
+  `InvalidLifecycleTransition { from: Constructing }` in that window (spec/02
+  §6, ADR-0227 §5, #2293).
 
 - A hook, current selector or current-changed callback that captured its own view-model kept it alive after `dispose()`. Disposal now releases them, and a closure set after disposal is dropped (ADR-0289, #1605).
 
@@ -2275,7 +2286,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 - Refresh deduplication once again compares a fresh first page with the matching
   accumulator head, preserving already accumulated later pages.
 
-## [0.29.0] — 2026-08-03
+## [0.29.0] — source version of 2026-08-03, not tagged
 
 ### Added
 
@@ -2306,7 +2317,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   errors or panics emit one terminal status, finish owned/stream/command cleanup,
   and cannot abort later siblings or parent cleanup in container cascades.
 
-## [0.28.0] — 2026-08-02
+## [0.28.0] — source version of 2026-08-02, not tagged
 
 ### Changed
 
@@ -2326,7 +2337,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   The consumer disposal hook is snapshotted at the same admission boundary,
   preventing command-teardown callbacks from replacing terminal work.
 
-## [0.27.0] — 2026-07-25
+## [0.27.0] — source version of 2026-07-25, not tagged
 
 ### Added
 
@@ -2400,7 +2411,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 - A taskless async command is now a true no-op and does not emit transient
   execution-state notifications.
 
-## [0.26.0] — 2026-07-23
+## [0.26.0] — source version of 2026-07-23, not tagged
 
 ### Added
 
@@ -2476,7 +2487,7 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   so concurrent Add positions publish in committed order without weakening
   same-thread re-entrant delivery or caller-thread hub publication.
 
-## [0.25.0] — 2026-07-14
+## [0.25.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 
@@ -2510,7 +2521,7 @@ Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
   while ordinary producers retain synchronous calling-thread delivery.
 - The published crate now includes the repository's Apache-2.0 license text.
 
-## [0.24.0] — 2026-07-14
+## [0.24.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 
@@ -2522,7 +2533,7 @@ Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
   complete lifecycle, service, ownership, status, equality, and `VmNode`
   surfaces already provided by the lower arities.
 
-## [0.23.0] — 2026-07-14
+## [0.23.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 
@@ -2556,7 +2567,7 @@ Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 - Concurrent hierarchy materialization invokes its factory once, and
   concurrent reparenting preserves exactly one parent-child membership.
 
-## [0.22.0] — 2026-07-14
+## [0.22.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 
@@ -2580,7 +2591,7 @@ Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 - Hierarchy attachment rejects cycles and transfers attached children without
   duplicating them across parents (HIER-018, ADR-0105).
 
-## [0.21.0] — 2026-07-13
+## [0.21.0] — source version of 2026-07-13, not tagged
 
 Implements `spec-v3.20.0` and keeps Rust at full library parity: 391/391
 conformance IDs covered.
@@ -2605,7 +2616,7 @@ conformance IDs covered.
 - A panicking async-resource loader restores the prior stable state and
   preserves the panic through the public load handle.
 
-## [0.20.0] — 2026-07-12
+## [0.20.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.20.0` and keeps Rust at full library parity: 391/391
 conformance IDs covered.
@@ -2629,7 +2640,7 @@ conformance IDs covered.
   bootstrap authentication, trusted-publishing migration, and public
   crates.io/docs.rs verification before release notes.
 
-## [0.19.0] — 2026-07-12
+## [0.19.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.19.0` and keeps Rust at full library parity: 380/380
 conformance IDs covered.
@@ -2646,7 +2657,7 @@ conformance IDs covered.
   equal projections or owning the source/items. Source-hub disposal remains
   isolated from explicit pull search.
 
-## [0.18.0] — 2026-07-12
+## [0.18.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.18.0` and keeps Rust at full library parity: 373/373
 conformance IDs covered.
@@ -2666,7 +2677,7 @@ conformance IDs covered.
   batches coalesce aggregate output, and idempotent disposal detaches only
   aggregate-owned subscriptions without owning source items.
 
-## [0.17.0] — 2026-07-12
+## [0.17.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.17.0` and keeps Rust at full library parity: 363/363
 conformance IDs covered.
@@ -2684,7 +2695,7 @@ conformance IDs covered.
 - Key lookup and present-key upsert use the captured-key index; item lifecycle
   remains caller-owned and external transactions still defer only hub delivery.
 
-## [0.16.0] — 2026-07-12
+## [0.16.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.16.0` and keeps Rust at full library parity: 354/354
 conformance IDs covered.
@@ -2704,7 +2715,7 @@ conformance IDs covered.
 - Empty clear, empty-to-empty replacement, and same-index move no-ops are
   notification-free; serviced mutations never acquire item lifecycle ownership.
 
-## [0.15.0] — 2026-07-11
+## [0.15.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.15.0` and keeps Rust at full library parity: 346/346
 conformance IDs covered.
@@ -2717,7 +2728,7 @@ conformance IDs covered.
   Re-entrant ordering, batching, unsubscription, and subscriber panic isolation
   follow the existing hub contract (`SUBV-001..004`, ADR-0095).
 
-## [0.14.0] — 2026-07-11
+## [0.14.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.14.0` and keeps Rust at full library parity: 342/342
 conformance IDs covered.
@@ -2728,7 +2739,7 @@ conformance IDs covered.
   surface is unchanged because ADR-0094 records TypeScript-only message
   predicate ergonomics and adds no language-neutral conformance requirement.
 
-## [0.13.0] — 2026-07-11
+## [0.13.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.13.0` and keeps Rust at full library parity: 342/342
 conformance IDs covered.
@@ -2740,7 +2751,7 @@ conformance IDs covered.
   assignment and hinter work, and emits one ordinary `"model"` hub/local pair
   (`CVM-010`, ADR-0093).
 
-## [0.12.0] — 2026-07-11
+## [0.12.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.12.0` and keeps Rust at full library parity: 341/341
 conformance IDs covered.
@@ -2757,7 +2768,7 @@ conformance IDs covered.
   instead of the embedded component's early `"model"` plus legacy `"Model"`;
   approval reset no longer leaks a component model notification.
 
-## [0.11.0] — 2026-07-11
+## [0.11.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.11.0` and keeps Rust at full library parity: 340/340
 conformance IDs covered.
@@ -2768,7 +2779,7 @@ conformance IDs covered.
   notification work after disposal (`DISP-014`, ADR-0091). The existing
   `FormVm::set_model` terminal guard satisfies the same contract.
 
-## [0.10.0] — 2026-07-10
+## [0.10.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.10.0` and keeps Rust at full library parity: 339/339
 conformance IDs covered.
@@ -2779,7 +2790,7 @@ conformance IDs covered.
 - `ComponentVm::own(...)` registers `FnOnce` cleanup for exactly-once LIFO
   terminal cleanup (`DISP-007..013`).
 
-## [0.9.0] — 2026-07-10
+## [0.9.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.9.0` and keeps Rust at full library parity: 332/332
 conformance IDs covered.
@@ -2794,7 +2805,7 @@ conformance IDs covered.
 - `ObservableList::batch_update` now restores nesting after panics and suppresses
   `Count` for count-preserving batches before resuming the original panic.
 
-## [0.8.0] — 2026-07-10
+## [0.8.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.8.0` and keeps Rust at full library parity: 324/324
 conformance IDs covered.
@@ -2805,7 +2816,7 @@ conformance IDs covered.
   non-replacing deduplication, park/reject orphan policy, structured rejection
   results, and root-owned disposal cleanup (`HIER-023..030`).
 
-## [0.7.0] — 2026-07-10
+## [0.7.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.7.0` and keeps Rust at full library parity: 316/316
 conformance IDs covered.
@@ -2817,7 +2828,7 @@ conformance IDs covered.
   revalidation, deterministic race semantics, and existing approval error
   routing (`FORM-024..029`).
 
-## [0.6.0] — 2026-07-10
+## [0.6.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.6.0` and keeps Rust at full library parity: 310/310
 conformance IDs covered.
@@ -2830,7 +2841,7 @@ conformance IDs covered.
 - Async relay execution-start and execution-completion notifications on the
   existing command channel, completing the normative in-flight sequence.
 
-## [0.5.0] — 2026-07-10
+## [0.5.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.5.0` and keeps Rust at full library parity: 304/304
 conformance IDs covered.
@@ -2843,7 +2854,7 @@ conformance IDs covered.
   collection actions with both indices, and VM wrapper replacement methods
   (`COL-032..039`).
 
-## [0.4.0] — 2026-07-10
+## [0.4.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.4.0` and keeps Rust at full library parity: 296/296
 conformance IDs covered.
@@ -2863,7 +2874,7 @@ conformance IDs covered.
 - `NotificationHub::dispose` now claims disposal atomically, so racing callers
   cannot complete subscriber snapshots more than once.
 
-## [0.3.0] — 2026-07-10
+## [0.3.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.3.0` and keeps Rust at full library parity: 290/290
 conformance IDs covered.
@@ -2882,7 +2893,7 @@ conformance IDs covered.
 - Internal component-family property setters now use the shared dual-channel
   helper after equality checks and assignment.
 
-## [0.2.0] — 2026-07-10
+## [0.2.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.2.0` and keeps Rust at full library parity: 287/287
 conformance IDs covered.
@@ -2900,7 +2911,7 @@ conformance IDs covered.
 - The null hub executes transaction closures while continuing to publish
   nothing.
 
-## [0.1.0] — 2026-07-09
+## [0.1.0] — source version of 2026-07-09, not tagged
 
 ### Added
 

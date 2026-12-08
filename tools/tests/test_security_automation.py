@@ -111,18 +111,19 @@ def test_typescript_dependency_graph_is_validated_with_scoped_security_override(
         manifest = json.loads(path.read_text(encoding="utf-8"))
         assert manifest["scripts"]["check:deps"] == "npm ls --all --omit=optional"
 
-    # minimatch 11.0.10 fixes GHSA-g3hv-75wg-m249 and GHSA-cf2h-pxjq-68xw (#2413);
-    # the ESLint toolchain still
-    # declares ^10, so each project that locks ESLint overrides it.
+    # minimatch 11.0.10 fixes GHSA-g3hv-75wg-m249 and GHSA-cf2h-pxjq-68xw (#2413).
+    # ESLint >=10.15.0 and typescript-eslint >=8.73.0 accept minimatch 11 (#1389),
+    # so no project overrides it any more.
     library_manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
-    assert library_manifest.get("overrides") == {"esbuild": "0.28.2", "minimatch": "11.0.10"}
+    assert library_manifest.get("overrides") == {"esbuild": "0.28.2"}
     react_manifest = json.loads(manifests[1].read_text(encoding="utf-8"))
-    assert react_manifest.get("overrides") == {"esbuild": "0.28.2", "minimatch": "11.0.10"}
+    assert react_manifest.get("overrides") == {"esbuild": "0.28.2"}
     showcase_manifest = json.loads(manifests[3].read_text(encoding="utf-8"))
-    assert showcase_manifest.get("overrides") == {"minimatch": "11.0.10"}
+    assert "overrides" not in showcase_manifest
     for path in (manifests[0], manifests[1], manifests[3]):
         locked = json.loads(path.with_name("package-lock.json").read_text(encoding="utf-8"))
-        assert locked["packages"]["node_modules/minimatch"]["version"] == "11.0.10"
+        version = locked["packages"]["node_modules/minimatch"]["version"]
+        assert tuple(int(part) for part in version.split(".")) >= (11, 0, 10), path
 
     lock = json.loads(
         (REPO_ROOT / "langs/typescript/package-lock.json").read_text(encoding="utf-8")

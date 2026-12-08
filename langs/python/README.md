@@ -114,14 +114,14 @@ hub.dispose()
 >   `null_message_hub_of(MyMessage)` factory (imported from `vmx.services`) for
 >   a narrower message type.
 
-See [Getting Started with VMx — Python](https://github.com/thekaveh/VMx/blob/main/docs/content/getting-started/python.md)
+See [Getting Started with VMx — Python](https://thekaveh.github.io/VMx/getting-started/python/)
 for the full walkthrough.
 
 ### 3.1 Cross-language naming
 
 The concepts and the quick-start shape are identical across the five flavors.
 Identifier casing follows each language idiom (ADR-0006). See the
-[cross-language naming table](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/cross-language-naming.md).
+[cross-language naming table](https://thekaveh.github.io/VMx/flavors/cross-language-naming/).
 
 ## 4. API surface
 
@@ -195,14 +195,14 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 Empty Clear and empty-to-empty replacement are no-ops. Messages expose `index`,
 `old_index`, and `new_index`. Use `ObservableList[T]` when you need batch scopes
 and the `Count` channel. See
-[Python serviced collections](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/python.md#733-serviced-collections).
+[Python serviced collections](https://thekaveh.github.io/VMx/flavors/python/#733-serviced-collections).
 
 ### 4.2 Imperative engine bridge
 
 `subscribe_value` pushes a selected value from one fixed VM into an imperative
 host as `(current, previous)`. It returns a `DisposableBase` that the host owns;
 VMx does not attach it to the observed VM's lifetime. See
-[Python imperative engine bridge](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/python.md#734-imperative-engine-bridge).
+[Python imperative engine bridge](https://thekaveh.github.io/VMx/flavors/python/#734-imperative-engine-bridge).
 
 ### 4.3 Async resource operation loops
 
@@ -210,9 +210,9 @@ A synchronous caller without a running asyncio loop can start `AsyncResourceVM`
 with `load_command.execute()`; VMx runs the operation on its shared daemon loop.
 Application-owned loops must stay runnable until resource work is cancelled and
 drained. See
-[Python async resource operation loops](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/python.md#735-async-resource-operation-loops)
+[Python async resource operation loops](https://thekaveh.github.io/VMx/flavors/python/#735-async-resource-operation-loops)
 and the
-[asyncio ownership guidance](https://github.com/thekaveh/VMx/blob/main/docs/content/primitives/services-messages-dispatching.md#669-python-asyncio-dispatcher-ownership).
+[asyncio ownership guidance](https://thekaveh.github.io/VMx/primitives/services-messages-dispatching/#669-python-asyncio-dispatcher-ownership).
 
 ## 5. Notifications
 

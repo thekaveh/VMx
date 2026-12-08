@@ -211,19 +211,21 @@ re-raised. A probe on 2026-11-12 confirmed it: the root's `destruct()` raised
 `StatusTransitionError` and rolled back to `Constructed`. C# and Swift accept
 that case, and so does Rust under this ADR. The Python race test in
 `langs/python/tests/unit/composites/test_construct_start_race.py` covers only the
-in-flight join. Python keeps its behavior in this change. CLAUDE.md §1 requires
+in-flight join. Python keeps its behavior in this change. AGENTS.md §1 requires
 these divergences to be recorded. The parity ledger (§12.14) cites this section.
 
-Follow-ups, not in this change:
+Follow-ups, not in this change (outcomes recorded by #2293):
 
-- Python joins a destruct that finished between its refusal and its join check,
-  as C# and Swift do (§5).
+- Python joins a transition that finished between its refusal and its join
+  check, as C# and Swift do (§5). A spec/02 §6 bug, fixed by #2590.
 - Python reports a joined destruct's failure to the caller or on a background
-  channel, as C# does (§5). Both Python gaps need their own test.
-- Swift reports a deferred join failure as a rollback only (§5).
-- The construct window in the leaf helper has the same refused-start gap, by
-  code reading only.
-- The generic `AggregateVm<T>` gap in §3.
+  channel, as C# does (§5). Accepted: spec/02 §6 makes the caller-visible
+  channel flavor-specific. No change planned.
+- Swift reports a deferred join failure as a rollback only (§5). Accepted for
+  the same reason. No change planned.
+- The construct window in the Rust shared child-transition helper has the same
+  refused-start gap. A spec/02 §6 bug, fixed by #2591.
+- The generic `AggregateVm<T>` gap in §3 is #1607 item 1.
 
 ## 6. Rejected alternatives
 

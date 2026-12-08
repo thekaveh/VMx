@@ -52,7 +52,7 @@ npm install /tmp/vmx-packs/thekaveh-vmx-[0-9]*.tgz \
 npm ls react   # expect one React version
 ```
 
-See [Installation](https://github.com/thekaveh/VMx/blob/main/docs/content/installation.md) for the other flavors.
+See [Installation](https://thekaveh.github.io/VMx/installation/) for the other flavors.
 
 ## 2. Shared selector store
 

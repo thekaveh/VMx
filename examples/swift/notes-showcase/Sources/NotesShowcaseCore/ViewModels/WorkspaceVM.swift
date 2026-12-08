@@ -505,10 +505,7 @@ public final class WorkspaceVM {
         let (notebooks, notes) = try await _repo.loadAll()
         try await _repo.export(notebooks: notebooks, notes: notes, path: path)
         // The scenario's Export step confirms the written file with a toast.
-        publishNotification(
-            VMx.Notification(type: .notification, message: "Exported to \(path)"),
-            to: _notificationHub
-        )
+        _notificationHub.postWithoutWaiting(VMx.Notification(type: .notification, message: "Exported to \(path)"))
     }
 
     // MARK: - Lifecycle
@@ -576,10 +573,7 @@ public final class WorkspaceVM {
         } catch is CancellationError {
             return
         } catch {
-            publishNotification(
-                VMx.Notification(type: .error, message: Self.constructionFailureMessage),
-                to: _notificationHub
-            )
+            _notificationHub.postWithoutWaiting(VMx.Notification(type: .error, message: Self.constructionFailureMessage))
         }
     }
 
