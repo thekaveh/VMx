@@ -376,10 +376,9 @@ respect to other lifecycle operations on the same VM.
   covers the child-transition helper of §6.1.
 - The order in which children are constructed/destructed is unspecified,
   except as the next item says. Implementations MAY drive them sequentially or
-  concurrently. The reference implementations drive aggregates and the Rust
-  composites and groups sequentially. The C#, Python, TypeScript, and Swift
-  composites and groups start factory-populated children during population,
-  so background children in those containers can run concurrently. The parent
+  concurrently. The reference implementations drive aggregates sequentially. Every flavor's
+  composites and groups start factory-populated children during population, so
+  background children in those containers can run concurrently (ADR-0299). The parent
   observes its children's `ConstructionStatusChangedMessage` emissions to know
   when to finalize its own state. Because the default order is unspecified,
   subscribers MUST NOT rely on a particular child visitation order (VMX-046).

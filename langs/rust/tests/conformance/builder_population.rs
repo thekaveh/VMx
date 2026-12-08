@@ -8,8 +8,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use vmx::{
-    ComponentVm, CompositeVm, ConstructionStatus, GroupVm, Message, MessageHub, NullDispatcher,
-    VmxError,
+    ComponentVm, CompositeVm, ConstructionStatus, GroupVm, ManualDispatcher, Message, MessageHub,
+    NullDispatcher, VmxError,
 };
 
 fn child(name: &str) -> ComponentVm {
@@ -365,6 +365,59 @@ failing_child_population_test!(
     CompositeVm
 );
 failing_child_population_test!(a_failing_group_child_rolls_back_the_population, GroupVm);
+
+/// A built container starts its factory-populated children inside the
+/// population, as the C#, Python, TypeScript and Swift containers do, so two
+/// background children run concurrently (spec/02 §6, ADR-0299, #2429).
+macro_rules! concurrent_background_population_test {
+    ($name:ident, $container:ident) => {
+        #[test]
+        fn $name() {
+            let hub = MessageHub::new();
+            let dispatcher = ManualDispatcher::new();
+            let background = |name: &str| -> ComponentVm<(), ManualDispatcher> {
+                ComponentVm::builder()
+                    .name(name)
+                    .model(())
+                    .background(true)
+                    .services(hub.clone(), dispatcher.clone())
+                    .build()
+                    .unwrap()
+            };
+            let (a, b) = (background("a"), background("b"));
+            let children = vec![a.clone(), b.clone()];
+            let container = $container::<ComponentVm<(), ManualDispatcher>>::builder()
+                .name("container")
+                .services(hub.clone(), NullDispatcher::new())
+                .children(move || children.clone())
+                .build()
+                .unwrap();
+
+            assert_eq!(container.construct(), Ok(()));
+
+            assert_eq!(a.status(), ConstructionStatus::Constructing);
+            assert_eq!(b.status(), ConstructionStatus::Constructing);
+            assert_eq!(
+                dispatcher.background_queued_len(),
+                2,
+                "both children started"
+            );
+            dispatcher.drain();
+            assert_eq!(a.status(), ConstructionStatus::Constructed);
+            assert_eq!(b.status(), ConstructionStatus::Constructed);
+            assert_eq!(container.status(), ConstructionStatus::Constructed);
+        }
+    };
+}
+
+concurrent_background_population_test!(
+    a_built_composite_starts_background_children_concurrently,
+    CompositeVm
+);
+concurrent_background_population_test!(
+    a_built_group_starts_background_children_concurrently,
+    GroupVm
+);
 
 /// LIFE-015 — a foreign `dispose()` that arrives while a child's construct
 /// hook runs inside a builder's first population waits for the population's
