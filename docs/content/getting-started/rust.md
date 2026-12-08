@@ -309,8 +309,15 @@ the view-model creates it. `dispose()` then releases each one once, after the vi
 own disposal, in reverse registration order:
 
 ```rust
-let filtered = self.filtered.clone();
-user.own(move || filtered.dispose());
+use vmx::ComponentVm;
+
+fn main() {
+    let user = ComponentVm::new("user");
+    let filtered = ComponentVm::new("filtered");
+    user.own(move || {
+        let _ = filtered.dispose();
+    });
+}
 ```
 
 The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
