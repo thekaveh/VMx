@@ -18,6 +18,12 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `ObservableList.collectionChanged` and `ReadOnlyObservableList.collectionChanged`: one
+  any-change stream under the name that `CompositeVM` and `GroupVM` already use. It sends a
+  reset-action `CollectionChangedEvent` once for each effective change, after the granular event
+  and before `propertyChanged("Count")`, and once at the outermost batch exit that mutated the list.
+  The four granular publishers are unchanged (ADR-0304, spec/21 §3.2, `COL-082`, `COL-083`, #1632).
+
 - `AsyncResourceVM.reset()` intent returns a loaded, failed or loading resource to `Idle` and
   releases its value through `cleanupValue`, once (ADR-0303, `ARES-016`, `ARES-017`, #1622).
   It has no command. From `Idle` and after disposal it is a silent no-op that never calls the
