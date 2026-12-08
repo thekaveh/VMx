@@ -1007,6 +1007,12 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
   still raises `IsResolved` when the hub resolve raises, and a decay tick reschedules
   after a handler failed (`NOTIF-021`, ADR-0257, #1875).
 
+- A container construct or destruct walk no longer fails when another thread
+  started the same child transition after the walk read the status, and that
+  transition finished before the walk checked for it. The walk accepts the
+  finished transition, as C#, Swift and Rust do (spec/02 §6, ADR-0227 §5,
+  #2293).
+
 ## [3.29.0] — unreleased source version
 
 ### Added
