@@ -300,6 +300,7 @@ class ThemeVM(ComponentVMOf[ThemeModel]):
 
     # ── Lifecycle override ──────────────────────────────────────────────────
     def _on_dispose(self) -> None:
+        # kept in the hook: commands release before the derived properties and subject.
         # Dispose commands first so any pending trigger subscriptions release
         # before we tear down the DerivedProperty subjects.
         self._set_theme_command.dispose()

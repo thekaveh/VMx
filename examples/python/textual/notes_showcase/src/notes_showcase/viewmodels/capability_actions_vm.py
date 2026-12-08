@@ -71,7 +71,7 @@ class CapabilityActionsVM(ComponentVM):
         # backward-compatible: a no-op action and an always-true predicate.
         self._add_note_action_cb = add_note_action or (lambda: None)
         self._can_add_note_cb: Callable[[], bool] = can_add_note or (lambda: True)
-        self._add_note_command: AsyncRelayCommand = (
+        self._add_note_command: AsyncRelayCommand = self._own(
             AsyncRelayCommand.builder()
             .predicate(self._can_add_note_cb)
             .task(self._invoke_add_note)
@@ -114,8 +114,8 @@ class CapabilityActionsVM(ComponentVM):
 
     # ── Lifecycle ──────────────────────────────────────────────────────────
     def _on_dispose(self) -> None:
+        # kept in the hook: the derived action list releases before its source subject completes.
         self._actions.dispose()
-        self._add_note_command.dispose()
         self._focus_subject.on_completed()
         self._focus_subject.dispose()
         super()._on_dispose()

@@ -149,14 +149,14 @@ class NoteFormVM(ComponentVM, IReconstructable):
         # tracks every draft/bind change — without a trigger,
         # can_execute_changed never fired and the Save button stayed
         # permanently disabled in the UI (runtime behavior).
-        self._approve_command = (
+        self._approve_command = self._own(
             AsyncRelayCommand.builder()
             .predicate(lambda: self.is_dirty.value and self.is_valid.value)
             .task(self.approve_async)
             .triggers(self._self_subject)
             .build()
         )
-        self._add_tag_command = (
+        self._add_tag_command = self._own(
             RelayCommand.builder()
             .predicate(lambda: self.has_bound_note and bool(self._tag_draft.strip()))
             .task(self._add_tag)
@@ -166,7 +166,7 @@ class NoteFormVM(ComponentVM, IReconstructable):
         # Parameterised remove-tag command — parity with C# RemoveTagCommand
         # (RelayCommand<string?>) and TS removeTagCommand (RelayCommandOf<string>).
         # Spec §6.2 requires NoteFormVM to expose this as a public VM member.
-        self._remove_tag_command: RelayCommandOf[str] = (
+        self._remove_tag_command: RelayCommandOf[str] = self._own(
             RelayCommandOf[str]
             .builder()
             .predicate(lambda tag: self.has_bound_note and bool(tag))
@@ -180,15 +180,17 @@ class NoteFormVM(ComponentVM, IReconstructable):
         # bindings on every change notification, so their no-op-fallback
         # pattern is safe there; here
         # the property must hand out one object for the VM's lifetime.
-        self._deny_command: RelayCommand = RelayCommand.builder().task(self._deny_current).build()
-        self._show_edit_mode_command = (
+        self._deny_command: RelayCommand = self._own(
+            RelayCommand.builder().task(self._deny_current).build()
+        )
+        self._show_edit_mode_command = self._own(
             RelayCommand.builder()
             .predicate(lambda: not self.is_edit_mode)
             .task(lambda: self._editor_mode.set_active_key("edit"))
             .triggers(self._self_subject)
             .build()
         )
-        self._show_preview_mode_command = (
+        self._show_preview_mode_command = self._own(
             RelayCommand.builder()
             .predicate(lambda: not self.is_preview_mode)
             .task(lambda: self._editor_mode.set_active_key("preview"))
@@ -715,18 +717,14 @@ class NoteFormVM(ComponentVM, IReconstructable):
 
     # ── Lifecycle override ─────────────────────────────────────────────────
     def _on_dispose(self) -> None:
+        # kept in the hook: the form is replaced after creation, and the retired forms,
+        # bind subscription and subjects release in this order.
         if self._form is not None:
             self._form.dispose()
         for retired in tuple(self._retired_forms):
             retired.dispose()
         self._retired_forms.clear()
         self._handoff_form = None
-        self._approve_command.dispose()
-        self._add_tag_command.dispose()
-        self._remove_tag_command.dispose()
-        self._deny_command.dispose()
-        self._show_edit_mode_command.dispose()
-        self._show_preview_mode_command.dispose()
         self._editor_mode_subscription.dispose()
         self._editor_mode.dispose()
         self._tag_search_subscription.dispose()

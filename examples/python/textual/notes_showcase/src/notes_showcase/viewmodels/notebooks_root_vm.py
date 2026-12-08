@@ -62,7 +62,7 @@ class NotebooksRootVM(ComponentVM, INewCreatable, IReconstructable):
         self._notebooks: ObservableList[NotebookVM] = ObservableList()
         self._current: NotebookVM | None = None
 
-        self._add_notebook_command = (
+        self._add_notebook_command = self._own(
             AsyncRelayCommand.builder()
             .predicate(self.can_create_new)
             .task(self._add_default_notebook)
@@ -205,9 +205,9 @@ class NotebooksRootVM(ComponentVM, INewCreatable, IReconstructable):
         super()._on_destruct()
 
     def _on_dispose(self) -> None:
+        # kept in the hook: child VMs held in a runtime list are not registered with _own.
         for nb in list(self._notebooks):
             nb.dispose()
-        self._add_notebook_command.dispose()
         super()._on_dispose()
 
     # ── Builder entry-point ────────────────────────────────────────────────

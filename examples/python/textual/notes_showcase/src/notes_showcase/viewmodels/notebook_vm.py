@@ -62,7 +62,7 @@ class NotebookVM(
             hub=hub,
             dispatcher=dispatcher,
         )
-        self._expansion = ExpandableState(initially_expanded)
+        self._expansion = self._own(ExpandableState(initially_expanded))
         # Phase 5.b binding gap #2: expose child notebooks so the tree
         # widget can walk a real hierarchy. The owner (NotebooksRootVM)
         # injects a callback that closes over the flat collection and
@@ -142,9 +142,6 @@ class NotebookVM(
             self._notify_property_changed("notebook_name")
 
     # ── Lifecycle hook — dispose expansion subject ─────────────────────────
-    def _on_dispose(self) -> None:
-        self._expansion.dispose()
-        super()._on_dispose()
 
     # ── Builder entry-point ────────────────────────────────────────────────
     # The base ComponentVMOf exposes `builder() -> ComponentVMOfBuilder[M]`;
