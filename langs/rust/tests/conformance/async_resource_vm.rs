@@ -125,6 +125,24 @@ impl NotificationCounter {
     }
 }
 
+/// Asserts the command predicates that the current status allows: load only
+/// from `Idle`, reload outside `Idle`, and cancel only in `Loading`.
+fn assert_command_predicates(vm: &AsyncResourceVm<i32>) {
+    let status = vm.resource_status();
+    assert_eq!(
+        vm.load_command().can_execute(),
+        status == AsyncResourceStatus::Idle
+    );
+    assert_eq!(
+        vm.reload_command().can_execute(),
+        status != AsyncResourceStatus::Idle
+    );
+    assert_eq!(
+        vm.cancel_command().can_execute(),
+        status == AsyncResourceStatus::Loading
+    );
+}
+
 /// ARES-001 — Initial state and command eligibility: the construction hint
 #[test]
 fn async_resource_construction_hint() {
@@ -1303,4 +1321,216 @@ fn async_resource_discard_retry_cancel_from_error_restores_error() {
         recorded.last(),
         Some(AsyncResourceState::Error { previous: None, .. })
     ));
+}
+
+/// ARES-014 — Refresh loads from Idle and reloads from every other state
+#[test]
+fn async_resource_ares_014_refresh_from_idle_loads_once() {
+    let (send, receive) = channel();
+    let (vm, starts) = controlled_vm(vec![receive], AsyncResourceRetention::DiscardPrevious, None);
+
+    let refresh = vm.refresh_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
+    send.send(Ok(7)).unwrap();
+    refresh.join().unwrap().unwrap();
+
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 7 });
+    assert_command_predicates(&vm);
+}
+
+/// ARES-014 — Refresh in Ready and again in Error starts one reload each, as
+/// reload would start it
+#[test]
+fn async_resource_ares_014_refresh_from_ready_and_error_reloads() {
+    let (send1, receive1) = channel();
+    let (send2, receive2) = channel();
+    let (send3, receive3) = channel();
+    let (vm, starts) = controlled_vm(
+        vec![receive1, receive2, receive3],
+        AsyncResourceRetention::DiscardPrevious,
+        None,
+    );
+    let first = vm.refresh_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    send1.send(Ok(1)).unwrap();
+    first.join().unwrap().unwrap();
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 1 });
+
+    let in_ready = vm.refresh_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
+    send2.send(Err(VmxError::Other("offline".into()))).unwrap();
+    in_ready.join().unwrap().unwrap();
+    assert!(matches!(
+        vm.state(),
+        AsyncResourceState::Error { previous: None, .. }
+    ));
+    assert_command_predicates(&vm);
+
+    let in_error = vm.refresh_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 3);
+    assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
+    send3.send(Ok(3)).unwrap();
+    in_error.join().unwrap().unwrap();
+
+    assert_eq!(starts.load(Ordering::SeqCst), 3);
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 3 });
+    assert_command_predicates(&vm);
+}
+
+/// ARES-014 — Refresh while Loading supersedes the current operation: the older
+/// loader is cancelled, and only the newer completion sets the final state
+#[test]
+fn async_resource_ares_014_refresh_while_loading_supersedes_current() {
+    let (send1, receive1) = channel();
+    let (send2, receive2) = channel();
+    let (vm, starts, tokens) = token_vm(vec![receive1, receive2], None);
+    let older = vm.load_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    let newer = vm.refresh_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    assert!(tokens.lock().unwrap()[0].is_cancelled());
+    assert!(!tokens.lock().unwrap()[1].is_cancelled());
+
+    older.join().unwrap().unwrap();
+    send1.send(Ok(1)).unwrap();
+    thread::sleep(Duration::from_millis(10));
+    assert_eq!(vm.resource_status(), AsyncResourceStatus::Loading);
+    assert_command_predicates(&vm);
+
+    send2.send(Ok(2)).unwrap();
+    newer.join().unwrap().unwrap();
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 2 });
+    assert_command_predicates(&vm);
+}
+
+/// ARES-014 — Refresh after disposal calls no loader and publishes no
+/// notification
+#[test]
+fn async_resource_ares_014_refresh_after_dispose_is_inert() {
+    let (_send, receive) = channel();
+    let (vm, starts) = controlled_vm(vec![receive], AsyncResourceRetention::DiscardPrevious, None);
+    let counter = NotificationCounter::new(&vm);
+    vm.dispose().unwrap();
+    let notifications = counter.get();
+
+    vm.refresh_async().join().unwrap().unwrap();
+
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+    assert_eq!(counter.get(), notifications);
+}
+
+/// ARES-015 — EnsureLoaded loads only when no value is current: from Idle it
+/// starts one load, as load does
+#[test]
+fn async_resource_ares_015_ensure_loaded_from_idle_loads_once() {
+    let (send, receive) = channel();
+    let (vm, starts) = controlled_vm(vec![receive], AsyncResourceRetention::DiscardPrevious, None);
+
+    let ensure = vm.ensure_loaded_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
+    send.send(Ok(4)).unwrap();
+    ensure.join().unwrap().unwrap();
+
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 4 });
+    assert_command_predicates(&vm);
+}
+
+/// ARES-015 — EnsureLoaded from Error starts one reload, as a retry
+#[test]
+fn async_resource_ares_015_ensure_loaded_from_error_retries_once() {
+    let (send1, receive1) = channel();
+    let (send2, receive2) = channel();
+    let (vm, starts) = controlled_vm(
+        vec![receive1, receive2],
+        AsyncResourceRetention::DiscardPrevious,
+        None,
+    );
+    let first = vm.load_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    send1.send(Err(VmxError::Other("offline".into()))).unwrap();
+    first.join().unwrap().unwrap();
+    assert!(matches!(
+        vm.state(),
+        AsyncResourceState::Error { previous: None, .. }
+    ));
+
+    let retry = vm.ensure_loaded_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
+    send2.send(Ok(5)).unwrap();
+    retry.join().unwrap().unwrap();
+
+    assert_eq!(starts.load(Ordering::SeqCst), 2);
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 5 });
+    assert_command_predicates(&vm);
+}
+
+/// ARES-015 — EnsureLoaded in Ready calls no loader and publishes no state or
+/// command notification
+#[test]
+fn async_resource_ares_015_ensure_loaded_in_ready_is_silent() {
+    let (send, receive) = channel();
+    let (vm, starts) = controlled_vm(vec![receive], AsyncResourceRetention::DiscardPrevious, None);
+    let load = vm.load_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    send.send(Ok(6)).unwrap();
+    load.join().unwrap().unwrap();
+    let counter = NotificationCounter::new(&vm);
+
+    vm.ensure_loaded_async().join().unwrap().unwrap();
+
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    assert_eq!(counter.get(), 0);
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 6 });
+    assert_command_predicates(&vm);
+}
+
+/// ARES-015 — EnsureLoaded while Loading calls no loader, leaves the current
+/// operation current, and completes before that operation settles
+#[test]
+fn async_resource_ares_015_ensure_loaded_while_loading_completes_before_settle() {
+    let (send, receive) = channel();
+    let (vm, starts, tokens) = token_vm(vec![receive], None);
+    let load = vm.load_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    let counter = NotificationCounter::new(&vm);
+
+    let ensure = vm.ensure_loaded_async();
+    // Bounded wait: a call that joined the load would never finish here.
+    wait_until(|| ensure.is_finished());
+    ensure.join().unwrap().unwrap();
+
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    assert!(!tokens.lock().unwrap()[0].is_cancelled());
+    assert_eq!(vm.resource_status(), AsyncResourceStatus::Loading);
+    assert_eq!(counter.get(), 0);
+    assert_command_predicates(&vm);
+
+    send.send(Ok(8)).unwrap();
+    load.join().unwrap().unwrap();
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 8 });
+    assert_command_predicates(&vm);
+}
+
+/// ARES-015 — EnsureLoaded after disposal calls no loader and publishes no
+/// notification
+#[test]
+fn async_resource_ares_015_ensure_loaded_after_dispose_is_inert() {
+    let (_send, receive) = channel();
+    let (vm, starts) = controlled_vm(vec![receive], AsyncResourceRetention::DiscardPrevious, None);
+    let counter = NotificationCounter::new(&vm);
+    vm.dispose().unwrap();
+    let notifications = counter.get();
+
+    vm.ensure_loaded_async().join().unwrap().unwrap();
+
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+    assert_eq!(counter.get(), notifications);
 }

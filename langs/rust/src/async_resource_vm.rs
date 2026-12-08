@@ -207,6 +207,28 @@ pub struct AsyncResourceVm<T, D: Dispatcher = NullDispatcher> {
 enum StartIntent {
     Load,
     Reload,
+    Refresh,
+    EnsureLoaded,
+}
+
+/// Whether `intent` admits an operation from `status`.
+///
+/// Called under the machine lock, so the status it reads is the one the
+/// operation replaces. `Refresh` loads from `Idle` and reloads otherwise.
+/// `EnsureLoaded` loads from `Idle` and retries from `Error`; in `Loading` and
+/// `Ready` it admits nothing and the caller completes at once.
+fn admits(intent: StartIntent, status: AsyncResourceStatus) -> bool {
+    match intent {
+        StartIntent::Load => status == AsyncResourceStatus::Idle,
+        StartIntent::Reload => status != AsyncResourceStatus::Idle,
+        StartIntent::Refresh => true,
+        StartIntent::EnsureLoaded => {
+            matches!(
+                status,
+                AsyncResourceStatus::Idle | AsyncResourceStatus::Error
+            )
+        }
+    }
 }
 
 impl<T> AsyncResourceVm<T, NullDispatcher>
@@ -606,6 +628,28 @@ where
         spawn_worker(move || run_intent(inner, StartIntent::Reload, CancellationToken::new()))
     }
 
+    /// Refreshes on a dedicated thread and returns its join handle.
+    ///
+    /// From `Idle` it starts a load, as [`load_async`](Self::load_async) does.
+    /// From `Loading`, `Ready` or `Error` it starts a reload, as
+    /// [`reload_async`](Self::reload_async) does; a reload in `Loading`
+    /// supersedes the current operation. A disposed resource starts nothing.
+    pub fn refresh_async(&self) -> JoinHandle<VmxResult<()>> {
+        let inner = self.inner.clone();
+        spawn_worker(move || run_intent(inner, StartIntent::Refresh, CancellationToken::new()))
+    }
+
+    /// Ensures a value on a dedicated thread and returns its join handle.
+    ///
+    /// From `Idle` it starts a load, and from `Error` a retry, as
+    /// [`reload_async`](Self::reload_async) does. From `Loading` or `Ready` it
+    /// starts nothing and completes at once: it does not wait for a current
+    /// operation. A disposed resource starts nothing.
+    pub fn ensure_loaded_async(&self) -> JoinHandle<VmxResult<()>> {
+        let inner = self.inner.clone();
+        spawn_worker(move || run_intent(inner, StartIntent::EnsureLoaded, CancellationToken::new()))
+    }
+
     /// Cancels the active acquisition, if any.
     pub fn cancel(&self) {
         cancel_current(&self.inner);
@@ -731,12 +775,7 @@ where
 {
     let (operation, previous, discarded, replaced_state) = {
         let mut machine = lock(&inner.machine);
-        if machine.disposed
-            || (matches!(intent, StartIntent::Load)
-                && machine.state.status() != AsyncResourceStatus::Idle)
-            || (matches!(intent, StartIntent::Reload)
-                && machine.state.status() == AsyncResourceStatus::Idle)
-        {
+        if machine.disposed || !admits(intent, machine.state.status()) {
             return Ok(());
         }
 
