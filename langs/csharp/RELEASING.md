@@ -181,6 +181,13 @@ necessary, unlist the broken version from its NuGet
 management page and explain the replacement in release notes. Never silently
 replace a package or reuse its tag.
 
+### 5.4 GitHub Release failed
+
+`csharp-release-notes` failed after NuGet accepted the package and both consumer
+jobs passed. Follow [CONTRIBUTING
+§4.6](../../CONTRIBUTING.md#46-failed-github-release-step); the release title is
+`C# NuGet <package id> X.Y.Z`.
+
 ## 6. Documentation and compatibility
 
 `MinSpecVersion` declares the feature/spec level while companion package
@@ -188,3 +195,36 @@ versions remain independent.
 
 After the selected package's artifact, symbols, consumers, and GitHub Release
 verify, update the documentation as the release invariants describe.
+
+In the same follow-up PR, move the public-API baseline of each released
+package to the release
+([CONTRIBUTING §2.8](../../CONTRIBUTING.md#28-public-api-baselines)). Run the
+block below from the repository root once per released project: set `project`
+to `langs/csharp/src/VMx`, `langs/csharp/src/VMx.Notifications` or
+`langs/csharp/src/VMx.Extensions.DependencyInjection`. It moves every member
+line of `PublicAPI.Unshipped.txt` into `PublicAPI.Shipped.txt` in ordinal
+order, deletes the member of each `*REMOVED*` line from
+`PublicAPI.Shipped.txt`, and keeps `#nullable enable` as the first line of both
+files. `langs/csharp/src/VMx/PublicAPI/net8.0/PublicAPI.Shipped.txt` has no
+`Unshipped` file and does not change.
+
+```bash
+project=langs/csharp/src/VMx
+python3 - "$project" <<'EOF'
+import sys
+from pathlib import Path
+
+HEADER = "#nullable enable"
+project = Path(sys.argv[1])
+shipped_file = project / "PublicAPI.Shipped.txt"
+unshipped_file = project / "PublicAPI.Unshipped.txt"
+shipped = [line for line in shipped_file.read_text(encoding="utf-8").splitlines() if line and line != HEADER]
+unshipped = [line for line in unshipped_file.read_text(encoding="utf-8").splitlines() if line and line != HEADER]
+removed = {line.removeprefix("*REMOVED*") for line in unshipped if line.startswith("*REMOVED*")}
+added = {line for line in unshipped if not line.startswith("*REMOVED*")}
+merged = sorted((set(shipped) - removed) | added)
+shipped_file.write_text("\n".join([HEADER, *merged]) + "\n", encoding="utf-8")
+unshipped_file.write_text(HEADER + "\n", encoding="utf-8")
+EOF
+(cd langs/csharp && dotnet build VMx.sln -c Release)
+```

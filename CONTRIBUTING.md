@@ -296,7 +296,7 @@ Rust and Swift checks build a recorded baseline revision and fail on a break.
 
 | Flavor | Baseline | CI check | Intended change |
 |---|---|---|---|
-| C# | `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` next to each library project; `langs/csharp/src/VMx/PublicAPI/net8.0/` lists the members that only `net8.0` declares | `dotnet build` (PublicApiAnalyzers: RS0016 for a member that the files do not list, RS0017 for a listed member that is gone) | Add new members to `PublicAPI.Unshipped.txt` with the RS0016 code fix, or with `dotnet format analyzers VMx.sln --diagnostics RS0016 --severity warn` (run it again until the count stops changing). Delete or edit the line of a removed or changed member. |
+| C# | `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` next to each library project; `langs/csharp/src/VMx/PublicAPI/net8.0/` lists the members that only `net8.0` declares | `dotnet build` (PublicApiAnalyzers: RS0016 for a member that the files do not list, RS0017 for a listed member that is gone) | Add new members to `PublicAPI.Unshipped.txt` with the RS0016 code fix, or with `dotnet format analyzers VMx.sln --diagnostics RS0016 --severity warn` (run it again until the count stops changing). Delete or edit the line of a removed or changed member. After a NuGet release, move the released package's `PublicAPI.Unshipped.txt` lines to `PublicAPI.Shipped.txt` (`langs/csharp/RELEASING.md` §6). |
 | Python | `langs/python/api/vmx.api.txt` | `tools/check-python-api.py` on Python 3.12 | In `langs/python`: `uv run --python 3.12 python ../../tools/check-python-api.py --update` |
 | TypeScript | `langs/typescript/api/vmx.api.txt` | `tools/check-typescript-api.py` after `npm run build` | In `langs/typescript`: `npm run build && python3 ../../tools/check-typescript-api.py --update` |
 | React adapter | `packages/react/api/vmx-react.api.txt` | `tools/check-typescript-api.py` after `npm run build`, in the `react` job of `typescript.yml` (React 19 on Node 26) | In `packages/react`: `npm run build && python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-react.api.txt --update` |
@@ -482,8 +482,10 @@ version are unused, then follow the flavor-specific runbook:
 - [`packages/react/RELEASING.md`](packages/react/RELEASING.md) (React adapter)
 - [`langs/swift/RELEASING.md`](langs/swift/RELEASING.md)
 - [`langs/rust/RELEASING.md`](langs/rust/RELEASING.md)
+- [Spec releases](#45-spec-releases) (the `spec-vX.Y.Z` tag)
 
-Every runbook applies the [release invariants](#43-release-invariants).
+Every runbook applies the [release invariants](#43-release-invariants), and a
+failed GitHub Release step follows [§4.6](#46-failed-github-release-step).
 Registry-backed releases also require public artifact verification and a fresh
 exact-version consumer.
 
@@ -600,6 +602,21 @@ use ` - ` as the separator, for example
 `## [X.Y.Z] - unreleased source version` and
 `## [X.Y.Z] - source version of YYYY-MM-DD, not tagged`.
 
+**Registry metadata links.** A registry keeps the metadata of each version as
+uploaded, so a broken link stays on that version's page. Before each tag,
+request every URL below for the package you release and expect HTTP 200:
+
+| Registry | File | Fields |
+| --- | --- | --- |
+| PyPI | `langs/python/pyproject.toml` | every entry of `[project.urls]` |
+| npm | `langs/typescript/package.json`, `packages/react/package.json` | `homepage`, `bugs.url`, and `repository.url` without its `git+` prefix and `.git` suffix |
+| NuGet | `langs/csharp/Directory.Build.props` | `<PackageProjectUrl>`, `<RepositoryUrl>` |
+| crates.io | `langs/rust/Cargo.toml` | `homepage`, `repository`; `documentation` (docs.rs) answers only after the first publication |
+| SwiftPM | `README.md`, `langs/swift/README.md` | the URL in `.package(url:)`; SwiftPM has no manifest link field |
+
+Fix or remove a failing URL before the tag. `langs/python/RELEASING.md` §1.3
+has a script for the PyPI URLs.
+
 **Publication claims.** Publication claims never precede public evidence. After
 the public artifact and a fresh consumer verify, update the repository docs and
 regenerate the documentation site and wiki through `develop` and `main` PRs.
@@ -623,6 +640,90 @@ To verify warm-cache behavior, rerun the successful workflow at the same
 revision and inspect the 3.10 cell for `cache-hit=true`, both managed Python
 versions, the seeded 3.14 identity, and the repaired 3.10 identity. A cache miss
 does not establish warm-cache coverage. Record the run URL and exact revision.
+
+### 4.5 Spec releases
+
+A spec release is the annotated tag `spec-vX.Y.Z` on a verified `origin/main`
+commit whose `spec/VERSION` is `X.Y.Z`. It publishes nothing, and no workflow
+runs on it. Only the repository owner pushes it.
+
+**When a tag is required.** `tools/check-version-consistency.py` exempts the
+current line: the version in `spec/VERSION` and its matrix row. After
+`spec/VERSION` moves past a line `X.Y`, the checker requires `spec-vX.Y.0` when
+the `X.Y.x` row of `compatibility-matrix.md` §1 lists a version in a C#,
+Python, TypeScript or Swift cell, or a Rust version of 1.0.0 or later. It
+strips flavor-cell footnotes before it reads a cell, so only `[^source-only]`
+or `[^legacy-semantic-tag-only]` on the spec cell removes the requirement. A
+row whose flavor cells hold only `—` and Rust 0.x versions needs no tag; give
+those cells a footnote that says the line was never tagged or published, as
+`[^source-3-24-28]` does.
+
+**When to push it.** Push `spec-vX.Y.Z` no later than the first flavor release
+tag that implements it, and before `spec/VERSION` moves past it. The earlier
+3.x spec tags share the commit of such a flavor tag: `spec-v3.1.0` with
+`python-v3.1.0`, `spec-v3.23.0` with `swift-v3.24.0`, and `spec-v3.29.0` with
+`typescript-v3.30.0`.
+
+**Checks before the tag.** Run them from a clean `origin/main` checkout after
+`git fetch --tags origin`:
+
+1. `git show origin/main:spec/VERSION` prints `X.Y.Z`, and
+   `git ls-remote --tags origin "refs/tags/spec-vX.Y.Z"` prints nothing.
+2. The newest `spec/HISTORY.md` section, `## N. v<previous> → vX.Y.Z changes`,
+   names every ADR labelled `Spec version: X.Y.Z` and every conformance ID
+   added since the previous spec tag. Check:
+   `uv --project langs/python run python -m pytest tools/tests/test_adr_release_records.py`
+   passes, and `tools/tests/adr_release_records_allowlist.json` has no key that
+   starts with `"B X.Y.Z `.
+3. `uv --project langs/python run --locked --extra tools python tools/check-version-consistency.py`
+   exits 0.
+
+Then create and push the tag as **Tags** in §4.3 describes:
+
+```bash
+git tag -a "spec-vX.Y.Z" -m "VMx specification X.Y.Z" origin/main
+git push origin "spec-vX.Y.Z"
+```
+
+### 4.6 Failed GitHub Release step
+
+The last job of each release creates the GitHub Release from the tagged
+CHANGELOG section: `csharp-release-notes`, `python-release-notes`,
+`typescript-release-notes`, `react-release-notes`, `rust-release-notes` or
+`swift-release`. It runs only after the package and its fresh consumers
+verify. When it fails:
+
+1. Keep the tag where it is, and do not publish the package again
+   (**Immutability** in §4.3).
+2. Confirm in the run that every earlier job passed. If one failed, the
+   flavor runbook's other failure entries apply instead.
+3. A rerun uses the workflow and CHANGELOG of the tag commit, so it cannot pick
+   up a later fix on `main`. Rerun only the failed job of the same run
+   (`gh run rerun <run-id> --failed`), and only when the failure was transient
+   (a network, rate-limit or service error) and the tag commit holds the
+   correct CHANGELOG section and release step.
+4. Otherwise, create the GitHub Release by hand from the tagged CHANGELOG
+   (metadata-only recovery), and do not rerun the historical workflow:
+
+```bash
+set -euo pipefail
+tag="<tag>"             # for example python-v4.0.0
+version="<X.Y.Z>"
+changelog="<CHANGELOG>" # for example langs/python/CHANGELOG.md
+title="<title>"         # the --title of the job's gh release create step
+git fetch --no-tags origin "refs/tags/${tag}:refs/tags/${tag}"
+notes="$(mktemp)"
+git show "${tag}:${changelog}" | awk -v v="$version" -f tools/extract-release-notes.awk > "$notes"
+grep -q '[^[:space:]]' "$notes"
+cat "$notes"
+gh release create "$tag" --verify-tag --title "$title" --notes-file "$notes"
+rm -f "$notes"
+```
+
+For C#, build the notes with `tools/render-csharp-release-notes.py` instead: pass
+`--changelog` a copy of `git show "${tag}:langs/csharp/CHANGELOG.md"` and
+`--manifest` a file that holds `[{"id": "<package id>", "version": "<X.Y.Z>"}]`.
+`packages/react/RELEASING.md` §4 is a worked example with every check.
 
 ## 5. Documentation
 

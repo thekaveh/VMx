@@ -175,3 +175,10 @@ Yanking prevents new resolution but preserves existing lockfiles. It is not a
 secret-removal mechanism; revoke exposed credentials immediately and follow
 the repository security process. Document the failure, replacement version,
 and any yank. Never silently replace an accepted package or tag.
+
+### 5.4 GitHub Release failed
+
+`rust-release-notes` failed after crates.io accepted the crate and the consumer
+check passed. Follow [CONTRIBUTING
+§4.6](../../CONTRIBUTING.md#46-failed-github-release-step) with the title `Rust
+vX.Y.Z (crates.io)` and `langs/rust/CHANGELOG.md`.

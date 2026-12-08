@@ -123,6 +123,5 @@ In the same follow-up PR, move the Swift public-API baseline to the release
 - **Manifest parity, build, test, resource, or public-consumer failure:** fix on
   a ticket branch, promote through develop and main, bump the patch version, and
   cut a new immutable pair.
-- **GitHub Release creation failed after every verification passed:** inspect
-  the Actions log and repository permissions. Do not move either tag; retry the
-  release creation only for the same verified commit and notes.
+- **GitHub Release creation failed after every verification passed:** follow [CONTRIBUTING §4.6](../../CONTRIBUTING.md#46-failed-github-release-step) with the
+  title `Swift vX.Y.Z (SwiftPM)` and `langs/swift/CHANGELOG.md`. Do not move either tag.
