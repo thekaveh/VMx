@@ -26,10 +26,8 @@ export class GlobalSearchVM extends ComponentVMBase {
   readonly #search: SearchableState<string>;
   readonly #paged: TokenPagedComposition<NoteVM, SearchCursor>;
   readonly #loadMoreCommand: AsyncRelayCommand;
-  readonly #ownedResults = new Set<NoteVM>();
   /** The search term that fetched each result. */
   readonly #resultTerms = new WeakMap<NoteVM, string>();
-  #ownedResultsDisposed = false;
   /** A search asked for while a refresh was in flight; see `search()`. */
   #searchPending = false;
 
@@ -63,21 +61,26 @@ export class GlobalSearchVM extends ComponentVMBase {
         const term = cursor?.term ?? this.searchTerm;
         const page = await this.#repo.searchNotes(term, cursor?.offset ?? null, this.#pageSize);
         return {
-          items: page.items.map((model) =>
-            this.#ownResult(
-              NoteVM.builder()
-                .name(`global-${model.id}`)
-                .services(this._hub, this._dispatcher)
-                .model(model)
-                .build(),
-              term,
-            ),
-          ),
+          items: page.items.map((model) => {
+            const result = NoteVM.builder()
+              .name(`global-${model.id}`)
+              .services(this._hub, this._dispatcher)
+              .model(model)
+              .build();
+            this.#resultTerms.set(result, term);
+            return result;
+          }),
           nextToken: page.nextToken === null ? null : { term, offset: page.nextToken },
         };
       },
       {
         autoConstructOnAdd: true,
+        // The pager releases each result it drops or holds at disposal. The
+        // result is no longer tracked by term, then disposed.
+        cleanupItem: (result) => {
+          this.#resultTerms.delete(result);
+          result.dispose();
+        },
         // Pages for different terms are never equal, so a refresh for a new
         // term replaces the loaded pages and their cursor.
         pagesEqual: (left, right) =>
@@ -173,20 +176,7 @@ export class GlobalSearchVM extends ComponentVMBase {
     return this.#loadMoreCommand;
   }
 
-  #ownResult(result: NoteVM, term: string): NoteVM {
-    if (this.#ownedResultsDisposed) {
-      result.dispose();
-    } else {
-      this.#ownedResults.add(result);
-      this.#resultTerms.set(result, term);
-    }
-    return result;
-  }
-
   protected override _onDispose(): void {
-    this.#ownedResultsDisposed = true;
-    for (const result of this.#ownedResults) result.dispose();
-    this.#ownedResults.clear();
     this.#search.dispose();
     this.#loadMoreCommand.dispose();
     this.#paged.dispose();

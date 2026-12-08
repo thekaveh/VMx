@@ -109,10 +109,10 @@ integration to cover the feature. The values are:
 | 18  | `DiscriminatorVM` (ch. 22) — edit/preview note editor mode | Library | Library | Library | Library |
 | 19  | `SearchableState<string>` — workspace tag autocomplete in `NoteFormVM` | Library | Library | Library | Library |
 
-Row 17 has an explicit item-lifetime boundary. Each `GlobalSearchVM` owns every
-constructed `NoteVM` that it creates until its terminal disposal. This includes
-results that a refresh replaces and results that equality or stale-operation
-handling discards. The Rust TUI counterpart stores cloned `NoteModel` values
+Row 17 has an explicit item-lifetime boundary. Each `GlobalSearchVM` releases every
+constructed `NoteVM` through the pager's `cleanupItem` callback (ADR-0301). This covers
+results that a refresh displaces, results that equality or stale-operation handling
+discards, and results held at disposal. The Rust TUI counterpart stores cloned `NoteModel` values
 with their search term. Thus it owns no lifecycle-bearing search results.
 
 [^commands]: The persistence-backed workspace, notebook, form, capability,
