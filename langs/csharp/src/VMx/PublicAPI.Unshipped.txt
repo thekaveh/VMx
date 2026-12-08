@@ -12,7 +12,9 @@ VMx.Collections.ReadOnlyObservableList<T>.PropertyChanged -> System.ComponentMod
 VMx.Collections.ReadOnlyObservableList<T>.Reset -> System.EventHandler?
 VMx.Collections.ReadOnlyObservableList<T>.this[int index].get -> T
 VMx.Composites.FilteredCompositeVM<VM>.CollectionChanged -> System.Collections.Specialized.NotifyCollectionChangedEventHandler?
+VMx.Composites.FilteredCompositeVM<VM>.Comparer.get -> System.Collections.Generic.IComparer<VM!>?
 VMx.Composites.FilteredCompositeVM<VM>.GetEnumerator() -> System.Collections.Generic.IEnumerator<VM!>!
+VMx.Composites.FilteredCompositeVM<VM>.SetComparer(System.Collections.Generic.IComparer<VM!>? comparer) -> void
 VMx.Messages.CollectionChangedMessage<T>.SenderName.init -> void
 override VMx.Collections.ServicedObservableCollection<T>.CollectionChanged -> System.Collections.Specialized.NotifyCollectionChangedEventHandler?
 VMx.Services.DelayedTask

@@ -213,4 +213,85 @@ public class COMP_028_to_037_FilteredCompositeTests
         sut.Current.Should().BeSameAs(beta);
         sut.Invoking(s => s.SetCurrent(beta)).Should().NotThrow();
     }
+
+    private static Comparer<ComponentVM> ByName() =>
+        Comparer<ComponentVM>.Create((left, right) => string.CompareOrdinal(left.Name, right.Name));
+
+    [Fact, Trait("Conformance", "COMP-059")]
+    public void COMP_059_ComparerOrdersVisibleWithStableTies()
+    {
+        var src = Source("b", "a", "b", "c");
+        var sut = new FilteredCompositeVM<ComponentVM>(src, _ => true);
+        sut.Visible.Should().Equal([src[0], src[1], src[2], src[3]], "source order without a comparer");
+        sut.Current = src[1];
+        var changes = 0;
+        sut.Changed += (_, _) => changes++;
+
+        sut.SetComparer(ByName());
+
+        sut.Visible.Should().Equal([src[1], src[0], src[2], src[3]], "equal names keep source order");
+        sut.Current.Should().BeSameAs(src[1]);
+        changes.Should().Be(1);
+
+        // A refilter keeps the equal names in source order (no reordering on screen).
+        var added = Child("b");
+        src.Add(added);
+        sut.Visible.Should().Equal([src[1], src[0], src[2], src[4], src[3]], "the new equal item follows its equals");
+        sut.Visible[3].Should().BeSameAs(added);
+
+        sut.SetComparer(null);
+
+        sut.Visible.Should().Equal([src[0], src[1], src[2], src[3], src[4]], "clearing restores source order");
+        sut.Current.Should().BeSameAs(src[1]);
+        changes.Should().Be(3);
+
+        sut.Dispose();
+        sut.SetComparer(ByName());
+        sut.Visible.Should().Equal([src[0], src[1], src[2], src[3], src[4]], "a disposed view is frozen");
+        changes.Should().Be(3, "a disposed view fires nothing");
+    }
+
+    [Fact, Trait("Conformance", "COMP-059")]
+    public void COMP_059_ThrowingComparerLeavesPreviousOrderInPlace()
+    {
+        var src = Source("b", "a", "b", "c");
+        var sut = new FilteredCompositeVM<ComponentVM>(src, _ => true, comparer: ByName());
+        sut.Visible.Should().Equal([src[1], src[0], src[2], src[3]]);
+        sut.Current = sut.Visible[0];
+        var before = sut.Visible.ToArray();
+        var changes = 0;
+        sut.Changed += (_, _) => changes++;
+
+        var throwing = Comparer<ComponentVM>.Create((_, _) => throw new InvalidOperationException("boom"));
+        Action act = () => sut.SetComparer(throwing);
+
+        act.Should().Throw<InvalidOperationException>();
+        sut.Visible.Should().Equal(before, "the projection is unchanged");
+        sut.Current.Should().BeSameAs(src[1]);
+        changes.Should().Be(0);
+
+        // The previous comparer is still in place: a source change sorts by name.
+        src.Add(Child("aa"));
+        sut.Visible.Select(vm => vm.Name).Should().Equal("a", "aa", "b", "b", "c");
+    }
+
+    [Fact, Trait("Conformance", "COMP-060")]
+    public void COMP_060_ComparerBreaksScoreTiesOnScoredView()
+    {
+        // Scores: c and a tie at 2, d and b tie at 1. Source order is d, c, a, b.
+        var scores = new Dictionary<string, double> { ["d"] = 1, ["c"] = 2, ["a"] = 2, ["b"] = 1 };
+        var sut = new ScoredFilteredCompositeVM<ComponentVM>(
+            Source("d", "c", "a", "b"),
+            vm => scores[vm.Name]);
+        sut.Visible.Select(vm => vm.Name).Should().Equal(["c", "a", "d", "b"],
+            "without a comparer, source order breaks the score ties");
+
+        sut.SetComparer(ByName());
+        sut.Visible.Select(vm => vm.Name).Should().Equal(["a", "c", "b", "d"],
+            "descending score is kept, then the comparer breaks the ties");
+
+        sut.SetComparer(null);
+        sut.Visible.Select(vm => vm.Name).Should().Equal(["c", "a", "d", "b"],
+            "clearing restores source order within each score");
+    }
 }

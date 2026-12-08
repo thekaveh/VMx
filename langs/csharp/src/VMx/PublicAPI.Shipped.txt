@@ -639,7 +639,7 @@ VMx.Composites.FilteredCompositeVM<VM>.Changed -> System.EventHandler?
 VMx.Composites.FilteredCompositeVM<VM>.Current.get -> VM?
 VMx.Composites.FilteredCompositeVM<VM>.Current.set -> void
 VMx.Composites.FilteredCompositeVM<VM>.Dispose() -> void
-VMx.Composites.FilteredCompositeVM<VM>.FilteredCompositeVM(VMx.Composites.CompositeVMBase<VM!>! source, System.Func<VM!, bool>? predicate = null, VMx.Composites.FilteredCursorPolicy cursorPolicy = VMx.Composites.FilteredCursorPolicy.SnapToFirst) -> void
+VMx.Composites.FilteredCompositeVM<VM>.FilteredCompositeVM(VMx.Composites.CompositeVMBase<VM!>! source, System.Func<VM!, bool>? predicate = null, VMx.Composites.FilteredCursorPolicy cursorPolicy = VMx.Composites.FilteredCursorPolicy.SnapToFirst, System.Collections.Generic.IComparer<VM!>? comparer = null) -> void
 VMx.Composites.FilteredCompositeVM<VM>.FilteredCompositeVM(VMx.Composites.CompositeVMBase<VM!>! source, System.Func<VM!, bool>? predicate, VMx.Composites.FilteredCursorPolicy cursorPolicy, bool deferInitialRecompute) -> void
 VMx.Composites.FilteredCompositeVM<VM>.MoveToNextVisible() -> void
 VMx.Composites.FilteredCompositeVM<VM>.MoveToPreviousVisible() -> void
