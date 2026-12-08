@@ -3,8 +3,9 @@
 //! Spec: `spec/21-collections.md` §5; ADR-0168 and ADR-0208.
 
 use super::{
-    lock, next_id, Arc, AtomicBool, CompositeVm, Dispatcher, Message, MessageHub, Mutex, Ordering,
-    Pageable, PropertyChangedMessage, Subscription, VmNode, Weak,
+    lock, next_id, Arc, AtomicBool, CompositeVm, Dispatcher, FilteredCompositeVm, Message,
+    MessageHub, Mutex, Ordering, Pageable, PropertyChangedMessage, Subscription, ValueSubscription,
+    VmNode, Weak,
 };
 use crate::clone_locked;
 use crate::collections::{store_value, take_value, StoredValue};
@@ -162,13 +163,17 @@ impl<T> PagerCore<T> {
 /// `current_page_index` and `items`. A call that changes nothing publishes
 /// nothing. A pager made with [`from_composite`](Self::from_composite)
 /// replaces its copy with the composite's children after each composite
-/// collection change. After [`dispose`](Self::dispose), the pager stops
-/// following the composite, and its paging and source calls change nothing
-/// and publish nothing (spec/21 §5.5 and §5.6, ADR-0208, ADR-0254).
+/// collection change. A pager made with [`from_filtered`](Self::from_filtered)
+/// replaces its copy with the view's visible items after each of its
+/// [`visible_changed`](FilteredCompositeVm::visible_changed) sends. After
+/// [`dispose`](Self::dispose), the pager stops following its source, and its
+/// paging and source calls change nothing and publish nothing (spec/21 §5.5
+/// and §5.6, ADR-0208, ADR-0254, ADR-0305).
 #[derive(Clone)]
 pub struct PagedComposition<T: Clone + Send + 'static> {
     core: Arc<PagerCore<T>>,
     source_subscription: Arc<Mutex<Option<Subscription>>>,
+    view_subscription: Arc<Mutex<Option<ValueSubscription>>>,
 }
 
 impl<T: Clone + Send + 'static> PagedComposition<T> {
@@ -194,6 +199,7 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
                 disposed: AtomicBool::new(false),
             }),
             source_subscription: Arc::new(Mutex::new(None)),
+            view_subscription: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -207,10 +213,10 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
         self.core.hub.clone()
     }
 
-    /// Stops following a composite source and stops all publication. After the
-    /// call, paging and source calls change no state and publish nothing, and
-    /// reads keep the last values (spec/21 §5.6, ADR-0214, ADR-0254). Repeated
-    /// calls are inert.
+    /// Stops following a composite or filtered source and stops all
+    /// publication. After the call, paging and source calls change no state
+    /// and publish nothing, and reads keep the last values (spec/21 §5.6,
+    /// ADR-0214, ADR-0254). Repeated calls are inert.
     pub fn dispose(&self) {
         {
             // Set under the state lock, so a mutator that takes the lock after
@@ -221,6 +227,8 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
         }
         let subscription = lock(&self.source_subscription).take();
         drop(subscription);
+        let view_subscription = lock(&self.view_subscription).take();
+        drop(view_subscription);
     }
 
     /// Returns the maximum number of items exposed by a page.
@@ -416,9 +424,62 @@ impl<T: VmNode> PagedComposition<T> {
         // change. If a callback replaced the copy after this read began, its
         // copy is kept, so an older read never overwrites it.
         let generation = lock(&pager.core.state).source_generation;
-        let current = store_all(source.children_reader()());
+        pager.install_initial_copy(generation, source.children_reader()());
+        pager
+    }
+
+    /// Creates a composition over the visible items of `view`, with a private
+    /// message hub.
+    ///
+    /// The pager pages a copy of `view.visible()`. After each send of the
+    /// view's [`visible_changed`](FilteredCompositeVm::visible_changed) stream
+    /// it replaces the copy with the current visible items and publishes the
+    /// source change (spec/21 §5.5, ADR-0305). The pager never reads or
+    /// changes the current item of the view or of the source composite. After
+    /// the view is disposed, the pager keeps its last visible items. The pager
+    /// does not keep `view` alive.
+    pub fn from_filtered<D: Dispatcher>(
+        view: &FilteredCompositeVm<T, D>,
+        page_size: usize,
+    ) -> Self {
+        Self::from_filtered_with_hub(view, page_size, MessageHub::new())
+    }
+
+    /// Creates a composition over the visible items of `view` that publishes
+    /// its property changes to `hub` (see
+    /// [`from_filtered`](Self::from_filtered)).
+    pub fn from_filtered_with_hub<D: Dispatcher>(
+        view: &FilteredCompositeVm<T, D>,
+        page_size: usize,
+        hub: MessageHub,
+    ) -> Self {
+        let pager = Self::with_hub(view.visible(), page_size, hub);
+        let core: Weak<PagerCore<T>> = Arc::downgrade(&pager.core);
+        let read = view.visible_reader();
+        let subscription = view.visible_changed().subscribe(move |()| {
+            if let Some(core) = core.upgrade() {
+                if !core.disposed.load(Ordering::Acquire) {
+                    // The view is read before the pager lock is taken.
+                    if let Some(items) = read() {
+                        core.replace_source(items);
+                    }
+                }
+            }
+        });
+        *lock(&pager.view_subscription) = Some(subscription);
+        // The same re-read as from_composite_with_hub, for the visible items.
+        let generation = lock(&pager.core.state).source_generation;
+        pager.install_initial_copy(generation, view.visible());
+        pager
+    }
+
+    /// Installs `items` as the stored copy and clamps the current page, unless
+    /// a replacement landed after `generation` was read. An older read never
+    /// overwrites a newer copy.
+    fn install_initial_copy(&self, generation: u64, items: Vec<T>) {
+        let current = store_all(items);
         let previous = {
-            let mut state = lock(&pager.core.state);
+            let mut state = lock(&self.core.state);
             if state.source_generation == generation {
                 let previous = std::mem::replace(&mut state.source, current);
                 state.clamp();
@@ -428,7 +489,6 @@ impl<T: VmNode> PagedComposition<T> {
             }
         };
         drop(previous);
-        pager
     }
 }
 

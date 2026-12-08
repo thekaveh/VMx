@@ -136,6 +136,7 @@ impl NotesViewVm {
         let filtered = FilteredCompositeVm::new(source.clone(), move |note: &NoteVm| {
             note.matches(&lock(&filtered_search))
         });
+        let pager = PagedComposition::from_filtered(&filtered, PAGE_SIZE);
         let vm = Self {
             core: ComponentVm::with_model("notes-view", (), hub, NullDispatcher::new()),
             repository,
@@ -143,7 +144,7 @@ impl NotesViewVm {
             search_term,
             source,
             filtered,
-            pager: PagedComposition::new(Vec::new(), PAGE_SIZE),
+            pager,
         };
         let rows = vm.source.clone();
         vm.core
@@ -165,7 +166,7 @@ impl NotesViewVm {
         *lock(&self.notebook_id) = notebook_id.to_string();
         self.reload();
         // A different notebook starts on its first page, as in the other
-        // flavors; set_source alone only clamps the old index.
+        // flavors; a new source alone only clamps the old index.
         self.pager.move_to_first_page();
     }
 
@@ -351,9 +352,10 @@ impl NotesViewVm {
         self.refresh_page();
     }
 
+    /// Recomputes the filtered view. The pager follows the view's
+    /// `visible_changed` stream, so no copy is made here.
     fn refresh_page(&self) {
         self.filtered.refresh();
-        self.pager.set_source(self.filtered.visible());
     }
 }
 

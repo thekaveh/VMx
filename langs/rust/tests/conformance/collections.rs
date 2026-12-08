@@ -1,8 +1,8 @@
 use vmx::{
-    CollectionChangeAction, ComponentVm, ConstructionStatus, KeyedServicedObservableCollection,
-    Message, MessageHub, ObservableDictionary, ObservableList, ObservableMultiDictionary,
-    PagedComposition, SearchableState, ServicedObservableCollection, TokenPagedComposition,
-    VmxError,
+    CollectionChangeAction, ComponentVm, ConstructionStatus, FilteredCompositeVm,
+    KeyedServicedObservableCollection, Message, MessageHub, ObservableDictionary, ObservableList,
+    ObservableMultiDictionary, PagedComposition, SearchableState, ServicedObservableCollection,
+    TokenPagedComposition, VmxError,
 };
 
 fn collection_actions(recorder: &vmx::MessageRecorder) -> Vec<CollectionChangeAction> {
@@ -2793,4 +2793,108 @@ fn token_pager_never_disposes_the_items_it_holds_or_drops() {
     for vm in [&a1, &a2, &b1, &b2] {
         assert_eq!(vm.status(), ConstructionStatus::Constructed);
     }
+}
+
+/// The events a filtered view's paging stream and changed stream send, in order.
+type ViewEvents = std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>;
+
+fn filtered_child(model: i32) -> ComponentVm<i32> {
+    ComponentVm::with_model(
+        "child",
+        model,
+        MessageHub::new(),
+        vmx::NullDispatcher::new(),
+    )
+}
+
+/// Records `view`'s paging stream and changed stream in one log, each with a
+/// completion marker. The returned subscriptions must stay alive.
+fn record_view_events(
+    view: &vmx::FilteredCompositeVm<ComponentVm<i32>>,
+) -> (ViewEvents, Vec<vmx::ValueSubscription>) {
+    let events = ViewEvents::default();
+    let streams = [
+        (view.visible_changed(), "reset", "reset-completed"),
+        (view.changed(), "changed", "changed-completed"),
+    ];
+    let mut subscriptions = Vec::new();
+    for (stream, name, completed) in streams {
+        let (log, done) = (events.clone(), events.clone());
+        subscriptions.push(stream.subscribe_with_completion(
+            move |()| log.lock().unwrap().push(name),
+            move || done.lock().unwrap().push(completed),
+        ));
+    }
+    (events, subscriptions)
+}
+
+fn take_view_events(events: &ViewEvents) -> Vec<&'static str> {
+    std::mem::take(&mut events.lock().unwrap())
+}
+
+/// COL-084 — a filtered view publishes a collection Reset after each recompute
+#[test]
+fn col_084_filtered_view_publishes_one_reset_per_recompute_before_changed() {
+    let source = vmx::CompositeVm::new("source");
+    for model in 1..=4 {
+        source.add(filtered_child(model)).unwrap();
+    }
+    let view = FilteredCompositeVm::new(source.clone(), |_: &ComponentVm<i32>| true);
+    let (events, _subscriptions) = record_view_events(&view);
+
+    view.set_predicate(|vm: &ComponentVm<i32>| vm.model() % 2 == 0);
+    assert_eq!(take_view_events(&events), ["reset", "changed"]);
+
+    source.add(filtered_child(6)).unwrap();
+    assert_eq!(take_view_events(&events), ["reset", "changed"]);
+
+    let scored =
+        FilteredCompositeVm::scored(source.clone(), |vm: &ComponentVm<i32>| Some(vm.model()));
+    let (scored_events, _scored_subscriptions) = record_view_events(&scored);
+    scored.refresh_scores();
+    assert_eq!(take_view_events(&scored_events), ["reset", "changed"]);
+
+    let other = view.visible()[1].clone();
+    view.set_current(Some(other)).unwrap();
+    assert_eq!(take_view_events(&events), ["changed"]);
+
+    view.dispose();
+    assert_eq!(
+        take_view_events(&events),
+        ["reset-completed", "changed-completed"]
+    );
+    view.set_predicate(|_: &ComponentVm<i32>| true);
+    source.add(filtered_child(7)).unwrap();
+    assert!(take_view_events(&events).is_empty());
+}
+
+fn models(items: &[ComponentVm<i32>]) -> Vec<i32> {
+    items.iter().map(ComponentVm::model).collect()
+}
+
+/// COL-085 — a pager over a filtered view follows Visible
+#[test]
+fn col_085_pager_over_filtered_view_follows_visible_and_leaves_current_alone() {
+    let source = vmx::CompositeVm::new("source");
+    for model in 1..=10 {
+        source.add(filtered_child(model)).unwrap();
+    }
+    let view = FilteredCompositeVm::new(source.clone(), |_: &ComponentVm<i32>| true);
+    let pages = PagedComposition::from_filtered(&view, 3);
+    pages.set_current_page_index(3);
+    assert_eq!(pages.page_count(), 4);
+    assert_eq!(models(&pages.current_page()), [10]);
+    source.set_current(Some(source.items()[1].clone())).unwrap();
+
+    view.set_predicate(|vm: &ComponentVm<i32>| vm.model() <= 4);
+
+    assert_eq!(pages.page_count(), 2);
+    assert_eq!(pages.current_page_index(), 1);
+    assert_eq!(models(&pages.current_page()), [4]);
+    assert_eq!(source.current().map(|vm| vm.model()), Some(2));
+
+    view.dispose();
+    source.add(filtered_child(11)).unwrap();
+    assert_eq!(pages.page_count(), 2);
+    assert_eq!(models(&pages.current_page()), [4]);
 }

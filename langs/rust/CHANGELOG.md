@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `FilteredCompositeVm` is an observed paging source. `visible_changed()` sends one `()` after each projection recompute, after `current` is reconciled and before `changed`; a cursor move alone sends nothing. `PagedComposition::from_filtered` and `from_filtered_with_hub` page the view's visible items and follow that stream, and the pager never reads or changes a `current` item. After the view is disposed, the pager keeps its last visible items (ADR-0305, spec 06 §9, spec 21 §5.5, `COL-084`, `COL-085`, #1629).
+
 - `ObservableList::collection_changed` and `ReadOnlyObservableList::collection_changed` return the list's collection-change stream, under the name the sibling collection types use. It sends one `CollectionChangedMessage` for each effective change, after the granular event and before `Count`, and one `Reset` at the outermost batch exit; a no-op sends nothing. A list needs no hub to use it (ADR-0304, spec 21 §3.2, `COL-082`, `COL-083`, #1632).
 
 - `AsyncResourceVm::reset` returns a loaded, failed or loading resource to `Idle` and releases its value through the cleanup callback once. It adds no command, and a reset from `Idle` or after disposal does nothing (ADR-0303, spec 23 §4 and §5, `ARES-016`, `ARES-017`, #1622).
