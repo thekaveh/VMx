@@ -1067,4 +1067,4 @@ v3.30.0 also corrects chapter 02 §6: since #2418, the Rust builder composites a
 
 v3.30.0 also adds the Swift non-suspending `postWithoutWaiting(_:)` to `NotificationHubProtocol` (ADR-0300, #1641).
 
-v3.30.0 also adds an optional `cleanupItem` callback to `TokenPagedComposition` (chapter 21 §6.2). The callback releases each item that the pager displaces, drops uncommitted or holds at disposal, once, after the notification steps. The new IDs are `COL-079`..`COL-081`, and ADR-0301 extends ADR-0273 (#1627). The spec version stays at 3.30.0. Swift and Rust implement the callback in follow-up pull requests, and their stubs are catalogued now.
+v3.30.0 also adds an optional `cleanupItem` callback to `TokenPagedComposition` (chapter 21 §6.2). The callback releases each item that the pager displaces, drops uncommitted or holds at disposal, once, after the notification steps. The new IDs are `COL-079`..`COL-081`, and ADR-0301 extends ADR-0273 (#1627). The spec version stays at 3.30.0. Every flavor implements the callback in the same release, because the conformance gate requires each catalogued ID to execute and pass.

@@ -41,6 +41,30 @@ private final class Col075Pages: @unchecked Sendable {
     }
 }
 
+/// A fixture item for the cleanupItem tests (COL-079..COL-081). Each instance is its own
+/// ownership unit (ADR-0301).
+private final class CleanupFixture {
+    let name: String
+
+    init(_ name: String) {
+        self.name = name
+    }
+}
+
+/// Records the cleanupItem calls and notifications of one test, in order.
+private final class CleanupTrace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [String] = []
+
+    func append(_ entry: String) {
+        lock.withLock { recorded.append(entry) }
+    }
+
+    var entries: [String] {
+        lock.withLock { recorded }
+    }
+}
+
 final class TokenPagedCompositionTests: XCTestCase {
     private var cancellables: Set<AnyCancellable> = []
 
@@ -643,6 +667,178 @@ final class TokenPagedCompositionTests: XCTestCase {
 
         XCTAssertEqual(events, ["items", "currentToken", "hasMore"])
         XCTAssertFalse(sut.hasMore)
+    }
+
+    /// COL-079 — cleanupItem runs once for each displaced and each held item
+    func testCOL079CleanupItemRunsOncePerDisplacedAndHeldItem() async throws {
+        let trace = CleanupTrace()
+        var pages: [([CleanupFixture], String?)] = [
+            ([CleanupFixture("a1"), CleanupFixture("a2")], "t1"),
+            ([CleanupFixture("b1"), CleanupFixture("b2")], nil),
+        ]
+        let sut = TokenPagedComposition<CleanupFixture, String>(
+            fetchNext: { _ in pages.removeFirst() },
+            autoConstructOnAdd: false,
+            pagesEqual: { _, _ in false },
+            cleanupItem: { trace.append($0.name) }
+        )
+
+        try await sut.loadMoreCommand.executeAsync()
+        try await sut.refreshCommand.executeAsync()
+        XCTAssertEqual(trace.entries, ["a1", "a2"])
+
+        sut.dispose()
+        XCTAssertEqual(trace.entries, ["a1", "a2", "b1", "b2"])
+        sut.dispose()
+        XCTAssertEqual(trace.entries, ["a1", "a2", "b1", "b2"])
+    }
+
+    /// COL-080 — cleanupItem runs once for each fetched item that is not committed
+    func testCOL080RetainedRefreshPageIsReleasedOnce() async throws {
+        let trace = CleanupTrace()
+        var pages: [([CleanupFixture], String?)] = [
+            ([CleanupFixture("a1"), CleanupFixture("a2")], "t1"),
+            ([CleanupFixture("a1")], "t2"),
+        ]
+        let sut = TokenPagedComposition<CleanupFixture, String>(
+            fetchNext: { _ in pages.removeFirst() },
+            autoConstructOnAdd: false,
+            pagesEqual: { fetched, held in fetched.map(\.name) == held.map(\.name) },
+            cleanupItem: { trace.append($0.name) }
+        )
+
+        try await sut.loadMoreCommand.executeAsync()
+        try await sut.refreshCommand.executeAsync()
+
+        XCTAssertEqual(sut.items.map(\.name), ["a1", "a2"])
+        XCTAssertEqual(sut.currentToken, "t1")
+        XCTAssertEqual(trace.entries, ["a1"])
+    }
+
+    /// COL-080 — cleanupItem runs once for each fetched item that is not committed
+    func testCOL080StaleLoadPageIsReleasedOnce() async throws {
+        let trace = CleanupTrace()
+        let gate = NSLock()
+        var call = 0
+        var loadContinuation: CheckedContinuation<([CleanupFixture], String?), Error>?
+        var refreshContinuation: CheckedContinuation<([CleanupFixture], String?), Error>?
+        let loadStarted = expectation(description: "loadMore fetch started")
+        let refreshStarted = expectation(description: "refresh fetch started")
+        let sut = TokenPagedComposition<CleanupFixture, String>(
+            fetchNext: { _ in
+                try await withCheckedThrowingContinuation { continuation in
+                    gate.lock()
+                    defer { gate.unlock() }
+                    if call == 0 {
+                        loadContinuation = continuation
+                        loadStarted.fulfill()
+                    } else {
+                        refreshContinuation = continuation
+                        refreshStarted.fulfill()
+                    }
+                    call += 1
+                }
+            },
+            autoConstructOnAdd: false,
+            pagesEqual: { _, _ in false },
+            cleanupItem: { trace.append($0.name) }
+        )
+
+        let load = Task { try await sut.loadMoreCommand.executeAsync() }
+        await fulfillment(of: [loadStarted], timeout: hangGuard)
+        let refresh = Task { try await sut.refreshCommand.executeAsync() }
+        await fulfillment(of: [refreshStarted], timeout: hangGuard)
+
+        refreshContinuation?.resume(returning: ([CleanupFixture("b1"), CleanupFixture("b2")], "fresh"))
+        try await refresh.value
+        loadContinuation?.resume(returning: ([CleanupFixture("s1")], "stale"))
+        try await load.value
+
+        XCTAssertEqual(sut.items.map(\.name), ["b1", "b2"])
+        XCTAssertEqual(trace.entries, ["s1"])
+    }
+
+    /// COL-080 — cleanupItem runs once for each fetched item that is not committed
+    func testCOL080PostDisposePageIsReleasedOnce() async throws {
+        let trace = CleanupTrace()
+        var composition: TokenPagedComposition<CleanupFixture, String>?
+        let sut = TokenPagedComposition<CleanupFixture, String>(
+            fetchNext: { _ in
+                composition?.dispose()
+                return ([CleanupFixture("late")], "next")
+            },
+            autoConstructOnAdd: false,
+            pagesEqual: { _, _ in false },
+            cleanupItem: { trace.append($0.name) }
+        )
+        composition = sut
+
+        // The fetch disposes the composition, so the command may report a cancellation.
+        // The released page is the assertion here, not the command's result.
+        _ = try? await sut.loadMoreCommand.executeAsync()
+
+        XCTAssertEqual(sut.items.count, 0)
+        XCTAssertEqual(trace.entries, ["late"])
+    }
+
+    /// COL-080 — cleanupItem runs once for each fetched item that is not committed
+    func testCOL080RolledBackAutoConstructPageIsReleasedAfterRollback() async throws {
+        let trace = CleanupTrace()
+        let first = Col075Child("first")
+        let second = Col075Child("second", constructError: .constructFailed)
+        let page: [ComponentVMBase] = [first, second]
+        let sut = TokenPagedComposition<ComponentVMBase, String>(
+            fetchNext: { _ in (page, "next") },
+            autoConstructOnAdd: true,
+            pagesEqual: { _, _ in false },
+            cleanupItem: { item in
+                let rolledBack = item.status == .destructed
+                trace.append("\(item.name):\(rolledBack ? "rolled-back" : "live")")
+            }
+        )
+
+        do {
+            try await sut.loadMoreCommand.executeAsync()
+            XCTFail("a failed construct must fail the load")
+        } catch {
+            XCTAssertEqual(error as? Col075Error, .constructFailed)
+        }
+
+        XCTAssertEqual(trace.entries, ["first:rolled-back", "second:rolled-back"])
+    }
+
+    /// COL-081 — a failing cleanupItem skips no later cleanup. Swift's callback cannot
+    /// throw, so this test asserts the order of the calls only.
+    func testCOL081CleanupRunsAfterTheNotificationStepsInOrder() async throws {
+        let trace = CleanupTrace()
+        var pages: [([CleanupFixture], String?)] = [
+            ([CleanupFixture("a1"), CleanupFixture("a2")], "t1"),
+            ([CleanupFixture("b1"), CleanupFixture("b2")], "t2"),
+        ]
+        let sut = TokenPagedComposition<CleanupFixture, String>(
+            fetchNext: { _ in pages.removeFirst() },
+            autoConstructOnAdd: false,
+            pagesEqual: { _, _ in false },
+            cleanupItem: { trace.append("cleanup:\($0.name)") }
+        )
+        try await sut.loadMoreCommand.executeAsync()
+        sut.collectionChanged.sink { _ in trace.append("reset") }.store(in: &cancellables)
+        sut.propertyChanged.sink { trace.append("property:\($0)") }.store(in: &cancellables)
+
+        try await sut.refreshCommand.executeAsync()
+
+        XCTAssertEqual(
+            trace.entries,
+            [
+                "reset",
+                "property:items",
+                "property:currentToken",
+                "property:hasMore",
+                "cleanup:a1",
+                "cleanup:a2",
+            ]
+        )
+        XCTAssertEqual(sut.items.map(\.name), ["b1", "b2"])
     }
 }
 
