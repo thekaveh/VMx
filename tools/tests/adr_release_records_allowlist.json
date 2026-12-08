@@ -1,9 +1,4 @@
 {
-  "A ADR-0146": "ADR-0146 is labelled 3.29.0, but it was added by commit f5198d3b (2026-10-18, #636), after the spec-v3.29.0 tag at f317f10e (2026-10-15). Issue #1809 corrects this label and the spec/HISTORY.md records for 3.29.0.",
-  "A ADR-0147": "ADR-0147 is labelled 3.29.0, but it was added by commit f5198d3b (2026-10-18, #636), after the spec-v3.29.0 tag at f317f10e (2026-10-15). Issue #1809 corrects this label and the spec/HISTORY.md records for 3.29.0.",
-  "A ADR-0148": "ADR-0148 is labelled 3.29.0, but it was added by commit f5198d3b (2026-10-18, #636), after the spec-v3.29.0 tag at f317f10e (2026-10-15). Issue #1809 corrects this label and the spec/HISTORY.md records for 3.29.0.",
-  "A ADR-0149": "ADR-0149 is labelled 3.29.0, but it was added by commit f5198d3b (2026-10-18, #636), after the spec-v3.29.0 tag at f317f10e (2026-10-15). Issue #1809 corrects this label and the spec/HISTORY.md records for 3.29.0.",
-  "A ADR-0150": "ADR-0150 is labelled 3.29.0, but it was added by commit f5198d3b (2026-10-18, #636), after the spec-v3.29.0 tag at f317f10e (2026-10-15). Issue #1809 corrects this label and the spec/HISTORY.md records for 3.29.0.",
   "B 3.30.0 ADR-0233": "Section 39 of spec/HISTORY.md does not yet name ADR-0233, a 3.30.0 ADR. Issue #1478 corrects section 39 before the spec-v3.30.0 tag is pushed.",
   "B 3.30.0 ADR-0239": "Section 39 of spec/HISTORY.md does not yet name ADR-0239, a 3.30.0 ADR. Issue #1478 corrects section 39 before the spec-v3.30.0 tag is pushed.",
   "B 3.30.0 ADR-0240": "Section 39 of spec/HISTORY.md does not yet name ADR-0240, a 3.30.0 ADR. Issue #1478 corrects section 39 before the spec-v3.30.0 tag is pushed.",

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-10-17
-- **Spec version:** 3.29.0
+- **Spec version:** 3.30.0
 - **Related:** [ADR-0009](0009-cross-flavor-divergence-catalogue.md)
   (cross-flavor divergence catalogue),
   [ADR-0052](0052-v3-public-surface-breaking-removals.md) (removal of C#
