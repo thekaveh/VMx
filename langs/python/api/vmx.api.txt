@@ -322,6 +322,7 @@ module vmx
     property deselect_command [get] -> RelayCommand
     def destruct(self) -> 'None'
     def dispose(self) -> 'None'
+    async def ensure_loaded(self) -> 'None'
     property hint [get] -> str
     property hub [get] -> MessageHubProto[Message]
     property is_constructed [get] -> bool
@@ -332,6 +333,7 @@ module vmx
     property property_changed [get] -> rx.Observable[str]
     def reconstruct(self) -> 'None'
     property reconstruct_command [get] -> RelayCommand
+    async def refresh(self) -> 'None'
     async def reload(self) -> 'None'
     property reload_command [get] -> AsyncRelayCommand
     def select(self) -> 'None'

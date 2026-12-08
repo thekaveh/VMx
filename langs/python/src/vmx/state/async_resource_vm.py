@@ -137,6 +137,13 @@ def _value_of(state: StableAsyncResourceState[T]) -> _PresentValue[T] | _AbsentV
     return _ABSENT_VALUE
 
 
+class _StartIntent(Enum):
+    LOAD = "load"
+    RELOAD = "reload"
+    REFRESH = "refresh"
+    ENSURE_LOADED = "ensure_loaded"
+
+
 class AsyncResourceVM(Generic[T], _ComponentVMBase):
     """Component viewmodel for one cancellable asynchronously acquired value."""
 
@@ -198,14 +205,21 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         return self._cancel_command
 
     async def load(self) -> None:
-        if not self._can_load():
-            return
-        await self._start()
+        await self._start(_StartIntent.LOAD)
 
     async def reload(self) -> None:
-        if not self._can_reload():
-            return
-        await self._start()
+        await self._start(_StartIntent.RELOAD)
+
+    async def refresh(self) -> None:
+        """Load from Idle; reload from Loading, Ready or Error. Silent no-op when disposed."""
+        await self._start(_StartIntent.REFRESH)
+
+    async def ensure_loaded(self) -> None:
+        """Load from Idle; retry from Error; start nothing in Loading or Ready.
+
+        Never waits for the current operation. Silent no-op when disposed.
+        """
+        await self._start(_StartIntent.ENSURE_LOADED)
 
     def cancel(self) -> None:
         with self._resource_gate:
@@ -246,9 +260,23 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         with self._resource_gate:
             return not self._resource_disposed and self._state.status is AsyncResourceStatus.LOADING
 
-    async def _start(self) -> None:
+    def _admits(self, intent: _StartIntent) -> bool:
+        # Call only while holding _resource_gate.
+        if self._is_inert():
+            return False
+        status = self._state.status
+        if intent is _StartIntent.LOAD:
+            return status is AsyncResourceStatus.IDLE
+        if intent is _StartIntent.RELOAD:
+            return status is not AsyncResourceStatus.IDLE
+        if intent is _StartIntent.ENSURE_LOADED:
+            return status is AsyncResourceStatus.IDLE or status is AsyncResourceStatus.ERROR
+        # REFRESH: Idle loads and every other live state reloads.
+        return True
+
+    async def _start(self, intent: _StartIntent) -> None:
         with self._resource_gate:
-            if self._is_inert():
+            if not self._admits(intent):
                 return
             previous_operation = self._operation
             self._operation = None
