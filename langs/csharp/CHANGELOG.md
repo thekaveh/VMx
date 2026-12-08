@@ -191,6 +191,11 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Changed
 
+- `PackageProjectUrl` names the documentation site,
+  `https://thekaveh.github.io/VMx/`, instead of the repository, and the package
+  README links its guide pages on the site (#1870). `RepositoryUrl` is
+  unchanged.
+
 - Internal: `RelayCommand` and `RelayCommand<T>` share one internal core for the trigger, notification and disposal code, and `RelayCommand`, `RelayCommand<T>` and `ModeledCrudCommands` use one disposed-flag form. No public member changes (#1932).
 
 - `Clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` no longer raises a local `Reset`, publishes a hub `Reset` or dirties a batch (ADR-0292, #1781).
@@ -1139,6 +1144,9 @@ First NuGet release of `VMx.Notifications`. No earlier version of this package
 was published. Its earlier changes are recorded inside the `VMx` sections of
 `langs/csharp/CHANGELOG.md`, from 2.0.0 on.
 
+- Changed: `PackageProjectUrl` names the documentation site,
+  `https://thekaveh.github.io/VMx/`, instead of the repository, and the
+  package README links its guide pages on the site (#1870).
 - Changed: the `net8.0` build declares `IsAotCompatible` (#1713).
 
 ### Fixed
@@ -1210,6 +1218,9 @@ First NuGet release of `VMx.Extensions.DependencyInjection`. No earlier version
 of this package was published. Its earlier changes are recorded inside the `VMx`
 sections of `langs/csharp/CHANGELOG.md`, from 1.0.0 on.
 
+- Changed: `PackageProjectUrl` names the documentation site,
+  `https://thekaveh.github.io/VMx/`, instead of the repository, and the
+  package README links its guide pages on the site (#1870).
 - Changed: the `net8.0` build declares `IsAotCompatible` (#1713).
 - Changed: packaging-only patch for the first public NuGet artifact. The
   package keeps its 2.1.x API and min-spec declaration and depends on

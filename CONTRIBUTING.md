@@ -350,7 +350,16 @@ swift package diagnose-api-breaking-changes \
 
 ### 2.9 Documentation links
 
-Site and wiki pages do not link to repository files. When a docs/content page
+A link must open on the surface where its reader is. `make docs-check` enforces
+these rules:
+
+| From | To | Rule |
+| --- | --- | --- |
+| Repository Markdown outside `docs/content` | Site | Allowed. Package READMEs link guide pages on the site, so a registry reader gets the rendered page. The gate resolves each site URL, and its heading fragment, against the generated site. |
+| `docs/content` pages | Site | Not allowed. These pages are also site and wiki pages: link the source page, and the generator maps the link for each surface. |
+| Repository Markdown | Wiki | Not allowed. Link the site page instead. |
+| Site | Repository or wiki | Not allowed. The generator keeps each published surface self-contained. |
+| Wiki | Site or repository | Not allowed, for the same reason. | When a docs/content page
 links to a repository file that is not a published page, the generator keeps
 the link label and adds the repository path in inline code, for example
 ``C# (`langs/csharp/CHANGELOG.md`)``. Do not write prose that only works as a
