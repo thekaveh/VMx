@@ -18,6 +18,13 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `FilteredCompositeVM.collectionChanged` and `PagedComposition(sourceFiltered:pageSize:)`: a
+  filtered view is an observed paging source. After each projection recompute it publishes one
+  reset-action `CollectionChangedEvent` before `changed`, and a change of `current` alone publishes
+  none. `dispose()` completes the stream. The pager pages `visible` in view order, clamps its page
+  index on each reset, and never reads or changes `current` (ADR-0305, spec/21 §5.5, `COL-084`,
+  `COL-085`, #1629).
+
 - `ObservableList.collectionChanged` and `ReadOnlyObservableList.collectionChanged`: one
   any-change stream under the name that `CompositeVM` and `GroupVM` already use. It sends a
   reset-action `CollectionChangedEvent` once for each effective change, after the granular event

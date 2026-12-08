@@ -1,7 +1,7 @@
 //
 // PagedCompositionTests.swift — conformance tests for PagedComposition<TVM>.
 //
-// Claimed IDs: COL-016, COL-017, COL-018, COL-019, COL-020, COL-021, COL-074.
+// Claimed IDs: COL-016, COL-017, COL-018, COL-019, COL-020, COL-021, COL-074, COL-084, COL-085.
 //
 // Ports langs/typescript/tests/conformance/col-016-to-021-paged-composition.test.ts.
 // See spec/21-collections.md §5 and ADR-0023.
@@ -359,5 +359,89 @@ final class PagedCompositionTests: XCTestCase {
 
         sut.setSource([0, 1, 2])
         XCTAssertEqual(names, ["pageCount", "currentPageIndex", "items"])
+    }
+
+    // ── Filtered view as a paging source (ADR-0305) ──────────────────────────
+
+    private func makeChild(_ name: String) throws -> ComponentVM {
+        try ComponentVM.builder().name(name).withNullServices().build()
+    }
+
+    private func makeSource(_ names: [String]) throws -> CompositeVM<ComponentVM> {
+        let vm = try CompositeVM<ComponentVM>.builder()
+            .name("source").withNullServices().children { [] }.build()
+        for name in names { vm.add(try makeChild(name)) }
+        return vm
+    }
+
+    /// COL-084 — a filtered view publishes one collection Reset after each recompute, before Changed; a Current change alone publishes none; Dispose completes the Reset stream.
+    func testCOL084FilteredViewPublishesOneResetPerRecompute() throws {
+        let src = try makeSource(["alpha", "bee"])
+        let sut = FilteredCompositeVM(src) { $0.name.contains("a") }
+        var events: [String] = []
+        var completions = 0
+        sut.collectionChanged
+            .sink(
+                receiveCompletion: { _ in completions += 1 },
+                receiveValue: { _ in events.append("reset") }
+            )
+            .store(in: &cancellables)
+        sut.changed.sink { events.append("changed") }.store(in: &cancellables)
+
+        // A predicate change: one Reset, published before Changed.
+        sut.setPredicate { $0.name.contains("e") }
+        XCTAssertEqual(events, ["reset", "changed"], "predicate change")
+
+        // A source add: one Reset, published before Changed.
+        let eel = try makeChild("eel")
+        src.add(eel)
+        XCTAssertEqual(events, ["reset", "changed", "reset", "changed"], "source add")
+
+        // A Current change alone: Changed only, no Reset.
+        sut.setCurrent(sut.visible[1])
+        XCTAssertEqual(events, ["reset", "changed", "reset", "changed", "changed"], "Current change")
+
+        // A scored RefreshScores: one Reset, before Changed.
+        let scored = ScoredFilteredCompositeVM(src) { Double($0.name.count) }
+        var scoredEvents: [String] = []
+        scored.collectionChanged.sink { _ in scoredEvents.append("reset") }.store(in: &cancellables)
+        scored.changed.sink { scoredEvents.append("changed") }.store(in: &cancellables)
+        scored.refreshScores()
+        XCTAssertEqual(scoredEvents, ["reset", "changed"], "scored RefreshScores")
+
+        // After Dispose: SetPredicate publishes nothing, and the Reset stream has completed.
+        sut.dispose()
+        let beforeDispose = events
+        sut.setPredicate { _ in true }
+        XCTAssertEqual(events, beforeDispose, "a disposed view publishes no Reset")
+        XCTAssertEqual(completions, 1, "the Reset stream completes once at Dispose")
+    }
+
+    /// COL-085 — a pager over a filtered view pages Visible, clamps on each Reset, never moves Current, and keeps its last Visible after the view is disposed.
+    func testCOL085PagerOverFilteredViewFollowsVisible() throws {
+        // Given: 10 items (4 "keep", then 6 "drop"), page size 3, on page index 3
+        let src = try makeSource((0..<4).map { "keep\($0)" } + (0..<6).map { "drop\($0)" })
+        let view = FilteredCompositeVM(src) { _ in true }
+        let sut = PagedComposition<ComponentVM>(sourceFiltered: view, pageSize: 3)
+        XCTAssertEqual(sut.pageCount, 4)
+        sut.currentPageIndex = 3
+        XCTAssertEqual(sut.items.map(\.name), ["drop5"])
+
+        // The source Current is set before the change, on an item that stays visible
+        let sourceCurrent = src.at(1)
+        try src.setCurrent(sourceCurrent)
+
+        // A predicate that leaves 4 items: PageCount 2, the index clamps to 1, Items is the last visible item
+        view.setPredicate { $0.name.hasPrefix("keep") }
+        XCTAssertEqual(sut.pageCount, 2)
+        XCTAssertEqual(sut.currentPageIndex, 1)
+        XCTAssertEqual(sut.items.map(\.name), ["keep3"])
+        XCTAssertTrue(src.current === sourceCurrent, "the pager never changes the source Current")
+
+        // After the view is disposed, a source add leaves the pager on its last Visible
+        view.dispose()
+        src.add(try makeChild("keep9"))
+        XCTAssertEqual(sut.pageCount, 2)
+        XCTAssertEqual(sut.items.map(\.name), ["keep3"])
     }
 }
