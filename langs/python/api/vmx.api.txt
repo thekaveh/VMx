@@ -336,6 +336,7 @@ module vmx
     async def refresh(self) -> 'None'
     async def reload(self) -> 'None'
     property reload_command [get] -> AsyncRelayCommand
+    def reset(self) -> 'None'
     def select(self) -> 'None'
     property select_command [get] -> RelayCommand
     property select_next_command [get] -> RelayCommand

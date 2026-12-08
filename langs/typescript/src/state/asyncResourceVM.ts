@@ -166,6 +166,33 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
     controller?.abort();
   }
 
+  /**
+   * Returns a loaded, failed or loading resource to Idle and releases its value
+   * (chapter 23 §4, ARES-016, ARES-017). It has no command. A reset from Idle and
+   * a reset after disposal are silent no-ops that never call the loader. Like
+   * cancel(), it does not throw.
+   */
+  reset(): void {
+    if (this.#isInert() || this.#state.status === AsyncResourceStatus.Idle) return;
+
+    this.#operationId += 1;
+    const operationId = this.#operationId;
+    const controller = this.#controller;
+    this.#controller = null;
+    const accepted = valueOf(this.#stableState);
+    const idle = idleState<T>();
+    this.#stableState = idle;
+    this.#state = idle;
+
+    controller?.abort();
+    this.loadCommand.cancel();
+    this.reloadCommand.cancel();
+    if (accepted.present) this.#cleanup(accepted.value);
+    if (!this.#isInert() && this.#operationId === operationId && this.#state === idle) {
+      this.#notifyStateChanged();
+    }
+  }
+
   protected override _onDispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;

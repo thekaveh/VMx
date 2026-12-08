@@ -32,3 +32,4 @@ VMx.Components.ComponentVMBase.Dispatcher.get -> VMx.Services.IDispatcher!
 VMx.Forms.FormVMBuilder<TM>.BuildWithSnapshotter() -> VMx.Forms.FormVM<TM>!
 VMx.State.AsyncResourceVM<T>.EnsureLoadedAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 VMx.State.AsyncResourceVM<T>.RefreshAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+VMx.State.AsyncResourceVM<T>.Reset() -> void

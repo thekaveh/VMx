@@ -20,6 +20,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - `AsyncResourceVM.refresh()` and `ensure_loaded()` intents (ADR-0302, `ARES-014` and `ARES-015`, spec chapter 23 §4). `refresh()` loads from `Idle` and reloads from `Loading`, `Ready` or `Error`, superseding a load in progress. `ensure_loaded()` loads from `Idle`, retries from `Error`, and starts nothing in `Loading` or `Ready`. Neither adds a command, and both are silent no-ops after `dispose()`. Subclass conflict: `AsyncResourceVM` is open to subclassing, so a subclass that already declares `refresh` or `ensure_loaded` now silently overrides the new intent. Rename that member before upgrading.
 
+- `AsyncResourceVM.reset()` intent returns a loaded, failed or loading resource to `Idle` and releases its value through the cleanup callback once (ADR-0303, #1622, `ARES-016` and `ARES-017`, spec chapter 23 §4). It adds no command. From `Idle` and after `dispose()` it is a silent no-op that never calls the loader. A late loader result is stale and cleaned. Subclass conflict: `AsyncResourceVM` is open to subclassing, so a subclass that already declares `reset` now conflicts with the new intent and silently overrides it. Rename that member before upgrading.
+
 - `TokenPagedComposition` takes an optional `cleanup_item` keyword. The pager calls it once for each item it displaces, drops uncommitted or holds at `dispose()`, after the notification steps; a failing callback skips no later item. Without it, nothing changes. `COL-079`..`COL-081` (spec 21 §6.2, ADR-0301, #1627).
 
 - `ARES-001` tests assert the construction hint (ADR-0296, #1589). This flavor already behaved this way.

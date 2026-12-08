@@ -18,6 +18,11 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `AsyncResourceVM.reset()` intent returns a loaded, failed or loading resource to `Idle` and
+  releases its value through `cleanupValue`, once (ADR-0303, `ARES-016`, `ARES-017`, #1622).
+  It has no command. From `Idle` and after disposal it is a silent no-op that never calls the
+  loader.
+
 - `AsyncResourceVM.refresh()` and `AsyncResourceVM.ensureLoaded()` intents (ADR-0302,
   `ARES-014`, `ARES-015`, #2182). `refresh()` loads from `Idle` and reloads from any other
   status, superseding the current operation. `ensureLoaded()` loads from `Idle`, retries from

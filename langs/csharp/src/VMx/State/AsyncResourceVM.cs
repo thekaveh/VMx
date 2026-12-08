@@ -178,6 +178,40 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
         catch { /* Attempt every cancellation path. */ }
     }
 
+    /// <summary>
+    /// Returns a loaded, failed or loading resource to <c>Idle</c>, releases its accepted or
+    /// retained value once, and makes in-flight work stale (spec/23 §4, ARES-016, ARES-017).
+    /// It never calls the loader and has no command. From <c>Idle</c> or after disposal it is a
+    /// silent no-op. Like <see cref="Cancel"/>, it does not throw.
+    /// </summary>
+    public void Reset()
+    {
+        ResourceOperation? operation;
+        bool hasAccepted;
+        T? accepted;
+        lock (_resourceGate)
+        {
+            if (_resourceDisposed || Status == ConstructionStatus.Disposed) return;
+            if (_state.Status == AsyncResourceStatus.Idle) return;
+            unchecked { _operationIdentity++; }
+            operation = _operation;
+            _operation = null;
+            hasAccepted = TryGetValue(_stableState, out accepted);
+            _stableState = AsyncResourceState<T>.Idle();
+            _state = _stableState;
+        }
+
+        try { operation?.Cancel(); }
+        catch { /* Reset remains nonthrowing. */ }
+        try { LoadCommand.Cancel(); }
+        catch { /* Attempt every cancellation path. */ }
+        try { ReloadCommand.Cancel(); }
+        catch { /* Attempt every cancellation path. */ }
+        if (hasAccepted) Cleanup(accepted!);
+        try { NotifyStateChanged(); }
+        catch { /* Reset remains nonthrowing. */ }
+    }
+
     /// <inheritdoc/>
     protected override void OnDispose()
     {

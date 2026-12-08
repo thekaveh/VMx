@@ -657,6 +657,17 @@ where
         self.reload_command.cancel();
     }
 
+    /// Returns the resource to `Idle` (ADR-0303).
+    ///
+    /// From `Loading`, `Ready` or `Error` this cancels the current operation and
+    /// both async commands, releases the accepted or retained value through the
+    /// cleanup callback exactly once, and publishes one `state` change. A loader
+    /// result that arrives later is stale: it is cleaned and not installed. From
+    /// `Idle` and after disposal it does nothing and never calls the loader.
+    pub fn reset(&self) {
+        reset_resource(&self.inner);
+    }
+
     /// Cancels work, cleans up the retained value, and disposes owned commands.
     pub fn dispose(&self) -> VmxResult<()> {
         {
@@ -967,6 +978,54 @@ where
     let notify = released.is_some();
     drop(released);
     if notify {
+        notify_state(inner);
+    }
+}
+
+/// Implements [`AsyncResourceVm::reset`]. Installs `Idle` as the visible and
+/// stable state under the machine lock, then cancels the operation and both
+/// async commands, releases the accepted value, and publishes one `state` change.
+fn reset_resource<T, D>(inner: &Inner<T, D>)
+where
+    T: Clone + Send + 'static,
+    D: Dispatcher,
+{
+    let (identity, operation, accepted, replaced_state) = {
+        let mut machine = lock(&inner.machine);
+        if machine.disposed || machine.state.status() == AsyncResourceStatus::Idle {
+            return;
+        }
+        machine.identity = machine.identity.wrapping_add(1);
+        let operation = machine.operation.take();
+        let stable = std::mem::replace(&mut machine.stable, StableState::Idle);
+        let replaced_state = std::mem::replace(&mut machine.state, AsyncResourceState::Idle);
+        (
+            machine.identity,
+            operation,
+            owned_value(stable),
+            replaced_state,
+        )
+    };
+    // The replaced state and the operation are dropped after the machine lock is released.
+    drop(replaced_state);
+    if let Some(operation) = operation {
+        operation.token.cancel();
+    }
+    let commands = lock(&inner.commands).clone();
+    if let Some(commands) = commands {
+        commands.load.cancel();
+        commands.reload.cancel();
+    }
+    if let Some(value) = accepted {
+        cleanup(inner, value);
+    }
+    // Publishes only while this reset is still the latest change, as a stale
+    // completion does: a disposal or a later operation publishes on its own.
+    let current = {
+        let machine = lock(&inner.machine);
+        !machine.disposed && machine.identity == identity
+    };
+    if current {
         notify_state(inner);
     }
 }

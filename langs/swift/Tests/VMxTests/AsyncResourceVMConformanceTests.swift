@@ -1229,4 +1229,231 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
         XCTAssertEqual(vm.status, .disposed)
         withExtendedLifetime(stateCancellable) {}
     }
+
+    /// ARES-016 — reset from Ready returns to Idle under each retention policy,
+    /// publishes exactly one state change, and invalidates the three command predicates.
+    func testAres016ResetFromReadyReturnsToIdle() async {
+        for retention in [AsyncResourceRetention.discardPrevious, .retainPrevious] {
+            let calls = LockedCount()
+            let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(loader: {
+                calls.increment()
+                return 1
+            }, retention: retention)
+            await vm.load()
+            XCTAssertEqual(vm.state.status, .ready, "\(retention)")
+
+            let stateChanges = LockedCount()
+            let stateSubscription = vm.propertyChanged
+                .filter { $0 == "state" }
+                .sink { _ in stateChanges.increment() }
+            let commandChanges = LockedCount()
+            let commandSubscriptions = [
+                vm.loadCommand.canExecuteChanged,
+                vm.reloadCommand.canExecuteChanged,
+                vm.cancelCommand.canExecuteChanged,
+            ].map { $0.sink { _ in commandChanges.increment() } }
+
+            vm.reset()
+
+            XCTAssertEqual(stateChanges.value, 1, "\(retention)")
+            XCTAssertEqual(commandChanges.value, 3, "\(retention)")
+            XCTAssertEqual(vm.state.status, .idle, "\(retention)")
+            XCTAssertNil(vm.state.value)
+            XCTAssertTrue(vm.loadCommand.canExecute())
+            XCTAssertFalse(vm.reloadCommand.canExecute())
+            XCTAssertFalse(vm.cancelCommand.canExecute())
+            XCTAssertEqual(calls.value, 1)
+            withExtendedLifetime((stateSubscription, commandSubscriptions)) {}
+        }
+    }
+
+    /// ARES-016 — reset from a value-bearing Error (retained reload failure)
+    /// returns to Idle, publishes one state change, and leaves only load executable.
+    func testAres016ResetFromValueBearingErrorReturnsToIdle() async {
+        let queue = LoaderQueue<Int>([
+            { 1 },
+            { throw AsyncResourceTestError.failed },
+        ])
+        let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(
+            loader: queue.load,
+            retention: .retainPrevious
+        )
+        await vm.load()
+        await vm.reload()
+        XCTAssertEqual(vm.state.status, .error)
+        XCTAssertEqual(vm.state.value, 1)
+
+        let stateChanges = LockedCount()
+        let subscription = vm.propertyChanged
+            .filter { $0 == "state" }
+            .sink { _ in stateChanges.increment() }
+
+        vm.reset()
+
+        XCTAssertEqual(stateChanges.value, 1)
+        XCTAssertEqual(vm.state.status, .idle)
+        XCTAssertNil(vm.state.value)
+        XCTAssertNil(vm.state.error)
+        XCTAssertTrue(vm.loadCommand.canExecute())
+        XCTAssertFalse(vm.reloadCommand.canExecute())
+        XCTAssertFalse(vm.cancelCommand.canExecute())
+        withExtendedLifetime(subscription) {}
+    }
+
+    /// ARES-016 — reset from a value-less Error returns to Idle under each retention
+    /// policy, publishes one state change, and leaves only load executable.
+    func testAres016ResetFromValuelessErrorReturnsToIdle() async {
+        for retention in [AsyncResourceRetention.discardPrevious, .retainPrevious] {
+            let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(
+                loader: { throw AsyncResourceTestError.failed },
+                retention: retention
+            )
+            await vm.load()
+            XCTAssertEqual(vm.state.status, .error, "\(retention)")
+            XCTAssertNil(vm.state.value, "\(retention)")
+
+            let stateChanges = LockedCount()
+            let subscription = vm.propertyChanged
+                .filter { $0 == "state" }
+                .sink { _ in stateChanges.increment() }
+
+            vm.reset()
+
+            XCTAssertEqual(stateChanges.value, 1, "\(retention)")
+            XCTAssertEqual(vm.state.status, .idle, "\(retention)")
+            XCTAssertNil(vm.state.error, "\(retention)")
+            XCTAssertTrue(vm.loadCommand.canExecute())
+            XCTAssertFalse(vm.reloadCommand.canExecute())
+            XCTAssertFalse(vm.cancelCommand.canExecute())
+            withExtendedLifetime(subscription) {}
+        }
+    }
+
+    /// ARES-016 — reset while Loading returns to Idle under each retention policy,
+    /// publishes one state change, and the awaited load completes normally once the
+    /// loader finishes.
+    func testAres016ResetWhileLoadingReturnsToIdle() async {
+        for retention in [AsyncResourceRetention.discardPrevious, .retainPrevious] {
+            let deferred = DeferredValue<Int>()
+            let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(loader: {
+                await deferred.get()
+            }, retention: retention)
+            let intent = Task { await vm.load() }
+            await fulfillment(of: [deferred.parked], timeout: hangGuard)
+            XCTAssertEqual(vm.state.status, .loading, "\(retention)")
+
+            let stateChanges = LockedCount()
+            let subscription = vm.propertyChanged
+                .filter { $0 == "state" }
+                .sink { _ in stateChanges.increment() }
+
+            vm.reset()
+
+            XCTAssertEqual(stateChanges.value, 1, "\(retention)")
+            XCTAssertEqual(vm.state.status, .idle, "\(retention)")
+            XCTAssertTrue(vm.loadCommand.canExecute())
+            XCTAssertFalse(vm.reloadCommand.canExecute())
+            XCTAssertFalse(vm.cancelCommand.canExecute())
+
+            deferred.resolve(3)
+            await intent.value
+            XCTAssertEqual(vm.state.status, .idle, "\(retention)")
+            XCTAssertEqual(stateChanges.value, 1, "\(retention)")
+            withExtendedLifetime(subscription) {}
+        }
+    }
+
+    /// ARES-016 — reset from Idle, and after disposal, publishes nothing and
+    /// never calls the loader.
+    func testAres016ResetFromIdleAndAfterDisposeIsSilent() async {
+        let calls = LockedCount()
+        let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(loader: {
+            calls.increment()
+            return 1
+        })
+        let stateChanges = LockedCount()
+        let subscription = vm.propertyChanged
+            .filter { $0 == "state" }
+            .sink { _ in stateChanges.increment() }
+
+        vm.reset()
+        XCTAssertEqual(stateChanges.value, 0)
+        XCTAssertEqual(vm.state.status, .idle)
+
+        vm.dispose()
+        let afterDispose = stateChanges.value
+        vm.reset()
+
+        XCTAssertEqual(calls.value, 0)
+        XCTAssertEqual(stateChanges.value, afterDispose)
+        XCTAssertEqual(vm.state.status, .idle)
+        XCTAssertEqual(vm.status, .disposed)
+        withExtendedLifetime(subscription) {}
+    }
+
+    /// ARES-017 — reset cleans the accepted value exactly once, and a later reset
+    /// or disposal cleans nothing more.
+    func testAres017ResetCleansAcceptedValueOnce() async {
+        let cleaned = LockedValues<Int>()
+        let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(loader: { 1 }) { cleaned.append($0) }
+        await vm.load()
+
+        vm.reset()
+        XCTAssertEqual(cleaned.values, [1])
+        vm.reset()
+        vm.dispose()
+
+        XCTAssertEqual(cleaned.values, [1])
+        XCTAssertEqual(vm.state.status, .idle)
+    }
+
+    /// ARES-017 — reset makes an in-flight retained reload stale: the retained value
+    /// and the late result are each cleaned once, the late result is never installed,
+    /// no further state change is published, and the awaited reload completes normally
+    /// with no async-command error.
+    func testAres017ResetMakesInFlightReloadStale() async {
+        let late = DeferredValue<Int>()
+        let queue = LoaderQueue<Int>([
+            { 2 },
+            { await late.get() },
+        ])
+        let cleaned = LockedValues<Int>()
+        let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(
+            loader: queue.load,
+            retention: .retainPrevious
+        ) { cleaned.append($0) }
+        let stateChanges = LockedCount()
+        let subscription = vm.propertyChanged
+            .filter { $0 == "state" }
+            .sink { _ in stateChanges.increment() }
+        let commandErrors = LockedCount()
+        let errorSubscriptions = [vm.loadCommand.errors, vm.reloadCommand.errors]
+            .map { $0.sink { _ in commandErrors.increment() } }
+
+        await vm.load()
+        XCTAssertEqual(vm.state.value, 2)
+        let reload = Task { await vm.reload() }
+        await fulfillment(of: [late.parked], timeout: hangGuard)
+        XCTAssertEqual(vm.state.status, .loading)
+        XCTAssertEqual(vm.state.value, 2)
+
+        let beforeReset = stateChanges.value
+        vm.reset()
+        XCTAssertEqual(cleaned.values, [2])
+        XCTAssertEqual(stateChanges.value, beforeReset + 1)
+        XCTAssertEqual(vm.state.status, .idle)
+
+        let lateCleaned = cleaned.expectation(forCount: 2, "late value cleaned")
+        late.resolve(3)
+        await reload.value
+        await fulfillment(of: [lateCleaned], timeout: hangGuard)
+
+        XCTAssertEqual(cleaned.values, [2, 3])
+        XCTAssertEqual(vm.state.status, .idle)
+        XCTAssertNil(vm.state.value)
+        XCTAssertEqual(stateChanges.value, beforeReset + 1)
+        XCTAssertEqual(commandErrors.value, 0)
+        XCTAssertFalse(vm.reloadCommand.canExecute())
+        withExtendedLifetime((subscription, errorSubscriptions)) {}
+    }
 }
