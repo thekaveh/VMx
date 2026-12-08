@@ -8,6 +8,7 @@ on:
     branches: [main, develop]
     paths:
       - "langs/python/**"
+      - "benchmarks/python/**"
       - "examples/python/**"
       - "examples/notes-showcase-scenario.json"
       - "examples/notes-showcase-theme-scenario.json"
@@ -116,6 +117,10 @@ jobs:
 
       - name: Pytest
         run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m pytest --cov=vmx --cov-report=xml -v --junitxml=conformance-results.xml -o junit_family=xunit1
+
+      - name: Smoke benchmark harness
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.10'
+        run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- ../../benchmarks/python/run.py --quick --out "$RUNNER_TEMP/bench-python.json"
 
       - name: Check executed conformance evidence
         # Every library ID needs a passing executed case in pytest's own report,

@@ -59,6 +59,10 @@ CHECK_COMMANDS: dict[str, tuple[str, ...]] = {
     "Ruff format check tools/": (
         _tool("-m ruff format --check --config langs/python/pyproject.toml tools/"),
     ),
+    "Ruff lint and format check benchmarks/python/": (
+        _tool("-m ruff check --config langs/python/pyproject.toml benchmarks/python/"),
+        _tool("-m ruff format --check --config langs/python/pyproject.toml benchmarks/python/"),
+    ),
     "Ruff lint and format check starters/python-console/": (
         _tool(
             "-m ruff check --config langs/python/pyproject.toml "

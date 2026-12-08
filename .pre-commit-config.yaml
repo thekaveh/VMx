@@ -26,10 +26,10 @@ repos:
         # from the repo root. Pass --config explicitly to apply the same
         # rule-set CI enforces (see .github/workflows/conformance.yml).
         args: ["--fix", "--config", "langs/python/pyproject.toml"]
-        files: ^(langs/python|tools|scripts/docs|tests/docs|docs/assets/diagrams)/.*\.py$
+        files: ^(langs/python|tools|scripts/docs|tests/docs|docs/assets/diagrams|benchmarks/python)/.*\.py$
       - id: ruff-format
         args: ["--config", "langs/python/pyproject.toml"]
-        files: ^(langs/python|tools|scripts/docs|tests/docs|docs/assets/diagrams)/.*\.py$
+        files: ^(langs/python|tools|scripts/docs|tests/docs|docs/assets/diagrams|benchmarks/python)/.*\.py$
       # The Python console starter is its own project: `notes_app` is
       # first-party and the published `vmx` is third-party. The same overrides
       # run in .github/workflows/conformance.yml. Ruff writes no file into the
