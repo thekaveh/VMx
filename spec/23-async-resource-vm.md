@@ -7,8 +7,9 @@ retry, cancellation, stale-result suppression, and optional value ownership.
 ## 1. Scope
 
 The primitive owns one loader and at most one current operation. It exposes an
-immutable state snapshot plus load, reload, and cancel intents. It composes the
-ordinary component hub/property-change surface and existing command types.
+immutable state snapshot plus load, reload, refresh, ensure-loaded, and cancel
+intents. It composes the ordinary component hub/property-change surface and
+existing command types.
 
 It does not own routes, caches, pages, product factories, transport clients, or
 child viewmodels. It does not start automatically during component construction
@@ -66,14 +67,30 @@ Per-flavor public names follow ADR-0006. The host error is `Exception`,
 ## 4. Intents and commands
 
 ```
-Load / LoadAsync       // admitted only from Idle
-Reload / ReloadAsync   // admitted from Ready, Error, or Loading
-Cancel                 // effective only while Loading
+Load / LoadAsync                 // admitted only from Idle
+Reload / ReloadAsync             // admitted from Ready, Error, or Loading
+Refresh / RefreshAsync           // decides from the status, per the rules below
+EnsureLoaded / EnsureLoadedAsync // decides from the status, per the rules below
+Cancel                           // effective only while Loading
 
 LoadCommand    : AsyncRelayCommand
 ReloadCommand  : AsyncRelayCommand
 CancelCommand  : RelayCommand
 ```
+
+`Refresh` and `EnsureLoaded` are intents, not commands, and no command wraps
+either. Each takes the same cancellation input as `Load` in its flavor. Each
+reads the status and admits its operation in one step, under the lock that
+`Load` and `Reload` use, so a concurrent call cannot make a stale choice.
+
+- `Refresh` from `Idle` starts a load, as `Load` does. From `Loading`, `Ready`,
+  or `Error` it starts a reload, as `Reload` does. A reload from `Loading`
+  supersedes the current operation (§6), and a reload from `Error` is a retry
+  (§7).
+- `EnsureLoaded` from `Idle` starts a load, as `Load` does. From `Error` it
+  starts a reload, as a retry (§7). From `Loading` or `Ready` it starts nothing
+  and completes at once. It does not wait for the current operation, which stays
+  current.
 
 The command predicates mirror intent eligibility. The existing per-command
 in-flight guard still applies, so the same async command instance cannot
@@ -231,3 +248,4 @@ this chapter, and chapter 12 states the behavior of each ID.
 | `ARES-008`, `ARES-009`             | §6 latest-start-wins                               |
 | `ARES-010`                         | §9 optional value ownership                        |
 | `ARES-011`                         | §10 disposal and scheduling                        |
+| `ARES-014`, `ARES-015`             | §4 intents and commands                            |

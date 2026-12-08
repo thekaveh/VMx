@@ -50,6 +50,17 @@ may supersede active work: the latest admitted start wins, so a loader that
 ignores cancellation cannot overwrite newer state. Loader faults become Error
 state and do not also escape through the async command error channel.
 
+The `refresh` and `ensureLoaded` intents (`refresh_async` and
+`ensure_loaded_async` in Rust, `RefreshAsync` and `EnsureLoadedAsync` in C#,
+`ensure_loaded` in Python) choose the admitted operation from the status, and
+neither is a command (ADR-0302, `ARES-014`, `ARES-015`). `refresh` loads from
+Idle and reloads from Loading, Ready, or Error; from Loading the reload
+supersedes the current operation. `ensureLoaded` loads from Idle, retries from
+Error, and starts nothing from Loading or Ready: it completes at once and does
+not wait for the current operation. Both are silent no-ops after disposal. Use
+`ensureLoaded` for "load when needed" and `refresh` when the caller always
+wants a new value.
+
 Retention defaults to `DiscardPrevious`, which releases an accepted value
 before the replacement load. `RetainPrevious` keeps that value visible while
 loading and restores it on cancellation. An optional cleanup callback makes
@@ -482,14 +493,14 @@ commands use as their trigger.
 
 ## 6.5.6. Cross-Language Surface
 
-| Helper                    | Key surface                                       |
-| ------------------------- | ------------------------------------------------- |
-| `SearchableState<TItem>`  | search term, filtered view, force-search          |
-| `ExpandableState`         | expanded flag, expand/collapse/toggle + commands  |
-| `DerivedProperty<TValue>` | value, value-changed, optional write-back         |
-| `DiscriminatorVM<TKey>`   | active key, modal depth, clear/open/close helpers |
-| `FormVM<TM>`              | model, snapshot, dirty/valid state, approve/deny  |
-| `AsyncResourceVM<T>`      | state snapshot, load/reload/cancel commands       |
+| Helper                    | Key surface                                                               |
+| ------------------------- | ------------------------------------------------------------------------- |
+| `SearchableState<TItem>`  | search term, filtered view, force-search                                  |
+| `ExpandableState`         | expanded flag, expand/collapse/toggle + commands                          |
+| `DerivedProperty<TValue>` | value, value-changed, optional write-back                                 |
+| `DiscriminatorVM<TKey>`   | active key, modal depth, clear/open/close helpers                         |
+| `FormVM<TM>`              | model, snapshot, dirty/valid state, approve/deny                          |
+| `AsyncResourceVM<T>`      | state snapshot, load/reload/cancel commands, refresh/ensureLoaded intents |
 
 ## 6.5.7. Example
 
