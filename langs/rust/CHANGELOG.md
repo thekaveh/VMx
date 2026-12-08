@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `ObservableList::collection_changed` and `ReadOnlyObservableList::collection_changed` return the list's collection-change stream, under the name the sibling collection types use. It sends one `CollectionChangedMessage` for each effective change, after the granular event and before `Count`, and one `Reset` at the outermost batch exit; a no-op sends nothing. A list needs no hub to use it (ADR-0304, spec 21 §3.2, `COL-082`, `COL-083`, #1632).
+
 - `AsyncResourceVm::reset` returns a loaded, failed or loading resource to `Idle` and releases its value through the cleanup callback once. It adds no command, and a reset from `Idle` or after disposal does nothing (ADR-0303, spec 23 §4 and §5, `ARES-016`, `ARES-017`, #1622).
 
 - `AsyncResourceVm::refresh_async` loads from `Idle` and reloads from `Loading`, `Ready` or `Error`; `AsyncResourceVm::ensure_loaded_async` loads from `Idle`, retries from `Error`, and starts nothing in `Loading` or `Ready`. Neither adds a command, and both reject a disposed resource (ADR-0302, spec 23 §4, `ARES-014`, `ARES-015`).

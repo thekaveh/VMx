@@ -1544,6 +1544,18 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         self.hub_publication_closed.store(true, Ordering::Release);
     }
 
+    /// Returns the collection-change stream, under the name the sibling
+    /// collection types use. It sends one `CollectionChangedMessage` for each
+    /// effective change: an add, insert, remove, replace, effective clear or
+    /// effective whole-list replacement. Each message follows its granular
+    /// event and precedes the `Count` change. A batch that changes the list
+    /// sends one `Reset` at its outermost exit, and a no-op sends nothing
+    /// (spec/21 §3.2). A batch of the list's hub does not defer this stream,
+    /// which is a separate hub.
+    pub fn collection_changed(&self) -> MessageHub {
+        self.local_changes()
+    }
+
     /// Returns the local collection-change stream. It receives each
     /// `CollectionChanged` message before the hub does and is never deferred
     /// by a hub batch, like the local collection events of the other flavors
@@ -2232,6 +2244,12 @@ impl<T: Clone + Send + 'static> ReadOnlyObservableList<T> {
     /// Returns the local `Count` property-change stream.
     pub fn property_changed(&self) -> PropertyChangedStream {
         self.list.property_changed()
+    }
+
+    /// Returns the collection-change stream of the list it reads (see
+    /// [`ObservableList::collection_changed`]).
+    pub fn collection_changed(&self) -> MessageHub {
+        self.list.collection_changed()
     }
 
     /// Returns the number of items.
