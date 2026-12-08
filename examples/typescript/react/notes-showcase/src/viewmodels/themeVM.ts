@@ -105,36 +105,48 @@ export class ThemeVM extends ComponentVMOf<ThemeModel> {
     ]);
 
     this.#subject = new BehaviorSubject<ThemeModel>(initial);
-    this.#currentTheme = new DerivedProperty<ThemeModel>(
-      this.#subject.asObservable(),
-      null,
-      null,
+    // Registered first, so it completes after the derived properties are released.
+    this.own(() => this.#subject.complete());
+    this.#currentTheme = this.own(
+      new DerivedProperty<ThemeModel>(this.#subject.asObservable(), null, null),
     );
-    this.#followsSystem = new DerivedProperty<boolean>(
-      this.#subject.asObservable().pipe(map((m) => m.followsSystem)),
-      null,
-      null,
+    this.#followsSystem = this.own(
+      new DerivedProperty<boolean>(
+        this.#subject.asObservable().pipe(map((m) => m.followsSystem)),
+        null,
+        null,
+      ),
     );
 
-    this.#setThemeCommand = RelayCommandOf.builder<string>()
-      .task((presetName) => this.#applyPreset(presetName))
-      .build();
+    this.#setThemeCommand = this.own(
+      RelayCommandOf.builder<string>()
+        .task((presetName) => this.#applyPreset(presetName))
+        .build(),
+    );
 
-    this.#toggleHighContrast = RelayCommand.builder()
-      .task(() => this.#applyToggleHighContrast())
-      .build();
+    this.#toggleHighContrast = this.own(
+      RelayCommand.builder()
+        .task(() => this.#applyToggleHighContrast())
+        .build(),
+    );
 
-    this.#setAccentColor = RelayCommandOf.builder<string>()
-      .task((hex) => this.#applyAccentColor(hex))
-      .build();
+    this.#setAccentColor = this.own(
+      RelayCommandOf.builder<string>()
+        .task((hex) => this.#applyAccentColor(hex))
+        .build(),
+    );
 
-    this.#setFontScale = RelayCommandOf.builder<number>()
-      .task((factor) => this.#applyFontScale(factor))
-      .build();
+    this.#setFontScale = this.own(
+      RelayCommandOf.builder<number>()
+        .task((factor) => this.#applyFontScale(factor))
+        .build(),
+    );
 
-    this.#followSystemCommand = RelayCommand.builder()
-      .task(() => this.#applyFollowSystem())
-      .build();
+    this.#followSystemCommand = this.own(
+      RelayCommand.builder()
+        .task(() => this.#applyFollowSystem())
+        .build(),
+    );
   }
 
   // ── Public surface (proposal §4) ─────────────────────────────────────────
@@ -290,17 +302,6 @@ export class ThemeVM extends ComponentVMOf<ThemeModel> {
     this.#commit(next);
   }
 
-  protected override _onDispose(): void {
-    this.#currentTheme.dispose();
-    this.#followsSystem.dispose();
-    this.#subject.complete();
-    this.#setThemeCommand.dispose();
-    this.#toggleHighContrast.dispose();
-    this.#setAccentColor.dispose();
-    this.#setFontScale.dispose();
-    this.#followSystemCommand.dispose();
-    super._onDispose();
-  }
 }
 
 /**

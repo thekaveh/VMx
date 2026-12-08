@@ -48,12 +48,12 @@ export class GlobalSearchVM extends ComponentVMBase {
     });
     this.#repo = opts.repository;
     this.#pageSize = opts.pageSize;
-    this.#search = new SearchableState<string>({
+    this.#search = this.own(new SearchableState<string>({
       items: () => ["global-search"],
       predicate: () => true,
       debounceMs: opts.searchDebounceMs,
       scheduler: opts.dispatcher.foreground,
-    });
+    }));
     this.#paged = new TokenPagedComposition<NoteVM, SearchCursor>(
       async (cursor) => {
         // The first page uses the current term. A later page uses the term in
@@ -105,6 +105,8 @@ export class GlobalSearchVM extends ComponentVMBase {
       .triggers(this.#paged.refreshCommand.canExecuteChanged)
       .task(() => this.#paged.loadMoreCommand.executeAsync())
       .build();
+    this.own(this.#loadMoreCommand);
+    this.own(this.#paged);
     // Re-run a search that arrived while the previous refresh was busy, once
     // the command goes idle (it announces that through canExecuteChanged).
     this.#paged.refreshCommand.canExecuteChanged.subscribe(() => {
@@ -174,13 +176,6 @@ export class GlobalSearchVM extends ComponentVMBase {
 
   get loadMoreCommand(): AsyncRelayCommand {
     return this.#loadMoreCommand;
-  }
-
-  protected override _onDispose(): void {
-    this.#search.dispose();
-    this.#loadMoreCommand.dispose();
-    this.#paged.dispose();
-    super._onDispose();
   }
 
   static builder(): GlobalSearchVMBuilder {

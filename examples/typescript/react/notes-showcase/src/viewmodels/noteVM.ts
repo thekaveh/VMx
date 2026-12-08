@@ -78,27 +78,38 @@ export class NoteVM extends ComponentVMBase {
       "IReconstructable",
     );
 
-    this.#closeCommand = RelayCommand.builder()
-      .predicate(() => this.canClose())
-      .task(() => this.close())
-      .build();
-    this.#saveCommand = AsyncRelayCommand.builder()
-      .predicate(() => this.canSave(this))
-      .task(async () => { await this.#performSave(this); })
-      .build();
+    this.#closeCommand = this.own(
+      RelayCommand.builder()
+        .predicate(() => this.canClose())
+        .task(() => this.close())
+        .build(),
+    );
+    this.#saveCommand = this.own(
+      AsyncRelayCommand.builder()
+        .predicate(() => this.canSave(this))
+        .task(async () => { await this.#performSave(this); })
+        .build(),
+    );
     // Spec §5.2.8 / §6.2: when a confirm-delete delegate is wired, wrap the
     // delete in a ConfirmationDecoratorCommand. The inner command invokes
     // `#performDelete`, which posts a "Note deleted" notification (if a hub
     // is wired) and calls the host delete callback.
-    this.#innerDeleteCommand = AsyncRelayCommand.builder()
-      .predicate(() => this.canDelete(this))
-      .task(async () => { await this.#performDelete(this); })
-      .build();
+    this.#innerDeleteCommand = this.own(
+      AsyncRelayCommand.builder()
+        .predicate(() => this.canDelete(this))
+        .task(async () => { await this.#performDelete(this); })
+        .build(),
+    );
+    // The confirmation wrapper does not own its inner command (ADR-0134), so the
+    // inner command is registered once above, and the wrapper is registered only
+    // when a delegate wraps it. Without one, both names hold the inner command.
     this.#deleteCommand =
       this.#confirmDelete !== null
-        ? new ConfirmationDecoratorCommand(
-            this.#innerDeleteCommand,
-            () => this.#confirmDelete!(this),
+        ? this.own(
+            new ConfirmationDecoratorCommand(
+              this.#innerDeleteCommand,
+              () => this.#confirmDelete!(this),
+            ),
           )
         : this.#innerDeleteCommand;
   }
@@ -207,19 +218,6 @@ export class NoteVM extends ComponentVMBase {
 
   get deleteCommand(): ICommand {
     return this.#deleteCommand;
-  }
-
-  protected override _onDispose(): void {
-    this.#closeCommand.dispose();
-    this.#saveCommand.dispose();
-    // The confirmation wrapper does not own its inner command (ADR-0134), so
-    // dispose both: the wrapper makes a pending confirmation inert and
-    // completes its errors channel; the inner releases its subscriptions.
-    if (this.#deleteCommand instanceof ConfirmationDecoratorCommand) {
-      this.#deleteCommand.dispose();
-    }
-    this.#innerDeleteCommand.dispose();
-    super._onDispose();
   }
 
   static builder(): NoteVMBuilder {

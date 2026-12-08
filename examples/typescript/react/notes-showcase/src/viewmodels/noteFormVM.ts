@@ -121,6 +121,8 @@ export class NoteFormVM extends ComponentVMBase {
     this.#repo = opts.repository;
     this.#notificationHub = opts.notificationHub ?? null;
     declareCapabilities(this, "IReconstructable");
+    this.own(this.#editorMode);
+    this.own(() => this.#onSaved.complete());
     this.#tagSearch = new SearchableState<string>({
       items: () => this.#tagCatalog,
       predicate: (tag, term) => {
@@ -134,6 +136,7 @@ export class NoteFormVM extends ComponentVMBase {
       debounceMs: 0,
       scheduler: opts.dispatcher.foreground,
     });
+    this.own(this.#tagSearch);
 
     // Stable deny delegate: the inner FormVM's
     // denyCommand publishes with sender = FormVM, which useVm's sender
@@ -170,6 +173,12 @@ export class NoteFormVM extends ComponentVMBase {
       .task(() => this.#editorMode.setActiveKey("preview"))
       .triggers(this.#editorMode.activeChanged)
       .build();
+    this.own(this.#denyCommand);
+    this.own(this.#approveCommand);
+    this.own(this.#addTagCommand);
+    this.own(this.#removeTagCommand);
+    this.own(this.#showEditModeCommand);
+    this.own(this.#showPreviewModeCommand);
     this.#editorModeSub = this.#editorMode.activeChanged.subscribe(() => {
       this._notifyPropertyChanged("editorMode");
       this._notifyPropertyChanged("isPreviewMode");
@@ -177,10 +186,12 @@ export class NoteFormVM extends ComponentVMBase {
       this._notifyPropertyChanged("showEditModeCommand");
       this._notifyPropertyChanged("showPreviewModeCommand");
     });
+    this.own(this.#editorModeSub);
     this.#tagSearchSub = this.#tagSearch.filtered.subscribe((suggestions) => {
       this.#tagSuggestions = suggestions;
       this.#emitTagSuggestionChanges();
     });
+    this.own(this.#tagSearchSub);
   }
 
   get type(): ViewModelType {
@@ -596,20 +607,11 @@ export class NoteFormVM extends ComponentVMBase {
   }
 
   protected override _onDispose(): void {
+    // kept in the hook: the form is replaced after creation (by each new draft), and
+    // the settling forms are added and removed after creation, so the hook releases them.
     this.#form?.dispose();
     for (const form of this.#settling.keys()) form.dispose();
     this.#settling.clear();
-    this.#approveCommand.dispose();
-    this.#addTagCommand.dispose();
-    this.#removeTagCommand.dispose();
-    this.#denyCommand.dispose();
-    this.#showEditModeCommand.dispose();
-    this.#showPreviewModeCommand.dispose();
-    this.#editorModeSub.unsubscribe();
-    this.#editorMode.dispose();
-    this.#tagSearchSub.unsubscribe();
-    this.#tagSearch.dispose();
-    this.#onSaved.complete();
     super._onDispose();
   }
 

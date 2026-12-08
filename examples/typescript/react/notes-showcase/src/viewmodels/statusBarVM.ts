@@ -8,7 +8,7 @@
  * PropertyChangedMessages from the upstream `NotesViewVM` / `NoteFormVM`.
  * Equality-guarded internally by DerivedProperty (Object.is on the new value).
  */
-import { BehaviorSubject, filter, map, merge, type Subscription } from "rxjs";
+import { BehaviorSubject, filter, map, merge } from "rxjs";
 import {
   ComponentVMBase,
   DerivedProperty,
@@ -28,7 +28,6 @@ export class StatusBarVM extends ComponentVMBase {
   readonly #notebooks: NotebooksRootVM;
   readonly #notesViewTick: BehaviorSubject<void>;
   readonly #noteFormTick: BehaviorSubject<void>;
-  readonly #hubSubs: Subscription[] = [];
   readonly #noteCountText: DerivedProperty<string>;
   readonly #starredText: DerivedProperty<string>;
   readonly #editingText: DerivedProperty<string>;
@@ -53,15 +52,19 @@ export class StatusBarVM extends ComponentVMBase {
     this.#noteForm = opts.noteForm;
 
     this.#notesViewTick = new BehaviorSubject<void>(undefined);
+    this.own(() => this.#notesViewTick.complete());
     this.#noteFormTick = new BehaviorSubject<void>(undefined);
+    this.own(() => this.#noteFormTick.complete());
 
+    // The hub outlives this VM, so the subscriptions are owned: disposing this VM
+    // drops the callbacks and a disposed status bar stops ticking.
     const notesViewMsgs = opts.notesView.hub.messages.pipe(
       filter(
         (m): m is PropertyChangedMessage<unknown> =>
           m instanceof PropertyChangedMessage && m.sender === opts.notesView,
       ),
     );
-    this.#hubSubs.push(notesViewMsgs.subscribe(() => this.#notesViewTick.next()));
+    this.own(notesViewMsgs.subscribe(() => this.#notesViewTick.next()));
 
     const noteFormMsgs = opts.noteForm.hub.messages.pipe(
       filter(
@@ -69,7 +72,7 @@ export class StatusBarVM extends ComponentVMBase {
           m instanceof PropertyChangedMessage && m.sender === opts.noteForm,
       ),
     );
-    this.#hubSubs.push(noteFormMsgs.subscribe(() => this.#noteFormTick.next()));
+    this.own(noteFormMsgs.subscribe(() => this.#noteFormTick.next()));
 
     const notesViewStream = merge(this.#notesViewTick).pipe(
       map(() => {
@@ -88,19 +91,23 @@ export class StatusBarVM extends ComponentVMBase {
       })),
     );
 
-    this.#noteCountText = new DerivedProperty<string>(
-      notesViewStream.pipe(
-        map(({ n }) => `${n} note${n === 1 ? "" : "s"}`),
+    this.#noteCountText = this.own(
+      new DerivedProperty<string>(
+        notesViewStream.pipe(
+          map(({ n }) => `${n} note${n === 1 ? "" : "s"}`),
+        ),
+        null,
+        null,
       ),
-      null,
-      null,
     );
-    this.#starredText = new DerivedProperty<string>(
-      notesViewStream.pipe(map(({ k }) => `${k} starred`)),
-      null,
-      null,
+    this.#starredText = this.own(
+      new DerivedProperty<string>(
+        notesViewStream.pipe(map(({ k }) => `${k} starred`)),
+        null,
+        null,
+      ),
     );
-    this.#editingText = new DerivedProperty<string>(
+    this.#editingText = this.own(new DerivedProperty<string>(
       formStream.pipe(
         map(({ bound, title, dirty }) =>
           bound
@@ -110,7 +117,7 @@ export class StatusBarVM extends ComponentVMBase {
       ),
       null,
       null,
-    );
+    ));
   }
 
   get type(): ViewModelType {
@@ -135,18 +142,6 @@ export class StatusBarVM extends ComponentVMBase {
 
   get editingText(): DerivedProperty<string> {
     return this.#editingText;
-  }
-
-  protected override _onDispose(): void {
-    // The hub outlives this VM — drop our callbacks so a disposed status bar
-    // stops ticking (the Python flagship already does this via self._subs).
-    for (const sub of this.#hubSubs) sub.unsubscribe();
-    this.#noteCountText.dispose();
-    this.#starredText.dispose();
-    this.#editingText.dispose();
-    this.#notesViewTick.complete();
-    this.#noteFormTick.complete();
-    super._onDispose();
   }
 
   static builder(): StatusBarVMBuilder {

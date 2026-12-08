@@ -95,6 +95,7 @@ export class NotesViewVM extends ComponentVMBase {
     this.#dialogService = opts.dialogService ?? null;
     this.#notificationHub = opts.notificationHub ?? null;
     this.#saveNote = opts.saveNote ?? null;
+    this.own(() => this.#stateSubject.complete());
     declareCapabilities(
       this,
       "IPageable",
@@ -107,6 +108,7 @@ export class NotesViewVM extends ComponentVMBase {
       () => this.#filtered.slice(),
       opts.pageSize,
     );
+    this.own(this.#paged);
     this.#paged.propertyChanged.subscribe((name) => {
       this._notifyPropertyChanged(name);
       if (name === "currentPageIndex" || name === "pageCount" || name === "pageSize") {
@@ -128,6 +130,7 @@ export class NotesViewVM extends ComponentVMBase {
       scheduler: opts.searchScheduler ?? asyncScheduler,
     });
     this.#search.filtered.subscribe(() => this.#recomputeFiltered());
+    this.own(this.#search);
 
     this.#isEmptyDerived = new DerivedProperty<boolean>(
       this.#stateSubject.asObservable().pipe(map(() => this.#filtered.length === 0)),
@@ -144,6 +147,8 @@ export class NotesViewVM extends ComponentVMBase {
       null,
       null,
     );
+    this.own(this.#isEmptyDerived);
+    this.own(this.#pageLabelDerived);
     // DerivedProperty caches first value; ensure subscribers see initial state.
     this.#stateSubject.next();
 
@@ -170,6 +175,10 @@ export class NotesViewVM extends ComponentVMBase {
       .task(() => this.#paged.moveToLastPage())
       .triggers(this.#stateSubject)
       .build();
+    this.own(this.#moveFirst);
+    this.own(this.#movePrev);
+    this.own(this.#moveNext);
+    this.own(this.#moveLast);
   }
 
   get type(): ViewModelType {
@@ -467,16 +476,9 @@ export class NotesViewVM extends ComponentVMBase {
   protected override _onDispose(): void {
     // Invalidate a load still in flight so it cannot repopulate this VM.
     this.#activeBindingToken += 1;
+    // kept in the hook: each load replaces the note view-models after creation, so the
+    // hook releases the current set.
     this.#releaseChildren();
-    this.#paged.dispose();
-    this.#search.dispose();
-    this.#stateSubject.complete();
-    this.#isEmptyDerived.dispose();
-    this.#pageLabelDerived.dispose();
-    this.#moveFirst.dispose();
-    this.#movePrev.dispose();
-    this.#moveNext.dispose();
-    this.#moveLast.dispose();
     super._onDispose();
   }
 
