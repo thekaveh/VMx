@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Wake, Waker};
 
-use vmx::{AsyncValue, Command, ConfirmationDecoratorCommand, RelayCommand};
+use vmx::{AsyncValue, ConfirmationDecoratorCommand, RelayCommand};
 
 struct PanicWake {
     wakes: Arc<AtomicUsize>,

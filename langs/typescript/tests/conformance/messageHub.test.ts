@@ -315,6 +315,17 @@ describe("HUB-013", () => {
   });
 });
 
+describe("HUB-014", () => {
+  it("bounds a publish cycle and names the involved message type", () => {
+    const hub = new MessageHub({ developmentDiagnostics: true });
+    hub.messages.subscribe((message) => hub.send(message));
+
+    expect(() => hub.send(makeMsg("cycle"))).toThrow(
+      /possible publish cycle involving: Object/,
+    );
+  });
+});
+
 describe("MessageHub development diagnostics", () => {
   it("does not bound a finite drain when diagnostics are disabled", () => {
     const hub = new MessageHub({ developmentDiagnostics: false });
@@ -326,14 +337,5 @@ describe("MessageHub development diagnostics", () => {
     });
 
     expect(delivered).toBe(10_001);
-  });
-
-  it("bounds a publish cycle and names the involved message type", () => {
-    const hub = new MessageHub({ developmentDiagnostics: true });
-    hub.messages.subscribe((message) => hub.send(message));
-
-    expect(() => hub.send(makeMsg("cycle"))).toThrow(
-      /possible publish cycle involving: Object/,
-    );
   });
 });

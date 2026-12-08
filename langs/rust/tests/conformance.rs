@@ -1,6 +1,7 @@
 mod conformance {
     mod aggregate_change_stream;
     mod aggregate_vm;
+    mod async_resource_clone_outside_lock;
     mod async_resource_completion;
     mod async_resource_vm;
     mod async_value;
@@ -19,6 +20,7 @@ mod conformance {
     mod collections;
     mod command_decorators;
     mod command_ext;
+    mod command_status_trigger;
     mod commands;
     mod component_vm;
     mod composite_selection_disposal;
@@ -89,6 +91,7 @@ mod conformance {
     #[cfg(feature = "test-seams")]
     mod multi_dictionary_delivery_wait_cycle;
     mod multi_dictionary_events;
+    mod nested_structural_publication;
     // The notifications sub-package is a Cargo feature (ADR-0211).
     #[cfg(feature = "notifications")]
     mod notifications;
@@ -107,6 +110,7 @@ mod conformance {
     #[cfg(feature = "test-seams")]
     mod recompute_wait_cycle;
     mod reconstruct_command_parity;
+    mod reconstruct_failure_channel;
     mod reconstruct_settle;
     mod reverse_destruct_order;
     mod search_filter;

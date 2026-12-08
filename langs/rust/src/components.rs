@@ -4,8 +4,8 @@
 
 use super::{
     clone_locked, fmt, lock, retain_first_failure, Arc, ComponentCore, ConstructionStatus,
-    Dispatcher, LifecycleOperation, Message, MessageHub, ModelHint, Mutex, NullDispatcher,
-    RelayCommand, Subscription, TreeNode, VmNode, VmxError, VmxResult,
+    Dispatcher, LifecycleOperation, MessageHub, ModelHint, Mutex, NullDispatcher,
+    PropertyChangedSubscription, RelayCommand, Subscription, TreeNode, VmNode, VmxError, VmxResult,
 };
 use std::any::Any;
 use std::cell::RefCell;
@@ -33,6 +33,58 @@ pub enum ViewModelType {
     Composite,
 }
 
+/// The built-in command set of a view-model, built on its first read (#2504).
+///
+/// A set first built after `dispose` is disposed at once, so it holds no
+/// subscription; a read after disposal returns the same disposed set.
+#[derive(Default)]
+pub(crate) struct LazyCommands {
+    state: Mutex<LazyCommandsState>,
+}
+
+#[derive(Default)]
+struct LazyCommandsState {
+    commands: Option<ComponentCommands>,
+    disposed: bool,
+}
+
+impl LazyCommands {
+    /// Returns the set, building it with `build` on the first read.
+    pub(crate) fn get_or_build(
+        &self,
+        build: impl FnOnce() -> ComponentCommands,
+    ) -> ComponentCommands {
+        let mut state = lock(&self.state);
+        if let Some(commands) = &state.commands {
+            return commands.clone();
+        }
+        let commands = build();
+        if state.disposed {
+            commands.dispose();
+        }
+        state.commands = Some(commands.clone());
+        commands
+    }
+
+    /// Reports whether the set has been built (test-only).
+    #[cfg(all(test, feature = "test-seams"))]
+    pub(crate) fn is_built(&self) -> bool {
+        lock(&self.state).commands.is_some()
+    }
+
+    /// Marks the slot disposed and disposes a built set after releasing the lock.
+    pub(crate) fn dispose(&self) {
+        let built = {
+            let mut state = lock(&self.state);
+            state.disposed = true;
+            state.commands.clone()
+        };
+        if let Some(commands) = built {
+            commands.dispose();
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct ComponentCommands {
     select: RelayCommand,
@@ -40,14 +92,14 @@ pub(crate) struct ComponentCommands {
     select_next: RelayCommand,
     select_previous: RelayCommand,
     reconstruct: RelayCommand,
-    status_subscription: Arc<Subscription>,
+    status_subscription: Arc<PropertyChangedSubscription>,
     selection_subscription: Arc<Subscription>,
 }
 
 impl ComponentCommands {
     pub(crate) fn new<D: Dispatcher, F>(core: &ComponentCore<D>, reconstruct_action: F) -> Self
     where
-        F: Fn() + Send + Sync + 'static,
+        F: Fn() -> VmxResult<()> + Send + Sync + 'static,
     {
         Self::with_liveness(core, || true, reconstruct_action)
     }
@@ -55,7 +107,9 @@ impl ComponentCommands {
     /// Builds the commands of a container whose reconstruct action holds the
     /// container weakly. The reconstruct predicate is also false once
     /// `alive` is false, so a stored command that outlives its container is
-    /// disabled rather than enabled with no effect (#1483).
+    /// disabled rather than enabled with no effect (#1483). An error that
+    /// `reconstruct_action` returns is reported on the reconstruct command's
+    /// error stream (ADR-0263).
     pub(crate) fn with_liveness<D: Dispatcher, A, F>(
         core: &ComponentCore<D>,
         alive: A,
@@ -63,7 +117,7 @@ impl ComponentCommands {
     ) -> Self
     where
         A: Fn() -> bool + Send + Sync + 'static,
-        F: Fn() + Send + Sync + 'static,
+        F: Fn() -> VmxResult<()> + Send + Sync + 'static,
     {
         let select = {
             let action_core = core.clone();
@@ -79,13 +133,15 @@ impl ComponentCommands {
         };
         let reconstruct = {
             let predicate_core = core.clone();
-            RelayCommand::new_shared(reconstruct_action)
+            RelayCommand::new_reporting(reconstruct_action)
                 .with_can_execute(move || alive() && predicate_core.can_reconstruct())
         };
         let select_next = RelayCommand::noop().with_can_execute(|| false);
         let select_previous = RelayCommand::noop().with_can_execute(|| false);
+        // The commands refresh from the core's VM-local status trigger, which
+        // fires after each published status (#1608). A shared hub therefore
+        // gains no subscriber per command set, and a null hub still refreshes.
         let status_subscription = {
-            let sender_id = core.id();
             let commands = [
                 select.clone(),
                 deselect.clone(),
@@ -93,14 +149,9 @@ impl ComponentCommands {
                 select_previous.clone(),
                 reconstruct.clone(),
             ];
-            Arc::new(core.hub().subscribe(move |message| {
-                if matches!(
-                    message,
-                    Message::ConstructionStatusChanged(change) if change.sender_id == sender_id
-                ) {
-                    for command in &commands {
-                        command.raise_can_execute_changed();
-                    }
+            Arc::new(core.status_trigger().subscribe(move |_property| {
+                for command in &commands {
+                    command.raise_can_execute_changed();
                 }
             }))
         };
@@ -310,7 +361,7 @@ impl<'a, D: Dispatcher> ChildTransitions<'a, D> {
     /// parent and runs when that child settles. It must therefore not capture
     /// the parent `ComponentVm` or a value that holds it: the parent would then
     /// own itself, and a parent waiting on a child that never settles would
-    /// never be freed (#750). Capture the members or a weak handle instead.
+    /// never be freed (#750). Capture the members (for example clones of the hub or of the children) instead.
     ///
     /// Once the component is disposed, `after` does not run, and this returns
     /// `Ok(())` (spec/02 §2.4).
@@ -500,12 +551,24 @@ pub struct ComponentVm<M = (), D: Dispatcher = NullDispatcher> {
     model: Arc<Mutex<M>>,
     /// Counts model replacements; only changed while the model lock is held.
     model_generation: Arc<AtomicU64>,
-    model_hint: ModelHint<M>,
+    model_hint: Option<ModelHint<M>>,
     on_model_changed: Option<ModelChangedCallback<M>>,
     view_model_type: ViewModelType,
     /// `None` only for a component built by `with_model_without_commands`.
-    commands: Option<ComponentCommands>,
+    commands: Option<Arc<LazyCommands>>,
     walks: Arc<MemberWalks<D>>,
+}
+
+/// What a model install that replaced the retained model produced (CVM-013).
+pub(crate) struct ModelInstall<M> {
+    /// The model generation the install produced.
+    generation: u64,
+    /// Whether the new model's modeled hint differs from the previous one.
+    hint_changed: bool,
+    /// The model the install replaced.
+    previous: M,
+    /// A copy of the installed model, made after the compare, when the caller asked for one.
+    copy: Option<M>,
 }
 
 impl ComponentVm<(), NullDispatcher> {
@@ -527,11 +590,8 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     pub fn with_model(name: impl Into<String>, model: M, hub: MessageHub, dispatcher: D) -> Self {
         let core = ComponentCore::new(name, hub, dispatcher);
         let walks = Arc::new(MemberWalks::new());
-        let (command_core, command_walks) = (core.clone(), Arc::clone(&walks));
-        let commands = ComponentCommands::new(&core, move || {
-            let _ = reconstruct_component(&command_core, &command_walks);
-        });
-        Self::assemble(core, model, walks, Some(commands))
+        // The command set is built on its first read (#2504).
+        Self::assemble(core, model, walks, Some(Arc::new(LazyCommands::default())))
     }
 
     /// Creates a modeled component that builds no command set, so it adds no
@@ -553,13 +613,13 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         core: ComponentCore<D>,
         model: M,
         walks: Arc<MemberWalks<D>>,
-        commands: Option<ComponentCommands>,
+        commands: Option<Arc<LazyCommands>>,
     ) -> Self {
         Self {
             core,
             model: Arc::new(Mutex::new(model)),
             model_generation: Arc::new(AtomicU64::new(0)),
-            model_hint: Arc::new(|_| String::new()),
+            model_hint: None,
             on_model_changed: None,
             view_model_type: ViewModelType::Component,
             commands,
@@ -568,12 +628,15 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     }
 
     /// Returns this component with a model-derived presentation hint.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier hint, so call this before you clone or share the handle.
     pub fn with_model_hint<F>(self, hint: F) -> Self
     where
         F: Fn(&M) -> String + Send + Sync + 'static,
     {
         Self {
-            model_hint: Arc::new(hint),
+            model_hint: Some(Arc::new(hint)),
             ..self
         }
     }
@@ -598,13 +661,20 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         self.core.hint()
     }
 
-    /// Computes the current model-derived presentation hint.
+    /// Computes the current model-derived presentation hint. Without a hinter this
+    /// returns an empty string and clones nothing.
     pub fn modeled_hint(&self) -> String {
-        let model = lock(&self.model).clone();
-        (self.model_hint)(&model)
+        match &self.model_hint {
+            None => String::new(),
+            Some(hint) => {
+                let model = lock(&self.model).clone();
+                hint(&model)
+            }
+        }
     }
 
-    /// Returns a snapshot of the current model.
+    /// Returns a snapshot of the current model. This clones the model; for a model
+    /// that owns heap data, use `M = Arc<T>`, so a clone copies a pointer.
     pub fn model(&self) -> M {
         clone_locked(&self.model)
     }
@@ -616,33 +686,52 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
 
     /// Replaces the model and publishes effective model and modeled-hint changes.
     ///
-    /// After the `model` notification and any `modeled_hint` notification, the
-    /// builder's `on_model_changed` callback receives the new model.
-    /// Equal assignments and assignments after disposal are inert.
+    /// The hint of the new model is computed before anything is committed, so a
+    /// hinter that panics changes nothing. After the `model` notification, a
+    /// `modeled_hint` notification (when the hint changed) and the builder's
+    /// `on_model_changed` callback receive the new model. A nested assignment
+    /// from a `model` observer already did both for a newer model, so this call
+    /// stops there (CVM-013). Equal assignments and assignments after disposal
+    /// are inert.
     pub fn set_model(&self, model: M) {
-        if self.status() == ConstructionStatus::Disposed {
-            return;
-        }
-        let old_hint = self.modeled_hint();
-        let accepted = self.on_model_changed.as_ref().map(|_| model.clone());
-        let changed = self.replace_model(model);
-        if changed {
-            self.core.notify_property_changed("model");
-            if self.modeled_hint() != old_hint {
-                self.core.notify_property_changed("modeled_hint");
-            }
-            if let (Some(callback), Some(accepted)) = (&self.on_model_changed, accepted) {
-                callback(&accepted);
-            }
-        }
+        let _previous = self.replace_model(model);
     }
 
-    /// Installs `model` unless it equals the live model. `PartialEq` runs on
-    /// a copy with no lock held, so an `eq` may read this component; the
-    /// install re-checks the model generation under the lock and compares
-    /// again when another writer got there first. The replaced model is
-    /// dropped after the lock is released.
-    pub(crate) fn replace_model(&self, model: M) -> bool {
+    /// Replaces the model like [`set_model`](Self::set_model), and returns the
+    /// model it replaced when the assignment took effect. It returns `None` for an
+    /// equal value and after disposal, when nothing changed.
+    pub fn replace_model(&self, model: M) -> Option<M> {
+        if self.status() == ConstructionStatus::Disposed {
+            return None;
+        }
+        let install = self.install_model(model, self.on_model_changed.is_some())?;
+        let ModelInstall {
+            generation,
+            hint_changed,
+            previous,
+            copy,
+        } = install;
+        self.core.notify_property_changed("model");
+        if self.model_generation() == generation {
+            if hint_changed {
+                self.core.notify_property_changed("modeled_hint");
+            }
+            if let (Some(callback), Some(copy)) = (&self.on_model_changed, copy) {
+                callback(&copy);
+            }
+        }
+        Some(previous)
+    }
+
+    /// Installs `model` unless it equals the live model, and describes the install.
+    /// The new and previous hints are computed before the install, with no lock
+    /// held, so a failing hinter leaves the model unchanged (CVM-013). `PartialEq`
+    /// runs on a copy with no lock held, so an `eq` may read this component; the
+    /// install re-checks the model generation under the lock and starts again
+    /// when another writer got there first. A hinter runs only for a changed
+    /// model. `keep_copy` asks for a copy of the installed model, made after the
+    /// compare, so an equal assignment clones once.
+    pub(crate) fn install_model(&self, model: M, keep_copy: bool) -> Option<ModelInstall<M>> {
         loop {
             let (generation, live) = {
                 let current = lock(&self.model);
@@ -652,19 +741,25 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
                 )
             };
             if live == model {
-                return false;
+                return None;
             }
-            drop(live);
-            let replaced = {
-                let mut current = lock(&self.model);
-                if self.model_generation.load(Ordering::SeqCst) != generation {
-                    continue;
-                }
-                self.model_generation.fetch_add(1, Ordering::SeqCst);
-                std::mem::replace(&mut *current, model)
-            };
-            drop(replaced);
-            return true;
+            let hint_changed = self
+                .model_hint
+                .as_ref()
+                .is_some_and(|hint| hint(&live) != hint(&model));
+            let copy = keep_copy.then(|| model.clone());
+            let mut current = lock(&self.model);
+            if self.model_generation.load(Ordering::SeqCst) != generation {
+                continue;
+            }
+            let installed = self.model_generation.fetch_add(1, Ordering::SeqCst) + 1;
+            let previous = std::mem::replace(&mut *current, model);
+            return Some(ModelInstall {
+                generation: installed,
+                hint_changed,
+                previous,
+                copy,
+            });
         }
     }
 
@@ -685,6 +780,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     }
 
     /// Replaces the hook invoked during construction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -694,6 +793,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     }
 
     /// Replaces the hook invoked during destruction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -703,6 +806,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     }
 
     /// Replaces the hook invoked during disposal.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -973,10 +1080,18 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
         self.core.parent_id()
     }
 
-    fn commands(&self) -> &ComponentCommands {
-        self.commands
+    fn commands(&self) -> ComponentCommands {
+        let lazy = self
+            .commands
             .as_ref()
-            .expect("a component built without commands has no command accessors")
+            .expect("a component built without commands has no command accessors");
+        lazy.get_or_build(|| {
+            let command_core = self.core.clone();
+            let command_walks = Arc::clone(&self.walks);
+            ComponentCommands::new(&self.core, move || {
+                reconstruct_component(&command_core, &command_walks)
+            })
+        })
     }
 
     /// Returns the stable command that selects this component through its parent.
@@ -1010,7 +1125,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
 
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ComponentVm<M, D> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         &self.core
     }
 }
@@ -1104,6 +1219,9 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M
     }
 
     /// Returns this component with a model-derived presentation hint.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier hint, so call this before you clone or share the handle.
     pub fn with_model_hint<F>(mut self, hint: F) -> Self
     where
         F: Fn(&M) -> String + Send + Sync + 'static,
@@ -1148,6 +1266,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M
     }
 
     /// Replaces the hook invoked during construction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -1156,6 +1278,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M
     }
 
     /// Replaces the hook invoked during destruction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -1164,6 +1290,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M
     }
 
     /// Replaces the hook invoked during disposal.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -1284,7 +1414,7 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M
 
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ReadonlyComponentVm<M, D> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         self.inner.node_core()
     }
 }
@@ -1312,7 +1442,7 @@ impl<M: Clone + Send + 'static, D: Dispatcher> fmt::Debug for ReadonlyComponentV
     }
 }
 
-type BuilderLifecycleHook = Arc<Mutex<dyn FnMut() -> VmxResult<()> + Send + 'static>>;
+pub(crate) type BuilderLifecycleHook = Arc<Mutex<dyn FnMut() -> VmxResult<()> + Send + 'static>>;
 
 #[derive(Clone)]
 /// A fluent builder for modeled [`ComponentVm`] instances.
@@ -1632,9 +1762,51 @@ pub struct ComponentVmOptions<M: Clone + PartialEq + Send + 'static> {
     pub on_model_changed: Option<ModelChangedCallback<M>>,
 }
 
+impl<M: Clone + PartialEq + Send + 'static> ComponentVmOptions<M> {
+    /// Returns options with the required name, model and hub. The other fields
+    /// take the builder defaults: no hint, `ViewModelType::Component`, foreground
+    /// hooks, `NullDispatcher` and no model callback. Change a field with struct
+    /// update syntax: `ComponentVmOptions { hint: Some(h), ..ComponentVmOptions::new(n, m, hub) }`.
+    pub fn new(name: impl Into<String>, model: M, hub: MessageHub) -> Self {
+        Self {
+            name: Some(name.into()),
+            hint: None,
+            model: Some(model),
+            view_model_type: ViewModelType::Component,
+            background: false,
+            hub,
+            dispatcher: NullDispatcher::new(),
+            on_model_changed: None,
+        }
+    }
+}
+
 /// Returns `Some(())` as an `M` when `M` is `()`, so an unmodeled builder
 /// needs no `model` call (spec/10 §3).
 fn unit_model<M: 'static>() -> Option<M> {
     let unit: Box<dyn Any> = Box::new(());
     unit.downcast::<M>().ok().map(|model| *model)
+}
+
+#[cfg(all(test, feature = "test-seams"))]
+mod lazy_command_tests {
+    use super::*;
+    use crate::MessageHub;
+
+    #[test]
+    fn a_component_builds_its_commands_on_first_read() {
+        let hub = MessageHub::new();
+        let vm = ComponentVm::with_model("note", (), hub.clone(), NullDispatcher::new());
+        let slot = vm
+            .commands
+            .as_ref()
+            .expect("a component has a command slot");
+        assert_eq!(hub.subscriber_count_for_testing(), 0);
+        assert!(!slot.is_built());
+
+        let _ = vm.select_command();
+
+        assert!(slot.is_built());
+        assert_eq!(hub.subscriber_count_for_testing(), 0);
+    }
 }

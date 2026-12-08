@@ -2110,9 +2110,10 @@ class _ComponentVMBase(ABC):
         transition of that child is in flight (spec/02 §6, ADR-0218). When
         the start call is refused because another caller started the same
         transition after the read, this returns a waiter of that
-        transition. It returns ``None`` when no such transition is in
-        flight, and once the inline dispose cascade started (LIFE-021), so
-        the caller re-raises the refusal.
+        transition. When that transition already finished at the target status, it returns a
+        completed future. It returns ``None`` when no such transition is in
+        flight or finished, and once the inline dispose cascade started
+        (LIFE-021), so the caller re-raises the refusal.
         """
         with self._lifecycle_lock:
             if self._hook_admission_closed:
@@ -2132,7 +2133,18 @@ class _ComponentVMBase(ABC):
                     status is ConstructionStatus.CONSTRUCTED and self._in_flight and not pending
                 )
             if not in_flight:
-                return None
+                # The raced transition already finished: the child is at the
+                # walk's target, so the walk accepts it (spec/02 §6, ADR-0227 §5).
+                finished = (
+                    status is ConstructionStatus.CONSTRUCTED and not pending
+                    if construct
+                    else status is ConstructionStatus.DESTRUCTED
+                )
+                if not finished:
+                    return None
+                done: Future[None] = Future()
+                done.set_result(None)
+                return done
             waiter: Future[None] = Future()
             self._lifecycle_waiters.append(waiter)
             return waiter

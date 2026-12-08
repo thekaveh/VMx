@@ -106,7 +106,7 @@ def test_avalonia_test_host_keeps_its_holds() -> None:
 def test_avalonia_test_host_uses_the_xunit_v3_executable_contract() -> None:
     properties = _properties(TEST_PROJECT)
 
-    assert properties["TargetFramework"] == "net9.0"
+    assert properties["TargetFramework"] == "net10.0"
     assert properties["OutputType"] == "Exe"
     assert properties["IsTestProject"] == "true"
 
@@ -120,4 +120,4 @@ def test_avalonia_app_explicitly_preserves_reflection_bindings() -> None:
 
 def test_avalonia_lockfiles_match_project_targets_and_direct_metadata() -> None:
     _assert_direct_lock_metadata(APP_LOCK, "net8.0", _package_versions(APP_PROJECT))
-    _assert_direct_lock_metadata(TEST_LOCK, "net9.0", _package_versions(TEST_PROJECT))
+    _assert_direct_lock_metadata(TEST_LOCK, "net10.0", _package_versions(TEST_PROJECT))

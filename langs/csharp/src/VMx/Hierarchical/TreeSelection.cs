@@ -47,6 +47,7 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
 {
     private readonly TVM _root;
     private readonly Subject<TVM?> _changes = new();
+    private readonly IsolatedObservable<TVM?> _currentChanged;
 
     // The watched path, from the current node to the root (inclusive), and
     // one hub subscription per distinct hub of that path.
@@ -72,6 +73,8 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
     {
         ThrowHelper.ThrowIfNull(root, nameof(root));
         _root = root;
+        _currentChanged = new IsolatedObservable<TVM?>(
+            _changes, captureCompletionFailures: true, captureNextFailures: true);
     }
 
     /// <summary>
@@ -86,7 +89,7 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
     /// subscriber may call <see cref="Select"/> or <see cref="Clear"/>.
     /// <see cref="Dispose"/> completes it without emitting.
     /// </summary>
-    public IObservable<TVM?> CurrentChanged => _changes.AsObservable();
+    public IObservable<TVM?> CurrentChanged => _currentChanged;
 
     /// <summary>
     /// Returns <see langword="true"/> when <paramref name="node"/> may become
@@ -135,7 +138,7 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
         // Watch first: a failed subscription leaves the previous state intact.
         Watch(node);
         _current = node;
-        Emit(node);
+        Emit(node)?.Throw();
     }
 
     /// <summary>
@@ -148,7 +151,7 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
         if (_disposed || _current is null) return;
         _current = null;
         Unwatch();
-        Emit(null);
+        Emit(null)?.Throw();
     }
 
     /// <summary>
@@ -174,18 +177,20 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
         foreach (var watch in watches)
             FirstFailure.Capture(ref firstError, watch.Subscription.Dispose);
         FirstFailure.Capture(ref firstError, _changes.OnCompleted);
+        firstError ??= _currentChanged.TakeCompletionFailure();
         FirstFailure.Capture(ref firstError, _changes.Dispose);
         firstError?.Throw();
     }
 
     // Delivers value after the changes already being delivered. A subscriber
     // that selects or clears re-entrantly queues its change behind this one.
-    // A throwing subscriber does not drop later changes; the first failure is
-    // rethrown once the queue is drained.
-    private void Emit(TVM? value)
+    // A throwing subscriber does not drop later changes. The first failure is
+    // returned once the queue is drained: a call-fed caller rethrows it, and the
+    // hub-driven path discards it (spec/03 §3.6, ADR-0277).
+    private ExceptionDispatchInfo? Emit(TVM? value)
     {
         _pending.Enqueue(value);
-        if (_emitting) return;
+        if (_emitting) return null;
         _emitting = true;
         ExceptionDispatchInfo? firstError = null;
         try
@@ -194,6 +199,7 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
             {
                 var next = _pending.Dequeue();
                 FirstFailure.Capture(ref firstError, () => _changes.OnNext(next));
+                firstError ??= _currentChanged.TakeNextFailure();
             }
         }
         finally
@@ -202,7 +208,7 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
             if (_disposed) _pending.Clear();
         }
 
-        firstError?.Throw();
+        return firstError;
     }
 
     // ── Watching ────────────────────────────────────────────────────────────
@@ -223,7 +229,9 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
 
         _current = null;
         Unwatch();
-        Emit(null);
+        // Stream-fed: a clear that a hub message causes discards the failure
+        // (spec/03 §3.6 rule 4, ADR-0277).
+        _ = Emit(null);
     }
 
     private bool PathContains(object sender)

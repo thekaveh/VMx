@@ -24,6 +24,7 @@ from vmx.collections import BatchUpdateHandle, CollectionChangedEvent
 from vmx.components._container_helpers import (
     attach_late_start_locked,
     auto_construct_attached,
+    claim_deferred_batch_reset,
     compensate_auto_construct,
     construct_walk,
     deliver_collection_changed,
@@ -137,6 +138,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         self._batch_dirty: bool = False
         # Guards the depth and the dirty flag; never held while delivering.
         self._batch_lock: Lock = Lock()
+        # Batch Resets deferred behind an open membership transaction (ADR-0266).
+        self._deferred_batch_resets: int = 0
         self._dispose_requested: bool = False
         self._dispose_deferred: bool = False
         self._active_current_publications: int = 0
@@ -700,7 +703,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         self._remove_at(index)
 
     def clear(self) -> None:
-        """Remove all children, emitting a Reset event."""
+        """Remove all children, emitting a Reset event. An empty clear emits nothing."""
         self._begin_membership_transaction()
         succeeded = False
         try:
@@ -708,6 +711,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 with self._membership_gate:
                     previous = self._current
                     self._current = None
+                    removed_any = bool(self._children)
                     for child in self._children:
                         if child._parent is self:
                             child._set_parent(None)
@@ -726,33 +730,44 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
             # The clear is committed: the reset is emitted even when
             # on_current_changed raises; the first failure is re-raised.
-            run_every_step(
-                finish_current,
-                lambda: self._emit_collection_changed(CollectionChangedEvent(action="reset")),
-            )
+            if removed_any:
+                run_every_step(
+                    finish_current,
+                    lambda: self._emit_collection_changed(CollectionChangedEvent(action="reset")),
+                )
             succeeded = True
         finally:
             self._end_membership_transaction(propagate_dispose_failure=succeeded)
 
     def move(self, from_index: int, to_index: int) -> None:
-        """Move an existing child to its final index without rewiring it."""
-        with self._membership_gate:
-            self._require_child_admission()
-            self._validate_move_index(from_index)
-            self._validate_move_index(to_index)
-            if from_index == to_index:
-                return
-            item = self._children.pop(from_index)
-            self._children.insert(to_index, item)
-        self._emit_collection_changed(
-            CollectionChangedEvent(
-                action="move",
-                new_items=(item,),
-                new_index=to_index,
-                old_items=(item,),
-                old_index=from_index,
+        """Move an existing child to its final index without rewiring it.
+
+        Move is a membership change (spec/06 §4.2), so it holds the membership
+        transaction through publication (ADR-0264).
+        """
+        self._begin_membership_transaction()
+        succeeded = False
+        try:
+            with self._membership_gate:
+                self._validate_move_index(from_index)
+                self._validate_move_index(to_index)
+                if from_index == to_index:
+                    succeeded = True
+                    return
+                item = self._children.pop(from_index)
+                self._children.insert(to_index, item)
+            self._emit_collection_changed(
+                CollectionChangedEvent(
+                    action="move",
+                    new_items=(item,),
+                    new_index=to_index,
+                    old_items=(item,),
+                    old_index=from_index,
+                )
             )
-        )
+            succeeded = True
+        finally:
+            self._end_membership_transaction(propagate_dispose_failure=succeeded)
 
     def copy_to(self, target: list[VM], array_index: int) -> None:
         """Copy children into *target* starting at *array_index*.
@@ -1035,13 +1050,27 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         caller frame handles, such as an ``except`` block or the child walk
         around an on_destruct hook (#1152). A failed operation keeps its own
         error as the first failure (spec/06 §4.2).
+
+        A batch Reset deferred behind this transaction is raised first, while
+        the transaction is still held (ADR-0266). A failure of that Reset is
+        raised only when the operation succeeded, as a deferred dispose is.
         """
-        with self._membership_condition:
-            self._release_membership_transaction_locked()
-            self._transaction_staged = False
-            # The deferral stays set until dispose() admits it, so no transaction
-            # or selection starts between this release and dispose() (#1064).
-            dispose = self._dispose_deferred and self._active_current_publications == 0
+        reset_failure: BaseException | None = None
+        while True:
+            with self._membership_condition:
+                # The transaction ends, so no staged change remains uncommitted.
+                self._transaction_staged = False
+                if not claim_deferred_batch_reset(self):
+                    self._release_membership_transaction_locked()
+                    # The deferral stays set until dispose() admits it, so no transaction
+                    # or selection starts between this release and dispose() (#1064).
+                    dispose = self._dispose_deferred and self._active_current_publications == 0
+                    break
+            try:
+                self._deliver_collection_changed(CollectionChangedEvent(action="reset"))
+            except BaseException as error:
+                if reset_failure is None:
+                    reset_failure = error
         # Closes the scope after the gate is released: a queued Select and
         # Deselect notification runs with no container lock held (ADR-0242).
         try:
@@ -1053,6 +1082,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 except BaseException:
                     if propagate_dispose_failure:
                         raise
+        if reset_failure is not None and propagate_dispose_failure:
+            raise reset_failure
 
     def _end_current_publication(self, *, propagate_dispose_failure: bool) -> None:
         with self._membership_condition:
@@ -1091,24 +1122,37 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
     def _join_if_pending(self, child: VM) -> None:
         join_if_pending(self, child)
 
-    def _attach_population(self, children: Iterable[VM]) -> None:
+    def _attach_population(self, children: Iterable[VM], *, dispose_refused: bool = False) -> None:
         """Attach one factory population as an all-or-nothing transaction.
 
         Until the population commits, its candidates are not members for
         selection: the ``current`` setter raises ValueError and the construct
         walk's assignment ignores them (spec/06 §4.3, ADR-0173).
+
+        With ``dispose_refused``, a refusal before the first candidate's construct
+        starts disposes the candidates nobody owns. A failure after a construct
+        starts rolls back and disposes nothing, so the population stays retryable
+        (spec/06 §6, ADR-0224, COMP-040).
         """
         candidates = list(children)
-        if len({id(child._ownership_identity) for child in candidates}) != len(candidates):
-            raise ValueError(
-                "factory population contains a duplicate child identity "
-                "(duplicate canonical child identity)"
-            )
-        self._begin_membership_transaction()
+        try:
+            if any(child is None for child in candidates):
+                raise child_is_none()
+            if len({id(child._ownership_identity) for child in candidates}) != len(candidates):
+                raise ValueError(
+                    "factory population contains a duplicate child identity "
+                    "(duplicate canonical child identity)"
+                )
+            self._begin_membership_transaction()
+        except BaseException:
+            if dispose_refused:
+                dispose_unowned_candidates(self, candidates)
+            raise
         transfers: list[_ParentTransfer | None] = []
         original_statuses: list[ConstructionStatus] = []
         parent: _ParentCompositeVM = self
         succeeded = False
+        hooks_started = False
         try:
             with _ownership_reservation_batch(candidates):
                 for child in candidates:
@@ -1126,6 +1170,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             # Populate the complete snapshot before invoking any child hook,
             # but never execute user lifecycle hooks while holding the
             # destination membership gate.
+            hooks_started = True
             for child in candidates:
                 if (
                     self.status is ConstructionStatus.CONSTRUCTING
@@ -1199,6 +1244,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             succeeded = True
         finally:
             self._end_membership_transaction(propagate_dispose_failure=succeeded)
+            if dispose_refused and not hooks_started:
+                dispose_unowned_candidates(self, candidates)
 
     # ── Private helpers ───────────────────────────────────────────────────────
 
@@ -1654,7 +1701,10 @@ class CompositeVMOf(Generic[M, VM], _CompositeVMBase[VM]):
         except BaseException:
             dispose_unowned_candidates(self, children)
             raise
-        self._attach_population(children)
+        # A projector that raises, or a population that the preflight refuses,
+        # disposes the children nobody owns (spec/06 §6, ADR-0224); the composite
+        # keeps no children.
+        self._attach_population(children, dispose_refused=True)
 
 
 # Deferred import to avoid circular references.

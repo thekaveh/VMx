@@ -54,6 +54,7 @@ namespace VMx.Internal;
 /// </remarks>
 internal sealed class WaitForGraph
 {
+    /// <remarks>Used by VMx.Notifications (ADR-0280): keep this member until the next VMx major.</remarks>
     internal static readonly WaitForGraph Shared = new();
 
     private readonly object _gate = new();
@@ -99,6 +100,7 @@ internal sealed class WaitForGraph
     /// hook lease. Returns <c>false</c>, and records nothing, when that wait
     /// would close a cycle.
     /// </summary>
+    /// <remarks>Used by VMx.Notifications (ADR-0280): keep this signature until the next VMx major.</remarks>
     internal bool TryBeginWait(object resource, int owner, int caller)
     {
         bool accepted;
@@ -112,6 +114,7 @@ internal sealed class WaitForGraph
     }
 
     /// <summary>Removes the wait that <paramref name="caller"/> recorded.</summary>
+    /// <remarks>Used by VMx.Notifications (ADR-0280): keep this signature until the next VMx major.</remarks>
     internal void EndWait(int caller)
     {
         lock (_gate) _waitingOn.Remove(caller);
@@ -126,6 +129,7 @@ internal sealed class WaitForGraph
     /// or hook lease calls it with no owner before it sets its completion, so
     /// every wait on it goes.
     /// </summary>
+    /// <remarks>Used by VMx.Notifications (ADR-0280): keep this signature until the next VMx major.</remarks>
     internal void ReleaseWaiters(
         object resource,
         int owner = 0,

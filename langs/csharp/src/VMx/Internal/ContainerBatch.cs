@@ -10,34 +10,37 @@ namespace VMx.Internal;
 /// The depth and the dirty flag change under one lock, so batches opened and
 /// closed on several threads keep an exact depth, and a change that marks the
 /// batch dirty is never lost to a concurrent close (#1344). Delivery runs
-/// outside the lock. A close that finds the container's disposal requested or
-/// deferred delivers nothing, so that close raises no local event without its hub
-/// message. The check is best-effort: a disposal that another thread requests
-/// after it and before the hub publish still lets the local <c>Reset</c> go
-/// without a hub message. Every unbatched change has the same window, because
-/// <see cref="ContainerMembership.DeliverCollectionChanged{TContainer, VM}"/>
-/// reads its publish check after the local handlers.
+/// outside the lock.
 /// </summary>
+/// <remarks>
+/// The <c>Reset</c> belongs to the container's membership transaction (ADR-0266):
+/// the container's <c>deliverReset</c> opens that transaction, or defers the
+/// <c>Reset</c> until an open one ends, and it drops the <c>Reset</c> once the
+/// container's disposal is requested or deferred. Every unbatched change is
+/// delivered by <c>deliver</c> while the container already holds the transaction,
+/// because <see cref="ContainerMembership.DeliverCollectionChanged{TContainer, VM}"/>
+/// reads its publish check after the local handlers.
+/// </remarks>
 internal sealed class ContainerBatch
 {
     private readonly Action<NotifyCollectionChangedEventArgs> _deliver;
-    private readonly Func<bool> _canDeliverReset;
+    private readonly Action<NotifyCollectionChangedEventArgs> _deliverReset;
     private readonly object _gate = new();
     private int _depth;
     private bool _dirty;
 
-    /// <param name="deliver">The container's local-event and hub delivery.</param>
-    /// <param name="canDeliverReset">
-    /// False once the container's disposal is requested or deferred (the
-    /// container's hub publish check, ADR-0190); the outermost close
-    /// then drops the pending <c>Reset</c>.
+    /// <param name="deliver">The container's local-event and hub delivery of one unbatched change.</param>
+    /// <param name="deliverReset">
+    /// The container's delivery of the outermost close's <c>Reset</c>: it holds
+    /// the membership transaction through publication, or defers the <c>Reset</c>
+    /// until the open transaction ends (ADR-0266).
     /// </param>
     internal ContainerBatch(
         Action<NotifyCollectionChangedEventArgs> deliver,
-        Func<bool> canDeliverReset)
+        Action<NotifyCollectionChangedEventArgs> deliverReset)
     {
         _deliver = deliver;
-        _canDeliverReset = canDeliverReset;
+        _deliverReset = deliverReset;
     }
 
     /// <summary>
@@ -76,8 +79,7 @@ internal sealed class ContainerBatch
             if (_depth != 0 || !_dirty) return;
             _dirty = false;
         }
-        if (!_canDeliverReset()) return;
-        _deliver(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        _deliverReset(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
     }
 
     /// <summary>The handle <see cref="Enter"/> returns.</summary>

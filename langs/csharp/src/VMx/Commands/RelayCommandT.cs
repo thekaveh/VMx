@@ -1,5 +1,4 @@
 using System.Reactive;
-using System.Runtime.ExceptionServices;
 using System.Windows.Input;
 using VMx.Internal;
 
@@ -28,17 +27,15 @@ namespace VMx.Commands;
 /// <typeparam name="T">The parameter type threaded through Execute and CanExecute.</typeparam>
 public sealed class RelayCommand<T> : ICommand, IDisposable
 {
-    private readonly Action<T>? _task;
-    private readonly Func<T, bool>? _predicate;
-    private readonly List<IDisposable> _triggerSubscriptions = [];
-    private bool _disposed;
+    private readonly RelayCore<T> _core;
 
     internal RelayCommand(Action<T>? task, Func<T, bool>? predicate, IReadOnlyList<IObservable<Unit>> triggers)
     {
-        _task = task;
-        _predicate = predicate;
-        foreach (var t in triggers)
-            _triggerSubscriptions.Add(t.Subscribe(_ => RaiseFromTrigger()));
+        _core = new RelayCore<T>(
+            task,
+            predicate,
+            triggers,
+            () => FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty)));
     }
 
     /// <inheritdoc/>
@@ -50,22 +47,7 @@ public sealed class RelayCommand<T> : ICommand, IDisposable
     /// Every handler runs, even when an earlier one throws; the first failure
     /// is then rethrown (spec/03 §3.6, ADR-0191).
     /// </summary>
-    public void RaiseCanExecuteChanged()
-    {
-        if (_disposed) return;
-        RaiseToHandlers()?.Throw();
-    }
-
-    // A trigger emission is stream-fed: a handler failure is discarded so it
-    // never reaches the trigger publisher (spec/03 §3.6, ADR-0191).
-    private void RaiseFromTrigger()
-    {
-        if (_disposed) return;
-        _ = RaiseToHandlers();
-    }
-
-    private ExceptionDispatchInfo? RaiseToHandlers()
-        => FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty));
+    public void RaiseCanExecuteChanged() => _core.Raise()?.Throw();
 
     /// <summary>
     /// Returns false when <paramref name="parameter"/> is not a T (a non-T command
@@ -73,14 +55,7 @@ public sealed class RelayCommand<T> : ICommand, IDisposable
     /// is configured, or the predicate result for the typed parameter. A predicate
     /// that throws is treated as false (defensive).
     /// </summary>
-    public bool CanExecute(object? parameter)
-    {
-        if (_disposed) return false;
-        if (parameter is not T typed) return false;
-        if (_predicate is null) return true;
-        try { return _predicate(typed) && !_disposed; }
-        catch { return false; }
-    }
+    public bool CanExecute(object? parameter) => parameter is T typed && _core.CanExecute(typed);
 
     /// <summary>
     /// Invokes the configured task with the typed parameter if (and only if) CanExecute
@@ -89,23 +64,14 @@ public sealed class RelayCommand<T> : ICommand, IDisposable
     /// </summary>
     public void Execute(object? parameter)
     {
-        if (_disposed) return;
-        if (parameter is not T typed) return;
-        if (!CanExecute(parameter)) return;
-        _task?.Invoke(typed);
+        if (parameter is T typed) _core.Execute(typed);
     }
 
     /// <summary>Disposes all trigger subscriptions.</summary>
-    public void Dispose()
-    {
-        if (_disposed) return;
-        _disposed = true;
-        ExceptionDispatchInfo? firstError = RaiseToHandlers();
-        foreach (var subscription in _triggerSubscriptions)
-            FirstFailure.Capture(ref firstError, subscription.Dispose);
-        firstError?.Throw();
-    }
+    public void Dispose() => _core.Dispose();
 
     /// <summary>Returns a new immutable builder for <see cref="RelayCommand{T}"/>.</summary>
     public static RelayCommandBuilder<T> Builder() => new();
+
+    internal bool IsDisposed => _core.IsDisposed;
 }

@@ -3,9 +3,9 @@
 //! Spec: `spec/06-composite-vm.md` §Modeled CRUD commands; ADR-0016, ADR-0210.
 
 use super::{
-    Arc, AsyncValue, Command, ConfirmationDecoratorCommand, Message, MessageHub, RelayCommand,
-    Subscription,
+    Arc, AsyncValue, Command, ConfirmationDecoratorCommand, MessageHub, RelayCommand, Subscription,
 };
+use crate::commands::can_execute_changed_message;
 
 /// An absent confirmation gate for [`ModeledCrudCommands::with_options`],
 /// usable where `None` would need a type annotation.
@@ -14,7 +14,7 @@ pub const NO_CONFIRM: Option<fn() -> AsyncValue<bool>> = None;
 /// A coordinated command set for CRUD operations on an optional current value.
 ///
 /// Create is always executable. Update and delete are executable only while a
-/// current value exists, and each execution obtains a fresh current snapshot.
+/// current value exists, and each execution reads the current value when it runs.
 ///
 /// The update and delete commands are returned as `Arc<dyn Command>`. A
 /// command built with a confirmation gate is a [`ConfirmationDecoratorCommand`]
@@ -27,7 +27,7 @@ pub const NO_CONFIRM: Option<fn() -> AsyncValue<bool>> = None;
 /// error streams and `execute_async`. [`dispose`](Self::dispose) disposes
 /// every command the helper built, as the helper's `Dispose` does in the
 /// other flavors.
-pub struct ModeledCrudCommands<VM: Clone + Send + 'static> {
+pub struct ModeledCrudCommands<VM: Clone + PartialEq + Send + 'static> {
     create_new_command: RelayCommand,
     update_relay: RelayCommand,
     delete_relay: RelayCommand,
@@ -39,7 +39,7 @@ pub struct ModeledCrudCommands<VM: Clone + Send + 'static> {
     _phantom: std::marker::PhantomData<VM>,
 }
 
-impl<VM: Clone + Send + 'static> ModeledCrudCommands<VM> {
+impl<VM: Clone + PartialEq + Send + 'static> ModeledCrudCommands<VM> {
     /// Creates CRUD commands over the supplied current-value provider.
     pub fn new<C, Create, Update, Delete>(
         current: C,
@@ -98,8 +98,11 @@ impl<VM: Clone + Send + 'static> ModeledCrudCommands<VM> {
     ///
     /// A supplied `confirm_update` or `confirm_delete` gate wraps that command
     /// in a [`ConfirmationDecoratorCommand`]: execution resolves the gate
-    /// first, and only a `true` result runs the action with a fresh current
-    /// value. A `false` result leaves the action uncalled. Pass
+    /// first, and only a `true` result runs the action. The confirmed value is
+    /// the current value read just before the gate runs, and the action runs
+    /// only while that value is still current (`PartialEq`, ADR-0283), so a
+    /// selection change while the gate is pending completes without running
+    /// the action. A `false` result leaves the action uncalled. Pass
     /// [`NO_CONFIRM`] for an absent gate.
     ///
     /// Each `current_changed` message publishes `can_execute_changed` through
@@ -148,6 +151,16 @@ impl<VM: Clone + Send + 'static> ModeledCrudCommands<VM> {
         ConfirmDelete: Fn() -> AsyncValue<bool> + Send + Sync + 'static,
     {
         let current: Arc<dyn Fn() -> Option<VM> + Send + Sync> = Arc::new(current);
+        // The prompt names the item current when it opens; a later selection change skips the action (spec/06 §7, ADR-0283).
+        let selection = current.clone();
+        let bind = move |confirm: Arc<dyn Fn() -> AsyncValue<bool> + Send + Sync>| {
+            let current = selection.clone();
+            move || {
+                let target = current();
+                let current = current.clone();
+                confirm().map(move |approved| approved && target.is_some() && current() == target)
+            }
+        };
         let create_new_command = RelayCommand::new_shared(create_new);
         let update = Self::current_command(current.clone(), update_current);
         let delete = Self::current_command(current, delete_current);
@@ -155,14 +168,16 @@ impl<VM: Clone + Send + 'static> ModeledCrudCommands<VM> {
             let update_hub = update.can_execute_changed();
             let delete_hub = delete.can_execute_changed();
             trigger.subscribe(move |_| {
-                update_hub.send(can_execute_changed_message());
-                delete_hub.send(can_execute_changed_message());
+                update_hub.send(can_execute_changed_message(0, "ModeledCrudCommands"));
+                delete_hub.send(can_execute_changed_message(0, "ModeledCrudCommands"));
             })
         });
-        let update_confirmation = confirm_update
-            .map(|confirm| ConfirmationDecoratorCommand::new(update.clone(), confirm));
-        let delete_confirmation = confirm_delete
-            .map(|confirm| ConfirmationDecoratorCommand::new(delete.clone(), confirm));
+        let update_confirmation = confirm_update.map(|confirm| {
+            ConfirmationDecoratorCommand::new(update.clone(), bind(Arc::new(confirm)))
+        });
+        let delete_confirmation = confirm_delete.map(|confirm| {
+            ConfirmationDecoratorCommand::new(delete.clone(), bind(Arc::new(confirm)))
+        });
         Self {
             create_new_command,
             update_current_command: public_command(&update, &update_confirmation),
@@ -176,8 +191,8 @@ impl<VM: Clone + Send + 'static> ModeledCrudCommands<VM> {
         }
     }
 
-    /// Builds a command that runs `action` with a fresh current value and is
-    /// executable only while one exists.
+    /// Builds a command that runs `action` with the current value read when it
+    /// runs and is executable only while one exists.
     fn current_command<A>(
         current: Arc<dyn Fn() -> Option<VM> + Send + Sync>,
         action: A,
@@ -310,14 +325,6 @@ fn public_command(
     match confirmation {
         Some(confirmation) => Arc::new(confirmation.clone()),
         None => Arc::new(relay.clone()),
-    }
-}
-
-fn can_execute_changed_message() -> Message {
-    Message::Custom {
-        sender_id: 0,
-        sender_name: "ModeledCrudCommands".to_string(),
-        name: "can_execute_changed".to_string(),
     }
 }
 

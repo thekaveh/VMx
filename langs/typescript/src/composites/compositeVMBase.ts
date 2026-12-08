@@ -24,6 +24,7 @@ import {
   transactionInProgress,
 } from "../components/membershipTransaction.js";
 import { disposeBestEffort } from "../components/disposal.js";
+import { disposeUnownedCandidates } from "../components/unownedCandidates.js";
 import { emittedIndex } from "../collections/emittedIndex.js";
 import {
   constructWalk,
@@ -82,13 +83,16 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   #populated = false;
   /** Collects the children population started constructing (see `_onConstruct`). */
   #populationJoined: Set<ComponentVMBase> | null = null;
-  readonly #batch = new ContainerBatch((event) => this.#deliverCollectionChanged(event));
   readonly #currentSelector: ((xs: Iterable<VM>) => VM | null) | null;
   readonly #onCurrentChanged: ((vm: VM | null) => void) | null;
   /** The membership transaction flags and guards, shared with GroupVM. */
   readonly #membership = new MembershipTransaction(
     () => this.dispose(),
     () => this.#activeCurrentPublications === 0,
+  );
+  readonly #batch = new ContainerBatch(
+    (event) => this.#deliverCollectionChanged(event),
+    this.#membership,
   );
   /**
    * True while this composite's own membership transaction is uncommitted: a
@@ -474,28 +478,43 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       if (child._parent === this) child._parent = null;
     }
     this._children = [];
-    this.#publishCommittedMembership([
-      () => this.#clearDetached(detached),
-      () => this._emitCollectionChanged(makeCollectionChangedEvent("reset")),
-    ]);
+    this.#publishCommittedMembership(
+      detached.length === 0
+        ? []
+        : [
+            () => this.#clearDetached(detached),
+            () => this._emitCollectionChanged(makeCollectionChangedEvent("reset")),
+          ],
+    );
   }
 
   move(fromIndex: number, toIndex: number): void {
-    this.#membership.requireAdmission();
-    fromIndex = this._validateMoveIndex(fromIndex);
-    toIndex = this._validateMoveIndex(toIndex);
-    if (fromIndex === toIndex) return;
+    this.#membership.begin();
+    try {
+      fromIndex = this._validateMoveIndex(fromIndex);
+      toIndex = this._validateMoveIndex(toIndex);
+    } catch (error) {
+      this.#membership.end(false);
+      throw error;
+    }
+    if (fromIndex === toIndex) {
+      this.#membership.end();
+      return;
+    }
     const item = this.at(fromIndex);
     this._children.splice(fromIndex, 1);
     this._children.splice(toIndex, 0, item);
-    this._emitCollectionChanged(
-      makeCollectionChangedEvent("move", {
-        newItems: [item],
-        newIndex: toIndex,
-        oldItems: [item],
-        oldIndex: fromIndex,
-      }),
-    );
+    this.#publishCommittedMembership([
+      () =>
+        this._emitCollectionChanged(
+          makeCollectionChangedEvent("move", {
+            newItems: [item],
+            newIndex: toIndex,
+            oldItems: [item],
+            oldIndex: fromIndex,
+          }),
+        ),
+    ]);
   }
 
   // ── Batch updates (spec/06-composite-vm.md §4.1) ──
@@ -665,14 +684,30 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     ) this.#populationJoined?.add(child);
   }
 
-  protected _attachPopulation(children: Iterable<VM>): void {
+  /**
+   * Attaches a factory population. With `disposeRefused`, a refusal before any
+   * child hook runs also disposes the candidates nobody owns (spec/06 §6,
+   * ADR-0224, ADR-0286); a refusal after a hook starts disposes nothing.
+   */
+  protected _attachPopulation(children: Iterable<VM>, disposeRefused = false): void {
     const candidates = [...children];
-    if (new Set(candidates.map((child) => child._ownershipIdentity)).size !== candidates.length) {
-      throw new Error(
-        "Factory population contains a duplicate child identity (duplicate canonical child identity)",
-      );
+    const refuse = (): void => {
+      if (disposeRefused) disposeUnownedCandidates(this, candidates);
+    };
+    try {
+      if (candidates.some((child) => (child as unknown) == null)) {
+        throw new Error("child must not be null");
+      }
+      if (new Set(candidates.map((child) => child._ownershipIdentity)).size !== candidates.length) {
+        throw new Error(
+          "Factory population contains a duplicate child identity (duplicate canonical child identity)",
+        );
+      }
+      this.#membership.begin();
+    } catch (error) {
+      refuse();
+      throw error;
     }
-    this.#membership.begin();
     const start = this._children.length;
     const commitError = attachPopulation(this.#membership, candidates, {
       owner: this,
@@ -686,6 +721,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       stage: (child) => this.#stage([child]),
       admit: () => this.#admit(),
       join: (child) => this.#joinIfPending(child),
+      refused: refuse,
     });
     this.#populated = true;
     this.#membership.publishAndEnd(() => {

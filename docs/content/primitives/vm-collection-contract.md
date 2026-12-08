@@ -70,9 +70,7 @@ not offer that guarantee.
 
 Both containers also publish their collection changes on their own message hub
 (ADR-0142). Each local collection-change event is followed by one
-`CollectionChangedMessage` with the same action and positions. In C#, Python,
-TypeScript and Swift it also carries the same items; Rust also sends
-`PropertyChanged("Count")`. A batch sends nothing inside its scope. When the
+`CollectionChangedMessage` with the same action and positions. In C#, Python, TypeScript and Swift it also carries the same items. No flavor sends a hub `Count` message for a container. A batch sends nothing inside its scope. When the
 outermost batch closes after at least one effective change, it sends one
 `Reset`. An ownership
 transfer sends the old container's `Remove` before the new container's `Add`. A

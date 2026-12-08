@@ -14,12 +14,20 @@ namespace VMx.Internal;
 /// sees a throw and never disposes the subscription. When
 /// <paramref name="captureCompletionFailures"/> is set, a failing completion
 /// observer does not stop the later ones either: the owner reads the first
-/// failure with <see cref="TakeCompletionFailure"/> and rethrows it.
+/// failure with <see cref="TakeCompletionFailure"/> and rethrows it. When
+/// <paramref name="captureNextFailures"/> is set, the owner reads the first
+/// <c>OnNext</c> failure with <see cref="TakeNextFailure"/> and rethrows it on a
+/// call-fed path, while the delivery to every other subscriber continues.
 /// </remarks>
-internal sealed class IsolatedObservable<T>(IObservable<T> source, bool captureCompletionFailures = false) : IObservable<T>
+internal sealed class IsolatedObservable<T>(
+    IObservable<T> source,
+    bool captureCompletionFailures = false,
+    bool captureNextFailures = false) : IObservable<T>
 {
     private readonly bool _captureCompletionFailures = captureCompletionFailures;
+    private readonly bool _captureNextFailures = captureNextFailures;
     private ExceptionDispatchInfo? _completionFailure;
+    private ExceptionDispatchInfo? _nextFailure;
 
     public IDisposable Subscribe(IObserver<T> observer)
     {
@@ -30,11 +38,18 @@ internal sealed class IsolatedObservable<T>(IObservable<T> source, bool captureC
     /// <summary>Returns and clears the first failure of a completion observer.</summary>
     public ExceptionDispatchInfo? TakeCompletionFailure() => Interlocked.Exchange(ref _completionFailure, null);
 
+    /// <summary>Returns and clears the first failure of an <c>OnNext</c> observer.</summary>
+    public ExceptionDispatchInfo? TakeNextFailure() => Interlocked.Exchange(ref _nextFailure, null);
+
     private sealed class IsolatingObserver(IsolatedObservable<T> owner, IObserver<T> inner) : IObserver<T>
     {
         public void OnNext(T value)
         {
             try { inner.OnNext(value); }
+            catch (Exception error) when (owner._captureNextFailures)
+            {
+                Interlocked.CompareExchange(ref owner._nextFailure, ExceptionDispatchInfo.Capture(error), null);
+            }
             catch { /* stream-fed route: discard the failure and keep the subscriber attached (spec/03 §3.6) */ }
         }
 

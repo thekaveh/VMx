@@ -40,6 +40,28 @@ public class ContainerBatchThreadingTests
         return messages;
     }
 
+    /// <summary>
+    /// Adds <paramref name="child"/>, retrying while another thread's batch
+    /// <c>Reset</c> holds the membership transaction. Such a refused add changes
+    /// nothing, so the retry adds the child exactly once (ADR-0187, ADR-0266).
+    /// </summary>
+    private static void AddWhenAdmitted(CompositeVM<IComponentVM> composite, IComponentVM child)
+    {
+        while (true)
+        {
+            try
+            {
+                composite.Add(child);
+                return;
+            }
+            catch (InvalidOperationException error)
+                when (error.Message.Contains("membership transaction", StringComparison.Ordinal))
+            {
+                Thread.Yield();
+            }
+        }
+    }
+
     [Fact]
     public void Composite_Batch_Closed_After_Dispose_Raises_No_Local_Event_And_No_Hub_Message()
     {
@@ -116,7 +138,11 @@ public class ContainerBatchThreadingTests
         // never delivered (#1344). With the lock, the close waits for the
         // Raise and then delivers one Reset.
         var delivered = new List<NotifyCollectionChangedAction>();
-        var batch = new ContainerBatch(args => { lock (delivered) delivered.Add(args.Action); }, () => true);
+        void Record(NotifyCollectionChangedEventArgs args)
+        {
+            lock (delivered) delivered.Add(args.Action);
+        }
+        var batch = new ContainerBatch(Record, Record);
         var handle = batch.Enter();
         using var closed = new ManualResetEventSlim();
         Thread? closer = null;
@@ -161,7 +187,7 @@ public class ContainerBatchThreadingTests
             for (var i = 0; i < adds; i++)
             {
                 if (i == adds - 1) Volatile.Write(ref lastAddStarted, 1);
-                composite.Add(Child(hub, $"c{i}"));
+                AddWhenAdmitted(composite, Child(hub, $"c{i}"));
             }
         }
         finally

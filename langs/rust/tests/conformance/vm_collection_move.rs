@@ -200,7 +200,7 @@ fn move_does_not_reconstruct_auto_constructed_child() {
     assert_eq!(constructs.load(Ordering::SeqCst), 1);
 }
 
-/// COL-033 — a disposed container rejects a move and keeps its order.
+/// COMP-057 — a disposed container rejects a move and keeps its order.
 #[test]
 fn move_after_dispose_is_rejected() {
     let composite = vmx::CompositeVm::<Child>::new("composite");
@@ -220,7 +220,7 @@ fn move_after_dispose_is_rejected() {
     assert_eq!(group.items(), vec![c, d]);
 }
 
-/// PROP-004 — container collection messages carry the container's name.
+/// Container collection messages carry the container's name.
 #[test]
 fn container_collection_messages_carry_the_container_name() {
     let hub = MessageHub::new();
@@ -242,10 +242,10 @@ fn container_collection_messages_carry_the_container_name() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert_eq!(names, vec!["notes", "notes", "actions", "actions"]);
+    assert_eq!(names, vec!["notes", "actions"]);
 }
 
-/// COL-033 — a disposed container rejects removal, clear, and selection.
+/// COMP-057 — a disposed container rejects removal, clear, and selection.
 #[test]
 fn disposed_containers_reject_removal_clear_and_selection() {
     let composite = vmx::CompositeVm::<Child>::new("composite");
@@ -269,6 +269,8 @@ fn disposed_containers_reject_removal_clear_and_selection() {
     assert!(matches!(group.remove(&x), Err(VmxError::Disposed)));
     assert!(matches!(group.remove_at(0), Err(VmxError::Disposed)));
     assert!(matches!(group.clear(), Err(VmxError::Disposed)));
+    assert!(matches!(composite.add(child("c")), Err(VmxError::Disposed)));
+    assert!(matches!(group.add(child("z")), Err(VmxError::Disposed)));
 
     assert_eq!(composite.items(), vec![a, b]);
     assert!(composite.current().is_none());

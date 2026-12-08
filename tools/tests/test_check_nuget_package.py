@@ -46,7 +46,7 @@ def _nuspec(
 <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
   <metadata>
     <id>{package_id}</id><version>{version}</version>{main_metadata}
-    <projectUrl>https://github.com/thekaveh/VMx</projectUrl>
+    <projectUrl>https://thekaveh.github.io/VMx/</projectUrl>
     <description>VMx package.</description><tags>mvvm reactive</tags>
     {package_type}
     <repository type="git" url="https://github.com/thekaveh/VMx" commit="{"a" * 40}" />

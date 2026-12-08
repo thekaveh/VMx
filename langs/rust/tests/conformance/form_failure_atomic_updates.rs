@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use vmx::{Command, FormVm, FormVmBuilder, Message, MessageHub, Subscription};
+use vmx::{FormVm, FormVmBuilder, Message, MessageHub, Subscription};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 

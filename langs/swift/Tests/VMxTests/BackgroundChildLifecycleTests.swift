@@ -1,5 +1,5 @@
 //
-// Background-child lifecycle tests (spec/02-lifecycle.md §6, LIFE-014).
+// Background-child lifecycle tests (spec/02-lifecycle.md §6).
 //
 // A composite / group / aggregate reaches Constructed only once every child
 // has reached Constructed, and Destructed only once every child has reached
@@ -187,7 +187,7 @@ final class BackgroundChildLifecycleTests: XCTestCase {
         ])
     }
 
-    // ── LIFE-014: a failing background child rolls the parent back ─────
+    // ── A failing background child rolls the parent back ─────
 
     func testFailingBackgroundChildRollsBackComposite() throws {
         let ok = background("ok"), bad = background("bad", failing: true)

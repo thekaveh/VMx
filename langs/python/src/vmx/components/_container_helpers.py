@@ -42,6 +42,8 @@ class ChildContainer(Protocol[VM]):
     _batch_depth: int
     _batch_dirty: bool
     _batch_lock: Lock
+    _deferred_batch_resets: int
+    _membership_transaction_active: bool
     _population_joined: list[VM] | None
     _children: list[VM]
     _late_starts: _LateChildStarts
@@ -61,6 +63,10 @@ class ChildContainer(Protocol[VM]):
     def _maybe_auto_construct(self, child: VM) -> None: ...
 
     def _disposal_pending_locked(self) -> bool: ...
+
+    def _begin_membership_transaction_locked(self) -> None: ...
+
+    def _end_membership_transaction(self, *, propagate_dispose_failure: bool = True) -> None: ...
 
 
 def emit_collection_changed(container: ChildContainer[VM], event: CollectionChangedEvent) -> None:
@@ -117,7 +123,14 @@ def enter_batch(container: ChildContainer[VM]) -> BatchUpdateHandle:
 
 
 def exit_batch(container: ChildContainer[VM]) -> None:
-    """Close one batch level; the outermost close of a dirty batch emits one reset."""
+    """Close one batch level; the outermost close of a dirty batch emits one reset.
+
+    The Reset is raised while the membership transaction is held (ADR-0266).
+    The outermost close opens that transaction when none is open and ends it
+    after the publication. When another transaction is open, the Reset is
+    deferred: that transaction's end raises it before it releases the
+    transaction (see ``claim_deferred_batch_reset``).
+    """
     with container._batch_lock:
         container._batch_depth -= 1
         emit_reset = (
@@ -127,8 +140,40 @@ def exit_batch(container: ChildContainer[VM]) -> None:
         )
         if emit_reset:
             container._batch_dirty = False
-    if emit_reset:
+    if not emit_reset:
+        return
+    with container._membership_gate:
+        if container._membership_transaction_active:
+            container._deferred_batch_resets += 1
+            return
+        # A requested disposal admits no transaction. Its Reset stays local,
+        # and the hub suppresses it as for any other change (ADR-0190).
+        opened = not container._disposal_pending_locked()
+        if opened:
+            container._begin_membership_transaction_locked()
+    if not opened:
         container._deliver_collection_changed(CollectionChangedEvent(action="reset"))
+        return
+    succeeded = False
+    try:
+        container._deliver_collection_changed(CollectionChangedEvent(action="reset"))
+        succeeded = True
+    finally:
+        container._end_membership_transaction(propagate_dispose_failure=succeeded)
+
+
+def claim_deferred_batch_reset(container: ChildContainer[VM]) -> bool:
+    """Claim one batch Reset that a completion deferred behind the transaction.
+
+    The caller holds the membership gate, and it releases the transaction in
+    the same gated section once no claim is left. A completion that arrives
+    after that section finds the transaction released and opens its own
+    (ADR-0266).
+    """
+    if container._deferred_batch_resets == 0:
+        return False
+    container._deferred_batch_resets -= 1
+    return True
 
 
 def maybe_auto_construct(container: ChildContainer[VM], child: VM) -> None:

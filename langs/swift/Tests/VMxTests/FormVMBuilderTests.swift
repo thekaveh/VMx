@@ -71,6 +71,24 @@ final class FormVMBuilderTests: XCTestCase {
         nonStrict.dispose()
     }
 
+    /// FORM-009 — strict mode does not gate approveAsync.
+    func testForm009_strictModeDoesNotGateApproveAsync() async throws {
+        let recorder = PersistRecorder()
+        let initial = TestModel(name: "Alice", value: 1)
+        let sut = FormVM(initial: initial, persister: recorder.persister, strict: true)
+        XCTAssertFalse(sut.isDirty, "form should be clean at construction")
+        XCTAssertFalse(sut.approveCommand.canExecute(),
+                       "strict form: canExecute must be false when isDirty == false")
+
+        // A direct awaited approve is not gated by strict mode (spec/20 §5.3, §9).
+        try await sut.approveAsync()
+
+        XCTAssertEqual(recorder.calls, [initial],
+                       "persister must be invoked exactly once with the initial model")
+
+        sut.dispose()
+    }
+
     // ── FORM-010 ──────────────────────────────────────────────────────────────
 
     /// FORM-010 — confirm-guarded deny: ConfirmationDecoratorCommand over denyCommand
@@ -231,11 +249,17 @@ final class FormVMBuilderTests: XCTestCase {
         let recorder = PersistRecorder()
         let initial = TestModel(name: "Alice", value: 1)
         let sut = FormVM(initial: initial, persister: recorder.persister)
+        var errorsCompleted = 0
+        var cancellables = Set<AnyCancellable>()
+        sut.errorsChanged
+            .sink(receiveCompletion: { _ in errorsCompleted += 1 }, receiveValue: { _ in })
+            .store(in: &cancellables)
 
         sut.setModel(TestModel(name: "Bob", value: 2))
         XCTAssertTrue(sut.isDirty, "form should be dirty after setModel")
 
         sut.dispose()
+        XCTAssertEqual(errorsCompleted, 1, "dispose must complete errorsChanged")
 
         // approveAsync must be a no-op — persister must not be invoked.
         await (try? sut.approveAsync())
@@ -249,5 +273,6 @@ final class FormVMBuilderTests: XCTestCase {
 
         // Dispose is idempotent.
         sut.dispose()
+        cancellables.removeAll()
     }
 }

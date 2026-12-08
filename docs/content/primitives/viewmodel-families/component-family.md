@@ -46,7 +46,9 @@ other VM.
 Important behavior from the spec:
 
 - `Model` changes publish only on real value change.
-- `ModeledHint` recomputes only when the model actually changes.
+- `ModeledHint` recomputes only when the model actually changes. The hint is computed
+  before `Model` changes, so a failing hinter leaves both unchanged, and a `"model"`
+  observer reads the new hint.
 - A model assignment that begins after disposal is inert before equality,
   retained-state mutation, hint recomputation, callbacks, or either
   notification channel. The previous model and hint remain readable.
@@ -59,17 +61,18 @@ Important behavior from the spec:
 
 ## 6.2.3.4. Cross-Language Surface
 
-| Concept               | C#                       | Python                     | TypeScript                 | Swift                      | Rust                     |
-| --------------------- | ------------------------ | -------------------------- | -------------------------- | -------------------------- | ------------------------ |
-| Unmodeled leaf        | `ComponentVM`            | `ComponentVM`              | `ComponentVM`              | `ComponentVM`              | `ComponentVm`            |
-| Modeled leaf          | `ComponentVM<M>`         | `ComponentVMOf[M]`         | `ComponentVMOf<M>`         | `ComponentVMOf<M>`         | `ComponentVm<M>`         |
-| Readonly leaf         | `ReadonlyComponentVM<M>` | `ReadonlyComponentVMOf[M]` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVm<M>` |
-| Builder entry         | `Builder()`              | `builder()`                | `builder()`                | `builder()`                | `builder()`              |
-| Property channel      | `INotifyPropertyChanged` | `property_changed`         | `propertyChanged`          | `propertyChanged`          | `property_changed()`     |
-| Shared hub            | `Hub`                    | `hub`                      | `hub`                      | `hub`                      | `hub()`                  |
-| Own until dispose     | `Own(...)`               | `_own(...)`                | `own(...)`                 | `own(...)`                 | `own(...)`               |
-| Republish model       | `RepublishModel()`       | `republish_model()`        | `republishModel()`         | `republishModel()`         | `republish_model()`      |
-| Model-change callback | `OnModelChanged(...)`    | `on_model_changed(...)`    | `onModelChanged(...)`      | `onModelChanged(...)`      | `on_model_changed(...)`  |
+| Concept                              | C#                       | Python                     | TypeScript                 | Swift                      | Rust                     |
+| ------------------------------------ | ------------------------ | -------------------------- | -------------------------- | -------------------------- | ------------------------ |
+| Unmodeled leaf                       | `ComponentVM`            | `ComponentVM`              | `ComponentVM`              | `ComponentVM`              | `ComponentVm`            |
+| Modeled leaf                         | `ComponentVM<M>`         | `ComponentVMOf[M]`         | `ComponentVMOf<M>`         | `ComponentVMOf<M>`         | `ComponentVm<M>`         |
+| Readonly leaf                        | `ReadonlyComponentVM<M>` | `ReadonlyComponentVMOf[M]` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVm<M>` |
+| Builder entry                        | `Builder()`              | `builder()`                | `builder()`                | `builder()`                | `builder()`              |
+| Property channel                     | `INotifyPropertyChanged` | `property_changed`         | `propertyChanged`          | `propertyChanged`          | `property_changed()`     |
+| Shared hub                           | `Hub`                    | `hub`                      | `hub`                      | `hub`                      | `hub()`                  |
+| Own until dispose                    | `Own(...)`               | `_own(...)`                | `own(...)`                 | `own(...)`                 | `own(...)`               |
+| Republish model                      | `RepublishModel()`       | `republish_model()`        | `republishModel()`         | `republishModel()`         | `republish_model()`      |
+| Model-change callback                | `OnModelChanged(...)`    | `on_model_changed(...)`    | `onModelChanged(...)`      | `onModelChanged(...)`      | `on_model_changed(...)`  |
+| Assign and return the previous model | —                        | —                          | —                          | —                          | `replace_model(...)`     |
 
 ## 6.2.3.5. Explicitly Republishing The Retained Model
 
@@ -365,7 +368,9 @@ When an assignment to the model is accepted, the `onModelChanged` callback
 runs, if one was passed when the VM was constructed or built. §6.2.3.4 lists
 the spelling in each flavor. It runs after the `model` notification, and after the
 `modeledHint` notification when the hint changed. It receives only the new
-model, not the previous one. See spec/05 §3.2 for the contract.
+model, not the previous one. An assignment made during the `model` notification
+supersedes the outer call, which then does not run the callback. See spec/05 §3.2 for
+the contract.
 
 It does not run for the initial model, for an equal assignment, for an
 assignment after disposal, or for an explicit republish (§6.2.3.5).
@@ -400,6 +405,8 @@ on the flavor:
 - **Rust** has no subclassing. A Rust type wraps a `ComponentVm` and sets
   `on_model_changed` on its builder. The callback receives the new model by
   reference.
+  To compare the previous model, call `replace_model`, which returns it (`None`
+  when the assignment was inert).
 
 The TypeScript example below reads a `#private` field in its callback. The
 field is assigned after `super()` returns, and the callback runs on each later

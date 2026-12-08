@@ -45,7 +45,7 @@ The main local check families are:
 
 - C#: restore, build, test, and `dotnet format`
 - Python: `uv sync --locked --all-extras`, then `uv run python -m pytest`,
-  `ruff`, and `mypy --strict`
+  `ruff`, `mypy --strict` on `src/vmx`, and `mypy --config-file mypy-tests.ini tests`
 - TypeScript: `npm ci`, fixture sync, typecheck, lint, build, and test.
   Vitest global setup runs `npm run build`, including fixture and schema
   synchronization, before test workers start. This also applies to watch
@@ -335,9 +335,11 @@ Use this sequence for every flavor:
 1. If source, build, package-publication, or package behavior fails after tag
    creation, keep the tag immutable. Correct the source or workflow on `main`,
    bump the affected package to a new patch version, and publish through a new
-   tag. For the React adapter only, a missing GitHub Release after successful
-   registry, provenance, and fresh-consumer gates is metadata-only recovery;
-   follow the [React-specific recovery runbook](#1153-recover-react-release-metadata).
+   tag. A failed GitHub Release step after successful registry and
+   fresh-consumer gates follows [CONTRIBUTING.md](../../CONTRIBUTING.md) §4.6:
+   rerun it only for a transient failure, and otherwise recover the release
+   metadata by hand, as the
+   [React recovery runbook](#1153-recover-react-release-metadata) shows.
 
 ### 11.5.2. Validate Python Release Tests
 

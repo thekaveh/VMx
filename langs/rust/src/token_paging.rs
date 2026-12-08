@@ -7,7 +7,8 @@ use super::{
     CollectionChangeAction, CollectionChangedMessage, ConstructionStatus, Message, MessageHub,
     Mutex, MutexGuard, PropertyChangedMessage, VmNode, VmxResult,
 };
-use crate::runtime::wait_for_owner;
+use crate::commands::can_execute_changed_message;
+use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 use std::{
     sync::{
@@ -235,11 +236,7 @@ fn publish_pager_changes(hub: &MessageHub, id: usize, reset: bool, commit: &Toke
 }
 
 fn publish_command_change(command_trigger: &MessageHub, id: usize) {
-    command_trigger.send(Message::Custom {
-        sender_id: id,
-        sender_name: "TokenPagedComposition".to_string(),
-        name: "can_execute_changed".to_string(),
-    });
+    command_trigger.send(can_execute_changed_message(id, "TokenPagedComposition"));
 }
 
 /// One accumulated item, held as two copies behind their own locks (#1277).
@@ -555,6 +552,8 @@ impl Drop for TokenPagerCommit {
 ///
 /// let _pages = TokenPagedComposition::<i32, std::cell::Cell<u8>>::new(None);
 /// ```
+///
+/// The caller owns the items: the composition never disposes an item (spec 21 §6.2, ADR-0273).
 pub struct TokenPagedComposition<
     T: Clone + PartialEq + Send + 'static,
     Token: Clone + Send + Sync + 'static,

@@ -143,4 +143,33 @@ final class BuilderDestructHookTests: XCTestCase {
         XCTAssertEqual(vm.status, .destructed,
             "a retry with a non-throwing destruct hook reaches Destructed")
     }
+
+    /// A failed destruct hook rolls back Status only: the destruct clear of
+    /// Current stays (spec 06 §5, ADR-0173, #2340).
+    func testFailedCompositeDestructHookKeepsTheDestructClear() throws {
+        var failDestruct = true
+        var observed: [String?] = []
+        let hub = MessageHub()
+        let a = ComponentVM(name: "a", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        let b = ComponentVM(name: "b", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        let vm = try CompositeVM<ComponentVM>.builder().name("selected-composite")
+            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .children { [a, b] }
+            .onCurrentChanged { observed.append($0?.name) }
+            .onDestruct { if failDestruct { throw HookError() } }
+            .build()
+        try vm.construct()
+        try vm.setCurrent(a)
+
+        XCTAssertThrowsError(try vm.destruct()) { XCTAssertTrue($0 is HookError) }
+        XCTAssertEqual(vm.status, .constructed)
+        XCTAssertNil(vm.current, "a rollback does not restore a Current that the destruct cleared")
+        XCTAssertFalse(a.isCurrent)
+        XCTAssertEqual(observed, ["a", nil])
+
+        failDestruct = false
+        try vm.destruct()
+        XCTAssertEqual(vm.status, .destructed)
+        XCTAssertNil(vm.current)
+    }
 }

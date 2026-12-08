@@ -14,6 +14,9 @@ CMD-013  Disposed RelayCommand instances are inert
 CMD-014..019  Imperative can-execute re-evaluation notifications
 CMD-020  A fire-and-forget fault reaches errors after the completion notification
 CMD-021  A failing can_execute_changed handler stops neither other handlers nor a trigger
+CMD-022  An externally cancelled async execution stays in flight until its body ends
+CMD-023  A failing start observer does not cancel the run
+CMD-024  A raising predicate makes can_execute return False
 """
 
 from __future__ import annotations
@@ -54,6 +57,15 @@ def test_CMD_003_can_execute_returns_predicate_result() -> None:
     cmd_false = RelayCommand.builder().predicate(lambda: False).build()
     assert cmd_true.can_execute() is True
     assert cmd_false.can_execute() is False
+
+
+@pytest.mark.conformance("CMD-024")
+def test_CMD_024_raising_predicate_gives_false() -> None:
+    def boom() -> bool:
+        raise RuntimeError("predicate error")
+
+    cmd = RelayCommand.builder().predicate(boom).build()
+    assert cmd.can_execute() is False
 
 
 @pytest.mark.conformance("CMD-004")
@@ -518,3 +530,84 @@ def test_CMD_021_failing_can_execute_changed_handler_is_isolated(
     with pytest.raises(CanExecuteHandlerError):
         cmd.raise_can_execute_changed()
     assert (a_count, b_count) == (3, 3)
+
+    # Command disposal is call-fed (spec/03 §3.6, ADR-0278). The async kind sends no
+    # final notification until #1849 lands, so it is not checked here yet.
+    if kind != "async_relay":
+        with pytest.raises(CanExecuteHandlerError):
+            cmd.dispose()
+        assert (a_count, b_count) == (4, 4)
+        subject.on_next(3)
+        assert (a_count, b_count) == (4, 4)
+
+
+@pytest.mark.conformance("CMD-022")
+@pytest.mark.asyncio
+async def test_CMD_022_external_cancellation_holds_in_flight_until_body_ends() -> None:
+    """CMD-022: an externally cancelled run stays in flight until its body ends (ADR-0267)."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    runs = 0
+
+    async def body() -> None:
+        nonlocal runs
+        runs += 1
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await release.wait()
+            raise
+
+    command = AsyncRelayCommand.builder().task(body).build()
+    flags: list[bool] = []
+    command.can_execute_changed.subscribe(lambda _: flags.append(command.is_executing))
+    run = asyncio.create_task(command.execute_async())
+    await asyncio.wait_for(started.wait(), 5)
+
+    run.cancel()
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    assert not run.done()
+    assert command.is_executing is True
+    assert command.can_execute() is False
+    await command.execute_async()
+    assert runs == 1
+
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert command.is_executing is False
+    assert command.can_execute() is True
+    assert flags == [True, False]
+    command.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("CMD-023")
+async def test_CMD_023_failing_start_observer_does_not_cancel_the_run() -> None:
+    """CMD-023: a failing start observer does not cancel the run (ADR-0276)."""
+    calls = 0
+    notifications: list[bool] = []
+
+    async def task() -> None:
+        nonlocal calls
+        calls += 1
+
+    command = AsyncRelayCommand.builder().task(task).build()
+    failing = [True]
+
+    def failing_observer(_: object) -> None:
+        if failing[0]:
+            failing[0] = False
+            raise RuntimeError("start observer failed")
+
+    command.can_execute_changed.subscribe(failing_observer)
+    command.can_execute_changed.subscribe(lambda _: notifications.append(command.is_executing))
+
+    await command.execute_async()
+
+    assert calls == 1
+    assert command.is_executing is False
+    assert notifications == [True, False]

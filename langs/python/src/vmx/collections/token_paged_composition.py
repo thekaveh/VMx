@@ -25,7 +25,10 @@ PagesEqual = Callable[[Sequence[TVM], Sequence[TVM]], bool]
 
 
 class TokenPagedComposition(Generic[TVM, TToken]):
-    """Accumulates pages fetched by an opaque forward-only token."""
+    """Accumulates pages fetched by an opaque forward-only token.
+
+    The caller owns the items: the composition never disposes an item (spec 21 §6.2, ADR-0273).
+    """
 
     def __init__(
         self,
@@ -106,7 +109,12 @@ class TokenPagedComposition(Generic[TVM, TToken]):
         self._items.extend(additions)
         self._current_token = next_token
         self._loaded_once = True
-        self._notify_reset()
+        # A page with no items mutates nothing, so it publishes no Reset; the
+        # property notifications and the command signal still follow (spec/21 §6.2, ADR-0287).
+        if additions:
+            self._notify_reset()
+        else:
+            self._notify_properties()
 
     async def _refresh(self) -> None:
         if self._disposed:

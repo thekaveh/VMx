@@ -168,6 +168,27 @@ describe("CompositeVMOf failed projection", () => {
     expect(projected[0]?.status).toBe(ConstructionStatus.Disposed);
     expect(composite.count).toBe(0);
   });
+
+  it("disposes the earlier children when the projector returns a null child", () => {
+    const projected: ComponentVM[] = [];
+    const composite = new CompositeVMOf<string, ComponentVM>({
+      name: "c",
+      childrenModels: () => ["a", "b"],
+      childModelToChildViewModel: (model) => {
+        if (model === "b") return null as unknown as ComponentVM;
+        const child = leaf(model);
+        projected.push(child);
+        return child;
+      },
+      ...services,
+    });
+
+    expect(() => composite.construct()).toThrow(/child must not be null/);
+
+    expect(projected).toHaveLength(1);
+    expect(projected[0]?.status).toBe(ConstructionStatus.Disposed);
+    expect(composite.count).toBe(0);
+  });
 });
 
 describe("filtered projection with a failing first recompute", () => {

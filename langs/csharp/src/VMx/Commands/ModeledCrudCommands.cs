@@ -23,7 +23,7 @@ public sealed class ModeledCrudCommands<M, VM> : IDisposable
     public ICommand DeleteCurrentCommand { get; }
 
     private readonly List<IDisposable> _disposables = [];
-    private bool _disposed;
+    private int _disposed;
 
     /// <summary>Creates a new CRUD command set.</summary>
     /// <param name="current">Provider returning the current VM (or null).</param>
@@ -51,6 +51,14 @@ public sealed class ModeledCrudCommands<M, VM> : IDisposable
         Func<Task<bool>>? confirmDelete = null,
         IObservable<Unit>? currentChanged = null)
     {
+        // The prompt names the item current when it opens. A selection change while the
+        // prompt is open completes the command without running the action (spec/06 §7, ADR-0283).
+        Func<Task<bool>> Bind(Func<Task<bool>> confirm) => async () =>
+        {
+            var target = current();
+            var approved = await confirm().ConfigureAwait(false);
+            return approved && target is not null && ReferenceEquals(current(), target);
+        };
         var create = RelayCommand.Builder().Task(createNew).Build();
         var updateBuilder = RelayCommand.Builder()
             .Task(() => { var c = current(); if (c is not null) updateCurrent(c); })
@@ -73,7 +81,7 @@ public sealed class ModeledCrudCommands<M, VM> : IDisposable
         CreateNewCommand = create;
         if (confirmUpdate is not null)
         {
-            var wrapped = new ConfirmationDecoratorCommand(update, confirmUpdate);
+            var wrapped = new ConfirmationDecoratorCommand(update, Bind(confirmUpdate));
             _disposables.Add(wrapped);
             UpdateCurrentCommand = wrapped;
         }
@@ -83,7 +91,7 @@ public sealed class ModeledCrudCommands<M, VM> : IDisposable
         }
         if (confirmDelete is not null)
         {
-            var wrapped = new ConfirmationDecoratorCommand(delete, confirmDelete);
+            var wrapped = new ConfirmationDecoratorCommand(delete, Bind(confirmDelete));
             _disposables.Add(wrapped);
             DeleteCurrentCommand = wrapped;
         }
@@ -96,8 +104,7 @@ public sealed class ModeledCrudCommands<M, VM> : IDisposable
     /// <summary>Disposes the underlying commands. Idempotent.</summary>
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         ExceptionDispatchInfo? firstError = null;
         foreach (var disposable in _disposables)
             FirstFailure.Capture(ref firstError, disposable.Dispose);

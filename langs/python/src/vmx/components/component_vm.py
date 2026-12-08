@@ -141,6 +141,8 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         )
         self._on_model_changed_cb: Callable[[M], None] | None = on_model_changed
         self._modeled_hint: str = self._modeled_hinter(initial_model)
+        # Counts accepted assignments; a nested assignment makes an outer one stale (CVM-013).
+        self._model_generation: int = 0
         self._vm_type: ViewModelType = vm_type
 
     @property
@@ -173,19 +175,39 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         if self._model == value:
             return
 
-        self._model = value
-
-        self._notify_property_changed("model")
-
-        # Recompute modeled_hint.
+        # Prepare the hint first: a hinter failure propagates and changes nothing.
+        # Then commit Model and modeled_hint together, so every observer sees a
+        # consistent pair (spec/05 §3, CVM-013).
         new_hint = self._modeled_hinter(value)
-        if self._modeled_hint != new_hint:
-            self._modeled_hint = new_hint
-            self._notify_property_changed("modeled_hint")
+        hint_changed = self._modeled_hint != new_hint
+        self._model_generation += 1
+        generation = self._model_generation
+        self._model = value
+        self._modeled_hint = new_hint
 
-        # Invoke on_model_changed callback.
-        if self._on_model_changed_cb is not None:
-            self._on_model_changed_cb(value)
+        # A local-handler failure is held until the remaining steps have run, then the
+        # first failure is raised (the call-fed route, spec/03 §3.6).
+        first_error: BaseException | None = None
+
+        def hold(step: Callable[[], None]) -> None:
+            nonlocal first_error
+            try:
+                step()
+            except BaseException as error:
+                if first_error is None:
+                    first_error = error
+
+        hold(lambda: self._notify_property_changed("model"))
+        # A nested assignment already published the newer hint and callback, so this
+        # outer call stops here (CVM-013).
+        if generation == self._model_generation:
+            if hint_changed:
+                hold(lambda: self._notify_property_changed("modeled_hint"))
+            if self._on_model_changed_cb is not None:
+                callback = self._on_model_changed_cb
+                hold(lambda: callback(value))
+        if first_error is not None:
+            raise first_error
 
     @staticmethod
     def builder() -> ComponentVMOfBuilder[M]:

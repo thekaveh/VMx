@@ -51,7 +51,7 @@ fn position(log: &Log, id: usize, status: ConstructionStatus) -> usize {
         .unwrap_or_else(|| panic!("{id} never published {status:?}"))
 }
 
-/// LIFE-014 — a composite with background children completes construct and
+/// A composite with background children completes construct and
 /// destruct only after every child settles, and publishes its terminal
 /// status after theirs.
 #[test]
@@ -88,7 +88,7 @@ fn composite_waits_for_background_children() {
     assert!(position(&log, second.id(), ConstructionStatus::Destructed) < done);
 }
 
-/// LIFE-014 — a background child that fails rolls the composite back and the
+/// A background child that fails rolls the composite back and the
 /// failure reaches the composite's background error stream.
 #[test]
 fn failing_background_child_rolls_composite_back() {
@@ -122,7 +122,7 @@ fn failing_background_child_rolls_composite_back() {
     ));
 }
 
-/// LIFE-014 — disposing a composite while it waits for a background child
+/// Disposing a composite while it waits for a background child
 /// publishes no stray terminal status.
 #[test]
 fn dispose_while_waiting_publishes_no_terminal_status() {
@@ -168,7 +168,7 @@ fn dispose_while_waiting_publishes_no_terminal_status() {
     }
 }
 
-/// LIFE-014 — a group completes only after its background child settles.
+/// A group completes only after its background child settles.
 #[test]
 fn group_waits_for_background_child() {
     let hub = MessageHub::new();
@@ -196,7 +196,7 @@ fn group_waits_for_background_child() {
     assert_eq!(failing.status(), ConstructionStatus::Destructed);
 }
 
-/// LIFE-014 — aggregates of arity 1 and 3 wait for background components and
+/// Aggregates of arity 1 and 3 wait for background components and
 /// roll back when one fails.
 #[test]
 fn aggregates_wait_for_background_components() {
@@ -244,7 +244,7 @@ fn aggregates_wait_for_background_components() {
     assert_eq!(failing.status(), ConstructionStatus::Destructed);
 }
 
-/// LIFE-014 — a nested container holds its parent transient, and reconstruct
+/// A nested container holds its parent transient, and reconstruct
 /// completes once the deferred destruct settles.
 #[test]
 fn nested_containers_and_reconstruct_wait_for_background_leaves() {
@@ -318,7 +318,7 @@ impl VmNode for Wrapper {
     }
 }
 
-/// LIFE-014 — a container waits on its own hub for a node that does not
+/// A container waits on its own hub for a node that does not
 /// forward the settle hook and publishes there (ADR-0205).
 #[test]
 fn wrapper_without_settle_hook_does_not_fail_container() {
@@ -360,7 +360,7 @@ fn collect_errors(
     (receive, subscription)
 }
 
-/// LIFE-014 — a failing background child behind a wrapper that does not
+/// A failing background child behind a wrapper that does not
 /// forward the settle hook rolls a composite, a group and an aggregate back
 /// to Destructed, and each container reports the failure on its
 /// `background_errors()` stream (ADR-0205).
@@ -408,7 +408,7 @@ fn failing_child_behind_non_forwarding_wrapper_rolls_containers_back() {
     }
 }
 
-/// LIFE-014 — a composite waits for each of several non-forwarding children
+/// A composite waits for each of several non-forwarding children
 /// in turn, so a later child's failure still rolls it back. The later child
 /// starts inside the hub delivery of the earlier child's status, where the
 /// hub queues its transient status instead of delivering it (ADR-0205).
@@ -432,7 +432,7 @@ fn second_non_forwarding_child_failure_rolls_composite_back() {
     assert!(matches!(errors.try_recv(), Ok(VmxError::Other(_))));
 }
 
-/// LIFE-014 — a composite constructed inside a hub batch, where the hub
+/// A composite constructed inside a hub batch, where the hub
 /// queues the non-forwarding child's transient status, still waits for the
 /// child and rolls back on its failure (ADR-0205).
 #[test]
@@ -453,7 +453,7 @@ fn non_forwarding_child_started_inside_a_hub_batch_is_awaited() {
     assert!(matches!(errors.try_recv(), Ok(VmxError::Other(_))));
 }
 
-/// LIFE-014 — a background child behind a non-forwarding wrapper whose
+/// A background child behind a non-forwarding wrapper whose
 /// destruct hook fails rolls the composite's destruct back to Constructed
 /// (ADR-0205).
 #[test]
@@ -485,7 +485,7 @@ fn failing_destruct_behind_non_forwarding_wrapper_rolls_composite_back() {
     assert!(matches!(errors.try_recv(), Ok(VmxError::Other(_))));
 }
 
-/// LIFE-014 — a status of the non-forwarding child that the hub queued
+/// A status of the non-forwarding child that the hub queued
 /// before the container started it does not settle the container's wait.
 /// Here the child's earlier Destructing and Destructed are still queued
 /// inside the batch when the composite starts the child's construct
@@ -516,7 +516,7 @@ fn stale_queued_status_does_not_settle_a_non_forwarding_wait() {
     assert!(errors.try_recv().is_err());
 }
 
-/// LIFE-014 — the same as above with the child's whole earlier construct
+/// The same as above with the child's whole earlier construct
 /// and destruct queued inside the batch, so a stale transient status and a
 /// stale terminal status both precede the container's start (ADR-0205).
 #[test]
@@ -544,7 +544,7 @@ fn stale_queued_cycle_does_not_settle_a_non_forwarding_wait() {
     assert!(errors.try_recv().is_err());
 }
 
-/// LIFE-014 — a non-forwarding node that publishes on another hub is still
+/// A non-forwarding node that publishes on another hub is still
 /// accepted while in flight, so the container never waits without limit
 /// (ADR-0205).
 #[test]
@@ -645,7 +645,7 @@ fn aggregate6_joins_an_in_flight_slot_child() {
     assert_eq!(*constructs.lock().unwrap(), 1);
 }
 
-/// LIFE-014 — when the joined slot child's background construct fails, the
+/// When the joined slot child's background construct fails, the
 /// aggregate rolls back to Destructed and reports the failure on its
 /// `background_errors()` stream.
 #[test]
@@ -667,7 +667,7 @@ fn aggregate_rolls_back_when_a_joined_slot_child_fails() {
     assert!(matches!(errors.try_recv(), Ok(VmxError::Other(_))));
 }
 
-/// LIFE-014 — a wrapper that forwards the settle hook holds the container
+/// A wrapper that forwards the settle hook holds the container
 /// transient until the wrapped background child settles.
 #[test]
 fn wrapper_forwarding_settle_hook_makes_container_wait() {
@@ -716,7 +716,7 @@ fn reconstruct_during_a_transition_names_the_transient_status() {
     );
 }
 
-/// LIFE-008 — the Reconstructable trait reconstructs only from Constructed
+/// The Reconstructable trait reconstructs only from Constructed
 #[test]
 fn reconstructable_trait_does_nothing_outside_constructed() {
     use vmx::Reconstructable;
@@ -817,7 +817,7 @@ fn container_statuses(log: &Log, id: usize) -> Vec<ConstructionStatus> {
         .collect()
 }
 
-/// LIFE-014 — a background child that fails before the composite's own
+/// A background child that fails before the composite's own
 /// construct action returns rolls the composite back exactly once, as a
 /// failure after the action returns does: one terminal Destructed, no
 /// Constructed, the failure on the background error stream, and no later
@@ -858,7 +858,7 @@ fn child_failing_during_composite_action_rolls_back_once() {
     ));
 }
 
-/// LIFE-014 — an aggregate whose component fails before the aggregate's own
+/// An aggregate whose component fails before the aggregate's own
 /// construct action returns rolls back exactly once and reports the failure
 /// on its background error stream.
 #[test]
@@ -892,7 +892,7 @@ fn component_failing_during_aggregate_action_rolls_back_once() {
 /// stalling the suite.
 const SETTLE_BOUND: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// LIFE-014 — when a failing background child's settle releases the last
+/// When a failing background child's settle releases the last
 /// composite handle (a hub subscriber drops it on the composite's rollback),
 /// the settle drops the composite outside the hub lock, so the hub stays
 /// usable from another thread and the tree is freed.
@@ -965,7 +965,7 @@ fn dropped_composite_settling_a_failing_child_leaves_the_hub_usable() {
     }
 }
 
-/// LIFE-014 — a child removed while its construct step is queued, whose last
+/// A child removed while its construct step is queued, whose last
 /// handle the queue then owns, drops outside the hub lock when a background
 /// sibling fails and the composite rolls back.
 #[test]

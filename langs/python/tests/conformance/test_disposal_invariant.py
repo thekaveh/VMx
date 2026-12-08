@@ -25,7 +25,7 @@ from vmx.services import MessageHub, RxDispatcher
 
 @pytest.mark.conformance("DISP-001")
 def test_disp_001_parent_cascade_is_observably_idempotent() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     hook_runs: list[str] = []
 

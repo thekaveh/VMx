@@ -67,6 +67,13 @@ public protocol NotificationHubProtocol: AnyObject {
     /// - After `dispose()`: returns `.pending` immediately without enqueuing.
     func post(_ n: Notification) async -> NotificationReaction
 
+    /// Post a notification without suspending the caller.
+    ///
+    /// - Appends `n` to the pending list and emits a new snapshot before the call returns.
+    /// - Does not wait: no reaction is returned, and a later `resolve(_:_:)` removes `n`.
+    /// - A call for a notification that is already pending, or a call after `dispose()`, does nothing.
+    func postWithoutWaiting(_ n: Notification)
+
     /// Resolve a previously posted notification with a reaction.
     ///
     /// - Removes `n` from the pending list and emits a new snapshot.
@@ -185,6 +192,24 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
         }
     }
 
+    /// Post without suspending. See `NotificationHubProtocol.postWithoutWaiting(_:)`.
+    public func postWithoutWaiting(_ n: Notification) {
+        lock.lock()
+        let key = ObjectIdentifier(n)
+        if disposed || waiters[key] != nil {
+            lock.unlock()
+            return
+        }
+        pendingList.append(n)
+        waiters[key] = []  // resolve() needs an entry to remove `n`
+        let snapshot = pendingList
+        pendingSequence &+= 1  // subscribers skip a snapshot without a new sequence
+        let delivery = enqueueLocked(.snapshot(snapshot, pendingSequence))
+        lock.unlock()
+        afterDeliveryEnqueued?()
+        publish(delivery)
+    }
+
     /// Resolve `n` with `reaction`. No-op if `n` is not pending (NOTIF-008).
     /// No-op after dispose (NOTIF-017).
     /// All continuations awaiting `n` (including double-post re-posters) are
@@ -259,7 +284,16 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             drainerThread = caller
             return (delivery, true, false)
         }
-        let shouldWait = drainerThread != caller && NotificationDeliveryContext.depth == 0
+        let wantsWait = drainerThread != caller && NotificationDeliveryContext.depth == 0
+        // The wait joins the process-wide wait-for graph under the hub lock, in the same
+        // critical section that makes the delivery visible to the drainer, so the drainer
+        // cannot release this edge before it is recorded (ADR-0172). A refused wait does
+        // not block: the drainer delivers this snapshot in order.
+        let shouldWait = wantsWait && ThreadWaitGraph.shared.beginWait(
+            caller: caller,
+            owner: drainerThread,
+            resource: ObjectIdentifier(delivery)
+        )
         return (delivery, false, shouldWait)
     }
 
@@ -269,6 +303,7 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             drainDeliveries()
         } else if plan.shouldWait {
             plan.delivery.completed.wait()
+            ThreadWaitGraph.shared.endWait(caller: Self.currentThreadID)
         }
     }
 
@@ -300,6 +335,8 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             }
             delivery.afterDelivery()
             NotificationDeliveryContext.depth -= 1
+            // Remove the waits on this delivery before its waiter wakes (ADR-0172).
+            ThreadWaitGraph.shared.release(resource: ObjectIdentifier(delivery))
             delivery.completed.signal()
         }
     }

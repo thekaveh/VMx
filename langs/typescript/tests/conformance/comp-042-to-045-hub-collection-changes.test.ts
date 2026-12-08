@@ -110,6 +110,18 @@ describe("COMP-042", () => {
 
     expect(seen).toEqual([true, false]);
   });
+
+  it("publishes nothing for clear() on an empty composite", () => {
+    const hub = new MessageHub();
+    const parent = composite(hub, "empty");
+    const log = interleaved(hub, parent);
+    const messages = hubMessages(hub);
+
+    parent.clear();
+
+    expect(log).toEqual([]);
+    expect(messages).toEqual([]);
+  });
 });
 
 describe("COMP-043", () => {
@@ -140,7 +152,13 @@ describe("COMP-043", () => {
     const batch = parent.batchUpdate();
     parent.move(0, 0);
     batch.dispose();
+    const empty = composite(hub, "empty");
+    const emptyLog = interleaved(hub, empty);
+    const emptyBatch = empty.batchUpdate();
+    empty.clear();
+    emptyBatch.dispose();
 
+    expect(emptyLog).toEqual([]);
     expect(messages).toEqual([]);
   });
 });
@@ -215,11 +233,7 @@ describe("COMP-045", () => {
     const messages = hubMessages(hub);
 
     parent.dispose();
-    try {
-      parent.add(child(hub, "late"));
-    } catch {
-      // A disposed container may reject the mutation; either way it publishes nothing.
-    }
+    expect(() => parent.add(child(hub, "late"))).toThrow();
 
     expect(messages.filter((message) => message.sender === parent)).toEqual([]);
   });
@@ -292,12 +306,20 @@ describe("GRP-012", () => {
     const messages = hubMessages(hub);
 
     peers.dispose();
-    try {
-      peers.add(child(hub, "late"));
-    } catch {
-      // A disposed container may reject the mutation; either way it publishes nothing.
-    }
+    expect(() => peers.add(child(hub, "late"))).toThrow();
 
+    expect(messages).toEqual([]);
+  });
+
+  it("publishes nothing for clear() on an empty group", () => {
+    const hub = new MessageHub();
+    const peers = group(hub, "empty");
+    const log = interleaved(hub, peers);
+    const messages = hubMessages(hub);
+
+    peers.clear();
+
+    expect(log).toEqual([]);
     expect(messages).toEqual([]);
   });
 });
@@ -337,6 +359,12 @@ describe("GRP-013", () => {
     const log = interleaved(hub, peers);
 
     peers.batchUpdate().dispose();
+    const empty = group(hub, "empty");
+    const emptyLog = interleaved(hub, empty);
+    const emptyBatch = empty.batchUpdate();
+    empty.clear();
+    emptyBatch.dispose();
+    expect(emptyLog).toEqual([]);
     const outer = peers.batchUpdate();
     peers.add(child(hub, "a"));
     const inner = peers.batchUpdate();

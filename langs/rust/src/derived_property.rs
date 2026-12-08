@@ -6,7 +6,7 @@ use super::{
     lock, Arc, AtomicUsize, Condvar, Message, MessageHub, Mutex, Ordering, PropertyChangedMessage,
     ThreadId, ValueStream, ValueSubscription, VmxError, VmxResult,
 };
-use crate::runtime::wait_for_owner;
+use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 
 #[derive(Default)]

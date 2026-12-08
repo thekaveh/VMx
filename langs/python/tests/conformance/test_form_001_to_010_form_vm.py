@@ -291,6 +291,27 @@ def test_form_009_strict_mode_approve_can_execute_gates_on_is_dirty() -> None:
     )
 
 
+@pytest.mark.conformance("FORM-009")
+async def test_form_009_strict_mode_does_not_gate_approve_async() -> None:
+    """Strict mode gates only approve_command; a clean valid form still persists when awaited."""
+    persisted: list[_Model] = []
+
+    async def persister(m: _Model) -> None:
+        persisted.append(m)
+
+    initial = _Model("Alice", 1)
+    sut: FormVM[_Model] = FormVM(initial, persister, strict=True)
+
+    # Clean and strict → the Save command is disabled.
+    assert sut.is_dirty is False
+    assert sut.approve_command.can_execute() is False, "strict: not dirty → Save is disabled"
+
+    # A direct awaited approve is not gated by strict mode (spec/20 §5.3, §9).
+    await sut.approve_async()
+
+    assert persisted == [initial], "persister invoked once with the initial model"
+
+
 # ---------------------------------------------------------------------------
 # FORM-010 — Integration with DialogService.confirm
 # ---------------------------------------------------------------------------
@@ -345,10 +366,13 @@ async def test_FORM_014_disposed_form_is_inert() -> None:
         persisted.append(m)
 
     sut: FormVM[_Model] = FormVM(_Model("Alice", 1), persister)
+    errors_completed: list[str] = []
+    sut.errors_changed.subscribe(on_completed=lambda: errors_completed.append("completed"))
     sut.set_model(_Model("Bob", 2))
     assert sut.is_dirty is True
 
     sut.dispose()
+    assert errors_completed == ["completed"], "dispose completes errors_changed"
 
     await sut.approve_async()
     sut.deny_command.execute()

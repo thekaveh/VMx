@@ -9,7 +9,7 @@ use super::{
     VmxResult,
 };
 use crate::clone_locked;
-use crate::runtime::wait_for_owner;
+use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
@@ -1330,13 +1330,18 @@ impl<T: 'static> ListStreams<T> {
 }
 
 /// The batch state of an `ObservableList`. One lock covers the depth, the
-/// dirty flag and the item count at the outermost open, so a change that
-/// marks an open batch dirty cannot interleave with its close (#1924).
+/// dirty flag and the last announced item count, so a change that marks an
+/// open batch dirty cannot interleave with its close (#1924).
+///
+/// `announced_len` is the item count that the last `Count` notification
+/// announced (0 for a new list). A batch close announces `Count` when the
+/// length differs from it, so a change that committed before the batch opened
+/// but was folded into the batch still gets its `Count` (#2308).
 #[derive(Default)]
 struct BatchState {
     depth: usize,
     dirty: bool,
-    count_at_start: usize,
+    announced_len: usize,
 }
 
 /// A test-only callback a batch runs at one of its seams.
@@ -1350,6 +1355,26 @@ fn run_batch_probe(slot: &Mutex<Option<BatchProbe>>) {
     let probe = lock(slot).clone();
     if let Some(probe) = probe {
         probe();
+    }
+}
+
+/// The outermost `Reset` of a batch, held until its owner may send it. Sending
+/// it is [`publish`](Self::publish), which is what a plain batch close does.
+pub(crate) struct BatchReset<T: Clone + Send + 'static> {
+    list: ObservableList<T>,
+    count_changed: bool,
+}
+
+impl<T: Clone + Send + 'static> BatchReset<T> {
+    /// Sends the local `Reset`, the hub message and the `Count` change.
+    pub(crate) fn publish(self) {
+        self.list.deliver(
+            CollectionChangeAction::Reset,
+            None,
+            None,
+            self.count_changed,
+            None,
+        );
     }
 }
 
@@ -1374,6 +1399,10 @@ pub struct ObservableList<T: Clone + Send + 'static> {
     streams: Arc<ListStreams<T>>,
     owner_id: usize,
     owner_name: Arc<str>,
+    /// Whether a `Count` change is also sent to the hub. Only a list made with
+    /// [`with_hub`](Self::with_hub) sends it; a container's list sends only its
+    /// `CollectionChangedMessage`, as in every flavor (ADR-0298).
+    hub_count: bool,
     batch: Arc<Mutex<BatchState>>,
     /// Test-only seam: runs in `publish` after it sees an open batch and
     /// before it marks the batch dirty. Only the `test-seams` feature
@@ -1381,10 +1410,15 @@ pub struct ObservableList<T: Clone + Send + 'static> {
     #[cfg(feature = "test-seams")]
     batch_publish_probe: Arc<Mutex<Option<BatchProbe>>>,
     /// Test-only seam: runs in the outermost `batch_update` close after the
-    /// depth reaches zero and before the dirty flag and start count are read.
+    /// depth reaches zero and before the dirty flag and the announced count are read.
     /// Only the `test-seams` feature compiles it.
     #[cfg(feature = "test-seams")]
     batch_close_probe: Arc<Mutex<Option<BatchProbe>>>,
+    /// Test-only seam: runs in `publish` after the mutation committed and
+    /// before `publish` takes the batch lock. Only the `test-seams` feature
+    /// compiles it.
+    #[cfg(feature = "test-seams")]
+    batch_commit_probe: Arc<Mutex<Option<BatchProbe>>>,
     publication_closed: Arc<AtomicBool>,
     hub_publication_closed: Arc<AtomicBool>,
 }
@@ -1393,12 +1427,12 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     /// Creates an empty list without a message hub. Its mutations reach only
     /// the local streams.
     pub fn new(owner_id: usize) -> Self {
-        Self::build(owner_id, "ObservableList", None)
+        Self::build(owner_id, "ObservableList", None, false)
     }
 
     /// Creates an empty list that also publishes its changes to `hub`.
     pub fn with_hub(owner_id: usize, hub: MessageHub) -> Self {
-        Self::build(owner_id, "ObservableList", Some(hub))
+        Self::build(owner_id, "ObservableList", Some(hub), true)
     }
 
     /// Creates an empty list whose messages carry the owning container's
@@ -1409,10 +1443,15 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         owner_name: impl Into<Arc<str>>,
         hub: MessageHub,
     ) -> Self {
-        Self::build(owner_id, owner_name, Some(hub))
+        Self::build(owner_id, owner_name, Some(hub), false)
     }
 
-    fn build(owner_id: usize, owner_name: impl Into<Arc<str>>, hub: Option<MessageHub>) -> Self {
+    fn build(
+        owner_id: usize,
+        owner_name: impl Into<Arc<str>>,
+        hub: Option<MessageHub>,
+        hub_count: bool,
+    ) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Shared::default())),
             hub,
@@ -1420,11 +1459,14 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             streams: Arc::new(ListStreams::new()),
             owner_id,
             owner_name: owner_name.into(),
+            hub_count,
             batch: Arc::new(Mutex::new(BatchState::default())),
             #[cfg(feature = "test-seams")]
             batch_publish_probe: Arc::default(),
             #[cfg(feature = "test-seams")]
             batch_close_probe: Arc::default(),
+            #[cfg(feature = "test-seams")]
+            batch_commit_probe: Arc::default(),
             publication_closed: Arc::new(AtomicBool::new(false)),
             hub_publication_closed: Arc::new(AtomicBool::new(false)),
         }
@@ -1455,6 +1497,18 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         *lock(&self.batch_close_probe) = Some(Arc::new(probe));
     }
 
+    /// Test-only seam: sets the callback `publish` runs after the mutation
+    /// committed and before it takes the batch lock. Production code never
+    /// sets it. Only the non-default `test-seams` feature exports it.
+    #[cfg(feature = "test-seams")]
+    #[doc(hidden)]
+    pub fn set_batch_commit_probe_for_testing<F>(&self, probe: F)
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        *lock(&self.batch_commit_probe) = Some(Arc::new(probe));
+    }
+
     /// Runs the test-only publish probe, if one is set. Without the
     /// `test-seams` feature it does nothing.
     fn run_batch_publish_probe(&self) {
@@ -1467,6 +1521,13 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     fn run_batch_close_probe(&self) {
         #[cfg(feature = "test-seams")]
         run_batch_probe(&self.batch_close_probe);
+    }
+
+    /// Runs the test-only commit probe, if one is set. Without the
+    /// `test-seams` feature it does nothing.
+    fn run_batch_commit_probe(&self) {
+        #[cfg(feature = "test-seams")]
+        run_batch_probe(&self.batch_commit_probe);
     }
 
     /// Stops all further publication for a disposed owning container
@@ -1966,13 +2027,19 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     where
         F: FnOnce(),
     {
-        {
-            let mut batch = lock(&self.batch);
-            if batch.depth == 0 {
-                batch.count_at_start = self.len();
-            }
-            batch.depth += 1;
-        }
+        self.batch_update_publishing(action, BatchReset::publish);
+    }
+
+    /// Runs `action` as [`batch_update`](Self::batch_update) does, except that
+    /// the outermost close hands its `Reset` to `publish_reset` instead of
+    /// sending it. The owner of the list sends it while it holds its
+    /// membership transaction (spec/07 §5, ADR-0266).
+    pub(crate) fn batch_update_publishing<F, P>(&self, action: F, publish_reset: P)
+    where
+        F: FnOnce(),
+        P: FnOnce(BatchReset<T>),
+    {
+        lock(&self.batch).depth += 1;
         let result = catch_unwind(AssertUnwindSafe(action));
         // The close reads and clears the dirty flag under the same lock that
         // lowers the depth, so a change that marks this batch dirty cannot
@@ -1983,19 +2050,21 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             if batch.depth == 0 {
                 self.run_batch_close_probe();
                 let dirty = std::mem::take(&mut batch.dirty);
-                dirty.then(|| self.len() != batch.count_at_start)
+                dirty.then(|| {
+                    let len = self.len();
+                    let count_changed = len != batch.announced_len;
+                    batch.announced_len = len;
+                    count_changed
+                })
             } else {
                 None
             }
         };
         if let Some(count_changed) = reset {
-            self.deliver(
-                CollectionChangeAction::Reset,
-                None,
-                None,
+            publish_reset(BatchReset {
+                list: self.clone(),
                 count_changed,
-                None,
-            );
+            });
         }
         if let Err(error) = result {
             resume_unwind(error);
@@ -2014,12 +2083,18 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         if self.publication_closed.load(Ordering::Acquire) {
             return;
         }
+        self.run_batch_commit_probe();
         {
             let mut batch = lock(&self.batch);
             if batch.depth > 0 {
                 self.run_batch_publish_probe();
                 batch.dirty = true;
                 return;
+            }
+            if count_changed {
+                // Read under the batch lock, so a batch that opens next sees
+                // this count as announced (#2308).
+                batch.announced_len = self.len();
             }
         }
         self.deliver(action, old_index, new_index, count_changed, event);
@@ -2082,7 +2157,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
                 return;
             }
             self.streams.property_changed.notify("Count");
-            if self.hub_publication_is_closed() {
+            if !self.hub_count || self.hub_publication_is_closed() {
                 return;
             }
             if let Some(hub) = &self.hub {
@@ -2207,7 +2282,9 @@ impl<T: Clone + Send + 'static> IntoIterator for &ReadOnlyObservableList<T> {
 /// dictionary lock and runs `V::clone` after it releases that lock, so a
 /// clone may read or write the dictionary (#1276).
 struct DictionaryEntries<K, V> {
-    keys: Shared<K>,
+    /// Each key behind its own `Arc`, so a copy-on-write copy of the list clones
+    /// handles and runs no user `Clone` under the lock (#2321).
+    keys: Shared<Arc<K>>,
     values: Vec<V>,
     /// The hash of each key, in entry order.
     hashes: Vec<u64>,
@@ -2250,9 +2327,9 @@ impl<K, V> Default for DictionaryEntries<K, V> {
 
 impl<K: Clone, V> DictionaryEntries<K, V> {
     /// Appends an entry and returns its index.
-    fn push(&mut self, key: K, hash: u64, value: V, retired: &mut Retired<K>) -> usize {
+    fn push(&mut self, key: K, hash: u64, value: V, retired: &mut Retired<Arc<K>>) -> usize {
         let index = self.values.len();
-        cow_mut(&mut self.keys, retired).push(key);
+        cow_mut(&mut self.keys, retired).push(Arc::new(key));
         self.values.push(value);
         self.hashes.push(hash);
         self.buckets.entry(hash).or_default().push(index);
@@ -2261,7 +2338,7 @@ impl<K: Clone, V> DictionaryEntries<K, V> {
 
     /// Removes and returns the entry at `index`. The bucket positions of the
     /// later entries shift down by one, so a removal is O(n).
-    fn remove(&mut self, index: usize, retired: &mut Retired<K>) -> (K, V) {
+    fn remove(&mut self, index: usize, retired: &mut Retired<Arc<K>>) -> (Arc<K>, V) {
         let key = cow_mut(&mut self.keys, retired).remove(index);
         let value = self.values.remove(index);
         let hash = self.hashes.remove(index);
@@ -2285,7 +2362,7 @@ impl<K: Clone, V> DictionaryEntries<K, V> {
 
     /// Empties the entries and returns the keys and values, for the caller to
     /// drop after it releases the lock.
-    fn take(&mut self) -> (Shared<K>, Vec<V>) {
+    fn take(&mut self) -> (Shared<Arc<K>>, Vec<V>) {
         self.hashes.clear();
         self.buckets.clear();
         (
@@ -2297,7 +2374,7 @@ impl<K: Clone, V> DictionaryEntries<K, V> {
 
 impl<K, V> DictionaryEntries<K, V> {
     /// Returns the key snapshot and the positions whose key has `hash`.
-    fn candidates(&self, hash: u64) -> (Shared<K>, Vec<usize>) {
+    fn candidates(&self, hash: u64) -> (Shared<Arc<K>>, Vec<usize>) {
         (
             Arc::clone(&self.keys),
             self.buckets.get(&hash).cloned().unwrap_or_default(),
@@ -2309,7 +2386,7 @@ impl<K, V> DictionaryEntries<K, V> {
 /// held. The key snapshot drops here, with no lock held, so a commit after
 /// the search does not copy the keys.
 fn search<K>(
-    keys: Shared<K>,
+    keys: Shared<Arc<K>>,
     candidates: Vec<usize>,
     mut matches: impl FnMut(&K) -> bool,
 ) -> Option<usize> {
@@ -2321,7 +2398,7 @@ fn search<K>(
 }
 
 /// Returns the shared key snapshot. The caller drops it with no lock held.
-fn key_snapshot<K, V>(inner: &Mutex<DictionaryEntries<K, V>>) -> Shared<K> {
+fn key_snapshot<K, V>(inner: &Mutex<DictionaryEntries<K, V>>) -> Shared<Arc<K>> {
     Arc::clone(&lock(inner).keys)
 }
 
@@ -2357,8 +2434,8 @@ fn stored_value_at<K, V>(
 fn commit_entries<K, V, R>(
     inner: &Mutex<DictionaryEntries<K, V>>,
     revision: u64,
-    write: impl FnOnce(&mut DictionaryEntries<K, V>, &mut Retired<K>) -> R,
-) -> Option<(R, Retired<K>)> {
+    write: impl FnOnce(&mut DictionaryEntries<K, V>, &mut Retired<Arc<K>>) -> R,
+) -> Option<(R, Retired<Arc<K>>)> {
     let mut inner = lock(inner);
     if inner.revision != revision {
         return None;
@@ -2501,7 +2578,8 @@ where
 
     /// Returns keys in insertion order.
     pub fn keys(&self) -> Vec<K> {
-        Vec::clone(&key_snapshot(&self.inner))
+        let keys = key_snapshot(&self.inner);
+        keys.iter().map(|key| K::clone(key)).collect()
     }
 
     fn publish(&self, action: CollectionChangeAction) {
@@ -2577,8 +2655,8 @@ impl<K1, K2, V> Default for MultiDictionaryState<K1, K2, V> {
 fn release_axis_key<K: Clone>(
     axis: &mut DictionaryEntries<K, usize>,
     slot: usize,
-    retired: &mut Retired<K>,
-) -> Option<(KeyViewChange<K>, K)> {
+    retired: &mut Retired<Arc<K>>,
+) -> Option<(KeyViewChange<K>, Arc<K>)> {
     axis.values[slot] -= 1;
     if axis.values[slot] > 0 {
         return None;
@@ -2698,13 +2776,13 @@ where
 /// pair, each distinct key whose last entry it was, and the key snapshots
 /// that the write displaced. They drop after the change is delivered (#1295).
 type RemovedEntryKeys<K1, K2> = (
-    ((K1, K2), Option<K1>, Option<K2>),
-    (Retired<(K1, K2)>, Retired<K1>, Retired<K2>),
+    (Arc<(K1, K2)>, Option<Arc<K1>>, Option<Arc<K2>>),
+    DisplacedKeys<K1, K2>,
 );
 
 /// The key snapshots that one multi-key write displaced. They drop after the
 /// change is delivered (#1295).
-type DisplacedKeys<K1, K2> = (Retired<(K1, K2)>, Retired<K1>, Retired<K2>);
+type DisplacedKeys<K1, K2> = (Retired<Arc<(K1, K2)>>, Retired<Arc<K1>>, Retired<Arc<K2>>);
 
 /// The result of one search: the revision it saw, the entry, and, for a
 /// missing entry, the distinct-key slots of both keys.
@@ -3128,13 +3206,16 @@ where
         Some(retired)
     }
 
-    /// Removes every entry and publishes one `Reset`, as every flavor's
-    /// dictionary does, even when it was already empty.
+    /// Removes every entry and publishes one `Reset`. Clearing an empty
+    /// dictionary changes nothing and publishes nothing (spec/21 §4.2).
     pub fn clear(&self) {
         let admission = self.admit();
         let removed = {
             let mut inner = lock(&self.inner);
             let state = &mut *inner;
+            if state.entries.values.is_empty() {
+                return;
+            }
             state.entries.revision = state.entries.revision.wrapping_add(1);
             state.slots.clear();
             state.ids.clear();
@@ -3166,7 +3247,10 @@ where
         };
         keys.iter()
             .zip(&values)
-            .map(|((key1, key2), value)| (key1.clone(), key2.clone(), clone_locked(value)))
+            .map(|(key, value)| {
+                let (key1, key2) = &**key;
+                (key1.clone(), key2.clone(), clone_locked(value))
+            })
             .collect()
     }
 

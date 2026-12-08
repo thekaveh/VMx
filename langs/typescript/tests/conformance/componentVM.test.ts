@@ -518,6 +518,81 @@ describe("CVM-010", () => {
 });
 
 // ---------------------------------------------------------------------------
+// CVM-012 — a failed reconstruct is reported once on the command's channel
+// ---------------------------------------------------------------------------
+
+describe("CVM-012", () => {
+  // TypeScript has no separate error channel: the hook's error leaves Execute.
+  // Returns the error that `fn` throws, or undefined when it does not throw.
+  function errorThrownBy(fn: () => void): unknown {
+    try {
+      fn();
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  }
+
+  it("a component whose onConstruct throws on its second call throws that error from reconstruct and ends Destructed", () => {
+    const hub = makeHub();
+    const disp = makeDispatcher();
+    const boom = new Error("onConstruct failed on reconstruct");
+    let constructCalls = 0;
+    const vm = ComponentVM.builder()
+      .name("v")
+      .services(hub, disp)
+      .onConstruct(() => {
+        constructCalls += 1;
+        if (constructCalls === 2) throw boom;
+      })
+      .build();
+    vm.construct();
+
+    expect(errorThrownBy(() => vm.reconstructCommand.execute())).toBe(boom);
+    expect(vm.status).toBe(ConstructionStatus.Destructed);
+  });
+
+  it("a composite whose child's onConstruct throws on its second call throws that error from the composite's reconstruct and ends Destructed", () => {
+    const hub = makeHub();
+    const disp = makeDispatcher();
+    const boom = new Error("child onConstruct failed on reconstruct");
+    let childConstructCalls = 0;
+    const child = ComponentVM.builder()
+      .name("a")
+      .services(hub, disp)
+      .onConstruct(() => {
+        childConstructCalls += 1;
+        if (childConstructCalls === 2) throw boom;
+      })
+      .build();
+    const parent = CompositeVM.builder<ComponentVM>()
+      .name("p")
+      .services(hub, disp)
+      .children(() => [child])
+      .build();
+    parent.construct();
+
+    expect(errorThrownBy(() => parent.reconstructCommand.execute())).toBe(boom);
+    expect(parent.status).toBe(ConstructionStatus.Destructed);
+  });
+
+  it("a successful reconstruct lets the command's execute return without throwing", () => {
+    const hub = makeHub();
+    const disp = makeDispatcher();
+    const vm = ComponentVM.builder()
+      .name("w")
+      .services(hub, disp)
+      .onConstruct(() => {})
+      .onDestruct(() => {})
+      .build();
+    vm.construct();
+
+    expect(errorThrownBy(() => vm.reconstructCommand.execute())).toBeUndefined();
+    expect(vm.status).toBe(ConstructionStatus.Constructed);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // VMX-006 — post-dispose isCurrent change is a silent no-op
 // ---------------------------------------------------------------------------
 

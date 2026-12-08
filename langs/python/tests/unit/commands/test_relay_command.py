@@ -43,14 +43,6 @@ def test_predicate_false_can_execute_returns_false() -> None:
     assert cmd.can_execute() is False
 
 
-def test_predicate_raises_can_execute_returns_false() -> None:
-    def boom() -> bool:
-        raise RuntimeError("predicate error")
-
-    cmd = RelayCommand.builder().predicate(boom).build()
-    assert cmd.can_execute() is False
-
-
 # ---------------------------------------------------------------------------
 # RelayCommand — execute behaviour
 # ---------------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""Conformance tests for the message hub — HUB-001 through HUB-013.
+"""Conformance tests for the message hub — HUB-001 through HUB-014.
 
 HUB-006 is fixture-driven from spec/fixtures/message-ordering.json.
 All other tests are implemented directly.
@@ -1155,3 +1155,12 @@ def test_a_batch_owners_cyclic_nested_batch_borrows(monkeypatch: pytest.MonkeyPa
     assert nested_borrowed == [True]
     assert h_log == [("o1", "B")]
     assert h3_log == [("b3", "B")]
+
+
+@pytest.mark.conformance("HUB-014")
+def test_HUB_014_development_drain_bound_reports_a_publish_cycle() -> None:
+    hub: MessageHub[PropertyChangedMessage[object]] = MessageHub(development_diagnostics=True)
+    hub.messages.subscribe(lambda message: hub.send(message))
+
+    with pytest.raises(RuntimeError, match="PropertyChangedMessage"):
+        hub.send(_make_msg("cycle"))

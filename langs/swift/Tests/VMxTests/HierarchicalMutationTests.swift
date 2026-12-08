@@ -4,7 +4,8 @@
 // Claimed IDs: HIER-010 (addChild → PropertyChangedMessage("parent") with
 // sender === child), HIER-011 (add/remove/reparent → correct
 // TreeStructureChangedMessage shapes), HIER-018 (reparentChild rejects self-
-// and ancestor-reparenting, tree unchanged, 0 TreeStructureChangedMessages).
+// and ancestor-reparenting, tree unchanged, 0 TreeStructureChangedMessages),
+// HIER-049 (structure messages follow the order of the tree changes).
 //
 // Ported from the TypeScript HIER-010/011 blocks
 // (tests/conformance/hier-001-to-014-hierarchical-vm.test.ts) and the
@@ -24,6 +25,26 @@ private struct MyModel {
 }
 
 private final class MyNode: HierarchicalVM<MyModel, MyNode> {}
+
+/// Records, in publish order, the structure messages a hub carries (from
+/// `receiver` only, when one is given) and every Parent PropertyChangedMessage.
+private final class StructureRecorder {
+    var structure: [TreeStructureChangedMessage] = []
+    var parents: [PropertyChangedMessage] = []
+    var bag = Set<AnyCancellable>()
+
+    init(hub: MessageHub, receiver: AnyObject? = nil) {
+        hub.messages.sink { msg in
+            if let m = msg as? TreeStructureChangedMessage,
+               receiver == nil || m.sender === receiver {
+                self.structure.append(m)
+            }
+            if let m = msg as? PropertyChangedMessage, m.propertyName == "parent" {
+                self.parents.append(m)
+            }
+        }.store(in: &bag)
+    }
+}
 
 // ── Test class ───────────────────────────────────────────────────────────────
 
@@ -136,6 +157,156 @@ final class HierarchicalMutationTests: XCTestCase {
         XCTAssertTrue(repMsg.sender === newParent, "repMsg.sender should be newParent")
         XCTAssertTrue(repMsg.affected === child, "repMsg.affected should be child")
         XCTAssertEqual(repMsg.index, -1)
+    }
+
+    /// Replays `messages` on `before` as a mirror does (Added inserts at Index,
+    /// Removed deletes at Index, Reparented appends), then asserts the mirror
+    /// equals `receiver.children`. An index outside the list fails the test and
+    /// names every message.
+    private func assertMirrorMatchesChildren(
+        _ receiver: MyNode,
+        before: [MyNode],
+        messages: [TreeStructureChangedMessage],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let trace = messages
+            .map { "\($0.change)(\($0.index))" }
+            .joined(separator: ", ")
+        var mirror = before.map { ObjectIdentifier($0) }
+        for m in messages {
+            let id = ObjectIdentifier(m.affected)
+            switch m.change {
+            case .added where m.index >= 0 && m.index <= mirror.count:
+                mirror.insert(id, at: m.index)
+            case .removed where m.index >= 0 && m.index < mirror.count:
+                mirror.remove(at: m.index)
+            case .reparented:
+                mirror.append(id)
+            default:
+                XCTFail("index \(m.index) is out of range for \(m.change); messages: [\(trace)]",
+                    file: file, line: line)
+                return
+            }
+        }
+        XCTAssertEqual(mirror, receiver.children.map { ObjectIdentifier($0) },
+            "messages: [\(trace)]", file: file, line: line)
+    }
+
+    /// HIER-049 — structure messages follow the order of the tree changes.
+    /// Add case: a Parent subscriber of the moved child removes it during addChild.
+    func testHier049AddCaseParentSubscriberRemovesTheChild() {
+        let hub = MessageHub()
+        let root = makeNode(hub, name: "root")
+        let child = makeNode(hub, name: "child")
+        let recorder = StructureRecorder(hub: hub, receiver: root)
+        hub.messages.sink { msg in
+            guard let m = msg as? PropertyChangedMessage, m.propertyName == "parent",
+                  m.sender === child, child.parent === root else { return }
+            root.removeChild(child)
+        }.store(in: &recorder.bag)
+
+        let before = root.children
+        root.addChild(child)
+
+        assertMirrorMatchesChildren(root, before: before, messages: recorder.structure)
+        XCTAssertEqual(recorder.structure.count, 2, "Added, then the nested Removed")
+        XCTAssertEqual(recorder.parents.count, 2, "the add's Parent message, then the nested one")
+    }
+
+    /// HIER-049 — structure messages follow the order of the tree changes.
+    /// Remove case: a Parent subscriber of the removed child adds another node during removeChild.
+    func testHier049RemoveCaseParentSubscriberAddsANode() {
+        let hub = MessageHub()
+        let root = makeNode(hub, name: "root")
+        let a = makeNode(hub, name: "a")
+        let b = makeNode(hub, name: "b")
+        let c = makeNode(hub, name: "c")
+        let d = makeNode(hub, name: "d")
+        root.addChild(a)
+        root.addChild(b)
+        root.addChild(c)
+        let recorder = StructureRecorder(hub: hub, receiver: root)
+        hub.messages.sink { msg in
+            guard let m = msg as? PropertyChangedMessage, m.propertyName == "parent",
+                  m.sender === a, a.parent == nil else { return }
+            root.addChild(d)
+        }.store(in: &recorder.bag)
+
+        let before = root.children
+        root.removeChild(a)
+
+        assertMirrorMatchesChildren(root, before: before, messages: recorder.structure)
+        XCTAssertEqual(recorder.structure.count, 2, "Removed a, then the nested Added d")
+        XCTAssertEqual(recorder.parents.count, 2, "a's Parent message, then d's")
+    }
+
+    /// HIER-049 — structure messages follow the order of the tree changes.
+    /// Reparent case: a Parent subscriber of the moved child adds another node to the receiver.
+    func testHier049ReparentCaseParentSubscriberAddsANodeToTheReceiver() throws {
+        let hub = MessageHub()
+        let oldParent = makeNode(hub, name: "old")
+        let receiver = makeNode(hub, name: "new")
+        let x = makeNode(hub, name: "x")
+        let e = makeNode(hub, name: "e")
+        oldParent.addChild(x)
+        let recorder = StructureRecorder(hub: hub, receiver: receiver)
+        hub.messages.sink { msg in
+            guard let m = msg as? PropertyChangedMessage, m.propertyName == "parent",
+                  m.sender === x, x.parent === receiver, e.parent == nil else { return }
+            receiver.addChild(e)
+        }.store(in: &recorder.bag)
+
+        let before = receiver.children
+        try receiver.reparentChild(x)
+
+        assertMirrorMatchesChildren(receiver, before: before, messages: recorder.structure)
+        XCTAssertEqual(recorder.structure.count, 2, "Reparented x, then the nested Added e")
+        XCTAssertEqual(recorder.parents.count, 2, "x's Parent message, then e's")
+    }
+
+    /// HIER-049 — structure messages follow the order of the tree changes.
+    /// Add case with the child on a second hub: the child's Parent subscriber removes it.
+    func testHier049AddCaseWithTheChildOnASecondHub() {
+        let parentHub = MessageHub()
+        let childHub = MessageHub()
+        let root = makeNode(parentHub, name: "root")
+        let child = makeNode(childHub, name: "child")
+        let structure = StructureRecorder(hub: parentHub, receiver: root)
+        let parents = StructureRecorder(hub: childHub)
+        childHub.messages.sink { msg in
+            guard let m = msg as? PropertyChangedMessage, m.propertyName == "parent",
+                  m.sender === child, child.parent === root else { return }
+            root.removeChild(child)
+        }.store(in: &parents.bag)
+
+        let before = root.children
+        root.addChild(child)
+
+        assertMirrorMatchesChildren(root, before: before, messages: structure.structure)
+        XCTAssertEqual(structure.structure.count, 2, "Added, then the nested Removed")
+        XCTAssertEqual(parents.parents.count, 2, "the add's Parent message, then the nested one")
+    }
+
+    /// HIER-049 — without re-entry, each plain structural call sends one structure
+    /// message and one Parent message.
+    func testHier049PlainCallsSendOneStructureAndOneParentMessage() throws {
+        let hub = MessageHub()
+        let first = makeNode(hub, name: "first")
+        let second = makeNode(hub, name: "second")
+        let child = makeNode(hub, name: "child")
+        let recorder = StructureRecorder(hub: hub)
+
+        func runAlone(_ call: () throws -> Void) throws {
+            recorder.structure.removeAll()
+            recorder.parents.removeAll()
+            try call()
+            XCTAssertEqual(recorder.structure.count, 1, "one structure message per call")
+            XCTAssertEqual(recorder.parents.count, 1, "one Parent message per call")
+        }
+        try runAlone { first.addChild(child) }
+        try runAlone { try second.reparentChild(child) }
+        try runAlone { second.removeChild(child) }
     }
 
     /// HIER-018 — reparentChild rejects self- and ancestor-reparenting:

@@ -38,13 +38,23 @@ from reactivex.subject import Subject
 
 from vmx._asyncio_runner import ScheduledRun, post_to_loop, submit_background
 from vmx._disposal import _run_disposal_steps
-from vmx._subscriber_failures import FanOutSubject
+from vmx._subscriber_failures import FanOutSubject, log_stream_fed_failure
+from vmx.commands.relay_command import _log_trigger_failure
 
 TEmission = TypeVar("TEmission")
 
 _logger = logging.getLogger(__name__)
 
 CancellationOrigin = Literal["command", "external"]
+
+
+async def _wait_for_body(inner: asyncio.Task[None]) -> None:
+    """Wait until the body ends; forward each further cancellation to it."""
+    while not inner.done():
+        try:
+            await asyncio.wait((inner,))
+        except asyncio.CancelledError:
+            inner.cancel()
 
 
 class _ExecutionWaiter(asyncio.Future[None]):
@@ -202,9 +212,10 @@ class AsyncRelayCommand:
         first_error: tuple[BaseException, TracebackType | None] | None = None
         try:
             if not start_notified:
-                self.raise_can_execute_changed()
+                self._raise_start_notification()
+            inner: asyncio.Task[None] | None = None
             try:
-                inner: asyncio.Task[None] = asyncio.ensure_future(task_factory())
+                inner = asyncio.ensure_future(task_factory())
                 with self._gate:
                     self._current_task = inner
                     self._current_loop = asyncio.get_running_loop()
@@ -213,6 +224,10 @@ class AsyncRelayCommand:
                     inner.cancel()
                 await _ExecutionWaiter(inner, self._mark_external_cancellation)
             except asyncio.CancelledError:
+                # The body is still running when the awaiter is cancelled from
+                # outside. Wait for it to end before the flag clears (ADR-0267).
+                if inner is not None:
+                    await _wait_for_body(inner)
                 # Non-throwing default (DIA-007 alignment): swallow only the
                 # cancellation WE requested via cancel(); re-raise an external one so
                 # asyncio cancellation semantics are preserved.
@@ -255,7 +270,7 @@ class AsyncRelayCommand:
         # The start notification goes out with the flag flip, before the task
         # is scheduled, so observers see is_executing and the event together.
         try:
-            self.raise_can_execute_changed()
+            self._raise_start_notification()
         except BaseException:
             # No run was scheduled: release the admission so the command is
             # not left executing with nothing to clear it, and tell the
@@ -406,6 +421,21 @@ class AsyncRelayCommand:
             self._can_execute_changed_delivery_gate,
         )
 
+    def _raise_start_notification(self) -> None:
+        """Raise the execution-start ``can_execute_changed`` (stream-fed, ADR-0276).
+
+        A failing observer is logged and the run still starts (spec/03 §3.6).
+        """
+        try:
+            self.raise_can_execute_changed()
+        except Exception:
+            log_stream_fed_failure(
+                _logger,
+                "AsyncRelayCommand.execution_start",
+                "can_execute_changed handler raised on the execution-start notification; "
+                "isolating per ADR-0276",
+            )
+
     def _raise_from_trigger(self) -> None:
         """Raise ``can_execute_changed`` for a trigger emission (stream-fed).
 
@@ -415,9 +445,7 @@ class AsyncRelayCommand:
         try:
             self.raise_can_execute_changed()
         except Exception:
-            _logger.exception(
-                "can_execute_changed handler raised on a trigger emission; isolating per ADR-0191"
-            )
+            _log_trigger_failure(_logger, "AsyncRelayCommand.can_execute_changed")
 
     def dispose(self) -> None:
         """Cancel any in-flight task, release subscriptions, complete the subjects.

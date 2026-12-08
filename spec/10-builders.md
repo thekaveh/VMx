@@ -1,6 +1,6 @@
 # 10 — Builders
 
-Every VMx VM and command can be constructed via a fluent immutable builder. This
+Every VMx VM and command can be constructed via a fluent immutable builder, except the types that their chapters name as constructor-only, such as `AsyncResourceVM` (chapter 23 §3). This
 document describes the shared builder semantics; specific builder fields are
 documented in each VM's spec file. The common leaf/container VMs additionally
 offer a positional-options construction form (§7) as an additive shortcut over the
@@ -51,6 +51,7 @@ The one exception is additive setters like `Triggers` on `RelayCommand` — see
 | `AggregateVMN`                                                                 | additionally: every `ComponentI` factory for `I = 1..N`                                                                         |
 | `FormVM<TM>`                                                                   | `Initial(TM)`, `Persister(Func<TM, Task>)` (the typed `IFormPersister<TM>` overload is offered via a Wither in C#)              |
 | `HierarchicalVM<M, VM>`                                                        | `Model(M)`, `ChildrenFactory(self -> children)`, `Services(IMessageHub, IDispatcher)`                                           |
+| `AsyncResourceVM<T>`                                                           | no builder; constructor-only (chapter 23 §3)                                                                                    |
 | `RelayCommand`, `RelayCommand<T>`                                              | (no required fields; a no-op command is valid)                                                                                  |
 
 If a required field is missing, `Build()` raises a `BuilderValidationError`

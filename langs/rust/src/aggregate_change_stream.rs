@@ -1,3 +1,7 @@
+//! Aggregate change stream over a live membership source.
+//!
+//! Spec: `spec/21-collections.md`; ADR-0098.
+
 use super::{
     catch_unwind, lock, resume_unwind, Arc, AssertUnwindSafe, AtomicBool, BTreeMap, ComponentVm,
     CompositeVm, Dispatcher, GroupVm, Hash, HashMap, KeyedServicedObservableCollection, Message,

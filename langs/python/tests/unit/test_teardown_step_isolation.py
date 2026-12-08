@@ -270,7 +270,7 @@ def _group_vm() -> GroupVM[ComponentVM]:
 
 def _composite_vm_of() -> Any:
     return _constructed(
-        CompositeVMOfBuilder()
+        CompositeVMOfBuilder[str, ComponentVM]()
         .name("composite-of")
         .services(NULL_MESSAGE_HUB, NULL_DISPATCHER)
         .children_models(lambda: ["a"])

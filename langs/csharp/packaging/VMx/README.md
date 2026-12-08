@@ -41,9 +41,9 @@ note.Construct();
 
 ## 2. Documentation
 
-- [Getting started with C#](https://github.com/thekaveh/VMx/blob/main/docs/content/getting-started/csharp.md)
-- [Installation](https://github.com/thekaveh/VMx/blob/main/docs/content/installation.md)
-- [Documentation](https://github.com/thekaveh/VMx/tree/main/docs/content)
+- [Getting started with C#](https://thekaveh.github.io/VMx/getting-started/csharp/)
+- [Installation](https://thekaveh.github.io/VMx/installation/)
+- [Documentation](https://thekaveh.github.io/VMx/)
 - [Changelog](https://github.com/thekaveh/VMx/blob/main/langs/csharp/CHANGELOG.md)
 - [Source and issues](https://github.com/thekaveh/VMx)
 

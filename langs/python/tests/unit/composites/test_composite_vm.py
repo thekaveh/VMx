@@ -33,7 +33,7 @@ from vmx.services.message_hub import MessageHub
 # ---------------------------------------------------------------------------
 
 
-def _hub() -> MessageHub[object]:
+def _hub() -> MessageHub:
     return MessageHub()
 
 
@@ -44,9 +44,9 @@ def _dispatcher() -> RxDispatcher:
 def _build_composite(
     name: str = "comp",
     async_selection: bool = False,
-    hub: MessageHub[object] | None = None,
+    hub: MessageHub | None = None,
     dispatcher: object | None = None,
-) -> tuple[CompositeVM[ComponentVM], MessageHub[object]]:
+) -> tuple[CompositeVM[ComponentVM], MessageHub]:
     h = hub if hub is not None else _hub()
     disp = dispatcher if dispatcher is not None else _dispatcher()
     vm: CompositeVM[ComponentVM] = (
@@ -1174,3 +1174,41 @@ def test_clear_resets_current_child_state() -> None:
 
     assert comp.current is None
     assert child.is_current is False
+
+
+def test_failed_destruct_hook_keeps_the_destruct_clear() -> None:
+    """A failed destruct rolls back Status only; Current stays null (spec/06 §5, #2340)."""
+    hub = _hub()
+    disp = _dispatcher()
+    children = [_build_child(name, hub=hub, dispatcher=disp) for name in ("a", "b")]
+    observed: list[ComponentVM | None] = []
+    fail = [True]
+
+    def on_destruct() -> None:
+        if fail[0]:
+            raise RuntimeError("destruct hook failed")
+
+    composite: CompositeVM[ComponentVM] = (
+        CompositeVMBuilder()
+        .name("composite")
+        .services(hub, disp)
+        .children(lambda: children)
+        .on_destruct(on_destruct)
+        .on_current_changed(observed.append)
+        .build()
+    )
+    composite.construct()
+    composite.current = children[0]
+
+    with pytest.raises(RuntimeError, match="destruct hook failed"):
+        composite.destruct()
+
+    assert composite.status is ConstructionStatus.CONSTRUCTED
+    assert composite.current is None
+    assert not children[0].is_current
+    assert observed == [children[0], None]
+
+    fail[0] = False
+    composite.destruct()
+    assert composite.status is ConstructionStatus.DESTRUCTED
+    assert composite.current is None

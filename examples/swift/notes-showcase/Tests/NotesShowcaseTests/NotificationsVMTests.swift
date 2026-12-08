@@ -104,7 +104,7 @@ final class NotificationsVMTests: XCTestCase {
     // MARK: - Delivery racing disposal
 
     func testDeliveryHeldAcrossDisposeLeavesVisibleEmpty() throws {
-        // `publishNotification` posts from a Task, so with an inline dispatcher
+        // A post from a `Task`, so with an inline dispatcher
         // a pending snapshot can reach the VM on another thread while it is
         // disposed (#547). That late delivery must change nothing.
         let dispatcher = GatedDispatcher()

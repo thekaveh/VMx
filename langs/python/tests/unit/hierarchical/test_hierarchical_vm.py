@@ -319,7 +319,12 @@ class TestDisposedNodeRefusal:
         _ = old.children
         old.dispose()
         calls: list[Node] = []
-        receiver = Node(children_factory=lambda node: calls.append(node) or [], hub=hub)
+
+        def _record_receiver_children(node: Node) -> list[Node]:
+            calls.append(node)
+            return []
+
+        receiver = Node(children_factory=_record_receiver_children, hub=hub)
 
         with pytest.raises(RuntimeError):
             receiver.add_child(child)
@@ -349,7 +354,12 @@ class TestDisposedNodeRefusal:
         self,
     ) -> None:
         calls: list[Node] = []
-        node = Node(children_factory=lambda vm: calls.append(vm) or [])
+
+        def _record_children(vm: Node) -> list[Node]:
+            calls.append(vm)
+            return []
+
+        node = Node(children_factory=_record_children)
         node.dispose()
 
         with pytest.raises(RuntimeError):
@@ -396,6 +406,11 @@ def _cycle_refusal(child: str, receiver: str) -> str:
     )
 
 
+def _as_node(vm: object) -> Node:
+    assert isinstance(vm, Node)
+    return vm
+
+
 def _deep_chain(levels: int, hub: MessageHub[Any], dispatcher: RxDispatcher) -> Node:
     """A chain of ``levels`` nodes. Children come from factories, so building the
     chain does not touch the path caches."""
@@ -414,7 +429,7 @@ def test_deep_chain_walks_find_and_depth_do_not_recurse() -> None:
     dispatcher = RxDispatcher.immediate()
     root = _deep_chain(DEEP_CHAIN_LEVELS, hub, dispatcher)
 
-    nodes = list(walk(root))
+    nodes: list[Node] = [_as_node(vm) for vm in walk(root)]
     last = nodes[-1]
 
     assert len(nodes) == DEEP_CHAIN_LEVELS
@@ -469,7 +484,7 @@ def test_deep_chain_move_stamps_the_new_tree_root_on_its_subtree() -> None:
     hub = make_hub()
     dispatcher = RxDispatcher.immediate()
     root = _deep_chain(DEEP_CHAIN_LEVELS, hub, dispatcher)
-    nodes = list(walk(root))
+    nodes: list[Node] = [_as_node(vm) for vm in walk(root)]
     middle, last = nodes[DEEP_CHAIN_LEVELS // 2], nodes[-1]
     new_root = Node(hub=hub, dispatcher=dispatcher, name="new-root")
 
@@ -501,7 +516,7 @@ def test_deep_chain_refuses_an_ancestor_under_a_descendant() -> None:
     hub = make_hub()
     dispatcher = RxDispatcher.immediate()
     root = _deep_chain(DEEP_CHAIN_LEVELS, hub, dispatcher)
-    nodes = list(walk(root))
+    nodes: list[Node] = [_as_node(vm) for vm in walk(root)]
     middle, last = nodes[DEEP_CHAIN_LEVELS // 2], nodes[-1]
     parent_of_middle = middle.parent
 
@@ -516,7 +531,7 @@ def test_deep_chain_moves_within_one_tree_to_another_branch() -> None:
     hub = make_hub()
     dispatcher = RxDispatcher.immediate()
     root = _deep_chain(DEEP_CHAIN_LEVELS, hub, dispatcher)
-    nodes = list(walk(root))
+    nodes: list[Node] = [_as_node(vm) for vm in walk(root)]
     branch_tail, last = nodes[-2], nodes[-1]
 
     # Same tree, and nodes[1] is not inside branch_tail, so the move is legal.
@@ -547,7 +562,7 @@ def test_deep_chain_factory_returning_a_parented_ancestor_is_refused() -> None:
     hub = make_hub()
     dispatcher = RxDispatcher.immediate()
     root = _deep_chain(DEEP_CHAIN_LEVELS, hub, dispatcher)
-    nodes = list(walk(root))
+    nodes: list[Node] = [_as_node(vm) for vm in walk(root)]
     middle, last = nodes[DEEP_CHAIN_LEVELS // 2], nodes[-1]
     parent_of_middle = middle.parent
     tail = Node(children_factory=lambda _: [middle], hub=hub, dispatcher=dispatcher, name="tail")

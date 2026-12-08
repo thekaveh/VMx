@@ -33,7 +33,7 @@ from vmx.services.message_hub import MessageHub
 # ---------------------------------------------------------------------------
 
 
-def _hub() -> MessageHub[object]:
+def _hub() -> MessageHub:
     return MessageHub()
 
 
@@ -41,7 +41,7 @@ def _dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def _build_vm(name: str = "vm1") -> tuple[object, MessageHub[object]]:
+def _build_vm(name: str = "vm1") -> tuple[object, MessageHub]:
     """Return (ComponentVM, hub)."""
     hub = _hub()
     dispatcher = _dispatcher()
@@ -52,7 +52,7 @@ def _build_vm(name: str = "vm1") -> tuple[object, MessageHub[object]]:
 def _build_vm_of(
     name: str = "vm1",
     model: object = "m1",
-) -> tuple[object, MessageHub[object]]:
+) -> tuple[object, MessageHub]:
     """Return (ComponentVMOf, hub)."""
     hub = _hub()
     dispatcher = _dispatcher()
@@ -60,7 +60,7 @@ def _build_vm_of(
     return vm, hub
 
 
-def _status_messages(hub: MessageHub[object]) -> list[ConstructionStatusChangedMessage]:
+def _status_messages(hub: MessageHub) -> list[ConstructionStatusChangedMessage]:
     """Subscribe and return a list that accumulates ConstructionStatusChangedMessages."""
     collected: list[ConstructionStatusChangedMessage] = []
     hub.messages.subscribe(
@@ -69,7 +69,7 @@ def _status_messages(hub: MessageHub[object]) -> list[ConstructionStatusChangedM
     return collected
 
 
-def _prop_messages(hub: MessageHub[object]) -> list[PropertyChangedMessage]:
+def _prop_messages(hub: MessageHub) -> list[PropertyChangedMessage]:
     """Subscribe and return a list that accumulates PropertyChangedMessages."""
     collected: list[PropertyChangedMessage] = []
     hub.messages.subscribe(
@@ -252,7 +252,7 @@ def test_CVM_006_select_command_predicate() -> None:
 
 
 class _NotificationProbeVM(_ComponentVMBase):
-    def __init__(self, hub: MessageHub[object]) -> None:
+    def __init__(self, hub: MessageHub) -> None:
         super().__init__(name="probe", hint="", hub=hub, dispatcher=_dispatcher())
         self._value = 0
 
@@ -306,7 +306,7 @@ def test_notification_helper_preserves_hub_failure_before_local_failure() -> Non
 
     trace: list[str] = []
 
-    class ThrowingHub(MessageHub[object]):
+    class ThrowingHub(MessageHub):
         def send(self, message: object) -> None:
             trace.append("hub")
             raise HubFailureError("hub-first")

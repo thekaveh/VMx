@@ -46,6 +46,11 @@ private final class SnapshotRecorder {
     }
 }
 
+/// Records the property names a VM raises, in order. Reference type for `sink` captures.
+private final class NameLog {
+    var names: [String] = []
+}
+
 // MARK: - Tests
 
 final class NotificationHubTests: XCTestCase {
@@ -247,4 +252,165 @@ final class NotificationHubTests: XCTestCase {
         hub.resolve(posted, .approve)
         _ = await t.value
     }
+
+    // MARK: NOTIF-022
+
+    /// NOTIF-022 — every Pending subscriber gets the same snapshots in order; none is dropped.
+    func testNotif022PendingSnapshotsReachEverySubscriber() async {
+        let hub = NotificationHub()
+        let n1 = Notif(type: .notification, message: "n1")
+        let n2 = Notif(type: .notification, message: "n2")
+        let s0 = SnapshotRecorder()
+        let s3 = SnapshotRecorder()
+        var cancellables = Set<AnyCancellable>()
+        let sawPair = expectation(description: "NOTIF-022: S3 sees n1 and n2")
+        sawPair.assertForOverFulfill = false
+
+        hub.pending.sink { s0.append($0) }.store(in: &cancellables)
+        hub.pending.sink { snapshot in
+            s3.append(snapshot)
+            if snapshot.count == 2 { sawPair.fulfill() }
+        }.store(in: &cancellables)
+
+        let t1 = Task { await hub.post(n1) }
+        let t2 = Task { await hub.post(n2) }
+        await fulfillment(of: [sawPair], timeout: hangGuard)
+
+        XCTAssertEqual(
+            s0.snapshots.map { $0.count },
+            s3.snapshots.map { $0.count },
+            "NOTIF-022: both subscribers receive the same snapshots in the same order"
+        )
+        hub.resolve(n1, .approve)
+        hub.resolve(n2, .approve)
+        _ = await t1.value
+        _ = await t2.value
+    }
+
+    /// Posts `n` in a task and returns once `n` is in the pending snapshot, so its
+    /// waiter is registered before any later resolve or dispose.
+    private func postRegistered(_ hub: NotificationHub, _ n: Notif) async -> Task<NotificationReaction, Never> {
+        let registered = expectation(description: "NOTIF-023: \(n.message) is pending")
+        registered.assertForOverFulfill = false
+        var cancellables = Set<AnyCancellable>()
+        hub.pending
+            .sink { snapshot in
+                if snapshot.contains(where: { $0 === n }) { registered.fulfill() }
+            }
+            .store(in: &cancellables)
+        let task = Task { await hub.post(n) }
+        await fulfillment(of: [registered], timeout: hangGuard)
+        return task
+    }
+
+    // MARK: NOTIF-023
+
+    /// NOTIF-023 — with non-failing Pending subscribers, Resolve delivers the empty list to the
+    /// later subscriber and completes the Post waiter with approve; a ConfirmationVM approve
+    /// raises the IsResolved change; and hub dispose completes an open waiter with pending.
+    func testNotif023PendingTimelineWithNonFailingSubscribers() async {
+        let hub = NotificationHub()
+        let s0 = SnapshotRecorder()
+        let s3 = SnapshotRecorder()
+        var cancellables = Set<AnyCancellable>()
+        hub.pending.sink { s0.append($0) }.store(in: &cancellables)
+        hub.pending.sink { s3.append($0) }.store(in: &cancellables)
+
+        let n1 = Notif(type: .notification, message: "n1")
+        let post1 = await postRegistered(hub, n1)
+        hub.resolve(n1, .approve)
+        XCTAssertEqual(s0.snapshots.last?.isEmpty, true,
+                       "NOTIF-023: the first subscriber receives the empty list")
+        XCTAssertEqual(s3.snapshots.last?.isEmpty, true,
+                       "NOTIF-023: the later subscriber receives the empty list")
+        let reaction1 = await post1.value
+        XCTAssertEqual(reaction1, .approve,
+                       "NOTIF-023: the Post waiter completes with approve")
+
+        let nC = Notif(type: .confirmation, message: "confirm")
+        let postC = await postRegistered(hub, nC)
+        let names = NameLog()
+        let confirmation = ConfirmationVM(notification: nC, hub: hub, scheduler: VirtualTimeScheduler())
+        confirmation.propertyChanged
+            .sink { names.names.append($0) }
+            .store(in: &cancellables)
+        confirmation.approveCommand.execute()
+        XCTAssertTrue(confirmation.isResolved)
+        XCTAssertTrue(names.names.contains("isResolved"),
+                      "NOTIF-023: the ConfirmationVM approve raises the IsResolved change")
+        let reactionC = await postC.value
+        XCTAssertEqual(reactionC, .approve,
+                       "NOTIF-023: the confirmation's waiter completes with approve")
+        confirmation.dispose()
+
+        let nOpen = Notif(type: .notification, message: "open")
+        let postOpen = await postRegistered(hub, nOpen)
+        hub.dispose()
+        let reactionOpen = await postOpen.value
+        XCTAssertEqual(reactionOpen, .pending,
+                       "NOTIF-023: hub dispose completes the open waiter with pending")
+        cancellables.removeAll()
+    }
+
+    // MARK: postWithoutWaiting (ADR-0300)
+
+    func testPostWithoutWaitingEnqueuesBeforeReturn() {
+        let hub = NotificationHub()
+        let n = Notif(type: .notification, message: "info")
+        let recorder = SnapshotRecorder()
+        var cancellables = Set<AnyCancellable>()
+        hub.pending.sink { recorder.append($0) }.store(in: &cancellables)
+
+        hub.postWithoutWaiting(n)
+        XCTAssertTrue(recorder.snapshots.last?.contains(where: { $0 === n }) ?? false,
+                      "postWithoutWaiting: n is pending before the call returns")
+
+        hub.resolve(n, .approve)
+        XCTAssertEqual(recorder.snapshots.last?.count, 0,
+                       "resolve removes a notification posted without waiting")
+        cancellables.removeAll()
+    }
+
+    func testPostWithoutWaitingTwiceKeepsOneEntry() {
+        let hub = NotificationHub()
+        let n = Notif(type: .notification, message: "info")
+        let recorder = SnapshotRecorder()
+        var cancellables = Set<AnyCancellable>()
+        hub.pending.sink { recorder.append($0) }.store(in: &cancellables)
+
+        hub.postWithoutWaiting(n)
+        hub.postWithoutWaiting(n)
+        XCTAssertEqual(recorder.snapshots.last?.count, 1,
+                       "a second post of a pending notification keeps one entry")
+        cancellables.removeAll()
+    }
+
+    func testPostWithoutWaitingAfterDisposeEnqueuesNothing() {
+        let counter = WithoutWaitingCounter()
+        let hub = NotificationHub(beforeDeliveryDrain: {},
+                                  afterDeliveryEnqueued: { counter.value += 1 })
+        hub.dispose()
+        let before = counter.value
+
+        hub.postWithoutWaiting(Notif(type: .notification, message: "late"))
+        XCTAssertEqual(counter.value, before,
+                       "a call after dispose enqueues nothing")
+    }
+
+    func testNullHubPostWithoutWaitingEmitsNothing() {
+        let hub = NullNotificationHub()
+        let recorder = SnapshotRecorder()
+        var cancellables = Set<AnyCancellable>()
+        hub.pending.sink { recorder.append($0) }.store(in: &cancellables)
+
+        hub.postWithoutWaiting(Notif(type: .notification, message: "info"))
+        XCTAssertTrue(recorder.snapshots.allSatisfy { $0.isEmpty },
+                      "the null hub never has pending notifications")
+        cancellables.removeAll()
+    }
+}
+
+/// Counts delivery enqueues for the post-after-dispose test.
+private final class WithoutWaitingCounter {
+    var value = 0
 }

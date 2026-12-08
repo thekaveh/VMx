@@ -2,7 +2,7 @@
 // Conformance-level tests live in tests/conformance/compositeVM.test.ts.
 
 import { describe, expect, it } from "vitest";
-import { ComponentVM, CompositeVM, MessageHub } from "../../src/index.js";
+import { ComponentVM, CompositeVM, ConstructionStatus, MessageHub } from "../../src/index.js";
 import { makeDispatcher, makeHub } from "../support/helpers.js";
 
 function makeChild(hub: MessageHub, name: string): ComponentVM {
@@ -273,5 +273,36 @@ describe("CompositeVM – a null child in the selection calls (#1467)", () => {
     composite.current = a;
     expect(() => composite.deselectComponent(undef)).toThrow(/not the current selection/);
     expect(composite.current).toBe(a);
+  });
+});
+
+describe("CompositeVM – failed destruct hook", () => {
+  it("rolls Status back to Constructed and keeps Current null (spec/06 §5, #2340)", () => {
+    const hub = makeHub();
+    const children = [makeChild(hub, "a"), makeChild(hub, "b")];
+    const observed: (ComponentVM | null)[] = [];
+    let fail = true;
+    const composite = CompositeVM.builder<ComponentVM>()
+      .name("c")
+      .services(hub, makeDispatcher())
+      .children(() => children)
+      .onDestruct(() => {
+        if (fail) throw new Error("destruct hook failed");
+      })
+      .onCurrentChanged((vm) => observed.push(vm))
+      .build();
+    composite.construct();
+    composite.current = children[0]!;
+
+    expect(() => composite.destruct()).toThrow("destruct hook failed");
+    expect(composite.status).toBe(ConstructionStatus.Constructed);
+    expect(composite.current).toBeNull();
+    expect(children[0]!.isCurrent).toBe(false);
+    expect(observed).toEqual([children[0], null]);
+
+    fail = false;
+    composite.destruct();
+    expect(composite.status).toBe(ConstructionStatus.Destructed);
+    expect(composite.current).toBeNull();
   });
 });

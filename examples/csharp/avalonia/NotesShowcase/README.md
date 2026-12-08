@@ -35,8 +35,8 @@ selects the first one.
 
 The model, VM, shared-scenario, and headless view tests live under
 [`examples/csharp/avalonia/NotesShowcase.Tests/`](../NotesShowcase.Tests/).
-The test project targets `net9.0`, so it needs a .NET 9 or later SDK and the
-.NET 9 runtime. Run the tests from the repository root:
+The test project targets `net10.0`, so it needs the .NET 10 SDK, which carries
+the .NET 10 runtime. Run the tests from the repository root:
 
 ```bash
 dotnet test examples/csharp/avalonia/NotesShowcase.Tests

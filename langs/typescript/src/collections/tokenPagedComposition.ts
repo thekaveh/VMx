@@ -25,6 +25,9 @@ export interface TokenPagedCompositionOptions<TVM> {
   readonly pagesEqual?: (left: readonly TVM[], right: readonly TVM[]) => boolean;
 }
 
+/**
+ * The caller owns the items: the composition never disposes an item (spec 21 §6.2, ADR-0273).
+ */
 export class TokenPagedComposition<TVM, TToken> {
   readonly #fetchNext: (token: TToken | null) => Promise<TokenPage<TVM, TToken>>;
   readonly #autoConstructOnAdd: boolean;
@@ -101,7 +104,13 @@ export class TokenPagedComposition<TVM, TToken> {
     this.#items.push(...page.items);
     this.#currentToken = page.nextToken;
     this.#loadedOnce = true;
-    this.#notifyReset();
+    // An empty page does not mutate the accumulator: no collection event, only
+    // the property notifications (spec 21 §6.2, ADR-0287).
+    if (page.items.length === 0) {
+      this.#notifyProperties();
+    } else {
+      this.#notifyReset();
+    }
   }
 
   async #refresh(): Promise<void> {

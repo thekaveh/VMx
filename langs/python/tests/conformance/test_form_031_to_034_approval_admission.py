@@ -764,11 +764,10 @@ async def test_dispose_from_admission_notification_skips_persister() -> None:
     assert form.snapshot == Model("initial")
 
 
-async def test_failing_admission_observer_does_not_wedge_the_form() -> None:
+async def test_failing_admission_observer_runs_the_persister_and_does_not_wedge_the_form() -> None:
     persister = GatedPersister()
     form = FormVM(Model("initial"), persister)
-    boom = RuntimeError("observer failed")
-    failures = [boom]
+    failures = [RuntimeError("observer failed")]
 
     def fail_once(_: None) -> None:
         if failures:
@@ -776,26 +775,20 @@ async def test_failing_admission_observer_does_not_wedge_the_form() -> None:
 
     form.approve_command.can_execute_changed.subscribe(fail_once)
 
-    with pytest.raises(RuntimeError) as raised:
-        await asyncio.wait_for(form.approve_async(), HANG_GUARD)
-    assert raised.value is boom
-    assert persister.calls == []
-    assert form.approve_command.can_execute()
-
     approval = asyncio.create_task(form.approve_async())
     await persister.wait_entered(1)
     persister.release(0)
     await asyncio.wait_for(approval, HANG_GUARD)
     assert persister.calls == [Model("initial")]
+    assert form.approve_command.can_execute()
 
 
-async def test_failing_admission_observer_releases_earlier_observers() -> None:
-    # #732: observers that saw the admission's False also see the release.
+async def test_failing_admission_observer_does_not_stop_later_observers_or_the_persister() -> None:
+    # #732 / #1909: the earlier observer sees the admission and the completion.
     persister = GatedPersister()
     form = FormVM(Model("initial"), persister)
-    boom = RuntimeError("observer failed")
     seen: list[bool] = []
-    failures = [boom]
+    failures = [RuntimeError("observer failed")]
     form.approve_command.can_execute_changed.subscribe(
         lambda _: seen.append(form.approve_command.can_execute())
     )
@@ -806,25 +799,20 @@ async def test_failing_admission_observer_releases_earlier_observers() -> None:
 
     form.approve_command.can_execute_changed.subscribe(fail_once)
 
-    with pytest.raises(RuntimeError) as raised:
-        await asyncio.wait_for(form.approve_async(), HANG_GUARD)
-    assert raised.value is boom
-    assert persister.calls == []
-    assert seen[0] is False
-    assert seen[-1] is True
-
     approval = asyncio.create_task(form.approve_async())
     await persister.wait_entered(1)
+    assert seen[0] is False
     persister.release(0)
     await asyncio.wait_for(approval, HANG_GUARD)
+    assert seen[-1] is True
     assert persister.calls == [Model("initial")]
 
 
-async def test_release_notification_failure_does_not_replace_the_admission_failure() -> None:
+async def test_completion_observer_failure_surfaces_after_the_persister_runs() -> None:
     persister = GatedPersister()
     form = FormVM(Model("initial"), persister)
-    boom = RuntimeError("admission observer failed")
-    errors = [boom, RuntimeError("release observer failed")]
+    completion_error = RuntimeError("completion observer failed")
+    errors = [RuntimeError("admission observer failed"), completion_error]
 
     def fail_twice(_: None) -> None:
         if errors:
@@ -832,10 +820,13 @@ async def test_release_notification_failure_does_not_replace_the_admission_failu
 
     form.approve_command.can_execute_changed.subscribe(fail_twice)
 
+    approval = asyncio.create_task(form.approve_async())
+    await persister.wait_entered(1)
+    persister.release(0)
     with pytest.raises(RuntimeError) as raised:
-        await asyncio.wait_for(form.approve_async(), HANG_GUARD)
-    assert raised.value is boom
-    assert persister.calls == []
+        await asyncio.wait_for(approval, HANG_GUARD)
+    assert raised.value is completion_error
+    assert persister.calls == [Model("initial")]
     assert form.approve_command.can_execute()
 
 

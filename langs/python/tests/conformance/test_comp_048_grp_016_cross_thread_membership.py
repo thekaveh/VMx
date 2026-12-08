@@ -70,7 +70,7 @@ class _Hold:
 class _Scene:
     def __init__(self, kind: str) -> None:
         self.kind = kind
-        self.hub: MessageHub[object] = MessageHub()
+        self.hub: MessageHub = MessageHub()
         self.dispatcher = RxDispatcher.immediate()
         self.hold = _Hold()
         self.events: list[tuple[str, str]] = []

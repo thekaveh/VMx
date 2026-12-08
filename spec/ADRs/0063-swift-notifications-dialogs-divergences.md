@@ -1,6 +1,6 @@
 # ADR 0063 — Swift Phase-3 Inc-5 forced divergences (notifications / dialogs: NOTIF / DIA)
 
-**Status:** Accepted (2026-06-30; §2.4 amended by ADR-0225)
+**Status:** Accepted (2026-06-30; §2.4 amended by ADR-0225; §2.3 and §2.6 amended by ADR-0300)
 **Spec version:** 3.0.0 (subset — Phase 3, Increment 5)
 **Related:** [ADR-0006](0006-idiomatic-api-per-language.md) (idiomatic surface per
 language), [ADR-0009](0009-cross-flavor-divergence-catalogue.md) (cross-flavor

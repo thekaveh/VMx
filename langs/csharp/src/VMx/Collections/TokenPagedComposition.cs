@@ -15,6 +15,7 @@ public sealed record TokenPage<TVM, TToken>(IReadOnlyList<TVM> Items, TToken? Ne
 
 /// <summary>
 /// Accumulates pages fetched by an opaque forward-only token.
+/// The caller owns the items: the composition never disposes an item (spec 21 §6.2, ADR-0273).
 /// </summary>
 /// <typeparam name="TVM">Item type.</typeparam>
 /// <typeparam name="TToken">
@@ -152,7 +153,12 @@ public sealed class TokenPagedComposition<TVM, TToken> :
             _currentToken = page.NextToken;
             _loadedOnce = true;
         }
-        NotifyResetIfLive();
+        // A page with no items mutates nothing, so it publishes no Reset; the
+        // property notifications and the command signal still follow (spec/21 §6.2, ADR-0287).
+        if (additions.Length == 0)
+            NotifyPropertiesIfLive()?.Throw();
+        else
+            NotifyResetIfLive();
     }
 
     private async Task RefreshAsync()

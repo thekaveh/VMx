@@ -161,8 +161,10 @@ synchronous: it drains its message (and any finite re-entrant descendants)
 before returning. A re-entrant `Send` itself returns after enqueueing; the
 outermost `Send` does not return until the shared queue is empty.
 
-Development builds MUST bound a single drain cycle and emit a loud overflow
-diagnostic that names the message types involved. This is a cycle detector,
+Development builds MUST bound a single drain cycle at 10,000 deliveries. When
+a drain cycle has delivered 10,000 messages and messages are still pending, the
+hub abandons the pending queue and emits a loud overflow diagnostic that names
+the queued message types (ADR-0082 §2.4, `HUB-014`). This is a cycle detector,
 not a production limit: optimized/release configurations MUST disable or
 compile out the bound and continue the correctness-preserving iterative drain
 without dropping a finite message sequence. The Swift flavor reports through its development
@@ -184,12 +186,10 @@ built with `development_diagnostics=True` enables the bound, and one built with
 
 ### 3.4 Subscriber resilience
 
-If a subscriber's handler raises, the hub MUST swallow the exception (the stream
-continues for other subscribers and for future `Send` calls). Raising subscribers
-are a contributor concern, not a hub concern. The raising subscriber stays
-attached and receives later messages. The same holds for a subscription to the
-§7.1 and §7.2 helpers. Section 3.6 extends these rules to the other library
-channels (ADR-0191).
+A subscriber whose handler raises follows §3.6: the delivery still reaches the
+other subscribers, the raising subscriber stays attached and receives later
+messages, and the failure takes the stream-fed route of §3.6, so it never
+reaches the caller of `Send` (ADR-0191, ADR-0268).
 
 If a subscriber disposes its subscription during the delivery of a message (e.g.,
 the handler calls `subscription.Dispose()`), the in-flight dispatch of *that* message
@@ -210,6 +210,7 @@ These rules apply to the hub and to the library channels below (ADR-0191):
 - the hub `Messages` stream and the §7.1 and §7.2 helpers;
 - `DerivedProperty.ValueChanged` (chapter 15 §4.1);
 - `SearchableState.Filtered` and its recompute (chapter 06 §8.2);
+- `ExpandableState.IsExpandedChanged` (chapter 05 §8);
 - command `CanExecuteChanged` and the trigger subscriptions (chapter 04 §4);
 - the local collection-change channels of the hub-publishing collections and
   of `CompositeVM` and `GroupVM`, and the dictionary's granular events
@@ -220,19 +221,34 @@ These rules apply to the hub and to the library channels below (ADR-0191):
   ADR-0220);
 - the `Reset` event, the `Items`, `CurrentToken` and `HasMore` property
   notifications, and the command re-signal of `TokenPagedComposition`, including
-  its `PropertyChanged` handlers (chapter 21 §6.2, ADR-0239).
+  its `PropertyChanged` handlers (chapter 21 §6.2, ADR-0239);
+- `NotificationHub.Pending` (chapter 16 §2.3, ADR-0274).
+- `TreeSelection.CurrentChanged` (chapter 18 §10.3, ADR-0277).
 
 Only these deliveries are *call-fed*:
 
 - a mutation or disposal of a collection or container;
-- the disposal of a `DerivedProperty` or `SearchableState`;
+- the disposal of a `DerivedProperty`, `SearchableState` or `TreeSelection`;
 - a `RaiseCanExecuteChanged` call;
+- a `TreeSelection` `Select` or `Clear` call;
+- a command disposal, with its final `CanExecuteChanged` (chapter 04 §5, §8.4);
+- a `NotificationHub` `Post`, `Resolve` or `Dispose` call (chapter 16 §2.3);
 - a token-paging load or refresh, with all of its notification steps (chapter
   21 §6.2).
 
+`ExpandableState` disposal follows its own rule (chapter 05 §8.1).
+
 Every other delivery is *stream-fed*. This includes a hub `Send`, a source or
-trigger emission, a debounce timer, a `SearchableState` term change and a
-`search()` call (chapter 06 §8.2).
+trigger emission, a debounce timer, a `SearchableState` term change, a
+`search()` call (chapter 06 §8.2), and an `ExpandableState` verb call (`Expand`,
+`Collapse`, `ToggleExpansion`; chapter 05 §8.1).
+
+The notifications that a run raises for itself when it starts are stream-fed too:
+the `AsyncRelayCommand` execution-start `CanExecuteChanged` (chapter 04 §10.2), the
+`AsyncResourceVM` `Loading` publication (chapter 23), and the `CanExecuteChanged` of
+an outermost `FormVM` approval admission (chapter 20 §5.3). A failure there does not
+stop the run, load or persister (ADR-0276). The call-fed `RaiseCanExecuteChanged`
+call stays a consumer's call.
 
 1. **Every subscriber.** A delivery MUST reach each subscriber that is attached
    when it starts, once, even when an earlier subscriber fails. Completion
@@ -247,7 +263,10 @@ trigger emission, a debounce timer, a `SearchableState` term change and a
    before it delivers. A failure does not roll that state back.
 1. **Stream-fed route.** A stream-fed failure MUST NOT reach the upstream
    publisher. C# discards it, as the hub does. Python logs it with
-   `logger.exception`. TypeScript reports it through rxjs
+   `logger.exception`, at level `ERROR` with `exc_info`, on a logger under the
+   `vmx` namespace. The record carries the attribute `vmx_channel`, a stable name
+   of the failing channel (ADR-0279). The message text is not a stable interface.
+   TypeScript reports it through rxjs
    `config.onUnhandledError`. Rust catches the panic for each subscriber.
    Swift subscribers on these channels cannot fail.
 1. **Call-fed route.** After the delivery and any hub send, C# and Python
@@ -315,6 +334,7 @@ column instead of blocking.
 | A `FormVM` call, settlement, or `Dispose()` waits for a form publication scope          | A thread that holds a scope on that form     | `SetModel` and deny are queued for the publisher, an approve call is admitted, a settlement opens its own scope, and `Dispose()` leaves the teardown to the publisher (chapter 20 §5.5, ADR-0176)                |
 | A Rust `ObservableMultiDictionary` mutation waits for another thread's delivery         | The thread that delivers the changes         | The mutation commits and queues its change for that thread, which delivers it in commit order (chapter 21 §4.2, ADR-0208)                                                                                        |
 | A Rust `ValueStream` send or `dispose()` waits for another thread's delivery            | The thread that drains the stream            | The call returns without waiting. The value or terminal stays queued, and the drainer delivers it in order (ADR-0209)                                                                                            |
+| A notification-hub `Post`, `Resolve` or `Dispose` waits for a snapshot                  | The hub's drainer                            | The call returns without waiting. Its snapshot stays queued, and the drainer delivers it in order (ADR-0280)                                                                                                     |
 | A Rust `DerivedProperty::recompute` waits for another thread's recompute gate           | The thread that holds the gate               | The call runs its transform at once, without the gate. Its result is discarded if another commit lands after its snapshot (ADR-0209)                                                                             |
 | A Rust serviced collection mutation waits for another thread's delivery                 | The thread that delivers the changes         | The mutation commits and queues its change for that thread, which delivers it in commit order (chapter 21 §2.13, ADR-0260). A panic that escapes the drain can leave the change unnotified.                      |
 | A Rust `TokenPagedComposition` load or refresh waits for another commit                 | The thread that holds the commit             | The commit is discarded: nothing is stored or published, and the call returns (chapter 21 §6, ADR-0260)                                                                                                          |
@@ -328,7 +348,8 @@ column instead of blocking.
    a hub send, so the hub row covers it.
 1. **Edges per resource instance.** An edge names the waiting thread, the
    resource instance it waits for, and the thread that owns that resource. The
-   resource instance is one hub, one lifecycle delivery, one hook lease, one
+   resource instance is one hub, one notification-hub snapshot delivery, one
+   lifecycle delivery, one hook lease, one
    container's membership transaction, one ownership gate or lock object, one
    form's publication scope, one Rust dictionary's delivery, one Rust stream
    value or terminal delivery, one Rust recompute gate, one Rust serviced
@@ -348,7 +369,8 @@ column instead of blocking.
    the ownership records, that name it as the owner of that resource before it
    wakes the waiters. This applies when a thread finishes a hook, delivers a
    publication, ends a membership transaction, releases an ownership gate,
-   ends a batch, releases a drain, closes its outermost form publication
+   ends a batch, releases a drain, delivers a notification-hub snapshot, closes
+   its outermost form publication
    scope, ends a Rust dictionary delivery, delivers a Rust stream value or
    terminal, releases a Rust recompute gate, ends a Rust serviced delivery,
    ends a Rust token pager commit or disposal, ends a Rust children
@@ -659,9 +681,11 @@ chapter 12 states the behavior of each ID.
 | ------------------------------- | --------------------------------------------- |
 | `HUB-001`, `HUB-002`, `HUB-005` | §3.1 hot stream semantics                     |
 | `HUB-003`                       | §3.2 ordering                                 |
-| `HUB-004`, `HUB-007`            | §3.4 subscriber resilience (ADR-0191)         |
+| `HUB-004`                       | §3.4 subscriber resilience                    |
+| `HUB-007`                       | §3.6 subscriber failures (ADR-0191)           |
 | `HUB-006`                       | §5 fixture (`fixtures/message-ordering.json`) |
 | `HUB-008`..`HUB-013`            | §3.3 hub transactions and re-entrant delivery |
+| `HUB-014`                       | §3.3 development drain bound (ADR-0268)       |
 | `PROP-001`..`PROP-004`          | §2.1 `PropertyChangedMessage<TSender>`        |
 | `SUBV-001`..`SUBV-004`          | §7.4 `subscribeValue`                         |
 | `FWD-007`                       | §7.1, §7.2 sender rule and §7.4 (ADR-0233)    |

@@ -70,6 +70,8 @@ The main operational rules:
   loaded item
 - a shorter empty or terminal first page replaces the accumulator; a load or
   refresh superseded by a later one commits nothing
+- `TokenPagedComposition` never disposes its items; the caller owns them, also after a
+  replacing refresh and after `dispose()` (ADR-0273)
 - tree utilities are pure reads; they do not trigger lifecycle transitions
 
 Batch handles, paging helpers, disposable collections, and frozen projections

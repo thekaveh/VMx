@@ -1,5 +1,5 @@
 //
-// DerivedProperty conformance tests — DPROP-001..013.
+// DerivedProperty conformance tests — DPROP-001..014.
 //
 // Ports langs/typescript/tests/conformance/derivedProperties.test.ts. See
 // spec/15-derived-properties.md and spec/ADRs/0011-derived-properties.md.
@@ -139,6 +139,24 @@ final class DerivedPropertyTests: XCTestCase {
         XCTAssertEqual(observed, [2, 3], "initial value (1) must not be replayed")
         cancel.cancel()
         dp.dispose()
+    }
+
+    /// DPROP-014 — `value` throws until every source has emitted; the first value is silent.
+    func testDprop014NoValueUntilEverySourceEmits() throws {
+        let s1 = PassthroughSubject<Int, Never>()
+        let s2 = PassthroughSubject<Int, Never>()
+        let dp = DerivedProperty<Int>.from(
+            s1.eraseToAnyPublisher(),
+            s2.eraseToAnyPublisher()
+        ) { $0 + $1 }
+        var observed: [Int] = []
+        let cancel = dp.valueChanged.sink { observed.append($0) }
+        s1.send(1)
+        XCTAssertThrowsError(try dp.value)
+        s2.send(2)
+        XCTAssertEqual(try dp.value, 3)
+        XCTAssertEqual(observed, [])
+        cancel.cancel()
     }
 
     /// DPROP-010 — `valueChanged` does not emit when the transform output is

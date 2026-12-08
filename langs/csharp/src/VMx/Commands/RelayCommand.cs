@@ -1,5 +1,4 @@
 using System.Reactive;
-using System.Runtime.ExceptionServices;
 using System.Windows.Input;
 using VMx.Internal;
 
@@ -23,17 +22,15 @@ namespace VMx.Commands;
 /// </summary>
 public sealed class RelayCommand : ICommand, IDisposable
 {
-    private readonly Action? _task;
-    private readonly Func<bool>? _predicate;
-    private readonly List<IDisposable> _triggerSubscriptions = [];
-    private bool _disposed;
+    private readonly RelayCore<Unit> _core;
 
     internal RelayCommand(Action? task, Func<bool>? predicate, IReadOnlyList<IObservable<Unit>> triggers)
     {
-        _task = task;
-        _predicate = predicate;
-        foreach (var t in triggers)
-            _triggerSubscriptions.Add(t.Subscribe(_ => RaiseFromTrigger()));
+        _core = new RelayCore<Unit>(
+            task is null ? null : _ => task(),
+            predicate is null ? null : _ => predicate(),
+            triggers,
+            () => FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty)));
     }
 
     /// <inheritdoc/>
@@ -45,57 +42,25 @@ public sealed class RelayCommand : ICommand, IDisposable
     /// Every handler runs, even when an earlier one throws; the first failure
     /// is then rethrown (spec/03 §3.6, ADR-0191).
     /// </summary>
-    public void RaiseCanExecuteChanged()
-    {
-        if (_disposed) return;
-        RaiseToHandlers()?.Throw();
-    }
-
-    // A trigger emission is stream-fed: a handler failure is discarded so it
-    // never reaches the trigger publisher (spec/03 §3.6, ADR-0191).
-    private void RaiseFromTrigger()
-    {
-        if (_disposed) return;
-        _ = RaiseToHandlers();
-    }
-
-    private ExceptionDispatchInfo? RaiseToHandlers()
-        => FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty));
+    public void RaiseCanExecuteChanged() => _core.Raise()?.Throw();
 
     /// <summary>
     /// Returns true if no predicate is configured; otherwise returns the predicate's result.
     /// If the predicate throws, returns false (defensive — exception does not propagate).
     /// </summary>
-    public bool CanExecute(object? parameter)
-    {
-        if (_disposed) return false;
-        if (_predicate is null) return true;
-        try { return _predicate() && !_disposed; }
-        catch { return false; }
-    }
+    public bool CanExecute(object? parameter) => _core.CanExecute(Unit.Default);
 
     /// <summary>
     /// Invokes the configured task if (and only if) CanExecute() returns true.
     /// If no task was configured, Execute is a no-op.
     /// </summary>
-    public void Execute(object? parameter)
-    {
-        if (_disposed) return;
-        if (!CanExecute(parameter)) return;
-        _task?.Invoke();
-    }
+    public void Execute(object? parameter) => _core.Execute(Unit.Default);
 
     /// <summary>Disposes all trigger subscriptions.</summary>
-    public void Dispose()
-    {
-        if (_disposed) return;
-        _disposed = true;
-        ExceptionDispatchInfo? firstError = RaiseToHandlers();
-        foreach (var subscription in _triggerSubscriptions)
-            FirstFailure.Capture(ref firstError, subscription.Dispose);
-        firstError?.Throw();
-    }
+    public void Dispose() => _core.Dispose();
 
     /// <summary>Returns a new immutable builder for <see cref="RelayCommand"/>.</summary>
     public static RelayCommandBuilder Builder() => new();
+
+    internal bool IsDisposed => _core.IsDisposed;
 }

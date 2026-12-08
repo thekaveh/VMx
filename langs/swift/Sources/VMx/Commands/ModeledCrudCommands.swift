@@ -30,8 +30,7 @@ public final class ModeledCrudCommands<VM: AnyObject> {
     // Inner RelayCommands hold trigger subscriptions; tracked so dispose() can
     // tear them down (parity with C# ModeledCrudCommands.Dispose).
     private let innerRelays: [RelayCommand]
-    private let disposalLock = NSLock()
-    private var disposed = false
+    private let disposal = DisposalFlag()
 
     public init(
         current: @escaping () -> VM?,
@@ -67,12 +66,22 @@ public final class ModeledCrudCommands<VM: AnyObject> {
 
         innerRelays = [create, update, remove]
 
+        // The prompt names the item current when it opens; a later selection change skips the action (spec/06 §7, ADR-0283).
+        func bind(_ confirm: @escaping () async throws -> Bool) -> () async throws -> Bool {
+            return {
+                let target = current()
+                let approved = try await confirm()
+                guard approved, let target else { return false }
+                return current() === target
+            }
+        }
+
         createNewCommand = create
         updateCurrentCommand = confirmUpdate.map { gate in
-            ConfirmationDecoratorCommand(update, confirm: gate)
+            ConfirmationDecoratorCommand(update, confirm: bind(gate))
         } ?? update
         deleteCurrentCommand = confirmDelete.map { gate in
-            ConfirmationDecoratorCommand(remove, confirm: gate)
+            ConfirmationDecoratorCommand(remove, confirm: bind(gate))
         } ?? remove
     }
 
@@ -85,11 +94,7 @@ public final class ModeledCrudCommands<VM: AnyObject> {
     /// When no confirm hook is supplied the public command is the inner relay
     /// itself, already disposed.
     public func dispose() {
-        disposalLock.lock()
-        let wasDisposed = disposed
-        disposed = true
-        disposalLock.unlock()
-        guard !wasDisposed else { return }
+        guard disposal.markDisposed() else { return }
         for cmd in innerRelays { cmd.dispose() }
         for cmd in [updateCurrentCommand, deleteCurrentCommand] {
             (cmd as? ConfirmationDecoratorCommand)?.dispose()

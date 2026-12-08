@@ -198,7 +198,7 @@ def test_both_local_and_hub_observe_change() -> None:
     local_saw: list[bool] = []
     hub_saw: list[bool] = []
     sut.on_collection_changed.subscribe(lambda _: local_saw.append(True))
-    hub.messages.subscribe(lambda _: hub_saw.append(True))  # type: ignore[arg-type]
+    hub.messages.subscribe(lambda _: hub_saw.append(True))
 
     sut.append(42)
 
@@ -215,7 +215,7 @@ def test_stress_10k_appends_and_clear() -> None:
     hub: MessageHub[CollectionChangedMessage[int]] = _hub()
     sut: ServicedObservableCollection[int] = ServicedObservableCollection(hub)
     hub_count: list[int] = [0]
-    hub.messages.subscribe(lambda _: hub_count.__setitem__(0, hub_count[0] + 1))  # type: ignore[arg-type]
+    hub.messages.subscribe(lambda _: hub_count.__setitem__(0, hub_count[0] + 1))
 
     n = 10_000
     for i in range(n):

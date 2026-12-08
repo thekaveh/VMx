@@ -5,7 +5,14 @@ import type { IMessageHub } from "@thekaveh/vmx";
  * reads the count during render, so its subscribe step can tell whether the VM
  * changed in between without forcing a second render (#1661).
  *
- * One tracker per hub subscribes to the hub when first needed. A subscribed
+ * One tracker per hub subscribes to the hub when first needed. The first
+ * whole-VM render on a hub creates the tracker and its hub subscription. A render
+ * that never commits (an error boundary catches a later throw, or React drops a
+ * concurrent render) leaves that tracker unretained. At most one such tracker
+ * exists per hub. The next retain and release on that hub ends its subscription,
+ * and it goes away with the hub. A deferred release could end it before the
+ * subscribe step, which would force the second render that #1661 removed
+ * (#2301). A subscribed
  * whole-VM hook retains the tracker. When the last retainer unsubscribes, the
  * tracker ends its hub subscription in a microtask, so a StrictMode remount
  * that unsubscribes and resubscribes in the same tick keeps it.
@@ -69,7 +76,8 @@ export function retainSenderTracker(hub: IMessageHub): () => void {
 /**
  * The message count of `senders` on `hub`, read now, or `undefined` when the
  * hub cannot be tracked. A caller treats `undefined` as "changed", so the
- * subscribe step catches up as it did before the tracker existed.
+ * subscribe step catches up as it did before the tracker existed. It creates
+ * the hub's tracker, and its hub subscription, when none exists.
  */
 export function senderRevision(
   hub: IMessageHub,

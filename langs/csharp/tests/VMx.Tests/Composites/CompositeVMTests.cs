@@ -1092,4 +1092,40 @@ public class CompositeVMTests
         act.Should().Throw<VMx.Builders.BuilderValidationException>()
             .WithMessage("*Children*");
     }
+
+
+    [Fact]
+    public void Failed_Destruct_Hook_Keeps_The_Destruct_Clear()
+    {
+        // spec/06 §5, ADR-0173: a rollback restores Status only (#2340).
+        var hub = new TestHub();
+        var dispatcher = new TestDispatcher();
+        var a = BuildChild(hub, dispatcher, "a");
+        var b = BuildChild(hub, dispatcher, "b");
+        var observed = new List<ComponentVM<string>?>();
+        var fail = true;
+        var composite = CompositeVM<ComponentVM<string>>.Builder()
+            .Name("root").Services(hub, dispatcher)
+            .Children(() => new[] { a, b })
+            .OnCurrentChanged(observed.Add)
+            .OnDestruct(() =>
+            {
+                if (fail) throw new InvalidOperationException("destruct hook failed");
+            })
+            .Build();
+        composite.Construct();
+        composite.Current = a;
+
+        Action destruct = composite.Destruct;
+        destruct.Should().Throw<InvalidOperationException>().WithMessage("destruct hook failed");
+        composite.Status.Should().Be(ConstructionStatus.Constructed);
+        composite.Current.Should().BeNull();
+        a.IsCurrent.Should().BeFalse();
+        observed.Should().Equal(a, null);
+
+        fail = false;
+        composite.Destruct();
+        composite.Status.Should().Be(ConstructionStatus.Destructed);
+        composite.Current.Should().BeNull();
+    }
 }

@@ -609,4 +609,47 @@ public class COL_024_to_031_TokenPagedCompositionTests
         sut.PageCount.Should().Be(1);
         seen.Should().Contain(nameof(PagedComposition<ComponentVM>.Items));
     }
+
+    /// <summary>COL-077: a token pager never disposes the items it holds or drops.</summary>
+    [Fact, Trait("Conformance", "COL-077")]
+    public async Task COL_077_TokenPagerNeverDisposesItsItems()
+    {
+        var a1 = ComponentVM.Builder().Name("a1").WithNullServices().Build();
+        var a2 = ComponentVM.Builder().Name("a2").WithNullServices().Build();
+        var b1 = ComponentVM.Builder().Name("b1").WithNullServices().Build();
+        var b2 = ComponentVM.Builder().Name("b2").WithNullServices().Build();
+        var pages = new Queue<TokenPage<ComponentVM, string>>(
+        [
+            new TokenPage<ComponentVM, string>([a1, a2], "next"),
+            new TokenPage<ComponentVM, string>([b1, b2], null),
+        ]);
+        var sut = new TokenPagedComposition<ComponentVM, string>(
+            _ => Task.FromResult(pages.Dequeue()), autoConstructOnAdd: true);
+        await sut.LoadMoreCommand.ExecuteAsync();
+        await sut.RefreshCommand.ExecuteAsync();
+
+        a1.Status.Should().Be(ConstructionStatus.Constructed);
+        a2.Status.Should().Be(ConstructionStatus.Constructed);
+        sut.Dispose();
+        sut.Dispose();
+        new[] { a1, a2, b1, b2 }.Select(vm => vm.Status).Should().Equal(
+            [ConstructionStatus.Constructed, ConstructionStatus.Constructed,
+             ConstructionStatus.Constructed, ConstructionStatus.Constructed]);
+    }
+
+    /// <summary>COL-078: a load whose page is empty publishes no Reset, only the property notifications.</summary>
+    [Fact, Trait("Conformance", "COL-078")]
+    public async Task COL_078_Empty_Page_Publishes_No_Reset()
+    {
+        var sut = new TokenPagedComposition<int, string>(_ =>
+            Task.FromResult(new TokenPage<int, string>([], null)));
+        var notifications = new List<string>();
+        sut.CollectionChanged += (_, _) => notifications.Add("Reset");
+        sut.PropertyChanged += (_, e) => notifications.Add(e.PropertyName ?? string.Empty);
+
+        await sut.LoadMoreCommand.ExecuteAsync().WaitAsync(HangGuard);
+
+        notifications.Should().Equal("Items", "CurrentToken", "HasMore");
+        sut.HasMore.Should().BeFalse();
+    }
 }

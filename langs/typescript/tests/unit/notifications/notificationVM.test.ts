@@ -92,6 +92,14 @@ describe("NotificationVM opacity decay", () => {
     vm.dispose();
   });
 
+  it("a clock before the start instant keeps opacity at 1.0 and remainingMs at lifespanMs", () => {
+    const { vm, scheduler } = makeVm(10_000);
+    scheduler.advanceTo(-5_000);
+    expect(vm.opacity).toBe(1.0);
+    expect(vm.remainingMs).toBe(10_000);
+    vm.dispose();
+  });
+
   it("opacity is 0 when lifespanMs is 0", () => {
     const scheduler = new FakeScheduler();
     const hub = new NotificationHub();

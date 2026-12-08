@@ -103,7 +103,8 @@ that destruct then fails, the container rolls back to `Constructed`, and
 before its call returns is returned from the call instead. A refusal from the
 inline dispose cascade (spec/02 §7.2) is not joined, and it keeps its error.
 
-Wrapper nodes should forward `VmNode::when_lifecycle_settled`. If a node does
+Wrapper nodes implement `VmNode` with `vmx::delegate_vm_node!(Wrapper => field)`, which
+forwards every method, including `when_lifecycle_settled`. If a node does
 not forward it, the container watches its own message hub instead (ADR-0205):
 
 - The container waits for a node that it started when the hub delivered or

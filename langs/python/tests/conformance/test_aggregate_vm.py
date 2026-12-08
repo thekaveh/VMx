@@ -52,7 +52,7 @@ from vmx.services.message_hub import MessageHub
 # ---------------------------------------------------------------------------
 
 
-def _hub() -> MessageHub[object]:
+def _hub() -> MessageHub:
     return MessageHub()
 
 
@@ -60,7 +60,7 @@ def _dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def _child(hub: MessageHub[object], dispatcher: RxDispatcher, name: str = "child") -> object:
+def _child(hub: MessageHub, dispatcher: RxDispatcher, name: str = "child") -> object:
     return ComponentVMBuilder().name(name).services(hub, dispatcher).build()
 
 
@@ -69,7 +69,7 @@ class _BlockingDisposeComponent(ComponentVM):
         self,
         *,
         name: str,
-        hub: MessageHub[object],
+        hub: MessageHub,
         dispatcher: RxDispatcher,
         entered: threading.Event,
         release: threading.Event,
@@ -89,7 +89,7 @@ class _ReentrantDisposeComponent(ComponentVM):
         self,
         *,
         name: str,
-        hub: MessageHub[object],
+        hub: MessageHub,
         dispatcher: RxDispatcher,
         on_dispose: Callable[[], None],
     ) -> None:
@@ -111,7 +111,7 @@ class _StatusReadBarrierAggregate(AggregateVM1[ComponentVM]):
     def __init__(
         self,
         *,
-        hub: MessageHub[object],
+        hub: MessageHub,
         dispatcher: RxDispatcher,
         factory: Callable[[], ComponentVM],
         status_read: threading.Event,
@@ -818,7 +818,7 @@ _BUILDERS = {
 }
 
 
-def _build_aggregate(arity: int, hub: MessageHub[object], dispatcher: RxDispatcher) -> object:
+def _build_aggregate(arity: int, hub: MessageHub, dispatcher: RxDispatcher) -> object:
     # AggregateVMBuilderN is immutable — every setter returns a new builder, so
     # the chained result must be reassigned each iteration.
     builder = _BUILDERS[arity]().name(f"agg{arity}").services(hub, dispatcher)
@@ -880,7 +880,7 @@ _AGGREGATES: dict[int, type] = {
 class _SlotCleanupProbe(ComponentVM):
     """A slot that records each terminal cleanup in a shared log."""
 
-    def __init__(self, name: str, hub: MessageHub[object], log: list[str]) -> None:
+    def __init__(self, name: str, hub: MessageHub, log: list[str]) -> None:
         super().__init__(name=name, hint="", hub=hub, dispatcher=_dispatcher())
         self._log = log
         self.cleanups = 0

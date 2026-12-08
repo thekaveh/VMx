@@ -47,6 +47,11 @@ Construction requires a component name, hub, dispatcher, and loader. Rust
 explicitly. Retention defaults to `DiscardPrevious`; cleanup is absent by
 default.
 
+`AsyncResourceVM` is constructor-only: no flavor offers a builder or a `create` factory
+(ADR-0296). The constructors are C# `new AsyncResourceVM<T>(name, loader, hub, dispatcher, hint, retention, cleanupValue)`, Python `AsyncResourceVM(name=, loader=, hub=, dispatcher=, hint=, retention=, cleanup_value=)`, TypeScript `new AsyncResourceVM<T>(options)`, and Swift
+`AsyncResourceVM(name:loader:hub:dispatcher:hint:retention:cleanupValue:)`. Rust
+`AsyncResourceVm::with_hint(name, hint, hub, dispatcher, loader, retention, cleanup)` sets the hint.
+
 | Flavor     | Loader shape                                            |
 | ---------- | ------------------------------------------------------- |
 | C#         | `Func<CancellationToken, Task<T>>`                      |

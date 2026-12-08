@@ -60,8 +60,7 @@ and host wiring:
 ## 8.6.3. Result Ownership
 
 The four host examples construct `NoteVM` instances from repository values and
-enable `autoConstructOnAdd`. `TokenPagedComposition` deliberately does not own
-item lifetimes, so the enclosing `GlobalSearchVM` keeps an identity registry of
+enable `autoConstructOnAdd`. `TokenPagedComposition` does not own item lifetimes (ADR-0273), so the enclosing `GlobalSearchVM` keeps an identity registry of
 every result it creates—not only the currently visible page. Disposal marks that
 registry terminal, disposes every retained result, and immediately disposes any
 late result produced by already-running asynchronous work.

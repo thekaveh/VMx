@@ -38,7 +38,7 @@ directly do not need this package.
 
 ## 1. Documentation
 
-- [Getting started with C#, including dependency injection](https://github.com/thekaveh/VMx/blob/main/docs/content/getting-started/csharp.md)
+- [Getting started with C#, including dependency injection](https://thekaveh.github.io/VMx/getting-started/csharp/)
 - [Changelog](https://github.com/thekaveh/VMx/blob/main/langs/csharp/CHANGELOG.md)
 - [Source and issues](https://github.com/thekaveh/VMx)
 

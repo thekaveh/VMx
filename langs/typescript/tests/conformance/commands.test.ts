@@ -74,6 +74,22 @@ describe("CMD-003", () => {
 });
 
 // ---------------------------------------------------------------------------
+// CMD-024
+// ---------------------------------------------------------------------------
+
+describe("CMD-024", () => {
+  it("a raising predicate makes canExecute return false", () => {
+    const cmd = RelayCommand.builder()
+      .predicate(() => {
+        throw new Error("boom");
+      })
+      .build();
+    expect(() => cmd.canExecute()).not.toThrow();
+    expect(cmd.canExecute()).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // CMD-004
 // ---------------------------------------------------------------------------
 
@@ -800,13 +816,101 @@ describe("CMD-021", () => {
         expect(a).toBe(3);
         expect(b).toBe(3);
 
-        // A sync relay's dispose sends a final notification, so A may fail
-        // once more inside this window.
-        cmd.dispose();
+        // Command disposal is call-fed in C# and Python (spec/03 §3.6, ADR-0278);
+        // TypeScript returns normally. A sync command's final notification
+        // reaches A, which fails once more. The async command sends none until #1849.
+        expect(() => cmd.dispose()).not.toThrow();
+        if (name !== "AsyncRelayCommand") {
+          expect(a).toBe(4);
+          expect(b).toBe(4);
+        }
       });
 
       // rxjs reports each of A's failures once.
       expect(unhandled).toHaveLength(a);
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// CMD-022
+// ---------------------------------------------------------------------------
+
+describe("CMD-022", () => {
+  it("an externally cancelled async execution stays in flight until its body ends", async () => {
+    const external = new AbortController();
+    let runs = 0;
+    let started!: () => void;
+    const startedSeen = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const command = AsyncRelayCommand.builder()
+      .task(async (signal) => {
+        runs += 1;
+        started();
+        await new Promise<void>((_, reject) => {
+          signal.addEventListener("abort", () => {
+            void released.then(() => reject(new Error("cancelled after release")));
+          });
+        });
+      })
+      .build();
+    const flags: boolean[] = [];
+    command.canExecuteChanged.subscribe(() => flags.push(command.isExecuting));
+    const run = command.executeAsync(external.signal);
+    await startedSeen;
+
+    external.abort(new Error("stop"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(command.isExecuting).toBe(true);
+    expect(command.canExecute()).toBe(false);
+    await command.executeAsync();
+    expect(runs).toBe(1);
+
+    release();
+    await expect(run).rejects.toThrow("cancelled after release");
+    expect(command.isExecuting).toBe(false);
+    expect(command.canExecute()).toBe(true);
+    expect(flags).toEqual([true, false]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CMD-023
+// ---------------------------------------------------------------------------
+
+describe("CMD-023", () => {
+  it("a failing start observer does not cancel the run", async () => {
+    let calls = 0;
+    const cmd = AsyncRelayCommand.builder()
+      .task(() => {
+        calls += 1;
+        return Promise.resolve();
+      })
+      .build();
+    let failing = true;
+    const notified: boolean[] = [];
+    cmd.canExecuteChanged.subscribe(() => {
+      if (failing) {
+        failing = false;
+        throw new Error("start observer failed");
+      }
+    });
+    cmd.canExecuteChanged.subscribe(() => notified.push(cmd.isExecuting));
+
+    const unhandled = await withUnhandledErrors(async () => {
+      await cmd.executeAsync();
+    });
+
+    expect(calls).toBe(1);
+    expect(cmd.isExecuting).toBe(false);
+    expect(notified).toEqual([true, false]);
+    expect(unhandled).toHaveLength(1);
+  });
 });

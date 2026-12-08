@@ -41,7 +41,7 @@ from vmx.services.message_hub import MessageHub
 # ---------------------------------------------------------------------------
 
 
-def _hub() -> MessageHub[object]:
+def _hub() -> MessageHub:
     return MessageHub()
 
 
@@ -63,9 +63,9 @@ class _DisposeFailingComposite(CompositeVM[ComponentVM]):
 def _build_composite(
     name: str = "comp",
     async_selection: bool = False,
-    hub: MessageHub[object] | None = None,
+    hub: MessageHub | None = None,
     dispatcher: object | None = None,
-) -> tuple[CompositeVM[ComponentVM], MessageHub[object]]:
+) -> tuple[CompositeVM[ComponentVM], MessageHub]:
     h = hub if hub is not None else _hub()
     d = dispatcher if dispatcher is not None else _dispatcher()
     vm: CompositeVM[ComponentVM] = (
@@ -81,7 +81,7 @@ def _build_composite(
 
 def _build_child(
     name: str = "child",
-    hub: MessageHub[object] | None = None,
+    hub: MessageHub | None = None,
     dispatcher: object | None = None,
 ) -> ComponentVM:
     h = hub if hub is not None else _hub()
@@ -105,7 +105,7 @@ def _build_equal_child(name: str) -> _EqualByNameComponent:
     )
 
 
-def _prop_messages(hub: MessageHub[object]) -> list[PropertyChangedMessage]:
+def _prop_messages(hub: MessageHub) -> list[PropertyChangedMessage]:
     collected: list[PropertyChangedMessage] = []
     hub.messages.subscribe(
         lambda m: collected.append(m) if isinstance(m, PropertyChangedMessage) else None
@@ -2057,7 +2057,7 @@ def test_LIFE_015_dispose_during_admitted_hook_defers_cleanup_once() -> None:
 
 def _superseded_container(
     kind: str,
-    hub: MessageHub[object],
+    hub: MessageHub,
     factory: Callable[[], list[object]],
     on_construct: Callable[[], None],
 ) -> object:
@@ -2216,7 +2216,7 @@ def test_LIFE_015_opposing_hook_disposals_do_not_deadlock() -> None:
 class _CleanupProbe(ComponentVM):
     """Records each terminal cleanup in a shared log."""
 
-    def __init__(self, name: str, hub: MessageHub[object], log: list[str]) -> None:
+    def __init__(self, name: str, hub: MessageHub, log: list[str]) -> None:
         super().__init__(name=name, hint="", hub=hub, dispatcher=_dispatcher())
         self._log = log
         self.cleanups = 0
@@ -2226,7 +2226,7 @@ class _CleanupProbe(ComponentVM):
         self._log.append(f"cleanup:{self.name}")
 
 
-def _record_constructed(hub: MessageHub[object], names: list[str]) -> None:
+def _record_constructed(hub: MessageHub, names: list[str]) -> None:
     hub.messages.subscribe(
         lambda m: (
             names.append(m.sender.name)
@@ -2696,3 +2696,54 @@ def test_colliding_bulk_wait_does_not_block_unrelated_callback_transfer() -> Non
     assert list(bulk_destination) == [child]
     assert list(unrelated_old) == []
     assert list(unrelated_destination) == [unrelated]
+
+
+@pytest.mark.conformance("COMP-057")
+def test_COMP_057_disposed_composite_and_group_refuse_membership_changes() -> None:
+    hub = _hub()
+    composite, _ = _build_composite(hub=hub)
+    composite.construct()
+    a = _build_child("a", hub)
+    b = _build_child("b", hub)
+    composite.add(a)
+    composite.add(b)
+    composite.current = a
+
+    group: GroupVM[ComponentVM] = (
+        GroupVMBuilder().name("group").services(hub, _dispatcher()).children(lambda: ()).build()
+    )
+    group.construct()
+    x = _build_child("x", hub)
+    y = _build_child("y", hub)
+    group.add(x)
+    group.add(y)
+
+    composite.dispose()
+    group.dispose()
+
+    messages: list[object] = []
+    hub.messages.subscribe(on_next=messages.append)
+    c = _build_child("c", hub)
+
+    with pytest.raises(RuntimeError):
+        composite.add(c)
+    with pytest.raises(RuntimeError):
+        composite.remove(a)
+    with pytest.raises(RuntimeError):
+        composite.clear()
+    with pytest.raises(RuntimeError):
+        composite.move(0, 1)
+
+    with pytest.raises(RuntimeError):
+        group.add(c)
+    with pytest.raises(RuntimeError):
+        group.remove(x)
+    with pytest.raises(RuntimeError):
+        group.clear()
+    with pytest.raises(RuntimeError):
+        group.move(0, 1)
+
+    assert list(composite) == [a, b]
+    assert list(group) == [x, y]
+    assert c._parent is None
+    assert messages == []

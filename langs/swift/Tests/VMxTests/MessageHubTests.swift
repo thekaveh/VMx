@@ -89,6 +89,7 @@ final class MessageHubTests: XCTestCase {
         XCTAssertEqual(seen, ["a"])
     }
 
+    /// HUB-014 — The development drain bound reports a publish cycle.
     func testDevelopmentDrainDiagnosticNamesMessageType() {
 #if DEBUG
         var diagnostic: MessageHubOverflowError?

@@ -166,6 +166,25 @@ public sealed class FORM_041_to_042_NestedUpdateNotifications_Tests
         form.Model.Should().Be(new Model("c"));
     }
 
+    // ── FORM-046 ──────────────────────────────────────────────────────────────
+
+    [Fact, Trait("Conformance", "FORM-046")]
+    public void FORM_046_A_Deny_Sends_Its_Hub_Messages_Before_CanExecuteChanged()
+    {
+        using var hub = new MessageHub();
+        using var form = new FormVM<Model>(new Model("initial"), _ => Task.CompletedTask, hub: hub, snapshotter: m => m,
+            validators: Validator(model => model.Value == "x" ? "x is rejected" : null));
+        form.SetModel(new Model("x"));
+        form.IsValid.Should().BeFalse();
+        using var probe = new Probe(form, hub);
+
+        form.DenyCommand.Execute(null);
+
+        probe.Log.Should().Equal("errors:", "reverted", "model", "can_execute");
+        form.Model.Should().Be(form.Snapshot);
+        form.IsValid.Should().BeTrue();
+    }
+
     // ── FORM-042 ──────────────────────────────────────────────────────────────
 
     [Fact, Trait("Conformance", "FORM-042")]

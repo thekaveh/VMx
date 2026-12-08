@@ -24,16 +24,8 @@ public final class DecoratorCommand: Command {
     private let preExecute: (() -> Void)?
     private let postExecute: (() -> Void)?
     private let extraPredicate: (() -> Bool)?
-    private let disposalLock = NSLock()
-    private var disposed = false
+    private let disposal = DisposalFlag()
     private let changes: WrapperChangeStream
-
-    /// Re-reads disposal after a call-out that may have disposed this wrapper.
-    private var isDisposed: Bool {
-        disposalLock.lock()
-        defer { disposalLock.unlock() }
-        return disposed
-    }
 
     public init(
         _ inner: Command,
@@ -48,11 +40,12 @@ public final class DecoratorCommand: Command {
         self.extraPredicate = extraPredicate
     }
 
+    // The disposal re-reads below follow a call-out that may dispose this wrapper.
     public func canExecute() -> Bool {
-        guard !isDisposed, inner.canExecute() else { return false }
+        guard !disposal.isDisposed, inner.canExecute() else { return false }
         // The extra predicate may dispose the decorator.
         let allowed = extraPredicate?() ?? true
-        return allowed && !isDisposed
+        return allowed && !disposal.isDisposed
     }
 
     public func execute() {
@@ -61,7 +54,7 @@ public final class DecoratorCommand: Command {
         defer { postExecute?() }
         // The pre-action may dispose the decorator: skip the inner command but
         // keep the admitted pre/post pair balanced (spec §8.4, ADR-0134).
-        guard !isDisposed else { return }
+        guard !disposal.isDisposed else { return }
         inner.execute()
     }
 
@@ -75,9 +68,7 @@ public final class DecoratorCommand: Command {
     /// the inner subscription, notifies once, and completes
     /// `canExecuteChanged`; the inner command stays owned by its creator.
     public func dispose() {
-        disposalLock.lock()
-        disposed = true
-        disposalLock.unlock()
+        _ = disposal.markDisposed()
         changes.close()
     }
 }

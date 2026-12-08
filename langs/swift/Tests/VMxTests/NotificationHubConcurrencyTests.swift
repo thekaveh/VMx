@@ -292,4 +292,129 @@ final class NotificationHubConcurrencyTests: XCTestCase {
         await fulfillment(of: [callbacksEntered, reactionsCompleted], timeout: hangGuard * 2)
         XCTAssertEqual(barrierFailures.snapshot(), 0)
     }
+
+    /// NOTIF-024 — A Resolve on a second thread that waits for the hub's drainer records its wait
+    /// in the wait-for graph, so a cycle through a message hub batch is refused: the Resolve
+    /// returns, both threads finish, and the snapshots are delivered in order.
+    func testResolveWaitingOnDrainerThroughMessageBatchCycleIsRefused() async {
+        let outcome = await runDrainerBatchCycle { hub, second in
+            hub.resolve(second, .approve)
+        }
+
+        let second = ObjectIdentifier(outcome.second)
+        XCTAssertEqual(
+            outcome.values,
+            [[ObjectIdentifier(outcome.first), second], [second], []],
+            "NOTIF-024: the snapshots are delivered in order"
+        )
+        XCTAssertEqual(outcome.completions, 0)
+    }
+
+    /// NOTIF-024 — A Dispose on a second thread that waits for the hub's drainer records its wait,
+    /// so a cycle through a message hub batch is refused: the Dispose returns, and the queued
+    /// terminal completes the stream after the snapshot already being delivered.
+    func testDisposeWaitingOnDrainerThroughMessageBatchCycleIsRefused() async {
+        let outcome = await runDrainerBatchCycle { hub, _ in
+            hub.dispose()
+        }
+
+        let second = ObjectIdentifier(outcome.second)
+        XCTAssertEqual(
+            outcome.values,
+            [[ObjectIdentifier(outcome.first), second], [second]],
+            "NOTIF-024: dispose publishes no snapshot, so only the delivered snapshots appear"
+        )
+        XCTAssertEqual(outcome.completions, 1, "NOTIF-024: the queued terminal completes the stream")
+    }
+
+    /// Runs the NOTIF-024 cycle. Thread A resolves `first`, so the hub's drainer delivers
+    /// `[second]`, and its subscriber sends on a message hub. Thread B holds that hub's batch,
+    /// runs `onSecond` inside it, and so would wait for the drainer. Every wait is bounded.
+    private func runDrainerBatchCycle(
+        _ onSecond: @escaping (NotificationHub, ConcurrentNotification) -> Void
+    ) async -> CycleOutcome {
+        let bound: TimeInterval = 5
+        let hub = NotificationHub()
+        let messages = MessageHub()
+        let first = ConcurrentNotification(type: .notification, message: "n1")
+        let second = ConcurrentNotification(type: .notification, message: "n2")
+        _ = Task.detached { await hub.post(first) }
+        XCTAssertTrue(awaitPendingCount(hub, 1, timeout: bound), "the first post is pending")
+        _ = Task.detached { await hub.post(second) }
+        XCTAssertTrue(awaitPendingCount(hub, 2, timeout: bound), "the second post is pending")
+
+        let trace = PendingTrace()
+        let deliveringSecond = DispatchSemaphore(value: 0)
+        let batchOpened = DispatchSemaphore(value: 0)
+        var cancellables = Set<AnyCancellable>()
+        hub.pending.sink(
+            receiveCompletion: { _ in trace.complete() },
+            receiveValue: { snapshot in
+                trace.append(snapshot)
+                if snapshot.count == 1, snapshot[0] === second {
+                    deliveringSecond.signal()
+                    messages.send(CycleProbeMessage(senderObject: hub))
+                }
+            }
+        ).store(in: &cancellables)
+
+        let threadA = expectation(description: "NOTIF-024: thread A returned")
+        let threadB = expectation(description: "NOTIF-024: thread B returned")
+        DispatchQueue.global().async {
+            _ = batchOpened.wait(timeout: .now() + bound)
+            hub.resolve(first, .approve)
+            threadA.fulfill()
+        }
+        DispatchQueue.global().async {
+            do {
+                try messages.batch {
+                    batchOpened.signal()
+                    _ = deliveringSecond.wait(timeout: .now() + bound)
+                    // Lets thread A's send register its wait before this Resolve or Dispose.
+                    Thread.sleep(forTimeInterval: 0.3)
+                    onSecond(hub, second)
+                }
+            } catch {
+                XCTFail("NOTIF-024: the batch raised \(error)")
+            }
+            threadB.fulfill()
+        }
+
+        // A cycle that is not refused leaves a thread blocked; this wait then fails the test.
+        await fulfillment(of: [threadA, threadB], timeout: bound)
+        let (values, completions) = trace.snapshot()
+        return CycleOutcome(
+            first: first,
+            second: second,
+            values: values,
+            completions: completions
+        )
+    }
+
+    /// Waits until `hub` publishes a snapshot of `count` notifications, and reports whether it did.
+    private func awaitPendingCount(
+        _ hub: NotificationHub,
+        _ count: Int,
+        timeout: TimeInterval
+    ) -> Bool {
+        let reached = DispatchSemaphore(value: 0)
+        let probe = hub.pending.sink { snapshot in
+            if snapshot.count == count { reached.signal() }
+        }
+        let didReach = reached.wait(timeout: .now() + timeout) == .success
+        probe.cancel()
+        return didReach
+    }
+}
+
+private struct CycleOutcome {
+    let first: ConcurrentNotification
+    let second: ConcurrentNotification
+    let values: [[ObjectIdentifier]]
+    let completions: Int
+}
+
+private struct CycleProbeMessage: Message {
+    let senderObject: AnyObject
+    var senderName: String { "NotificationCycle" }
 }

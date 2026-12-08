@@ -143,3 +143,43 @@ tree helpers under a real host.
 None of these sample applications calls Python `AsyncResourceVM`. The tracked
 [`langs/python/tests/unit/state/test_async_resource_threading.py`](../../../langs/python/tests/unit/state/test_async_resource_threading.py)
 is the runnable coverage for caller-thread cancellation and disposal.
+
+## 7.3.8. Subscriber Failure Logs
+
+A stream-fed subscriber failure (spec/03 §3.6 rule 4) does not reach the code that
+published the value. The library logs it instead, with a contract that a redaction
+filter can rely on:
+
+- The record is logged at level `ERROR` with `exc_info`, on a logger under the `vmx`
+  namespace.
+- The record carries the attribute `vmx_channel`, a stable name of the failing channel.
+- The message text is not a stable interface. Match on `vmx_channel`, not on the text.
+
+The channel names are `MessageHub.messages`, `DerivedProperty.value_changed`,
+`SearchableState.filtered`, `SearchableState.filter`, `RelayCommand.can_execute_changed`,
+`AsyncRelayCommand.can_execute_changed`, `AsyncRelayCommand.execution_start`,
+`AsyncResourceVM.loading`, `FormVM.approve_admission`, `DelayedTask.action`,
+`NotificationVM.decay_tick`, `NotificationVM.auto_dismiss` and
+`ExpandableState.is_expanded_changed` (ADR-0279).
+
+A filter on the `vmx` logger does not see records that a child logger, such as
+`vmx.services.message_hub`, emits. Attach the filter to a handler instead, because a
+handler sees every record that reaches it:
+
+<!-- checked-snippet: langs/python/tests/unit/test_subscriber_failure_logging.py#vmx-failure-redaction -->
+
+```python
+class RedactVmxFailures(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        channel = getattr(record, "vmx_channel", None)
+        if channel is not None:
+            error = record.exc_info[1] if record.exc_info else None
+            record.msg, record.args = (
+                "%s subscriber failed: %s",
+                (channel, type(error).__name__),
+            )
+            record.exc_info = record.exc_text = None
+        return True
+
+handler.addFilter(RedactVmxFailures())  # a handler filter also sees vmx.* child loggers
+```

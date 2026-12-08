@@ -1,3 +1,4 @@
+using System.Reactive.Concurrency;
 using FluentAssertions;
 using VMx.Notifications;
 using Xunit;
@@ -285,6 +286,49 @@ public class NotificationsConformanceTests
         last.Should().BeNull("a disposed hub sends no snapshot and stays empty");
         _ = hub.Post(notification);
         last.Should().BeNull();
+    }
+
+    /// <summary>
+    /// A clock that reads before the start instant counts as the start instant, so
+    /// Opacity stays at 1.0 and RemainingTime stays at Lifespan (spec/16-notifications.md §6).
+    /// </summary>
+    [Fact]
+    public void Clock_Before_Start_Keeps_Opacity_At_One_And_RemainingTime_At_Lifespan()
+    {
+        var inner = new Microsoft.Reactive.Testing.TestScheduler();
+        inner.AdvanceBy(TimeSpan.FromMinutes(1).Ticks);
+        var scheduler = new OffsetClockScheduler(inner);
+        using var hub = new NotificationHub();
+        var notification = new Notification(NotificationType.Notification, "early");
+        _ = hub.Post(notification);
+        var lifespan = TimeSpan.FromSeconds(10);
+        using var sut = new NotificationVM(notification, hub, scheduler, lifespan: lifespan);
+
+        scheduler.Offset = TimeSpan.FromSeconds(-5);
+
+        sut.Opacity.Should().Be(1.0);
+        sut.RemainingTime.Should().Be(lifespan);
+    }
+
+    /// <summary>An <see cref="IScheduler"/> whose clock reads the inner clock plus an adjustable offset.</summary>
+    private sealed class OffsetClockScheduler : IScheduler
+    {
+        private readonly IScheduler _inner;
+
+        public OffsetClockScheduler(IScheduler inner) => _inner = inner;
+
+        public TimeSpan Offset { get; set; }
+
+        public DateTimeOffset Now => _inner.Now + Offset;
+
+        public IDisposable Schedule<TState>(TState state, Func<IScheduler, TState, IDisposable> action)
+            => _inner.Schedule(state, (_, s) => action(this, s));
+
+        public IDisposable Schedule<TState>(TState state, TimeSpan dueTime, Func<IScheduler, TState, IDisposable> action)
+            => _inner.Schedule(state, dueTime, (_, s) => action(this, s));
+
+        public IDisposable Schedule<TState>(TState state, DateTimeOffset dueTime, Func<IScheduler, TState, IDisposable> action)
+            => _inner.Schedule(state, dueTime, (_, s) => action(this, s));
     }
 
     [Fact]

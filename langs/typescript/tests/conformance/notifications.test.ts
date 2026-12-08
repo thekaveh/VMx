@@ -631,3 +631,126 @@ describe("NOTIF-021", () => {
     sut.dispose();
   });
 });
+
+describe("NOTIF-022", () => {
+  it("a failing Pending subscriber drops no snapshot: every subscriber gets each one, and Post returns", async () => {
+    const reports = captureRxUnhandledErrors();
+    const hub = new NotificationHub();
+    const n1 = new Notification(NotificationType.Notification, "n1");
+    const n2 = new Notification(NotificationType.Notification, "n2");
+    const first = hub.post(n1);
+    const names = (list: readonly Notification[]): string[] => list.map((n) => (n === n1 ? "n1" : "n2"));
+    const s0: string[][] = [];
+    const s3: string[][] = [];
+    let armed = true;
+    hub.pending.subscribe((list) => s0.push(names(list)));
+    hub.pending.subscribe((list) => {
+      if (list.includes(n2)) hub.resolve(n1, NotificationReaction.Approve);
+    });
+    hub.pending.subscribe((list) => {
+      if (armed && list.includes(n2)) {
+        armed = false;
+        throw new Error("pending subscriber failed");
+      }
+    });
+    hub.pending.subscribe((list) => s3.push(names(list)));
+
+    hub.post(n2);
+    await drainReports();
+
+    expect(await first).toBe(NotificationReaction.Approve);
+    expect(s0).toEqual([["n1"], ["n1", "n2"], ["n2"]]);
+    expect(s3).toEqual([["n1"], ["n1", "n2"], ["n2"]]);
+    expect(reports).toHaveLength(1);
+  });
+});
+
+describe("NOTIF-023", () => {
+  it("a failing Pending subscriber takes the call-fed route of resolve: every subscriber gets the change", async () => {
+    const reports = captureRxUnhandledErrors();
+    const failure = new Error("pending subscriber failed");
+    const hub = new NotificationHub();
+    const notification = new Notification(NotificationType.Notification, "saved");
+    const posted = hub.post(notification);
+    let armed = false;
+    hub.pending.subscribe(() => {
+      if (armed) throw failure;
+    });
+    const later: unknown[] = [];
+    hub.pending.subscribe((list) => later.push(list));
+    armed = true;
+
+    expect(() => hub.resolve(notification, NotificationReaction.Approve)).not.toThrow();
+
+    expect(later[later.length - 1]).toEqual([]);
+    await expect(posted).resolves.toBe(NotificationReaction.Approve);
+    await drainReports();
+    expect(reports).toEqual([failure]);
+  });
+
+  it("a failing Pending subscriber does not stop ConfirmationVM from raising IsResolved", async () => {
+    const reports = captureRxUnhandledErrors();
+    const failure = new Error("pending subscriber failed");
+    const scheduler = new FakeScheduler();
+    const hub = new NotificationHub();
+    const notification = new Notification(NotificationType.Confirmation, "confirm?");
+    const posted = hub.post(notification);
+    let armed = false;
+    hub.pending.subscribe(() => {
+      if (armed) throw failure;
+    });
+    const vm = new ConfirmationVM(notification, hub, scheduler);
+    const changes: string[] = [];
+    vm.propertyChanged.subscribe((name) => changes.push(name));
+    armed = true;
+
+    expect(() => vm.approveCommand.execute()).not.toThrow();
+
+    expect(changes).toContain("isResolved");
+    await expect(posted).resolves.toBe(NotificationReaction.Approve);
+    await drainReports();
+    expect(reports).toEqual([failure]);
+    vm.dispose();
+  });
+
+  it("a failing Pending completion is reported by dispose, and the waiter completes with pending", async () => {
+    const reports = captureRxUnhandledErrors();
+    const failure = new Error("pending completion failed");
+    const hub = new NotificationHub();
+    const posted = hub.post(new Notification(NotificationType.Notification, "saved"));
+    hub.pending.subscribe({
+      complete: () => {
+        throw failure;
+      },
+    });
+
+    expect(() => hub.dispose()).not.toThrow();
+
+    await expect(posted).resolves.toBe(NotificationReaction.Pending);
+    await drainReports();
+    expect(reports).toEqual([failure]);
+  });
+});
+
+describe("NOTIF-024", () => {
+  it("a post from inside a Pending subscriber returns before its snapshot is delivered, and the snapshot follows the current one", () => {
+    const hub = new NotificationHub();
+    const n1 = new Notification(NotificationType.Notification, "n1");
+    const n3 = new Notification(NotificationType.Notification, "n3");
+    const lengths: number[] = [];
+    let postedFromSubscriber = false;
+    hub.pending.subscribe((list) => {
+      lengths.push(list.length);
+      if (list.length === 1 && !postedFromSubscriber) {
+        postedFromSubscriber = true;
+        const before = lengths.length;
+        void hub.post(n3);
+        // The post returned before its snapshot was delivered (single-threaded path).
+        expect(lengths.length).toBe(before);
+      }
+    });
+
+    void hub.post(n1);
+    expect(lengths).toEqual([0, 1, 2]);
+  });
+});

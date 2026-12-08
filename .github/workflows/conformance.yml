@@ -38,7 +38,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           python-version: "3.12"
@@ -67,6 +67,11 @@ jobs:
         # langs/python config (otherwise ruff falls back to defaults which use
         # a different line-length and disagree with the format committed here).
         run: uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff format --check --config langs/python/pyproject.toml tools/
+
+      - name: Ruff lint and format check benchmarks/python/
+        run: |
+          uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff check --config langs/python/pyproject.toml benchmarks/python/
+          uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff format --check --config langs/python/pyproject.toml benchmarks/python/
 
       - name: Ruff lint and format check starters/python-console/
         # The starter is its own project: `notes_app` is first-party and the

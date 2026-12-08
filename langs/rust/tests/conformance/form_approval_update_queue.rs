@@ -12,7 +12,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use vmx::{ApprovalSubscription, Command, FormVm, Message, MessageHub, Subscription, VmxError};
+use vmx::{ApprovalSubscription, FormVm, Message, MessageHub, Subscription, VmxError};
 
 /// Holds the form for callbacks that the builder needs before it exists.
 type Slot = Arc<Mutex<Option<FormVm<i32>>>>;
