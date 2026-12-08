@@ -12,6 +12,9 @@ public enum FilteredCursorPolicy {
 open class FilteredCompositeVM<Child: ComponentVMBase> {
     let source: CompositeVM<Child>
     private var predicate: (Child) -> Bool
+    /// The optional comparer that orders the visible items (ADR-0306). Read by
+    /// `ScoredFilteredCompositeVM`, which breaks score ties with it.
+    var order: ((Child, Child) -> Bool)?
     private let cursorPolicy: FilteredCursorPolicy
     private var visibleStorage: [Child] = []
     private var cancellables: Set<AnyCancellable> = []
@@ -68,10 +71,32 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
         if !deferInitialRecompute { recompute() }
     }
 
+    /// Creates a view whose visible items are ordered by `areInIncreasingOrder`.
+    /// Items that compare equal keep source order (spec/06 §9, ADR-0306).
+    public convenience init(
+        _ source: CompositeVM<Child>,
+        cursorPolicy: FilteredCursorPolicy = .snapToFirst,
+        predicate: @escaping (Child) -> Bool = { _ in true },
+        areInIncreasingOrder: @escaping (Child, Child) -> Bool
+    ) {
+        self.init(source, cursorPolicy: cursorPolicy, predicate: predicate, deferInitialRecompute: true)
+        order = areInIncreasingOrder
+        recompute()
+    }
+
     public func setPredicate(_ predicate: @escaping (Child) -> Bool) {
         // A disposed projection stays frozen (disposal contract, DISP-006).
         guard !disposed else { return }
         self.predicate = predicate
+        recompute()
+    }
+
+    /// Sets the comparer that orders the visible items, or clears it with `nil`.
+    /// Either change recomputes the projection once (spec/06 §9, ADR-0306).
+    public func setOrder(_ areInIncreasingOrder: ((Child, Child) -> Bool)?) {
+        // A disposed projection stays frozen (disposal contract, DISP-006).
+        guard !disposed else { return }
+        order = areInIncreasingOrder
         recompute()
     }
 
@@ -131,9 +156,19 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
     }
 
     /// Reads the source once with `snapshot()`, so a removal on another thread
-    /// cannot trap the read (ADR-0187).
+    /// cannot trap the read (ADR-0187). With a comparer, equal items keep their
+    /// source order (ADR-0306); Swift's `sorted(by:)` is not guaranteed stable,
+    /// so ties are broken by source offset.
     open func orderedVisible() -> [Child] {
-        source.snapshot().filter(predicate)
+        guard let order else { return source.snapshot().filter(predicate) }
+        return source.snapshot().enumerated()
+            .filter { predicate($0.element) }
+            .sorted { lhs, rhs in
+                if order(lhs.element, rhs.element) { return true }
+                if order(rhs.element, lhs.element) { return false }
+                return lhs.offset < rhs.offset
+            }
+            .map(\.element)
     }
 
     func recompute() {
