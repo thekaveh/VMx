@@ -1,10 +1,7 @@
-using System.Reactive.Concurrency;
-using System.Reactive.Disposables;
 using FluentAssertions;
 using VMx.Components;
 using VMx.Composites;
 using VMx.Lifecycle;
-using VMx.Services;
 using VMx.Tests.Helpers;
 using Xunit;
 
@@ -17,46 +14,6 @@ namespace VMx.Conformance.Tests;
 /// </summary>
 public class COMP_053_CurrentSelectorLiveMembership_Tests
 {
-    /// <summary>Queues background work; the foreground runs inline.</summary>
-    private sealed class QueueDispatcher : IDispatcher, IScheduler
-    {
-        private readonly object _gate = new();
-        private readonly List<Action> _work = new();
-
-        public IScheduler Foreground => ImmediateScheduler.Instance;
-        public IScheduler Background => this;
-        public DateTimeOffset Now => DateTimeOffset.UtcNow;
-
-        public IDisposable Schedule<TState>(TState state, Func<IScheduler, TState, IDisposable> action)
-        {
-            lock (_gate) _work.Add(() => action(this, state));
-            return Disposable.Empty;
-        }
-
-        public IDisposable Schedule<TState>(
-            TState state, TimeSpan dueTime, Func<IScheduler, TState, IDisposable> action)
-            => Schedule(state, action);
-
-        public IDisposable Schedule<TState>(
-            TState state, DateTimeOffset dueTime, Func<IScheduler, TState, IDisposable> action)
-            => Schedule(state, action);
-
-        public void RunAll()
-        {
-            while (true)
-            {
-                Action work;
-                lock (_gate)
-                {
-                    if (_work.Count == 0) return;
-                    work = _work[0];
-                    _work.RemoveAt(0);
-                }
-                work();
-            }
-        }
-    }
-
     [Fact, Trait("Conformance", "COMP-053")]
     public void COMP_053_Selector_Receives_Live_Membership_And_Picks_A_Late_Child()
     {
