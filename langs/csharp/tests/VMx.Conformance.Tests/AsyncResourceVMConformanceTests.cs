@@ -1068,4 +1068,279 @@ public sealed class AsyncResourceVMConformanceTests
         published[^1].HasValue.Should().BeFalse();
         commandErrors.Should().BeEmpty();
     }
+
+    [Fact, Trait("Conformance", "ARES-014")]
+    public async Task ARES_014_Refresh_From_Idle_Loads_Once()
+    {
+        using var hub = new MessageHub();
+        var result = NewSource<int>();
+        var calls = 0;
+        var vm = Create(hub, _ =>
+        {
+            calls++;
+            return result.Task;
+        });
+        var statuses = RecordStatuses(vm);
+
+        var refresh = vm.RefreshAsync();
+        vm.State.Status.Should().Be(AsyncResourceStatus.Loading);
+        calls.Should().Be(1);
+        result.SetResult(42);
+        await refresh;
+
+        calls.Should().Be(1);
+        statuses.Should().Equal(AsyncResourceStatus.Loading, AsyncResourceStatus.Ready);
+        vm.State.Value.Should().Be(42);
+        AssertCommandAdmission(vm);
+    }
+
+    [Fact, Trait("Conformance", "ARES-014")]
+    public async Task ARES_014_Refresh_From_Ready_And_Error_Reloads_Once_Each()
+    {
+        using var hub = new MessageHub();
+        var cleaned = new List<int>();
+        var attempt = 0;
+        var vm = Create(hub, _ => ++attempt switch
+        {
+            1 => Task.FromResult(1),
+            2 => Task.FromException<int>(new InvalidOperationException("offline")),
+            _ => Task.FromResult(3),
+        }, cleanup: cleaned.Add);
+        await vm.LoadAsync();
+        vm.State.Value.Should().Be(1);
+        var statuses = RecordStatuses(vm);
+
+        await vm.RefreshAsync();
+
+        attempt.Should().Be(2);
+        vm.State.Status.Should().Be(AsyncResourceStatus.Error);
+        cleaned.Should().Equal(1);
+        statuses.Should().Equal(AsyncResourceStatus.Loading, AsyncResourceStatus.Error);
+        AssertCommandAdmission(vm);
+
+        statuses.Clear();
+        await vm.RefreshAsync();
+
+        attempt.Should().Be(3);
+        vm.State.Status.Should().Be(AsyncResourceStatus.Ready);
+        vm.State.Value.Should().Be(3);
+        cleaned.Should().Equal(1);
+        statuses.Should().Equal(AsyncResourceStatus.Loading, AsyncResourceStatus.Ready);
+        AssertCommandAdmission(vm);
+    }
+
+    [Fact, Trait("Conformance", "ARES-014")]
+    public async Task ARES_014_Refresh_While_Loading_Supersedes_The_Older_Loader()
+    {
+        using var hub = new MessageHub();
+        var tokens = new List<CancellationToken>();
+        var sources = new List<TaskCompletionSource<int>>();
+        var cleaned = new List<int>();
+        var vm = Create(hub, token =>
+        {
+            tokens.Add(token);
+            var source = NewSource<int>();
+            sources.Add(source);
+            return source.Task;
+        }, cleanup: cleaned.Add);
+
+        var load = vm.LoadAsync();
+        vm.State.Status.Should().Be(AsyncResourceStatus.Loading);
+        var refresh = vm.RefreshAsync();
+
+        tokens.Should().HaveCount(2);
+        tokens[0].IsCancellationRequested.Should().BeTrue();
+        tokens[1].IsCancellationRequested.Should().BeFalse();
+        await load;
+        vm.State.Status.Should().Be(AsyncResourceStatus.Loading);
+        AssertCommandAdmission(vm);
+
+        // The superseded loader ignores its cancellation; its late value is discarded.
+        sources[0].SetResult(1);
+        await WaitUntilAsync(() => cleaned.Count == 1);
+        vm.State.Status.Should().Be(AsyncResourceStatus.Loading);
+
+        sources[1].SetResult(2);
+        await refresh;
+
+        vm.State.Status.Should().Be(AsyncResourceStatus.Ready);
+        vm.State.Value.Should().Be(2);
+        cleaned.Should().Equal(1);
+        AssertCommandAdmission(vm);
+    }
+
+    [Fact, Trait("Conformance", "ARES-014")]
+    public async Task ARES_014_Refresh_After_Disposal_Starts_No_Loader()
+    {
+        using var hub = new MessageHub();
+        var calls = 0;
+        var vm = Create(hub, _ =>
+        {
+            calls++;
+            return Task.FromResult(1);
+        });
+        vm.Dispose();
+        var notifications = RecordNotifications(vm);
+
+        await vm.RefreshAsync();
+
+        calls.Should().Be(0);
+        notifications.Should().BeEmpty();
+        vm.State.Status.Should().Be(AsyncResourceStatus.Idle);
+    }
+
+    [Fact, Trait("Conformance", "ARES-015")]
+    public async Task ARES_015_EnsureLoaded_From_Idle_Loads_Once()
+    {
+        using var hub = new MessageHub();
+        var result = NewSource<int>();
+        var calls = 0;
+        var vm = Create(hub, _ =>
+        {
+            calls++;
+            return result.Task;
+        });
+        var statuses = RecordStatuses(vm);
+
+        var ensure = vm.EnsureLoadedAsync();
+        vm.State.Status.Should().Be(AsyncResourceStatus.Loading);
+        calls.Should().Be(1);
+        result.SetResult(42);
+        await ensure;
+
+        calls.Should().Be(1);
+        statuses.Should().Equal(AsyncResourceStatus.Loading, AsyncResourceStatus.Ready);
+        vm.State.Value.Should().Be(42);
+        AssertCommandAdmission(vm);
+    }
+
+    [Fact, Trait("Conformance", "ARES-015")]
+    public async Task ARES_015_EnsureLoaded_From_Error_Retries_Once()
+    {
+        using var hub = new MessageHub();
+        var attempt = 0;
+        var cleaned = new List<int>();
+        var vm = Create(hub, _ => ++attempt == 1
+            ? Task.FromException<int>(new InvalidOperationException("offline"))
+            : Task.FromResult(2), cleanup: cleaned.Add);
+        await vm.LoadAsync();
+        vm.State.Status.Should().Be(AsyncResourceStatus.Error);
+        var statuses = RecordStatuses(vm);
+
+        await vm.EnsureLoadedAsync();
+
+        attempt.Should().Be(2);
+        statuses.Should().Equal(AsyncResourceStatus.Loading, AsyncResourceStatus.Ready);
+        vm.State.Value.Should().Be(2);
+        cleaned.Should().BeEmpty();
+        AssertCommandAdmission(vm);
+    }
+
+    [Fact, Trait("Conformance", "ARES-015")]
+    public async Task ARES_015_EnsureLoaded_From_Ready_Starts_Nothing()
+    {
+        using var hub = new MessageHub();
+        var calls = 0;
+        var vm = Create(hub, _ =>
+        {
+            calls++;
+            return Task.FromResult(1);
+        });
+        await vm.LoadAsync();
+        var notifications = RecordNotifications(vm);
+
+        var ensure = vm.EnsureLoadedAsync();
+
+        ensure.IsCompleted.Should().BeTrue();
+        await ensure;
+        calls.Should().Be(1);
+        notifications.Should().BeEmpty();
+        vm.State.Status.Should().Be(AsyncResourceStatus.Ready);
+        vm.State.Value.Should().Be(1);
+        AssertCommandAdmission(vm);
+    }
+
+    [Fact, Trait("Conformance", "ARES-015")]
+    public async Task ARES_015_EnsureLoaded_While_Loading_Keeps_The_Current_Operation()
+    {
+        using var hub = new MessageHub();
+        var result = NewSource<int>();
+        var calls = 0;
+        CancellationToken token = default;
+        var vm = Create(hub, currentToken =>
+        {
+            calls++;
+            token = currentToken;
+            return result.Task;
+        });
+        var load = vm.LoadAsync();
+
+        var ensure = vm.EnsureLoadedAsync();
+
+        ensure.IsCompleted.Should().BeTrue();
+        await ensure;
+        load.IsCompleted.Should().BeFalse();
+        calls.Should().Be(1);
+        token.IsCancellationRequested.Should().BeFalse();
+        vm.State.Status.Should().Be(AsyncResourceStatus.Loading);
+        AssertCommandAdmission(vm);
+
+        result.SetResult(7);
+        await load;
+
+        calls.Should().Be(1);
+        vm.State.Status.Should().Be(AsyncResourceStatus.Ready);
+        vm.State.Value.Should().Be(7);
+        AssertCommandAdmission(vm);
+    }
+
+    [Fact, Trait("Conformance", "ARES-015")]
+    public async Task ARES_015_EnsureLoaded_After_Disposal_Starts_No_Loader()
+    {
+        using var hub = new MessageHub();
+        var calls = 0;
+        var vm = Create(hub, _ =>
+        {
+            calls++;
+            return Task.FromResult(1);
+        });
+        vm.Dispose();
+        var notifications = RecordNotifications(vm);
+
+        await vm.EnsureLoadedAsync();
+
+        calls.Should().Be(0);
+        notifications.Should().BeEmpty();
+        vm.State.Status.Should().Be(AsyncResourceStatus.Idle);
+    }
+
+    private static List<AsyncResourceStatus> RecordStatuses(AsyncResourceVM<int> vm)
+    {
+        var statuses = new List<AsyncResourceStatus>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(vm.State)) statuses.Add(vm.State.Status);
+        };
+        return statuses;
+    }
+
+    private static List<string?> RecordNotifications(AsyncResourceVM<int> vm)
+    {
+        var notifications = new List<string?>();
+        vm.PropertyChanged += (_, e) => notifications.Add(e.PropertyName);
+        vm.LoadCommand.CanExecuteChanged += (_, _) => notifications.Add(nameof(vm.LoadCommand));
+        vm.ReloadCommand.CanExecuteChanged += (_, _) => notifications.Add(nameof(vm.ReloadCommand));
+        vm.CancelCommand.CanExecuteChanged += (_, _) => notifications.Add(nameof(vm.CancelCommand));
+        return notifications;
+    }
+
+    // spec/23 §4: after each call settles, load is enabled only in Idle, reload only
+    // outside Idle, and cancel only in Loading.
+    private static void AssertCommandAdmission(AsyncResourceVM<int> vm)
+    {
+        var status = vm.State.Status;
+        vm.LoadCommand.CanExecute(null).Should().Be(status == AsyncResourceStatus.Idle);
+        vm.ReloadCommand.CanExecute(null).Should().Be(status != AsyncResourceStatus.Idle);
+        vm.CancelCommand.CanExecute(null).Should().Be(status == AsyncResourceStatus.Loading);
+    }
 }
