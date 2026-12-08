@@ -1,8 +1,8 @@
 //
 // ReadOnlyObservableList.swift — read-only facade over an ObservableList.
 //
-// See spec/21-collections.md §4.2 and ADR-0193.
-// Conforms to: COL-070.
+// See spec/21-collections.md §4.2, ADR-0193 and ADR-0304.
+// Conforms to: COL-070, COL-082.
 //
 
 import Combine
@@ -42,6 +42,12 @@ public final class ReadOnlyObservableList<T> {
     /// Emits the property name whenever a property changes. The count channel
     /// is the spec-literal `"Count"` (spec/21 §3.3).
     public var propertyChanged: AnyPublisher<String, Never> { source.propertyChanged }
+
+    /// Emits one reset-action `CollectionChangedEvent` for each effective change
+    /// of the backing list (spec/21 §3.2, ADR-0304).
+    public var collectionChanged: AnyPublisher<CollectionChangedEvent, Never> {
+        source.collectionChanged
+    }
 
     // MARK: - Accessors
 

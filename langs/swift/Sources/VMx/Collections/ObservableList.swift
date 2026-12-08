@@ -1,8 +1,8 @@
 //
 // ObservableList.swift — generic observable list with granular per-mutation events.
 //
-// See spec/21-collections.md §3 and ADR-0026.
-// Conforms to: COL-005..009, COL-023, COL-040..047.
+// See spec/21-collections.md §3, ADR-0026 and ADR-0304.
+// Conforms to: COL-005..009, COL-023, COL-040..047, COL-082, COL-083.
 //
 // NOTE: `propertyChanged` emits the literal string "Count" (capital C) —
 // a spec-documented cross-flavor exception (spec/21 §3.3 and CLAUDE.md).
@@ -71,6 +71,7 @@ public final class ObservableList<T> {
     private let itemReplacedSubject = PassthroughSubject<ItemReplacedEvent<T>, Never>()
     private let resetSubject = PassthroughSubject<Void, Never>()
     private let propertyChangedSubject = PassthroughSubject<String, Never>()
+    private let collectionChangedSubject = PassthroughSubject<CollectionChangedEvent, Never>()
 
     // MARK: - Public publishers
 
@@ -100,6 +101,16 @@ public final class ObservableList<T> {
     /// remove. Ordering: granular event fires before `propertyChanged("Count")`.
     public var propertyChanged: AnyPublisher<String, Never> {
         propertyChangedSubject.eraseToAnyPublisher()
+    }
+
+    /// Emits one `CollectionChangedEvent` with action `.reset` for each effective
+    /// change: add, insert, remove, replace, an effective `clear()` and an
+    /// effective `replaceAll(_:)`. Each emission follows its granular event and
+    /// precedes `propertyChanged("Count")`. Inside a batch it is suppressed, and
+    /// the outermost batch exit that mutated the list emits it once (spec/21 §3.2,
+    /// ADR-0304). The payload is a signal: a subscriber re-reads the list.
+    public var collectionChanged: AnyPublisher<CollectionChangedEvent, Never> {
+        collectionChangedSubject.eraseToAnyPublisher()
     }
 
     // MARK: - Accessors
@@ -205,6 +216,7 @@ public final class ObservableList<T> {
                 let finalCount = items.count
                 mutatedInBatch = false
                 resetSubject.send(())
+                collectionChangedSubject.send(.reset())
                 if finalCount != countAtBatchStart {
                     propertyChangedSubject.send("Count")
                 }
@@ -221,6 +233,7 @@ public final class ObservableList<T> {
             return
         }
         itemAddedSubject.send(ItemAddedEvent(item: item, index: index))
+        collectionChangedSubject.send(.reset())
         propertyChangedSubject.send("Count")
     }
 
@@ -230,6 +243,7 @@ public final class ObservableList<T> {
             return
         }
         itemRemovedSubject.send(ItemRemovedEvent(item: item, index: index))
+        collectionChangedSubject.send(.reset())
         propertyChangedSubject.send("Count")
     }
 
@@ -239,6 +253,7 @@ public final class ObservableList<T> {
             return
         }
         itemReplacedSubject.send(ItemReplacedEvent(newItem: newItem, oldItem: oldItem, index: index))
+        collectionChangedSubject.send(.reset())
         // Count does not change on replace — no propertyChanged("Count")
     }
 
@@ -248,6 +263,7 @@ public final class ObservableList<T> {
             return
         }
         resetSubject.send(())
+        collectionChangedSubject.send(.reset())
     }
 }
 

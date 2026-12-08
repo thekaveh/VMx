@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- `COL-082` and `COL-083` conformance tests for the any-change stream of `ObservableList<T>` (ADR-0304, #1632). The existing `CollectionChanged` event already fires once per effective change, after the granular event and before `Count`, and once at the outermost batch exit. C# adds no member and changes no behavior.
+
 - `AsyncResourceVM<T>.RefreshAsync(CancellationToken)` and `EnsureLoadedAsync(CancellationToken)` intents (ADR-0302, `ARES-014`, `ARES-015`). `RefreshAsync` loads from `Idle` and reloads from `Loading`, `Ready` or `Error`, superseding a current operation. `EnsureLoadedAsync` loads from `Idle` and retries from `Error`, and in `Loading` or `Ready` starts nothing and completes at once without waiting. Both are admitted in one step under the resource gate, and a disposed resource is a silent no-op. Neither adds a command.
 
 - `AsyncResourceVM<T>.Reset()` intent returns a loaded, failed or loading resource to `Idle` and releases its accepted or retained value through the cleanup callback once (ADR-0303, `ARES-016`, `ARES-017`, #1622). It cancels the current operation and both async commands, makes in-flight work stale, and publishes one `State` change. It has no command. From `Idle` and after disposal it is a silent no-op, and it never calls the loader.

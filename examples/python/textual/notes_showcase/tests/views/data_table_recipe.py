@@ -35,14 +35,9 @@ class InstanceGrid:
             .build()
         )
         self.page = PagedComposition(self._visible, page_size)
-        # Every change to the list. "Count" is not sufficient: a replace and a
-        # same-length replace_all keep the count, so they send no "Count".
-        list_changes = rx.merge(
-            self.instances.on_item_added,
-            self.instances.on_item_removed,
-            self.instances.on_item_replaced,
-            self.instances.on_reset,
-        )
+        # Every change to the list, one signal for each. "Count" is not sufficient:
+        # a replace and a same-length replace_all keep the count, so they send no "Count".
+        list_changes = self.instances.on_collection_changed
         # A factory source sends no change signal, so the page index is not
         # re-clamped when the rows shrink. Re-clamp it here. The table renders
         # later on the App loop, so it reads the re-clamped page.

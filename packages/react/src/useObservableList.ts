@@ -16,12 +16,8 @@ export function useObservableList<T>(list: ObservableList<T>): readonly T[] {
         versionRef.current += 1;
         notify();
       };
-      const subscriptions = [
-        list.itemAdded.subscribe({ next: bump }),
-        list.itemRemoved.subscribe({ next: bump }),
-        list.itemReplaced.subscribe({ next: bump }),
-        list.reset.subscribe({ next: bump }),
-      ];
+      // One any-change stream: it fires once per effective change (VMx ADR-0304).
+      const subscription = list.collectionChanged.subscribe({ next: bump });
       const cached = snapshotRef.current;
       const current = list.toArray();
       if (
@@ -29,7 +25,7 @@ export function useObservableList<T>(list: ObservableList<T>): readonly T[] {
         cached.items.length !== current.length ||
         cached.items.some((item, index) => !Object.is(item, current[index]))
       ) versionRef.current += 1;
-      return () => subscriptions.forEach((subscription) => subscription.unsubscribe());
+      return () => subscription.unsubscribe();
     },
     [list],
   );

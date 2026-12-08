@@ -575,7 +575,7 @@ caller-owned lifecycle rule in §2.6.
 
 ## 3. `ObservableList<T>`
 
-Per ADR-0026.
+Per ADR-0026 and ADR-0304.
 
 ### 3.1 Shape
 
@@ -585,6 +585,7 @@ ObservableList<T>:
     ItemRemoved : Observable<(item: T, index: int)>
     ItemReplaced: Observable<(newItem: T, oldItem: T, index: int)>
     Reset       : Observable<unit>
+    CollectionChanged : Observable<unit>  # any effective change; payload per flavor
 
     Add(item: T) : void
     Insert(index: int, item: T) : void
@@ -595,6 +596,14 @@ ObservableList<T>:
     Count : int
     this[index] : T               # per-flavor indexer
 ```
+
+`CollectionChanged` is the any-change stream of ADR-0304. Each flavor names it
+with its collection-changed name: C# `CollectionChanged` (the existing event,
+§3.4), Python `on_collection_changed`, TypeScript `collectionChanged`, Swift
+`collectionChanged`, and Rust `collection_changed()`, which returns a
+`MessageHub`. Its payload is a signal. Python, TypeScript and Swift always send
+a `reset` event with no items, so a subscriber re-reads the list. C# and Rust
+send their existing payloads, and a portable subscriber does not depend on them.
 
 ### 3.2 Granular events
 
@@ -610,6 +619,14 @@ Each mutation raises exactly one granular event:
 `Reset` is also emitted for any bulk operation whose change set cannot be
 described by a single-item event (e.g., range insertion if a flavor provides
 one).
+
+The collection-changed stream of §3.1 fires once for each effective change: each
+mutation in the table above that changes the list, and each effective
+whole-list replacement (§3.6). It fires after that change's granular event and
+before its `Count` notification, if there is one (§3.3). A call that changes
+nothing fires nothing on it, such as a `Clear` of an empty list or an
+empty-to-empty replacement (§3.6). `ReadOnlyObservableList` delivers the same
+emissions as its source.
 
 Rust names the streams `item_added()`, `item_removed()`, `item_replaced()`,
 and `reset()`. Each returns a typed `EventStream` whose payloads are
@@ -633,8 +650,9 @@ Bulk clears follow the same rule (clarified in v2.5.0 via ADR-0037): a
 changes nothing and emits nothing — neither the `Reset` event nor the `Count`
 notification (ADR-0037 §2.2, matching the empty-batch case).
 
-A failing subscriber does not skip the `Count` notification or, in C#, the
-`CollectionChanged` event (§2.5, ADR-0220). The list commits the change, and
+A failing subscriber does not skip the `Count` notification or the
+collection-changed stream of §3.1 (in C#, the `CollectionChanged` event; §2.5,
+ADR-0220). The list commits the change, and
 each later notification of the change reaches every subscriber once. C# and
 Python then rethrow the first failure. TypeScript reports the failure through
 rxjs, and Rust catches a panicking subscriber; in both, the call returns
@@ -649,6 +667,9 @@ Where the host platform defines `INotifyCollectionChanged` (C# / WPF / .NET),
 `ObservableList<T>` also raises the standard `CollectionChanged` event. Platform
 binding frameworks (e.g., WPF `ItemsControl`) continue to work without
 modification.
+
+In C#, the collection-changed stream of §3.1 is `CollectionChanged` itself, so
+the stream adds no member (ADR-0304).
 
 Python, TypeScript, Swift, and Rust have no platform standard for
 collection-changed notification; they omit the compatibility event. This is a flavor-idiomatic
@@ -674,6 +695,9 @@ deviation per ADR-0006 and is catalogued in ADR-0009.
   for their own `BatchUpdate()` (06 §4.1 / 07 §5).
 - In C#, the platform `CollectionChanged` event follows the same suppression
   rule.
+- The collection-changed stream of §3.1 follows the same rule in every flavor.
+  The outermost batch exit that mutated the list fires it once, after the
+  batch-exit `Reset` and before any `Count` notification.
 - When a batch completes, if `Count` changed during the batch, the
   implementation MUST emit a `PropertyChanged("Count")` notification after
   firing `Reset`. When the batch is empty or count-preserving (e.g., only
@@ -1274,6 +1298,7 @@ behavior of each ID.
 | `COL-001`..`COL-004`, `COL-048`..`COL-055`                                             | §2.1–§2.6 serviced observable collections (ADR-0024, ADR-0096, ADR-0097)                               |
 | `COL-056`..`COL-064`                                                                   | §2.7–§2.14 keyed serviced collection (ADR-0097, ADR-0214)                                              |
 | `COL-005`..`COL-009`, `COL-023`, `COL-040`..`COL-047`                                  | §3 `ObservableList<T>` (ADR-0026, ADR-0089)                                                            |
+| `COL-082`..`COL-083`                                                                   | §3 `ObservableList<T>` collection-changed stream and its failing-subscriber rule (ADR-0304)            |
 | `COL-010`..`COL-015`, `COL-022`, `COL-067`, `COL-068`, `COL-070`, `COL-071`            | §4 `ObservableDictionary` (ADR-0025, ADR-0177, ADR-0214)                                               |
 | `COL-016`..`COL-021`, `COL-031`, `COL-074`, `COL-076`                                  | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251, ADR-0271)                                              |
 | `COL-024`..`COL-030`, `COL-065`, `COL-075`, `COL-077`, `COL-078`, `COL-079`..`COL-081` | §6 `TokenPagedComposition<TVM, TToken>` (ADR-0069, ADR-0202, ADR-0261, ADR-0273, ADR-0287, ADR-0301)   |

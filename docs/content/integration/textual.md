@@ -225,14 +225,9 @@ class InstanceGrid:
             .build()
         )
         self.page = PagedComposition(self._visible, page_size)
-        # Every change to the list. "Count" is not sufficient: a replace and a
-        # same-length replace_all keep the count, so they send no "Count".
-        list_changes = rx.merge(
-            self.instances.on_item_added,
-            self.instances.on_item_removed,
-            self.instances.on_item_replaced,
-            self.instances.on_reset,
-        )
+        # Every change to the list, one signal for each. "Count" is not sufficient:
+        # a replace and a same-length replace_all keep the count, so they send no "Count".
+        list_changes = self.instances.on_collection_changed
         # A factory source sends no change signal, so the page index is not
         # re-clamped when the rows shrink. Re-clamp it here. The table renders
         # later on the App loop, so it reads the re-clamped page.
@@ -301,9 +296,9 @@ the source list, the filter, the page, and the selection itself.
 The grid does not use the list's `"Count"` signal. The list sends `"Count"`
 only when the count changes, so a `replace` sends none. A same-length
 [`replace_all`](../primitives/builders-collections-tree-utilities.md#679-observablelist-whole-list-refresh)
-also sends none. The grid subscribes to `on_item_added`, `on_item_removed`,
-`on_item_replaced`, and `on_reset` instead. It also re-clamps the page on these
-four streams.
+also sends none. The grid subscribes to `on_collection_changed` instead. That
+signal comes once for each change, including a `replace` and a same-length
+`replace_all`, and the grid re-clamps the page on it.
 
 ## 9.5.5. Fuller Example
 

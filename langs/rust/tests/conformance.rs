@@ -14,6 +14,7 @@ mod conformance {
     mod builders;
     mod capabilities;
     mod child_transition_helper;
+    mod collection_changed_stream;
     mod collection_failing_local_subscriber;
     mod collection_failing_subscriber_steps;
     mod collection_lookup_clones;

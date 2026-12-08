@@ -27,9 +27,11 @@ class PagedComposition(Pageable, Generic[TVM]):
     """Decorates any source sequence with paged-view semantics.
 
     The source is never mutated; this class computes a read-only slice on
-    demand.  If the source exposes ``on_item_added`` / ``on_item_removed`` /
-    ``on_reset`` observables (i.e. an :class:`~vmx.collections.observable_list.ObservableList`),
-    mutations are observed automatically.
+    demand.  If the source exposes ``on_collection_changed`` (an
+    :class:`~vmx.collections.observable_list.ObservableList`, a composite or a
+    group), mutations are observed through that one stream. Otherwise the pager
+    observes the granular ``on_item_added`` / ``on_item_removed`` /
+    ``on_item_replaced`` / ``on_reset`` observables.
 
     ``page_size = 0`` disables paging: all source items appear on a single
     page (``page_count == 1``, ``is_paging_enabled == False``).
@@ -246,15 +248,16 @@ class PagedComposition(Pageable, Generic[TVM]):
 
     def _try_subscribe_source(self, source: Iterable[TVM] | Callable[[], Iterable[TVM]]) -> None:
         """Subscribe to source mutation events if the source supports them."""
-        # ObservableList exposes on_item_added, on_item_removed,
-        # on_item_replaced, on_reset — replace mutates page contents too.
+        # The any-change stream fires once per effective change, replace included.
+        # A source that has it is subscribed once, so one mutation re-clamps once.
+        observable = getattr(source, "on_collection_changed", None)
+        if observable is not None:
+            sub = observable.subscribe(on_next=lambda _: self._on_source_mutated())
+            self._subscriptions.append(sub)
+            return
+        # Otherwise fall back to the granular streams; replace mutates page contents too.
         for attr in ("on_item_added", "on_item_removed", "on_item_replaced", "on_reset"):
             observable = getattr(source, attr, None)
             if observable is not None:
                 sub = observable.subscribe(on_next=lambda _: self._on_source_mutated())
                 self._subscriptions.append(sub)
-        # CompositeVM and GroupVM expose one typed collection-changed stream.
-        observable = getattr(source, "on_collection_changed", None)
-        if observable is not None:
-            sub = observable.subscribe(on_next=lambda _: self._on_source_mutated())
-            self._subscriptions.append(sub)

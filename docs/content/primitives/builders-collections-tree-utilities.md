@@ -49,6 +49,10 @@ The main operational rules:
 - `ObservableList` and VM container batching are independent scopes
 - `ObservableList` whole-list replacement emits one Reset; see
   [ObservableList Whole-List Refresh](#679-observablelist-whole-list-refresh)
+- `ObservableList` has one any-change stream: `collection_changed()` in Rust,
+  `collectionChanged` in TypeScript and Swift, `on_collection_changed` in Python,
+  and `CollectionChanged` in C#. It fires once for each effective change, after
+  the granular event and before `Count` (ADR-0304).
 - `ServicedObservableCollection` publishes local collection events before hub
   messages
 - a failing local collection subscriber does not suppress the hub message; C#

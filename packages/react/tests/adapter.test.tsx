@@ -921,6 +921,27 @@ describe("command and collection hooks", () => {
     expect(screen.getByTestId("list-gap").textContent).toBe("1");
   });
 
+  it("subscribes useObservableList once, to collectionChanged, and to no granular stream", () => {
+    const list = new ObservableList<number>();
+    const streamReads: string[] = [];
+    for (const name of ["itemAdded", "itemRemoved", "itemReplaced", "reset", "collectionChanged"] as const) {
+      const stream = list[name];
+      Object.defineProperty(list, name, {
+        get: () => {
+          streamReads.push(name);
+          return stream;
+        },
+      });
+    }
+    function Probe(): JSX.Element {
+      return <span data-testid="list-streams">{useObservableList(list).join(",")}</span>;
+    }
+    render(<Probe />);
+    expect(streamReads).toEqual(["collectionChanged"]);
+    act(() => list.push(1));
+    expect(screen.getByTestId("list-streams").textContent).toBe("1");
+  });
+
   it("preserves VM identity and order across collection moves", () => {
     const hub = new MessageHub();
     const first = ComponentVM.create({ name: "first", hub, dispatcher: NullDispatcher.INSTANCE });

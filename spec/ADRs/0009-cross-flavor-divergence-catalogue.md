@@ -555,9 +555,10 @@ These Rust differences remain after ADR-0208 and are idiomatic (ADR-0006):
 - **Hub.** A list made with `with_hub` also publishes to the hub. The other
   flavors' list has no hub. The dictionary and container local streams return
   a `MessageHub` of `CollectionChangedMessage`, as
-  `ServicedObservableCollection::collection_changed()` does. That message has
-  no item or entry payload (§2.15); a subscriber reads `to_vec()` or
-  `entries()`.
+  `ServicedObservableCollection::collection_changed()` does.
+  `ObservableList::collection_changed()` returns its local stream the same way.
+  That message has no item or entry payload (§2.15); a subscriber reads
+  `to_vec()` or `entries()`.
 - **Indexers.** Rust has no list or dictionary indexer. The standard `Index`
   trait returns a reference, and the items are held behind a lock. The list
   reads with `get(index) -> Option<T>`. The dictionary reads with
