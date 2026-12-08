@@ -1314,6 +1314,7 @@ declare enum FilteredCursorPolicy {
 }
 interface FilteredCompositeOptions<VM extends ComponentVMBase> {
     readonly predicate?: (vm: VM) => boolean;
+    readonly comparer?: (a: VM, b: VM) => number;
     readonly cursorPolicy?: FilteredCursorPolicy;
     readonly deferInitialRecompute?: boolean;
 }
@@ -1321,6 +1322,7 @@ declare class FilteredCompositeVM<VM extends ComponentVMBase> {
     #private;
     protected readonly source: CompositeVMBase<VM>;
     protected predicate: (vm: VM) => boolean;
+    protected comparer: ((a: VM, b: VM) => number) | null;
     constructor(source: CompositeVMBase<VM>, options?: FilteredCompositeOptions<VM>);
     get visible(): VM[];
     get visibleCount(): number;
@@ -1330,6 +1332,7 @@ declare class FilteredCompositeVM<VM extends ComponentVMBase> {
     get collectionChanged(): Observable<CollectionChangedEvent>;
     [Symbol.iterator](): Iterator<VM>;
     setPredicate(predicate: (vm: VM) => boolean): void;
+    setComparer(comparer: ((a: VM, b: VM) => number) | null): void;
     setCurrent(item: VM | null): void;
     moveToNextVisible(): void;
     moveToPreviousVisible(): void;
@@ -1339,7 +1342,7 @@ declare class FilteredCompositeVM<VM extends ComponentVMBase> {
 }
 
 
-interface ScoredFilteredCompositeOptions<VM extends ComponentVMBase> extends Omit<FilteredCompositeOptions<VM>, "predicate"> {
+interface ScoredFilteredCompositeOptions<VM extends ComponentVMBase> extends Omit<FilteredCompositeOptions<VM>, "predicate" | "comparer"> {
     readonly scorer: (vm: VM) => number | null;
 }
 declare class ScoredFilteredCompositeVM<VM extends ComponentVMBase> extends FilteredCompositeVM<VM> {

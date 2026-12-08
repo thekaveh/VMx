@@ -178,3 +178,98 @@ describe("FilteredCompositeVM – throwing predicate", () => {
     expect(sut.visible.map((vm) => vm.name)).toEqual(["alpha", "beta", "gamma"]);
   });
 });
+
+function byName(a: ComponentVM, b: ComponentVM): number {
+  return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+}
+
+// Asserts identity, not name, so two items with the same name stay apart.
+function expectOrder(actual: readonly ComponentVM[], expected: readonly ComponentVM[]): void {
+  expect(actual).toHaveLength(expected.length);
+  expected.forEach((vm, index) => expect(actual[index]).toBe(vm));
+}
+
+describe("COMP-059", () => {
+  it("a comparer orders Visible and keeps source order for equal items", () => {
+    // "b" appears twice; the stable sort keeps b1 before b2.
+    const src = source("b", "a", "b", "c");
+    const sut = new FilteredCompositeVM(src, { predicate: () => true, comparer: byName });
+    expectOrder(sut.visible, [src.at(1), src.at(0), src.at(2), src.at(3)]);
+  });
+
+  it("setting the comparer fires one changed, one reset, and keeps current", () => {
+    const src = source("b", "a", "b", "c");
+    const sut = new FilteredCompositeVM(src, { predicate: () => true });
+    const b2 = src.at(2);
+    sut.current = b2;
+    let changes = 0;
+    let resets = 0;
+    sut.changed.subscribe(() => changes++);
+    sut.collectionChanged.subscribe(() => resets++);
+
+    sut.setComparer(byName);
+
+    expect(changes).toBe(1);
+    expect(resets).toBe(1);
+    expect(sut.current).toBe(b2);
+    expectOrder(sut.visible, [src.at(1), src.at(0), src.at(2), src.at(3)]);
+  });
+
+  it("clearing the comparer restores source order", () => {
+    const src = source("b", "a", "b", "c");
+    const sut = new FilteredCompositeVM(src, { predicate: () => true, comparer: byName });
+    sut.setComparer(null);
+    expectOrder(sut.visible, [src.at(0), src.at(1), src.at(2), src.at(3)]);
+  });
+
+  it("after dispose, setting the comparer fires nothing", () => {
+    const src = source("b", "a", "b", "c");
+    const sut = new FilteredCompositeVM(src, { predicate: () => true });
+    sut.dispose();
+    let changes = 0;
+    sut.changed.subscribe(() => changes++);
+
+    sut.setComparer(byName);
+
+    expect(changes).toBe(0);
+    expectOrder(sut.visible, [src.at(0), src.at(1), src.at(2), src.at(3)]);
+  });
+
+  it("a throwing comparer leaves Visible and Current in place", () => {
+    const src = source("b", "a", "b", "c");
+    const sut = new FilteredCompositeVM(src, { predicate: () => true, comparer: byName });
+    const a = src.at(1);
+    sut.current = a;
+    const before = [...sut.visible];
+
+    expect(() =>
+      sut.setComparer(() => {
+        throw new Error("boom");
+      }),
+    ).toThrow("boom");
+
+    expectOrder(sut.visible, before);
+    expect(sut.current).toBe(a);
+    // The previous comparer still orders later source changes.
+    src.add(child("aa"));
+    expect(sut.visible.map((vm) => vm.name)).toEqual(["a", "aa", "b", "b", "c"]);
+  });
+});
+
+describe("COMP-060", () => {
+  // Score ties: c and a share 2; d and b share 1.
+  const scores = new Map<string, number>([["d", 1], ["c", 2], ["a", 2], ["b", 1]]);
+  const scorer = (vm: ComponentVM): number | null => scores.get(vm.name) ?? null;
+
+  it("without a comparer, a scored view keeps source order on score ties", () => {
+    const sut = new ScoredFilteredCompositeVM(source("d", "c", "a", "b"), { scorer });
+    expect(sut.visible.map((vm) => vm.name)).toEqual(["c", "a", "d", "b"]);
+  });
+
+  it("a comparer breaks score ties on a scored view", () => {
+    const sut = new ScoredFilteredCompositeVM(source("d", "c", "a", "b"), { scorer });
+    sut.setComparer(byName);
+    // Score first, then the comparer: a before c at score 2, b before d at score 1.
+    expect(sut.visible.map((vm) => vm.name)).toEqual(["a", "c", "b", "d"]);
+  });
+});
