@@ -18,6 +18,14 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `FilteredCompositeVM` ordering: an optional comparer orders the visible items. Pass it as
+  `areInIncreasingOrder` to the new convenience initializer, or set it, or clear it with `nil`,
+  through `setOrder(_:)`. Items that compare equal keep source order. A `ScoredFilteredCompositeVM`
+  orders by descending score, then by the comparer, then by source order. Setting or clearing the
+  comparer recomputes the projection once: one reset, then one `changed`. A disposed projection
+  ignores it. Existing initializers and the scored order are unchanged (ADR-0306, spec/06 §9,
+  `COMP-059`, `COMP-060`, #2564).
+
 - `FilteredCompositeVM.collectionChanged` and `PagedComposition(sourceFiltered:pageSize:)`: a
   filtered view is an observed paging source. After each projection recompute it publishes one
   reset-action `CollectionChangedEvent` before `changed`, and a change of `current` alone publishes

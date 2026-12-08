@@ -2087,6 +2087,7 @@ impl<T: VmNode, D: Dispatcher> Eq for CompositeVm<T, D> {}
 
 type FilterPredicate<T> = Arc<dyn Fn(&T) -> bool + Send + Sync>;
 type ScorePredicate<T> = Arc<dyn Fn(&T) -> Option<i32> + Send + Sync>;
+type OrderFn<T> = Arc<dyn Fn(&T, &T) -> std::cmp::Ordering + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 /// Policy applied when filtering hides the current item.
@@ -2146,6 +2147,9 @@ struct FilteredInner<T: VmNode, D: Dispatcher> {
     source: CompositeVm<T, D>,
     predicate: Mutex<FilterPredicate<T>>,
     scorer: Mutex<Option<ScorePredicate<T>>>,
+    /// The comparer that orders the visible items, or `None` for source order
+    /// (ADR-0306).
+    order: Mutex<Option<OrderFn<T>>>,
     current: Mutex<Option<T>>,
     cursor_policy: Mutex<FilteredCursorPolicy>,
     disposed: Mutex<bool>,
@@ -2227,6 +2231,27 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         )
     }
 
+    /// Orders the visible items by `compare` from the start, and returns the
+    /// view.
+    ///
+    /// Items that compare equal keep source order. On a scored view the order
+    /// is descending score, then `compare`, then source order (ADR-0306).
+    /// `compare` must implement a total order, because the standard sort may
+    /// panic on one that does not.
+    ///
+    /// The start state matches a view built with an order: under
+    /// [`SnapToFirst`](FilteredCursorPolicy::SnapToFirst) the first item of the
+    /// ordered projection is current.
+    pub fn with_order<F>(self, compare: F) -> Self
+    where
+        F: Fn(&T, &T) -> std::cmp::Ordering + Send + Sync + 'static,
+    {
+        replace_locked(&self.inner.order, Some(Arc::new(compare)));
+        replace_locked(&self.inner.current, None);
+        self.reconcile_current();
+        self
+    }
+
     fn create(
         source: CompositeVm<T, D>,
         predicate: FilterPredicate<T>,
@@ -2238,6 +2263,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
                 source,
                 predicate: Mutex::new(predicate),
                 scorer: Mutex::new(scorer),
+                order: Mutex::new(None),
                 current: Mutex::new(None),
                 cursor_policy: Mutex::new(cursor_policy),
                 disposed: Mutex::new(false),
@@ -2272,9 +2298,10 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// Returns the hot change stream.
     ///
     /// It sends `()` once after each source membership change, predicate
-    /// change, [`refresh`](Self::refresh) and
-    /// [`refresh_scores`](Self::refresh_scores), and once for each
-    /// [`set_current`](Self::set_current), [`move_next_visible`](Self::move_next_visible)
+    /// change, [`set_order`](Self::set_order), [`clear_order`](Self::clear_order),
+    /// [`refresh`](Self::refresh) and [`refresh_scores`](Self::refresh_scores),
+    /// and once for each [`set_current`](Self::set_current),
+    /// [`move_next_visible`](Self::move_next_visible)
     /// or [`move_previous_visible`](Self::move_previous_visible) call that
     /// changes the current item. A subscriber reads the new state from
     /// [`visible`](Self::visible) and [`current`](Self::current).
@@ -2309,12 +2336,16 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     }
 
     /// Returns the current visible projection or the frozen disposed snapshot.
+    ///
+    /// The items that pass the predicate are ordered by descending score on a
+    /// scored view, then by the comparer when one is set, then by source order.
     pub fn visible(&self) -> Vec<T> {
         if *lock(&self.inner.disposed) {
             return lock(&self.inner.frozen).clone();
         }
         let predicate = lock(&self.inner.predicate).clone();
         let scorer = lock(&self.inner.scorer).clone();
+        let order = lock(&self.inner.order).clone();
         let mut indexed = self
             .inner
             .source
@@ -2327,11 +2358,16 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
                 None => Some((index, None, item)),
             })
             .collect::<Vec<_>>();
-        if scorer.is_some() {
+        if scorer.is_some() || order.is_some() {
+            // Without a scorer every score is `None`, so the score key ties.
             indexed.sort_by(
-                |(left_index, left_score, _), (right_index, right_score, _)| {
+                |(left_index, left_score, left_item), (right_index, right_score, right_item)| {
                     right_score
                         .cmp(left_score)
+                        .then_with(|| match &order {
+                            Some(compare) => compare(left_item, right_item),
+                            None => std::cmp::Ordering::Equal,
+                        })
                         .then_with(|| left_index.cmp(right_index))
                 },
             );
@@ -2403,6 +2439,36 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
             return;
         }
         replace_locked(&self.inner.predicate, Arc::new(predicate));
+        self.recompute();
+    }
+
+    /// Orders the visible items by `compare`, replacing any comparer, then
+    /// reconciles current selection and sends one [`changed`](Self::changed)
+    /// notification. Ordering hides no item, so the current item stays.
+    ///
+    /// Items that compare equal keep source order. On a scored view the order
+    /// is descending score, then `compare`, then source order (ADR-0306). A
+    /// disposed projection ignores the call.
+    pub fn set_order<F>(&self, compare: F)
+    where
+        F: Fn(&T, &T) -> std::cmp::Ordering + Send + Sync + 'static,
+    {
+        if *lock(&self.inner.disposed) {
+            return;
+        }
+        replace_locked(&self.inner.order, Some(Arc::new(compare)));
+        self.recompute();
+    }
+
+    /// Removes the comparer, so the visible items return to source order (or
+    /// to descending score on a scored view). It reconciles current selection
+    /// and sends one [`changed`](Self::changed) notification. A disposed
+    /// projection ignores the call.
+    pub fn clear_order(&self) {
+        if *lock(&self.inner.disposed) {
+            return;
+        }
+        replace_locked(&self.inner.order, None);
         self.recompute();
     }
 

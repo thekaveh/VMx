@@ -1,6 +1,6 @@
 # ADR 0305 — `FilteredCompositeVM` is an observed paging source
 
-- **Status:** Accepted
+- **Status:** Accepted (extended by ADR-0306)
 - **Date:** 2026-12-08
 - **Spec version:** 3.30.0 (chapter 06 §9, chapter 21 §5.5 and §8; chapter 12 `COL-084` and `COL-085`)
 - **Extends:** [ADR-0070](0070-filtered-and-scored-composite-views.md) and

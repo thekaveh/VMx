@@ -1,5 +1,5 @@
 //
-// FilteredCompositeVMTests.swift — COMP-028..037.
+// FilteredCompositeVMTests.swift — COMP-028..037 and COMP-059..060.
 //
 import XCTest
 @testable import VMx
@@ -141,5 +141,75 @@ final class FilteredCompositeVMTests: XCTestCase {
         weights["alpha"] = 3
         sut.refreshScores()
         XCTAssertEqual(sut.visible.map(\.name), ["alpha", "bee"])
+    }
+
+    /// COMP-059 — a comparer orders Visible with stable ties.
+    func testCOMP059ComparerOrdersVisibleWithStableTies() throws {
+        // Both "b" items compare equal, so they keep their source order.
+        let src = try source("b", "a", "b", "c")
+        let firstB = src.at(0)
+        let secondB = src.at(2)
+        let sut = FilteredCompositeVM(src) { _ in true }
+
+        sut.setOrder { $0.name < $1.name }
+        XCTAssertEqual(sut.visible.map(\.name), ["a", "b", "b", "c"])
+        XCTAssertTrue(sut.visible[1] === firstB)
+        XCTAssertTrue(sut.visible[2] === secondB)
+
+        sut.setOrder(nil)
+        XCTAssertEqual(sut.visible.map(\.name), ["b", "a", "b", "c"])
+        XCTAssertTrue(sut.visible[0] === firstB)
+        XCTAssertTrue(sut.visible[2] === secondB)
+
+        let constructed = FilteredCompositeVM(src, areInIncreasingOrder: { $0.name < $1.name })
+        XCTAssertEqual(constructed.visible.map(\.name), ["a", "b", "b", "c"])
+        XCTAssertTrue(constructed.visible[1] === firstB)
+    }
+
+    /// COMP-059 — setting or clearing the comparer is one recompute that keeps
+    /// Current, publishes one reset and fires one change. After dispose it
+    /// changes nothing.
+    func testCOMP059SetAndClearOrderRecomputeOnceAndKeepCurrent() throws {
+        let src = try source("b", "a", "b", "c")
+        let sut = FilteredCompositeVM(src) { _ in true }
+        sut.setCurrent(src.at(2))
+        var changes = 0
+        var resets = 0
+        let changeSubscription = sut.changed.sink { changes += 1 }
+        let resetSubscription = sut.collectionChanged.sink { event in
+            if event.action == .reset { resets += 1 }
+        }
+
+        sut.setOrder { $0.name < $1.name }
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(resets, 1)
+        XCTAssertTrue(sut.current === src.at(2))
+
+        sut.setOrder(nil)
+        XCTAssertEqual(changes, 2)
+        XCTAssertEqual(resets, 2)
+        XCTAssertTrue(sut.current === src.at(2))
+
+        sut.dispose()
+        sut.setOrder { $0.name < $1.name }
+        XCTAssertEqual(changes, 2)
+        XCTAssertEqual(resets, 2)
+        XCTAssertEqual(sut.visible.map(\.name), ["b", "a", "b", "c"])
+        changeSubscription.cancel()
+        resetSubscription.cancel()
+    }
+
+    /// COMP-060 — a comparer breaks score ties on a scored view.
+    func testCOMP060ComparerBreaksScoreTiesOnScoredView() throws {
+        // "c" and "a" tie at score 2; "d" and "b" tie at score 1. Source order
+        // is d, c, a, b.
+        let scores: [String: Double] = ["d": 1, "c": 2, "a": 2, "b": 1]
+        let sut = try ScoredFilteredCompositeVM(source("d", "c", "a", "b")) {
+            scores[$0.name]
+        }
+        XCTAssertEqual(sut.visible.map(\.name), ["c", "a", "d", "b"])
+
+        sut.setOrder { $0.name < $1.name }
+        XCTAssertEqual(sut.visible.map(\.name), ["a", "c", "b", "d"])
     }
 }

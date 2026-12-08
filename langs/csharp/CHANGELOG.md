@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- `FilteredCompositeVM<VM>` takes an optional `IComparer<VM>` that orders the visible items (ADR-0306, #2564). It is a new last parameter of the public constructor, set through `SetComparer(IComparer<VM>?)`, and read through a protected `Comparer` property. Equal items keep source order. A `ScoredFilteredCompositeVM<VM>` orders by descending score, then the comparer, then source order. Setting or clearing the comparer recomputes the projection and raises one `Reset` and one `Changed`, and changes nothing after `Dispose`. `COMP-059` and `COMP-060` conformance tests cover the ordering, the rollback of a throwing comparer, and the scored tie-break.
+
 - `FilteredCompositeVM<VM>` is an observed paging source (ADR-0305, #1629). The view enumerates as its `Visible` sequence, implements `IReadOnlyCollection<VM>` and `INotifyCollectionChanged`, and raises one `Reset` after each projection recompute, after `Current` is reconciled and before `Changed`. A change of `Current` alone raises none, and nothing is raised after `Dispose`. `PagedComposition<TVM>` accepts the view as its source with no change to the pager. `COL-084` and `COL-085` conformance tests cover the paging rules and the `Reset` rules.
 
 - `COL-082` and `COL-083` conformance tests for the any-change stream of `ObservableList<T>` (ADR-0304, #1632). The existing `CollectionChanged` event already fires once per effective change, after the granular event and before `Count`, and once at the outermost batch exit. C# adds no member and changes no behavior.

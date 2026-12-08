@@ -16,6 +16,7 @@ export enum FilteredCursorPolicy {
 
 export interface FilteredCompositeOptions<VM extends ComponentVMBase> {
   readonly predicate?: (vm: VM) => boolean;
+  readonly comparer?: (a: VM, b: VM) => number;
   readonly cursorPolicy?: FilteredCursorPolicy;
   readonly deferInitialRecompute?: boolean;
 }
@@ -23,6 +24,7 @@ export interface FilteredCompositeOptions<VM extends ComponentVMBase> {
 export class FilteredCompositeVM<VM extends ComponentVMBase> {
   protected readonly source: CompositeVMBase<VM>;
   protected predicate: (vm: VM) => boolean;
+  protected comparer: ((a: VM, b: VM) => number) | null;
   readonly #cursorPolicy: FilteredCursorPolicy;
   readonly #changed = new Subject<void>();
   readonly #collectionChanged = new Subject<CollectionChangedEvent>();
@@ -37,6 +39,7 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
   ) {
     this.source = source;
     this.predicate = options.predicate ?? (() => true);
+    this.comparer = options.comparer ?? null;
     this.#cursorPolicy = options.cursorPolicy ?? FilteredCursorPolicy.SnapToFirst;
     this.#subscription = source.collectionChanged.subscribe(() => this._recompute());
     if (options.deferInitialRecompute !== true) {
@@ -100,6 +103,25 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
     }
   }
 
+  /**
+   * Sets the order of the visible items, or clears it with `null`. Items that
+   * compare equal keep source order. A change is a projection recompute.
+   */
+  setComparer(comparer: ((a: VM, b: VM) => number) | null): void {
+    // A disposed projection stays frozen (disposal contract, DISP-006).
+    if (this.#disposed) return;
+    // A throwing comparer leaves the previous comparer, projection, and
+    // current in place (the recompute computes before it assigns).
+    const previous = this.comparer;
+    this.comparer = comparer;
+    try {
+      this._recompute();
+    } catch (error: unknown) {
+      this.comparer = previous;
+      throw error;
+    }
+  }
+
   setCurrent(item: VM | null): void {
     if (this.#disposed) return;
     if (item !== null && !this.#visible.includes(item)) {
@@ -139,7 +161,10 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
   }
 
   protected orderedVisible(): VM[] {
-    return [...this.source].filter((vm) => this.predicate(vm));
+    const visible = [...this.source].filter((vm) => this.predicate(vm));
+    // Array.prototype.sort is stable, so equal items keep source order.
+    if (this.comparer !== null) visible.sort(this.comparer);
+    return visible;
   }
 
   protected _recompute(): void {

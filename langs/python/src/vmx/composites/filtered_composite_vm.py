@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from enum import Enum
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar
 
 import reactivex as rx
 from reactivex import operators as ops
@@ -32,6 +32,9 @@ class FilteredCompositeVM(Generic[VM]):
     it publishes one collection ``reset`` on ``on_collection_changed``, after
     ``Current`` is reconciled and before ``on_changed``. A change of ``Current``
     alone publishes no reset.
+
+    An optional comparer, ``key`` with ``reverse``, orders the visible items.
+    Items that compare equal keep source order (spec/06 §9, COMP-059).
     """
 
     def __init__(
@@ -40,10 +43,14 @@ class FilteredCompositeVM(Generic[VM]):
         *,
         predicate: Callable[[VM], bool] | None = None,
         cursor_policy: FilteredCursorPolicy = FilteredCursorPolicy.SNAP_TO_FIRST,
+        key: Callable[[VM], Any] | None = None,
+        reverse: bool = False,
     ) -> None:
         self._source = source
         self._predicate = predicate or (lambda _: True)
         self._cursor_policy = cursor_policy
+        self._key = key
+        self._reverse = reverse
         self._visible: list[VM] = []
         self._current: VM | None = None
         self._changed: Subject[None] = Subject()
@@ -102,6 +109,21 @@ class FilteredCompositeVM(Generic[VM]):
             raise
         self._recompute(visible)
 
+    def set_key(self, key: Callable[[VM], Any] | None, *, reverse: bool = False) -> None:
+        # A disposed projection stays frozen (disposal contract, DISP-006).
+        if self._disposed:
+            return
+        # A throwing comparer leaves the previous comparer, projection, and
+        # current in place, as set_predicate does.
+        previous_key, previous_reverse = self._key, self._reverse
+        self._key, self._reverse = key, reverse
+        try:
+            visible = self._ordered_visible()
+        except BaseException:
+            self._key, self._reverse = previous_key, previous_reverse
+            raise
+        self._recompute(visible)
+
     def set_current(self, item: VM | None) -> None:
         if self._disposed:
             return
@@ -137,7 +159,11 @@ class FilteredCompositeVM(Generic[VM]):
         self.set_current(self._visible[max(index - 1, 0)])
 
     def _ordered_visible(self) -> list[VM]:
-        return [item for item in self._source if self._predicate(item)]
+        items = [item for item in self._source if self._predicate(item)]
+        if self._key is not None:
+            # list.sort is stable, also with reverse=True, so equal items keep source order.
+            items.sort(key=self._key, reverse=self._reverse)
+        return items
 
     def _recompute(self, visible: list[VM] | None = None) -> None:
         if self._disposed:

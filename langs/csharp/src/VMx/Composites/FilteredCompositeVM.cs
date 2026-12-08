@@ -33,16 +33,23 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     private readonly FilteredCursorPolicy _cursorPolicy;
     private readonly List<VM> _visible = [];
     private Func<VM, bool> _predicate;
+    private IComparer<VM>? _comparer;
     private VM? _current;
     private bool _disposed;
 
-    /// <summary>Create a filtered projection.</summary>
+    /// <summary>
+    /// Create a filtered projection. An optional <paramref name="comparer"/>
+    /// orders the visible items; equal items keep source order (ADR-0306).
+    /// </summary>
     public FilteredCompositeVM(
         CompositeVMBase<VM> source,
         Func<VM, bool>? predicate = null,
-        FilteredCursorPolicy cursorPolicy = FilteredCursorPolicy.SnapToFirst)
-        : this(source, predicate, cursorPolicy, deferInitialRecompute: false)
+        FilteredCursorPolicy cursorPolicy = FilteredCursorPolicy.SnapToFirst,
+        IComparer<VM>? comparer = null)
+        : this(source, predicate, cursorPolicy, deferInitialRecompute: true)
     {
+        _comparer = comparer;
+        InitialRecompute();
     }
 
     /// <summary>Constructor variant used by subclasses that need to initialize first.</summary>
@@ -77,6 +84,9 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
 
     /// <summary>The source composite.</summary>
     protected CompositeVMBase<VM> Source { get; }
+
+    /// <summary>The comparer that orders the visible items, or null for source order.</summary>
+    protected IComparer<VM>? Comparer => _comparer;
 
     /// <summary>The visible projection snapshot.</summary>
     public IReadOnlyList<VM> Visible => _visible.ToArray();
@@ -127,6 +137,32 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
         catch
         {
             _predicate = previous;
+            throw;
+        }
+        Commit(next);
+    }
+
+    /// <summary>
+    /// Replace the comparer that orders the visible items and recompute the
+    /// projection. Pass null to restore source order. Equal items keep source
+    /// order; a scored view orders by descending score first (ADR-0306).
+    /// </summary>
+    public void SetComparer(IComparer<VM>? comparer)
+    {
+        // A disposed projection stays frozen (disposal contract, DISP-006).
+        if (_disposed) return;
+        // Compute with the new comparer first: a throwing comparer leaves the
+        // previous comparer, projection, and current in place.
+        var previous = _comparer;
+        _comparer = comparer;
+        IReadOnlyList<VM> next;
+        try
+        {
+            next = OrderedVisible();
+        }
+        catch
+        {
+            _comparer = previous;
             throw;
         }
         Commit(next);
@@ -190,8 +226,14 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     }
 
     /// <summary>Computes the ordered visible projection.</summary>
-    protected virtual IReadOnlyList<VM> OrderedVisible() =>
-        Source.Where(_predicate).ToArray();
+    protected virtual IReadOnlyList<VM> OrderedVisible()
+    {
+        var filtered = Source.Where(_predicate);
+        // LINQ OrderBy is stable, so equal items keep source order (ADR-0306).
+        return _comparer is null
+            ? filtered.ToArray()
+            : filtered.OrderBy(vm => vm, _comparer).ToArray();
+    }
 
     /// <summary>Recompute projection and reconcile current.</summary>
     protected void Recompute()

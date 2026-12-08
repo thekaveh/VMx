@@ -877,6 +877,7 @@ FilteredCompositeVM<VM>:
     CollectionChanged : Observable/Event (Reset only)
 
     SetPredicate(predicate)
+    SetComparer(comparer?)
     SetCurrent(vm?)
     MoveToNextVisible()
     MoveToPreviousVisible()
@@ -920,6 +921,16 @@ completes (`COL-084`, ADR-0305).
 items by descending score with source-order stable tie breaks. `RefreshScores()`
 forces a recompute when external score state changes.
 
+A view can carry a comparer: C# `IComparer<VM>`, Python `key` with `reverse`, a
+TypeScript compare function, Swift `areInIncreasingOrder`, or a Rust closure
+that returns `Ordering`. The comparer orders the items that pass the predicate,
+and equal items keep source order. A scored view orders by descending score,
+then by the comparer, then by source order. Setting or clearing the comparer is
+a projection recompute, and it changes nothing after `Dispose()`. In C#, Python
+and TypeScript, a comparer that throws in the setter leaves the previous
+comparer, `Visible` and `Current` in place, and the error propagates
+(`COMP-059`, `COMP-060`, ADR-0306).
+
 A view whose first recompute throws, from its predicate or its scorer, detaches
 from its source before the failure propagates (ADR-0224). A later source change
 runs neither the predicate nor the scorer of the unreachable view. A C#
@@ -956,6 +967,8 @@ the behavior of each ID.
 | `COMP-055`                                     | §4.1 batch exit, §4.2 publication                                                               |
 | `COMP-057`                                     | §4.4 membership changes after disposal (ADR-0285)                                               |
 | `COMP-058`                                     | §6 refused projection cleanup (ADR-0224, ADR-0286)                                              |
+| `COMP-059`                                     | §9 comparer order with stable ties (ADR-0306)                                                   |
+| `COMP-060`                                     | §9 scored order: descending score, then the comparer, then source order (ADR-0306)              |
 | `SRCH-001`..`SRCH-008`                         | §8, §8.1 and §8.2 source changes, timing and ownership (ADR-0198)                               |
 | `SRCH-009`                                     | §8.2 failing predicate or subscriber (ADR-0191)                                                 |
 | `SRCH-010`                                     | §8.2 failed post-subscribe reconcile releases the signal (ADR-0232)                             |
