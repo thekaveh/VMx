@@ -102,17 +102,23 @@ export class CapabilityActionsVM extends ComponentVMBase {
     this.#focusSubject = new BehaviorSubject<object | null>(
       opts.focusedGetter(),
     );
-    this.#actionsDerived = new DerivedProperty<readonly ActionVM[]>(
-      this.#focusSubject.pipe(map((f) => CapabilityActionsVM.project(f))),
-      null,
-      null,
+    // Registered first, so it completes after the derived property is released.
+    this.own(() => this.#focusSubject.complete());
+    this.#actionsDerived = this.own(
+      new DerivedProperty<readonly ActionVM[]>(
+        this.#focusSubject.pipe(map((f) => CapabilityActionsVM.project(f))),
+        null,
+        null,
+      ),
     );
     const addNoteAction = opts.addNoteAction ?? ((): void => undefined);
     const canAddNote = opts.canAddNote ?? ((): boolean => true);
-    this.#addNoteCommand = AsyncRelayCommand.builder()
-      .predicate(canAddNote)
-      .task(async () => { await addNoteAction(); })
-      .build();
+    this.#addNoteCommand = this.own(
+      AsyncRelayCommand.builder()
+        .predicate(canAddNote)
+        .task(async () => { await addNoteAction(); })
+        .build(),
+    );
   }
 
   get type(): ViewModelType {
@@ -308,12 +314,6 @@ export class CapabilityActionsVM extends ComponentVMBase {
     return out;
   }
 
-  protected override _onDispose(): void {
-    this.#actionsDerived.dispose();
-    this.#addNoteCommand.dispose();
-    this.#focusSubject.complete();
-    super._onDispose();
-  }
 
   static builder(): CapabilityActionsVMBuilder {
     return new CapabilityActionsVMBuilder();

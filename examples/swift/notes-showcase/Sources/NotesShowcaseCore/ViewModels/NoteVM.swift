@@ -218,26 +218,23 @@ public final class NoteVM: ComponentVMBase,
             })
             .build()
 
+        // The inner command is registered once. ConfirmationDecoratorCommand.dispose()
+        // does not cascade to its inner command, so the decorator is registered on
+        // its own only when a confirm delegate wraps it.
+        own { [innerDelete] in innerDelete.dispose() }
+        own { [closeCommand] in closeCommand.dispose() }
+        own { [saveCommand] in saveCommand.dispose() }
+
         if let confirmDelegate = confirmDelete {
-            deleteCommand = ConfirmationDecoratorCommand(innerDelete, confirm: confirmDelegate)
+            let decorator = ConfirmationDecoratorCommand(innerDelete, confirm: confirmDelegate)
+            deleteCommand = decorator
+            own { [decorator] in decorator.dispose() }
         } else {
             deleteCommand = innerDelete
         }
     }
 
     // ── Dispose ────────────────────────────────────────────────────────────
-
-    override public func _onDispose() {
-        closeCommand.dispose()
-        saveCommand.dispose()
-        // Dispose the decorator (if any) AND the inner command independently —
-        // ConfirmationDecoratorCommand.dispose() does not cascade to its inner
-        // command, so both must be disposed when confirm is wired.
-        // Idempotent when deleteCommand IS innerDelete (RelayCommand.dispose is guarded).
-        (deleteCommand as? ConfirmationDecoratorCommand)?.dispose()
-        _innerDeleteCommand.dispose()
-        super._onDispose()
-    }
 
     // ── Builder ────────────────────────────────────────────────────────────
 

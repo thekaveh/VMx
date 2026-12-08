@@ -143,6 +143,8 @@ export class NotificationsVM extends ComponentVMBase {
   }
 
   protected override _onDispose(): void {
+    // kept in the hook: the pending subscription is per construct (released in
+    // _onDestruct), and the visible items are added and removed after creation.
     this.#pendingSub?.unsubscribe();
     this.#clearVisible();
     super._onDispose();

@@ -117,6 +117,8 @@ public sealed class StatusBarVM : ComponentVMBase
     {
         if (_ownDisposed) { base.Dispose(); return; }
         _ownDisposed = true;
+        // kept in the hook: the bindable and derived texts dispose before the
+        // subjects that feed them complete and dispose, the order the observers rely on.
         NoteCountTextBindable.Dispose();
         StarredTextBindable.Dispose();
         EditingTextBindable.Dispose();

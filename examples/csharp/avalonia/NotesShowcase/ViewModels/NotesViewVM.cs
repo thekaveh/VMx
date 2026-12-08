@@ -463,26 +463,30 @@ public sealed class NotesViewVM
         IsEmptyBindable = new BindableDerived<bool>(IsEmptyDerived);
         PageLabelBindable = new BindableDerived<string>(PageLabelDerived);
 
-        MoveToFirstPageCommand = RelayCommand.Builder()
+        var moveToFirstPageCommand = Own(RelayCommand.Builder()
             .Predicate(() => CurrentPageIndex > 0)
             .Task(MoveToFirstPage)
             .Triggers(_stateSubject)
-            .Build();
-        MoveToPreviousPageCommand = RelayCommand.Builder()
+            .Build());
+        MoveToFirstPageCommand = moveToFirstPageCommand;
+        var moveToPreviousPageCommand = Own(RelayCommand.Builder()
             .Predicate(() => CurrentPageIndex > 0)
             .Task(MoveToPreviousPage)
             .Triggers(_stateSubject)
-            .Build();
-        MoveToNextPageCommand = RelayCommand.Builder()
+            .Build());
+        MoveToPreviousPageCommand = moveToPreviousPageCommand;
+        var moveToNextPageCommand = Own(RelayCommand.Builder()
             .Predicate(() => CurrentPageIndex < PageCount - 1)
             .Task(MoveToNextPage)
             .Triggers(_stateSubject)
-            .Build();
-        MoveToLastPageCommand = RelayCommand.Builder()
+            .Build());
+        MoveToNextPageCommand = moveToNextPageCommand;
+        var moveToLastPageCommand = Own(RelayCommand.Builder()
             .Predicate(() => CurrentPageIndex < PageCount - 1)
             .Task(MoveToLastPage)
             .Triggers(_stateSubject)
-            .Build();
+            .Build());
+        MoveToLastPageCommand = moveToLastPageCommand;
     }
 
     private void OnPagedPropertyChanged(object? _, PropertyChangedEventArgs e)
@@ -579,6 +583,8 @@ public sealed class NotesViewVM
     {
         if (_ownDisposed) { base.Dispose(); return; }
         _ownDisposed = true;
+        // kept in the hook: the fetch is cancelled, and the paged source is
+        // detached, before the members they feed are disposed.
         _activeFetchCts?.Cancel();
         _activeFetchCts?.Dispose();
         ReleaseChildren();
@@ -594,10 +600,6 @@ public sealed class NotesViewVM
         _stateSubject.OnCompleted();
         _stateSubject.Dispose();
         _inner.Dispose();
-        (MoveToFirstPageCommand as IDisposable)?.Dispose();
-        (MoveToPreviousPageCommand as IDisposable)?.Dispose();
-        (MoveToNextPageCommand as IDisposable)?.Dispose();
-        (MoveToLastPageCommand as IDisposable)?.Dispose();
         base.Dispose();
     }
 

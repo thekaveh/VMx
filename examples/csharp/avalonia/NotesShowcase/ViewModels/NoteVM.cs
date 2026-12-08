@@ -142,27 +142,31 @@ public sealed class NoteVM
         _confirmDelete = confirmDelete;
         _notificationHub = notificationHub;
 
-        CloseCommand = RelayCommand.Builder()
+        var closeCommand = Own(RelayCommand.Builder()
             .Predicate(CanClose)
             .Task(Close)
-            .Build();
-        SaveCommand = AsyncRelayCommand.Builder()
+            .Build());
+        CloseCommand = closeCommand;
+        var saveCommand = Own(AsyncRelayCommand.Builder()
             .Predicate(() => CanSave(this))
             .Task(_ => PerformSaveAsync(this))
-            .Build();
+            .Build());
+        SaveCommand = saveCommand;
         // Spec §5.2.8 / §6.2: Delete must be a ConfirmationDecoratorCommand.
         // When a confirm delegate is wired, wrap the inner delete command; if
         // accepted, post a "Note deleted" notification (if a hub is wired) and
         // invoke the host delete callback. Without a confirm delegate the
         // command stays plain — preserves tests that exercise the raw delete
         // path (e.g. NoteVMTests.DeleteCommand_invokes_OnDelete_callback).
-        _innerDeleteCommand = AsyncRelayCommand.Builder()
+        // The inner command is owned once. The decorator is owned only when a
+        // confirm delegate wraps it: without one, DeleteCommand is the inner command.
+        _innerDeleteCommand = Own(AsyncRelayCommand.Builder()
             .Predicate(() => CanDelete(this))
             .Task(_ => PerformDeleteAsync(this))
-            .Build();
+            .Build());
         DeleteCommand = _confirmDelete is null
             ? _innerDeleteCommand
-            : new ConfirmationDecoratorCommand(_innerDeleteCommand, () => _confirmDelete(this));
+            : Own(new ConfirmationDecoratorCommand(_innerDeleteCommand, () => _confirmDelete(this)));
     }
 
     private async Task PerformDeleteAsync(NoteVM item)
@@ -183,21 +187,6 @@ public sealed class NoteVM
         if (!CanSave(item)) return;
         if (_onSave is not null)
             await _onSave(item).ConfigureAwait(false);
-    }
-
-    /// <inheritdoc/>
-    protected override void OnDispose()
-    {
-        (CloseCommand as IDisposable)?.Dispose();
-        (SaveCommand as IDisposable)?.Dispose();
-        // Dispose the decorator (detaches its CanExecuteChanged relay) AND the
-        // inner RelayCommand: ConfirmationDecoratorCommand.Dispose does not
-        // dispose its inner command, so disposing only DeleteCommand would leak
-        // the inner command in the decorated path. Idempotent when DeleteCommand
-        // IS the inner (no confirm delegate wired).
-        (DeleteCommand as IDisposable)?.Dispose();
-        (_innerDeleteCommand as IDisposable)?.Dispose();
-        base.OnDispose();
     }
 
     /// <summary>Returns a new empty builder for <see cref="NoteVM"/>.</summary>

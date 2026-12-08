@@ -77,7 +77,7 @@ class TodoItemVM(ComponentVMOf[TodoItem]):
             dispatcher=dispatcher,
         )
 
-        self.toggle_done: RelayCommand = (
+        self.toggle_done: RelayCommand = self._own(
             RelayCommand.builder()
             .predicate(lambda: self.is_constructed)
             .task(self._do_toggle)
@@ -100,10 +100,6 @@ class TodoItemVM(ComponentVMOf[TodoItem]):
     def display(self) -> str:
         """Formatted label for the Listbox (e.g. ``[x] Buy groceries``)."""
         return self.modeled_hint
-
-    def dispose(self) -> None:
-        self.toggle_done.dispose()
-        super().dispose()
 
 
 # ---------------------------------------------------------------------------

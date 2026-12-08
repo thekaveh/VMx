@@ -55,7 +55,6 @@ public final class NoteFormVM: ComponentVMBase {
     private var _noteSaves: [String: NoteSaves] = [:]
     private let _saveOrderLock = NSLock()
     private let _editorMode = DiscriminatorVM<String>(initial: "edit")
-    private var _editorModeCancellable: AnyCancellable?
     private var _tagCatalog: [String] = []
     private var _tagSuggestions: [String] = []
     /// Guards `_tagDraft`, `_tagCatalog`, and `_tagSuggestions`. The tag
@@ -63,7 +62,6 @@ public final class NoteFormVM: ComponentVMBase {
     /// different thread from the one that types the draft (#550).
     private let _tagLock = NSLock()
     private var _tagSearch: SearchableState<String>?
-    private var _tagSearchCancellable: AnyCancellable?
 
     // ── Reactive channels ──────────────────────────────────────────────────
 
@@ -227,7 +225,7 @@ public final class NoteFormVM: ComponentVMBase {
 
         super.init(name: name, hint: hint, hub: hub, dispatcher: dispatcher)
 
-        _tagSearch = SearchableState<String>(
+        let tagSearch = SearchableState<String>(
             items: { [weak self] in
                 guard let self else { return [] }
                 return self._tagLock.withLock { self._tagCatalog }
@@ -235,8 +233,10 @@ public final class NoteFormVM: ComponentVMBase {
             predicate: { [weak self] tag, term in self?.tagMatches(tag, term) ?? false },
             debounce: .seconds(0)
         )
-        _tagSearchCancellable = _tagSearch?.filtered
-            .sink { [weak self] suggestions in self?.receiveTagSearchResult(suggestions) }
+        _tagSearch = tagSearch
+        own { [tagSearch] in tagSearch.dispose() }
+        own(tagSearch.filtered
+            .sink { [weak self] suggestions in self?.receiveTagSearchResult(suggestions) })
 
         // Phase 2: rewire with real self-capturing closures.
         //
@@ -303,8 +303,15 @@ public final class NoteFormVM: ComponentVMBase {
             .triggers(trigger)
             .build()
 
-        _editorModeCancellable = _editorMode.activeChanged
-            .sink { [weak self] _ in self?.emitEditorModeChanges() }
+        own(_editorMode.activeChanged
+            .sink { [weak self] _ in self?.emitEditorModeChanges() })
+        own { [editorMode = _editorMode] in editorMode.dispose() }
+        own { [approveCommand] in approveCommand.dispose() }
+        own { [denyCommand] in denyCommand.dispose() }
+        own { [addTagCommand] in addTagCommand.dispose() }
+        own { [removeTagCommand] in removeTagCommand.dispose() }
+        own { [showEditModeCommand] in showEditModeCommand.dispose() }
+        own { [showPreviewModeCommand] in showPreviewModeCommand.dispose() }
     }
 
     // ── Binding lifecycle ──────────────────────────────────────────────────
@@ -686,6 +693,8 @@ public final class NoteFormVM: ComponentVMBase {
     // ── Dispose ────────────────────────────────────────────────────────────
 
     override public func _onDispose() {
+        // kept in the hook: the bound form and the retired forms are created and
+        // replaced at runtime, so they are released here rather than at creation.
         _form?.dispose()
         _form = nil
         _approvedCancellable?.cancel()
@@ -699,19 +708,6 @@ public final class NoteFormVM: ComponentVMBase {
             form.dispose()
             cancellable?.cancel()
         }
-        approveCommand.dispose()
-        denyCommand.dispose()
-        addTagCommand.dispose()
-        removeTagCommand.dispose()
-        showEditModeCommand.dispose()
-        showPreviewModeCommand.dispose()
-        _editorModeCancellable?.cancel()
-        _editorModeCancellable = nil
-        _editorMode.dispose()
-        _tagSearchCancellable?.cancel()
-        _tagSearchCancellable = nil
-        _tagSearch?.dispose()
-        _tagSearch = nil
         _canExecuteTrigger.send(completion: .finished)
         _onSaved.send(completion: .finished)
         super._onDispose()

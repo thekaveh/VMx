@@ -174,28 +174,28 @@ class NotesViewVM(
         self._search.filtered.subscribe(on_next=lambda _: self._recompute_filtered())
 
         # Paging commands (wrap PagedComposition's methods for view binding).
-        self._move_to_first_page_command = (
+        self._move_to_first_page_command = self._own(
             RelayCommand.builder()
             .predicate(lambda: self.current_page_index > 0)
             .task(self.move_to_first_page)
             .triggers(self._self_subject)
             .build()
         )
-        self._move_to_previous_page_command = (
+        self._move_to_previous_page_command = self._own(
             RelayCommand.builder()
             .predicate(lambda: self.current_page_index > 0)
             .task(self.move_to_previous_page)
             .triggers(self._self_subject)
             .build()
         )
-        self._move_to_next_page_command = (
+        self._move_to_next_page_command = self._own(
             RelayCommand.builder()
             .predicate(lambda: self.current_page_index < self.page_count - 1)
             .task(self.move_to_next_page)
             .triggers(self._self_subject)
             .build()
         )
-        self._move_to_last_page_command = (
+        self._move_to_last_page_command = self._own(
             RelayCommand.builder()
             .predicate(lambda: self.current_page_index < self.page_count - 1)
             .task(self.move_to_last_page)
@@ -538,16 +538,13 @@ class NotesViewVM(
         # Invalidate a load still in flight so it cannot repopulate this VM.
         self._active_binding_token += 1
         self._release_children()
+        # kept in the hook: children, paged and search release in this order.
         self._paged.dispose()
         self._search.dispose()
         self._is_empty.dispose()
         self._page_label.dispose()
         self._self_subject.on_completed()
         self._self_subject.dispose()
-        self._move_to_first_page_command.dispose()
-        self._move_to_previous_page_command.dispose()
-        self._move_to_next_page_command.dispose()
-        self._move_to_last_page_command.dispose()
         super()._on_dispose()
 
     # ── Builder entry-point ────────────────────────────────────────────────

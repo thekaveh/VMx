@@ -46,7 +46,7 @@ export class NotebookVM extends HierarchicalVM<NotebookModel, NotebookVM> {
       childrenFactory: opts.childrenFactory,
     });
     this.#model = opts.model;
-    this.#expansion = new ExpandableState(opts.initiallyExpanded);
+    this.#expansion = this.own(new ExpandableState(opts.initiallyExpanded));
     declareCapabilities(
       this,
       "ISelectable",
@@ -119,11 +119,6 @@ export class NotebookVM extends HierarchicalVM<NotebookModel, NotebookVM> {
 
   #emitExpansionChange(): void {
     this._notifyPropertyChanged("isExpanded");
-  }
-
-  protected override _onDispose(): void {
-    this.#expansion.dispose();
-    super._onDispose();
   }
 
   /** Returns a new empty builder. */

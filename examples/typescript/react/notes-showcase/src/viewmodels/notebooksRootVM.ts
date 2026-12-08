@@ -22,7 +22,6 @@ import {
   type IDispatcher,
   type IMessageHub,
 } from "@thekaveh/vmx";
-import type { Subscription } from "rxjs";
 import {
   type INotificationHub,
   Notification,
@@ -50,7 +49,6 @@ export class NotebooksRootVM extends ComponentVMBase {
   /** Hidden root node; its children are the top-level notebooks. */
   readonly #tree: NotebookVM;
   readonly #selection: TreeSelection<NotebookVM>;
-  readonly #currentForwarding: Subscription;
 
   constructor(opts: {
     name: string;
@@ -71,17 +69,21 @@ export class NotebooksRootVM extends ComponentVMBase {
     declareCapabilities(this, "INewCreatable", "IReconstructable");
 
     this.#tree = this.#buildNode({ id: "", name: "", parentId: null });
-    this.#selection = new TreeSelection<NotebookVM>(this.#tree);
+    this.#selection = this.own(new TreeSelection<NotebookVM>(this.#tree));
     // The helper publishes nothing to the hub; this VM forwards its changes
     // (spec/14 rule 6).
-    this.#currentForwarding = this.#selection.currentChanged.subscribe(() => {
-      this._notifyPropertyChanged("current");
-    });
+    this.own(
+      this.#selection.currentChanged.subscribe(() => {
+        this._notifyPropertyChanged("current");
+      }),
+    );
 
-    this.#addNotebookCommand = AsyncRelayCommand.builder()
-      .predicate(() => this.canCreateNew())
-      .task(async () => { await this.addNotebookAsync(null, "New Notebook"); })
-      .build();
+    this.#addNotebookCommand = this.own(
+      AsyncRelayCommand.builder()
+        .predicate(() => this.canCreateNew())
+        .task(async () => { await this.addNotebookAsync(null, "New Notebook"); })
+        .build(),
+    );
   }
 
   get type(): ViewModelType {
@@ -235,12 +237,10 @@ export class NotebooksRootVM extends ComponentVMBase {
   }
 
   protected override _onDispose(): void {
-    this.#currentForwarding.unsubscribe();
-    this.#selection.dispose();
-    // Node disposal does not cascade (spec/18 §3), so dispose every node.
+    // kept in the hook: a refresh replaces the notebook nodes after creation, so the
+    // hook releases the current set. Node disposal does not cascade (spec/18 §3).
     for (const nb of this.all) nb.dispose();
     this.#tree.dispose();
-    this.#addNotebookCommand.dispose();
     super._onDispose();
   }
 

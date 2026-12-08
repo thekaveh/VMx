@@ -304,6 +304,24 @@ Selecting a non-child returns `Err(VmxError::NonChild)` rather than trapping, so
 callers can branch on the result. Builders return `Err` from `build()` when a
 required field is missing.
 
+Register each long-lived resource with `own(...)` on the view-model's `ComponentVm` where
+the view-model creates it. `dispose()` then releases each one once, after the view-model's
+own disposal, in reverse registration order:
+
+```rust
+use vmx::ComponentVm;
+
+fn main() {
+    let user = ComponentVm::new("user");
+    let filtered = ComponentVm::new("filtered");
+    user.own(move || {
+        let _ = filtered.dispose();
+    });
+}
+```
+
+The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
+
 > See [Lifecycle & Messaging](../architecture/lifecycle-messaging.md) for the
 > transition table, the error of a refused operation, and the callback
 > ordering.

@@ -337,6 +337,16 @@ Dispose the hub last, after every viewmodel that uses it. `MessageHub.dispose()`
 completes the underlying Rx subject. The threading examples below still use the
 hub, so the full shutdown sequence appears after them.
 
+Register each long-lived command or subscription with `self._own(...)` where the
+view-model creates it. `dispose()` then releases each one once, after `on_dispose`, in
+reverse registration order:
+
+```python
+self._approve_command = self._own(AsyncRelayCommand.builder()...build())
+```
+
+The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
+
 > See [Lifecycle & Messaging](../architecture/lifecycle-messaging.md) for the
 > transition table, the error of a refused operation, and the callback
 > ordering.

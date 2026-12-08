@@ -100,7 +100,6 @@ public final class GlobalSearchVM: ComponentVMBase {
     private let paged: TokenPagedComposition<NoteVM, SearchCursor>
     private let resultOwner: GlobalSearchResultOwner
     private let searchRequests = SearchRequests()
-    private var cancellables: Set<AnyCancellable> = []
     /// Guards `searchPending` and `searchDisposed`. `searchNow()` runs on the
     /// UI thread, and the refresh command settles on a cooperative-pool thread.
     private let pendingSearchLock = NSLock()
@@ -215,23 +214,23 @@ public final class GlobalSearchVM: ComponentVMBase {
             self?.dispatcher.scheduleForeground { [weak self] in self?.searchAgainIfDiscarded() }
         }
 
-        paged.collectionChanged
-            .sink { [weak self] _ in self?.notifyResults() }
-            .store(in: &cancellables)
+        own(paged.collectionChanged
+            .sink { [weak self] _ in self?.notifyResults() })
         // Re-run a search refused during a fetch once the refresh command is
         // idle again. The command reports that through `canExecuteChanged`.
         // The sink also checks for a refresh that a load discarded.
-        paged.refreshCommand.canExecuteChanged
+        own(paged.refreshCommand.canExecuteChanged
             .sink { [weak self] in
                 self?.runPendingSearch()
                 self?.searchRequests.rerun()
-            }
-            .store(in: &cancellables)
-        paged.propertyChanged
+            })
+        own(paged.propertyChanged
             .sink { [weak self] name in
                 if name == "hasMore" { self?.notifyHasMore() }
-            }
-            .store(in: &cancellables)
+            })
+        own { [search = self.search] in search.dispose() }
+        own { [paged = self.paged] in paged.dispose() }
+        own { [loadMoreCommand = self.loadMoreCommand] in loadMoreCommand.dispose() }
     }
 
     public var searchTerm: String {
@@ -319,11 +318,6 @@ public final class GlobalSearchVM: ComponentVMBase {
             searchDisposed = true
             searchPending = false
         }
-        cancellables.removeAll()
-        loadMoreCommand.dispose()
-        // The pager releases the results it holds through its cleanup callback.
-        paged.dispose()
-        search.dispose()
         super._onDispose()
     }
 

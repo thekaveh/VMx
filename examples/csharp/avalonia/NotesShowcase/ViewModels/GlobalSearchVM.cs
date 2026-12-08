@@ -64,10 +64,11 @@ public sealed class GlobalSearchVM : ComponentVMBase
         // until the refresh is complete. A call made during a refresh does
         // nothing. A load that starts during a refresh makes the composition
         // discard that refresh (spec 21 §6.2).
-        LoadMoreCommand = AsyncRelayCommand.Builder()
+        var loadMoreCommand = Own(AsyncRelayCommand.Builder()
             .Predicate(() => _paged.LoadMoreCommand.CanExecute(null) && !_paged.RefreshCommand.IsExecuting)
             .Task(_ => _paged.LoadMoreCommand.ExecuteAsync())
-            .Build();
+            .Build());
+        LoadMoreCommand = loadMoreCommand;
         _paged.CollectionChanged += OnPagedCollectionChanged;
         _paged.PropertyChanged += OnPagedPropertyChanged;
         _paged.LoadMoreCommand.CanExecuteChanged += OnPagedCommandCanExecuteChanged;
@@ -166,7 +167,6 @@ public sealed class GlobalSearchVM : ComponentVMBase
         _paged.PropertyChanged -= OnPagedPropertyChanged;
         _paged.LoadMoreCommand.CanExecuteChanged -= OnPagedCommandCanExecuteChanged;
         _paged.RefreshCommand.CanExecuteChanged -= OnPagedCommandCanExecuteChanged;
-        LoadMoreCommand.Dispose();
         _paged.Dispose();
         _search.Dispose();
         base.Dispose();

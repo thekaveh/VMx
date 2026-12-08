@@ -76,10 +76,10 @@ class NoteVM(
         self._confirm_delete = confirm_delete
         self._notification_hub = notification_hub
 
-        self._close_command = (
+        self._close_command = self._own(
             RelayCommand.builder().predicate(self.can_close).task(self.close).build()
         )
-        self._save_command = (
+        self._save_command = self._own(
             AsyncRelayCommand.builder()
             .predicate(lambda: self.can_save(self))
             .task(lambda: self._perform_save(self))
@@ -89,16 +89,20 @@ class NoteVM(
         # the delete in a ConfirmationDecoratorCommand. The inner command
         # invokes `_perform_delete`, which posts a "Note deleted" notification
         # (if a hub is wired) and calls the host delete callback.
-        self._inner_delete_command = (
+        self._inner_delete_command = self._own(
             AsyncRelayCommand.builder()
             .predicate(lambda: self.can_delete(self))
             .task(lambda: self._perform_delete(self))
             .build()
         )
+        # The wrapper is registered only when it wraps the inner command, so the inner
+        # command is registered once and released once (ADR-0134).
         self._delete_command: Command = (
-            ConfirmationDecoratorCommand(
-                self._inner_delete_command,
-                lambda: confirm_delete(self),
+            self._own(
+                ConfirmationDecoratorCommand(
+                    self._inner_delete_command,
+                    lambda: confirm_delete(self),
+                )
             )
             if confirm_delete is not None
             else self._inner_delete_command
@@ -211,18 +215,6 @@ class NoteVM(
             self._notify_property_changed("title")
         if old_starred != value.starred:
             self._notify_property_changed("starred")
-
-    # ── Lifecycle override — dispose owned commands ────────────────────────
-    def _on_dispose(self) -> None:
-        self._close_command.dispose()
-        self._save_command.dispose()
-        # The confirmation wrapper does not own its inner command (ADR-0134), so
-        # dispose both: the wrapper makes a pending confirmation inert and
-        # completes its errors channel; the inner releases its subscriptions.
-        if isinstance(self._delete_command, ConfirmationDecoratorCommand):
-            self._delete_command.dispose()
-        self._inner_delete_command.dispose()
-        super()._on_dispose()
 
     # ── Builder entry-point ────────────────────────────────────────────────
     @staticmethod

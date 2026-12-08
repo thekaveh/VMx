@@ -606,37 +606,43 @@ public sealed class NoteFormVM : ComponentVMBase, IReconstructable
         // ApproveCommand.CanExecute reactively for Avalonia buttons. Wire the
         // ``_canExecuteTrigger`` subject through .Triggers(...) so each
         // EmitDraftChanges call fires CanExecuteChanged.
-        ApproveCommand = AsyncRelayCommand.Builder()
+        var approveCommand = Own(AsyncRelayCommand.Builder()
             .Predicate(() => IsDirty && IsValid)
             .Task(_ => ApproveAsync())
             .Triggers(_canExecuteTrigger)
-            .Build();
-        DenyCommand = RelayCommand.Builder()
+            .Build());
+        ApproveCommand = approveCommand;
+        var denyCommand = Own(RelayCommand.Builder()
             .Task(() =>
             {
                 _form?.DenyCommand.Execute(null);
                 EmitDraftChanges();
             })
-            .Build();
-        AddTagCommand = RelayCommand.Builder()
+            .Build());
+        DenyCommand = denyCommand;
+        var addTagCommand = Own(RelayCommand.Builder()
             .Predicate(() => HasBoundNote && !string.IsNullOrWhiteSpace(_tagDraft))
             .Task(AddTag)
             .Triggers(_canExecuteTrigger)
-            .Build();
-        RemoveTagCommand = RelayCommand<string?>.Builder()
+            .Build());
+        AddTagCommand = addTagCommand;
+        var removeTagCommand = Own(RelayCommand<string?>.Builder()
             .Predicate(t => HasBoundNote && !string.IsNullOrEmpty(t))
             .Task(RemoveTag)
-            .Build();
-        ShowEditModeCommand = RelayCommand.Builder()
+            .Build());
+        RemoveTagCommand = removeTagCommand;
+        var showEditModeCommand = Own(RelayCommand.Builder()
             .Predicate(() => !IsEditMode)
             .Task(() => _editorMode.SetActiveKey("edit"))
             .Triggers(_canExecuteTrigger)
-            .Build();
-        ShowPreviewModeCommand = RelayCommand.Builder()
+            .Build());
+        ShowEditModeCommand = showEditModeCommand;
+        var showPreviewModeCommand = Own(RelayCommand.Builder()
             .Predicate(() => !IsPreviewMode)
             .Task(() => _editorMode.SetActiveKey("preview"))
             .Triggers(_canExecuteTrigger)
-            .Build();
+            .Build());
+        ShowPreviewModeCommand = showPreviewModeCommand;
         _editorModeSub = _editorMode.ActiveChanged.Subscribe(_ =>
         {
             NotifyPropertyChanged(nameof(EditorMode));
@@ -668,6 +674,8 @@ public sealed class NoteFormVM : ComponentVMBase, IReconstructable
     {
         if (_ownDisposed) { base.Dispose(); return; }
         _ownDisposed = true;
+        // kept in the hook: the form and its approval subscription are replaced
+        // as the draft changes, so each is released where it is retired.
         _form?.Dispose();
         _approvedSub?.Dispose();
         KeyValuePair<FormVM<NoteModel>, IDisposable?>[] retired;
@@ -681,12 +689,6 @@ public sealed class NoteFormVM : ComponentVMBase, IReconstructable
             form.Dispose();
             sub?.Dispose();
         }
-        (ApproveCommand as IDisposable)?.Dispose();
-        (DenyCommand as IDisposable)?.Dispose();
-        (AddTagCommand as IDisposable)?.Dispose();
-        (RemoveTagCommand as IDisposable)?.Dispose();
-        (ShowEditModeCommand as IDisposable)?.Dispose();
-        (ShowPreviewModeCommand as IDisposable)?.Dispose();
         _editorModeSub.Dispose();
         _editorMode.Dispose();
         _tagSearchSub.Dispose();

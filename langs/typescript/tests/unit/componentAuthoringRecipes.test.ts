@@ -171,6 +171,29 @@ function isLive(vm: ComponentVMBase): boolean {
 }
 // docs-snippet:end disposed-status
 
+// docs-snippet:start upgrade-own
+class EditorVM extends ComponentVMBase {
+  readonly closeCommand: RelayCommand;
+  readonly saveCommand: RelayCommand;
+
+  constructor(hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: "editor", hub, dispatcher });
+    // Each command is registered where it is created. Disposal releases each
+    // registration once, so no _onDispose override is needed.
+    this.closeCommand = this.own(
+      RelayCommand.builder().task(() => undefined).build(),
+    );
+    this.saveCommand = this.own(
+      RelayCommand.builder().task(() => undefined).build(),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+}
+// docs-snippet:end upgrade-own
+
 function api(): MetricApi & { calls: number } {
   const ticks = new Subject<number>();
   const fake = {
@@ -332,6 +355,16 @@ describe("component authoring recipes", () => {
     expect(isLive(vm)).toBe(false);
     vm.dispose(); // a second dispose is a no-op (spec 02 §4)
     expect(vm.status).toBe(ConstructionStatus.Disposed);
+  });
+
+  it("releases each owned command when the VM is disposed", () => {
+    const { hub, dispatcher } = services();
+    const vm = new EditorVM(hub, dispatcher);
+
+    vm.dispose();
+
+    expect(vm.closeCommand.canExecute()).toBe(false);
+    expect(vm.saveCommand.canExecute()).toBe(false);
   });
 
   it("the consumer smoke test loads the public surface at the pinned version", () => {

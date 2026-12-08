@@ -206,6 +206,7 @@ class GlobalSearchVM(ComponentVM):
         self._notify_property_changed("has_more")
 
     def dispose(self) -> None:
+        # kept in the hook: subscriptions release before the pager and the search they read.
         self._collection_sub.dispose()
         self._property_sub.dispose()
         self._refresh_settled_sub.dispose()
