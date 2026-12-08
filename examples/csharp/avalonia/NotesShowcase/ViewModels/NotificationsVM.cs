@@ -140,6 +140,8 @@ public sealed class NotificationsVM : ComponentVMBase
     {
         if (_ownDisposed) { base.Dispose(); return; }
         _ownDisposed = true;
+        // kept in the hook: _pendingSub is created in the construct hook and
+        // released here and in the destruct hook, so it is not registered with Own.
         _pendingSub?.Dispose();
         ClearVisible();
         base.Dispose();

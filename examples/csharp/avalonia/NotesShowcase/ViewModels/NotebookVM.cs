@@ -145,15 +145,8 @@ public sealed class NotebookVM
         : base(name, hint, hub, dispatcher, onConstruct: null, onDestruct: null)
     {
         _model = model;
-        _expansion = new ExpandableState(initiallyExpanded);
+        _expansion = Own(new ExpandableState(initiallyExpanded));
         _childrenGetter = childrenGetter;
-    }
-
-    /// <inheritdoc/>
-    protected override void OnDispose()
-    {
-        _expansion.Dispose();
-        base.OnDispose();
     }
 
     /// <summary>Returns a new empty builder for <see cref="NotebookVM"/>.</summary>

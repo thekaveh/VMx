@@ -227,10 +227,11 @@ public sealed class NotebooksRootVM
         _notificationHub = notificationHub;
         _rootsView = new ReadOnlyObservableCollection<NotebookVM>(_roots);
 
-        AddNotebookCommand = AsyncRelayCommand.Builder()
+        var addNotebookCommand = Own(AsyncRelayCommand.Builder()
             .Predicate(CanCreateNew)
             .Task(_ => AddNotebookAsync(parentId: null, name: "New Notebook"))
-            .Build();
+            .Build());
+        AddNotebookCommand = addNotebookCommand;
     }
 
     /// <inheritdoc/>
@@ -243,8 +244,9 @@ public sealed class NotebooksRootVM
     /// <inheritdoc/>
     protected override void OnDispose()
     {
+        // kept in the hook: the notebooks are the children this collection holds
+        // and replaces, so the hook disposes them rather than registering each one.
         foreach (var nb in _all) nb.Dispose();
-        (AddNotebookCommand as IDisposable)?.Dispose();
         base.OnDispose();
     }
 
