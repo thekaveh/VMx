@@ -12,11 +12,11 @@ that project reference with the `VMx` package name.
 
 Prerequisites:
 
-- A .NET 9 or later SDK. `Examples.sln` includes the NotesShowcase test
-  project, which targets `net9.0`.
+- The .NET 10 SDK. `Examples.sln` includes the NotesShowcase test project,
+  which targets `net10.0`. The SDK carries the .NET 10 runtime that runs the
+  tests.
 - The .NET 8 runtime to run the example apps, which target `net8.0`. §2 shows
   how to roll forward when only a newer runtime is installed.
-- The .NET 9 runtime to run the NotesShowcase tests.
 
 Run every later command in this README from `examples/csharp`. Start from the
 repository root:
@@ -143,7 +143,7 @@ Diagram:
 dotnet run --project avalonia/NotesShowcase
 ```
 
-Run the NotesShowcase tests, which need the .NET 9 runtime:
+Run the NotesShowcase tests, which need the .NET 10 SDK:
 
 ```bash
 dotnet test avalonia/NotesShowcase.Tests
