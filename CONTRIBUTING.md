@@ -78,6 +78,7 @@ uv run python -m pytest
 uv run ruff check
 uv run ruff format --check
 uv run mypy --strict src/vmx
+uv run mypy --config-file mypy-tests.ini tests
 ```
 
 Each new git worktree has its own `langs/python/.venv`, so run

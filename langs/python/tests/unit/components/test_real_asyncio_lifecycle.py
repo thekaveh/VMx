@@ -17,7 +17,7 @@ from vmx.services.message_hub import MessageHub
 
 def _build_vm(
     harness: RunningAsyncioDispatcher,
-    hub: MessageHub[object],
+    hub: MessageHub,
     *,
     on_construct: Callable[[], None] | None = None,
     on_destruct: Callable[[], None] | None = None,
@@ -48,7 +48,7 @@ def test_real_asyncio_background_lifecycle_delivers_terminal_status_on_loop(
     operation: str, failure: bool, expected: ConstructionStatus
 ) -> None:
     with RunningAsyncioDispatcher() as harness:
-        hub: MessageHub[object] = MessageHub()
+        hub: MessageHub = MessageHub()
         hook_threads: list[int] = []
 
         def hook() -> None:
@@ -117,7 +117,7 @@ def test_real_asyncio_background_lifecycle_delivers_terminal_status_on_loop(
 
 def test_dispose_before_queued_terminal_delivery_does_not_resurrect_vm() -> None:
     with RunningAsyncioDispatcher() as harness:
-        hub: MessageHub[object] = MessageHub()
+        hub: MessageHub = MessageHub()
         blocker_started = threading.Event()
         release_blocker = threading.Event()
         terminal_statuses: list[ConstructionStatus] = []

@@ -21,7 +21,7 @@ from vmx.services.message_hub import MessageHub
 
 
 def test_filters_by_sender_identity_and_property_name() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     sender_a = object()
     sender_b = object()
 
@@ -39,7 +39,7 @@ def test_filters_by_sender_identity_and_property_name() -> None:
 
 
 def test_emits_the_matching_message() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     sender = object()
 
     captured: list[PropertyChangedMessage[object]] = []
@@ -55,7 +55,7 @@ def test_emits_the_matching_message() -> None:
 
 def test_single_name_accepts_the_property_name_keyword() -> None:
     # ADR-0160 keeps a single-name call unchanged, including a keyword call (#1400).
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     sender = object()
     other = object()
 
@@ -72,7 +72,7 @@ def test_single_name_accepts_the_property_name_keyword() -> None:
 
 
 def test_several_names_emit_matching_messages_in_hub_order() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     sender_a = object()
     sender_b = object()
 
@@ -93,7 +93,7 @@ def test_several_names_emit_matching_messages_in_hub_order() -> None:
 
 
 def test_several_names_accept_an_unpacked_sequence() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     sender = object()
     names = ["foo", "bar"]
 
@@ -111,7 +111,7 @@ def test_several_names_accept_an_unpacked_sequence() -> None:
 
 
 def test_repeated_name_emits_each_message_once() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     sender = object()
 
     received: list[str] = []
@@ -158,7 +158,7 @@ def test_several_names_use_one_hub_subscription() -> None:
 
 
 def test_a_call_without_names_raises_type_error() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     no_names: list[str] = []
 
     with pytest.raises(TypeError):

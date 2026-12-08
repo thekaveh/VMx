@@ -46,7 +46,7 @@ class _Scene:
 
     def __init__(self, kind: str, *, constructing: bool) -> None:
         self.bg = _Queue()
-        self.hub: MessageHub[object] = MessageHub()
+        self.hub: MessageHub = MessageHub()
         self.dispatcher = RxDispatcher(ImmediateScheduler(), self.bg)  # type: ignore[arg-type]
         builder: Any = (
             CompositeVMBuilder[ComponentVM]()

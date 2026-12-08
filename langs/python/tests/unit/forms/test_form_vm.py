@@ -59,7 +59,7 @@ def _make(initial: Model | None = None) -> FormVM[Model]:
 
 def test_constructor_rejects_none_initial() -> None:
     with pytest.raises(ValueError, match="initial must not be None"):
-        FormVM(None, _noop)  # type: ignore[arg-type]
+        FormVM[Model](None, _noop)  # type: ignore[arg-type]
 
 
 def test_constructor_rejects_none_persister() -> None:
@@ -348,8 +348,12 @@ def test_concurrent_dispose_during_a_deny_preparation_returns_and_the_deny_commi
     denier.start()
     assert wait_event(snapshot_started)
 
+    def _dispose() -> None:
+        sut.dispose()
+        dispose_finished.set()
+
     disposer = Thread(
-        target=lambda: (sut.dispose(), dispose_finished.set()),
+        target=_dispose,
         daemon=True,
     )
     disposer.start()
@@ -420,8 +424,12 @@ def test_approve_error_emission_finishes_before_concurrent_dispose_tears_down() 
     emitter.start()
     assert wait_event(emission_started)
 
+    def _dispose() -> None:
+        sut.dispose()
+        dispose_finished.set()
+
     disposer = Thread(
-        target=lambda: (sut.dispose(), dispose_finished.set()),
+        target=_dispose,
         daemon=True,
     )
     disposer.start()
@@ -450,7 +458,7 @@ def test_builder_snapshotter_is_used() -> None:
         snaps.append(m)
         return Model(m.name, m.value)
 
-    sut = FormVM.builder().initial(Model("A", 1)).persister(_noop).snapshotter(snap).build()
+    sut = FormVM[Model].builder().initial(Model("A", 1)).persister(_noop).snapshotter(snap).build()
 
     assert snaps, "snapshotter runs for the initial snapshot"
     assert sut.snapshot is not sut.model
@@ -533,7 +541,12 @@ def test_approve_command_without_running_loop_returns_while_persist_is_pending()
         finished.set()
 
     sut: FormVM[Model] = FormVM(Model("A", 1), persister)
-    caller = Thread(target=lambda: (sut.approve_command.execute(), returned.set()), daemon=True)
+
+    def _call() -> None:
+        sut.approve_command.execute()
+        returned.set()
+
+    caller = Thread(target=_call, daemon=True)
     caller.start()
 
     try:

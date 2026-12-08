@@ -52,7 +52,7 @@ def test_send_delivers_to_current_subscriber() -> None:
     """HUB-001: Send delivers the message to an active subscriber."""
     hub: MessageHub[PropertyChangedMessage[object]] = MessageHub()
     received: list[PropertyChangedMessage[object]] = []
-    hub.messages.subscribe(received.append)
+    hub.messages.subscribe(received.append)  # type: ignore[arg-type]
 
     msg = _make_msg("X")
     hub.send(msg)
@@ -70,7 +70,7 @@ def test_late_subscriber_does_not_see_prior_messages() -> None:
     hub.send(msg_a)  # sent before any subscriber
 
     received: list[PropertyChangedMessage[object]] = []
-    hub.messages.subscribe(received.append)
+    hub.messages.subscribe(received.append)  # type: ignore[arg-type]
 
     hub.send(msg_b)  # sent after subscription
 
@@ -83,7 +83,7 @@ def test_single_producer_fifo_order() -> None:
     hub: MessageHub[PropertyChangedMessage[object]] = MessageHub()
     msgs = [_make_msg(c) for c in ["A", "B", "C"]]
     received: list[PropertyChangedMessage[object]] = []
-    hub.messages.subscribe(received.append)
+    hub.messages.subscribe(received.append)  # type: ignore[arg-type]
 
     for m in msgs:
         hub.send(m)
@@ -174,7 +174,7 @@ def test_concurrent_producer_waits_for_active_drain_and_delivers_on_own_thread()
         elif message.property_name == "concurrent":
             delivery_thread.append(get_ident())
 
-    hub.messages.subscribe(observe)
+    hub.messages.subscribe(observe)  # type: ignore[arg-type]
     drainer = Thread(target=lambda: hub.send(_make_msg("blocker")))
     drainer.start()
     assert wait_event(drain_entered)

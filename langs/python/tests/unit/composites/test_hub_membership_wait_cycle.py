@@ -32,7 +32,7 @@ S = ConstructionStatus
 _KINDS = ("composite", "group")
 
 
-def _container(kind: str, name: str, hub: MessageHub[object], auto: bool) -> Any:
+def _container(kind: str, name: str, hub: MessageHub, auto: bool) -> Any:
     builder: Any = CompositeVMBuilder() if kind == "composite" else GroupVMBuilder()
     container = (
         builder.name(name)
@@ -45,7 +45,7 @@ def _container(kind: str, name: str, hub: MessageHub[object], auto: bool) -> Any
     return container
 
 
-def _child(name: str, hub: MessageHub[object]) -> ComponentVM:
+def _child(name: str, hub: MessageHub) -> ComponentVM:
     return ComponentVMBuilder().name(name).services(hub, RxDispatcher.immediate()).build()
 
 
@@ -92,7 +92,7 @@ class _Worker:
 class _HubLog:
     """Hub deliveries that the tests check, with the delivering thread."""
 
-    def __init__(self, hub: MessageHub[object]) -> None:
+    def __init__(self, hub: MessageHub) -> None:
         self.collection_changes: list[str] = []
         self.disposals: Counter[str] = Counter()
         hub.messages.subscribe(self._record)
@@ -108,7 +108,7 @@ def _trigger() -> PropertyChangedMessage[object]:
     return PropertyChangedMessage.create(object(), "hub-test", "trigger")
 
 
-def _on_trigger(hub: MessageHub[object], action: Any, errors: list[BaseException]) -> None:
+def _on_trigger(hub: MessageHub, action: Any, errors: list[BaseException]) -> None:
     def callback(message: object) -> None:
         if isinstance(message, PropertyChangedMessage) and message.property_name == "trigger":
             try:
@@ -124,7 +124,7 @@ def _on_trigger(hub: MessageHub[object], action: Any, errors: list[BaseException
 def test_a_drainer_disposing_the_container_does_not_hang(kind: str, auto: bool) -> None:
     # A's add waits in send for drainer B. B's dispose() would wait for A's
     # transaction, which closes the cycle, so B records the disposal for A.
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     log = _HubLog(hub)
     container = _container(kind, "container", hub, auto)
     x = _child("x", hub)
@@ -168,7 +168,7 @@ def test_a_send_inside_the_transaction_does_not_hang_on_a_waiting_disposal(kind:
     # Reverse order: drainer B's dispose() waits for A's transaction first.
     # A's send would then wait for B, which closes the cycle, so A's message
     # is enqueued for B's drain (spec/03 §4).
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     log = _HubLog(hub)
     container = _container(kind, "container", hub, auto=False)
     x = _child("x", hub)
@@ -212,7 +212,7 @@ def test_a_send_inside_the_transaction_does_not_hang_on_a_waiting_disposal(kind:
 def test_disposing_another_container_keeps_the_add_send_synchronous(kind: str) -> None:
     # Control (HUB-013): no cycle, so A's send waits for drainer B and is
     # delivered on A before add() returns.
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     log = _HubLog(hub)
     container = _container(kind, "container", hub, auto=False)
     other = _container(kind, "other", hub, auto=False)

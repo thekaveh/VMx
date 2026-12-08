@@ -20,7 +20,7 @@ from vmx.services.message_hub import MessageHub
 from vmx.tree import find, walk, walk_expanded
 
 
-def _hub() -> MessageHub[object]:
+def _hub() -> MessageHub:
     return MessageHub()
 
 
@@ -28,7 +28,7 @@ def _dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def _leaf(name: str, hub: MessageHub[object], disp: RxDispatcher) -> ComponentVM:
+def _leaf(name: str, hub: MessageHub, disp: RxDispatcher) -> ComponentVM:
     return ComponentVMBuilder().name(name).services(hub, disp).build()
 
 

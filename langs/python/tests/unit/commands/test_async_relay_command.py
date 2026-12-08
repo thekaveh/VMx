@@ -166,7 +166,12 @@ def test_execute_without_running_loop_returns_before_async_work_finishes() -> No
         finished.set()
 
     command = AsyncRelayCommand.builder().task(task).build()
-    caller = Thread(target=lambda: (command.execute(), returned.set()), daemon=True)
+
+    def _call() -> None:
+        command.execute()
+        returned.set()
+
+    caller = Thread(target=_call, daemon=True)
     caller.start()
 
     try:
@@ -338,8 +343,13 @@ def test_observer_can_wait_for_foreign_disposer_without_deadlock(
 
     def observe(item: object) -> None:
         events.append(("next", item))
+
+        def _dispose() -> None:
+            command.dispose()
+            dispose_finished.set()
+
         disposer = Thread(
-            target=lambda: (command.dispose(), dispose_finished.set()),
+            target=_dispose,
             daemon=True,
         )
         disposer_threads.append(disposer)
@@ -390,8 +400,12 @@ def test_observer_can_wait_for_other_channel_emission_without_deadlock(
     target_threads: list[Thread] = []
 
     def observe(_: object) -> None:
+        def _emit() -> None:
+            target_emit(command, target_value)
+            target_finished.set()
+
         target = Thread(
-            target=lambda: (target_emit(command, target_value), target_finished.set()),
+            target=_emit,
             daemon=True,
         )
         target_threads.append(target)

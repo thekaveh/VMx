@@ -148,7 +148,7 @@ def test_background_construct_racing_dispose_is_atomic() -> None:
         for i in range(iterations):
             background = _RealThreadBackgroundScheduler(pool)
             dispatcher = _RealThreadDispatcher(background)
-            hub: MessageHub[object] = MessageHub()
+            hub: MessageHub = MessageHub()
             vm = (
                 ComponentVMOfBuilder()
                 .name("vm")
@@ -270,7 +270,7 @@ def test_foreign_dispose_waits_for_ordinary_lifecycle_publication(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Dispose cannot return before the held ordinary publication drains."""
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     entered = threading.Event()
     release = threading.Event()
     wait_entered = threading.Event()
@@ -654,7 +654,7 @@ class _CrossDisposeHarness:
             raise AssertionError(f"Cross-dispose failures:\n{details}") from self.failures[0]
 
 
-def _cross_vm(name: str, hub: MessageHub[object], on_construct: Callable[[], None] | None) -> Any:
+def _cross_vm(name: str, hub: MessageHub, on_construct: Callable[[], None] | None) -> Any:
     builder = ComponentVMOfBuilder().name(name).services(hub, RxDispatcher.immediate()).model(name)
     if on_construct is not None:
         builder = builder.on_construct(on_construct)
@@ -722,7 +722,7 @@ def test_dispose_waits_for_a_publication_whose_waiter_was_released(
     # #1182 form 2: Q waits for P to deliver a's Disposed. P delivers it, then
     # disposes b while Q still delivers b's Constructing.
     harness = _CrossDisposeHarness(monkeypatch)
-    hubs: dict[str, MessageHub[object]] = {"a": MessageHub(), "b": MessageHub()}
+    hubs: dict[str, MessageHub] = {"a": MessageHub(), "b": MessageHub()}
     vms = {name: _cross_vm(name, hub, None) for name, hub in hubs.items()}
     p_in_a_subscriber = threading.Event()
     on_dispose_runs: list[str] = []
@@ -822,7 +822,7 @@ def test_dispose_inside_the_drain_that_its_waiter_waits_for_takes_the_cycle_esca
     # Q waits for P to deliver a's Disposed. P still drains a, so P leaves b's
     # Disposed queued for Q's drain and returns.
     harness = _CrossDisposeHarness(monkeypatch)
-    hubs: dict[str, MessageHub[object]] = {"a": MessageHub(), "b": MessageHub()}
+    hubs: dict[str, MessageHub] = {"a": MessageHub(), "b": MessageHub()}
     vms = {name: _cross_vm(name, hub, None) for name, hub in hubs.items()}
     p_in_a_subscriber = threading.Event()
     on_dispose_runs: list[str] = []

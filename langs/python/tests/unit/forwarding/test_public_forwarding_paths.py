@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from vmx import (
@@ -106,8 +108,12 @@ def test_composite_facade_exercises_real_selection_collection_and_exception_path
     property_names: list[str] = []
     collection_completed: list[bool] = []
     property_completed: list[bool] = []
+
+    def _record_action(event: Any) -> None:
+        collection_actions.append(event.action)
+
     facade.on_collection_changed.subscribe(
-        lambda event: collection_actions.append(event.action),
+        _record_action,
         on_completed=lambda: collection_completed.append(True),
     )
     facade.property_changed.subscribe(

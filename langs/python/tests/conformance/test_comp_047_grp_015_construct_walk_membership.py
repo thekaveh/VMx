@@ -55,7 +55,7 @@ class _Scene:
 
     def __init__(self, kind: str, extra: Callable[[_Scene], list[ComponentVM]]) -> None:
         self.bg = _Queue()
-        self.hub: MessageHub[object] = MessageHub()
+        self.hub: MessageHub = MessageHub()
         self.dispatcher = RxDispatcher(ImmediateScheduler(), self.bg)  # type: ignore[arg-type]
         self.runs: dict[str, int] = {}
         self.anchor = self.child("anchor", background=True)

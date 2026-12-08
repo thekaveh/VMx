@@ -129,9 +129,11 @@ class TestCollectionChangedMessageSenderName:
         class Sender:
             pass
 
-        msg = CollectionChangedMessage.for_reset(Sender())
+        msg: CollectionChangedMessage[object] = CollectionChangedMessage.for_reset(Sender())
         assert msg.sender_name == "Sender"
 
     def test_explicit_empty_sender_name_stays_empty(self) -> None:
-        msg = CollectionChangedMessage(sender=object(), action="reset", sender_name="")
+        msg: CollectionChangedMessage[object] = CollectionChangedMessage(
+            sender=object(), action="reset", sender_name=""
+        )
         assert msg.sender_name == ""

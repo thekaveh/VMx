@@ -38,7 +38,8 @@ def advance(current: FeedState, reported: FeedState) -> FeedState:
 
 def _feed(hub: MessageHub[Message]) -> ComponentVMOf[FeedState]:
     feed: ComponentVMOf[FeedState] = (
-        ComponentVMOf.builder()
+        ComponentVMOf[FeedState]
+        .builder()
         .name("feed")
         .model(FeedState(Feed.CONNECTED))
         .services(hub, NULL_DISPATCHER)

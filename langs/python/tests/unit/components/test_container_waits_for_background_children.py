@@ -38,7 +38,7 @@ class _Env:
         self.fg = _Queue()
         self.bg = _Queue()
         self.dispatcher = RxDispatcher(self.fg, self.bg)  # type: ignore[arg-type]
-        self.hub: MessageHub[object] = MessageHub()
+        self.hub: MessageHub = MessageHub()
         self.log: list[str] = []
         self.errors: list[BaseException] = []
         self.hub.messages.subscribe(self._record)

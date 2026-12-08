@@ -32,7 +32,7 @@ from vmx.lifecycle.status import ConstructionStatus
 from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
 
-HUB: MessageHub[object] = MessageHub()
+HUB: MessageHub = MessageHub()
 DISPATCHER = RxDispatcher.immediate()
 
 BUILDERS: dict[int, Callable[[], Any]] = {

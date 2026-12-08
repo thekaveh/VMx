@@ -33,7 +33,7 @@ from vmx.services.message_hub import MessageHub
 # ---------------------------------------------------------------------------
 
 
-def _hub() -> MessageHub[object]:
+def _hub() -> MessageHub:
     return MessageHub()
 
 
@@ -44,9 +44,9 @@ def _dispatcher() -> RxDispatcher:
 def _build_composite(
     name: str = "comp",
     async_selection: bool = False,
-    hub: MessageHub[object] | None = None,
+    hub: MessageHub | None = None,
     dispatcher: object | None = None,
-) -> tuple[CompositeVM[ComponentVM], MessageHub[object]]:
+) -> tuple[CompositeVM[ComponentVM], MessageHub]:
     h = hub if hub is not None else _hub()
     disp = dispatcher if dispatcher is not None else _dispatcher()
     vm: CompositeVM[ComponentVM] = (

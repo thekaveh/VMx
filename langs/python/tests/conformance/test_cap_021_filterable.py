@@ -82,7 +82,7 @@ def test_CAP_021_filterable_contract() -> None:
 
     Filterable.register(FilterableComposite)
 
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     opted_in = FilterableComposite(name="opted-in", hint="", hub=hub, dispatcher=dispatcher)
     assert isinstance(opted_in, Filterable)

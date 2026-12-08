@@ -89,7 +89,7 @@ def _drive_transition(
     return _invoke(vm, op), vm.status  # type: ignore[attr-defined]
 
 
-def _hub() -> MessageHub[object]:
+def _hub() -> MessageHub:
     return MessageHub()
 
 
@@ -97,7 +97,7 @@ def _dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def _build_hub_vm(name: str = "vm1") -> tuple[ComponentVM, MessageHub[object]]:
+def _build_hub_vm(name: str = "vm1") -> tuple[ComponentVM, MessageHub]:
     """Build a ComponentVM wired to a real hub + immediate dispatcher.
 
     Unlike ``_build_vm`` (null services), this exposes the hub so a test can
@@ -108,7 +108,7 @@ def _build_hub_vm(name: str = "vm1") -> tuple[ComponentVM, MessageHub[object]]:
     return vm, hub
 
 
-def _status_messages(hub: MessageHub[object]) -> list[ConstructionStatusChangedMessage]:
+def _status_messages(hub: MessageHub) -> list[ConstructionStatusChangedMessage]:
     """Subscribe to *hub* and accumulate ConstructionStatusChangedMessages in order."""
     collected: list[ConstructionStatusChangedMessage] = []
     hub.messages.subscribe(
@@ -554,7 +554,7 @@ def test_LIFE_014_base_exception_rolls_back_every_hook_boundary() -> None:
     assert reconstruct_construct.status is ConstructionStatus.DESTRUCTED
 
 
-class _StatusPublicationFaultHub(MessageHub[object]):
+class _StatusPublicationFaultHub(MessageHub):
     def __init__(self) -> None:
         super().__init__()
         self._target: ConstructionStatus | None = None
@@ -660,7 +660,7 @@ def test_construct_publication_failure_faults_joined_waiter_with_same_error() ->
 
 
 def test_dispose_during_status_publication_suppresses_later_lifecycle_hooks() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     construct_calls = 0
 
     def on_construct() -> None:

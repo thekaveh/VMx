@@ -34,7 +34,7 @@ class _Race:
     """A container whose second construct hook adds a child from another thread."""
 
     def __init__(self, kind: str) -> None:
-        self.hub: MessageHub[object] = MessageHub()
+        self.hub: MessageHub = MessageHub()
         self.dispatcher = RxDispatcher.immediate()
         self.add_calling = threading.Event()
         self.add_errors: list[BaseException] = []
@@ -187,7 +187,7 @@ def test_walk_joins_a_construct_the_add_started(kind: str) -> None:
 
 def test_destruct_walk_joins_a_destruct_another_thread_started() -> None:
     """The walk reads Constructed, then another thread starts the child's destruct."""
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     entered = threading.Event()
     release = threading.Event()
