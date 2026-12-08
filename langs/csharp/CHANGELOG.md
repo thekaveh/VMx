@@ -191,6 +191,10 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Changed
 
+- `TokenPagedComposition` constructor gains an optional `cleanupItem` parameter after
+  `pagesEqual` (ADR-0301, #1627). Existing source calls compile unchanged; recompile
+  binary consumers.
+
 - `PackageProjectUrl` names the documentation site,
   `https://thekaveh.github.io/VMx/`, instead of the repository, and the package
   README links its guide pages on the site (#1870). `RepositoryUrl` is
@@ -205,6 +209,12 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 - `COMP-057`: a disposed composite or group refuses membership changes (ADR-0285, #1800).
 
 - Structural calls send the receiver's `TreeStructureChangedMessage` before the moved child's `Parent` message, so a change made by a `Parent` subscriber is published after the call's own structure message (ADR-0284, `HIER-049`, #1908). Counts and values are unchanged.
+
+- `TokenPagedComposition` takes an optional `cleanupItem` callback. It runs once for each
+  item that a replacing refresh displaces, that a fetched page does not commit, or that the
+  pager holds at `Dispose`, after the notifications of the releasing operation. A failing
+  callback skips no later item. Without it nothing changes (ADR-0301, spec/21 §6.2,
+  `COL-079`..`COL-081`, #1627).
 
 - Document that the caller owns `TokenPagedComposition` items; the pager never disposes them (ADR-0273, `COL-077`). No behavior change.
 

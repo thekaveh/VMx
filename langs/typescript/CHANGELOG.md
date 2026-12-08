@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `TokenPagedComposition` accepts an optional `cleanupItem` option. The pager calls it once for each item it releases: a displaced item, a fetched item it does not commit, and a held item at `dispose()` (spec 21 §6.2, ADR-0301, `COL-079`..`COL-081`, #1627).
+
 - `ARES-001` tests assert the construction hint (ADR-0296, #1589). This flavor already behaved this way.
 
 - `CMD-024` conformance test: a raising predicate makes `CanExecute` return `false` (ADR-0293).

@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `TokenPagedComposition` takes an optional `cleanup_item` keyword. The pager calls it once for each item it displaces, drops uncommitted or holds at `dispose()`, after the notification steps; a failing callback skips no later item. Without it, nothing changes. `COL-079`..`COL-081` (spec 21 §6.2, ADR-0301, #1627).
+
 - `ARES-001` tests assert the construction hint (ADR-0296, #1589). This flavor already behaved this way.
 
 - `CMD-024` conformance test: a raising predicate makes `CanExecute` return `false` (ADR-0293).

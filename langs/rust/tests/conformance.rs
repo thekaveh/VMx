@@ -126,6 +126,7 @@ mod conformance {
     // Every case here observes the wait-for graph through a test seam.
     #[cfg(feature = "test-seams")]
     mod token_pager_wait_cycle;
+    mod token_paging_cleanup_item;
     mod token_paging_failing_subscriber_steps;
     mod token_refresh_cursor;
     mod tree_selection;

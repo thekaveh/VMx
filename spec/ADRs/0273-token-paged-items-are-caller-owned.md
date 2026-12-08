@@ -1,6 +1,6 @@
 # ADR 0273 — A token pager never disposes the items it holds or drops
 
-- **Status:** Accepted
+- **Status:** Accepted (extended by ADR-0301)
 - **Date:** 2026-12-06
 - **Spec version:** 3.30.0 (chapter 21 §6.2 and §8; chapter 12 `COL-077`)
 - **Extends:** [ADR-0069](0069-token-paged-composition.md). Related: ADR-0099, ADR-0261, #2282, #1627.

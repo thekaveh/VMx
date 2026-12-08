@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 
 import pytest
 
@@ -628,3 +629,211 @@ async def test_COL_078_empty_token_page_publishes_no_reset() -> None:
 
     assert events == ["items", "current_token", "has_more"]
     assert sut.has_more is False
+
+
+@dataclass
+class _Vm:
+    """A fetched item. Equal by name, so a refresh can retain it; `tag` names the fetch."""
+
+    name: str
+    tag: str = field(compare=False)
+
+
+@pytest.mark.conformance("COL-079")
+async def test_COL_079_cleanup_item_runs_once_for_each_displaced_and_held_item() -> None:
+    log: list[str] = []
+    pages: list[tuple[list[_Vm], str | None]] = [
+        ([_Vm("a", "a1"), _Vm("b", "a2")], "next"),
+        ([_Vm("c", "b1"), _Vm("d", "b2")], None),
+    ]
+
+    async def fetch(token: str | None) -> tuple[list[_Vm], str | None]:
+        return pages.pop(0)
+
+    sut = TokenPagedComposition(
+        fetch_next=fetch, cleanup_item=lambda vm: log.append(f"released {vm.tag}")
+    )
+    sut.on_collection_changed.subscribe(lambda event: log.append(f"event {event.action}"))
+    await sut.load_more_command.execute_async()
+    log.clear()
+
+    await sut.refresh_command.execute_async()
+    assert log == ["event reset", "released a1", "released a2"]
+
+    sut.dispose()
+    assert log[3:] == ["released b1", "released b2"]
+    sut.dispose()
+    assert len(log) == 5
+
+
+@pytest.mark.conformance("COL-079")
+async def test_COL_079_without_cleanup_item_refresh_and_dispose_run_unchanged() -> None:
+    pages: list[tuple[list[_Vm], str | None]] = [
+        ([_Vm("a", "a1")], "next"),
+        ([_Vm("b", "b1")], None),
+    ]
+
+    async def fetch(token: str | None) -> tuple[list[_Vm], str | None]:
+        return pages.pop(0)
+
+    sut = TokenPagedComposition(fetch_next=fetch)
+    await sut.load_more_command.execute_async()
+    await sut.refresh_command.execute_async()
+
+    assert [vm.tag for vm in sut.items] == ["b1"]
+    sut.dispose()
+    sut.dispose()
+    assert [vm.tag for vm in sut.items] == ["b1"]
+
+
+@pytest.mark.conformance("COL-080")
+async def test_COL_080_refresh_page_that_keeps_the_accumulator_is_released() -> None:
+    released: list[str] = []
+    pages: list[tuple[list[_Vm], str | None]] = [
+        ([_Vm("a", "held-a"), _Vm("b", "held-b")], "next"),
+        ([_Vm("a", "fresh-a"), _Vm("b", "fresh-b")], None),
+    ]
+
+    async def fetch(token: str | None) -> tuple[list[_Vm], str | None]:
+        return pages.pop(0)
+
+    sut = TokenPagedComposition(fetch_next=fetch, cleanup_item=lambda vm: released.append(vm.tag))
+    await sut.load_more_command.execute_async()
+    await sut.refresh_command.execute_async()
+
+    assert [vm.tag for vm in sut.items] == ["held-a", "held-b"]
+    assert sut.current_token is None
+    assert released == ["fresh-a", "fresh-b"]
+
+
+@pytest.mark.conformance("COL-080")
+async def test_COL_080_load_page_that_a_later_refresh_supersedes_is_released() -> None:
+    released: list[str] = []
+    gate: asyncio.Future[tuple[list[_Vm], str | None]] = asyncio.get_running_loop().create_future()
+    started = asyncio.Event()
+    calls = 0
+
+    async def fetch(token: str | None) -> tuple[list[_Vm], str | None]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return ([_Vm("a", "first")], "t1")
+        if calls == 2:
+            started.set()
+            return await gate
+        return ([_Vm("b", "refresh")], None)
+
+    sut = TokenPagedComposition(fetch_next=fetch, cleanup_item=lambda vm: released.append(vm.tag))
+    await sut.load_more_command.execute_async()
+    stale_load = asyncio.create_task(sut.load_more_command.execute_async())
+    await started.wait()
+    await sut.refresh_command.execute_async()
+    gate.set_result(([_Vm("c", "stale")], None))
+    await stale_load
+
+    assert [vm.tag for vm in sut.items] == ["refresh"]
+    assert released == ["first", "stale"]
+
+
+async def _await_ignoring_cancel(
+    future: asyncio.Future[tuple[list[_Vm], str | None]],
+) -> tuple[list[_Vm], str | None]:
+    """Await a page even when the caller is cancelled, like a fetch that cannot abort.
+
+    `dispose()` cancels the in-flight load, so only a fetch that ignores cancellation
+    hands the composition a page after dispose.
+    """
+    while True:
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            continue
+
+
+@pytest.mark.conformance("COL-080")
+async def test_COL_080_load_page_that_completes_after_dispose_is_released() -> None:
+    released: list[str] = []
+    gate: asyncio.Future[tuple[list[_Vm], str | None]] = asyncio.get_running_loop().create_future()
+    started = asyncio.Event()
+    calls = 0
+
+    async def fetch(token: str | None) -> tuple[list[_Vm], str | None]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return ([_Vm("a", "held")], "t1")
+        started.set()
+        return await _await_ignoring_cancel(gate)
+
+    sut = TokenPagedComposition(fetch_next=fetch, cleanup_item=lambda vm: released.append(vm.tag))
+    await sut.load_more_command.execute_async()
+    load = asyncio.create_task(sut.load_more_command.execute_async())
+    await started.wait()
+    sut.dispose()
+    gate.set_result(([_Vm("b", "late")], None))
+    await load
+
+    assert [vm.tag for vm in sut.items] == ["held"]
+    assert released == ["held", "late"]
+
+
+@pytest.mark.conformance("COL-080")
+async def test_COL_080_auto_construct_page_that_rolls_back_is_released_after_the_rollback() -> None:
+    first = ComponentVM.builder().name("first").with_null_services().build()
+    second = (
+        ComponentVM.builder()
+        .name("second")
+        .with_null_services()
+        .on_construct(_fail_construct)
+        .build()
+    )
+    third = ComponentVM.builder().name("third").with_null_services().build()
+    page = [first, second, third]
+    released: list[ComponentVM] = []
+    statuses_at_release: list[ConstructionStatus] = []
+
+    def cleanup(vm: ComponentVM) -> None:
+        released.append(vm)
+        statuses_at_release.append(vm.status)
+
+    async def fetch(token: str | None) -> tuple[list[ComponentVM], str | None]:
+        return (page, "next")
+
+    sut = TokenPagedComposition(fetch_next=fetch, auto_construct_on_add=True, cleanup_item=cleanup)
+
+    with pytest.raises(RuntimeError, match="construct failed"):
+        await sut.load_more_command.execute_async()
+
+    assert sut.items == []
+    assert released == [first, second, third]
+    assert statuses_at_release == [ConstructionStatus.DESTRUCTED] * 3
+
+
+@pytest.mark.conformance("COL-081")
+async def test_COL_081_failing_cleanup_item_skips_no_later_cleanup() -> None:
+    seen: list[str] = []
+    events: list[str] = []
+    pages: list[tuple[list[_Vm], str | None]] = [
+        ([_Vm("a", "a1"), _Vm("b", "a2")], "next"),
+        ([_Vm("c", "b1")], None),
+    ]
+
+    async def fetch(token: str | None) -> tuple[list[_Vm], str | None]:
+        return pages.pop(0)
+
+    def cleanup(vm: _Vm) -> None:
+        seen.append(vm.tag)
+        if vm.tag == "a1":
+            raise RuntimeError("cleanup failed")
+
+    sut = TokenPagedComposition(fetch_next=fetch, cleanup_item=cleanup)
+    sut.on_collection_changed.subscribe(lambda event: events.append(event.action))
+    sut.on_property_changed.subscribe(events.append)
+    await sut.load_more_command.execute_async()
+    events.clear()
+
+    await sut.refresh_command.execute_async()
+
+    assert seen == ["a1", "a2"]
+    assert events == ["reset", "items", "current_token", "has_more"]
+    assert [vm.tag for vm in sut.items] == ["b1"]
