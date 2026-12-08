@@ -4298,6 +4298,27 @@ item of that page is `Destructed`
 > Swift's callback cannot throw, so its test asserts the order of the calls only.
 > Spec: `21-collections.md` §6.2 and §8, ADR-0301.
 
+### COL-082 — the collection-changed stream fires once for each effective change, after the granular event and before Count
+
+**Given** an `ObservableList` and a `ReadOnlyObservableList` over it, each observed by a recorder that logs the granular events, the collection-changed stream and the `Count` notification in order
+**When** the list receives, in turn, an `Add`, an `Insert`, a `Remove` of a present item, a `Replace`, an effective `Clear` and an effective `ReplaceAll` with a non-empty input; then a `Clear` of an empty list and an empty `ReplaceAll` on an empty list
+**Then** the stream fires once for each of the first six mutations, after that mutation's granular event and before its `Count` notification, if it has one
+**And** the two no-op calls fire nothing on any stream
+**And** the read-only facade delivers the same emissions, in the same order, as its source
+
+> Spec: `21-collections.md` §3.1, §3.2, §3.3 and §3.6, ADR-0304.
+
+### COL-083 — a batch fires the stream once at its outermost exit, and a failing subscriber skips no later step
+
+**Given** an `ObservableList` with a recorder of the granular events, the collection-changed stream and the `Count` notification, and a stream subscriber that fails on its first emission
+**When** a batch scope mutates the list three times and exits, a second batch scope that changes nothing exits, and then an `Add` is made
+**Then** the stream fires once for the first batch, at its outermost exit, after the batch-exit `Reset` and before `Count`, and nothing fires on it inside the batch
+**And** the second batch fires nothing on any stream
+**And** the failing subscriber skips no later step: the `Count` notification and each later stream subscriber run once for the batch exit and once for the `Add`, and the failure is reported as chapter 21 §3.3 states
+
+> Swift subscribers cannot fail (`21-collections.md` §3.3), so the Swift test covers the batch part only and says so in its comment.
+> Spec: `21-collections.md` §3.3, §3.5 and §8, ADR-0220 and ADR-0304.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
 ### COL-078 — a token-paged load of an empty page publishes no Reset

@@ -190,7 +190,9 @@ Rust messages carry the action, optional old and new positions, sender ID, and
 property name. They carry no legacy `index` and no typed item payload. Use
 `ObservableList<T>` for granular streams, batching, and `Count` notifications.
 `ObservableList::new(owner_id)` has no hub, and `with_hub(owner_id, hub)` also
-publishes to a hub. Its `item_added()`, `item_removed()`, and `item_replaced()`
+publishes to a hub. Its `collection_changed()` returns a `MessageHub` that fires
+once for each effective change, after the granular event and before `Count`.
+Its `item_added()`, `item_removed()`, and `item_replaced()`
 streams carry typed payloads, `reset()` carries no payload, and
 `property_changed()` sends `Count` after each granular event that changed the
 count:
