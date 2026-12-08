@@ -2153,6 +2153,10 @@ struct FilteredInner<T: VmNode, D: Dispatcher> {
     /// Source membership seen at the last reconciliation.
     source_ids: Mutex<Vec<usize>>,
     changed: ValueStream<()>,
+    /// Sends `()` after each projection recompute, once `current` is
+    /// reconciled and before `changed`. It carries no items: a subscriber
+    /// reads [`FilteredCompositeVm::visible`] (ADR-0305).
+    visible_changed: ValueStream<()>,
     /// The source membership subscription. Its handler holds only a weak
     /// reference to this state, so the source never keeps the view alive.
     source_subscription: Mutex<Option<Subscription>>,
@@ -2240,6 +2244,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
                 frozen: Mutex::new(Vec::new()),
                 source_ids: Mutex::new(Vec::new()),
                 changed: ValueStream::hot(()),
+                visible_changed: ValueStream::hot(()),
                 source_subscription: Mutex::new(None),
             }),
         };
@@ -2281,6 +2286,26 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// [`VmxError::OwnershipTransactionInProgress`].
     pub fn changed(&self) -> ValueStream<()> {
         self.inner.changed.clone()
+    }
+
+    /// Returns the paging-source stream. It sends `()` once after each
+    /// projection recompute, the same triggers as [`changed`](Self::changed)
+    /// except for [`set_current`](Self::set_current), which moves the cursor
+    /// without changing the projection. The send comes after `current` is
+    /// reconciled and before `changed`, so a subscriber reads the new
+    /// [`visible`](Self::visible) list. A pager made with
+    /// [`PagedComposition::from_filtered`](crate::PagedComposition::from_filtered)
+    /// subscribes here. [`dispose`](Self::dispose) completes the stream.
+    pub fn visible_changed(&self) -> ValueStream<()> {
+        self.inner.visible_changed.clone()
+    }
+
+    /// Returns a reader of the projection that holds the view weakly. The
+    /// reader returns `None` once the view is gone, so a subscriber that
+    /// outlives the view does not keep it alive.
+    pub(crate) fn visible_reader(&self) -> impl Fn() -> Option<Vec<T>> + Send + Sync + 'static {
+        let state = Arc::downgrade(&self.inner);
+        move || state.upgrade().map(|inner| Self { inner }.visible())
     }
 
     /// Returns the current visible projection or the frozen disposed snapshot.
@@ -2439,7 +2464,8 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     }
 
     /// Freezes the current visible projection for subsequent reads, releases
-    /// the source subscription, and completes [`changed`](Self::changed).
+    /// the source subscription, and completes [`changed`](Self::changed) and
+    /// [`visible_changed`](Self::visible_changed).
     pub fn dispose(&self) {
         if *lock(&self.inner.disposed) {
             return;
@@ -2460,15 +2486,18 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         *lock(&self.inner.disposed) = true;
         let subscription = lock(&self.inner.source_subscription).take();
         drop(subscription);
+        self.inner.visible_changed.dispose();
         self.inner.changed.dispose();
     }
 
-    /// Reconciles the current item and sends one change notification.
+    /// Reconciles the current item, publishes the paging-source stream, and
+    /// sends one change notification.
     fn recompute(&self) {
         if *lock(&self.inner.disposed) {
             return;
         }
         self.reconcile_current();
+        self.inner.visible_changed.send(());
         self.inner.changed.send(());
     }
 

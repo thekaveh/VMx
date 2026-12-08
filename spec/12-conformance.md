@@ -4319,6 +4319,26 @@ item of that page is `Destructed`
 > Swift subscribers cannot fail (`21-collections.md` §3.3), so the Swift test covers the batch part only and says so in its comment.
 > Spec: `21-collections.md` §3.3, §3.5 and §8, ADR-0220 and ADR-0304.
 
+### COL-084 — a filtered view publishes a collection Reset after each recompute
+
+**Given** a `FilteredCompositeVM` over a source of items, a `ScoredFilteredCompositeVM` with a scorer, and a recorder of the view's collection-changed stream and its `Changed` event, each logging in order
+**When** a predicate change runs, then a source add, then a scored `RefreshScores`, then `SetCurrent` to another visible item, and then `Dispose` followed by `SetPredicate`
+**Then** each of the first three recomputes publishes exactly one `Reset` on the collection-changed stream, before its `Changed`
+**And** the `SetCurrent` publishes no `Reset`, and its `Changed` fires as before
+**And** after `Dispose`, `SetPredicate` publishes nothing, and the collection-changed stream has completed
+
+> Spec: `06-composite-vm.md` §9, `21-collections.md` §5.5, ADR-0305.
+
+### COL-085 — a pager over a filtered view follows Visible
+
+**Given** a `CompositeVM` of 10 items, a `FilteredCompositeVM` over it with a predicate that keeps all 10, a `PagedComposition` over the view with page size 3 and page index 3, and a source `Current` set to one of the items before the change
+**When** the predicate changes so that 4 items are visible
+**Then** `PageCount` is 2, `CurrentPageIndex` is 1, and `Items` is the last visible item
+**And** the source composite's `Current` is unchanged
+**And** after the view is disposed, an add to the source leaves `Items` unchanged
+
+> Spec: `21-collections.md` §5.5 and §8, `06-composite-vm.md` §9, ADR-0305.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
 ### COL-078 — a token-paged load of an empty page publishes no Reset

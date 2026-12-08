@@ -2,7 +2,7 @@
 // PagedComposition.swift — paged view over a source array.
 //
 // Implements Pageable (CAP-022, ADR-0023). See spec/21-collections.md §5.
-// Conforms to: COL-016, COL-017, COL-018, COL-019, COL-020, COL-021.
+// Conforms to: COL-016, COL-017, COL-018, COL-019, COL-020, COL-021, COL-085.
 //
 // Clamping rules (mirror Pageable.swift / CAP-022):
 //   - `pageSize` clamps to ≥ 0; `pageSize == 0` disables paging.
@@ -18,7 +18,9 @@
 //     `items` yields all source items (COL-019).
 //
 // For filter-then-page (COL-021): subscribe to `SearchableState<TVM>.filtered`,
-// capture the snapshot, and call `setSource(_:)` after each recompute.
+// capture the snapshot, and call `setSource(_:)` after each recompute. A
+// `FilteredCompositeVM` is an observed source through `init(sourceFiltered:pageSize:)`
+// (COL-085, ADR-0305).
 //
 
 import Combine
@@ -220,6 +222,24 @@ public extension PagedComposition where TVM: ComponentVMBase {
             .sink { [weak self, weak sourceComposite] _ in
                 guard let self, !self._disposed, let sourceComposite else { return }
                 self.setSource(sourceComposite.snapshot())
+            }
+            .store(in: &_sourceCancellables)
+    }
+
+    /// Creates a paged view over a `FilteredCompositeVM` and replaces the source
+    /// with `visible` after each `collectionChanged` reset (spec/21 §5.5,
+    /// ADR-0305). The pager pages `visible` in view order and never reads or
+    /// changes the view's `current`. After the view is disposed, the pager keeps
+    /// its last `visible`.
+    convenience init(sourceFiltered: FilteredCompositeVM<TVM>, pageSize: Int = 0) {
+        self.init(
+            source: sourceFiltered.visible,
+            pageSize: pageSize
+        )
+        sourceFiltered.collectionChanged
+            .sink { [weak self, weak sourceFiltered] _ in
+                guard let self, !self._disposed, let sourceFiltered else { return }
+                self.setSource(sourceFiltered.visible)
             }
             .store(in: &_sourceCancellables)
     }

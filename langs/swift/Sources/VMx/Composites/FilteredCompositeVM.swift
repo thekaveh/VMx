@@ -17,6 +17,7 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
     private var cancellables: Set<AnyCancellable> = []
     private var disposed = false
     private let changedSubject = PassthroughSubject<Void, Never>()
+    private let collectionChangedSubject = PassthroughSubject<CollectionChangedEvent, Never>()
     private var currentStorage: Child?
 
     public var visible: [Child] { visibleStorage }
@@ -28,6 +29,14 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
 
     public var changed: AnyPublisher<Void, Never> {
         changedSubject.eraseToAnyPublisher()
+    }
+
+    /// One `reset` after each projection recompute, before `changed`. A change
+    /// of `current` alone publishes nothing here. A `PagedComposition` built
+    /// with `init(sourceFiltered:pageSize:)` follows this stream (spec/06 §9,
+    /// spec/21 §5.5, ADR-0305). Completes at `dispose()`.
+    public var collectionChanged: AnyPublisher<CollectionChangedEvent, Never> {
+        collectionChangedSubject.eraseToAnyPublisher()
     }
 
     public init(
@@ -135,6 +144,7 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
         } else if currentStorage == nil && cursorPolicy == .snapToFirst {
             currentStorage = visibleStorage.first
         }
+        collectionChangedSubject.send(CollectionChangedEvent.reset())
         changedSubject.send(())
     }
 
@@ -143,5 +153,6 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
         disposed = true
         cancellables.removeAll()
         changedSubject.send(completion: .finished)
+        collectionChangedSubject.send(completion: .finished)
     }
 }

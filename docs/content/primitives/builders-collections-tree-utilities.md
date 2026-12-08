@@ -426,6 +426,34 @@ exists. A factory that throws fails only that read; the page index is
 unchanged. Snapshots hold item references only; the pager never disposes the
 items it pages.
 
+A `FilteredCompositeVM` is also a paging source. C#, Python and TypeScript take
+the view in the pager's constructor. Swift takes it through
+`init(sourceFiltered:pageSize:)`, and Rust through
+`PagedComposition::from_filtered`. The pager pages the view's `Visible` sequence
+in view order. After each recompute the view publishes one collection `Reset`,
+and the pager clamps its current page index and publishes as for any source
+change. The pager never reads or changes the `Current` of the view or of its
+source composite, so a filter change never moves the selection. After the view
+is disposed, the pager keeps paging the view's last `Visible`. The stage order
+is filter, then sort, then page, so a view's ordering runs before the pager.
+
+The example below pages a filtered view of ten items, three to a page.
+
+<!-- checked-snippet: langs/typescript/tests/conformance/col-085-filtered-view-paging.test.ts#filtered-pager -->
+
+```ts
+const src = source(Array.from({ length: 10 }, (_, i) => `n${i}`));
+const view = new FilteredCompositeVM(src, { predicate: keepMultiplesOfThree });
+const pager = new PagedComposition(view, 3);
+// Page 0 holds the first three visible items, in view order.
+expect(names(pager.items)).toEqual(["n0", "n3", "n6"]);
+
+// A predicate change re-pages the view; the last page shows the last visible item.
+view.setPredicate(() => true);
+pager.moveToLastPage();
+expect(names(pager.items)).toEqual(["n9"]);
+```
+
 ## 6.7.11. Token-Paged Fetch Failures
 
 `TokenPagedComposition` does not catch a failed `fetchNext`. A failed load or

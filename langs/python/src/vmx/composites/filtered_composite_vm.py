@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from enum import Enum
 from typing import Generic, TypeVar
 
@@ -11,6 +11,7 @@ from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx.collections.collection_changed import CollectionChangedEvent
 from vmx.components.base import _ComponentVMBase
 from vmx.composites.composite_vm import CompositeVM
 
@@ -24,7 +25,14 @@ class FilteredCursorPolicy(str, Enum):
 
 
 class FilteredCompositeVM(Generic[VM]):
-    """Maintains a filtered visible projection over a source composite."""
+    """Maintains a filtered visible projection over a source composite.
+
+    The view is also an observed paging source (spec/06 §9, spec/21 §5.5,
+    ADR-0305). It enumerates as ``Visible``, and after each projection recompute
+    it publishes one collection ``reset`` on ``on_collection_changed``, after
+    ``Current`` is reconciled and before ``on_changed``. A change of ``Current``
+    alone publishes no reset.
+    """
 
     def __init__(
         self,
@@ -39,6 +47,7 @@ class FilteredCompositeVM(Generic[VM]):
         self._visible: list[VM] = []
         self._current: VM | None = None
         self._changed: Subject[None] = Subject()
+        self._collection_changed: Subject[CollectionChangedEvent] = Subject()
         self._disposed = False
         self._subscription = source.on_collection_changed.subscribe(lambda _: self._recompute())
         try:
@@ -68,6 +77,14 @@ class FilteredCompositeVM(Generic[VM]):
     @property
     def on_changed(self) -> rx.Observable[None]:
         return self._changed.pipe(ops.as_observable())
+
+    @property
+    def on_collection_changed(self) -> rx.Observable[CollectionChangedEvent]:
+        """Emits one ``reset`` after each projection recompute (ADR-0305)."""
+        return self._collection_changed.pipe(ops.as_observable())
+
+    def __iter__(self) -> Iterator[VM]:
+        return iter(tuple(self._visible))
 
     def set_predicate(self, predicate: Callable[[VM], bool]) -> None:
         # A disposed projection stays frozen (disposal contract, DISP-006).
@@ -134,6 +151,7 @@ class FilteredCompositeVM(Generic[VM]):
                 self._current = None
             else:
                 self._current = self._visible[0] if self._visible else None
+        self._collection_changed.on_next(CollectionChangedEvent(action="reset"))
         self._changed.on_next(None)
 
     def _visible_index(self, item: VM) -> int:
@@ -150,4 +168,6 @@ class FilteredCompositeVM(Generic[VM]):
             self._subscription.dispose,
             self._changed.on_completed,
             self._changed.dispose,
+            self._collection_changed.on_completed,
+            self._collection_changed.dispose,
         )

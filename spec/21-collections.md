@@ -1045,12 +1045,22 @@ them. Observable-list split streams (`ItemAdded` / `ItemRemoved` /
 `ItemReplaced` / `Reset`, with per-flavor casing) and composite-style
 `CollectionChanged` streams are both valid source shapes.
 
-Swift observes only a `CompositeVM` source, through `init(sourceComposite:)`.
-It does not observe `ObservableList` split streams. A caller updates a Swift
-array source through the call that §5.2 names.
+A `FilteredCompositeVM` (chapter 06 §9) is also a valid source. After each
+recompute it publishes one collection `Reset` (`COL-084`). C#, Python and
+TypeScript take it in the pager constructor and page its `Visible` sequence.
+Swift takes it through `init(sourceFiltered:pageSize:)`, and Rust through
+`PagedComposition::from_filtered`. Each replaces its stored copy with `Visible`
+after each `Reset`. The pager pages `Visible` in view order and never reads or
+changes the `Current` of the view or of the source composite. After the view is
+disposed, the pager keeps paging its last `Visible` (`COL-085`, ADR-0305).
 
-Rust observes only a `CompositeVm` source, through
-`PagedComposition::from_composite`. A `Vec` source is a stored copy that a
+Swift observes only a `CompositeVM` or a `FilteredCompositeVM` source, through
+`init(sourceComposite:)` and `init(sourceFiltered:pageSize:)`. It does not
+observe `ObservableList` split streams. A caller updates a Swift array source
+through the call that §5.2 names.
+
+Rust observes only a `CompositeVm` or a `FilteredCompositeVm` source, through
+`PagedComposition::from_composite` and `PagedComposition::from_filtered`. A `Vec` source is a stored copy that a
 caller updates through the calls that §5.2 names. Rust publishes each paging
 change as a `PropertyChangedMessage` on the pager's hub, with the snake_case
 names `page_size`, `is_paging_enabled`, `page_count`, `current_page_index`,
@@ -1260,6 +1270,17 @@ source: CompositeVM<ItemVM>
 **after** filtering. Page arithmetic (page count, current-page slice) is
 computed over the filtered item count, not the total source count.
 
+A `FilteredCompositeVM` (chapter 06 §9, ADR-0305) is a filtered source of the
+same kind, and it publishes one collection `Reset` after each recompute:
+
+```
+source: CompositeVM<ItemVM>
+  → FilteredCompositeVM<ItemVM>  (produces: visible projection)
+    → PagedComposition<ItemVM>  (source: the view)
+```
+
+The stage order is filter, then sort (the view's ordering), then page.
+
 Reversing the order (page first, then filter) is permitted by the spec but is
 rarely the desired behaviour and is therefore not the documented idiomatic
 pattern.
@@ -1300,7 +1321,7 @@ behavior of each ID.
 | `COL-005`..`COL-009`, `COL-023`, `COL-040`..`COL-047`                                  | §3 `ObservableList<T>` (ADR-0026, ADR-0089)                                                            |
 | `COL-082`..`COL-083`                                                                   | §3 `ObservableList<T>` collection-changed stream and its failing-subscriber rule (ADR-0304)            |
 | `COL-010`..`COL-015`, `COL-022`, `COL-067`, `COL-068`, `COL-070`, `COL-071`            | §4 `ObservableDictionary` (ADR-0025, ADR-0177, ADR-0214)                                               |
-| `COL-016`..`COL-021`, `COL-031`, `COL-074`, `COL-076`                                  | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251, ADR-0271)                                              |
+| `COL-016`..`COL-021`, `COL-031`, `COL-074`, `COL-076`, `COL-084`..`COL-085`            | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251, ADR-0271, ADR-0305)                                    |
 | `COL-024`..`COL-030`, `COL-065`, `COL-075`, `COL-077`, `COL-078`, `COL-079`..`COL-081` | §6 `TokenPagedComposition<TVM, TToken>` (ADR-0069, ADR-0202, ADR-0261, ADR-0273, ADR-0287, ADR-0301)   |
 | `COL-032`..`COL-039`                                                                   | chapter 01 §1.4 shared `Move` (ADR-0085)                                                               |
 | `COL-066`, `COL-069`, `COL-072`, `COL-073`                                             | §2, §3, §4 and §6.2 failing subscribers (ADR-0171, ADR-0191, ADR-0220, ADR-0239)                       |

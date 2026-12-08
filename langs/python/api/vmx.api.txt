@@ -721,11 +721,13 @@ module vmx
     property filter [get/set] -> Callable[[T], bool] | None
   class FilteredCompositeVM(typing.Generic[~VM])
     def __init__(self, source: 'CompositeVM[VM]', *, predicate: 'Callable[[VM], bool] | None' = None, cursor_policy: 'FilteredCursorPolicy' = <FilteredCursorPolicy.SNAP_TO_FIRST: 'snap_to_first'>) -> 'None'
+    def __iter__(self) -> 'Iterator[VM]'
     property current [get/set] -> VM | None
     def dispose(self) -> 'None'
     def move_to_next_visible(self) -> 'None'
     def move_to_previous_visible(self) -> 'None'
     property on_changed [get] -> rx.Observable[None]
+    property on_collection_changed [get] -> rx.Observable[CollectionChangedEvent]
     def set_current(self, item: 'VM | None') -> 'None'
     def set_predicate(self, predicate: 'Callable[[VM], bool]') -> 'None'
     property visible [get] -> tuple[VM, ...]

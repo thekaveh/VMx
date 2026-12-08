@@ -3,6 +3,8 @@
  */
 import { Subject, Subscription } from "rxjs";
 import type { Observable } from "rxjs";
+import { makeCollectionChangedEvent } from "../collections/collectionChangedEvent.js";
+import type { CollectionChangedEvent } from "../collections/collectionChangedEvent.js";
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import type { CompositeVMBase } from "./compositeVMBase.js";
 
@@ -23,6 +25,7 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
   protected predicate: (vm: VM) => boolean;
   readonly #cursorPolicy: FilteredCursorPolicy;
   readonly #changed = new Subject<void>();
+  readonly #collectionChanged = new Subject<CollectionChangedEvent>();
   readonly #subscription: Subscription;
   #visible: VM[] = [];
   #current: VM | null = null;
@@ -66,6 +69,20 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
 
   get changed(): Observable<void> {
     return this.#changed.asObservable();
+  }
+
+  /**
+   * One `reset` after each projection recompute, published before `changed`.
+   * A change of `current` alone publishes nothing. Completes on `dispose()`.
+   * This is the paging source shape of spec 21 §5.5 (ADR-0305).
+   */
+  get collectionChanged(): Observable<CollectionChangedEvent> {
+    return this.#collectionChanged.asObservable();
+  }
+
+  /** Enumerates the visible projection in view order. */
+  [Symbol.iterator](): Iterator<VM> {
+    return [...this.#visible][Symbol.iterator]();
   }
 
   setPredicate(predicate: (vm: VM) => boolean): void {
@@ -136,6 +153,7 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
     } else if (this.#current === null && this.#cursorPolicy === FilteredCursorPolicy.SnapToFirst) {
       this.#current = this.#visible[0] ?? null;
     }
+    this.#collectionChanged.next(makeCollectionChangedEvent("reset"));
     this.#changed.next();
   }
 
@@ -144,5 +162,6 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
     this.#disposed = true;
     this.#subscription.unsubscribe();
     this.#changed.complete();
+    this.#collectionChanged.complete();
   }
 }
