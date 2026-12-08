@@ -243,6 +243,38 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
             # Cancellation is nonthrowing; state rollback remains authoritative.
             pass
 
+    def reset(self) -> None:
+        """Return to Idle from Loading, Ready or Error and release the held value.
+
+        Silent no-op from Idle and after dispose. Never calls the loader.
+        """
+        with self._resource_gate:
+            if self._is_inert() or self._state.status is AsyncResourceStatus.IDLE:
+                return
+            self._operation_identity += 1
+            identity = self._operation_identity
+            operation = self._operation
+            self._operation = None
+            accepted = _value_of(self._stable_state)
+            idle: AsyncResourceIdle[T] = AsyncResourceIdle()
+            self._stable_state = idle
+            self._state = idle
+        if operation is not None:
+            self._cancel_operation(operation)
+        # Cancel the old wrappers before the Idle publication can admit new work.
+        for command in (self._load_command, self._reload_command):
+            try:
+                command.cancel()
+            except BaseException:
+                pass
+        if isinstance(accepted, _PresentValue):
+            self._cleanup(accepted.value)
+        try:
+            self._publish_state(identity, idle)
+        except BaseException:
+            # Reset is nonthrowing; the Idle state is authoritative.
+            pass
+
     def _is_inert(self) -> bool:
         # The base publishes DISPOSED before _on_dispose() sets _resource_disposed,
         # so an observer of that publication sees only the status (ADR-0244).

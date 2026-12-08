@@ -1,4 +1,4 @@
-"""ARES-001..015 — AsyncResourceVM conformance (spec chapter 23)."""
+"""ARES-001..017 — AsyncResourceVM conformance (spec chapter 23)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ from tests.liveness import HANG_GUARD
 from vmx import (
     NULL_DISPATCHER,
     AsyncResourceError,
+    AsyncResourceErrorWithValue,
+    AsyncResourceLoadingWithValue,
     AsyncResourceRetention,
     AsyncResourceStatus,
     AsyncResourceVM,
@@ -1548,3 +1550,213 @@ async def test_ares_015_ensure_loaded_after_dispose_calls_no_loader_and_publishe
     assert calls == 0
     assert len(notifications) == count
     assert vm.state.status is AsyncResourceStatus.IDLE
+
+
+_RETENTIONS = [AsyncResourceRetention.DISCARD_PREVIOUS, AsyncResourceRetention.RETAIN_PREVIOUS]
+_RETENTION_IDS = ["discard", "retain"]
+_IDLE_NOTIFICATIONS = ["state", "can_execute", "can_execute", "can_execute"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-016")
+@pytest.mark.parametrize("retention", _RETENTIONS, ids=_RETENTION_IDS)
+async def test_ares_016_reset_from_ready_publishes_one_idle_state(
+    retention: AsyncResourceRetention,
+) -> None:
+    async def loader() -> int:
+        return 1
+
+    vm = _vm(loader, retention=retention)
+    await asyncio.wait_for(vm.load(), timeout=HANG_GUARD)
+    notifications = _record_notifications(vm)
+
+    vm.reset()
+
+    assert vm.state.status is AsyncResourceStatus.IDLE
+    assert notifications == _IDLE_NOTIFICATIONS
+    _assert_enablement(vm)
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-016")
+@pytest.mark.parametrize("retention", _RETENTIONS, ids=_RETENTION_IDS)
+@pytest.mark.parametrize("initial_failure", [False, True], ids=["reload-fails", "load-fails"])
+async def test_ares_016_reset_from_error_publishes_one_idle_state(
+    retention: AsyncResourceRetention, initial_failure: bool
+) -> None:
+    calls = 0
+    failing_call = 1 if initial_failure else 2
+
+    async def loader() -> int:
+        nonlocal calls
+        calls += 1
+        if calls == failing_call:
+            raise RuntimeError("offline")
+        return 5
+
+    vm = _vm(loader, retention=retention)
+    await asyncio.wait_for(vm.load(), timeout=HANG_GUARD)
+    if not initial_failure:
+        await asyncio.wait_for(vm.reload(), timeout=HANG_GUARD)
+    assert vm.state.status is AsyncResourceStatus.ERROR
+    # Only a failed reload under RetainPrevious keeps the previous value.
+    keeps_value = retention is AsyncResourceRetention.RETAIN_PREVIOUS and not initial_failure
+    assert isinstance(vm.state, AsyncResourceErrorWithValue) is keeps_value
+    notifications = _record_notifications(vm)
+
+    vm.reset()
+
+    assert vm.state.status is AsyncResourceStatus.IDLE
+    assert notifications == _IDLE_NOTIFICATIONS
+    _assert_enablement(vm)
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-016")
+@pytest.mark.parametrize("retention", _RETENTIONS, ids=_RETENTION_IDS)
+async def test_ares_016_reset_from_loading_publishes_one_idle_state(
+    retention: AsyncResourceRetention,
+) -> None:
+    never: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+    calls = 0
+
+    async def loader() -> int:
+        nonlocal calls
+        calls += 1
+        return await asyncio.shield(never)
+
+    vm = _vm(loader, retention=retention)
+    errors = _record_command_errors(vm)
+    load = asyncio.create_task(vm.load_command.execute_async())
+    await _wait_until(lambda: calls == 1)
+    assert vm.state.status is AsyncResourceStatus.LOADING
+    notifications = _record_notifications(vm)
+
+    vm.reset()
+
+    assert vm.state.status is AsyncResourceStatus.IDLE
+    assert notifications == _IDLE_NOTIFICATIONS
+    await asyncio.wait_for(load, timeout=HANG_GUARD)
+    assert errors == []
+    _assert_enablement(vm)
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-016")
+async def test_ares_016_reset_from_idle_is_silent_and_calls_no_loader() -> None:
+    calls = 0
+
+    async def loader() -> int:
+        nonlocal calls
+        calls += 1
+        return 1
+
+    vm = _vm(loader)
+    notifications = _record_notifications(vm)
+
+    vm.reset()
+    await _flush()
+
+    assert calls == 0
+    assert notifications == []
+    assert vm.state.status is AsyncResourceStatus.IDLE
+    _assert_enablement(vm)
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-016")
+async def test_ares_016_reset_after_dispose_is_silent_and_calls_no_loader() -> None:
+    calls = 0
+    cleaned: list[int] = []
+
+    async def loader() -> int:
+        nonlocal calls
+        calls += 1
+        return 1
+
+    vm = _vm(loader, cleanup=cleaned.append)
+    await asyncio.wait_for(vm.load(), timeout=HANG_GUARD)
+    notifications = _record_notifications(vm)
+    vm.dispose()
+    count = len(notifications)
+
+    vm.reset()
+    await _flush()
+
+    assert calls == 1
+    assert len(notifications) == count
+    assert cleaned == [1]  # disposal released the value; reset after it releases nothing
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-017")
+@pytest.mark.parametrize("retention", _RETENTIONS, ids=_RETENTION_IDS)
+async def test_ares_017_reset_releases_a_ready_value_exactly_once(
+    retention: AsyncResourceRetention,
+) -> None:
+    cleaned: list[int] = []
+
+    async def loader() -> int:
+        return 1
+
+    vm = _vm(loader, retention=retention, cleanup=cleaned.append)
+    await asyncio.wait_for(vm.load(), timeout=HANG_GUARD)
+    assert cleaned == []
+
+    vm.reset()
+    vm.reset()
+
+    assert cleaned == [1]
+    assert vm.state.status is AsyncResourceStatus.IDLE
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-017")
+async def test_ares_017_reset_during_retained_reload_releases_both_values_once() -> None:
+    gate: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    calls = 0
+    late_returned = False
+    cleaned: list[int] = []
+
+    async def loader() -> int:
+        nonlocal calls, late_returned
+        calls += 1
+        if calls == 1:
+            return 1
+        # Ignores the cancellation the reset sends, then returns the late value.
+        while not gate.done():
+            try:
+                await asyncio.shield(gate)
+            except asyncio.CancelledError:
+                continue
+        late_returned = True
+        return 2
+
+    vm = _vm(loader, retention=AsyncResourceRetention.RETAIN_PREVIOUS, cleanup=cleaned.append)
+    errors = _record_command_errors(vm)
+    try:
+        await asyncio.wait_for(vm.load(), timeout=HANG_GUARD)
+        reload = asyncio.create_task(vm.reload_command.execute_async())
+        await _wait_until(lambda: calls == 2)
+        assert isinstance(vm.state, AsyncResourceLoadingWithValue)
+        notifications = _record_notifications(vm)
+
+        vm.reset()
+
+        assert vm.state.status is AsyncResourceStatus.IDLE
+        assert cleaned == [1]
+        assert notifications == _IDLE_NOTIFICATIONS
+        _assert_enablement(vm)
+        await asyncio.wait_for(reload, timeout=HANG_GUARD)
+        assert errors == []
+
+        gate.set_result(None)
+        await _wait_until(lambda: cleaned == [1, 2])
+
+        assert late_returned
+        assert vm.state.status is AsyncResourceStatus.IDLE
+        assert notifications.count("state") == 1
+    finally:
+        # Release the loader on failure too, so a failed test cannot hang event-loop teardown.
+        if not gate.done():
+            gate.set_result(None)
