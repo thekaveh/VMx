@@ -868,12 +868,13 @@ source `CompositeVM<VM>`.
 
 ```
 FilteredCompositeVM<VM>:
-    source       : CompositeVM<VM>
-    predicate    : (VM) -> bool
-    Visible      : IReadOnlyList<VM>
-    VisibleCount : int
-    Current      : VM?
-    Changed      : Observable/Event
+    source            : CompositeVM<VM>
+    predicate         : (VM) -> bool
+    Visible           : IReadOnlyList<VM>
+    VisibleCount      : int
+    Current           : VM?
+    Changed           : Observable/Event
+    CollectionChanged : Observable/Event (Reset only)
 
     SetPredicate(predicate)
     SetCurrent(vm?)
@@ -906,6 +907,15 @@ changes `Current`. A handler reads the new `Visible` and `Current`. `Dispose()`
 completes the stream where the flavor's stream completes, and later calls fire
 nothing (ADR-0207).
 
+A filtered view is also an observed paging source (chapter 21 §5.5). C#, Python
+and TypeScript enumerate it as `Visible`. After each projection recompute, after
+`Current` is reconciled and before `Changed`, it publishes one collection
+`Reset`: C# `CollectionChanged`, Python `on_collection_changed`, TypeScript and
+Swift `collectionChanged`, Rust `visible_changed()`. A change of `Current` alone
+publishes none. A failing `Reset` subscriber follows the same rule as a failing
+`Changed` subscriber. `Dispose()` completes this stream where `Changed`
+completes (`COL-084`, ADR-0305).
+
 `ScoredFilteredCompositeVM<VM>` filters out null/absent scores and orders visible
 items by descending score with source-order stable tie breaks. `RefreshScores()`
 forces a recompute when external score state changes.
@@ -937,6 +947,7 @@ the behavior of each ID.
 | `COMP-025`, `COMP-026`, `COMP-053`             | §3.2 builder hooks (ADR-0042, ADR-0218)                                                         |
 | `COMP-027`                                     | chapter 01 §1.3 and chapter 05 §6.1 `Parent` back-reference                                     |
 | `COMP-028`..`COMP-037`                         | §9 filtered composite views                                                                     |
+| `COL-084`, `COL-085`                           | §9 filtered view as a paging source (ADR-0305)                                                  |
 | `COMP-038`..`COMP-041`, `COMP-048`, `COMP-054` | §4.2 atomic child ownership transfer (ADR-0187, ADR-0218)                                       |
 | `COMP-042`..`COMP-045`                         | §4 hub publication (chapter 01 §1.4, ADR-0142)                                                  |
 | `COMP-046`                                     | §5 `DestructOrder` (ADR-0161)                                                                   |
