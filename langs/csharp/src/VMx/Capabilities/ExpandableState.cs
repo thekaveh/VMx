@@ -17,6 +17,7 @@ namespace VMx.Capabilities;
 public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionTogglable, IDisposable
 {
     private readonly Subject<bool> _changes = new();
+    private readonly IsolatedObservable<bool> _isExpandedChanged;
     private bool _isExpanded;
     private bool _disposed;
 
@@ -30,13 +31,18 @@ public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionToggl
     public ExpandableState(bool initiallyExpanded = false)
     {
         _isExpanded = initiallyExpanded;
+        _isExpandedChanged = new IsolatedObservable<bool>(_changes, captureCompletionFailures: true);
     }
 
     /// <inheritdoc/>
     public bool IsExpanded => _isExpanded;
 
-    /// <summary>Emits the new value every time <see cref="IsExpanded"/> changes.</summary>
-    public IObservable<bool> IsExpandedChanged => _changes.AsObservable();
+    /// <summary>
+    /// Emits the new value every time <see cref="IsExpanded"/> changes. A
+    /// subscriber that throws stays attached, and its failure is discarded
+    /// (spec/03 §3.6, ADR-0191).
+    /// </summary>
+    public IObservable<bool> IsExpandedChanged => _isExpandedChanged;
 
     /// <summary>
     /// Runs <see cref="Expand"/> when <see cref="CanExpand"/> is true. This
@@ -109,6 +115,7 @@ public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionToggl
         if (_toggleExpansionCommand is not null)
             FirstFailure.Capture(ref firstError, _toggleExpansionCommand.Dispose);
         FirstFailure.Capture(ref firstError, _changes.OnCompleted);
+        firstError ??= _isExpandedChanged.TakeCompletionFailure();
         FirstFailure.Capture(ref firstError, _changes.Dispose);
         firstError?.Throw();
     }

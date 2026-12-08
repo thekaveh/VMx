@@ -10,7 +10,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use vmx::{Command, FormVm, Message, MessageHub, Subscription};
+use vmx::{FormVm, Message, MessageHub, Subscription};
 
 type Model = &'static str;
 

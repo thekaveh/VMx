@@ -39,7 +39,7 @@ from vmx.services.message_hub import MessageHub
 # ---------------------------------------------------------------------------
 
 
-def _make_hub() -> MessageHub[object]:
+def _make_hub() -> MessageHub:
     return MessageHub()
 
 
@@ -47,7 +47,7 @@ def _make_dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def _make_child(hub: MessageHub[object], dispatcher: RxDispatcher, name: str = "child") -> object:
+def _make_child(hub: MessageHub, dispatcher: RxDispatcher, name: str = "child") -> object:
     return ComponentVMBuilder().name(name).services(hub, dispatcher).build()
 
 
@@ -387,7 +387,7 @@ class TestAggregateVM2:
 
 
 class TestAggregateVM3:
-    def _build_agg3(self) -> tuple[AggregateVM3[object, object, object], MessageHub[object]]:
+    def _build_agg3(self) -> tuple[AggregateVM3[object, object, object], MessageHub]:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
@@ -596,7 +596,7 @@ _BUILDERS = {
 }
 
 
-def _build_arity(arity: int, hub: MessageHub[object], dispatcher: RxDispatcher) -> object:
+def _build_arity(arity: int, hub: MessageHub, dispatcher: RxDispatcher) -> object:
     """Construct a fully-configured aggregate VM of the given arity via its builder."""
     builder = _BUILDERS[arity]().name(f"agg{arity}").services(hub, dispatcher)
     for n in range(1, arity + 1):

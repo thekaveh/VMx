@@ -24,7 +24,7 @@ from vmx.services.message_hub import MessageHub
 # ---------------------------------------------------------------------------
 
 
-def _hub() -> MessageHub[object]:
+def _hub() -> MessageHub:
     return MessageHub()
 
 
@@ -35,14 +35,14 @@ def _dispatcher() -> RxDispatcher:
 def _build_vm_of(
     name: str = "vm1",
     model: object = "m1",
-) -> tuple[ComponentVMOf[object], MessageHub[object]]:
+) -> tuple[ComponentVMOf[object], MessageHub]:
     """Build a ComponentVMOf wired to a real hub + immediate dispatcher."""
     hub = _hub()
     vm = ComponentVMOfBuilder().name(name).model(model).services(hub, _dispatcher()).build()
     return vm, hub
 
 
-def _prop_messages(hub: MessageHub[object]) -> list[PropertyChangedMessage]:
+def _prop_messages(hub: MessageHub) -> list[PropertyChangedMessage]:
     """Subscribe to *hub* and accumulate PropertyChangedMessages in order."""
     collected: list[PropertyChangedMessage] = []
     hub.messages.subscribe(

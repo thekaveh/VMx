@@ -10,6 +10,7 @@ import {
 import { InMemoryNoteRepository } from "../../src/models/inMemoryRepository.js";
 import { type NoteModel, noteMatches } from "../../src/models/noteModel.js";
 import { buildSeed } from "../../src/models/seed.js";
+import type { NoteVM } from "../../src/viewmodels/noteVM.js";
 import { NotesViewVM } from "../../src/viewmodels/notesViewVM.js";
 
 function makeVM(opts: {
@@ -686,6 +687,44 @@ describe("Global search token paging", () => {
     expect(sharedTerms, `results ${ids} mix two terms`).not.toEqual([]);
     expect(sharedTerms, `results ${ids}`).toEqual(["plan"]);
     vm.dispose();
+  });
+
+  it("GlobalSearchVM disposes every result that its final list does not hold", async () => {
+    const { GlobalSearchVM } = await import("../../src/viewmodels/globalSearchVM.js");
+    const repo = new InMemoryNoteRepository(buildSeed(), { loadNotesDelayMs: 0 });
+    const vm = GlobalSearchVM.builder()
+      .name("global-search")
+      .services(new MessageHub(), RxDispatcher.immediate())
+      .repository(repo)
+      .pageSize(2)
+      .searchDebounceMs(0)
+      .build();
+
+    // Fifty searches with different terms. Each result a search shows is
+    // recorded, so the test can tell which results the pager let go.
+    const shown = new Set<NoteVM>();
+    for (let i = 0; i < 50; i++) {
+      vm.searchTerm = String.fromCharCode(97 + (i % 26));
+      await vm.refreshCommand.executeAsync();
+      for (const note of vm.results) shown.add(note);
+      for (let page = 0; page < 10 && vm.hasMore; page++) {
+        await vm.loadMoreCommand.executeAsync();
+        for (const note of vm.results) shown.add(note);
+      }
+    }
+
+    const held = new Set(vm.results);
+    expect(shown.size).toBeGreaterThan(held.size);
+    for (const note of shown) {
+      expect(note.status, note.model.id).toBe(
+        held.has(note) ? ConstructionStatus.Constructed : ConstructionStatus.Disposed,
+      );
+    }
+
+    vm.dispose();
+    for (const note of held) {
+      expect(note.status, note.model.id).toBe(ConstructionStatus.Disposed);
+    }
   });
 });
 

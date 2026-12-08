@@ -74,6 +74,15 @@ class FanOutBehaviorSubject(BehaviorSubject[T]):
         _deliver_each(observers, lambda observer: observer.on_completed())
 
 
+def log_stream_fed_failure(logger: logging.Logger, channel: str, msg: str, *args: object) -> None:
+    """Log a stream-fed subscriber failure with a stable ``vmx_channel`` (ADR-0279).
+
+    Call it only inside an ``except Exception`` block, so ``exc_info`` is the
+    failure (spec/03 §3.6 rule 4).
+    """
+    logger.exception(msg, *args, extra={"vmx_channel": channel})
+
+
 def isolated(source: Observable[T], logger: logging.Logger, channel: str) -> Observable[T]:
     """Wrap each subscriber of *source* so that its failure is logged, not raised.
 
@@ -91,7 +100,9 @@ def isolated(source: Observable[T], logger: logging.Logger, channel: str) -> Obs
             try:
                 observer.on_next(value)
             except Exception:
-                logger.exception("%s subscriber raised; isolating per ADR-0191", channel)
+                log_stream_fed_failure(
+                    logger, channel, "%s subscriber raised; isolating per ADR-0191", channel
+                )
 
         return source.subscribe(
             on_next=on_next,

@@ -35,7 +35,7 @@ from vmx.services.message_hub import MessageHub
 # ---------------------------------------------------------------------------
 
 
-def _hub() -> MessageHub[object]:
+def _hub() -> MessageHub:
     return MessageHub()
 
 
@@ -43,7 +43,7 @@ def _dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def _make_child(name: str = "child", hub: MessageHub[object] | None = None) -> object:
+def _make_child(name: str = "child", hub: MessageHub | None = None) -> object:
     h = hub if hub is not None else _hub()
     d = _dispatcher()
     return ComponentVMBuilder().name(name).services(h, d).build()
@@ -51,8 +51,8 @@ def _make_child(name: str = "child", hub: MessageHub[object] | None = None) -> o
 
 def _make_group(
     name: str = "grp",
-    hub: MessageHub[object] | None = None,
-) -> tuple[GroupVM[object], MessageHub[object]]:
+    hub: MessageHub | None = None,
+) -> tuple[GroupVM[object], MessageHub]:
     h = hub if hub is not None else _hub()
     d = _dispatcher()
     vm: GroupVM[object] = GroupVMBuilder().name(name).services(h, d).children(lambda: ()).build()

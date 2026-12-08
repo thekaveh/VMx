@@ -151,12 +151,12 @@ export class NotificationVM {
   }
 
   /**
-   * Opacity derived as `remainingMs / lifespanMs`. Range [0.0, 1.0].
+   * Opacity derived as `remainingMs / lifespanMs`, clamped to [0.0, 1.0].
    * Linear decay from 1.0 to 0.0 over `lifespanMs`.
    */
   get opacity(): number {
     if (this.#lifespanMs <= 0) return 0.0;
-    return this.remainingMs / this.#lifespanMs;
+    return Math.min(1, Math.max(0, this.remainingMs / this.#lifespanMs));
   }
 
   /** `true` once the notification has been resolved (manually or by timer). */
@@ -248,9 +248,10 @@ export class NotificationVM {
   // ── Private ─────────────────────────────────────────────────────────────────
 
   #computeRemainingMs(): number {
-    // A real timer can fire before the clock reaches expiry (ADR-0197).
+    // A real timer can fire before the clock reaches expiry (ADR-0197). A clock that
+    // reads before the start instant counts as the start instant (ADR-0262).
     if (this.#expired) return 0;
-    const elapsed = this.#scheduler.now() - this.#startTime;
+    const elapsed = Math.max(0, this.#scheduler.now() - this.#startTime);
     const remaining = this.#lifespanMs - elapsed;
     return remaining > 0 ? remaining : 0;
   }

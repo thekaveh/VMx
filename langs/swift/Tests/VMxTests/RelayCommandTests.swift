@@ -1,7 +1,7 @@
 //
 // RelayCommand conformance tests.
 //
-// Claimed IDs: CMD-001..004, CMD-006, CMD-014..016, CMD-021, plus BLD-005 (additive triggers on
+// Claimed IDs: CMD-001..004, CMD-006, CMD-014..016, CMD-021, CMD-024, plus BLD-005 (additive triggers on
 // the command builder). CMD-005 (parameterized RelayCommandOf) and CMD-007
 // (truth-table fixture) are covered by RelayCommandOfTests /
 // RelayCommandTruthTableTests (Phase 3 Inc 4).
@@ -49,6 +49,16 @@ final class RelayCommandTests: XCTestCase {
         let cmd = RelayCommand.builder()
             .task {}
             .predicate { false }
+            .build()
+        XCTAssertFalse(cmd.canExecute())
+    }
+
+    /// CMD-024 — structural: the predicate is `() -> Bool`, so a Swift predicate cannot throw, and `canExecute()` is called without `try`.
+    func testCmd024PredicateCannotThrow() {
+        let predicate: () -> Bool = { false }
+        let cmd = RelayCommand.builder()
+            .task {}
+            .predicate(predicate)
             .build()
         XCTAssertFalse(cmd.canExecute())
     }
@@ -105,7 +115,8 @@ final class RelayCommandTests: XCTestCase {
     /// CMD-021 — structural: `canExecuteChanged` has the failure type `Never`
     /// and a Combine sink cannot throw, so no handler can fail. With a trigger
     /// built through an operator, two handlers each see both trigger
-    /// notifications and the imperative raise.
+    /// notifications, the imperative raise, and the final notification that
+    /// disposal sends.
     func testCmd021CanExecuteChangedHandlersCannotFailAndAllReceive() {
         let source = PassthroughSubject<Int, Never>()
         let cmd = RelayCommand.builder()
@@ -125,6 +136,11 @@ final class RelayCommandTests: XCTestCase {
         cmd.raiseCanExecuteChanged()
         XCTAssertEqual(first, 3)
         XCTAssertEqual(second, 3)
+
+        // Disposal sends one final notification before it finishes the channel.
+        cmd.dispose()
+        XCTAssertEqual(first, 4)
+        XCTAssertEqual(second, 4)
         a.cancel()
         b.cancel()
         cmd.dispose()

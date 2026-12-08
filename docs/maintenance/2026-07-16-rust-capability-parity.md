@@ -340,10 +340,10 @@ observable behavior covered by this review.
 The ADR-0120 sender representation in §12.2.1 and the ADR-0202 node-data
 parameter in §12.2.2 are the intentional flavor-specific shapes in this
 ledger. The §12.5 editorial note applies to all five flavors and is not a
-parity backlog. §12.7 to §12.15 record the items and differences found
+parity backlog. §12.7 to §12.16 record the items and differences found
 after closure; §12.8 to §12.13 are now closed or resolved, §12.7 is a
-recorded difference, §12.14 is closed (ADR-0227), and §12.15 is closed
-(ADR-0259). Future differences still require
+recorded difference, §12.14 is closed (ADR-0227), §12.15 is closed
+(ADR-0259), and §12.16 is closed (#1603). Future differences still require
 spec/ADR review. This record is evidence of the 0.27.0 convergence for the
 original scope. It is not permission to add undocumented divergence.
 
@@ -425,7 +425,8 @@ lazy-slot candidate that nobody owns. The cleanup skips a candidate that has a
 parent, that another ownership claim holds, or that is an owner on the
 aggregate's ancestor chain. It disposes each identity once, and the preflight
 error propagates. An eager slot keeps its existing value. `AGG-008` covers the
-rule in all five flavors.
+rule in all five flavors. A panicking slot factory or `ModeledCompositeVm`
+projector is a failed population too (ADR-0288, #2317).
 
 Evidence: the Rust `failed_population_cleanup` conformance tests cover
 `construct()` and `reconstruct()`, arities two to six, a duplicate
@@ -456,8 +457,7 @@ destruct that the child refuses because another starter began it. A joined
 destruct that fails after the walk registers its join returns `Ok` and reports
 on `background_errors()`. A failure the walk learns of before its call returns
 is returned from the call (ADR-0227 §3). The regression tests are
-`langs/rust/tests/conformance/destruct_start_race.rs`. #1569 tracks the
-item. The C# sibling, #1375, closed on 2026-11-09 and is cited only as
+`langs/rust/tests/conformance/destruct_start_race.rs`. #1569 tracked the item and is closed; the construct-side gap is #2591. The C# sibling, #1375, closed on 2026-11-09 and is cited only as
 history.
 
 ## 12.15. Closed: Hierarchy Node Component Baseline
@@ -477,3 +477,23 @@ eager child cascade of chapter 18 §3. The `VmNode` implementation forwards
 the current flag. The regression tests are in
 `langs/rust/tests/conformance/hierarchical.rs`. The trait signatures of
 `Destructable` and `Reconstructable` are unchanged (#1840).
+
+## 12.16. Closed: Modeled Composite Surface
+
+`ModeledCompositeVm` wraps a private `CompositeVm` and did not expose its
+surface. It lacked 30 of the composite's operations (membership, selection,
+expansion, commands, `destruct` and `dispose`), did not implement
+`VmCollection` or `SelectableVmCollection`, and could not be the source of a
+filter, pager or forwarding decorator. Chapter 06 §6 defines the modeled
+variant as identical to `CompositeVM<VM>` except for the child source.
+
+#1603 forwards the 30 operations to the inner composite, implements both
+collection traits with the `CompositeVm` bounds, and adds `as_composite()`,
+which lends the composite to the filter, pager and decorator constructors. A
+child added before the first `construct()` stays ahead of the model children,
+as on a `CompositeVm` built with a children factory. The regression tests are
+in `langs/rust/tests/modeled_composite_surface.rs`.
+
+Six names stay `CompositeVm`-only: the constructors `create`, `with_services`
+and `with_destruct_order`, the tree helpers `child_nodes` and
+`is_expanded_for_walk`, and the test seam `set_seal_probe_for_testing`.

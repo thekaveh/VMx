@@ -13,9 +13,8 @@ using NotesShowcase.Models;
 namespace NotesShowcase.ViewModels;
 
 /// <summary>
-/// Token-paged search over all notes in the workspace. Owns every result VM it
-/// creates because <see cref="TokenPagedComposition{TVM, TToken}"/> does not own
-/// item lifetimes.
+/// Token-paged search over all notes in the workspace. Each result VM is released
+/// through the pager's cleanup callback when the pager lets go of it.
 /// </summary>
 public sealed class GlobalSearchVM : ComponentVMBase
 {
@@ -23,11 +22,8 @@ public sealed class GlobalSearchVM : ComponentVMBase
     private readonly int _pageSize;
     private readonly SearchableState<string> _search;
     private readonly TokenPagedComposition<NoteVM, SearchCursor> _paged;
-    private readonly object _ownedResultsGate = new();
-    private readonly HashSet<NoteVM> _ownedResults = new(ReferenceEqualityComparer.Instance);
     // The search term that fetched each result.
     private readonly ConditionalWeakTable<NoteVM, string> _resultTerms = new();
-    private bool _ownedResultsDisposed;
     private bool _ownDisposed;
 
     private GlobalSearchVM(
@@ -56,7 +52,14 @@ public sealed class GlobalSearchVM : ComponentVMBase
                 left.Count == right.Count
                 && left.Zip(right).All(pair =>
                     pair.First.Model.Id == pair.Second.Model.Id
-                    && TermOf(pair.First) == TermOf(pair.Second)));
+                    && TermOf(pair.First) == TermOf(pair.Second)),
+            // The pager calls this once for each result it displaces, does not
+            // commit, or holds at disposal. The term entry goes with the result.
+            cleanupItem: result =>
+            {
+                _resultTerms.Remove(result);
+                result.Dispose();
+            });
         // A refresh replaces the loaded pages, so "Load more" is not available
         // until the refresh is complete. A call made during a refresh does
         // nothing. A load that starts during a refresh makes the composition
@@ -115,7 +118,7 @@ public sealed class GlobalSearchVM : ComponentVMBase
         var term = cursor?.Term ?? SearchTerm;
         var page = await _repo.SearchNotesAsync(term, cursor?.Offset, _pageSize).ConfigureAwait(false);
         var items = page.Items
-            .Select(model => OwnResult(
+            .Select(model => RecordTerm(
                 NoteVM.Builder()
                     .Name($"global-{model.Id}")
                     .Services(Hub, Dispatcher)
@@ -127,38 +130,14 @@ public sealed class GlobalSearchVM : ComponentVMBase
         return new TokenPage<NoteVM, SearchCursor>(items, next);
     }
 
-    private NoteVM OwnResult(NoteVM result, string term)
+    private NoteVM RecordTerm(NoteVM result, string term)
     {
-        bool disposeImmediately;
-        lock (_ownedResultsGate)
-        {
-            disposeImmediately = _ownedResultsDisposed;
-            if (!disposeImmediately)
-            {
-                _ownedResults.Add(result);
-                _resultTerms.AddOrUpdate(result, term);
-            }
-        }
-        if (disposeImmediately)
-            result.Dispose();
+        _resultTerms.AddOrUpdate(result, term);
         return result;
     }
 
     private string? TermOf(NoteVM result) =>
         _resultTerms.TryGetValue(result, out var term) ? term : null;
-
-    private void DisposeOwnedResults()
-    {
-        NoteVM[] owned;
-        lock (_ownedResultsGate)
-        {
-            _ownedResultsDisposed = true;
-            owned = _ownedResults.ToArray();
-            _ownedResults.Clear();
-        }
-        foreach (var result in owned)
-            result.Dispose();
-    }
 
     private void OnPagedCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
@@ -187,7 +166,6 @@ public sealed class GlobalSearchVM : ComponentVMBase
         _paged.PropertyChanged -= OnPagedPropertyChanged;
         _paged.LoadMoreCommand.CanExecuteChanged -= OnPagedCommandCanExecuteChanged;
         _paged.RefreshCommand.CanExecuteChanged -= OnPagedCommandCanExecuteChanged;
-        DisposeOwnedResults();
         LoadMoreCommand.Dispose();
         _paged.Dispose();
         _search.Dispose();

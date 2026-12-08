@@ -174,6 +174,7 @@ def test_both_matrices_capture_identity_and_exercise_mismatch_with_cache_evidenc
             "ruff check src tests",
             "ruff format --check src tests",
             "mypy --strict src/vmx",
+            "mypy --config-file mypy-tests.ini tests",
             "pytest",
         ):
             assert f"--venv .venv -- -m {module}" in job

@@ -2286,3 +2286,125 @@ def test_repository_changelogs_follow_the_placement_rule() -> None:
     manifests = cvc.collect_manifests(root)
 
     assert cvc.check_unreleased_source_placement(root, manifests) == []
+
+
+_BREAKING_CHANGELOG = (
+    "## [Unreleased]\n\n## [3.30.0] — unreleased source version\n\n### Changed\n\n"
+    "- **BREAKING:** A source break.\n\n## [3.23.1]\n\n- Tagged notes.\n"
+)
+
+
+def test_python_release_with_breaking_entries_needs_a_major(tmp_path: Path) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(_BREAKING_CHANGELOG, encoding="utf-8")
+
+    assert cvc.check_release_breaking_major(
+        changelog, "python-v3.30.0", {"python-v3.23.1", "python-v3.30.0"}
+    ) == [
+        f"  {changelog}: python-v3.30.0 keeps the major version of python-v3.23.1, "
+        "but its notes hold **BREAKING:** entries in [3.30.0]; "
+        "README §6.1 and ADR-0231 require a major version"
+    ]
+
+
+def test_python_major_release_with_breaking_entries_passes(tmp_path: Path) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(
+        _BREAKING_CHANGELOG.replace("## [3.30.0]", "## [4.0.0]\n\n- Release.\n\n## [3.30.0]"),
+        encoding="utf-8",
+    )
+
+    assert cvc.check_release_breaking_major(changelog, "python-v4.0.0", {"python-v3.23.1"}) == []
+
+
+def test_python_release_without_breaking_entries_passes(tmp_path: Path) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(_BREAKING_CHANGELOG.replace("**BREAKING:** ", ""), encoding="utf-8")
+
+    assert cvc.check_release_breaking_major(changelog, "python-v3.30.0", {"python-v3.23.1"}) == []
+
+
+def test_python_breaking_entry_in_an_older_release_is_ignored(tmp_path: Path) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(_BREAKING_CHANGELOG, encoding="utf-8")
+
+    assert (
+        cvc.check_release_breaking_major(
+            changelog, "python-v3.30.1", {"python-v3.23.1", "python-v3.30.0"}
+        )
+        == []
+    )
+
+
+# ── check_dated_changelog_headings (#1819) ────────────────────────────
+
+
+def test_dated_heading_without_a_tag_is_rejected(tmp_path: Path) -> None:
+    _write_changelog(
+        tmp_path,
+        "rust",
+        "## [Unreleased]\n\n## [0.3.0] — unreleased source version\n\n- Next.\n\n"
+        "## [0.2.0] — 2026-01-02\n\n- Old.\n",
+    )
+    manifests = {"rust": {"version": "0.3.0", "tag_prefix": "rust"}}
+
+    assert cvc.check_dated_changelog_headings(tmp_path, manifests, set()) == [
+        "  langs/rust/CHANGELOG.md:7: [0.2.0] is dated 2026-01-02, but tag rust-v0.2.0 does "
+        "not exist; write '## [0.2.0] — source version of 2026-01-02, not tagged'"
+    ]
+    assert cvc.check_dated_changelog_headings(tmp_path, manifests, {"rust-v0.2.0"}) == []
+
+
+def test_dated_heading_of_the_current_version_is_exempt(tmp_path: Path) -> None:
+    _write_changelog(
+        tmp_path,
+        "python",
+        "## [Unreleased]\n\n## [1.1.0] — 2026-01-03\n\n- Release prep.\n\n"
+        "## [1.0.0] — source version of 2026-01-01, not tagged\n\n- Old.\n",
+    )
+    manifests = {"python": {"version": "1.1.0", "tag_prefix": "python"}}
+
+    assert cvc.check_dated_changelog_headings(tmp_path, manifests, set()) == []
+
+
+def test_dated_csharp_companion_heading_uses_its_tag_prefix(tmp_path: Path) -> None:
+    _write_changelog(
+        tmp_path,
+        "csharp",
+        "## [Unreleased]\n\n### VMx\n\n### VMx.Notifications\n\n"
+        "### VMx.Extensions.DependencyInjection\n\n"
+        "## [3.1.0] — unreleased source version\n\n- Core.\n\n"
+        "## [VMx.Notifications 1.2.0] — 2026-01-01\n\n- Notifications.\n",
+    )
+    manifests = {
+        "csharp": {"version": "3.1.0", "package_id": "VMx", "tag_prefix": "csharp"},
+        "csharp/VMx.Notifications": {
+            "version": "1.3.0",
+            "package_id": "VMx.Notifications",
+            "tag_prefix": "csharp-notifications",
+        },
+    }
+
+    assert cvc.check_dated_changelog_headings(tmp_path, manifests, set()) == [
+        "  langs/csharp/CHANGELOG.md:13: [VMx.Notifications 1.2.0] is dated 2026-01-01, but "
+        "tag csharp-notifications-v1.2.0 does not exist; write "
+        "'## [VMx.Notifications 1.2.0] — source version of 2026-01-01, not tagged'"
+    ]
+    tags = {"csharp-notifications-v1.2.0"}
+    assert cvc.check_dated_changelog_headings(tmp_path, manifests, tags) == []
+
+
+def test_dated_react_heading_uses_the_ascii_separator(tmp_path: Path) -> None:
+    react = tmp_path / "packages" / "react"
+    react.mkdir(parents=True)
+    (react / "package.json").write_text('{"version": "0.2.0"}', encoding="utf-8")
+    (react / "CHANGELOG.md").write_text(
+        "## [Unreleased]\n\n## [0.2.0] - 2026-01-02\n\n- Release prep.\n\n"
+        "## [0.1.0] - 2026-01-01\n\n- Old.\n",
+        encoding="utf-8",
+    )
+
+    assert cvc.check_dated_changelog_headings(tmp_path, {}, set()) == [
+        "  packages/react/CHANGELOG.md:7: [0.1.0] is dated 2026-01-01, but tag react-v0.1.0 "
+        "does not exist; write '## [0.1.0] - source version of 2026-01-01, not tagged'"
+    ]

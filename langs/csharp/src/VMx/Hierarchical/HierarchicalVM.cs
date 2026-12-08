@@ -243,13 +243,16 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         if (index < 0) return;
 
         _children.RemoveAt(index);
-        child.SetHierarchicalParent(null);
+        child.SetHierarchicalParent(null, notify: false);
 
+        // The structure message goes first; the child's Parent message follows, so a
+        // change made by a Parent subscriber is published after it (ADR-0284).
         Hub.Send(new TreeStructureChangedMessage(
             Source: this,
             Change: TreeStructureChange.Removed,
             Affected: child,
             Index: index));
+        child.NotifyHierarchicalParentChanged();
     }
 
     /// <summary>
@@ -292,23 +295,35 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         try
         {
             _children.Add(child);
-            child.SetHierarchicalParent((TVM)this);
+            child.SetHierarchicalParent((TVM)this, notify: false);
         }
         catch
         {
             _children.RemoveAll(candidate => ReferenceEquals(candidate, child));
             if (oldIndex >= 0) oldParent!._children!.Insert(oldIndex, child);
             if (!ReferenceEquals(child._hierarchicalParent, oldParent))
-                child.SetHierarchicalParent(oldParent);
+                child.SetHierarchicalParent(oldParent, notify: false);
             throw;
         }
 
+        // A structural root that gains a parent hands its parked items to the new
+        // structural root, so they stay reachable and counted (spec/18 §6, ADR-0281).
+        // This runs after the link succeeds and before the notification.
+        if (child._parkedAttachItems.Count > 0)
+        {
+            GetTreeRoot()._parkedAttachItems.AddRange(child._parkedAttachItems);
+            child._parkedAttachItems.Clear();
+        }
+
         var reparented = explicitReparent || oldParent is not null;
+        // The structure message goes first; the child's Parent message follows, so a
+        // change made by a Parent subscriber is published after it (ADR-0284).
         Hub.Send(new TreeStructureChangedMessage(
             Source: this,
             Change: reparented ? TreeStructureChange.Reparented : TreeStructureChange.Added,
             Affected: child,
             Index: reparented ? -1 : newIndex));
+        child.NotifyHierarchicalParentChanged();
     }
 
     /// <summary>Number of missing-parent items retained on the structural root.</summary>
@@ -367,6 +382,8 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
 
         var candidates = new List<BatchCandidate<TKey>>();
         var candidateKeys = new HashSet<TKey>();
+        // Each candidate's own key and item; its subtree claims stay in candidateKeys only.
+        var candidateItems = new Dictionary<TKey, TVM>();
         // The descendant claims of accepted candidates, by key (ADR-0212).
         var descendantClaims = new Dictionary<TKey, TVM>();
         foreach (var entry in parked.Select(item => (Item: item, WasParked: true))
@@ -408,6 +425,10 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
                     BatchAttachRejectionReason.AlreadyAttached));
                 continue;
             }
+            // The same instance as the candidate that holds its key is reported once,
+            // by that candidate (ADR-0281), so it is skipped here with no report.
+            if (candidateItems.TryGetValue(key, out var keyHolder) && ReferenceEquals(keyHolder, entry.Item))
+                continue;
             if (candidateKeys.Contains(key))
             {
                 duplicates.Add(entry.Item);
@@ -474,6 +495,7 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
             }
 
             candidateKeys.UnionWith(claimed);
+            candidateItems.Add(key, entry.Item);
             foreach (var claim in subtree)
                 descendantClaims.Add(claim.Key, claim.Value);
 
@@ -503,6 +525,7 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
                     continue;
                 }
 
+                var parkedBefore = candidate.Item._parkedAttachItems.ToList();
                 try
                 {
                     parent.AddChild(candidate.Item);
@@ -510,6 +533,13 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
                 catch (Exception exception)
                 {
                     RollbackBatchAttach(parent, candidate.Item);
+                    // A link that succeeded moved the candidate's parked items to the root;
+                    // the rolled-back attach returns them, in order (ADR-0281).
+                    if (parkedBefore.Count > 0 && candidate.Item._parkedAttachItems.Count == 0)
+                    {
+                        root._parkedAttachItems.RemoveAll(item => parkedBefore.Any(moved => ReferenceEquals(moved, item)));
+                        candidate.Item._parkedAttachItems.AddRange(parkedBefore);
+                    }
                     rejections.Add(new BatchAttachRejection<TVM>(
                         candidate.Item,
                         BatchAttachRejectionReason.AttachmentFailed,
@@ -526,6 +556,10 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
             unresolved = next;
             if (!progressed) break;
         }
+
+        // An item this batch attached is in the tree now, so an earlier move of its parked
+        // copy onto the root's list is stale and is dropped (ADR-0281).
+        root._parkedAttachItems.RemoveAll(item => added.Any(attached => ReferenceEquals(attached, item)));
 
         // A subtree key maps to the candidate that claims it, so a parent key
         // that names the candidate's own descendant is a cycle (ADR-0212).
@@ -786,7 +820,7 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         return chain.AsReadOnly();
     }
 
-    private void SetHierarchicalParent(TVM? parent)
+    private void SetHierarchicalParent(TVM? parent, bool notify = true)
     {
         if (ReferenceEquals(_hierarchicalParent, parent)) return;
 
@@ -796,9 +830,14 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         // in the same traversal (ADR-0247 §2.1).
         RestampSubtree(parent is null ? (TVM)this : parent._treeRoot);
 
+        if (notify) NotifyHierarchicalParentChanged();
+    }
+
+    // Publishes this node's Parent property change on its own hub. A structural call
+    // sends it after the receiver's TreeStructureChangedMessage (spec/18 §7, ADR-0284).
+    private void NotifyHierarchicalParentChanged() =>
         Hub.Send(PropertyChangedMessage<IComponentVM>.Create(
             this, Name, nameof(HierarchicalParent)));
-    }
 
     // Sets the tree root of this node and of every materialized descendant to root, and
     // clears their path caches. One explicit stack covers the subtree, so a deep chain

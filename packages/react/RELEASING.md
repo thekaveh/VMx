@@ -69,13 +69,9 @@ If the failure needs a code or workflow fix, ship the fix as the next patch
 version with a new tag. Rerun the failed job only for a transient failure or a
 corrected external setting, such as the trusted publisher.
 
-The `react-v0.1.2` release failed with `E404`. Its `release.yml` runs a full
-`npm audit`, which now fails on dev-only advisories, so a rerun cannot publish
-0.1.2. Its fixes ship as 0.1.3.
-[#1039](https://github.com/thekaveh/VMx/issues/1039) tracks the documentation
-update after npm serves the adapter.
-
 ## 4. Recover missing GitHub Release metadata
+
+This section applies [CONTRIBUTING §4.6](../../CONTRIBUTING.md#46-failed-github-release-step) to the React adapter, whose release title is `React adapter vX.Y.Z (npm)`.
 
 The release notes are the changelog body between the exact `## [X.Y.Z]`
 heading and the next level-two heading. The helper
@@ -116,7 +112,7 @@ passed the checks above.
 
 ```bash
 set -euo pipefail
-version=0.1.0 # Replace with the version whose npm upload already succeeded.
+version=X.Y.Z # Replace with the version whose npm upload already succeeded.
 tag="react-v${version}"
 git fetch --no-tags origin "refs/tags/${tag}:refs/tags/${tag}"
 tag_sha="$(git rev-parse "${tag}^{commit}")"

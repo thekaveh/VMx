@@ -92,4 +92,60 @@ final class RefusedPopulationCleanupTests: XCTestCase {
         XCTAssertNil(replacement._ownershipParent)
         assertOwned(borrowed, by: owner)
     }
+
+    /// COMP-058 — a `CompositeVMOf` projection refused by its duplicate-identity
+    /// check disposes the fresh candidate, keeps the owned candidate's status
+    /// and parent, and leaves the composite with no children.
+    func testRefusedProjectionDisposesTheUnownedCandidates() throws {
+        let fresh = leaf("fresh")
+        let (borrowed, owner) = try owned("borrowed")
+        let composite = try CompositeVMOf<String, ComponentVM>.builder()
+            .name("projection").withNullServices()
+            .childrenModels { ["fresh", "borrowed", "fresh"] }
+            .childModelToChildViewModel { model in model == "borrowed" ? borrowed : fresh }
+            .build()
+
+        XCTAssertThrowsError(try composite.construct()) { error in
+            guard let ownershipError = error as? ContainerOwnershipError,
+                  case .duplicate = ownershipError else {
+                return XCTFail("expected duplicate, got \(error)")
+            }
+        }
+
+        XCTAssertEqual(fresh.status, .disposed)
+        assertOwned(borrowed, by: owner)
+        XCTAssertEqual(composite.count, 0)
+    }
+
+    /// COMP-058 — a `CompositeVMOf` population whose second child hook fails
+    /// after the first hook starts rolls back, disposes nothing, and stays
+    /// retryable: a second `construct()` attaches and constructs both children.
+    func testHookFailureAfterStartDisposesNothingAndRetryAttachesBoth() throws {
+        struct HookFailure: Error {}
+        var failSecond = true
+        let first = leaf("first")
+        let second = try ComponentVM.builder().name("second").withNullServices()
+            .onConstruct { if failSecond { throw HookFailure() } }
+            .build()
+        let composite = try CompositeVMOf<String, ComponentVM>.builder()
+            .name("projection").withNullServices()
+            .childrenModels { ["first", "second"] }
+            .childModelToChildViewModel { model in model == "first" ? first : second }
+            .build()
+
+        XCTAssertThrowsError(try composite.construct())
+
+        XCTAssertEqual(first.status, .destructed)
+        XCTAssertEqual(second.status, .destructed)
+        XCTAssertNil(first._ownershipParent)
+        XCTAssertNil(second._ownershipParent)
+        XCTAssertEqual(composite.count, 0)
+
+        failSecond = false
+        try composite.construct()
+
+        XCTAssertEqual(composite.count, 2)
+        XCTAssertEqual(first.status, .constructed)
+        XCTAssertEqual(second.status, .constructed)
+    }
 }

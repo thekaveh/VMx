@@ -79,8 +79,8 @@ holds, and a candidate that is an owner on the aggregate's ancestor chain. It
 disposes each canonical ownership identity once. The cleanup is best-effort:
 a disposal failure does not replace the population's failure, which
 propagates. Swift factories cannot throw, so Swift applies the rule to a
-refused preflight only. Rust factories return values, so Rust also applies the
-rule to a refused preflight only. In Rust, only a lazy slot builds a fresh
+refused preflight only. A Rust factory fails by panicking: Rust applies the rule to a refused preflight
+and to a panicking slot factory, and the panic then resumes (ADR-0288). In Rust, only a lazy slot builds a fresh
 candidate; an eager slot keeps its existing value and is never disposed by the
 cleanup (ADR-0226).
 

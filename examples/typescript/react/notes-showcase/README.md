@@ -129,7 +129,9 @@ orphans an earlier one.
 `Mod` is `Cmd` or `Ctrl` on every platform. The new-note and new-notebook keys
 use `Alt`, because Chromium reserves `Ctrl+N` and `Ctrl+Shift+N` on Windows and
 Linux. They match the physical `N` key, so Option on macOS does not change
-them. `Layout.tsx` calls `useHotkeys` (`src/views/hooks/useHotkeys.ts`) with the
+them. On Windows, AltGr reports Ctrl and Alt together. A press with AltGr active
+types its character and runs no shortcut, so use the left Ctrl and Alt keys for
+these bindings. `Layout.tsx` calls `useHotkeys` (`src/views/hooks/useHotkeys.ts`) with the
 bindings. Each entry calls a VM command's `execute()` only when its `canExecute`
 predicate is truthy, so the bindings keep the Pure-VM contract.
 

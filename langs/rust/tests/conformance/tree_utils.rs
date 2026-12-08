@@ -10,6 +10,9 @@ use vmx::{
 
 /// A node type for trees that mix VM types. A Rust container holds one child
 /// type, so a mixed tree uses an enum that forwards to the wrapped VM.
+// A component is now smaller (its command set is built on first read, #2504), so the
+// gap to the aggregate variant crosses the lint's threshold. The enum is test-only.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone)]
 enum Node {
     Leaf(ComponentVm),

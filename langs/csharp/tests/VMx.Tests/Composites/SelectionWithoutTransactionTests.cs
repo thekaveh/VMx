@@ -23,10 +23,10 @@ namespace VMx.Tests.Composites;
 /// </summary>
 public sealed class SelectionWithoutTransactionTests
 {
-    /// <summary>A dispatcher whose queued schedulers run only when a test drains them.</summary>
-    private sealed class QueueDispatcher : IDispatcher
+    /// <summary>Queues foreground and background work until a test drains them. It stays local because the shared QueueDispatcher always runs the foreground at once.</summary>
+    private sealed class TwoQueueDispatcher : IDispatcher
     {
-        public QueueDispatcher(bool queueForeground = false)
+        public TwoQueueDispatcher(bool queueForeground = false)
         {
             Background = BackgroundQueue;
             Foreground = queueForeground ? ForegroundQueue : ImmediateScheduler.Instance;
@@ -334,7 +334,7 @@ public sealed class SelectionWithoutTransactionTests
     public void Late_Child_Hook_Selects_During_Another_Threads_Add_Without_Rolling_Back()
     {
         var hub = new TestHub();
-        var dispatcher = new QueueDispatcher();
+        var dispatcher = new TwoQueueDispatcher();
         var first = Child(hub, dispatcher, "first", background: true);
         Root? root = null;
         Exception? hookError = null;
@@ -493,7 +493,7 @@ public sealed class SelectionWithoutTransactionTests
     public void Async_Delivery_Inside_The_Owner_Uncommitted_Transaction_Is_Dropped()
     {
         var hub = new TestHub();
-        var dispatcher = new QueueDispatcher(queueForeground: true);
+        var dispatcher = new TwoQueueDispatcher(queueForeground: true);
         var keep = Child(hub, NullDispatcher.Instance, "keep");
         var late = Child(hub, NullDispatcher.Instance, "late", onConstruct: dispatcher.ForegroundQueue.RunAll);
         var root = new Root(hub, dispatcher, () => [keep], asyncSelection: true);
@@ -566,7 +566,7 @@ public sealed class SelectionWithoutTransactionTests
     public void Walk_Ignores_A_Staged_Population_Candidate()
     {
         var hub = new TestHub();
-        var dispatcher = new QueueDispatcher();
+        var dispatcher = new TwoQueueDispatcher();
         var first = Child(hub, dispatcher, "first", background: true);
         var good = Child(hub, NullDispatcher.Instance, "good");
         using var inHook = new ManualResetEventSlim(false);

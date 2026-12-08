@@ -223,7 +223,9 @@ The first materialized node or active candidate for a key is authoritative.
 Later same-key items are returned in `duplicates` with
 `DuplicateExistingKey` / `DuplicateBatchKey`; they never replace or reparent the
 authoritative node. An item already attached outside the indexed tree is
-rejected as `AlreadyAttached` and its original links remain unchanged.
+rejected as `AlreadyAttached` and its original links remain unchanged. An incoming item
+that is the same instance as the candidate that holds its key is skipped with no report;
+its candidate reports it once (ADR-0281).
 
 An active candidate also claims the key of every node in its own materialized
 subtree: the descendants that the candidate's already-materialized child lists
@@ -279,7 +281,11 @@ With `park`, new missing-parent items are retained in a structural-root-owned
 pending list and retried before the next batch. With `reject`, they are returned
 but not retained. Already-parked items remain parked until resolved, terminally
 rejected, or the root is disposed. `ParkedAttachCount` exposes the pending count;
-root disposal clears it.
+root disposal clears it. When `AddChild` or `ReparentChild` links a structural root
+that has parked items, the items move, in order, to the parked list of the receiver's
+structural root after the link succeeds. A failed link moves nothing, and a batch that
+rolls the attach back returns them. Items that move during a batch wait for the next
+batch, and an item that the same batch attaches leaves the parked list (ADR-0281).
 
 A disposed receiver, a disposed structural root, or a disposed parent follows
 §7.1.
@@ -299,6 +305,14 @@ Two messages flow on `IMessageHub`:
   03 rules.
 - **`TreeStructureChangedMessage`** (defined in §8) — emitted on structural
   mutations: add, remove, or reparent of descendants.
+
+A structural call changes the child lists and the parent link first, then sends
+its `TreeStructureChangedMessage` on the receiver's hub, and then the moved
+child's `Parent` `PropertyChangedMessage` on the child's hub. A structural call
+that a subscriber makes during either send is legal, and its messages follow.
+Structure messages therefore leave each hub in the order of the changes they
+describe, so a consumer that applies them in hub order matches `Children`. A
+call that rolls back sends neither message (`HIER-049`, ADR-0284).
 
 Structural mutators MUST reject operations that would corrupt the tree:
 reparenting a node under itself or under one of its own descendants (an
@@ -477,6 +491,11 @@ last value it receives is the final `Current`. A subscriber may call `Select`
 or `Clear` while it receives a value. The helper then finishes delivering that
 value to every subscriber before it delivers the new one.
 
+A subscriber that fails while it receives a value or the completion does not stop the
+delivery to the other subscribers, and it stays attached. A `Select`, `Clear` or `Dispose`
+call is a call-fed delivery, and a clear that a hub message causes is stream-fed (chapter
+03 §3.6, ADR-0277).
+
 The helper publishes nothing to a message hub. The VM that owns it forwards
 `CurrentChanged` to its own property-change notification (chapter 14 rule 6),
 as with `ExpandableState` (chapter 05 §8).
@@ -502,17 +521,18 @@ hub message. A host maps `Current` to a route or a detail view.
 Chapter 12 §25 holds the `HIER` IDs. The table maps each ID to the rules of
 this chapter, and chapter 12 states the behavior of each ID.
 
-| IDs                                            | Rules                                                      |
-| ---------------------------------------------- | ---------------------------------------------------------- |
-| `HIER-001`..`HIER-006`                         | §2 shape                                                   |
-| `HIER-007`, `HIER-008`, `HIER-031`, `HIER-032` | §4 lazy vs eager children and factory hydration (ADR-0127) |
-| `HIER-009`                                     | §3 construction order                                      |
-| `HIER-010`, `HIER-011`                         | §7 hub messages, §8 `TreeStructureChangedMessage`          |
-| `HIER-012`..`HIER-014`                         | §9 integration                                             |
-| `HIER-015`..`HIER-017`                         | §2.1 `HierarchicalVMBuilder<M, VM>` (ADR-0035)             |
-| `HIER-018`                                     | §7 structural mutators (ADR-0037, ADR-0105)                |
-| `HIER-019`..`HIER-022`                         | §5 child-cache invalidation                                |
-| `HIER-023`..`HIER-030`, `HIER-042`..`HIER-044` | §6 key-aware batch attachment (ADR-0212)                   |
-| `HIER-033`..`HIER-040`                         | §10 tree selection (ADR-0164)                              |
-| `HIER-041`                                     | §7.1 disposed nodes (ADR-0190)                             |
-| `HIER-045`                                     | §3 eager construction uses the child walk (ADR-0258)       |
+| IDs                                                                    | Rules                                                      |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `HIER-001`..`HIER-006`                                                 | §2 shape                                                   |
+| `HIER-007`, `HIER-008`, `HIER-031`, `HIER-032`                         | §4 lazy vs eager children and factory hydration (ADR-0127) |
+| `HIER-009`                                                             | §3 construction order                                      |
+| `HIER-010`, `HIER-011`, `HIER-049`                                     | §7 hub messages, §8 `TreeStructureChangedMessage`          |
+| `HIER-012`..`HIER-014`                                                 | §9 integration                                             |
+| `HIER-015`..`HIER-017`                                                 | §2.1 `HierarchicalVMBuilder<M, VM>` (ADR-0035)             |
+| `HIER-018`                                                             | §7 structural mutators (ADR-0037, ADR-0105)                |
+| `HIER-019`..`HIER-022`                                                 | §5 child-cache invalidation                                |
+| `HIER-023`..`HIER-030`, `HIER-042`..`HIER-044`, `HIER-047`, `HIER-048` | §6 key-aware batch attachment (ADR-0212, ADR-0281)         |
+| `HIER-033`..`HIER-040`                                                 | §10 tree selection (ADR-0164)                              |
+| `HIER-041`                                                             | §7.1 disposed nodes (ADR-0190)                             |
+| `HIER-045`                                                             | §3 eager construction uses the child walk (ADR-0258)       |
+| `HIER-046`                                                             | §10.3 subscriber failures (ADR-0191, ADR-0277)             |

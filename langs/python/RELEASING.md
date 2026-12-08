@@ -61,7 +61,7 @@ python3 -c "import tomllib; d=tomllib.load(open('langs/python/pyproject.toml','r
 
 Anything not 200 must be fixed before tagging — either point at a real URL or drop the entry from `[project.urls]` entirely.
 
-Apply the same check to npm `package.json` `homepage`/`bugs`/`repository`, NuGet `<PackageProjectUrl>`/`<RepositoryUrl>`, and SwiftPM Index entries.
+The link fields of the other registries are listed under **Registry metadata links** in [CONTRIBUTING §4.3](../../CONTRIBUTING.md#43-release-invariants).
 
 ## 2. Cutting a release
 
@@ -160,6 +160,11 @@ compatibility-matrix, tag, and changelog checks. PEP 440 pre-release segments
 are intentionally unsupported; introduce them only through a reviewed policy
 change that updates every release validator and workflow together.
 
+A release whose CHANGELOG sections since the previous `python-v` tag hold a `**BREAKING:**` entry
+raises the major version (README §6.1, ADR-0231). The release-metadata job of
+`.github/workflows/release.yml` runs `tools/check-version-consistency.py --release-tag`, which fails
+such a tag when it keeps the previous tag's major version.
+
 ## 3. Verifying a release
 
 ```bash
@@ -204,12 +209,11 @@ This means PyPI accepted the upload but the package can't be installed or import
 
 ### 4.5 `python-release-notes` failed
 
-If the GitHub Release was not created, first determine whether the immutable
-tag commit already contains the correct changelog section. Re-run the job only
-for a transient failure when that tagged content is correct. If the tag itself
-has incomplete notes, use an audited manual GitHub Release recovery from the
-published version's notes or fix forward; a later `main` edit cannot change the
-tagged workflow input. The PyPI artifact is already live.
+If the GitHub Release was not created, follow [CONTRIBUTING
+§4.6](../../CONTRIBUTING.md#46-failed-github-release-step). Rerun the job only
+for a transient failure when the immutable tag commit already contains the
+correct changelog section; otherwise create the release by hand with the title
+`Python vX.Y.Z (PyPI)`. The PyPI artifact is already live.
 
 If only the last step failed, the GitHub Release exists but the merged release
 PR keeps `autorelease: pending`. Relabel it with the recovery commands in

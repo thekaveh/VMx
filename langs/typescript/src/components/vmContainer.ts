@@ -12,6 +12,7 @@ import { makeCollectionChangedEvent } from "../collections/collectionChangedEven
 import { BatchUpdateHandle } from "../collections/batchUpdateHandle.js";
 import type { IBatchable } from "../collections/batchUpdateHandle.js";
 import type { CollectionChangedEvent } from "../collections/index.js";
+import type { MembershipTransaction } from "./membershipTransaction.js";
 
 /**
  * Local subscribers first, then one hub message sent by `container`
@@ -41,12 +42,21 @@ export function deliverCollectionChanged(
  */
 export class ContainerBatch {
   readonly #deliver: (event: CollectionChangedEvent) => void;
+  readonly #membership: MembershipTransaction;
   #depth = 0;
   #dirty = false;
 
-  /** @param deliver The container's local-event and hub delivery. */
-  constructor(deliver: (event: CollectionChangedEvent) => void) {
+  /**
+   * @param deliver The container's local-event and hub delivery.
+   * @param membership The container's membership transaction, which the
+   * outermost close holds while it raises the `reset` (ADR-0266).
+   */
+  constructor(
+    deliver: (event: CollectionChangedEvent) => void,
+    membership: MembershipTransaction,
+  ) {
     this.#deliver = deliver;
+    this.#membership = membership;
   }
 
   /** Opens one batch level; the handle closes it once through `owner._exitBatch()`. */
@@ -55,12 +65,26 @@ export class ContainerBatch {
     return new BatchUpdateHandle(owner);
   }
 
-  /** Closes one batch level; the outermost close delivers the pending `reset`. */
+  /**
+   * Closes one batch level. The outermost close raises the pending `reset`
+   * while it holds the membership transaction (ADR-0266, spec/06 §4.1): it
+   * opens one when none is open. When a transaction is already open, the
+   * `reset` waits until that transaction ends. When disposal is pending, no
+   * transaction can open, and every structural call is already refused, so the
+   * `reset` goes out directly and the hub stays silent (`deliverCollectionChanged`).
+   */
   exit(): void {
     this.#depth--;
-    if (this.#depth === 0 && this.#dirty) {
-      this.#dirty = false;
-      this.#deliver(makeCollectionChangedEvent("reset"));
+    if (this.#depth !== 0 || !this.#dirty) return;
+    this.#dirty = false;
+    const reset = (): void => this.#deliver(makeCollectionChangedEvent("reset"));
+    if (this.#membership.active) {
+      this.#membership.deferPublication(reset);
+    } else if (this.#membership.disposePending) {
+      reset();
+    } else {
+      this.#membership.begin();
+      this.#membership.publishAndEnd(reset);
     }
   }
 

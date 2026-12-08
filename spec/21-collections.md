@@ -790,6 +790,8 @@ on one key view reads the updated entries, the updated `Count`, and its own
 updated view. It must not rely on the state of the other view. A handler on a
 dictionary event, and a hub subscriber, read both views updated for that
 mutation. A value replacement at an existing key pair changes no key view.
+`Clear()` on an empty dictionary changes nothing and sends nothing: no key-view
+notification, no local event and no hub message (ADR-0292).
 
 If a key-view handler changes the dictionary, the nested mutation follows the
 same order. The outer mutation then completes its remaining steps. No single
@@ -914,6 +916,9 @@ PagedComposition<TVM>:
 
     Items : Iterable<TVM>      # read-only; current page slice
     Count : int                # count of items in current page (not total)
+    PropertyChanged : event/Observable<string>   # paging property names (§5.7): C# event,
+                                                 # Python on_property_changed, TypeScript and
+                                                 # Swift propertyChanged, Rust PropertyChangedMessage on hub()
 ```
 
 The state fields are integers. TypeScript's `number`-typed constructor and
@@ -1025,7 +1030,7 @@ Rust observes only a `CompositeVm` source, through
 caller updates through the calls that §5.2 names. Rust publishes each paging
 change as a `PropertyChangedMessage` on the pager's hub, with the snake_case
 names `page_size`, `is_paging_enabled`, `page_count`, `current_page_index`,
-and `items`, in the Swift order. A call that changes nothing publishes nothing.
+and `items`, in the order of §5.7. A call that changes nothing publishes nothing.
 `dispose` stops the source observation and the publication (ADR-0208). §5.6
 gives the rest of the disposal rule.
 
@@ -1041,6 +1046,26 @@ change no state after disposal. A Rust `remove_at` removes nothing and returns
 page count and items. All five flavors follow this rule (ADR-0214 rule 1,
 corrected by ADR-0254). It is the post-disposal behavior that `DISP-006`
 requires of this helper.
+
+### 5.7 Property notifications
+
+A pager publishes the name of each paging property that a call changes on its
+property-changed member (§5.1), in the flavor idiom (ADR-0006): `PageSize` in
+C#, `page_size` in Python and Rust, `pageSize` in TypeScript and Swift.
+
+| Trigger                                                        | Notifications, in order                                                       |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| A `PageSize` change                                            | `PageSize`, `IsPagingEnabled`, `PageCount`, `CurrentPageIndex`, `Items`       |
+| A `CurrentPageIndex` change by the setter or a page move       | `CurrentPageIndex`, `Items`                                                   |
+| A delivered source change (§5.5, or a §5.2 source-update call) | `PageCount`, then `CurrentPageIndex` only when the index clamps, then `Items` |
+| A call that changes nothing                                    | none                                                                          |
+
+A page-size change publishes all five names, also when `IsPagingEnabled` or the
+index does not change. A page move that first clamps a stale index (ADR-0251)
+publishes `CurrentPageIndex` and `Items` only when the stored index changes, and
+never `PageCount`. A delivered source change publishes `PageCount` and `Items`
+also when the page count does not change. No flavor publishes `Count`. After
+disposal nothing is published (§5.6). `COL-076` is normative.
 
 ## 6. Token paging: `TokenPagedComposition<TVM, TToken>`
 
@@ -1078,7 +1103,9 @@ Each load reads the token the same way.
 
 `LoadMoreCommand` calls `fetch_next(CurrentToken)`, appends returned items to the
 accumulator, stores the returned next token, and emits a coarse `Reset`
-collection event. When the returned token is terminal, `HasMore` becomes false
+collection event when the page has at least one item. A load whose page is empty
+does not mutate the accumulator and emits no collection event (ADR-0287). When
+the returned token is terminal, `HasMore` becomes false
 and `LoadMoreCommand.CanExecute` returns false.
 
 `RefreshCommand` calls `fetch_next(null)` and treats the result as a new first
@@ -1115,9 +1142,9 @@ match (Rust uses the item type's `PartialEq` as its hook), which makes each
 refresh take the replacement branch.
 
 Refresh and load notifications follow one order. A refresh that does not mutate
-the accumulator publishes no `CollectionChanged`, then `Items`, `CurrentToken`,
-and `HasMore` property notifications in that order, then re-signals both
-commands' `CanExecuteChanged`. A refresh that replaces the accumulator, and a
+the accumulator, and a load whose page is empty, publish no `CollectionChanged`,
+then `Items`, `CurrentToken`, and `HasMore` property notifications in that order,
+then re-signal both commands' `CanExecuteChanged`. A refresh that replaces the accumulator, and a
 load that appends items, publishes one `Reset` before that same sequence. A
 fetch or equality hook that fails leaves `Items`, `CurrentToken`, and `HasMore`
 unchanged, publishes nothing, and surfaces the failure through the command.
@@ -1164,6 +1191,34 @@ the race while a fetch is in flight, the resumed operation MUST return without
 mutating `Items`, advancing `CurrentToken`, changing `HasMore`, or publishing
 collection/property notifications.
 
+The caller owns every item that `fetch_next` returns (`COL-077`, ADR-0273). The
+composition never disposes an item. It destructs an item only in the rollback above,
+for an item that the failed operation constructed. A refresh that replaces the
+accumulator, a fetched page that is not committed, and `dispose()` leave each item in
+its current status. The caller destructs and disposes items that it no longer needs.
+
+A caller can pass an optional `cleanupItem` callback. Each item of each fetched page
+is then one ownership unit, even when it is reference-identical to another item, and
+the composition calls the callback exactly once for each unit that it releases
+(`COL-079`..`COL-081`, ADR-0301). A caller that passes the callback MUST NOT return an
+item that the composition still holds, as spec 23 §9 requires for cleanup:
+
+- an item that a replacing refresh displaces from the accumulator;
+- an item of a fetched page that the composition does not commit: a page of a
+  refresh that keeps the accumulator, a page of a stale, failed or post-dispose
+  operation, or a page whose auto-construct rolled back;
+- an item that the composition holds when it is disposed.
+
+The callback runs after the notification steps of the operation that releases the
+unit, and outside any lock that the composition holds. An operation that publishes no
+notification, such as one whose page is not committed, runs the callback when it ends.
+A unit is released once, so a
+second `dispose()` calls the callback for no unit. A failing callback skips no later
+unit and no later step, and it does not change the outcome of the operation. Without
+the callback the composition calls no caller code that it did not call before. The
+composition still never disposes an item itself: the callback is the caller's release,
+and it runs only for the units listed above.
+
 ## 7. Composition with other helpers
 
 ### 7.1 Filter-then-page ordering
@@ -1190,8 +1245,8 @@ pattern.
 When a `BatchUpdate()` scope is active, `ObservableList<T>` suppresses granular
 events and emits a single `Reset` on completion (per §3.5). In C#, Python and
 TypeScript, a `PagedComposition<TVM>` wrapping that list observes the `Reset`
-once. It clamps `CurrentPageIndex` and publishes its `PageCount` and `Items`
-notifications once after the batch, not once per item.
+once. It publishes the delivered-source-change sequence of §5.7 once after the batch,
+not once per item.
 
 ### 7.3 Serviced collections with composition helpers
 
@@ -1214,18 +1269,18 @@ Chapter 12 §24 holds the `COL` IDs, §31 the `AGCH` IDs, and §30 the `DISP` ID
 The table maps each ID to the rules of this chapter, and chapter 12 states the
 behavior of each ID.
 
-| IDs                                                                         | Rules                                                                                                  |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `COL-001`..`COL-004`, `COL-048`..`COL-055`                                  | §2.1–§2.6 serviced observable collections (ADR-0024, ADR-0096, ADR-0097)                               |
-| `COL-056`..`COL-064`                                                        | §2.7–§2.14 keyed serviced collection (ADR-0097, ADR-0214)                                              |
-| `COL-005`..`COL-009`, `COL-023`, `COL-040`..`COL-047`                       | §3 `ObservableList<T>` (ADR-0026, ADR-0089)                                                            |
-| `COL-010`..`COL-015`, `COL-022`, `COL-067`, `COL-068`, `COL-070`, `COL-071` | §4 `ObservableDictionary` (ADR-0025, ADR-0177, ADR-0214)                                               |
-| `COL-016`..`COL-021`, `COL-031`, `COL-074`                                  | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251)                                                        |
-| `COL-024`..`COL-030`, `COL-065`, `COL-075`                                  | §6 `TokenPagedComposition<TVM, TToken>` (ADR-0069, ADR-0202, ADR-0261)                                 |
-| `COL-032`..`COL-039`                                                        | chapter 01 §1.4 shared `Move` (ADR-0085)                                                               |
-| `COL-066`, `COL-069`, `COL-072`, `COL-073`                                  | §2, §3, §4 and §6.2 failing subscribers (ADR-0171, ADR-0191, ADR-0220, ADR-0239)                       |
-| `AGCH-001`..`AGCH-012`                                                      | §9 dynamic aggregate change stream (ADR-0098, ADR-0192, ADR-0214)                                      |
-| `DISP-006`                                                                  | §2.6, §5.6 and §6 repeated disposal of the collection, paging, batch, aggregate and projection helpers |
+| IDs                                                                                    | Rules                                                                                                  |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `COL-001`..`COL-004`, `COL-048`..`COL-055`                                             | §2.1–§2.6 serviced observable collections (ADR-0024, ADR-0096, ADR-0097)                               |
+| `COL-056`..`COL-064`                                                                   | §2.7–§2.14 keyed serviced collection (ADR-0097, ADR-0214)                                              |
+| `COL-005`..`COL-009`, `COL-023`, `COL-040`..`COL-047`                                  | §3 `ObservableList<T>` (ADR-0026, ADR-0089)                                                            |
+| `COL-010`..`COL-015`, `COL-022`, `COL-067`, `COL-068`, `COL-070`, `COL-071`            | §4 `ObservableDictionary` (ADR-0025, ADR-0177, ADR-0214)                                               |
+| `COL-016`..`COL-021`, `COL-031`, `COL-074`, `COL-076`                                  | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251, ADR-0271)                                              |
+| `COL-024`..`COL-030`, `COL-065`, `COL-075`, `COL-077`, `COL-078`, `COL-079`..`COL-081` | §6 `TokenPagedComposition<TVM, TToken>` (ADR-0069, ADR-0202, ADR-0261, ADR-0273, ADR-0287, ADR-0301)   |
+| `COL-032`..`COL-039`                                                                   | chapter 01 §1.4 shared `Move` (ADR-0085)                                                               |
+| `COL-066`, `COL-069`, `COL-072`, `COL-073`                                             | §2, §3, §4 and §6.2 failing subscribers (ADR-0171, ADR-0191, ADR-0220, ADR-0239)                       |
+| `AGCH-001`..`AGCH-012`                                                                 | §9 dynamic aggregate change stream (ADR-0098, ADR-0192, ADR-0214)                                      |
+| `DISP-006`                                                                             | §2.6, §5.6 and §6 repeated disposal of the collection, paging, batch, aggregate and projection helpers |
 
 ## 9. Dynamic aggregate change stream
 

@@ -612,6 +612,39 @@ async def _settle(vm: GlobalSearchVM) -> None:
         await asyncio.sleep(0.005)
 
 
+async def test_global_search_vm_disposes_each_result_it_releases_over_fifty_searches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    repo = InMemoryNoteRepository(
+        build_seed(), load_all_delay=0.0, load_notes_delay=0.0, save_note_delay=0.0
+    )
+    vm = _build_global_search(repo)
+    created: list[NoteVM] = []
+    own_result = vm._own_result
+
+    def record(result: NoteVM, term: str) -> NoteVM:
+        created.append(result)
+        return own_result(result, term)
+
+    monkeypatch.setattr(vm, "_own_result", record)
+    matching = ["note", "plan", "review", "idea", "todo", "project", "meeting", "travel"]
+    terms = [*matching, *(f"absent-{i}" for i in range(50 - len(matching)))]
+    assert len(set(terms)) == 50
+    for term in terms:
+        vm.search_term = term
+        await vm.refresh_command.execute_async()
+        await _settle(vm)
+
+    held = {id(note) for note in vm.results}
+    released = [note for note in created if id(note) not in held]
+    # Some searches must have displaced results, or the test checks nothing.
+    assert released
+    assert all(note._is_disposed() for note in released)
+    assert not any(note._is_disposed() for note in vm.results)
+    vm.dispose()
+    assert all(note._is_disposed() for note in created)
+
+
 async def test_global_search_vm_loads_more_for_the_term_of_the_loaded_pages() -> None:
     repo = _HeldSearchRepository()
     vm = _build_global_search(repo)

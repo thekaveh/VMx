@@ -1,4 +1,4 @@
-// Conformance tests: COMP-019..024 — modeled CRUD commands.
+// Conformance tests: COMP-019..024 and COMP-056 — modeled CRUD commands.
 // See spec/06-composite-vm.md §Modeled CRUD and ADR-0016.
 
 import { describe, expect, it } from "vitest";
@@ -101,6 +101,70 @@ describe("COMP-024", () => {
     });
     await (crudYes.deleteCurrentCommand as ConfirmationDecoratorCommand).executeAsync();
     expect(log).toEqual([vm1]);
+  });
+});
+
+describe("COMP-056", () => {
+  const vmA = { name: "A" };
+  const vmB = { name: "B" };
+
+  // Starts a confirmed Update or Delete while the selection is A, moves the
+  // selection to B while the prompt is open, then approves. Returns the values
+  // the prompt saw and the items the action received.
+  async function selectionChangeWhileConfirming(operation: "update" | "delete") {
+    let selection: object | null = vmA;
+    const asked: unknown[] = [];
+    const acted: unknown[] = [];
+    let promptOpened: () => void = () => undefined;
+    const opened = new Promise<void>((resolve) => {
+      promptOpened = resolve;
+    });
+    let approve: (answer: boolean) => void = () => undefined;
+    const answer = new Promise<boolean>((resolve) => {
+      approve = resolve;
+    });
+    const confirm = async (): Promise<boolean> => {
+      asked.push(selection);
+      promptOpened();
+      return answer;
+    };
+    const confirmation =
+      operation === "update" ? { confirmUpdate: confirm } : { confirmDelete: confirm };
+    const crud = new ModeledCrudCommands<unknown, object>({
+      current: () => selection,
+      createNew: () => undefined,
+      updateCurrent: (vm) => {
+        acted.push(vm);
+      },
+      deleteCurrent: (vm) => {
+        acted.push(vm);
+      },
+      ...confirmation,
+    });
+    const command = (
+      operation === "update" ? crud.updateCurrentCommand : crud.deleteCurrentCommand
+    ) as ConfirmationDecoratorCommand;
+
+    const running = command.executeAsync();
+    await opened;
+    selection = vmB;
+    approve(true);
+    await running;
+    return { asked, acted };
+  }
+
+  it("an approved Update skips the action when the selection changed while confirming", async () => {
+    const { asked, acted } = await selectionChangeWhileConfirming("update");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toBe(vmA);
+    expect(acted).toEqual([]);
+  });
+
+  it("an approved Delete skips the action when the selection changed while confirming", async () => {
+    const { asked, acted } = await selectionChangeWhileConfirming("delete");
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toBe(vmA);
+    expect(acted).toEqual([]);
   });
 });
 

@@ -20,7 +20,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
-use vmx::{wait_registered_for_testing, Command, FormVm, Message, MessageHub, VmxResult};
+use vmx::{wait_registered_for_testing, FormVm, Message, MessageHub, VmxResult};
 
 /// The hang guard of every wait in this file.
 const BOUND: Duration = Duration::from_secs(10);

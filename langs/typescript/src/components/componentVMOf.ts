@@ -22,6 +22,8 @@ export class ComponentVMOf<M> extends ComponentVMBase {
   readonly #modeledHinter: (m: M) => string;
   readonly #onModelChangedCb: ((m: M) => void) | null;
   #modeledHint: string;
+  /** Counts model replacements, so an outer assignment can detect a nested one (CVM-013). */
+  #modelGeneration = 0;
   readonly #vmType: ViewModelType;
 
   constructor(opts: {
@@ -71,13 +73,22 @@ export class ComponentVMOf<M> extends ComponentVMBase {
   protected _setModel(value: M): void {
     if (this.status === ConstructionStatus.Disposed) return;
     if (this.#model === value) return;
+
+    // Prepare the hint first: a hinter failure propagates and changes nothing.
+    // Then commit Model and ModeledHint together, so every observer sees a
+    // consistent pair (spec/05 §3, CVM-013).
+    const newHint = this.#modeledHinter(value);
+    const hintChanged = this.#modeledHint !== newHint;
+    const generation = ++this.#modelGeneration;
     this.#model = value;
+    this.#modeledHint = newHint;
 
     this._notifyPropertyChanged("model");
 
-    const newHint = this.#modeledHinter(value);
-    if (this.#modeledHint !== newHint) {
-      this.#modeledHint = newHint;
+    // A nested assignment from a "model" observer already published the newer
+    // hint and callback, so this outer call stops here (CVM-013).
+    if (generation !== this.#modelGeneration) return;
+    if (hintChanged) {
       this._notifyPropertyChanged("modeledHint");
     }
 

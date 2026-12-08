@@ -9,6 +9,13 @@
   (`services.AddVMx(...)`) and `VMx.Notifications` (opt-in
   `INotificationHub`); their NuGet pages appear with their first publication
 - Reactive primitive: `System.Reactive`
+- Trimming and NativeAOT: the `net8.0` builds of `VMx`, `VMx.Notifications`
+  and `VMx.Extensions.DependencyInjection` declare `IsAotCompatible`. The
+  default `FormVM<TM>` snapshotter is a reflection-based JSON round-trip, so
+  the two `FormVM<TM>` constructors and `FormVMBuilder<TM>.Build()` carry
+  `RequiresUnreferencedCode` and `RequiresDynamicCode`. A trimmed or NativeAOT
+  app sets `Snapshotter(...)` and calls
+  `FormVMBuilder<TM>.BuildWithSnapshotter()`.
 - Naming idiom: PascalCase
 - Subclass access: a `ComponentVMBase` subclass, including one in another
   assembly, reads the injected dispatcher through the protected `Dispatcher`

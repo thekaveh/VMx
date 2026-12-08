@@ -4,14 +4,19 @@
 import Foundation
 import Combine
 
+/// The caller owns the items: the composition never disposes an item (spec 21 §6.2, ADR-0273).
+/// The optional `cleanupItem` callback is the caller's release for each item the composition
+/// displaces, drops uncommitted, or holds at disposal (ADR-0301).
 public final class TokenPagedComposition<TVM, TToken> {
     public typealias Page = ([TVM], TToken?)
     public typealias FetchNext = (TToken?) async throws -> Page
     public typealias PagesEqual = ([TVM], [TVM]) -> Bool
+    public typealias CleanupItem = (TVM) -> Void
 
     private let fetchNext: FetchNext
     private let autoConstructOnAdd: Bool
     private let pagesEqual: PagesEqual
+    private let cleanupItem: CleanupItem?
     private let stateQueue = DispatchQueue(label: "VMx.TokenPagedComposition.state")
     private var _items: [TVM] = []
     private var _currentToken: TToken?
@@ -25,14 +30,18 @@ public final class TokenPagedComposition<TVM, TToken> {
     public var loadMoreCommand: AsyncRelayCommand
     public var refreshCommand: AsyncRelayCommand
 
+    /// Creates a composition. `cleanupItem` releases each item the composition displaces,
+    /// drops uncommitted, or holds at disposal; pass `nil` for no callback (ADR-0301).
     public init(
         fetchNext: @escaping FetchNext,
-        autoConstructOnAdd: Bool = false,
-        pagesEqual: @escaping PagesEqual = { _, _ in false }
+        autoConstructOnAdd: Bool,
+        pagesEqual: @escaping PagesEqual,
+        cleanupItem: CleanupItem?
     ) {
         self.fetchNext = fetchNext
         self.autoConstructOnAdd = autoConstructOnAdd
         self.pagesEqual = pagesEqual
+        self.cleanupItem = cleanupItem
 
         // Phase 1: placeholders, so every stored property is set before the
         // self-capturing commands are built. Placeholders have no task and
@@ -56,6 +65,20 @@ public final class TokenPagedComposition<TVM, TToken> {
             .triggers(commandChangedSubject.eraseToAnyPublisher())
             .task { [weak self] in try await self?.refresh() }
             .build()
+    }
+
+    /// Creates a composition without a cleanup callback.
+    public convenience init(
+        fetchNext: @escaping FetchNext,
+        autoConstructOnAdd: Bool = false,
+        pagesEqual: @escaping PagesEqual = { _, _ in false }
+    ) {
+        self.init(
+            fetchNext: fetchNext,
+            autoConstructOnAdd: autoConstructOnAdd,
+            pagesEqual: pagesEqual,
+            cleanupItem: nil
+        )
     }
 
     public var items: [TVM] { stateQueue.sync { _items } }
@@ -93,8 +116,19 @@ public final class TokenPagedComposition<TVM, TToken> {
         let isCurrent = stateQueue.sync {
             !disposed && start.generation == operationGeneration
         }
-        guard isCurrent else { return }
-        try constructIfNeeded(page.0, generation: start.generation)
+        // A page of a stale or post-dispose operation is never committed, so the
+        // composition releases its items (ADR-0301).
+        guard isCurrent else {
+            releaseItems(page.0)
+            return
+        }
+        do {
+            try constructIfNeeded(page.0, generation: start.generation)
+        } catch {
+            // The auto-construct rollback has run, so every item is Destructed.
+            releaseItems(page.0)
+            throw error
+        }
         // Replaced user values are released after the state queue returns: a
         // deinit that reads this composition must not re-enter `stateQueue`.
         let commit = stateQueue.sync { () -> (committed: Bool, released: TToken?) in
@@ -106,8 +140,17 @@ public final class TokenPagedComposition<TVM, TToken> {
             return (true, released)
         }
         withExtendedLifetime(commit.released) {}
-        guard commit.committed else { return }
-        notifyResetIfLive()
+        guard commit.committed else {
+            releaseItems(page.0)
+            return
+        }
+        // An empty page does not mutate the accumulator: no collection event,
+        // only the property notifications (spec 21 §6.2, ADR-0287).
+        if page.0.isEmpty {
+            notifyPropertiesIfLive()
+        } else {
+            notifyResetIfLive()
+        }
     }
 
     private func refresh() async throws {
@@ -122,7 +165,10 @@ public final class TokenPagedComposition<TVM, TToken> {
             guard !disposed, generation == operationGeneration else { return nil }
             return (Array(_items.prefix(page.0.count)), _items.count)
         }
-        guard let snapshot else { return }
+        guard let snapshot else {
+            releaseItems(page.0)
+            return
+        }
         // items and currentToken must describe one loaded prefix (spec 21 §6.2,
         // ADR-0136). A matching page as long as the accumulator refreshes its
         // continuation; a shorter matching non-terminal page keeps the prior one,
@@ -131,7 +177,12 @@ public final class TokenPagedComposition<TVM, TToken> {
         let sameLength = page.0.count == snapshot.count
         let retain = headMatches && (sameLength || (!page.0.isEmpty && page.1 != nil))
         if !retain {
-            try constructIfNeeded(page.0, generation: generation)
+            do {
+                try constructIfNeeded(page.0, generation: generation)
+            } catch {
+                releaseItems(page.0)
+                throw error
+            }
         }
         // Replaced items and token are released after the state queue returns:
         // a deinit that reads this composition must not re-enter `stateQueue`.
@@ -151,11 +202,20 @@ public final class TokenPagedComposition<TVM, TToken> {
             return (true, releasedItems, releasedToken)
         }
         withExtendedLifetime(commit) {}
-        guard commit.committed else { return }
+        guard commit.committed else {
+            releaseItems(page.0)
+            return
+        }
         if retain {
+            // The fetched page is not committed: its items are released after the
+            // notification steps (ADR-0301).
             notifyPropertiesIfLive()
+            releaseItems(page.0)
         } else {
+            // The displaced items are released after the notification steps, so the
+            // collection no longer exposes them when the callback runs (ADR-0301).
             notifyResetIfLive()
+            releaseItems(commit.items)
         }
     }
 
@@ -197,6 +257,15 @@ public final class TokenPagedComposition<TVM, TToken> {
         }
     }
 
+    /// Releases each item through the optional callback, once each, in order. Called
+    /// outside `stateQueue`, so the callback may read this composition (ADR-0301).
+    private func releaseItems(_ items: [TVM]) {
+        guard let cleanupItem else { return }
+        for item in items {
+            cleanupItem(item)
+        }
+    }
+
     private func notifyResetIfLive() {
         guard !isDisposed else { return }
         collectionChangedSubject.send(.reset())
@@ -213,16 +282,19 @@ public final class TokenPagedComposition<TVM, TToken> {
     }
 
     public func dispose() {
-        let shouldDispose = stateQueue.sync { () -> Bool in
-            guard !disposed else { return false }
+        let disposal = stateQueue.sync { () -> (shouldDispose: Bool, held: [TVM]) in
+            guard !disposed else { return (false, []) }
             disposed = true
-            return true
+            return (true, _items)
         }
-        guard shouldDispose else { return }
+        guard disposal.shouldDispose else { return }
         loadMoreCommand.dispose()
         refreshCommand.dispose()
         collectionChangedSubject.send(completion: .finished)
         propertyChangedSubject.send(completion: .finished)
         commandChangedSubject.send(completion: .finished)
+        // The items the composition holds are released after the dispose steps, once
+        // (ADR-0301).
+        releaseItems(disposal.held)
     }
 }

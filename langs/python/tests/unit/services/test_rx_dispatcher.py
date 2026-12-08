@@ -10,6 +10,7 @@ Covers:
 from __future__ import annotations
 
 import asyncio
+from typing import Any, cast
 
 from reactivex.abc import SchedulerBase
 from reactivex.scheduler import ImmediateScheduler, ThreadPoolScheduler
@@ -63,7 +64,7 @@ def test_asyncio_factory_creates_loop_when_none() -> None:
         # The factory created this loop internally; close it so it is not
         # finalised by the garbage collector at interpreter teardown
         # (which raises "Invalid file descriptor" on the selector loop).
-        d.foreground._loop.close()
+        cast(Any, d.foreground)._loop.close()
 
 
 def test_asyncio_factory_preserves_each_explicit_loop() -> None:
@@ -71,7 +72,7 @@ def test_asyncio_factory_preserves_each_explicit_loop() -> None:
     dispatchers = [RxDispatcher.asyncio(loop) for loop in loops]
     try:
         assert [dispatcher.loop for dispatcher in dispatchers] == loops
-        assert [dispatcher.foreground._loop for dispatcher in dispatchers] == loops
+        assert [cast(Any, dispatcher.foreground)._loop for dispatcher in dispatchers] == loops
     finally:
         for dispatcher in dispatchers:
             assert isinstance(dispatcher.background, ThreadPoolScheduler)

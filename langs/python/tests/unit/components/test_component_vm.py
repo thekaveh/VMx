@@ -31,7 +31,7 @@ from vmx.services.message_hub import MessageHub
 # ---------------------------------------------------------------------------
 
 
-def make_hub() -> MessageHub[object]:
+def make_hub() -> MessageHub:
     return MessageHub()
 
 
@@ -54,7 +54,7 @@ def make_vm_of(
     name: str = "test-vm",
     model: object = "initial",
     hint: str = "",
-) -> tuple[object, MessageHub[object]]:
+) -> tuple[object, MessageHub]:
     """Build a ComponentVMOf[str] and return (vm, hub)."""
     hub = make_hub()
     dispatcher = make_dispatcher()
@@ -531,7 +531,7 @@ def test_dispose_during_inflight_background_construct_does_not_resurrect() -> No
 
     bg = _DeferredScheduler()
     dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     hook_calls: list[None] = []
     vm = (
         ComponentVMBuilder()

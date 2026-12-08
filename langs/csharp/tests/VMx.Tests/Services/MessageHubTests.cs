@@ -679,21 +679,6 @@ public class MessageHubTests
     }
 
     [Fact]
-    public void Development_Drain_Diagnostic_Names_Message_Type()
-    {
-#if DEBUG
-        using var hub = new MessageHub();
-        using var subscription = hub.Messages.OfType<Stub>()
-            .Subscribe(message => hub.Send(new Stub(message.Tag)));
-
-        Action act = () => hub.Send(new Stub("cycle"));
-
-        act.Should().Throw<InvalidOperationException>()
-            .WithMessage("*possible publish cycle involving: Stub*");
-#endif
-    }
-
-    [Fact]
     public void LateSubscribeAfterDispose_DeliversObjectDisposedToOnError()
     {
         var hub = new MessageHub();

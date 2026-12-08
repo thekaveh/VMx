@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 use vmx::{
-    AsyncRelayCommand, CancellationToken, Command, CompositeCommand, DecoratorCommand, Message,
+    AsyncRelayCommand, CancellationToken, CommandOf, CompositeCommand, DecoratorCommand, Message,
     MessageHub, RelayCommand, RelayCommandOf, VmxError, VmxResult, NO_PREDICATE,
 };
 
@@ -53,6 +53,7 @@ fn relay_command_can_execute_returns_predicate_result() {
         .can_execute());
 }
 
+/// CMD-024 — a panicking predicate makes can_execute return false
 #[test]
 fn command_predicate_panics_map_to_not_executable() {
     let relay = RelayCommand::noop().with_can_execute(|| panic!("relay predicate"));
@@ -106,6 +107,85 @@ fn relay_command_of_passes_parameter() {
     command.execute(42);
 
     assert_eq!(*values.lock().unwrap(), vec![42]);
+}
+
+#[test]
+fn relay_command_of_builder_runs_task_and_predicate() {
+    let values = Arc::new(Mutex::new(Vec::new()));
+    let sink = values.clone();
+    let command = RelayCommandOf::<i32>::builder()
+        .task(move |value| sink.lock().unwrap().push(value))
+        .predicate(|value: &i32| *value > 0)
+        .build();
+
+    command.execute(1);
+    command.execute(-1);
+    assert_eq!(*values.lock().unwrap(), vec![1]);
+
+    let without_task = RelayCommandOf::<i32>::builder().build();
+    without_task.execute(1);
+    assert!(without_task.can_execute(&5));
+}
+
+#[test]
+fn relay_command_of_trigger_raises_once() {
+    let trigger = MessageHub::new();
+    let command = RelayCommandOf::<i32>::builder()
+        .trigger(trigger.clone())
+        .build();
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let observed = notifications.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        observed.fetch_add(1, Ordering::SeqCst);
+    });
+
+    trigger.send(Message::Custom {
+        sender_id: 0,
+        sender_name: "test".to_string(),
+        name: "changed".to_string(),
+    });
+
+    assert_eq!(notifications.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn relay_command_of_keeps_every_trigger() {
+    let first = MessageHub::new();
+    let second = MessageHub::new();
+    let command = RelayCommandOf::<i32>::builder()
+        .trigger(first.clone())
+        .trigger(second.clone())
+        .build();
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let observed = notifications.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        observed.fetch_add(1, Ordering::SeqCst);
+    });
+    let changed = || Message::Custom {
+        sender_id: 0,
+        sender_name: "test".to_string(),
+        name: "changed".to_string(),
+    };
+
+    first.send(changed());
+    second.send(changed());
+
+    assert_eq!(notifications.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn command_of_trait_exposes_the_change_hub() {
+    let command = RelayCommandOf::new(|_: i32| {});
+    let dyn_command: &dyn CommandOf<i32> = &command;
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let observed = notifications.clone();
+    let _subscription = dyn_command.can_execute_changed().subscribe(move |_| {
+        observed.fetch_add(1, Ordering::SeqCst);
+    });
+
+    command.raise_can_execute_changed();
+
+    assert_eq!(notifications.load(Ordering::SeqCst), 1);
 }
 
 /// CMD-006 — execute with null task is a no-op
@@ -1482,6 +1562,135 @@ fn a_dropped_async_command_with_a_trigger_is_released() {
 }
 
 #[test]
+fn a_dropped_relay_command_of_with_a_trigger_is_released() {
+    let trigger = MessageHub::new();
+    let marker = Arc::new(());
+    let captured = marker.clone();
+    let command = RelayCommandOf::<i32>::builder()
+        .task(move |_| {
+            let _ = &captured;
+        })
+        .trigger(trigger.clone())
+        .build();
+
+    drop(command);
+    trigger.send(Message::Custom {
+        sender_id: 0,
+        sender_name: "test".to_string(),
+        name: "changed".to_string(),
+    });
+
+    assert_eq!(Arc::strong_count(&marker), 1, "the command was freed");
+}
+
+fn custom(name: &str) -> Message {
+    Message::Custom {
+        sender_id: 0,
+        sender_name: "test".to_string(),
+        name: name.to_string(),
+    }
+}
+
+#[test]
+fn trigger_when_async_raises_once_per_matching_message() {
+    let trigger = MessageHub::new();
+    let command = AsyncRelayCommand::builder()
+        .task(|_| Ok(()))
+        .trigger_when(
+            trigger.clone(),
+            |message| matches!(message, Message::Custom { name, .. } if name == "credits"),
+        )
+        .build();
+    let raised = Arc::new(AtomicUsize::new(0));
+    let observed = raised.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        observed.fetch_add(1, Ordering::SeqCst);
+    });
+
+    trigger.send(custom("credits"));
+    trigger.send(custom("other"));
+
+    assert_eq!(raised.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn trigger_when_relay_raises_once_per_matching_message() {
+    let trigger = MessageHub::new();
+    let command = RelayCommand::builder()
+        .action(|| {})
+        .trigger_when(
+            trigger.clone(),
+            |message| matches!(message, Message::Custom { name, .. } if name == "credits"),
+        )
+        .build();
+    let raised = Arc::new(AtomicUsize::new(0));
+    let observed = raised.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        observed.fetch_add(1, Ordering::SeqCst);
+    });
+
+    trigger.send(custom("other"));
+    trigger.send(custom("credits"));
+
+    assert_eq!(raised.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn trigger_when_panicking_filter_raises_nothing_then_next_match_raises() {
+    let trigger = MessageHub::new();
+    let command = RelayCommand::builder()
+        .trigger_when(trigger.clone(), |message| match message {
+            Message::Custom { name, .. } if name == "boom" => panic!("filter failure"),
+            Message::Custom { name, .. } => name == "ok",
+            _ => false,
+        })
+        .build();
+    let raised = Arc::new(AtomicUsize::new(0));
+    let observed = raised.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        observed.fetch_add(1, Ordering::SeqCst);
+    });
+
+    trigger.send(custom("boom"));
+    assert_eq!(
+        raised.load(Ordering::SeqCst),
+        0,
+        "a panicking filter admits nothing"
+    );
+    trigger.send(custom("ok"));
+    assert_eq!(raised.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn trigger_when_trigger_count_counts_both_steps() {
+    let hub = MessageHub::new();
+    let builder = RelayCommand::builder()
+        .trigger(hub.clone())
+        .trigger_when(hub.clone(), |_| true);
+
+    assert_eq!(builder.trigger_count(), 2);
+}
+
+#[test]
+fn trigger_when_dropped_async_command_is_released() {
+    let trigger = MessageHub::new();
+    let marker = Arc::new(());
+    let captured = marker.clone();
+    let command = AsyncRelayCommand::builder()
+        .task(move |_| {
+            let _ = &captured;
+            Ok(())
+        })
+        .trigger_when(trigger.clone(), |_| true)
+        .build();
+
+    drop(command);
+    trigger.send(custom("changed"));
+
+    assert_eq!(Arc::strong_count(&marker), 1, "the command was freed");
+}
+
+#[test]
 fn a_dropped_token_pager_is_released() {
     let marker = Arc::new(());
     let captured = marker.clone();
@@ -1561,11 +1770,15 @@ fn deferred_call_survives_disposal_of_the_outer_cloned_builder_command() {
 }
 
 /// Asserts CMD-021 for one command: A panics on every notification, B counts.
-/// Rust triggers are hubs, so the trigger has no operator form.
+/// Rust triggers are hubs, so the trigger has no operator form. When `dispose`
+/// is given, it disposes the command after the imperative raise, and the
+/// helper asserts that disposal returns normally, sends one final notification
+/// to each handler, and that a later trigger pulse adds nothing.
 fn assert_failing_handler_isolated(
     trigger: &MessageHub,
     can_execute_changed: MessageHub,
     raise: impl Fn(),
+    dispose: Option<&dyn Fn()>,
 ) {
     let counts = Arc::new(Mutex::new([0_usize; 2]));
     let (a_seen, b_seen) = (counts.clone(), counts.clone());
@@ -1589,6 +1802,22 @@ fn assert_failing_handler_isolated(
 
     raise();
     assert_eq!(*counts.lock().unwrap(), [3, 3]);
+
+    if let Some(dispose) = dispose {
+        let disposed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(dispose));
+        assert!(
+            disposed.is_ok(),
+            "disposal returns normally although handler A fails"
+        );
+        assert_eq!(*counts.lock().unwrap(), [4, 4]);
+
+        pulse();
+        assert_eq!(
+            *counts.lock().unwrap(),
+            [4, 4],
+            "a trigger pulse after disposal adds nothing"
+        );
+    }
 }
 
 /// CMD-021 — a failing CanExecuteChanged handler stops neither other handlers nor a trigger (RelayCommand)
@@ -1596,9 +1825,15 @@ fn assert_failing_handler_isolated(
 fn relay_failing_can_execute_changed_handler_is_isolated() {
     let trigger = MessageHub::new();
     let command = RelayCommand::builder().trigger(trigger.clone()).build();
-    assert_failing_handler_isolated(&trigger, command.can_execute_changed(), || {
-        command.raise_can_execute_changed();
-    });
+    let dispose = || command.dispose();
+    assert_failing_handler_isolated(
+        &trigger,
+        command.can_execute_changed(),
+        || {
+            command.raise_can_execute_changed();
+        },
+        Some(&dispose),
+    );
 }
 
 /// CMD-021 — a failing CanExecuteChanged handler stops neither other handlers nor a trigger (AsyncRelayCommand)
@@ -1609,7 +1844,114 @@ fn async_relay_failing_can_execute_changed_handler_is_isolated() {
         .task(|_| Ok(()))
         .trigger(trigger.clone())
         .build();
-    assert_failing_handler_isolated(&trigger, command.can_execute_changed(), || {
-        command.raise_can_execute_changed();
+    assert_failing_handler_isolated(
+        &trigger,
+        command.can_execute_changed(),
+        || {
+            command.raise_can_execute_changed();
+        },
+        None,
+    );
+}
+
+/// CMD-022 — An externally cancelled async execution stays in flight until its body ends.
+/// Rust has no external cancellation, so this test drops the `JoinHandle` that `execute_async`
+/// returns and checks the same in-flight conditions until the body ends (ADR-0267).
+#[test]
+fn async_execution_stays_in_flight_until_body_ends_after_handle_drop() {
+    let gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let (started_tx, started_rx) = mpsc::channel::<()>();
+    let started_tx = Mutex::new(started_tx);
+    let runs = Arc::new(AtomicUsize::new(0));
+    let body_runs = runs.clone();
+    let body_gate = gate.clone();
+    let command = AsyncRelayCommand::new(move |_token| {
+        body_runs.fetch_add(1, Ordering::SeqCst);
+        let _ = started_tx.lock().unwrap().send(());
+        let (lock, released) = &*body_gate;
+        let mut done = lock.lock().unwrap();
+        while !*done {
+            done = released.wait(done).unwrap();
+        }
+        Ok(())
     });
+    let fired = Arc::new(AtomicUsize::new(0));
+    let fired_in_subscriber = fired.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        fired_in_subscriber.fetch_add(1, Ordering::SeqCst);
+    });
+
+    drop(command.execute_async());
+    started_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the body must start");
+
+    assert!(command.is_executing(), "in flight while the body runs");
+    assert!(
+        !command.can_execute(),
+        "a second execution is gated while in flight"
+    );
+    command.execute_async().join().unwrap().unwrap();
+    assert_eq!(
+        runs.load(Ordering::SeqCst),
+        1,
+        "a second execution starts no body"
+    );
+
+    {
+        let (lock, released) = &*gate;
+        *lock.lock().unwrap() = true;
+        released.notify_all();
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while command.is_executing() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    assert!(
+        !command.is_executing(),
+        "the flag clears after the body has ended"
+    );
+    assert!(
+        command.can_execute(),
+        "a further execution is admitted after the body ends"
+    );
+    assert_eq!(
+        fired.load(Ordering::SeqCst),
+        2,
+        "one notification at start and one at completion"
+    );
+}
+
+/// CMD-023 — a failing start observer does not cancel the run (AsyncRelayCommand).
+/// The first start notification panics; the hub isolates that handler, so the task runs once,
+/// the handle joins without error, and the second handler sees both notifications (ADR-0276).
+#[test]
+fn async_relay_failing_start_observer_does_not_cancel_the_run() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let task_runs = runs.clone();
+    let command = AsyncRelayCommand::builder()
+        .task(move |_| {
+            task_runs.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .build();
+    let failing = Arc::new(AtomicBool::new(true));
+    let notified = Arc::new(AtomicUsize::new(0));
+    let failing_handler = failing.clone();
+    let _a = command.can_execute_changed().subscribe(move |_| {
+        if failing_handler.swap(false, Ordering::SeqCst) {
+            panic!("start observer failed");
+        }
+    });
+    let counted = notified.clone();
+    let _b = command.can_execute_changed().subscribe(move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+    });
+
+    command.execute_async().join().unwrap().unwrap();
+
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
+    assert!(!command.is_executing());
+    assert_eq!(notified.load(Ordering::SeqCst), 2);
 }

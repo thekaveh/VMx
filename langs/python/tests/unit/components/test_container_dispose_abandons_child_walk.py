@@ -46,7 +46,7 @@ class _Setup:
     def __init__(self, kind: str) -> None:
         self.background = _QueueScheduler()
         dispatcher = RxDispatcher(ImmediateScheduler(), self.background)  # type: ignore[arg-type]
-        hub: MessageHub[object] = MessageHub()
+        hub: MessageHub = MessageHub()
         self.statuses: list[ConstructionStatus] = []
         hub.messages.subscribe(self._record)
         child = ComponentVM(name="B", hint="", hub=hub, dispatcher=dispatcher, background=True)

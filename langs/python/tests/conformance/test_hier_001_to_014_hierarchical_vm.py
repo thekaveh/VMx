@@ -646,3 +646,180 @@ def test_hier_014_modeled_crud_commands_composition() -> None:
         (TreeStructureChange.REMOVED, created)
     ], "a Removed TreeStructureChangedMessage is published"
     assert tree_msgs[0].sender is root
+
+
+# ---------------------------------------------------------------------------
+# HIER-049 — Structure messages follow the order of the tree changes
+# ---------------------------------------------------------------------------
+
+
+def _record_structure_and_parent(
+    hub: MessageHub[Any],
+    receiver: MyNode,
+    child: MyNode,
+    child_hub: MessageHub[Any] | None = None,
+) -> tuple[list[TreeStructureChangedMessage], list[PropertyChangedMessage[Any]]]:
+    structure: list[TreeStructureChangedMessage] = []
+    parents: list[PropertyChangedMessage[Any]] = []
+
+    def on_structure(m: object) -> None:
+        if isinstance(m, TreeStructureChangedMessage) and m.sender is receiver:
+            structure.append(m)
+
+    def on_parent(m: object) -> None:
+        if (
+            isinstance(m, PropertyChangedMessage)
+            and m.property_name == "parent"
+            and m.sender is child
+        ):
+            parents.append(m)
+
+    hub.messages.subscribe(on_next=on_structure)
+    (child_hub or hub).messages.subscribe(on_next=on_parent)
+    return structure, parents
+
+
+def _apply_structure(mirror: list[str], structure: list[TreeStructureChangedMessage]) -> None:
+    for m in structure:
+        if m.change is TreeStructureChange.ADDED:
+            mirror.insert(m.index, m.affected.name)
+        elif m.change is TreeStructureChange.REMOVED:
+            del mirror[m.index]
+        else:
+            mirror.append(m.affected.name)
+
+
+def _describe(structure: list[TreeStructureChangedMessage]) -> str:
+    return str([(m.change.name, m.affected.name, m.index) for m in structure])
+
+
+@pytest.mark.conformance("HIER-049")
+def test_hier_049_add_case_parent_subscriber_removes_the_child() -> None:
+    """HIER-049: a Parent subscriber that removes the child during AddChild leaves the
+    structure messages in commit order, the mirror equals Children, and each call sent
+    one structure message and one Parent message."""
+    hub = make_hub()
+    root = MyNode(hub=hub, name="root")
+    kid = MyNode(hub=hub, name="kid")
+    structure, parents = _record_structure_and_parent(hub, root, kid)
+    hub.messages.subscribe(
+        on_next=lambda m: (
+            root.remove_child(kid)
+            if isinstance(m, PropertyChangedMessage)
+            and m.property_name == "parent"
+            and m.sender is kid
+            and kid.parent is root
+            else None
+        )
+    )
+    mirror = [c.name for c in root.children]
+
+    root.add_child(kid)
+
+    assert [(m.change, m.affected.name, m.index) for m in structure] == [
+        (TreeStructureChange.ADDED, "kid", 0),
+        (TreeStructureChange.REMOVED, "kid", 0),
+    ], _describe(structure)
+    _apply_structure(mirror, structure)
+    assert mirror == [c.name for c in root.children]
+    assert len(parents) == 2, "two structural calls, each with one Parent message"
+
+
+@pytest.mark.conformance("HIER-049")
+def test_hier_049_remove_case_parent_subscriber_adds_a_node() -> None:
+    """HIER-049: a Parent subscriber that adds a node during RemoveChild leaves the
+    mirror equal to Children, with the removal published before the addition."""
+    hub = make_hub()
+    root = MyNode(hub=hub, name="root")
+    a, b, c, d = (MyNode(hub=hub, name=n) for n in "abcd")
+    for node in (a, b, c):
+        root.add_child(node)
+    structure, parents = _record_structure_and_parent(hub, root, a)
+    hub.messages.subscribe(
+        on_next=lambda m: (
+            root.add_child(d)
+            if isinstance(m, PropertyChangedMessage)
+            and m.property_name == "parent"
+            and m.sender is a
+            and a.parent is None
+            else None
+        )
+    )
+    mirror = [n.name for n in root.children]
+
+    root.remove_child(a)
+
+    assert [(m.change, m.affected.name, m.index) for m in structure] == [
+        (TreeStructureChange.REMOVED, "a", 0),
+        (TreeStructureChange.ADDED, "d", 2),
+    ], _describe(structure)
+    _apply_structure(mirror, structure)
+    assert mirror == [n.name for n in root.children]
+    assert len(parents) == 1, "one structural call moved the child out"
+
+
+@pytest.mark.conformance("HIER-049")
+def test_hier_049_reparent_case_parent_subscriber_adds_to_the_receiver() -> None:
+    """HIER-049: a Parent subscriber that adds a node to the receiver during
+    ReparentChild leaves the mirror equal to Children, with the reparent published first."""
+    hub = make_hub()
+    old = MyNode(hub=hub, name="old")
+    new = MyNode(hub=hub, name="new")
+    x = MyNode(hub=hub, name="x")
+    e = MyNode(hub=hub, name="e")
+    old.add_child(x)
+    structure, parents = _record_structure_and_parent(hub, new, x)
+    hub.messages.subscribe(
+        on_next=lambda m: (
+            new.add_child(e)
+            if isinstance(m, PropertyChangedMessage)
+            and m.property_name == "parent"
+            and m.sender is x
+            and x.parent is new
+            and e.parent is None
+            else None
+        )
+    )
+    mirror = [n.name for n in new.children]
+
+    new.reparent_child(x)
+
+    assert [(m.change, m.affected.name, m.index) for m in structure] == [
+        (TreeStructureChange.REPARENTED, "x", -1),
+        (TreeStructureChange.ADDED, "e", 1),
+    ], _describe(structure)
+    _apply_structure(mirror, structure)
+    assert mirror == [n.name for n in new.children]
+    assert len(parents) == 1, "one structural call moved the child in"
+
+
+@pytest.mark.conformance("HIER-049")
+def test_hier_049_add_case_with_the_child_on_a_second_hub() -> None:
+    """HIER-049: the add case holds when the child publishes on its own hub, because
+    the receiver's structure message is delivered before the child's hub sees anything."""
+    parent_hub = make_hub()
+    child_hub = make_hub()
+    root = MyNode(hub=parent_hub, name="root")
+    kid = MyNode(hub=child_hub, name="kid")
+    structure, parents = _record_structure_and_parent(parent_hub, root, kid, child_hub)
+    child_hub.messages.subscribe(
+        on_next=lambda m: (
+            root.remove_child(kid)
+            if isinstance(m, PropertyChangedMessage)
+            and m.property_name == "parent"
+            and m.sender is kid
+            and kid.parent is root
+            else None
+        )
+    )
+    mirror = [n.name for n in root.children]
+
+    root.add_child(kid)
+
+    assert [(m.change, m.affected.name, m.index) for m in structure] == [
+        (TreeStructureChange.ADDED, "kid", 0),
+        (TreeStructureChange.REMOVED, "kid", 0),
+    ], _describe(structure)
+    _apply_structure(mirror, structure)
+    assert mirror == [n.name for n in root.children]
+    assert len(parents) == 2, "two structural calls, each with one Parent message"

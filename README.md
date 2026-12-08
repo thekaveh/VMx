@@ -338,6 +338,9 @@ python3 tools/check-conformance-coverage.py
 
 ### 7.1 Documentation map
 
+The guide pages are published as the [documentation
+site](https://thekaveh.github.io/VMx/).
+
 The [documentation landing page](docs/content/index.md) links the installation,
 quickstart, architecture, core-concepts, and integration guides. The other
 guide sections are [framework primitives](docs/content/primitives/index.md),

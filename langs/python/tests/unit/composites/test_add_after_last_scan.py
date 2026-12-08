@@ -60,7 +60,7 @@ class _Queue:
 class _Harness:
     fg: _Queue
     bg: _Queue
-    hub: MessageHub[object]
+    hub: MessageHub
     dispatcher: RxDispatcher
     root: Any
     statuses: list[str] = field(default_factory=list)
@@ -73,7 +73,7 @@ class _Harness:
 def _create(kind: str, select: Callable[[_Harness], None] | None = None) -> _Harness:
     fg, bg = _Queue(), _Queue()
     dispatcher = RxDispatcher(fg, bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     anchor = ComponentVMBuilder().name("anchor").services(hub, dispatcher).background(True).build()
     holder: list[_Harness] = []
 
@@ -321,7 +321,7 @@ def test_lifecycle_predicates_are_false_while_the_commit_is_unpublished(kind: st
 
 @pytest.mark.parametrize("kind", ["component", "composite", "group"])
 def test_a_constructed_subscriber_sees_a_completed_construct(kind: str) -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     fg, bg = _Queue(), _Queue()
     dispatcher = RxDispatcher(fg, bg)  # type: ignore[arg-type]
 

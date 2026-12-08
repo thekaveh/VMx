@@ -49,7 +49,7 @@ def test_population_rollback_destructs_a_child_that_settles_during_compensation(
     kind: str,
 ) -> None:
     bg = _Queue()
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
     child = ComponentVMBuilder().name("c").services(hub, dispatcher).background(True).build()
     blocker = (

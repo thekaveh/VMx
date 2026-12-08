@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.Reactive.Concurrency;
-using System.Reactive.Disposables;
 using FluentAssertions;
 using VMx.Components;
 using VMx.Composites;
@@ -21,48 +19,6 @@ namespace VMx.Conformance.Tests;
 /// </summary>
 public class COMP_054_GRP_017_BackgroundRollbackCompensation_Tests
 {
-    /// <summary>Queues background work; the foreground runs inline.</summary>
-    private sealed class QueueDispatcher : IDispatcher, IScheduler
-    {
-        private readonly object _gate = new();
-        private readonly List<Action> _work = new();
-
-        public IScheduler Foreground => ImmediateScheduler.Instance;
-        public IScheduler Background => this;
-        public DateTimeOffset Now => DateTimeOffset.UtcNow;
-
-        public IDisposable Schedule<TState>(TState state, Func<IScheduler, TState, IDisposable> action)
-        {
-            lock (_gate) _work.Add(() => action(this, state));
-            return Disposable.Empty;
-        }
-
-        public IDisposable Schedule<TState>(
-            TState state, TimeSpan dueTime, Func<IScheduler, TState, IDisposable> action)
-            => Schedule(state, action);
-
-        public IDisposable Schedule<TState>(
-            TState state, DateTimeOffset dueTime, Func<IScheduler, TState, IDisposable> action)
-            => Schedule(state, action);
-
-        public void RunAll()
-        {
-            while (true)
-            {
-                Action work;
-                lock (_gate)
-                {
-                    if (_work.Count == 0) return;
-                    work = _work[0];
-                    _work.RemoveAt(0);
-                }
-                // A background hook that a disposal superseded may throw here.
-                try { work(); }
-                catch (InvalidOperationException) { }
-            }
-        }
-    }
-
     private static ComponentVM Child(IMessageHub hub, IDispatcher dispatcher, string name, bool background)
         => ComponentVM.Builder().Name(name).Services(hub, dispatcher).Background(background).Build();
 
@@ -97,7 +53,7 @@ public class COMP_054_GRP_017_BackgroundRollbackCompensation_Tests
         where TContainer : class, IList<ComponentVM>, IComponentVM
     {
         var hub = new TestHub();
-        var dispatcher = new QueueDispatcher();
+        var dispatcher = new QueueDispatcher(ignore: e => e is InvalidOperationException);
         var container = build(hub, dispatcher);
         var slot = Child(hub, dispatcher, "slot", background: false);
         if (constructing)

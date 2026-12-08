@@ -10,98 +10,140 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `TokenPagedComposition` accepts an optional `cleanupItem` option. The pager calls it once for each item it releases: a displaced item, a fetched item it does not commit, and a held item at `dispose()` (spec 21 §6.2, ADR-0301, `COL-079`..`COL-081`, #1627).
+
+- `ARES-001` tests assert the construction hint (ADR-0296, #1589). This flavor already behaved this way.
+
+- `CMD-024` conformance test: a raising predicate makes `CanExecute` return `false` (ADR-0293).
+
+- `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
+
+- `NOTIF-024` conformance test: a `Post` from inside a `Pending` subscriber returns before its snapshot is delivered (#1877).
+
+- `EXP-009` conformance test: a failing change subscriber does not stop the expansion command triggers (ADR-0275).
+
+- `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
+
+- `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
+
+- `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
+
 - `ForwardingVMBase` is exported from the root. It is the shared base of
   `ForwardingComponentVM` and `ForwardingCompositeVM`, and it defines their
   eleven construction, destruction, reconstruction and selection forwarders
   once (#2452). The base derives from `ComponentVMBase`, so both decorators
   stay in that chain, and their behavior does not change.
+
 - Root exports for the public types that the declarations use (#1888).
   `ContainerRollbackError` is now exported as a class (spec/06 §4.2, ADR-0218),
   so a caller can catch it with `instanceof`. `FieldValidator`, `ModelValidator`,
   `ModelEquals` and `AsyncTask` are exported as types. Before, the declarations
   named them but the root did not export them.
+
 - `HIER-045` conformance tests (ADR-0258, #1919). An eager `HierarchicalVM`
   skips a disposed child in `construct()` and `reconstruct()`, and the live
   sibling is constructed. TypeScript already behaved this way, so the test
   passes with no source change.
+
 - `find` has a type-guard overload (#1984). With a predicate of the form
   `(vm) => vm is T`, `find` returns `T | null`, so the caller reads the subclass
   members without an `as` cast. The boolean overload and the run-time result
   are unchanged.
+
 - `ARES-013` conformance tests (ADR-0228, #671). A discard-mode retry
   cancelled from a value-less `Error` restores that `Error`.
+
 - `AGG-008` conformance tests (ADR-0224, ADR-0226, #1324). A refused
   `construct()` or `reconstruct()` disposes the fresh candidate and keeps the
   owned candidate's status and parent. TypeScript already behaved this way.
+
 - `COL-072`, `FWD-006` and `CMDD-019` conformance tests (ADR-0220, ADR-0221,
   ADR-0222). `FWD-006` covers the #1352 fix below. TypeScript already met
   `COL-072` and `CMDD-019`: rxjs reports a failing collection subscriber and
   the mutation continues, and a disposed wrapper notifies its own subscribers
   once.
+
 - `DelayedTask`: a disposable helper that holds at most one delayed action on an
   injected scheduler. `schedule` replaces a pending action and restarts its
   delay, `cancel` stops it, `isPending` reports it, and disposal cancels it
   (ADR-0219, spec/11 §6.3, `DLY-001`..`DLY-005`, #670).
+
 - `COMP-053` conformance tests (ADR-0218, #1312). The selector receives the
   live membership. This flavor already behaved this way.
+
 - `COMP-040` tests now assert that the rollback error carries the original and
   the first compensation failure (ADR-0218, #1305). This flavor already
   behaved this way.
+
 - `COMP-048` and `GRP-016` conformance tests (ADR-0187, #1314). A container
   membership change during another open membership transaction fails at once
   and changes nothing. TypeScript already behaved this way.
+
 - `ModeledCrudCommandsOptions.currentChanged`, an optional observable
   (#1346, ADR-0049, spec/04 §4.2). The helper wires it as a trigger on the
   Update and Delete commands, so their `canExecuteChanged` fires when the
   selection changes. `dispose()` releases the trigger subscriptions. A helper
   built without the trigger behaves as before. Spec/06 §7 now lists all five
   flavors as accepting the trigger.
+
 - `ForwardingCompositeVM` extends `ComponentVMBase`, so `CompositeVM.add` and
   `GroupVM.add` accept it (#1272, ADR-0213). It shares the ownership identity
   of the wrapped composite: adding it removes the wrapped composite from its
   previous container, and selection and current flags reach the wrapped
   composite (`FWD-004`). The inherited `own()` and `ownMember()` register on
   the wrapped composite (`FWD-005`).
+
 - `ForwardingCompositeVM.wrappedBase` returns the wrapped composite. The
   existing `ForwardingComponentVM.wrappedBase` is now documented. The wrapped
   VM sends every hub message a decorator causes, and `@thekaveh/vmx-react`
   `useVm` uses this getter to re-render a component bound to a decorator
   (#1350).
+
 - `UTIL-004` conformance tests (#1435, ADR-0212). `walk`, the expanded walk
   and `find` report invalid children-factory output as a recoverable error,
   assign no parent and retry the factory on the next walk; `find` returns a
   match that it reaches before the failing node. TypeScript already behaved
   this way.
+
 - `DPROP-013`, `SRCH-009`, `CMD-021`, `COL-069` and `AGCH-011` conformance
   tests, and a stronger `HUB-007` test (ADR-0191, ADR-0192, #1304, #1310,
   #1311). A failing subscriber does not stop the delivery to the other
   subscribers or detach a subscription, and the subscribers of one
   `AggregateChangeStream` envelope receive it in subscription order.
   TypeScript already behaved this way.
+
 - `NOTIF-020` conformance tests (#1476, ADR-0197). A `pending` subscription
   made after hub disposal receives completion only. TypeScript already behaved
   this way.
+
 - `COMP-049` conformance tests (ADR-0190, #1351). A container whose disposal is
   requested during a change sends no hub message for it. TypeScript already
   behaved this way.
+
 - `COL-071` and `AGCH-012` conformance tests (ADR-0214). A duplicate
   `ObservableDictionary.add` already threw `Error` and changed nothing.
   TypeScript runs on one thread, so `AGCH-012` needs no code change.
+
 - `markSchedulerCancelled(scheduler)` (ADR-0200, #1481). A custom scheduler
   that cancels its queued work calls it before it unsubscribes, so VMx runs no
   hook and publishes no status for that work.
+
 - `COMP-050`, `COMP-051`, `COMP-052` and `LIFE-022` conformance tests
   (ADR-0188, ADR-0189).
+
 - `CMD-020`, `CMDD-018` and `FORM-043` conformance tests (ADR-0195,
   ADR-0196, #1327). TypeScript already behaved this way.
+
 - `COL-067` conformance tests (#1176, ADR-0177). An `ObservableDictionary`
   mutation changes the entries and `size` first. Then it updates each key view
   that changes, emits the dictionary events and sends the hub message. The
   order of the two key-view notifications is not specified. TypeScript already
   behaved this way.
+
 - `COL-066` conformance tests: a failing local collection subscriber does not
   suppress the hub `CollectionChangedMessage` (#1051, ADR-0171). TypeScript
   already behaved this way.
+
 - `TreeSelection<TVM>`, an opt-in helper that keeps one current node per
   `HierarchicalVM` tree (#667, ADR-0164, HIER-033..HIER-040). Construct it on
   a root node. It exposes `current`, `canSelect(node)`, `select(node)`,
@@ -114,11 +156,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   inside the tree. It never reads `children`, publishes nothing to a hub, and
   never changes a node. The owning VM forwards `currentChanged` to its own
   property notification.
+
 - `isTreeStructureChanged(message, { sender?, change? })`, a fourth raw-message
   predicate (#666, ADR-0163). It narrows to `TreeStructureChangedMessage` and
   works directly with `Array.filter` and RxJS `filter`. It classifies by shape
   as well as by class, so a tree message from a second copy of the package
   still matches.
+
 - `ComponentVMBase._transitionChildren(children, construct, after?)` is now
   supported API, and `ComponentVMBase.ownMember(member)` is new (#661,
   ADR-0162, LIFE-016..LIFE-020). A leaf VM calls `_transitionChildren` from its
@@ -130,24 +174,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   disposes, in registration order, before the VM publishes `Disposed`; the
   first member failure is thrown after the whole teardown. The container-only
   `joined` parameter moved to an internal method.
+
 - `ExpandableState.expandCommand`, `collapseCommand` and
   `toggleExpansionCommand` (#660, ADR-0159, EXP-006..008). Each command's
   predicate is the matching `can*` check, its task calls the verb, and its
   `canExecuteChanged` fires on every expansion change. The helper builds each
   command on first read and owns it: `dispose()` disposes the commands, which
   are then inert. An owner re-exports a command instead of building one.
+
 - `whenPropertyChanged` accepts an array of property names:
   `whenPropertyChanged(hub, chart, ["plot", "range"])` emits each message from
   `chart` whose property name is any of the names. It makes one hub
   subscription and emits each matching message once, in hub order. An empty
   array throws `RangeError`. A single string behaves as before (spec/03 §7.2,
   ADR-0160, #664).
+
 - The raw constructors default `hint` to `""`, as the builders do (spec/10
   §4): `ComponentVMBase`, `ComponentVMOf`, `ReadonlyComponentVMOf`,
   `CompositeVMBase`, `CompositeVM`, `CompositeVMOf`, `GroupVM`, and
   `AggregateVM1` to `AggregateVM6`. `ComponentVMOf` and `ReadonlyComponentVMOf`
   also default `modeledHinter` to a hinter that returns `""`. A subclass no
   longer passes `hint: ""` through `super(...)` (#663).
+
 - An opt-in reverse child order for container teardown (ADR-0161, #662).
   `GroupVM`, `CompositeVM` and `CompositeVMOf` builders gain
   `.destructOrder(order)`, and `GroupVM.create` and `CompositeVM.create` accept
@@ -158,6 +206,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   GRP-014 and COMP-046.
 
 ### Changed
+
+- `clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` no longer raises a local `Reset`, publishes a hub `Reset` or dirties a batch (ADR-0292, #1781).
+
+- A `TokenPagedComposition` load whose page is empty no longer publishes a `Reset` collection event. It still publishes the `items`, `currentToken` and `hasMore` notifications and re-signals both commands (ADR-0287, spec/21 §6.2, `COL-078`, #2310).
+
+- `COMP-057`: a disposed composite or group refuses membership changes (ADR-0285, #1800).
+
+- Structural calls send the receiver's `TreeStructureChangedMessage` before the moved child's `Parent` message, so a change made by a `Parent` subscriber is published after the call's own structure message (ADR-0284, `HIER-049`, #1908). Counts and values are unchanged.
+
+- Document that the caller owns `TokenPagedComposition` items; the pager never disposes them (ADR-0273, `COL-077`). No behavior change.
 
 - The five built-in commands of `ComponentVMBase` (`selectCommand`, `deselectCommand`,
   `selectNextCommand`, `selectPreviousCommand` and `reconstructCommand`) are built on
@@ -253,11 +311,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   that passed before still passes. `$id` and `$schema-version` are unchanged,
   and `parseConsumerConformance` still rejects duplicate IDs.
 
-- `RelayCommand` and `RelayCommandOf<T>` delegate to one internal class
-  (#1887). A subclass that overrides `canExecute` or `raiseCanExecuteChanged`
-  no longer changes `execute` or the trigger wiring, because the public
-  methods call the shared core directly. A subclass that only adds members is
-  unaffected.
+- `CMD-021` disposal step and `NOTIF-023` conformance tests (#1847).
 
 ### Deprecated
 
@@ -277,6 +331,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   tracked with #690 (#1891).
 
 ### Fixed
+
+- A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`). A null projected child fails with the null-child error.
+
+- A confirmed modeled-CRUD Update or Delete runs only on the item current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
+
+- A modeled leaf's setter prepares the hint, commits `Model` and `ModeledHint` together, then notifies. A failing hinter changes nothing, and a nested assignment supersedes the outer hint notification and callback (ADR-0282, `CVM-013`, #1879).
+
+- Batch attachment: a structural root that gains a parent hands its parked items to the new structural root, and a resent parked instance is reported once (ADR-0281, `HIER-047`, `HIER-048`, #1880).
 
 - `walk`, `walkExpanded` and `find` close the child iterators they still hold when
   they stop early (a `find` match, a broken-off `for...of`) or when a child
@@ -672,11 +734,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   If a `keys2` subscriber changes the entries, `keys1` then lists only the keys
   that the entries use.
 
-- The locked ESLint dependency graph now uses `minimatch` 11.0.10 through an
-  `overrides` entry. This removes the glob-pattern denial-of-service advisories
-  GHSA-g3hv-75wg-m249 and GHSA-cf2h-pxjq-68xw (#2413). ESLint and
-  typescript-eslint still declare `minimatch` `^10`, and no 10.x release has the
-  fix.
+- The locked development dependency graph uses `minimatch` 11.0.10, which removes the
+  glob-pattern denial-of-service advisories GHSA-g3hv-75wg-m249 and
+  GHSA-cf2h-pxjq-68xw (#2413). ESLint 10.15.0 and typescript-eslint 8.73.0
+  declare `minimatch` `^11`, so no `overrides` entry is needed (#1389).
 
 - `CompositeVM` and `GroupVM` `add`, `insert` and `setAt` throw
   `Error("child must not be null")` for a `null` or `undefined` child and
@@ -871,6 +932,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a `TypeError` from `own()`. The error message, which container membership
   also uses, now names both uses.
 
+- A nested structural call during a `GroupVM` or `CompositeVM` publication is
+  refused. Every structural mutator (`add`, `insert`, index replacement, `remove`,
+  `removeAt`, `clear`, `move`) holds the membership transaction through its
+  publication, and a call on the same container from a `collectionChanged`
+  subscriber fails with "Container membership transaction is already in progress"
+  before it changes anything. Before, the group's `remove`, `removeAt`, `clear` and
+  `move`, and the composite's `move`, let the nested change through, so the hub
+  received it ahead of the outer change. A batch's `Reset` is raised under the
+  transaction too, and waits for an open transaction to end (ADR-0264, ADR-0266,
+  #1915, `GRP-018`, `COMP-055`).
+
 ### Documentation
 
 - The Vue recipe's `useVm` notifies watchers once per hub message. Before, a
@@ -1031,7 +1103,7 @@ this package contains every change listed below for them.
   `hub` inputs. Both run in the integration-recipes fixture against pinned
   `svelte` 5.57.1 (#343).
 
-## [3.24.0] — 2026-07-25
+## [3.24.0] — source version of 2026-07-25, not tagged
 
 ### Added
 
@@ -1064,7 +1136,7 @@ this package contains every change listed below for them.
 - The locked ESLint dependency graph now uses `brace-expansion` 5.0.8, removing
   the unbounded-expansion denial-of-service advisory.
 
-## [3.23.1] — 2026-07-23
+## [3.23.1] — source version of 2026-07-23, not tagged
 
 ### Changed
 
@@ -1141,7 +1213,7 @@ this package contains every change listed below for them.
   both key axes, so differently typed primitives and distinct object or symbol
   identities cannot collide through string coercion (COL-010, ADR-0111).
 
-## [3.23.0] — 2026-07-14
+## [3.23.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 
@@ -1151,7 +1223,7 @@ Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
   rethrowing the first failure, so one faulty child or subclass hook cannot
   strand siblings, commands, resources, or streams (LIFE-013, ADR-0108).
 
-## [3.22.0] — 2026-07-14
+## [3.22.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 
@@ -1175,7 +1247,7 @@ Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 - `NotificationHub` serializes reentrant pending snapshots in mutation order
   and gives late subscribers one current snapshot without queued history.
 
-## [3.21.1] — 2026-07-14
+## [3.21.1] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 
@@ -1188,7 +1260,7 @@ Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 - `ForwardingCompositeVM` delegates hub, parent selection, snapshots,
   membership subscriptions, and moves in addition to the existing surface.
 
-## [3.21.0] — 2026-07-12
+## [3.21.0] — source version of 2026-07-12, not tagged
 
 Continues to implement `spec-v3.20.0` with 391/391 library conformance IDs.
 
@@ -1209,7 +1281,7 @@ Continues to implement `spec-v3.20.0` with 391/391 library conformance IDs.
   it supports a one-time token bootstrap followed by npm trusted publishing,
   public-registry polling, provenance verification, and GitHub release notes.
 
-## [3.20.0] — 2026-07-12
+## [3.20.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.20.0` and keeps TypeScript at full library parity: 391/391
 conformance IDs covered.
@@ -1226,7 +1298,7 @@ conformance IDs covered.
   keeps the accepted value visible, and acquisition-based cleanup releases
   discarded, replaced, stale, and terminal values exactly once.
 
-## [3.19.0] — 2026-07-12
+## [3.19.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.19.0` and keeps TypeScript at full library parity: 380/380
 conformance IDs covered.
@@ -1243,7 +1315,7 @@ conformance IDs covered.
   cancel only the helper-owned subscription on disposal. The VMX-093
   snapshot-only warning is removed.
 
-## [3.18.0] — 2026-07-12
+## [3.18.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.18.0` and keeps TypeScript at full library parity: 373/373
 conformance IDs covered.
@@ -1264,7 +1336,7 @@ conformance IDs covered.
   batches coalesce aggregate output, and idempotent disposal detaches only
   aggregate-owned subscriptions without owning source items.
 
-## [3.17.0] — 2026-07-12
+## [3.17.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.17.0` and keeps TypeScript at full library parity: 363/363
 conformance IDs covered.
@@ -1282,7 +1354,7 @@ conformance IDs covered.
 - Key lookup and present-key upsert use the captured-key index; item lifecycle
   remains caller-owned and external transactions still defer only hub delivery.
 
-## [3.16.0] — 2026-07-12
+## [3.16.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.16.0` and keeps TypeScript at full library parity: 354/354
 conformance IDs covered.
@@ -1302,7 +1374,7 @@ conformance IDs covered.
 - Empty clear, empty-to-empty replacement, and same-index move no-ops are
   notification-free; serviced mutations never acquire item lifecycle ownership.
 
-## [3.15.0] — 2026-07-11
+## [3.15.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.15.0` and keeps TypeScript at full library parity: 346/346
 conformance IDs covered.
@@ -1315,7 +1387,7 @@ conformance IDs covered.
   handle. Re-entrant ordering, batching, disposal, and subscriber failure
   behavior follow the existing hub contract (`SUBV-001..004`, ADR-0095).
 
-## [3.14.0] — 2026-07-11
+## [3.14.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.14.0` and keeps TypeScript at full library parity: 342/342
 conformance IDs covered.
@@ -1331,7 +1403,7 @@ conformance IDs covered.
   compose with `Array.filter`, RxJS `filter`, and the existing higher-level
   message helpers without changing message semantics (ADR-0094).
 
-## [3.13.0] — 2026-07-11
+## [3.13.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.13.0` and keeps TypeScript at full library parity: 342/342
 conformance IDs covered.
@@ -1343,7 +1415,7 @@ conformance IDs covered.
   hinter, and callback work, and emits one ordinary `"model"` hub/local pair
   (`CVM-010`, ADR-0093).
 
-## [3.12.0] — 2026-07-11
+## [3.12.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.12.0` and keeps TypeScript at full library parity: 341/341
 conformance IDs covered.
@@ -1358,7 +1430,7 @@ conformance IDs covered.
   distinct equality-equal candidate is retained silently instead of replacing
   the live model and rerunning validators.
 
-## [3.11.0] — 2026-07-11
+## [3.11.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.11.0` and keeps TypeScript at full library parity: 340/340
 conformance IDs covered.
@@ -1369,7 +1441,7 @@ conformance IDs covered.
   retained-state, hinting, validation, command-state, callback, or notification
   work after disposal (`DISP-014`, ADR-0091).
 
-## [3.10.0] — 2026-07-10
+## [3.10.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.10.0` and keeps TypeScript at full library parity: 339/339
 conformance IDs covered.
@@ -1380,7 +1452,7 @@ conformance IDs covered.
 - `ComponentVMBase.own(...)` registers functions, disposables, or subscriptions
   for exactly-once LIFO terminal cleanup (`DISP-007..013`).
 
-## [3.9.0] — 2026-07-10
+## [3.9.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.9.0` and keeps TypeScript at full library parity: 332/332
 conformance IDs covered.
@@ -1390,7 +1462,7 @@ conformance IDs covered.
 - `ObservableList.replaceAll(...)` snapshots iterable input and emits one Reset
   plus cardinality-dependent `Count` (`COL-040..047`).
 
-## [3.8.0] — 2026-07-10
+## [3.8.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.8.0` and keeps TypeScript at full library parity: 324/324
 conformance IDs covered.
@@ -1401,7 +1473,7 @@ conformance IDs covered.
   non-replacing deduplication, park/reject orphan policy, structured rejection
   results, and root-owned disposal cleanup (`HIER-023..030`).
 
-## [3.7.0] — 2026-07-10
+## [3.7.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.7.0` and keeps TypeScript at full library parity: 316/316
 conformance IDs covered.
@@ -1412,7 +1484,7 @@ conformance IDs covered.
   including independent snapshots, revalidation, deterministic race semantics,
   and existing approval error routing (`FORM-024..029`).
 
-## [3.6.0] — 2026-07-10
+## [3.6.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.6.0` and keeps TypeScript at full library parity: 310/310
 conformance IDs covered.
@@ -1431,7 +1503,7 @@ conformance IDs covered.
   `snapshotter`/`equals` escape hatch. Custom snapshotter errors remain
   unchanged (#102).
 
-## [3.5.0] — 2026-07-10
+## [3.5.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.5.0` and keeps TypeScript at full library parity: 304/304
 conformance IDs covered.
@@ -1445,7 +1517,7 @@ conformance IDs covered.
 - The React collection adapter now accepts both groups and composites without
   casts.
 
-## [3.4.0] — 2026-07-10
+## [3.4.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.4.0` and keeps TypeScript at full library parity: 296/296
 conformance IDs covered.
@@ -1458,7 +1530,7 @@ conformance IDs covered.
 - A public disposal-surface inventory documenting completion, owned teardown,
   post-dispose behavior, and second-call behavior.
 
-## [3.3.0] — 2026-07-10
+## [3.3.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.3.0` and keeps TypeScript at full library parity: 290/290
 conformance IDs covered.
@@ -1475,7 +1547,7 @@ conformance IDs covered.
   Showcase setters now use the shared helper after equality checks and
   assignment.
 
-## [3.2.0] — 2026-07-10
+## [3.2.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.2.0` and keeps TypeScript at full library parity: 287/287
 conformance IDs covered.
@@ -1492,7 +1564,7 @@ conformance IDs covered.
 - `NullMessageHub` executes transaction callbacks while continuing to publish
   nothing.
 
-## [3.1.0] — 2026-07-01
+## [3.1.0] — source version of 2026-07-01, not tagged
 
 Implements `spec-v3.1.0` and keeps TypeScript at full library parity: 281/281
 conformance IDs covered.
@@ -1523,7 +1595,7 @@ conformance IDs covered.
 - Removed the ineffective `MessageHub` subscriber-error diagnostic constructor
   hook; RxJS reports subscriber throws through `config.onUnhandledError`.
 
-## [3.0.0] — 2026-06-28
+## [3.0.0] — source version of 2026-06-28, not tagged
 
 The **v3 framework overhaul** — a breaking release that hardens the
 lifecycle/dispose concurrency path and reconciles the public surface across
@@ -1598,7 +1670,7 @@ composite builders, plus four ADRs capturing absorption-audit decisions.
 - ADR-0041 — Single disposable lifecycle, no two-tier bags (teaching).
 - ADR-0042 — `CompositeVMBuilder.current` + `onCurrentChanged` (behavior change).
 
-## [2.5.0] — 2026-06-10
+## [2.5.0] — source version of 2026-06-10, not tagged
 
 Implements `spec-v2.5.0` (ADR-0037).
 
@@ -1904,7 +1976,7 @@ opt-in notifications sub-package, and a localization hook.
   to match the ADR-0006 idiom mapping (`from_sources` in Python).
   Update imports.
 
-## [1.2.0] — 2026-05-23
+## [1.2.0] — source version of 2026-05-23, not tagged
 
 ### Added
 
@@ -1926,7 +1998,7 @@ opt-in notifications sub-package, and a localization hook.
 - Module docstring on `version.ts` documenting the manual-sync contract that
   the new `check-version-sync.mjs` enforces.
 
-## [1.1.0] — 2026-05-23
+## [1.1.0] — source version of 2026-05-23, not tagged
 
 Initial release. Implements all 75 conformance IDs from spec v1.1.0 with full
 parity against the C# and Python flavors.

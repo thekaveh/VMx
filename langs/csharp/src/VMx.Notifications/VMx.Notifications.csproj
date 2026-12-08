@@ -10,6 +10,15 @@
     <PackageTags>mvvm;viewmodel;reactive;notifications</PackageTags>
     <MinSpecVersion>3.30.0</MinSpecVersion>
   </PropertyGroup>
+
+  <!-- Trim and AOT analyzers for net8.0 (#1713). The pin keeps the implicit
+       ILLink entry in packages.lock.json stable across SDK patch releases. -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <KnownILLinkPack Update="Microsoft.NET.ILLink.Tasks" ILLinkPackVersion="8.0.34" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\VMx\VMx.csproj" />
   </ItemGroup>

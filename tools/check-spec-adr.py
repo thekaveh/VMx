@@ -73,10 +73,24 @@ def changed_spec_files(diff_base: str, head_sha: str) -> list[str]:
 
 
 def added_adrs(diff_base: str, head_sha: str) -> list[str]:
+    """Return the numbered ADR files added since *diff_base* under a new number.
+
+    Git reports a renamed ADR whose text changed by half or more as a delete and an
+    add. Its number already exists at the merge base, so it is not a new ADR.
+    """
     added = git(
         "diff", "--name-only", "--diff-filter=A", diff_base, head_sha, "--", "spec/ADRs/"
     ).splitlines()
-    return [path for path in added if NUMBERED_ADR.fullmatch(path)]
+    base_numbers = {
+        path[len("spec/ADRs/") :][:4]
+        for path in git("ls-tree", "-r", "--name-only", diff_base, "--", "spec/ADRs/").splitlines()
+        if NUMBERED_ADR.fullmatch(path)
+    }
+    return [
+        path
+        for path in added
+        if NUMBERED_ADR.fullmatch(path) and path[len("spec/ADRs/") :][:4] not in base_numbers
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:

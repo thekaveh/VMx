@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    Command, ConstructionStatus, ForwardingComponentVm, ForwardingCompositeVm, MessageHub,
-    NullDispatcher, SubscribeValueOptions,
+    ConstructionStatus, ForwardingComponentVm, ForwardingCompositeVm, MessageHub, NullDispatcher,
+    SubscribeValueOptions,
 };
 
 type Child = vmx::ComponentVm<&'static str>;

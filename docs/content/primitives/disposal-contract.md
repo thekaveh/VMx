@@ -129,6 +129,9 @@ model.
 - `ServicedObservableCollection` and `KeyedServicedObservableCollection` never
   own or dispose their items and do not implement VM child-collection lifecycle
   interfaces.
+- `PagedComposition` and `TokenPagedComposition` never own or dispose their items. A token
+  pager destructs only items that its own failed auto-construct operation constructed
+  (ADR-0261). The caller owns every item that the fetch returns (`COL-077`, ADR-0273).
 - Subscription and batch handles release only the registration or batch scope
   they represent.
 - `AsyncResourceVM` cancels active acquisition and releases its last accepted
@@ -168,7 +171,7 @@ flavor-specific difference.
 | `DelayedTask`                                                                  | Cancels the pending action once                                                 | Schedule and cancel are inert                                                             | The pending scheduler handle                                                                                                                                                                       | `IsPending` is false      |
 | `FilteredCompositeVM`, `ScoredFilteredCompositeVM`                             | Projection stream completes once                                                | The projection stops changing                                                             | Source subscription                                                                                                                                                                                | Frozen visible projection |
 | `PagedComposition`                                                             | Paging streams complete where exposed                                           | Paging calls are inert; page reads remain                                                 | Source subscription                                                                                                                                                                                | Page reads                |
-| `TokenPagedComposition`                                                        | Command stream completes once                                                   | Late fetch results cannot mutate or publish                                               | Load-more and refresh commands                                                                                                                                                                     | Accumulated state         |
+| `TokenPagedComposition`                                                        | Command stream completes once                                                   | Late fetch results cannot mutate or publish                                               | Load-more and refresh commands; held items through `cleanupItem`, when set                                                                                                                         | Accumulated state         |
 | Batch handles from list, composite, and group operations                       | At most one Reset at outer batch exit                                           | The handle has no other behavior                                                          | One batch depth claim                                                                                                                                                                              | —                         |
 | `AggregateChangeStream`                                                        | Output subscriptions complete once                                              | New subscriptions complete at once; membership and item changes are ignored               | Structural subscription and selected item subscriptions; never source items                                                                                                                        | —                         |
 | `DiscriminatorVM`                                                              | Active-change stream completes once                                             | Mutations are inert                                                                       | Stream subject                                                                                                                                                                                     | Reads                     |
@@ -181,7 +184,10 @@ flavor-specific difference.
 In the VM families row, a container change is a composite or group membership
 or selection change: add, insert, remove, remove by index, replace, clear,
 move, or a selection. These changes can refuse after disposal; the flavor
-exceptions below state the result in each flavor. Every other change is inert.
+exceptions below state the result in each flavor. The refusal of `add`,
+`remove`, `clear` and `move` is normative as `COMP-057` (chapter 06 §4.4).
+A refused `CompositeVMOf` projection disposes the candidates nobody owns, as `COMP-058` (chapter 06 §6) states.
+Every other change is inert.
 
 In the `AggregateChangeStream` row, a reconciliation that runs at the same
 time as disposal can hold a selected-item subscription that it staged but did
@@ -217,6 +223,10 @@ flavor unless the exceptions below say otherwise.
   registration.
 - `AggregateChangeStream<T>.Batch` throws `ObjectDisposedException` after
   disposal.
+- Disposing a command rethrows the first `CanExecuteChanged` handler failure after the
+  triggers are released. `NotificationHub` `Post`, `Resolve` and `Dispose` rethrow the
+  first `Pending` subscriber failure after the hub state is committed (chapter 03 §3.6
+  call-fed route, ADR-0278, `NOTIF-023`).
 
 ### 6.8.5.2. Python
 
@@ -242,6 +252,10 @@ flavor unless the exceptions below say otherwise.
   cancellation and late-value cleanup run on the operation loop; see
   [Ownership Rules](#683-ownership-rules).
 - `AggregateChangeStream.batch()` raises `RuntimeError` after disposal.
+- Disposing a command rethrows the first `CanExecuteChanged` handler failure after the
+  triggers are released. `NotificationHub` `post`, `resolve` and `dispose` rethrow the
+  first `Pending` subscriber failure after the hub state is committed (chapter 03 §3.6
+  call-fed route, ADR-0278, `NOTIF-023`).
 
 ### 6.8.5.3. TypeScript
 
@@ -286,9 +300,8 @@ flavor unless the exceptions below say otherwise.
   its state queue.
 - `MessageHub` releases only its pending transaction queue.
 - Commands release cancellables and one active task.
-- `NotificationHub` continuations resume `.pending`, and post returns
-  `.pending`. `NotificationVM` and `ConfirmationVM` release a timer, tick,
-  pending subscription, and commands.
+- `NotificationHub` continuations resume `.pending`, `post` returns `.pending`,
+  and `postWithoutWaiting` enqueues nothing.
 - The modal type is `BasicModalVM`; its continuations resume once.
 - `PagedComposition` finishes its property-change publisher once and releases
   the source-composite cancellable. Reads remain available. `pageSize` and

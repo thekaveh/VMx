@@ -620,6 +620,42 @@ public sealed class NotesViewVMTests
         => NoteSearch.Matches(note.Model, term);
 
     [Fact]
+    public async Task GlobalSearchVM_disposes_each_result_it_lets_go_across_fifty_searches()
+    {
+        // Fifty distinct terms: the single letters a-z (e last), and the doubled letters aa-xx.
+        var terms = Enumerable.Range(0, 26).Where(i => i != 4)
+            .Select(i => ((char)('a' + i)).ToString())
+            .Concat(Enumerable.Range(0, 24).Select(i => new string((char)('a' + i), 2)))
+            .Append("e")
+            .ToArray();
+        var repo = new InMemoryNoteRepository(SeedData.Build(), loadNotesDelay: TimeSpan.Zero);
+        var vm = BuildGlobalSearch(repo);
+
+        // Every result that appeared in Results, after any refresh, is recorded.
+        var seen = new HashSet<NoteVM>(ReferenceEqualityComparer.Instance);
+        foreach (var term in terms)
+        {
+            vm.SearchTerm = term;
+            await vm.RefreshCommand.ExecuteAsync();
+            seen.UnionWith(vm.Results);
+        }
+        var held = vm.Results.ToArray();
+        var heldSet = new HashSet<NoteVM>(held, ReferenceEqualityComparer.Instance);
+        var released = seen.Where(result => !heldSet.Contains(result)).ToArray();
+
+        Assert.NotEmpty(released);
+        Assert.NotEmpty(held);
+        Assert.All(released, result =>
+            Assert.Equal(ConstructionStatus.Disposed, result.Status));
+        Assert.All(held, result =>
+            Assert.NotEqual(ConstructionStatus.Disposed, result.Status));
+
+        vm.Dispose();
+        Assert.All(held, result =>
+            Assert.Equal(ConstructionStatus.Disposed, result.Status));
+    }
+
+    [Fact]
     public async Task GlobalSearchVM_loads_more_for_the_term_of_the_loaded_pages_after_an_unsearched_term_edit()
     {
         var repo = new HeldSearchRepository();

@@ -1450,6 +1450,70 @@ final class ContainerOwnershipTransferTests: XCTestCase {
             }
         }
     }
+
+    /// COMP-057 — a disposed composite or group refuses membership changes.
+    ///
+    /// After disposal, `add`, `remove`, `clear` and `move` are refused: no
+    /// member, order, parent link or current child changes, and no
+    /// collection message reaches the hub.
+    func testCOMP057DisposedContainerRefusesMembershipChanges() throws {
+        let hub = MessageHub()
+        func child(_ name: String) -> ComponentVM {
+            ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        }
+        let composite = CompositeVM<ComponentVMBase>(
+            name: "composite", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+        )
+        let a = child("a")
+        let b = child("b")
+        try composite.addResult(a).get()
+        try composite.addResult(b).get()
+        composite.current = a
+        let group = GroupVM<ComponentVMBase>(
+            name: "group", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+        )
+        let x = child("x")
+        let y = child("y")
+        try group.addResult(x).get()
+        try group.addResult(y).get()
+        let c = child("c")
+        let d = child("d")
+
+        composite.dispose()
+        group.dispose()
+        var messages: [CollectionChangedMessage<ComponentVMBase>] = []
+        hub.messages
+            .compactMap { $0 as? CollectionChangedMessage<ComponentVMBase> }
+            .sink { messages.append($0) }
+            .store(in: &cancellables)
+
+        if case .failure(.attachmentFailed) = composite.addResult(c) {
+            // Expected.
+        } else {
+            XCTFail("a disposed composite must refuse add")
+        }
+        XCTAssertFalse(composite.remove(a))
+        composite.clear()
+        XCTAssertThrowsError(try composite.move(from: 0, to: 1))
+        if case .failure(.attachmentFailed) = group.addResult(d) {
+            // Expected.
+        } else {
+            XCTFail("a disposed group must refuse add")
+        }
+        XCTAssertFalse(group.remove(x))
+        group.clear()
+        XCTAssertThrowsError(try group.move(from: 0, to: 1))
+
+        XCTAssertEqual(composite.count, 2)
+        XCTAssertTrue(composite.at(0) === a)
+        XCTAssertTrue(composite.at(1) === b)
+        XCTAssertEqual(group.count, 2)
+        XCTAssertTrue(group.at(0) === x)
+        XCTAssertTrue(group.at(1) === y)
+        XCTAssertNil(c._ownershipParent)
+        XCTAssertNil(d._ownershipParent)
+        XCTAssertTrue(messages.isEmpty)
+    }
 }
 
 /// A child whose construct hook runs `onConstruct` and whose destruct hook

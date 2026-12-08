@@ -8,6 +8,7 @@ on:
     branches: [main, develop]
     paths:
       - "langs/python/**"
+      - "benchmarks/python/**"
       - "examples/python/**"
       - "examples/notes-showcase-scenario.json"
       - "examples/notes-showcase-theme-scenario.json"
@@ -18,6 +19,7 @@ on:
       - "tools/tests/test_python_release_workflow.py"
       - "tools/check-conformance-coverage.py"
       - "tools/check-conformance-execution.py"
+      - "tools/conformance_markers.py"
       - "tools/check-python-package.py"
       - "tools/check-python-api.py"
   pull_request:
@@ -54,7 +56,7 @@ jobs:
 
       - name: Install uv
         id: setup-uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           python-version: ${{ matrix.python-version }}
@@ -105,6 +107,9 @@ jobs:
       - name: Mypy typing contract (bare hub forms, ADR-0231)
         run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m mypy --strict tests/typing/message_hub_default.py
 
+      - name: Mypy on the tests (mypy-tests.ini, #1944)
+        run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m mypy --config-file mypy-tests.ini tests
+
       - name: Compare the public API with the baseline
         # The rendered API depends on a few interpreter reprs, so the check
         # runs on the Python version that tools/check-python-api.py pins.
@@ -115,6 +120,10 @@ jobs:
 
       - name: Pytest
         run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m pytest --cov=vmx --cov-report=xml -v --junitxml=conformance-results.xml -o junit_family=xunit1
+
+      - name: Smoke benchmark harness
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.10'
+        run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- ../../benchmarks/python/run.py --quick --out "$RUNNER_TEMP/bench-python.json"
 
       - name: Check executed conformance evidence
         # Every library ID needs a passing executed case in pytest's own report,
@@ -179,7 +188,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           python-version: "3.12"
@@ -225,7 +234,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           python-version: "3.12"
@@ -288,7 +297,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           python-version: "3.12"
@@ -332,7 +341,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           python-version: "3.12"
@@ -372,7 +381,7 @@ jobs:
         working-directory: .
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           python-version: "3.12"

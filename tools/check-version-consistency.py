@@ -127,6 +127,17 @@ _EXTRACTOR_BOUNDARY_RE = re.compile(r"##(?:[ \t\v\f\r]|$)", re.ASCII)
 _REACT_CHANGELOG_HEADING_RE = re.compile(
     r"^## \[([^\]\s]+)\](?:\([^)\s]*\))?(?:[ \t]+.*)?$", re.ASCII
 )
+# A dated version heading; CONTRIBUTING.md §4.3 requires its release tag.
+_DATED_HEADING_RE = re.compile(r"^## \[([^\]]+)\](?: —| -) (\d{4}-\d{2}-\d{2})\s*$")
+_DATED_HEADING_CHANGELOGS = (
+    ("langs/csharp/CHANGELOG.md", "csharp", " — "),
+    ("langs/python/CHANGELOG.md", "python", " — "),
+    ("langs/typescript/CHANGELOG.md", "typescript", " — "),
+    ("langs/swift/CHANGELOG.md", "swift", " — "),
+    ("langs/rust/CHANGELOG.md", "rust", " — "),
+    ("packages/react/CHANGELOG.md", "react", " - "),
+)
+
 _COMMONMARK = MarkdownIt("commonmark")
 
 # Matches the spec column of a matrix row like "2.6.x" or "1.1.x".
@@ -614,6 +625,52 @@ def check_release_unreleased(changelog: Path, package: str = "") -> list[str]:
     return []
 
 
+_BREAKING_ENTRY_RE = re.compile(r"^\s*[-*]\s+\*\*BREAKING(?:\s*\([^)]*\))?:\*\*")
+
+
+def check_release_breaking_major(changelog: Path, release_tag: str, tags: set[str]) -> list[str]:
+    """Require a new major version for a Python release that ships a break.
+
+    The release ships every CHANGELOG section newer than the previous
+    ``python-v`` tag, up to its own version. When one of those sections holds a
+    ``**BREAKING:**`` entry, README §6.1 and ADR-0231 require a major bump, so
+    the release must not keep the previous tag's major version.
+    """
+    release = _tag_version(release_tag)
+    if not release:
+        return []
+    earlier = [
+        version
+        for version in (_tag_version(tag) for tag in tags if tag.startswith("python-v"))
+        if version and _version_tuple(version) < _version_tuple(release)
+    ]
+    if not earlier:
+        return []
+    previous = max(earlier, key=_version_tuple)
+    if _version_tuple(release)[0] > _version_tuple(previous)[0]:
+        return []
+    sections, issues = _parse_changelog_sections(changelog)
+    if issues:
+        return issues
+    breaking = sorted(
+        (
+            key
+            for key, lines in sections.items()
+            if key != "Unreleased"
+            and _version_tuple(previous) < _version_tuple(key) <= _version_tuple(release)
+            and any(_BREAKING_ENTRY_RE.match(line) for line in lines)
+        ),
+        key=_version_tuple,
+    )
+    if not breaking:
+        return []
+    return [
+        f"  {changelog}: python-v{release} keeps the major version of python-v{previous}, "
+        f"but its notes hold **BREAKING:** entries in [{'], ['.join(breaking)}]; "
+        "README §6.1 and ADR-0231 require a major version"
+    ]
+
+
 def check_unreleased_source_placement(
     repo_root: Path, manifests: dict[str, dict[str, str]]
 ) -> list[str]:
@@ -663,6 +720,54 @@ def check_unreleased_source_placement(
             issues.append(
                 f"  {label}: [Unreleased]{scope} has notes, but [{heading}] is an unreleased "
                 "source version; record them in that section"
+            )
+    return issues
+
+
+def check_dated_changelog_headings(
+    repo_root: Path, manifests: dict[str, dict[str, str]], tags: set[str]
+) -> list[str]:
+    """Report a dated CHANGELOG heading whose release tag does not exist.
+
+    CONTRIBUTING.md §4.3: a heading date is the tag date. A version that was
+    never tagged keeps its date as ``source version of YYYY-MM-DD, not
+    tagged``. Each package's current version is exempt between its
+    release-prep PR and its tag.
+    """
+    current = {
+        f"{info['tag_prefix']}-v{info['version']}"
+        for info in manifests.values()
+        if info.get("tag_prefix") and info.get("version")
+    }
+    react_package = repo_root / "packages" / "react" / "package.json"
+    if react_package.is_file():
+        react_version = str(
+            json.loads(react_package.read_text(encoding="utf-8")).get("version", "")
+        )
+        if react_version:
+            current.add(f"react-v{react_version}")
+
+    issues: list[str] = []
+    for relative, prefix, separator in _DATED_HEADING_CHANGELOGS:
+        changelog = repo_root / relative
+        if not changelog.is_file():
+            continue
+        lines = changelog.read_text(encoding="utf-8").splitlines()
+        for number, line in enumerate(lines, start=1):
+            match = _DATED_HEADING_RE.fullmatch(line)
+            if not match:
+                continue
+            key, date = match.groups()
+            package, _, version = key.rpartition(" ")
+            tag_prefix = CSHARP_TAG_PREFIXES.get(package) if package else prefix
+            if tag_prefix is None:
+                continue  # Not a package key; the section checks report it.
+            tag = f"{tag_prefix}-v{version}"
+            if tag in tags or tag in current:
+                continue
+            issues.append(
+                f"  {relative}:{number}: [{key}] is dated {date}, but tag {tag} does not "
+                f"exist; write '## [{key}]{separator}source version of {date}, not tagged'"
             )
     return issues
 
@@ -1293,6 +1398,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     msv_issues.extend(check_changelog_sections(repo_root, manifests))
     msv_issues.extend(check_react_changelog_section(repo_root))
     msv_issues.extend(check_unreleased_source_placement(repo_root, manifests))
+    msv_issues.extend(check_dated_changelog_headings(repo_root, manifests, tags))
     if any(
         flavor in manifests
         for flavor in (
@@ -1315,6 +1421,8 @@ def main(argv: Iterable[str] | None = None) -> int:
                 else repo_root / "langs" / flavor / "CHANGELOG.md"
             )
             msv_issues.extend(check_release_unreleased(changelog, package))
+            if flavor == "python":
+                msv_issues.extend(check_release_breaking_major(changelog, args.release_tag, tags))
     typescript_version = manifests.get("typescript", {}).get("version", "")
     if typescript_version:
         msv_issues.extend(check_typescript_example_locks(repo_root, typescript_version))

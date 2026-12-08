@@ -26,7 +26,7 @@ from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
 
 
-def make_hub() -> MessageHub[object]:
+def make_hub() -> MessageHub:
     return MessageHub()
 
 
@@ -72,7 +72,13 @@ def test_component_vm_of_create_matches_builder() -> None:
     hub, dispatcher = make_hub(), make_dispatcher()
 
     via_builder = (
-        ComponentVMOf.builder().name("vm").hint("h").model("m").services(hub, dispatcher).build()
+        ComponentVMOf[str]
+        .builder()
+        .name("vm")
+        .hint("h")
+        .model("m")
+        .services(hub, dispatcher)
+        .build()
     )
     via_create = ComponentVMOf.create(
         name="vm", hint="h", model="m", hub=hub, dispatcher=dispatcher
@@ -182,7 +188,7 @@ def test_group_vm_create_missing_hub_raises() -> None:
 # ── destruct_order (ADR-0161, BLD-006) ───────────────────────────────────────
 
 
-def _destruct_sequence(build: Callable[[MessageHub[object], RxDispatcher, Any], Any]) -> list[str]:
+def _destruct_sequence(build: Callable[[MessageHub, RxDispatcher, Any], Any]) -> list[str]:
     """Build a container over children a, b; construct, destruct; return the destruct order."""
     hub, dispatcher = make_hub(), make_dispatcher()
     order: list[str] = []

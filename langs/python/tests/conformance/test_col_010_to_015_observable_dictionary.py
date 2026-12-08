@@ -335,6 +335,28 @@ def test_COL_022_hub_publication_mutations_publish_to_hub() -> None:
 
 
 @pytest.mark.conformance("COL-022")
+def test_COL_022_empty_clear_publishes_nothing() -> None:
+    """COL-022: Clear() on an empty dictionary raises no local event and sends no hub message."""
+    hub: MessageHub[CollectionChangedMessage[object]] = MessageHub()
+    sut: ObservableDictionary[str, int, float] = ObservableDictionary(hub=hub)
+
+    log: list[str] = []
+
+    def on_hub(m: object) -> None:
+        if isinstance(m, CollectionChangedMessage):
+            log.append(f"hub:{m.action}")
+
+    hub.messages.subscribe(on_hub)
+    sut.on_reset.subscribe(lambda _: log.append("local:reset"))
+    sut.keys1.on_reset.subscribe(lambda _: log.append("keys1:reset"))
+    sut.keys2.on_reset.subscribe(lambda _: log.append("keys2:reset"))
+
+    sut.clear()
+
+    assert log == []
+
+
+@pytest.mark.conformance("COL-022")
 def test_COL_022_no_hub_no_publication_no_errors() -> None:
     """COL-022 (no-hub path): ObservableDictionary with hub=None does not raise."""
     sut: ObservableDictionary[str, int, float] = ObservableDictionary()

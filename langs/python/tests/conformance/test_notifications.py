@@ -7,14 +7,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import timedelta
-from threading import Barrier, Thread
+from threading import Barrier, Event, Thread
 from typing import Any
 
 import pytest
 from reactivex.testing import TestScheduler
 
+from tests.conformance.test_hub import _make_msg
 from tests.liveness import HANG_GUARD, join_thread
+from vmx import MessageHub
 from vmx.notifications import (
     ConfirmationVM,
     Notification,
@@ -823,3 +826,241 @@ async def test_notif021_on_expire_override_failure_reaches_the_scheduler() -> No
         scheduler.advance_by(10)  # the override's failure is not contained (ADR-0257)
     sut.dispose()
     hub.dispose()
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-022 — A failing Pending subscriber drops no snapshot
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("NOTIF-022")
+async def test_NOTIF_022_failing_pending_subscriber_drops_no_snapshot() -> None:
+    hub = NotificationHub()
+    n1 = Notification(NotificationType.NOTIFICATION, "n1")
+    n2 = Notification(NotificationType.NOTIFICATION, "n2")
+    first = hub.post(n1)
+    s0: list[list[Notification]] = []
+    s3: list[list[Notification]] = []
+    armed = [True]
+
+    def resolve_on_pair(snapshot: list[Notification]) -> None:
+        if n2 in snapshot:
+            hub.resolve(n1, NotificationReaction.APPROVE)
+
+    def fail_once(snapshot: list[Notification]) -> None:
+        if armed[0] and n2 in snapshot:
+            armed[0] = False
+            raise RuntimeError("subscriber fails")
+
+    hub.pending.subscribe(on_next=lambda snapshot: s0.append(list(snapshot)))
+    hub.pending.subscribe(on_next=resolve_on_pair)
+    hub.pending.subscribe(on_next=fail_once)
+    hub.pending.subscribe(on_next=lambda snapshot: s3.append(list(snapshot)))
+
+    with pytest.raises(RuntimeError, match="subscriber fails"):
+        hub.post(n2)
+
+    assert await first == NotificationReaction.APPROVE, "n1 completed"
+    assert s0 == [[n1], [n1, n2], [n2]]
+    assert s3 == [[n1], [n1, n2], [n2]]
+    assert _pending(hub) == [n2], "a later subscriber receives the current snapshot"
+    hub.dispose()
+
+
+@pytest.mark.conformance("NOTIF-022")
+async def test_NOTIF_022_queued_post_does_not_raise_an_earlier_delivery_failure() -> None:
+    hub = NotificationHub()
+    n1 = Notification(NotificationType.NOTIFICATION, "n1")
+    n2 = Notification(NotificationType.NOTIFICATION, "n2")
+    entered = Event()
+    release = Event()
+
+    def fail_on_first(snapshot: list[Notification]) -> None:
+        if snapshot == [n1] and not entered.is_set():
+            entered.set()
+            release.wait(HANG_GUARD)
+            raise RuntimeError("delivery failed")
+
+    hub.pending.subscribe(on_next=fail_on_first)
+    errors: dict[str, BaseException] = {}
+
+    def post_from_thread(name: str, notification: Notification) -> None:
+        async def run() -> None:
+            hub.post(notification)
+
+        try:
+            asyncio.run(run())
+        except BaseException as error:
+            errors[name] = error
+
+    thread_a = Thread(target=post_from_thread, args=("a", n1), daemon=True)
+    thread_a.start()
+    assert entered.wait(HANG_GUARD), "thread A entered its delivery"
+    thread_b = Thread(target=post_from_thread, args=("b", n2), daemon=True)
+    thread_b.start()
+    time.sleep(0.1)  # let thread B queue behind thread A's delivery
+    release.set()
+    join_thread(thread_a, HANG_GUARD)
+    join_thread(thread_b, HANG_GUARD)
+    assert isinstance(errors.get("a"), RuntimeError), "thread A raises its own failure"
+    assert "b" not in errors, "thread B does not raise thread A's failure"
+    hub.dispose()
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-023 — A failing Pending subscriber takes the call-fed route of Post, Resolve and Dispose
+# ---------------------------------------------------------------------------
+
+
+class _PendingSubscriberError(Exception):
+    """A Pending subscriber's failure in the NOTIF-023 tests."""
+
+
+@pytest.mark.conformance("NOTIF-023")
+async def test_NOTIF_023_failing_pending_subscriber_takes_the_call_fed_route_of_resolve() -> None:
+    hub = NotificationHub()
+    notification = Notification(NotificationType.NOTIFICATION, "saved")
+    post = hub.post(notification)
+    armed = [False]
+
+    def fail_when_armed(_: list[Notification]) -> None:
+        if armed[0]:
+            raise _PendingSubscriberError
+
+    hub.pending.subscribe(on_next=fail_when_armed)
+    snapshots: list[list[Notification]] = []
+    hub.pending.subscribe(on_next=snapshots.append)
+    armed[0] = True
+
+    with pytest.raises(_PendingSubscriberError):
+        hub.resolve(notification, NotificationReaction.APPROVE)
+
+    assert snapshots[-1] == [], "the later subscriber receives the empty list"
+    assert await asyncio.wait_for(post, timeout=HANG_GUARD) is NotificationReaction.APPROVE
+    hub.dispose()
+
+
+@pytest.mark.conformance("NOTIF-023")
+async def test_NOTIF_023_confirmation_raises_is_resolved_when_resolve_throws() -> None:
+    hub = NotificationHub()
+    notification = Notification(NotificationType.CONFIRMATION, "confirm?")
+    hub.post(notification)
+    armed = [False]
+
+    def fail_when_armed(_: list[Notification]) -> None:
+        if armed[0]:
+            raise _PendingSubscriberError
+
+    hub.pending.subscribe(on_next=fail_when_armed)
+    vm = ConfirmationVM(notification=notification, hub=hub, scheduler=TestScheduler())
+    changed: list[str] = []
+    vm.property_changed.subscribe(on_next=changed.append)
+    armed[0] = True
+
+    with pytest.raises(_PendingSubscriberError):
+        vm.approve_command.execute()
+
+    assert "is_resolved" in changed, "the IsResolved change is raised whether or not resolve raises"
+    vm.dispose()
+    hub.dispose()
+
+
+@pytest.mark.conformance("NOTIF-023")
+async def test_NOTIF_023_failing_pending_completion_is_raised_from_dispose() -> None:
+    hub = NotificationHub()
+    post = hub.post(Notification(NotificationType.NOTIFICATION, "saved"))
+
+    def fail_on_completion() -> None:
+        raise _PendingSubscriberError
+
+    hub.pending.subscribe(on_completed=fail_on_completion)
+
+    with pytest.raises(_PendingSubscriberError):
+        hub.dispose()
+
+    assert await asyncio.wait_for(post, timeout=HANG_GUARD) is NotificationReaction.PENDING
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-024 — A cross-thread notification-hub wait joins the wait-for graph
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("NOTIF-024")
+async def test_NOTIF_024_cross_thread_cycle_finishes_and_snapshots_stay_in_order() -> None:
+    """A drainer that sends on a message hub, while another thread holds its batch
+    and resolves a notification, is a refused cycle: both threads finish (ADR-0280)."""
+    hub = NotificationHub()
+    messages = MessageHub()
+    n1 = Notification(NotificationType.NOTIFICATION, "n1")
+    n2 = Notification(NotificationType.NOTIFICATION, "n2")
+    hub.post(n1)
+    hub.post(n2)
+    snapshots: list[list[Notification]] = []
+
+    def observe(snapshot: list[Notification]) -> None:
+        snapshots.append(list(snapshot))
+        if snapshot == [n2]:
+            messages.send(_make_msg("delivery"))
+
+    subscription = hub.pending.subscribe(on_next=observe)
+    batch_open = Event()
+
+    def owner() -> None:
+        with messages.batch():
+            batch_open.set()
+            time.sleep(0.3)
+            hub.resolve(n2, NotificationReaction.APPROVE)
+
+    def drainer() -> None:
+        batch_open.wait(HANG_GUARD)
+        hub.resolve(n1, NotificationReaction.APPROVE)
+
+    threads = [Thread(target=owner, daemon=True), Thread(target=drainer, daemon=True)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        await asyncio.to_thread(join_thread, thread, 3)
+
+    assert not any(thread.is_alive() for thread in threads), "both threads finish within the bound"
+    assert snapshots == [[n1, n2], [n2], []], "the snapshots arrive in order"
+    subscription.dispose()
+
+
+@pytest.mark.conformance("NOTIF-024")
+async def test_NOTIF_024_non_cyclic_cross_thread_wait_returns_after_its_snapshot() -> None:
+    """A wait that closes no cycle returns only after its own snapshot is delivered."""
+    hub = NotificationHub()
+    n1 = Notification(NotificationType.NOTIFICATION, "n1")
+    n2 = Notification(NotificationType.NOTIFICATION, "n2")
+    hub.post(n1)
+    hub.post(n2)
+    first_delivering = Event()
+    delivered: list[list[Notification]] = []
+
+    def observe(snapshot: list[Notification]) -> None:
+        delivered.append(list(snapshot))
+        if snapshot == [n2]:
+            first_delivering.set()
+            time.sleep(0.2)
+
+    subscription = hub.pending.subscribe(on_next=observe)
+    results: list[bool] = []
+
+    def drainer() -> None:
+        hub.resolve(n1, NotificationReaction.APPROVE)
+
+    def waiter() -> None:
+        first_delivering.wait(HANG_GUARD)
+        hub.resolve(n2, NotificationReaction.APPROVE)
+        results.append(bool(delivered) and delivered[-1] == [])
+
+    threads = [Thread(target=drainer, daemon=True), Thread(target=waiter, daemon=True)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        await asyncio.to_thread(join_thread, thread, 3)
+
+    assert not any(thread.is_alive() for thread in threads), "both threads finish within the bound"
+    assert results == [True], "the wait returned only after its snapshot was delivered"
+    subscription.dispose()

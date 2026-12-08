@@ -569,6 +569,176 @@ public class HIER_001_to_014_HierarchicalVM_Tests
         crud.Dispose();
     }
 
+    // ── HIER-049 ──────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// HIER-049: a Parent subscriber that removes the child during AddChild leaves the
+    /// structure messages in commit order; the mirror equals Children, and each call
+    /// sent one structure message and one Parent message.
+    /// </summary>
+    [Fact]
+    [Trait("Conformance", "HIER-049")]
+    public void HIER_049_Add_Case_Parent_Subscriber_Removes_The_Child()
+    {
+        var hub = new TestHub();
+        var root = NodeWithChildren([], hub: hub, name: "root");
+        var kid = LeafNode("kid", hub);
+        var (structure, parents) = RecordStructureAndParent(hub, root, kid);
+        hub.Messages
+           .OfType<PropertyChangedMessage<IComponentVM>>()
+           .Subscribe(m =>
+           {
+               if (m.PropertyName == nameof(HierarchicalVM<MyModel, MyNode>.HierarchicalParent)
+                   && ReferenceEquals(m.Sender, kid)
+                   && ReferenceEquals(kid.HierarchicalParent, root))
+                   root.RemoveChild(kid);
+           });
+        var mirror = Names(root.Children);
+
+        root.AddChild(kid);
+
+        Describe(structure).Should().Be("Added kid 0; Removed kid 0");
+        ApplyStructure(mirror, structure);
+        mirror.Should().Equal(Names(root.Children));
+        parents.Should().HaveCount(2, "two structural calls, each with one Parent message");
+    }
+
+    /// <summary>
+    /// HIER-049: a Parent subscriber that adds a node during RemoveChild leaves the
+    /// mirror equal to Children, with the removal published before the addition.
+    /// </summary>
+    [Fact]
+    [Trait("Conformance", "HIER-049")]
+    public void HIER_049_Remove_Case_Parent_Subscriber_Adds_A_Node()
+    {
+        var hub = new TestHub();
+        var a = LeafNode("a", hub);
+        var b = LeafNode("b", hub);
+        var c = LeafNode("c", hub);
+        var d = LeafNode("d", hub);
+        var root = NodeWithChildren([a, b, c], hub: hub, name: "root");
+        var (structure, parents) = RecordStructureAndParent(hub, root, a);
+        hub.Messages
+           .OfType<PropertyChangedMessage<IComponentVM>>()
+           .Subscribe(m =>
+           {
+               if (m.PropertyName == nameof(HierarchicalVM<MyModel, MyNode>.HierarchicalParent)
+                   && ReferenceEquals(m.Sender, a)
+                   && a.HierarchicalParent is null)
+                   root.AddChild(d);
+           });
+        var mirror = Names(root.Children);
+
+        root.RemoveChild(a);
+
+        Describe(structure).Should().Be("Removed a 0; Added d 2");
+        ApplyStructure(mirror, structure);
+        mirror.Should().Equal(Names(root.Children));
+        parents.Should().ContainSingle("one structural call moved the child out");
+    }
+
+    /// <summary>
+    /// HIER-049: a Parent subscriber that adds a node to the receiver during
+    /// ReparentChild leaves the mirror equal to Children, with the reparent published first.
+    /// </summary>
+    [Fact]
+    [Trait("Conformance", "HIER-049")]
+    public void HIER_049_Reparent_Case_Parent_Subscriber_Adds_To_The_Receiver()
+    {
+        var hub = new TestHub();
+        var x = LeafNode("x", hub);
+        var e = LeafNode("e", hub);
+        var old = NodeWithChildren([x], hub: hub, name: "old");
+        var receiver = NodeWithChildren([], hub: hub, name: "new");
+        var (structure, parents) = RecordStructureAndParent(hub, receiver, x);
+        hub.Messages
+           .OfType<PropertyChangedMessage<IComponentVM>>()
+           .Subscribe(m =>
+           {
+               if (m.PropertyName == nameof(HierarchicalVM<MyModel, MyNode>.HierarchicalParent)
+                   && ReferenceEquals(m.Sender, x)
+                   && ReferenceEquals(x.HierarchicalParent, receiver)
+                   && e.HierarchicalParent is null)
+                   receiver.AddChild(e);
+           });
+        var mirror = Names(receiver.Children);
+
+        receiver.ReparentChild(x);
+
+        Describe(structure).Should().Be("Reparented x -1; Added e 1");
+        ApplyStructure(mirror, structure);
+        mirror.Should().Equal(Names(receiver.Children));
+        parents.Should().ContainSingle("one structural call moved the child in");
+    }
+
+    /// <summary>
+    /// HIER-049: the add case holds when the child publishes on its own hub, because
+    /// the receiver's structure message is delivered before the child's hub sees anything.
+    /// </summary>
+    [Fact]
+    [Trait("Conformance", "HIER-049")]
+    public void HIER_049_Add_Case_With_The_Child_On_A_Second_Hub()
+    {
+        var parentHub = new TestHub();
+        var childHub = new TestHub();
+        var root = NodeWithChildren([], hub: parentHub, name: "root");
+        var kid = LeafNode("kid", childHub);
+        var (structure, parents) = RecordStructureAndParent(parentHub, root, kid, childHub);
+        childHub.Messages
+           .OfType<PropertyChangedMessage<IComponentVM>>()
+           .Subscribe(m =>
+           {
+               if (m.PropertyName == nameof(HierarchicalVM<MyModel, MyNode>.HierarchicalParent)
+                   && ReferenceEquals(m.Sender, kid)
+                   && ReferenceEquals(kid.HierarchicalParent, root))
+                   root.RemoveChild(kid);
+           });
+        var mirror = Names(root.Children);
+
+        root.AddChild(kid);
+
+        Describe(structure).Should().Be("Added kid 0; Removed kid 0");
+        ApplyStructure(mirror, structure);
+        mirror.Should().Equal(Names(root.Children));
+        parents.Should().HaveCount(2, "two structural calls, each with one Parent message");
+    }
+
+    private static (List<TreeStructureChangedMessage> Structure, List<PropertyChangedMessage<IComponentVM>> Parents)
+        RecordStructureAndParent(TestHub hub, MyNode receiver, MyNode child, TestHub? childHub = null)
+    {
+        var structure = new List<TreeStructureChangedMessage>();
+        var parents = new List<PropertyChangedMessage<IComponentVM>>();
+        hub.Messages
+           .OfType<TreeStructureChangedMessage>()
+           .Where(m => ReferenceEquals(m.Source, receiver))
+           .Subscribe(m => structure.Add(m));
+        (childHub ?? hub).Messages
+           .OfType<PropertyChangedMessage<IComponentVM>>()
+           .Where(m => m.PropertyName == nameof(HierarchicalVM<MyModel, MyNode>.HierarchicalParent)
+                       && ReferenceEquals(m.Sender, child))
+           .Subscribe(m => parents.Add(m));
+        return (structure, parents);
+    }
+
+    private static List<string> Names(IEnumerable<MyNode> nodes) => nodes.Select(n => n.Name).ToList();
+
+    private static void ApplyStructure(List<string> mirror, IEnumerable<TreeStructureChangedMessage> structure)
+    {
+        foreach (var m in structure)
+        {
+            var name = ((MyNode)m.Affected).Name;
+            switch (m.Change)
+            {
+                case TreeStructureChange.Added: mirror.Insert(m.Index, name); break;
+                case TreeStructureChange.Removed: mirror.RemoveAt(m.Index); break;
+                default: mirror.Add(name); break;
+            }
+        }
+    }
+
+    private static string Describe(IEnumerable<TreeStructureChangedMessage> structure) =>
+        string.Join("; ", structure.Select(m => $"{m.Change} {((MyNode)m.Affected).Name} {m.Index}"));
+
     // ── Private test helpers ─────────────────────────────────────────────────
 
     /// <summary>

@@ -208,7 +208,9 @@ The collection raises `INotifyCollectionChanged.CollectionChanged` events:
 - `Insert(i, vm)` → `CollectionChanged(action=Add, newItems=[vm], newIndex=i)`.
 - `RemoveAt(i)` → `CollectionChanged(action=Remove, oldItems=[old], oldIndex=i)`.
 - `Move(from, to)` → one `CollectionChanged(action=Move, oldItems=[vm], newItems=[vm], oldIndex=from, newIndex=to)`.
-- `Clear()` → `CollectionChanged(action=Reset)`.
+- `Clear()` → `CollectionChanged(action=Reset)` when it removes at least one child.
+  `Clear()` on an empty composite raises nothing, publishes nothing and does not
+  dirty a batch (ADR-0292).
 
 Move follows chapter 01 §1.4 exactly: indices are validated before mutation,
 same-index moves emit nothing, and a successful move preserves child identity,
@@ -241,6 +243,12 @@ outermost scope completes normally:
 
 Nested batches are ref-counted: only the outermost completion fires the `Reset`.
 No hub message is published while a batch scope is active (`COMP-043`).
+
+**Batch exit (ADR-0266).** The outermost completion raises the `Reset` and its hub
+message while it holds the membership transaction, as §4.2 requires for publication.
+It opens the transaction when none is open, and ends it after the publication. If a
+membership transaction is already open when the batch completes, the `Reset` and its
+hub message are deferred until that transaction ends.
 
 ### 4.2 Atomic child ownership transfer (spec v3.21)
 
@@ -277,8 +285,8 @@ executes (§4.3).
 Concurrent flavors use a shared re-entrant coordination lane
 for cross-composite validation and state commit, including the affected child
 current flags, then release it before hub publication and consumer callbacks.
-A flavor MAY retain a logical structural transaction without its mutex during
-publication. Consumer code holds neither the shared lane nor a non-reentrant
+A structural mutator of a composite or group holds the membership transaction
+through its publication (ADR-0264). See the publication paragraph below. Consumer code holds neither the shared lane nor a non-reentrant
 membership mutex, so opposing callback graphs cannot retain one while acquiring
 another container. A callback observes the selected child still constructed;
 any deferred disposal cascade begins only after the callback returns.
@@ -286,7 +294,7 @@ any deferred disposal cascade begins only after the callback returns.
 A membership change never waits for another thread's membership transaction
 (spec v3.30, ADR-0187). The membership changes are `Add`, `Insert`, index
 replacement, population, the detach of a child that moves out of the
-container, `Remove`, `RemoveAt` and `Clear`.
+container, `Remove`, `RemoveAt`, `Clear` and `Move`.
 
 While any thread holds the container's transaction, each of them MUST fail
 before mutation, on the owner thread and on any other thread. Membership,
@@ -308,6 +316,17 @@ progress" error of a re-entrant change:
 Only disposal waits for another thread's transaction, as the disposal
 paragraph below says. Selection follows §4.3, and a wait for a child's
 ownership gate follows chapter 03 §4.1 (`COMP-048`).
+
+**Publication (ADR-0264).** A structural mutator of `CompositeVM` or `GroupVM`
+holds the container's membership transaction from its first change until its last
+publication step. Its local `CollectionChanged` subscribers and its hub message run
+inside that interval. Every mutator in the membership list holds it, `Move`
+included. A structural call on the same container made during that publication,
+by a subscriber or from another thread, fails before it mutates anything, with the
+error of a re-entrant change above. A subscriber that must change its own container
+defers the change until the outer call returns. Calls on other containers and
+selection (§4.3) are unaffected. A disposal requested during the publication starts
+after the transaction ends.
 
 If any step after preflight fails, both memberships, `Parent`, `Current`, child
 current flags, lazy/builder population state, and the event stream MUST equal
@@ -478,6 +497,25 @@ case. The Swift `current` property setter cannot throw, so it traps
 every flavor: a refused child `select()` or `deselect()` (chapter 05 §6), and a
 selection that only rule 8 refuses (ADR-0188).
 
+### 4.4 Membership changes after disposal (spec v3.30)
+
+After `Disposed`, a composite or group refuses `add`, `remove`, `clear` and
+`move` (ADR-0285). A refused call changes no member, order, parent link or
+`Current`, and publishes no message. Each flavor reports the refusal on this
+channel:
+
+| Flavor     | add                                                      | remove                       | clear                            | move                                                               |
+| ---------- | -------------------------------------------------------- | ---------------------------- | -------------------------------- | ------------------------------------------------------------------ |
+| C#         | throws `ObjectDisposedException`                         | throws the same              | throws the same                  | throws the same                                                    |
+| Python     | raises `RuntimeError`                                    | raises the same              | raises the same                  | raises the same                                                    |
+| TypeScript | throws `Error`                                           | throws the same              | throws the same                  | throws the same                                                    |
+| Swift      | `addResult(_:)` returns `.failure(.attachmentFailed(_))` | `remove(_:)` returns `false` | `clear()` returns with no change | `move(from:to:)` throws `ContainerOwnershipError.attachmentFailed` |
+| Rust       | returns `Err(VmxError::Disposed)`                        | returns the same             | returns the same                 | returns the same                                                   |
+
+`insert`, remove by index, replacement and selection after disposal follow
+`docs/content/primitives/disposal-contract.md` §6.8.5 and are not part of
+`COMP-057`.
+
 ## 5. Children construction orchestration
 
 The non-modeled `CompositeVM<VM>` may be built with the fluent builder or the
@@ -626,8 +664,17 @@ Identical to `CompositeVM<VM>` except the children come from a model factory:
   candidate-cleanup rule of chapter 08 §2 (ADR-0224): it skips a child that has
   a parent, that another ownership transaction holds, or that is an owner on
   the composite's ancestor chain, and it disposes each canonical ownership
-  identity once. The projector's failure propagates. Swift and Rust projectors
-  return plain values and cannot fail.
+  identity once. The projector's failure propagates. Swift projectors
+  return plain values and cannot fail. A Rust projector fails by panicking: the
+  composite applies the same cleanup, and the panic then resumes (ADR-0288).
+- When the attach step refuses the projected population before any child's
+  construct starts, the composite applies the same candidate-cleanup rule and
+  keeps no children. The refusals are a null child (C#, Python and
+  TypeScript), a duplicate child identity, a refused membership transaction,
+  a refused reservation or parent transfer, and a disposal request. The
+  refusal propagates. A failure after a child's construct starts rolls the
+  population back as §4.2 says and disposes nothing, so a later `construct()`
+  projects again (ADR-0286).
 
 The model values themselves are NOT exposed on the composite; the composite is a
 container of VMs, not models. Each child VM is responsible for holding its own
@@ -665,7 +712,10 @@ Behavior:
 - `DeleteCurrentCommand.CanExecute` returns `true` iff `current != null`.
 - When a confirm delegate is supplied, the command is wrapped in a
   `ConfirmationDecoratorCommand` and `Execute` resolves the confirm gate
-  before invoking the action.
+  before invoking the action. The helper reads `current()` immediately before it
+  calls the delegate (the confirmed item). After the delegate resolves `true`, the
+  action runs only when `current()` returns that same item. Otherwise the command
+  completes without running the action and without an error (ADR-0283).
 - The `CanExecute` predicate **values** above (`true` iff `current != null`) are
   verified by `COMP-021` / `COMP-023`. Their **reactivity** is separate: because
   the predicates read the mutable `current` provider, `CanExecuteChanged` cannot
@@ -883,6 +933,7 @@ the behavior of each ID.
 | `COMP-013`                                     | §4.1 batch updates                                                                              |
 | `COMP-014`..`COMP-018`                         | §8 search / filter (ADR-0014)                                                                   |
 | `COMP-019`..`COMP-024`                         | §7 modeled CRUD commands (ADR-0016)                                                             |
+| `COMP-056`                                     | §7 modeled CRUD confirmed action (ADR-0283)                                                     |
 | `COMP-025`, `COMP-026`, `COMP-053`             | §3.2 builder hooks (ADR-0042, ADR-0218)                                                         |
 | `COMP-027`                                     | chapter 01 §1.3 and chapter 05 §6.1 `Parent` back-reference                                     |
 | `COMP-028`..`COMP-037`                         | §9 filtered composite views                                                                     |
@@ -891,6 +942,9 @@ the behavior of each ID.
 | `COMP-046`                                     | §5 `DestructOrder` (ADR-0161)                                                                   |
 | `COMP-049`                                     | §4 disposal during publication (ADR-0190)                                                       |
 | `COMP-050`..`COMP-052`                         | §3, §3.1, §4.3 and §5 `Disposed` child, `Destructing` and child `select()` (ADR-0188, ADR-0189) |
+| `COMP-055`                                     | §4.1 batch exit, §4.2 publication                                                               |
+| `COMP-057`                                     | §4.4 membership changes after disposal (ADR-0285)                                               |
+| `COMP-058`                                     | §6 refused projection cleanup (ADR-0224, ADR-0286)                                              |
 | `SRCH-001`..`SRCH-008`                         | §8, §8.1 and §8.2 source changes, timing and ownership (ADR-0198)                               |
 | `SRCH-009`                                     | §8.2 failing predicate or subscriber (ADR-0191)                                                 |
 | `SRCH-010`                                     | §8.2 failed post-subscribe reconcile releases the signal (ADR-0232)                             |

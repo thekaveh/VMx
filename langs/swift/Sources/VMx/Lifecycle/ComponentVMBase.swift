@@ -1261,13 +1261,31 @@ open class ComponentVMBase {
     public var reconstructCommand: RelayCommand {
         builtCommand(
             \.builtReconstructCommand,
-            // `reconstruct()` is throwing (ADR-0053); the command is gated by
-            // `canReconstruct()` so it never throws when fired, and a command
-            // task has no error channel, so swallow with `try?`.
-            task: { [weak self] in try? self?.reconstruct() },
+            // `execute()` returns normally even when `reconstruct()` throws (ADR-0263 §2.1). The predicate
+            // still gates the call. A failure from a hook or a child walk rolls the VM back (spec/02 §2.5), and
+            // the command reports it once on its `errors` channel (spec/05 §5). A success reports nothing.
+            task: { [weak self] in
+                guard let self else { return }
+                do {
+                    try self.reconstruct()
+                } catch {
+                    self._reportReconstructFailure(error)
+                }
+            },
             predicate: { [weak self] in self?.canReconstruct() ?? false },
             selectionDriven: false
         )
+    }
+
+    /// Reports one failed reconstruct on the built `ReconstructCommand`'s `errors` channel (ADR-0263 §2.1, §2.2).
+    /// The slot is read under `lifecycleLock`, as `builtCommand` writes it. When the command was never built, no
+    /// subscriber can hold it, so the failure has no reporting route in Swift (ADR-0109) and is dropped, as it was
+    /// before this change.
+    private func _reportReconstructFailure(_ error: Error) {
+        lifecycleLock.lock()
+        let command = builtReconstructCommand
+        lifecycleLock.unlock()
+        command?.reportFailure(error)
     }
 
     // ── Construction ────────────────────────────────────────────────────
@@ -1675,9 +1693,14 @@ open class ComponentVMBase {
                     self._completeTransition(.constructed, generation: generation)
                     return
                 }
-                // A deferred construct-phase failure has already rolled back;
-                // there is no caller left to rethrow to.
-                try? self._reconstructConstructPhase(generation: generation)
+                // The construct phase rolls back before it throws. No caller is
+                // left to rethrow to, so the failure goes to the command's
+                // channel (ADR-0263 §2.2).
+                do {
+                    try self._reconstructConstructPhase(generation: generation)
+                } catch {
+                    self._reportReconstructFailure(error)
+                }
             }
             return
         }

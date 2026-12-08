@@ -80,7 +80,7 @@ def _setup_recorded(
     """Like ``_setup``, plus each ``name:STATUS`` the hub carries, in order."""
     bg = _QueueScheduler()
     dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     statuses: list[str] = []
     statuses_lock = threading.Lock()
 
@@ -359,7 +359,7 @@ def test_failed_add_started_late_child_undoes_the_add_and_root_constructs(kind: 
 def test_failed_walk_never_clears_the_next_walks_records(kind: str) -> None:
     bg = _QueueScheduler()
     dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     fail_once = [True]
 
     def flaky() -> None:

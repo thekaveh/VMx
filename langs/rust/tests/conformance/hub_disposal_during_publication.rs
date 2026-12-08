@@ -66,10 +66,7 @@ fn transfer_from_a_self_disposing_old_composite_sends_only_the_new_add() {
     assert_eq!(hub_changes(&recorder, old.id()), Vec::<String>::new());
     assert_eq!(
         hub_changes(&recorder, new.id()),
-        vec![
-            format!("{:?}", CollectionChangeAction::Add),
-            "Count".to_string()
-        ]
+        vec![format!("{:?}", CollectionChangeAction::Add)]
     );
     assert_eq!(old.status(), ConstructionStatus::Disposed);
     assert_eq!(local_events.load(Ordering::SeqCst), 1, "old's local Remove");

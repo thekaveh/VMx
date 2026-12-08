@@ -189,7 +189,7 @@ def test_compatibility_matrix_marks_the_newest_installable_version_per_flavor() 
 
 def test_rust_threading_claim_has_paired_dispatch_and_real_thr_002() -> None:
     spec = (ROOT / "spec/11-threading.md").read_text(encoding="utf-8")
-    runtime = (ROOT / "langs/rust/src/runtime.rs").read_text(encoding="utf-8")
+    runtime = (ROOT / "langs/rust/src/services.rs").read_text(encoding="utf-8")
     component = (ROOT / "langs/rust/src/components.rs").read_text(encoding="utf-8")
     tests = (ROOT / "langs/rust/tests/conformance/threading.rs").read_text(encoding="utf-8")
     crate_readme = (ROOT / "langs/rust/README.md").read_text(encoding="utf-8")

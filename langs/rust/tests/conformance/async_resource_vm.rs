@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use vmx::{
-    AsyncResourceRetention, AsyncResourceState, AsyncResourceStatus, AsyncResourceVm, Command,
-    CompositeVm, ConstructionStatus, ManualDispatcher, Message, MessageHub, NullDispatcher,
-    TreeNode, VmNode, VmxError, VmxResult,
+    AsyncResourceRetention, AsyncResourceState, AsyncResourceStatus, AsyncResourceVm, CompositeVm,
+    ConstructionStatus, ManualDispatcher, Message, MessageHub, NullDispatcher, TreeNode, VmNode,
+    VmxError, VmxResult,
 };
 
 type ResultChannel = (Sender<VmxResult<i32>>, Receiver<VmxResult<i32>>);
@@ -123,6 +123,27 @@ impl NotificationCounter {
     fn get(&self) -> usize {
         self.count.load(Ordering::SeqCst)
     }
+}
+
+/// ARES-001 — Initial state and command eligibility: the construction hint
+#[test]
+fn async_resource_construction_hint() {
+    let plain =
+        AsyncResourceVm::with_services("plain", MessageHub::new(), NullDispatcher::new(), |_| {
+            Ok(1)
+        });
+    let hinted = AsyncResourceVm::with_hint(
+        "hinted",
+        "Orders",
+        MessageHub::new(),
+        NullDispatcher::new(),
+        |_| Ok(1),
+        AsyncResourceRetention::DiscardPrevious,
+        None,
+    );
+
+    assert_eq!(plain.hint(), "");
+    assert_eq!(hinted.hint(), "Orders");
 }
 
 /// ARES-001 — Initial state and command eligibility

@@ -9,8 +9,8 @@ use super::{
     TreeNode, TreeNodeRef, TreeStructureChange, TreeStructureChangedMessage, VmNode, VmxError,
     VmxResult, Weak, HIERARCHY_TOPOLOGY_GATE,
 };
-use crate::components::ComponentCommands;
-use crate::runtime::wait_for_owner;
+use crate::components::{ComponentCommands, LazyCommands};
+use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 
 type HierChildrenFactory<M, N> =
@@ -150,7 +150,8 @@ struct HierarchicalVmInner<M: Clone + PartialEq + Send + Sync + 'static, N: Send
     /// The inner component has no commands. The node's commands are in
     /// `commands`, and they reconstruct with the eager child cascade (#1853).
     component: ComponentVm<M>,
-    commands: ComponentCommands,
+    /// The node's commands, built on their first read (#2504).
+    commands: LazyCommands,
     node_data: N,
     children: Arc<Mutex<Option<HierChildren<M, N>>>>,
     materializing_children: Arc<(Mutex<ChildrenMaterializationState>, Condvar)>,
@@ -281,10 +282,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                     hub.clone(),
                     NullDispatcher::new(),
                 );
-                let commands = Self::build_commands(&component, this);
                 HierarchicalVmInner {
                     component,
-                    commands,
+                    commands: LazyCommands::default(),
                     node_data,
                     children: Arc::new(Mutex::new(None)),
                     materializing_children: Arc::new((
@@ -376,6 +376,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
     /// constructs its children. An `Err` (or a panic) rolls the node back to
     /// `Destructed`, as for [`ComponentVm::on_construct`]. The hook must not
     /// capture this node or a value that holds it (#750).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -385,6 +389,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
 
     /// Replaces the hook invoked during destruction (spec/02 §2.2,
     /// ADR-0203). The hook must not capture this node (#750).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -394,6 +402,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
 
     /// Replaces the hook invoked during disposal (spec/02 §2.2, ADR-0203).
     /// The hook must not capture this node (#750).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -490,7 +502,6 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         let Some((removed, index)) = removed else {
             return Ok(());
         };
-        removed.publish_parent_changed();
         self.inner
             .hub
             .send(Message::TreeStructureChanged(TreeStructureChangedMessage {
@@ -500,6 +511,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                 affected_id: removed.id(),
                 index: index as isize,
             }));
+        // The structure message goes first; the child's Parent message follows,
+        // so a change made by a Parent subscriber is published after it (ADR-0284).
+        removed.publish_parent_changed();
         Ok(())
     }
 
@@ -552,6 +566,14 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                         children.push(child.clone());
                     }
                     child.set_parent_state(Some(self.clone()));
+                    // HIER-047: items parked while the child was a structural root
+                    // join the receiver's structural root. This runs only after the
+                    // link succeeded, and under the topology gate.
+                    let moved = std::mem::take(&mut *lock(&child.inner.parked_attach_items));
+                    if !moved.is_empty() {
+                        let receiver_root = self.root_unlocked();
+                        lock(&receiver_root.inner.parked_attach_items).extend(moved);
+                    }
                     Some((reparented, index))
                 }
             };
@@ -559,7 +581,6 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                 break attached;
             }
         };
-        child.publish_parent_changed();
         self.inner
             .hub
             .send(Message::TreeStructureChanged(TreeStructureChangedMessage {
@@ -573,6 +594,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                 affected_id: child.id(),
                 index: if reparented { -1 } else { index as isize },
             }));
+        // The structure message goes first; the child's Parent message follows,
+        // so a change made by a Parent subscriber is published after it (ADR-0284).
+        child.publish_parent_changed();
         Ok(())
     }
 
@@ -690,6 +714,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
 
         let mut candidates = Vec::<BatchAttachCandidate<Self, K>>::new();
         let mut candidate_keys = HashSet::<K>::new();
+        // Each accepted candidate's own key, by key (HIER-048). The subtree claims
+        // stay in candidate_keys only.
+        let mut candidate_own_keys = HashMap::<K, Self>::new();
         // The descendant claims of accepted candidates, by key (ADR-0212).
         let mut descendant_claims = HashMap::<K, Self>::new();
         let active = parked
@@ -739,6 +766,14 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                     reason: BatchAttachRejectionReason::AlreadyAttached,
                     detail: None,
                 });
+                continue;
+            }
+            if candidate_own_keys
+                .get(&key)
+                .is_some_and(|holder| holder.id() == item.id())
+            {
+                // HIER-048: the same instance as the candidate that holds its key is
+                // one entry, so a parked item sent again is neither reported nor attached twice.
                 continue;
             }
             if candidate_keys.contains(&key) {
@@ -806,6 +841,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
             }
 
             candidate_keys.extend(claimed);
+            candidate_own_keys.insert(key.clone(), item.clone());
             descendant_claims.extend(subtree.iter().cloned());
             candidates.push(BatchAttachCandidate {
                 item,
@@ -833,8 +869,17 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                     next.push(candidate);
                     continue;
                 };
+                // HIER-047: the candidate's parked items, read before its attach.
+                let carried = lock(&candidate.item.inner.parked_attach_items).clone();
                 if let Err(error) = parent.add_child(candidate.item.clone()) {
                     Self::rollback_batch_attach(&parent, &candidate.item);
+                    if !carried.is_empty() {
+                        // A rolled-back attach returns the moved items to the candidate.
+                        lock(&root.inner.parked_attach_items).retain(|pending| {
+                            !carried.iter().any(|item| item.id() == pending.id())
+                        });
+                        *lock(&candidate.item.inner.parked_attach_items) = carried;
+                    }
                     rejections.push(BatchAttachRejection {
                         item: candidate.item,
                         reason: BatchAttachRejectionReason::AttachmentFailed,
@@ -852,6 +897,11 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                 break;
             }
         }
+
+        // An item this batch attached is in the tree now, so an earlier move of its parked
+        // copy onto the root's list is stale and is dropped (ADR-0281).
+        lock(&root.inner.parked_attach_items)
+            .retain(|pending| !added.iter().any(|attached| attached.id() == pending.id()));
 
         // A subtree key leads to the candidate that claims it, so a parent key
         // that names the candidate's own descendant is a cycle (ADR-0212).
@@ -1042,19 +1092,23 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         };
         let reconstruct = {
             let node = node.clone();
-            move || {
-                if let Some(inner) = node.upgrade() {
-                    // The command reports nothing, as the container commands
-                    // do; `reconstruct()` is the call that returns errors.
-                    let _ = HierarchicalVm {
-                        inner,
-                        materialization_context: None,
-                    }
-                    .reconstruct();
+            move || match node.upgrade() {
+                Some(inner) => HierarchicalVm {
+                    inner,
+                    materialization_context: None,
                 }
+                .reconstruct(),
+                None => Ok(()),
             }
         };
         ComponentCommands::with_liveness(&component.core, alive, reconstruct)
+    }
+
+    /// Returns the node's command set, building it on the first read (#2504).
+    fn commands_set(&self) -> ComponentCommands {
+        self.inner.commands.get_or_build(|| {
+            Self::build_commands(&self.inner.component, &Arc::downgrade(&self.inner))
+        })
     }
 
     /// Destructs this node. Its children are not destructed (spec/18 §3).
@@ -1130,28 +1184,28 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
 
     /// Returns the stable command that selects this node through its parent.
     pub fn select_command(&self) -> RelayCommand {
-        self.inner.commands.select()
+        self.commands_set().select()
     }
 
     /// Returns the stable command that deselects this node through its parent.
     pub fn deselect_command(&self) -> RelayCommand {
-        self.inner.commands.deselect()
+        self.commands_set().deselect()
     }
 
     /// Returns the inert baseline next-sibling command.
     pub fn select_next_command(&self) -> RelayCommand {
-        self.inner.commands.select_next()
+        self.commands_set().select_next()
     }
 
     /// Returns the inert baseline previous-sibling command.
     pub fn select_previous_command(&self) -> RelayCommand {
-        self.inner.commands.select_previous()
+        self.commands_set().select_previous()
     }
 
     /// Returns the stable command that destructs and reconstructs this node,
     /// with the eager child cascade (#1853).
     pub fn reconstruct_command(&self) -> RelayCommand {
-        self.inner.commands.reconstruct()
+        self.commands_set().reconstruct()
     }
 
     /// Detaches materialized children so the factory runs on the next read.
@@ -1591,7 +1645,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Eq
 
 impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> HierarchicalVm<M, N> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore {
         self.inner.component.node_core()
     }
 }
@@ -1637,6 +1691,7 @@ pub struct HierarchicalVmBuilder<
     children_factory: Option<HierChildrenFactory<M, N>>,
     hub: Option<MessageHub>,
     hint: Option<String>,
+    name: Option<String>,
     eager_children: bool,
 }
 
@@ -1665,6 +1720,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static>
             children_factory: None,
             hub: None,
             hint: Some(String::new()),
+            name: None,
             eager_children: false,
         }
     }
@@ -1702,6 +1758,12 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static>
         self
     }
 
+    /// Sets the optional name of the root node. The default is `"HierarchicalVm"`.
+    pub fn name(mut self, name: impl Into<String>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
     /// Controls whether construction eagerly materializes and constructs this
     /// node's children.
     ///
@@ -1725,7 +1787,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static>
             .ok_or_else(|| VmxError::BuilderValidation("services are required".to_string()))?;
         let node_data = self.node_data;
         let node = HierarchicalVm::with_node_data(
-            "HierarchicalVm",
+            self.name.unwrap_or_else(|| "HierarchicalVm".to_string()),
             model,
             node_data,
             move |parent| factory(parent),
@@ -1860,13 +1922,14 @@ mod tests {
     use std::time::Duration;
 
     /// RS-10 (#2328): a node builds one command set. Its inner component's
-    /// commands are unreachable, so they must not subscribe to the hub. The
-    /// node's own commands subscribe once, for `ConstructionStatusChanged`.
+    /// commands are unreachable, so they add no hub subscriber. The node's own
+    /// commands refresh from the component's status trigger, not the hub
+    /// (#1608), so the node adds no hub subscriber either.
     #[test]
-    fn a_node_subscribes_to_its_hub_only_for_its_own_commands() {
+    fn a_node_adds_no_hub_subscriber_for_its_commands() {
         let hub = MessageHub::new();
         let before = hub.subscriber_count();
-        let _node = HierarchicalVm::with_node_data(
+        let node = HierarchicalVm::with_node_data(
             "node",
             (),
             (),
@@ -1874,7 +1937,8 @@ mod tests {
             false,
             hub.clone(),
         );
-        assert_eq!(hub.subscriber_count() - before, 1);
+        let _ = node.select_command();
+        assert_eq!(hub.subscriber_count() - before, 0);
     }
 
     #[test]

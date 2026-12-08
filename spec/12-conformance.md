@@ -508,6 +508,19 @@ deadlock by escaping only the actual wait cycle
 The two cross-hub clauses apply to the multi-threaded flavors (C#, Python,
 Swift, Rust). TypeScript runs on one thread, so only the same-hub clauses apply.
 
+### HUB-014 — The development drain bound reports a publish cycle
+
+Per spec/03-messages.md §3.3 and ADR-0268.
+
+**Given** a hub with the development drain bound on, and a subscriber that
+sends every message it receives back to the hub
+**When** the producer sends one message
+**Then** the hub reports an overflow once 10,000 messages are delivered
+**And** the report names the message type
+(C# and Swift: a `DEBUG` build; Rust: `debug_assertions`; Python: a hub built
+with `development_diagnostics=True`; TypeScript: a hub built with
+`developmentDiagnostics: true`. Swift reports through its diagnostic handler.)
+
 ______________________________________________________________________
 
 ## 5. Property change and selected-state subscription (`PROP-NNN`, `SUBV-NNN`)
@@ -777,6 +790,10 @@ notification
 **Then** A and B each observe one more notification
 **And** C# and Python rethrow A's failure from the raise call after B has run,
 while TypeScript and Rust return normally
+**When** the command is disposed
+**Then** A and B each observe one more notification
+**And** C# and Python rethrow A's failure from the dispose call after the
+triggers are released, while TypeScript and Rust return normally
 **And** Rust, whose triggers are hubs, uses a hub trigger, and the operator
 form does not apply
 **And** Swift, whose handlers cannot fail, asserts that structure
@@ -786,6 +803,39 @@ form does not apply
 ______________________________________________________________________
 
 ## 7. ComponentVM (`CVM-NNN`)
+
+### CMD-022 — An externally cancelled async execution stays in flight until its body ends
+
+**Given** an `AsyncRelayCommand` whose body, once cancelled, waits for a release signal before it ends
+**When** the execution is cancelled from outside the command, before the release
+**Then** `IsExecuting` is `true`, `CanExecute` is `false`, and a second `Execute`/`ExecuteAsync` starts no body
+**And** after the release, the completion `CanExecuteChanged` is raised once, `IsExecuting` is `false`, and the awaiter receives the cancellation
+
+> Spec: `04-commands.md §10.2`, ADR-0267, #1618. External cancellation per flavor: Python cancels the
+> awaiting task; C# cancels the token passed to `ExecuteAsync`; TypeScript aborts the signal passed to
+> `executeAsync`; Swift cancels the `Task` that awaits `executeAsync()`; Rust has no external cancellation
+> and tests the drop of the `JoinHandle` that `execute_async` returns.
+
+### CMD-023 — a failing start observer does not cancel the run
+
+**Given** an `AsyncRelayCommand` whose task counts its calls, and one
+`CanExecuteChanged` observer that fails only on the first notification
+**When** `ExecuteAsync` is awaited
+**Then** the task ran once, the call completes without the observer's failure,
+`IsExecuting` is `false`, and a second observer saw both notifications
+
+> Spec: `04-commands.md §10.2`, `03-messages.md §3.6`, ADR-0276.
+
+### CMD-024 — a raising predicate makes `CanExecute` return false
+
+**Given** a `RelayCommand` built with a predicate that raises (Rust: panics)
+**When** `command.CanExecute()` is called
+**Then** it returns `false`
+**And** the caller receives no exception
+**And** Swift, whose predicate is `() -> Bool` and cannot throw, asserts that
+structure
+
+> Spec: `04-commands.md` §2, ADR-0293.
 
 ### CVM-001 — Construct emits ConstructionStatusChangedMessage(Constructed)
 
@@ -913,9 +963,47 @@ transaction of `P` is held (ADR-0242)
 **Then** `C.SelectCommand` notifies, and its subscriber reads `false`
 **And** the subscriber can read or change `P` while it runs, as above
 
+### CVM-012 — A failed reconstruct is reported once on the command's channel
+
+Per spec/05-component-vm.md §5, and ADR-0263.
+
+**Given** a constructed component `V` whose `onConstruct` hook raises on its second call
+**When** `V.ReconstructCommand` is executed
+**Then** in C#, Python and TypeScript the hook's error leaves `Execute`
+**And** in Swift and Rust, `Execute` returns normally, and a subscriber to the command's
+error channel (Swift `errors`, Rust `error_stream()`) receives the hook's error exactly once
+**And** `V.Status` is `Destructed`
+**Given** a composite `P` with a constructed child `A` whose `onConstruct` hook raises on its second call
+**When** `P.ReconstructCommand` is executed
+**Then** the same outcome holds for `P`, with the error reported once for that execution
+**Given** a constructed component `W` whose hooks succeed
+**When** `W.ReconstructCommand` is executed
+**Then** no error leaves `Execute` and the command's error channel reports nothing
+
 ______________________________________________________________________
 
 ## 8. CompositeVM (`COMP-NNN`)
+
+### CVM-013 — A modeled setter commits Model and ModeledHint together, then notifies
+
+**Given** a modeled leaf whose hinter returns `"hint:n"` for model `n`
+**When** a `"Model"` observer reads the model and the hint during an assignment of `2`
+**Then** it reads `(2, "hint:2")`
+**Given** the hinter fails for `3`
+**When** `Model` is assigned `3` from `2`
+**Then** the assignment raises, `Model` stays `2`, and `ModeledHint` stays `"hint:2"`
+**Given** a `"Model"` observer that assigns `3` when the model is `2`
+**When** `Model` is assigned `2` from `1`
+**Then** `Model` is `3`, `ModeledHint` is `"hint:3"`, and `OnModelChanged` ran once, with `3`
+**Given** a local `"Model"` handler that fails
+**When** `Model` is assigned `2`
+**Then** the assignment raises that failure after `ModeledHint` and `OnModelChanged`
+have run, and `OnModelChanged` ran with `2`
+
+TypeScript reports a local-handler failure through rxjs and does not raise it. Swift
+and Rust are unaffected.
+
+> Spec: `05-component-vm.md` §3, `05-component-vm.md` §3.2, ADR-0282.
 
 ### COMP-001 — Add emits CollectionChanged(action=Add)
 
@@ -1760,6 +1848,23 @@ structure and the delivery to both subscribers
 
 > Spec: `15-derived-properties.md` §4.1, `03-messages.md` §3.6, ADR-0191.
 
+### DPROP-014 — `Value` raises until every source has emitted, and the first value is silent
+
+**Given** a `DerivedProperty<int>` from two sources `s1` and `s2` that hold no
+value, with transform `(a, b) => a + b`, and a subscriber to `ValueChanged`
+**When** only `s1` emits `1`
+**Then** a read of `Value` raises the flavor's no-value error (C#
+`InvalidOperationException`, Python `RuntimeError`, TypeScript `Error`, Swift
+`DerivedPropertyError.noValueYet`)
+**When** `s2` emits `2`
+**Then** `Value` is `3`
+**And** the subscriber observed no emission
+**And** Rust, whose properties always have a value, asserts that
+`DerivedProperty::new(5).value()` is `5` and that a `from_one` property has its
+computed value at construction without an emission
+
+> Spec: `15-derived-properties.md` §2.1, ADR-0272.
+
 ______________________________________________________________________
 
 ## 18. Command decorators (`CMDD-NNN`) — spec v2.0
@@ -1780,7 +1885,7 @@ and `c2` (`CanExecute() == true`)
 **Given** a `CompositeCommand` aggregating `c1` (`CanExecute() == true`, records),
 `c2` (`CanExecute() == false`, records), and `c3` (`CanExecute() == true`, records)
 **When** `composite.Execute()` is called
-**Then** `c1` and `c3` each record one invocation
+**Then** `c1` and `c3` each record one invocation, `c1` before `c3`
 **And** `c2` records zero invocations
 
 ### CMDD-003 — CompositeCommand propagates inner CanExecuteChanged
@@ -2007,6 +2112,18 @@ it passes the inner completion through
 **And** whether the wrapper's own change stream completes when the wrapper is disposed
 is flavor-defined (spec/04 §8.4)
 
+### CMDD-020 — CompositeCommand stops at a child whose Execute throws
+
+Per spec/04-commands.md §8.1 and ADR-0269.
+
+**Given** a `CompositeCommand` aggregating `c1`, `c2` and `c3`, all enabled and
+recording, where `c2`'s task throws (Rust: panics)
+**When** `composite.Execute()` is called
+**Then** the exception of `c2` reaches the caller
+**And** `c1` records one invocation and `c3` records zero
+(not Swift: a Swift `Command.execute()` cannot throw; ADR-0184. The Swift test
+asserts that `c1`, `c2` and `c3` run in that order.)
+
 ______________________________________________________________________
 
 ## 19. Notification sub-package (`NOTIF-NNN`) — spec v2.0 / v2.1
@@ -2228,6 +2345,59 @@ the scheduler, as chapter 16 §6 states.
 
 A flavor whose subscribers cannot throw (Swift, chapter 03 §3.6) asserts the
 same timeline with no failing subscriber or handler.
+
+### NOTIF-022 — A failing `Pending` subscriber drops no snapshot
+
+**Given** a hub with `n1` posted and `Pending` subscribers S0, S1 (resolves `n1` when
+it sees `n2`), S2 (fails on its first armed delivery of `[n1, n2]`), and S3
+**When** `n2` is posted
+**Then** S0 and S3 each receive `[n1, n2]` then `[n2]`
+**And** the `n1` awaitable has completed
+**And** a subscriber that subscribes afterwards receives `[n2]`
+
+A flavor whose subscribers cannot fail (Swift) asserts that every subscriber
+receives the same snapshots in the same order. Whether the post raises is the
+call-fed route of §3.6 (C# and Python raise, TypeScript and Rust return normally).
+
+> Spec: `03-messages.md` §3.6, `16-notifications.md` §2.3, ADR-0274.
+
+### NOTIF-023 — A failing `Pending` subscriber takes the call-fed route of `Post`, `Resolve` and `Dispose` — spec v3.30.0
+
+**Given** a `NotificationHub` with one posted notification and two `Pending`
+subscribers, A then B, where A fails on every snapshot after its first
+**When** `Resolve` is called for the notification
+**Then** B receives the empty list
+**And** C# and Python raise A's failure from `Resolve`, while TypeScript and
+Rust return normally
+**And** the awaitable returned by `Post` has completed with the reaction
+**Given** a `ConfirmationVM` over that hub
+**When** its approve command runs
+**Then** the `IsResolved` change is raised, whether or not the call raises
+**Given** a `Pending` subscriber whose completion fails
+**When** the hub is disposed
+**Then** every open awaitable has completed with `Pending`, and C# and Python
+raise the failure from `Dispose`
+
+A flavor whose subscribers cannot throw (Swift, chapter 03 §3.6) asserts the
+same timeline with no failing subscriber.
+
+> Spec: `03-messages.md` §3.6, `16-notifications.md` §2.3, ADR-0278.
+
+### NOTIF-024 — A cross-thread notification-hub wait joins the wait-for graph — spec v3.30.0
+
+**Given** a `NotificationHub` with `n1` and `n2` posted, a `MessageHub` M, and a
+`Pending` subscriber that sends on M on thread A when the snapshot is `[n2]`
+**When** thread B holds a batch on M and resolves `n2` while thread A resolves `n1`
+**Then** both threads finish within a bound, and `Pending` delivers `[n2]` and
+then `[]` in order
+**And** a cross-thread `Post` that closes no cycle returns only after its snapshot
+is delivered
+
+TypeScript is single-threaded: it asserts that a `Post` from inside a `Pending`
+subscriber returns before its snapshot is delivered, and that the snapshot follows
+the current one.
+
+> Spec: `03-messages.md` §4.1, `16-notifications.md` §2, ADR-0280.
 
 ______________________________________________________________________
 
@@ -2526,6 +2696,7 @@ on `H` whose sender is `p`
 flavors) items, with replacement keeping the flavor's local decomposition
 **And** the local event is delivered before its hub message, and both observe
 the committed membership
+**And** `Clear()` on an empty composite raises no local event and publishes nothing
 
 ### COMP-043 — Composite batches publish one hub Reset
 
@@ -2535,8 +2706,8 @@ the committed membership
 scope is active
 **And** exactly one `Reset` message from `p` follows the local `Reset` when the
 outermost scope completes
-**And** a batch that performs no mutation, or only a same-index move, publishes
-nothing
+**And** a batch that performs no mutation, a same-index move, or only `Clear()` of an
+empty composite, publishes nothing
 
 ### COMP-044 — Transfers publish removal before addition; failures publish nothing
 
@@ -2633,9 +2804,7 @@ and `p` is `Disposed` after the call
 
 **And** a `GroupVM` gives the same results for the `Add` and `Move` cases
 
-In Rust, the local subscriber is
-`ObservableMembershipSource::subscribe_membership`, and `H` also receives no
-`Count` message from the disposed container.
+In Rust, the local subscriber is `ObservableMembershipSource::subscribe_membership`.
 
 > Spec: `01-concepts.md §1.4`, `06-composite-vm.md §4/§4.2/§4.3`,
 > `07-group-vm.md §1`, ADR-0190.
@@ -2742,6 +2911,67 @@ with no parent
 child ends `Destructed` with no parent
 
 > Normatively defined in `06-composite-vm.md §4.2`. See ADR-0218.
+
+### COMP-055 — A nested structural call during publication is refused, and a batch Reset waits
+
+Per spec/06-composite-vm.md §4.1 and §4.2, and ADR-0264 and ADR-0266.
+
+**Given** a `CompositeVM<VM>` `p` with constructed children `X`, `Y` and `W`, in that order
+**And** a subscriber to `p.CollectionChanged` that, on the first event of `p.Move(0, 2)`,
+calls `p.Remove(W)` and records the error
+**When** `p.Move(0, 2)` is called
+**Then** the nested `Remove` fails with the flavor's "membership transaction in progress"
+error, and `p` is unchanged
+**And** the hub receives one `Move` message, and a mirror that applies the hub messages in
+arrival order ends equal to `p`
+**Given** a batch scope on `p` with one `Move`, and a subscriber to the batch's `Reset`
+that calls `p.Remove(W)` and records the error
+**When** the batch is disposed while no membership transaction is open
+**Then** the `Reset` and its hub message are published under the transaction, and the nested
+`Remove` fails with the re-entrant error
+**Given** the same batch scope, and an added child `V` whose auto-construct hook disposes the batch
+**When** `p.Add(V)` is called
+**Then** the batch's `Reset` and its hub message wait until the add's transaction ends, and are
+published after the add's own `CollectionChanged` and hub message
+
+### COMP-056 — A confirmed Update or Delete runs only on the confirmed item
+
+**Given** a `ModeledCrudCommands` whose `current` returns `A`, with a confirm
+delegate for Update or for Delete that records `current()` and waits on a gate
+**When** the awaited action starts, the selection changes to `B`, and the gate
+resolves `true`
+**Then** the delegate recorded `A`, and the action did not run
+**And** with an unchanged selection, an approved Delete runs on `A` (`COMP-024`)
+
+TypeScript reports a failing confirm delegate through rxjs; the confirmed item is
+still the one named when the prompt opened.
+
+> Spec: `06-composite-vm.md` §7, ADR-0283.
+
+### COMP-057 — A disposed composite or group refuses membership changes
+
+**Given** a `CompositeVM<VM>` with children `a` and `b`, `a` current, and a `GroupVM<VM>` with children `x` and `y`, both disposed, and a hub recorder
+**When** `Add(c)`, `Remove(a)`, `Clear()` and `Move(0, 1)` are called on the composite, and the same calls on the group
+**Then** each call refuses on the flavor's channel of chapter 06 §4.4
+**And** the composite holds `[a, b]` and the group holds `[x, y]`, in that order, and `c` has no parent
+**And** the recorder holds no message after the disposals
+
+> Normatively defined in `06-composite-vm.md` §4.4 and `07-group-vm.md` §1.2. See ADR-0285.
+
+### COMP-058 — A refused `CompositeVMOf` projection disposes its unowned candidates
+
+**Given** a `CompositeVMOf` whose projector maps the models `fresh`, `borrowed`, `fresh` to a fresh child `f` and a child `b` that a constructed composite `owner` owns
+**When** `construct()` is called
+**Then** the duplicate-identity refusal propagates
+**And** `f` is `Disposed`
+**And** `b` keeps its `Constructed` status and its parent, and `owner` still holds it
+**And** the modeled composite has no children
+**And** given a `CompositeVMOf` that projects two parentless children whose second construct hook fails
+**When** `construct()` is called
+**Then** the hook failure propagates, both children are `Destructed`, and the composite has no children
+**And** after the hook is fixed, a second `construct()` attaches and constructs both children
+
+> Normatively defined in `06-composite-vm.md §6`. See ADR-0224 and ADR-0286.
 
 ### SRCH-001 — source signal refreshes an unchanged search term
 
@@ -2913,8 +3143,8 @@ on `H`
 is `g`, carrying the local event's action and positions
 **And** each message's sender name equals `g`'s `Name` (ADR-0194)
 **And** the local event is delivered first
-**And** a mutation that raises no local event, and any mutation after `g` is
-disposed, publishes nothing
+**And** a mutation that raises no local event, such as `Clear()` on an empty group, and
+any mutation after `g` is disposed, publishes nothing
 
 ### GRP-013 — Group batches publish one hub Reset
 
@@ -2922,7 +3152,8 @@ disposed, publishes nothing
 **When** a batch, including a nested batch, performs several mutations
 **Then** nothing from `g` reaches `H` inside the batch and exactly one `Reset`
 message follows the local `Reset` on outermost completion
-**And** an empty batch publishes nothing
+**And** an empty batch, or one whose only mutation is `Clear()` of an empty group,
+publishes nothing
 
 ### GRP-014 — Reverse destruct order tears down children last first
 
@@ -2976,6 +3207,28 @@ queued background scheduler that has not run yet
 `Destructed`, with no parent
 
 > Normatively defined in `07-group-vm.md §1.1`. See ADR-0218.
+
+### GRP-018 — A nested structural call during publication is refused, and a batch Reset waits
+
+Per spec/07-group-vm.md §1.1 and §5, and ADR-0264 and ADR-0266.
+
+**Given** a `GroupVM<VM>` `g` with constructed children `X`, `Y` and `W`
+**And** a subscriber to `g.CollectionChanged` that, on the first event of each of `g.Remove(X)`,
+`g.RemoveAt(0)`, `g.Clear()` and `g.Move(0, 2)`, calls `g.Remove(W)` and records the error
+**When** each of those four mutators is called, on a fresh `g` each time
+**Then** each nested `Remove` fails with the flavor's "membership transaction in progress" error,
+and `g` is unchanged by it
+**And** the hub receives the outer change's message only, and a mirror that applies the hub
+messages in arrival order ends equal to `g`
+**Given** a batch scope on `g` with one `Move`, and a subscriber to the batch's `Reset`
+that calls `g.Remove(W)` and records the error
+**When** the batch is disposed while no membership transaction is open
+**Then** the `Reset` and its hub message are published under the transaction, and the nested
+`Remove` fails with the re-entrant error
+**Given** the same batch scope, and an added child `V` whose auto-construct hook disposes the batch
+**When** `g.Add(V)` is called
+**Then** the batch's `Reset` and its hub message wait until the add's transaction ends, and are
+published after the add's own `CollectionChanged` and hub message
 
 ______________________________________________________________________
 
@@ -3067,6 +3320,21 @@ second
 and the subscriber observes no value
 **And** on a second helper that is disposed before any command is read, each
 command read after disposal is also inert (ADR-0068, ADR-0159)
+
+### EXP-009 — A failing change subscriber does not stop the expansion command triggers
+
+**Given** an `ExpandableState` with a subscriber to `IsExpandedChanged` that
+fails on every value, a second subscriber attached after it, and its
+`ExpandCommand` read after both
+**When** `Expand()` and then `Collapse()` are called
+**Then** each call returns normally, and `IsExpanded` is `true` and then
+`false`
+**And** the second subscriber observes `true` and then `false`
+**And** `ExpandCommand` raises `CanExecuteChanged` once per call
+**And** each failure takes the stream-fed route of chapter 03 §3.6; Swift
+subscribers cannot fail, so Swift attaches an ordinary first subscriber
+
+> Spec: `05-component-vm.md` §8.1, `03-messages.md` §3.6, ADR-0275.
 
 ______________________________________________________________________
 
@@ -3291,6 +3559,7 @@ replaced, then `Clear()` is called
 the local `CollectionChanged` event fires
 **And** the `Action` field carries the correct value (`Add`, `Remove`, `Replace`,
 `Reset`) for each mutation
+**And** `Clear()` on an empty dictionary raises no local event and publishes no hub message
 
 **Given** an `ObservableDictionary` constructed with no hub (or an explicit null)
 **When** the same four mutations are performed
@@ -3981,7 +4250,83 @@ failure
 
 > Spec: `21-collections.md` §6.2 and §8, ADR-0261.
 
+### COL-077 — a token pager never disposes the items it holds or drops
+
+**Given** a `TokenPagedComposition` with auto-construct-on-add enabled that
+loaded a page of two component VMs
+**When** a refresh replaces the accumulator with a page of two other VMs
+**Then** the two replaced VMs stay `Constructed`
+**And** after `dispose()`, and after a second `dispose()`, all four VMs stay
+`Constructed`
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0273.
+
+### COL-079 — cleanupItem runs once for each displaced and each held item
+
+**Given** a `TokenPagedComposition` with a `cleanupItem` callback that records each
+item it receives, and an accumulator of `[a1, a2]`
+**When** a refresh returns `[b1, b2]`, which replaces the accumulator, and the
+re-signal step runs
+**Then** the recorder holds `a1` and `a2`, each once
+**And** `dispose()` adds `b1` and `b2`, each once
+**And** a second `dispose()` adds nothing
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0301.
+
+### COL-080 — cleanupItem runs once for each fetched item that is not committed
+
+**Given** a `TokenPagedComposition` with auto-construct-on-add enabled and a
+`cleanupItem` callback that records each item it receives
+**When** these fetched pages are not committed: a refresh page while the accumulator
+is retained; a load page that completes after a later refresh started; a page that
+completes after `dispose()`; and an auto-construct page whose second construct fails
+**Then** the recorder holds each item of those pages exactly once
+**And** `Items`, `CurrentToken` and `HasMore` do not change in any of these cases
+**And** for the failed construct, the callback runs after the rollback, and every
+item of that page is `Destructed`
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0301.
+
+### COL-081 — a failing cleanupItem skips no later cleanup
+
+**Given** a `TokenPagedComposition` with an accumulator of `[a1, a2]` and a
+`cleanupItem` callback that fails when it receives `a1`
+**When** a refresh returns `[b1, b2]`, which replaces the accumulator
+**Then** the callback still receives `a2`
+**And** every notification step of the refresh runs, and the refresh command succeeds
+
+> Swift's callback cannot throw, so its test asserts the order of the calls only.
+> Spec: `21-collections.md` §6.2 and §8, ADR-0301.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
+
+### COL-078 — a token-paged load of an empty page publishes no Reset
+
+**Given** a token-paged composition with collection-changed and
+property-changed subscribers
+**When** a load returns a page with no items and a terminal token
+**Then** no collection event is emitted
+**And** the `Items`, `CurrentToken` and `HasMore` property notifications are
+emitted in that order, and `HasMore` is false
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0287.
+
+### COL-076 — each paging trigger publishes its property sequence in order
+
+**Given** a `PagedComposition<TVM>` over a six-item source that it observes (Swift
+and Rust: a stored array updated by the §5.2 calls), with `PageSize` 2, and a
+recorder of its property-change names
+**When** the same `PageSize` is written and a previous-page move runs on the
+first page
+**Then** nothing is recorded
+**And** setting `PageSize` to 3 records `PageSize`, `IsPagingEnabled`,
+`PageCount`, `CurrentPageIndex`, `Items`
+**And** a next-page move records `CurrentPageIndex`, `Items`
+**And** a delivered source change that keeps the page count records
+`PageCount`, `Items`
+**And** a delivered source change that clamps the index records `PageCount`,
+`CurrentPageIndex`, `Items`
+**And** `Count` is never recorded; names follow the flavor idiom (chapter 21 §5.7)
 
 ### HIER-001 — Recursive generic constraint compiles
 
@@ -4452,6 +4797,57 @@ yet materialized
 **Then** neither call throws, the root is `Constructed`, `b` is `Constructed`, and `a` stays `Disposed`
 **And** no construction-status change is published for `a` after it was disposed
 
+### HIER-046 — A failing `TreeSelection` subscriber stops no other subscriber
+
+**Given** a `TreeSelection` on a tree root → A → AA with two `CurrentChanged`
+subscribers, F then L, where F records each value and then fails
+**When** A is selected, the selection is cleared, AA is selected, and A is
+removed from the root
+**Then** F and L each record A, null, AA, null, once each, and `Current` is null
+**And** C# and Python rethrow F's failure from each `Select` and `Clear`
+**And** TypeScript reports it through rxjs, Rust catches the panic, and each
+call returns normally
+**And** the removal returns normally in every flavor
+**And** in C#, Python and TypeScript, a completion observer that fails does
+not stop a later one when the helper is disposed, and C# and Python rethrow
+that failure from `Dispose`
+**And** Swift, whose `CurrentChanged` has the failure type `Never`, asserts
+that structure and the delivery to both subscribers
+
+> Spec: `18-hierarchical-vm.md` §10.3, `03-messages.md` §3.6, ADR-0191, ADR-0277.
+
+### HIER-047 — A root that gains a parent hands its parked items to the new structural root
+
+**Given** detached root `A` that parked `X` (parent key `P`) and root `R`
+**When** `R.AddChild(A)`
+**Then** `R.ParkedAttachCount == 1` and `A.ParkedAttachCount == 1`, the one parked list
+**And** a later batch on `R` with `P` attaches `X` under `P`
+**And** the same holds for `ReparentChild`
+**Given** `R` a child of `A`
+**When** `R.AddChild(A)` fails with a cycle (`HIER-018`)
+**Then** both counts are unchanged
+
+> Spec: `18-hierarchical-vm.md` §6, ADR-0281.
+
+### HIER-048 — A resent parked instance is reported once
+
+**Given** a batch `[X]` that parked `X`
+**When** a batch `[P, X]` sends the same `X` instance
+**Then** `Added == [P, X]`, and `Duplicates` and `Rejections` are empty
+**And** a different instance with the key of `X` in that batch is a `DuplicateBatchKey`
+duplicate
+
+> Spec: `18-hierarchical-vm.md` §6, ADR-0281.
+
+### HIER-049 — Structure messages follow the order of the tree changes
+
+**Given** a root and a moved child whose `Parent` subscriber makes a structural call during the call's `Parent` message
+**When** the subscriber (a) removes the child during `AddChild`, (b) adds a node during `RemoveChild`, (c) adds a node to the receiver during `ReparentChild`, or (d) runs case (a) with the child on a second hub
+**Then** a mirror that applies the receiver's structure messages in hub order (`Added` inserts at `Index`, `Removed` deletes at `Index`, `Reparented` appends) equals `Children` after each call
+**And** each call sent one structure message and one `Parent` message
+
+> Normatively defined in `18-hierarchical-vm.md` §7. See ADR-0284.
+
 ## 26. DIA — IDialogService (chapter 19) — spec v2.1
 
 ### DIA-001 — `PickFileToOpen` contract
@@ -4709,6 +5105,10 @@ TypeScript, Swift, and Rust)
 **When** `Model` is updated to a structurally different value (so `IsDirty == true`)
 **Then** `ApproveCommand.CanExecute()` returns `true`
 
+**Given** a valid `FormVM<TM>` constructed with `strict = true` and `IsDirty == false`
+**When** `ApproveAsync()` is awaited
+**Then** the persister is invoked once with the current model (strict mode gates only `ApproveCommand`, §9)
+
 **Given** a `FormVM<TM>` constructed with `strict = false` (default)
 **When** `IsDirty == false`
 **Then** `ApproveCommand.CanExecute()` returns `true` (consumer-controlled)
@@ -4767,6 +5167,9 @@ approve entry point) and `DenyCommand` are executed
 **Then** the persister is never invoked
 **And** `Model` retains its pre-dispose value (no revert)
 **And** no exception is raised
+**And** an `ErrorsChanged` subscriber that subscribed before `Dispose()`
+receives its completion exactly once, at `Dispose()` (Rust: a
+`subscribe_with_completion` subscriber of the `errors_changed` hub)
 
 *(Added in v2.5.0 via ADR-0038 — the guards shipped as v2.5.0 maintenance;
 this ID pins them normatively.)*
@@ -5278,6 +5681,20 @@ Swift equality cannot fail, so the Swift test checks the call counts only.
 
 > Spec: `20-form-vm.md §5.2/§5.4`, ADR-0216.
 
+### FORM-046 — a deny sends its hub messages before `CanExecuteChanged`
+
+**Given** a non-strict `FormVM<TM>` whose validator rejects `x`, with `Model`
+set to `x`, so the form is dirty and invalid
+**And** observers that log each `ErrorsChanged`,
+`ApproveCommand.CanExecuteChanged`, `FormRevertedMessage`, and model
+`PropertyChangedMessage`
+**When** `DenyCommand.Execute()` is called at top level
+**Then** the log is `ErrorsChanged`, `FormRevertedMessage`, the model message,
+`CanExecuteChanged`
+**And** `Model` equals `Snapshot`, and `IsValid == true`
+
+> Spec: `20-form-vm.md §8`, ADR-0290.
+
 ## 28. DISC — DiscriminatorVM (chapter 22) — spec v3.1 and v3.23
 
 ### DISC-001 — Initial active key and `IsActive`
@@ -5753,6 +6170,7 @@ and delivers only completion (ADR-0240)
 **Then** its immutable state is `Idle` with no value or error
 **And** load is enabled while reload and cancel are disabled
 **And** no loader call or state notification occurred during construction
+**And** a VM constructed with hint `h` reports hint `h`, and a VM constructed without one reports the empty string
 
 ### ARES-002 — Successful load publishes one ready state
 

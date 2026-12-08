@@ -10,6 +10,7 @@ import {
   walkExpanded,
 } from "../../src/index.js";
 import { ComponentVMBase } from "../../src/components/componentVMBase.js";
+import { withUnhandledErrors } from "../support/helpers.js";
 import { ViewModelType } from "../../src/components/types.js";
 
 describe("EXP-001", () => {
@@ -267,5 +268,28 @@ describe("ExpandableState.dispose", () => {
     state.toggleExpansion();
 
     expect(state.isExpanded).toBe(false);
+  });
+});
+
+describe("EXP-009", () => {
+  it("a failing change subscriber does not stop the expansion command triggers", async () => {
+    const state = new ExpandableState();
+    state.isExpandedChanged.subscribe(() => {
+      throw new Error("consumer fails");
+    });
+    const values: boolean[] = [];
+    state.isExpandedChanged.subscribe((value) => values.push(value));
+    let signals = 0;
+    state.expandCommand.canExecuteChanged.subscribe(() => {
+      signals += 1;
+    });
+
+    const errors = await withUnhandledErrors(() => state.expand());
+    const errors2 = await withUnhandledErrors(() => state.collapse());
+
+    expect(errors).toHaveLength(1);
+    expect(errors2).toHaveLength(1);
+    expect(signals).toBe(2);
+    expect(values).toEqual([true, false]);
   });
 });

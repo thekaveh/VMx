@@ -273,6 +273,38 @@ public class COL_016_to_021_PagedCompositionTests
         }
     }
 
+    /// <summary>COL-076: each paging trigger publishes its property sequence in order.</summary>
+    [Fact, Trait("Conformance", "COL-076")]
+    public void COL_076_Each_Paging_Trigger_Publishes_Its_Sequence_In_Order()
+    {
+        var source = new ObservableList<int>();
+        for (var i = 0; i < 6; i++) source.Add(i);
+        using var sut = new PagedComposition<int>(source, pageSize: 2);
+        var names = new List<string>();
+        sut.PropertyChanged += (_, e) => names.Add(e.PropertyName!);
+
+        sut.PageSize = 2;
+        sut.MoveToPreviousPage();
+        names.Should().BeEmpty();
+
+        sut.PageSize = 3;
+        names.Should().Equal("PageSize", "IsPagingEnabled", "PageCount", "CurrentPageIndex", "Items");
+        names.Clear();
+
+        sut.MoveToNextPage();
+        names.Should().Equal("CurrentPageIndex", "Items");
+        names.Clear();
+
+        source.Replace(0, 10);
+        names.Should().Equal("PageCount", "Items");
+        names.Clear();
+
+        source.RemoveAt(5);
+        source.RemoveAt(4);
+        source.RemoveAt(3);
+        names.Should().Equal("PageCount", "Items", "PageCount", "Items", "PageCount", "CurrentPageIndex", "Items");
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────────
 
     /// <summary>

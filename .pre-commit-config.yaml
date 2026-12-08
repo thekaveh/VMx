@@ -26,10 +26,10 @@ repos:
         # from the repo root. Pass --config explicitly to apply the same
         # rule-set CI enforces (see .github/workflows/conformance.yml).
         args: ["--fix", "--config", "langs/python/pyproject.toml"]
-        files: ^(langs/python|tools|scripts/docs|tests/docs|docs/assets/diagrams)/.*\.py$
+        files: ^(langs/python|tools|scripts/docs|tests/docs|docs/assets/diagrams|benchmarks/python)/.*\.py$
       - id: ruff-format
         args: ["--config", "langs/python/pyproject.toml"]
-        files: ^(langs/python|tools|scripts/docs|tests/docs|docs/assets/diagrams)/.*\.py$
+        files: ^(langs/python|tools|scripts/docs|tests/docs|docs/assets/diagrams|benchmarks/python)/.*\.py$
       # The Python console starter is its own project: `notes_app` is
       # first-party and the published `vmx` is third-party. The same overrides
       # run in .github/workflows/conformance.yml. Ruff writes no file into the
@@ -58,6 +58,9 @@ repos:
     hooks:
       - id: mdformat
         # spec/ and docs/ Markdown plus the six release CHANGELOGs (#1391).
+        # Scope (#2388): other Markdown, such as AGENTS.md, README files and tools/README.md,
+        # is not checked by this hook and is formatted by hand. tools/tests/test_mdformat_scope.py
+        # asserts this scope.
         files: ^((spec|docs)/.*|(langs/[^/]+|packages/react)/CHANGELOG)\.md$
         # mdformat rewrites indented Material tab content into standalone fenced
         # blocks, which builds but renders as separate single-tab groups.

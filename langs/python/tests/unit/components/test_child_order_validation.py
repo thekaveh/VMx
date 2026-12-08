@@ -20,7 +20,7 @@ from vmx.groups.group_vm import GroupVM
 from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
 
-HUB: MessageHub[object] = MessageHub()
+HUB: MessageHub = MessageHub()
 DISPATCHER = RxDispatcher.immediate()
 UNKNOWN: Any = "reverse"
 

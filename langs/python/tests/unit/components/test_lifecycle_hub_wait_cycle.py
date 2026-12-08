@@ -56,7 +56,7 @@ class _Worker:
         assert not self.thread.is_alive(), f"{self.thread.name} hung"
 
 
-def _vm(name: str, hub: MessageHub[object]) -> Any:
+def _vm(name: str, hub: MessageHub) -> Any:
     builder = ComponentVMOfBuilder().name(name).services(hub, RxDispatcher.immediate())
     return builder.model(name).build()
 
@@ -64,7 +64,7 @@ def _vm(name: str, hub: MessageHub[object]) -> Any:
 class _StatusLog:
     """Status deliveries per VM name, with the delivering thread."""
 
-    def __init__(self, hub: MessageHub[object]) -> None:
+    def __init__(self, hub: MessageHub) -> None:
         self.deliveries: list[tuple[str, ConstructionStatus, str]] = []
         hub.messages.subscribe(self._record)
 
@@ -84,7 +84,7 @@ def _trigger() -> PropertyChangedMessage[object]:
     return PropertyChangedMessage.create(object(), "hub-test", "trigger")
 
 
-def _on_trigger(hub: MessageHub[object], action: Any, errors: list[BaseException]) -> None:
+def _on_trigger(hub: MessageHub, action: Any, errors: list[BaseException]) -> None:
     def callback(message: object) -> None:
         if isinstance(message, PropertyChangedMessage) and message.property_name == "trigger":
             try:
@@ -100,7 +100,7 @@ def test_a_hub_drainer_disposing_a_constructing_vm_does_not_hang() -> None:
     # hub drainer B. B's subscriber disposes x, which would wait for A to
     # deliver Disposed. That closes the cycle, so B's wait is refused: B
     # leaves Disposed queued for A's drain and returns (ADR-0117).
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     log = _StatusLog(hub)
     x = _vm("x", hub)
     errors: list[BaseException] = []
@@ -129,7 +129,7 @@ def test_a_lifecycle_drainer_sending_to_a_waiting_hub_drainer_does_not_hang() ->
     # Reverse order: B's dispose() waits for A to deliver x's Disposed first.
     # A's hub send of that Disposed would then wait for drainer B, which
     # closes the cycle, so A's message is enqueued for B's drain (spec/03 §4).
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     log = _StatusLog(hub)
     x = _vm("x", hub)
     errors: list[BaseException] = []
@@ -166,7 +166,7 @@ def test_a_lifecycle_drainer_sending_to_a_waiting_hub_drainer_does_not_hang() ->
 def test_disposing_another_vm_keeps_the_construct_send_synchronous() -> None:
     # Control (HUB-013): no cycle, so A's send waits for drainer B, and x's
     # Constructing message is delivered on A before construct() returns.
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     log = _StatusLog(hub)
     x = _vm("x", hub)
     other = _vm("other", hub)

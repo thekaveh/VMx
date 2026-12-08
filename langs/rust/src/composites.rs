@@ -4,16 +4,18 @@
 
 use super::{
     begin_membership_transaction, begin_parent_transfer, catch_unwind, compensate_auto_start,
-    finish_with_first_error, lock, replace_locked, resume_unwind, retain_first_error,
-    retain_first_failure, retain_parent_transfer_commit, rollback_error, Arc, AssertUnwindSafe,
-    AtomicBool, ChildOrder, ComponentCore, ConstructionStatus, Dispatcher, HashSet, LateStarts,
-    LifecycleOperation, MembershipDisposeDisposition, MembershipTransactionControl,
-    MembershipTransactionGuard, MessageHub, Mutex, NullDispatcher, ObservableList, Ordering,
-    ParentRegistration, ParentTransfer, PublicationLease, RelayCommand, StartAttempt, TreeNode,
-    TreeNodeRef, ViewModelType, VmNode, VmxError, VmxResult,
+    finish_with_first_error, lock, publish_in_membership_transaction, replace_locked,
+    resume_unwind, retain_first_error, retain_first_failure, retain_parent_transfer_commit,
+    rollback_error, Arc, AssertUnwindSafe, AtomicBool, ChildOrder, ComponentCore,
+    ConstructionStatus, Dispatcher, HashSet, LateStarts, LifecycleOperation,
+    MembershipDisposeDisposition, MembershipTransactionControl, MembershipTransactionGuard,
+    MessageHub, Mutex, NullDispatcher, ObservableList, Ordering, ParentRegistration,
+    ParentTransfer, PublicationLease, RelayCommand, StartAttempt, TreeNode, TreeNodeRef,
+    ViewModelType, VmNode, VmxError, VmxResult,
 };
+use crate::aggregates::{dispose_unowned_candidates, PopulationCandidate};
 use crate::collections::into_item;
-use crate::components::ComponentCommands;
+use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
 use crate::selection_inputs::membership_section;
 use crate::{Message, Subscription, ValueStream};
 use std::thread::{self, ThreadId};
@@ -565,7 +567,7 @@ pub trait SelectableVmCollection<T: VmNode>: VmCollection<T> {
 /// The residuals of #1925 are documented here and are not changed.
 pub struct CompositeVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     core: ComponentCore<D>,
-    commands: Arc<ComponentCommands>,
+    commands: Arc<LazyCommands>,
     items: ObservableList<T>,
     ownership: ParentRegistration,
     current: Arc<Mutex<Option<T>>>,
@@ -587,6 +589,9 @@ pub struct CompositeVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     /// modeled projection) until its first construct commits it (spec/06 §1,
     /// ADR-0204).
     population: Arc<Mutex<Option<ChildrenFactory<T>>>>,
+    /// Set by a modeled projection: a refused projection disposes its unowned
+    /// candidates (spec/06 §6, ADR-0224, ADR-0286).
+    projected: Arc<AtomicBool>,
 }
 
 impl<T: VmNode> CompositeVm<T, NullDispatcher> {
@@ -597,6 +602,64 @@ impl<T: VmNode> CompositeVm<T, NullDispatcher> {
 }
 
 impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
+    /// Builds the composite's baseline command set on its first read (#2504).
+    fn baseline_commands(&self) -> ComponentCommands {
+        let table = Arc::downgrade(&self.commands);
+        let destruct_order = self.destruct_order;
+        let command_core = self.core.clone();
+        let items = self.items.clone();
+        let ownership = self.ownership.handle();
+        let alive = {
+            let table = Arc::downgrade(&self.commands);
+            let ownership = ownership.clone();
+            move || table.strong_count() > 0 && ownership.is_alive()
+        };
+        let population = Arc::clone(&self.population);
+        let projected = Arc::clone(&self.projected);
+        let current = Arc::clone(&self.current);
+        let auto_construct_on_add = Arc::clone(&self.auto_construct_on_add);
+        let late_starts = self.late_starts.clone();
+        let async_selection = Arc::clone(&self.async_selection);
+        let current_selector = Arc::clone(&self.current_selector);
+        let on_current_changed = Arc::clone(&self.on_current_changed);
+        let dispose_requested = Arc::clone(&self.dispose_requested);
+        let membership_gate = Arc::clone(&self.membership_gate);
+        let membership_transaction_active = Arc::clone(&self.membership_transaction_active);
+        let membership_transaction_control = Arc::clone(&self.membership_transaction_control);
+        let selection = self.selection.clone();
+        ComponentCommands::with_liveness(&self.core, alive, move || {
+            let (Some(commands), Some(ownership)) = (table.upgrade(), ownership.registration())
+            else {
+                return Ok(());
+            };
+            let composite = Self {
+                core: command_core.clone(),
+                commands,
+                items: items.clone(),
+                ownership,
+                current: Arc::clone(&current),
+                auto_construct_on_add: Arc::clone(&auto_construct_on_add),
+                destruct_order,
+                late_starts: late_starts.clone(),
+                async_selection: Arc::clone(&async_selection),
+                current_selector: Arc::clone(&current_selector),
+                on_current_changed: Arc::clone(&on_current_changed),
+                dispose_requested: Arc::clone(&dispose_requested),
+                membership_gate: Arc::clone(&membership_gate),
+                membership_transaction_active: Arc::clone(&membership_transaction_active),
+                membership_transaction_control: Arc::clone(&membership_transaction_control),
+                selection: selection.clone(),
+                population: Arc::clone(&population),
+                projected: Arc::clone(&projected),
+            };
+            composite.reconstruct()
+        })
+    }
+
+    fn commands_set(&self) -> ComponentCommands {
+        self.commands.get_or_build(|| self.baseline_commands())
+    }
+
     /// Creates an empty composite with explicit services.
     pub fn with_services(name: impl Into<String>, hub: MessageHub, dispatcher: D) -> Self {
         Self::with_destruct_order(name, hub, dispatcher, ChildOrder::Insertion)
@@ -769,61 +832,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         let auto_construct_on_add = Arc::new(Mutex::new(false));
         let late_starts = LateStarts::new(Arc::clone(&membership_gate));
         let population = Arc::new(Mutex::new(None));
-        // The command runs the full `reconstruct()` (spec/05 §5), so a fix to
-        // the walk lands in one place. The command table and the ownership
-        // registration are held weakly, so the stored command can keep
-        // neither its container alive nor that container registered as its
-        // children's parent. Its predicate checks the same handles, so a
-        // command that outlives its container is disabled (#1483).
-        let commands = Arc::new_cyclic(|table| {
-            let table = table.clone();
-            let command_core = core.clone();
-            let items = items.clone();
-            let ownership = ownership.handle();
-            let alive = {
-                let table = table.clone();
-                let ownership = ownership.clone();
-                move || table.strong_count() > 0 && ownership.is_alive()
-            };
-            let population = Arc::clone(&population);
-            let current = Arc::clone(&current);
-            let auto_construct_on_add = Arc::clone(&auto_construct_on_add);
-            let late_starts = late_starts.clone();
-            let async_selection = Arc::clone(&async_selection);
-            let current_selector = Arc::clone(&current_selector);
-            let on_current_changed = Arc::clone(&on_current_changed);
-            let dispose_requested = Arc::clone(&dispose_requested);
-            let membership_gate = Arc::clone(&membership_gate);
-            let membership_transaction_active = Arc::clone(&membership_transaction_active);
-            let membership_transaction_control = Arc::clone(&membership_transaction_control);
-            let selection = selection.clone();
-            ComponentCommands::with_liveness(&core, alive, move || {
-                let (Some(commands), Some(ownership)) = (table.upgrade(), ownership.registration())
-                else {
-                    return;
-                };
-                let composite = Self {
-                    core: command_core.clone(),
-                    commands,
-                    items: items.clone(),
-                    ownership,
-                    current: Arc::clone(&current),
-                    auto_construct_on_add: Arc::clone(&auto_construct_on_add),
-                    destruct_order,
-                    late_starts: late_starts.clone(),
-                    async_selection: Arc::clone(&async_selection),
-                    current_selector: Arc::clone(&current_selector),
-                    on_current_changed: Arc::clone(&on_current_changed),
-                    dispose_requested: Arc::clone(&dispose_requested),
-                    membership_gate: Arc::clone(&membership_gate),
-                    membership_transaction_active: Arc::clone(&membership_transaction_active),
-                    membership_transaction_control: Arc::clone(&membership_transaction_control),
-                    selection: selection.clone(),
-                    population: Arc::clone(&population),
-                };
-                let _ = composite.reconstruct();
-            })
-        });
+        let projected = Arc::new(AtomicBool::new(false));
+        let commands = Arc::new(LazyCommands::default());
         Self {
             core,
             commands,
@@ -842,6 +852,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             membership_transaction_control,
             selection,
             population,
+            projected,
         }
     }
 
@@ -866,6 +877,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     }
 
     /// Replaces the hook invoked during composite construction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -875,6 +890,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     }
 
     /// Replaces the hook invoked during composite destruction.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -884,6 +903,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     }
 
     /// Replaces the hook invoked during composite disposal.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -999,20 +1022,49 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         finish_with_first_error(commit_error)
     }
 
-    fn attach_population(&self, candidates: Vec<T>, on_committed: impl FnOnce()) -> VmxResult<()> {
-        let transaction = begin_membership_transaction(
+    /// Disposes the candidates of a refused projection that nobody owns
+    /// (spec/06 §6, ADR-0224, ADR-0286).
+    fn dispose_refused_candidates(&self, candidates: &[T]) {
+        dispose_unowned_candidates(
+            &self.ownership.handle(),
+            candidates.iter().map(PopulationCandidate::new).collect(),
+        );
+    }
+
+    /// Attaches a factory population. With `dispose_refused`, a refusal before
+    /// the first child construct starts disposes the candidates nobody owns
+    /// (spec/06 §6, ADR-0224, ADR-0286); a failure after that point rolls back
+    /// and disposes nothing, so the population stays retryable (spec/06 §4.2).
+    fn attach_population(
+        &self,
+        candidates: Vec<T>,
+        dispose_refused: bool,
+        on_committed: impl FnOnce(),
+    ) -> VmxResult<()> {
+        let refuse = |error: VmxError| {
+            if dispose_refused {
+                self.dispose_refused_candidates(&candidates);
+            }
+            Err(error)
+        };
+        let transaction = match begin_membership_transaction(
             &self.membership_transaction_active,
             &self.membership_transaction_control,
-        )?;
+        ) {
+            Ok(transaction) => transaction,
+            Err(error) => return refuse(error),
+        };
         let mut identities = HashSet::with_capacity(candidates.len());
         if !candidates.iter().all(|child| identities.insert(child.id())) {
-            return Err(VmxError::DuplicateChild);
+            drop(transaction);
+            return refuse(VmxError::DuplicateChild);
         }
         let mut transfers = Vec::with_capacity(candidates.len());
         let mut original_statuses = Vec::with_capacity(candidates.len());
         let mut staged = self.selection.staging();
         // The stored copies are made before the membership gate is taken (#1925).
         let copies = candidates.clone();
+        let mut hooks_started = false;
         let result = (|| {
             for child in &candidates {
                 let transfer = begin_parent_transfer(child, &self.ownership.handle())?;
@@ -1035,6 +1087,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             // Make the entire snapshot visible before any child hook runs, then
             // construct each child inside the population: a failing child rolls
             // the whole population back (spec/06 §4.2).
+            hooks_started = true;
             for child in &candidates {
                 if child.status() != ConstructionStatus::Constructed {
                     child.construct()?;
@@ -1076,7 +1129,13 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             for transfer in transfers.into_iter().rev().flatten() {
                 let _ = transfer.rollback();
             }
-            return Err(rollback_error(error, compensation_error));
+            let error = rollback_error(error, compensation_error);
+            if !hooks_started {
+                // The transaction ends before the cleanup reads the owners.
+                drop(transaction);
+                return refuse(error);
+            }
+            return Err(error);
         }
 
         let mut commit_error = None;
@@ -1532,27 +1591,53 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     }
 
     /// Sets the selector applied after children construct.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn set_current_selector<F>(&self, selector: F)
     where
         F: Fn(Vec<T>) -> Option<T> + Send + Sync + 'static,
     {
         replace_locked(&self.current_selector, Some(Arc::new(selector)));
+        // Storing first and re-checking afterwards closes the race with a
+        // concurrent dispose (ADR-0289).
+        if self.core.is_disposal_complete() {
+            replace_locked(&self.current_selector, None);
+        }
     }
 
     /// Sets the callback invoked after effective current changes.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_current_changed<F>(&self, callback: F)
     where
         F: Fn(Option<T>) + Send + Sync + 'static,
     {
         replace_locked(&self.on_current_changed, Some(Arc::new(callback)));
+        if self.core.is_disposal_complete() {
+            replace_locked(&self.on_current_changed, None);
+        }
     }
 
     /// Coalesces child-collection notifications produced by `action`.
+    ///
+    /// The outermost batch's `Reset` is sent while this composite holds its
+    /// membership transaction, or after the open one ends (spec/06 §4.1,
+    /// ADR-0266).
     pub fn batch_update<F>(&self, action: F)
     where
         F: FnOnce(),
     {
-        self.items.batch_update(action);
+        self.items.batch_update_publishing(action, |reset| {
+            publish_in_membership_transaction(
+                &self.membership_transaction_active,
+                &self.membership_transaction_control,
+                Box::new(move || reset.publish()),
+            );
+        });
     }
 
     /// Constructs children before completing the composite transition.
@@ -1589,13 +1674,17 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             return Ok(());
         };
         let population = Arc::clone(&self.population);
+        let projected = self.projected.load(Ordering::Acquire);
         let candidates = factory();
         // A dispose that a membership transaction defers is refused here, before
         // attach_population opens its own transaction (ADR-0252 §2.4).
         if self.disposal_pending() {
+            if projected {
+                self.dispose_refused_candidates(&candidates);
+            }
             return Err(VmxError::Disposed);
         }
-        self.attach_population(candidates, move || *lock(&population) = None)
+        self.attach_population(candidates, projected, move || *lock(&population) = None)
     }
 
     /// The parts a construct walk needs besides the core.
@@ -1616,14 +1705,19 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// that `on_current_changed(None)` requests is deferred until the clear's
     /// publication ends.
     pub fn destruct(&self) -> VmxResult<()> {
-        self.core.transition_with(LifecycleOperation::Destruct, || {
-            let cleared = self.selection.clear_for_destruct(&self.core);
-            for item in self.destruct_order.arrange(self.items()) {
-                self.core
-                    .transition_child(&item, LifecycleOperation::Destruct)?;
-            }
-            cleared
-        })
+        // The clear runs before the destruct hook, so a failed hook rolls
+        // back `Status` and leaves `Current` cleared (spec/06 §5, ADR-0173).
+        self.core.transition_with_prelude(
+            LifecycleOperation::Destruct,
+            || self.selection.clear_for_destruct(&self.core),
+            || {
+                for item in self.destruct_order.arrange(self.items()) {
+                    self.core
+                        .transition_child(&item, LifecycleOperation::Destruct)?;
+                }
+                Ok(())
+            },
+        )
     }
 
     /// Disposes all children and returns the first encountered error.
@@ -1691,6 +1785,10 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         let snapshot: Vec<T> = snapshot.into_iter().map(into_item).collect();
         let children = self.destruct_order.arrange(snapshot);
         let commands = self.commands.clone();
+        // The selector and the callback are released with the terminal cleanups,
+        // so a closure that captures this composite does not keep it alive (ADR-0289).
+        let selector = Arc::clone(&self.current_selector);
+        let changed = Arc::clone(&self.on_current_changed);
         self.core.dispose_container_then(
             Box::new(move || {
                 let mut first_failure = None;
@@ -1699,7 +1797,11 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
                 }
                 first_failure
             }),
-            move || commands.dispose(),
+            move || {
+                commands.dispose();
+                replace_locked(&selector, None);
+                replace_locked(&changed, None);
+            },
         )
     }
 
@@ -1808,27 +1910,27 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
 
     /// Returns the stable command that selects this composite through its parent.
     pub fn select_command(&self) -> RelayCommand {
-        self.commands.select()
+        self.commands_set().select()
     }
 
     /// Returns the stable command that deselects this composite through its parent.
     pub fn deselect_command(&self) -> RelayCommand {
-        self.commands.deselect()
+        self.commands_set().deselect()
     }
 
     /// Returns the inert baseline next-sibling command.
     pub fn select_next_command(&self) -> RelayCommand {
-        self.commands.select_next()
+        self.commands_set().select_next()
     }
 
     /// Returns the inert baseline previous-sibling command.
     pub fn select_previous_command(&self) -> RelayCommand {
-        self.commands.select_previous()
+        self.commands_set().select_previous()
     }
 
     /// Returns the stable command that reconstructs this composite and its children.
     pub fn reconstruct_command(&self) -> RelayCommand {
-        self.commands.reconstruct()
+        self.commands_set().reconstruct()
     }
 
     /// Publishes a committed `current` change, if there is one.
@@ -1899,7 +2001,7 @@ impl<T: VmNode, D: Dispatcher> SelectableVmCollection<T> for CompositeVm<T, D> {
 
 impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         &self.core
     }
 }
@@ -2415,6 +2517,9 @@ pub struct CompositeVmBuilder<T: VmNode, D: Dispatcher = NullDispatcher> {
     async_selection: bool,
     current_selector: Option<CurrentSelector<T>>,
     destruct_order: ChildOrder,
+    on_construct: Option<BuilderLifecycleHook>,
+    on_destruct: Option<BuilderLifecycleHook>,
+    on_current_changed: Option<CurrentChangedCallback<T>>,
 }
 
 impl<T: VmNode> Default for CompositeVmBuilder<T, NullDispatcher> {
@@ -2429,6 +2534,9 @@ impl<T: VmNode> Default for CompositeVmBuilder<T, NullDispatcher> {
             async_selection: false,
             current_selector: None,
             destruct_order: ChildOrder::Insertion,
+            on_construct: None,
+            on_destruct: None,
+            on_current_changed: None,
         }
     }
 }
@@ -2493,6 +2601,37 @@ impl<T: VmNode, D: Dispatcher> CompositeVmBuilder<T, D> {
         self
     }
 
+    /// Sets the optional construction hook (spec/10 §4). `build()` installs it
+    /// with [`CompositeVm::on_construct`]; clones of this builder share it.
+    pub fn on_construct<F>(mut self, hook: F) -> Self
+    where
+        F: FnMut() -> VmxResult<()> + Send + 'static,
+    {
+        self.on_construct = Some(Arc::new(Mutex::new(hook)));
+        self
+    }
+
+    /// Sets the optional destruction hook (spec/10 §4). `build()` installs it
+    /// with [`CompositeVm::on_destruct`]; clones of this builder share it.
+    pub fn on_destruct<F>(mut self, hook: F) -> Self
+    where
+        F: FnMut() -> VmxResult<()> + Send + 'static,
+    {
+        self.on_destruct = Some(Arc::new(Mutex::new(hook)));
+        self
+    }
+
+    /// Sets the callback that observes each change of the current child
+    /// (spec/06 §3.2). `build()` installs it before the initial selection, so
+    /// the initial selection is reported.
+    pub fn on_current_changed<F>(mut self, callback: F) -> Self
+    where
+        F: Fn(Option<T>) + Send + Sync + 'static,
+    {
+        self.on_current_changed = Some(Arc::new(callback));
+        self
+    }
+
     /// Validates required fields and creates the composite.
     ///
     /// The built composite has no children. Its first `construct()` calls
@@ -2520,6 +2659,15 @@ impl<T: VmNode, D: Dispatcher> CompositeVmBuilder<T, D> {
         vm.set_async_selection(self.async_selection);
         if let Some(selector) = self.current_selector {
             vm.set_current_selector(move |items| selector(items));
+        }
+        if let Some(hook) = self.on_construct {
+            vm.on_construct(move || (*lock(&hook))());
+        }
+        if let Some(hook) = self.on_destruct {
+            vm.on_destruct(move || (*lock(&hook))());
+        }
+        if let Some(callback) = self.on_current_changed {
+            vm.on_current_changed(move |current| callback(current));
         }
         *lock(&vm.population) = Some(children);
         Ok(vm)
@@ -2571,6 +2719,24 @@ pub struct CompositeVmOptions<T: VmNode> {
     pub destruct_order: ChildOrder,
 }
 
+impl<T: VmNode> CompositeVmOptions<T> {
+    /// Returns options with the required name, children and hub. The other
+    /// fields take the builder defaults: no hint, `NullDispatcher`, no
+    /// auto-construct on add and insertion order. Change a field with struct
+    /// update syntax: `CompositeVmOptions { hint: Some(h), ..CompositeVmOptions::new(n, c, hub) }`.
+    pub fn new(name: impl Into<String>, children: Vec<T>, hub: MessageHub) -> Self {
+        Self {
+            name: Some(name.into()),
+            hint: None,
+            hub,
+            dispatcher: NullDispatcher::new(),
+            children: Some(children),
+            auto_construct_on_add: false,
+            destruct_order: ChildOrder::Insertion,
+        }
+    }
+}
+
 type ModelFactory<M> = Arc<dyn Fn() -> Vec<M> + Send + Sync>;
 type ChildModelMapper<M, T> = Arc<dyn Fn(M) -> T + Send + Sync>;
 
@@ -2615,7 +2781,8 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         self.inner.hint()
     }
 
-    /// Creates a modeled composite from model and mapping factories.
+    /// Creates a modeled composite from model and mapping factories. A mapper that
+    /// panics fails the population (ADR-0288).
     pub fn new<F, G>(
         name: impl Into<String>,
         hub: MessageHub,
@@ -2642,13 +2809,26 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         children_models: ModelFactory<M>,
         mapper: ChildModelMapper<M, T>,
     ) -> Self {
+        let owner = inner.ownership.handle();
         let children: ChildrenFactory<T> = Arc::new(move || {
-            children_models()
-                .into_iter()
-                .map(|model| mapper(model))
-                .collect::<Vec<T>>()
+            let mut projected = Vec::new();
+            for model in children_models() {
+                match catch_unwind(AssertUnwindSafe(|| mapper(model))) {
+                    Ok(child) => projected.push(child),
+                    Err(payload) => {
+                        // A panicking projector fails the population: the
+                        // children it already projected that nobody owns are
+                        // disposed before the panic resumes (spec/06 §6, ADR-0288).
+                        let candidates = projected.iter().map(PopulationCandidate::new).collect();
+                        dispose_unowned_candidates(&owner, candidates);
+                        resume_unwind(payload)
+                    }
+                }
+            }
+            projected
         });
         *lock(&inner.population) = Some(children);
+        inner.projected.store(true, Ordering::Release);
         Self {
             inner,
             _model: std::marker::PhantomData,
@@ -2676,6 +2856,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     /// [`CompositeVm::on_construct`] does, before the children are projected
     /// and constructed (spec/06 §5). The hook must not capture this composite
     /// (#750).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -2686,6 +2870,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     /// Replaces the hook invoked during destruction, including the destruct
     /// phase of `reconstruct` (spec/02 §2.2, ADR-0203). The hook must not
     /// capture this composite (#750).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -2695,6 +2883,10 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
 
     /// Replaces the hook invoked during disposal (spec/02 §2.2, ADR-0203).
     /// The hook must not capture this composite (#750).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -2760,6 +2952,215 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     pub fn parent_id(&self) -> Option<usize> {
         self.inner.parent_id()
     }
+
+    /// Borrows the composite that holds the children. Clone it to build a
+    /// filter or a forwarding decorator; a clone shares the same children.
+    pub fn as_composite(&self) -> &CompositeVm<T, D> {
+        &self.inner
+    }
+
+    /// Appends a child, atomically transferring it from any previous parent.
+    ///
+    /// A child added before the first `construct()` stays ahead of the model
+    /// children, as with a `CompositeVm` built with a `children` factory.
+    pub fn add(&self, item: T) -> VmxResult<()> {
+        self.inner.add(item)
+    }
+
+    /// Inserts a child at `index` with atomic ownership transfer.
+    pub fn insert(&self, index: usize, item: T) -> VmxResult<()> {
+        self.inner.insert(index, item)
+    }
+
+    /// Removes a child, clearing ownership and current selection if needed.
+    pub fn remove(&self, item: &T) -> VmxResult<()> {
+        self.inner.remove(item)
+    }
+
+    /// Removes and returns the child at `index`.
+    ///
+    /// The returned child is copied after the removal is published and the
+    /// membership gate is released, so its `Clone` runs with no gate held
+    /// (#1925).
+    pub fn remove_at(&self, index: usize) -> VmxResult<T> {
+        self.inner.remove_at(index)
+    }
+
+    /// Replaces and returns a child using atomic ownership transfer.
+    pub fn replace(&self, index: usize, item: T) -> VmxResult<T> {
+        self.inner.replace(index, item)
+    }
+
+    /// Clears all children, ownership links, and current selection.
+    ///
+    /// Returns [`VmxError::Disposed`] after disposal. Returns
+    /// [`VmxError::OwnershipTransactionInProgress`] at once, and changes
+    /// nothing, while a membership transaction of this composite is open on
+    /// any thread (spec/06 §4.2, ADR-0187).
+    pub fn clear(&self) -> VmxResult<()> {
+        self.inner.clear()
+    }
+
+    /// Moves a child without changing its ownership or selection state.
+    pub fn move_item(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
+        self.inner.move_item(from_index, to_index)
+    }
+
+    /// Coalesces child-collection notifications produced by `action`.
+    ///
+    /// The outermost batch's `Reset` is sent while this composite holds its
+    /// membership transaction, or after the open one ends (spec/06 §4.1,
+    /// ADR-0266).
+    pub fn batch_update<F>(&self, action: F)
+    where
+        F: FnOnce(),
+    {
+        self.inner.batch_update(action);
+    }
+
+    /// Selects this composite through its owning selectable parent.
+    pub fn select(&self) {
+        self.inner.select();
+    }
+
+    /// Deselects this composite through its owning selectable parent.
+    pub fn deselect(&self) {
+        self.inner.deselect();
+    }
+
+    /// Reports whether this composite can select itself through its parent.
+    pub fn can_select(&self) -> bool {
+        self.inner.can_select()
+    }
+
+    /// Reports whether this composite can deselect itself through its parent.
+    pub fn can_deselect(&self) -> bool {
+        self.inner.can_deselect()
+    }
+
+    /// Deselects `item`, rejecting values that are not current. Refusals
+    /// follow [`Self::set_current`] for `None`.
+    pub fn deselect_component(&self, item: &T) -> VmxResult<()> {
+        self.inner.deselect_component(item)
+    }
+
+    /// Reports whether [`Self::select_component`] would succeed now: `item` is
+    /// an admitted, constructed child, no disposal is pending, the composite
+    /// is not `Destructing`, and this thread is not inside its own
+    /// uncommitted membership transaction of the composite (spec/06 §3.1).
+    pub fn can_select_component(&self, item: &T) -> bool {
+        self.inner.can_select_component(item)
+    }
+
+    /// Sets the callback invoked after effective current changes.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
+    pub fn on_current_changed<F>(&self, callback: F)
+    where
+        F: Fn(Option<T>) + Send + Sync + 'static,
+    {
+        self.inner.on_current_changed(callback);
+    }
+
+    /// Sets the selector applied after children construct.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
+    pub fn set_current_selector<F>(&self, selector: F)
+    where
+        F: Fn(Vec<T>) -> Option<T> + Send + Sync + 'static,
+    {
+        self.inner.set_current_selector(selector)
+    }
+
+    /// Controls whether selection assignments use the dispatcher. A delivered
+    /// selection has no caller to return to: if its publication fails (a
+    /// deferred dispose that fails), the error arrives on
+    /// [`CompositeVm::background_errors`], once.
+    pub fn set_async_selection(&self, enabled: bool) {
+        self.inner.set_async_selection(enabled);
+    }
+
+    /// Reports whether this composite is current in its parent.
+    pub fn is_current(&self) -> bool {
+        self.inner.is_current()
+    }
+
+    /// Controls construction of additions to a constructed composite.
+    pub fn set_auto_construct_on_add(&self, enabled: bool) {
+        self.inner.set_auto_construct_on_add(enabled);
+    }
+
+    /// Clears selection and destructs all children, in collection order or,
+    /// with [`ChildOrder::Reverse`], from the last child to the first.
+    ///
+    /// The clear opens no membership transaction and is never refused, so it
+    /// also runs while another thread holds one, inside this composite's own
+    /// transaction, and while disposal is deferred (spec/06 §5). A disposal
+    /// that `on_current_changed(None)` requests is deferred until the clear's
+    /// publication ends.
+    pub fn destruct(&self) -> VmxResult<()> {
+        self.inner.destruct()
+    }
+
+    /// Disposes all children and returns the first encountered error.
+    ///
+    /// Children are disposed in the composite's [`ChildOrder`], each before
+    /// the composite publishes `Disposed`. When a construct or destruct hook of
+    /// the composite runs on another thread, the composite publishes `Disposed`
+    /// first. It disposes no child until that hook returns (LIFE-015). A
+    /// second `dispose()` returns `Ok(())` at once.
+    pub fn dispose(&self) -> VmxResult<()> {
+        self.inner.dispose()
+    }
+
+    /// Marks the composite as expanded.
+    pub fn expand(&self) {
+        self.inner.expand();
+    }
+
+    /// Marks the composite as collapsed.
+    pub fn collapse(&self) {
+        self.inner.collapse();
+    }
+
+    /// Toggles the composite's expanded state.
+    pub fn toggle_expansion(&self) {
+        self.inner.toggle_expansion();
+    }
+
+    /// Reports whether the composite is expanded.
+    pub fn is_expanded(&self) -> bool {
+        self.inner.is_expanded()
+    }
+
+    /// Returns the stable command that selects this composite through its parent.
+    pub fn select_command(&self) -> RelayCommand {
+        self.inner.select_command()
+    }
+
+    /// Returns the stable command that deselects this composite through its parent.
+    pub fn deselect_command(&self) -> RelayCommand {
+        self.inner.deselect_command()
+    }
+
+    /// Returns the inert baseline next-sibling command.
+    pub fn select_next_command(&self) -> RelayCommand {
+        self.inner.select_next_command()
+    }
+
+    /// Returns the inert baseline previous-sibling command.
+    pub fn select_previous_command(&self) -> RelayCommand {
+        self.inner.select_previous_command()
+    }
+
+    /// Returns the stable command that reconstructs this composite and its children.
+    pub fn reconstruct_command(&self) -> RelayCommand {
+        self.inner.reconstruct_command()
+    }
 }
 
 impl<M: Clone + PartialEq + Send + Sync + 'static, T: TreeNode, D: Dispatcher> TreeNode
@@ -2775,7 +3176,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
     ModeledCompositeVm<M, T, D>
 {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         self.inner.node_core()
     }
 }
@@ -2829,6 +3230,70 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher> Eq
 {
 }
 
+impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher> VmCollection<T>
+    for ModeledCompositeVm<M, T, D>
+{
+    fn items(&self) -> Vec<T> {
+        ModeledCompositeVm::items(self)
+    }
+    fn get(&self, index: usize) -> Option<T> {
+        ModeledCompositeVm::get(self, index)
+    }
+    fn len(&self) -> usize {
+        ModeledCompositeVm::len(self)
+    }
+    fn is_empty(&self) -> bool {
+        ModeledCompositeVm::is_empty(self)
+    }
+    fn add(&self, item: T) -> VmxResult<()> {
+        ModeledCompositeVm::add(self, item)
+    }
+    fn insert(&self, index: usize, item: T) -> VmxResult<()> {
+        ModeledCompositeVm::insert(self, index, item)
+    }
+    fn remove(&self, item: &T) -> VmxResult<()> {
+        ModeledCompositeVm::remove(self, item)
+    }
+    fn remove_at(&self, index: usize) -> VmxResult<T> {
+        ModeledCompositeVm::remove_at(self, index)
+    }
+    fn replace(&self, index: usize, item: T) -> VmxResult<T> {
+        ModeledCompositeVm::replace(self, index, item)
+    }
+    fn clear(&self) -> VmxResult<()> {
+        ModeledCompositeVm::clear(self)
+    }
+    fn move_item(&self, from_index: usize, to_index: usize) -> VmxResult<()> {
+        ModeledCompositeVm::move_item(self, from_index, to_index)
+    }
+    fn batch_update<F>(&self, action: F)
+    where
+        F: FnOnce(),
+    {
+        ModeledCompositeVm::batch_update(self, action);
+    }
+}
+
+impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
+    SelectableVmCollection<T> for ModeledCompositeVm<M, T, D>
+{
+    fn current(&self) -> Option<T> {
+        ModeledCompositeVm::current(self)
+    }
+    fn set_current(&self, item: Option<T>) -> VmxResult<()> {
+        ModeledCompositeVm::set_current(self, item)
+    }
+    fn select_component(&self, item: &T) -> VmxResult<()> {
+        ModeledCompositeVm::select_component(self, item)
+    }
+    fn deselect_component(&self, item: &T) -> VmxResult<()> {
+        ModeledCompositeVm::deselect_component(self, item)
+    }
+    fn can_select_component(&self, item: &T) -> bool {
+        ModeledCompositeVm::can_select_component(self, item)
+    }
+}
+
 #[derive(Clone)]
 /// A fluent builder for [`ModeledCompositeVm`].
 pub struct ModeledCompositeVmBuilder<
@@ -2845,6 +3310,9 @@ pub struct ModeledCompositeVmBuilder<
     async_selection: bool,
     current_selector: Option<CurrentSelector<T>>,
     destruct_order: ChildOrder,
+    on_construct: Option<BuilderLifecycleHook>,
+    on_destruct: Option<BuilderLifecycleHook>,
+    on_current_changed: Option<CurrentChangedCallback<T>>,
 }
 
 impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher> Default
@@ -2861,6 +3329,9 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher> Def
             async_selection: false,
             current_selector: None,
             destruct_order: ChildOrder::Insertion,
+            on_construct: None,
+            on_destruct: None,
+            on_current_changed: None,
         }
     }
 }
@@ -2896,7 +3367,8 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         self
     }
 
-    /// Supplies the required model-to-view-model mapper.
+    /// Supplies the required model-to-view-model mapper. A mapper that panics fails
+    /// the population (ADR-0288).
     pub fn child_model_to_child_view_model<G>(mut self, mapper: G) -> Self
     where
         G: Fn(M) -> T + Send + Sync + 'static,
@@ -2927,6 +3399,37 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         F: Fn(Vec<T>) -> Option<T> + Send + Sync + 'static,
     {
         self.current_selector = Some(Arc::new(selector));
+        self
+    }
+
+    /// Sets the optional construction hook (spec/10 §4). `build()` installs it
+    /// with [`CompositeVm::on_construct`]; clones of this builder share it.
+    pub fn on_construct<F>(mut self, hook: F) -> Self
+    where
+        F: FnMut() -> VmxResult<()> + Send + 'static,
+    {
+        self.on_construct = Some(Arc::new(Mutex::new(hook)));
+        self
+    }
+
+    /// Sets the optional destruction hook (spec/10 §4). `build()` installs it
+    /// with [`CompositeVm::on_destruct`]; clones of this builder share it.
+    pub fn on_destruct<F>(mut self, hook: F) -> Self
+    where
+        F: FnMut() -> VmxResult<()> + Send + 'static,
+    {
+        self.on_destruct = Some(Arc::new(Mutex::new(hook)));
+        self
+    }
+
+    /// Sets the callback that observes each change of the current child
+    /// (spec/06 §3.2). `build()` installs it before the initial selection, so
+    /// the initial selection is reported.
+    pub fn on_current_changed<F>(mut self, callback: F) -> Self
+    where
+        F: Fn(Option<T>) + Send + Sync + 'static,
+    {
+        self.on_current_changed = Some(Arc::new(callback));
         self
     }
 
@@ -2961,6 +3464,16 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, T: VmNode, D: Dispatcher>
         vm.inner.set_async_selection(self.async_selection);
         if let Some(selector) = self.current_selector {
             vm.inner.set_current_selector(move |items| selector(items));
+        }
+        if let Some(hook) = self.on_construct {
+            vm.inner.on_construct(move || (*lock(&hook))());
+        }
+        if let Some(hook) = self.on_destruct {
+            vm.inner.on_destruct(move || (*lock(&hook))());
+        }
+        if let Some(callback) = self.on_current_changed {
+            vm.inner
+                .on_current_changed(move |current| callback(current));
         }
         Ok(vm)
     }

@@ -1907,6 +1907,7 @@ fn observable_dictionary_publishes_to_hub() {
     dictionary.remove(&"a", &1);
     dictionary.add("b", 2, "z").unwrap();
     dictionary.clear();
+    // The second clear finds the dictionary empty and publishes nothing.
     dictionary.clear();
 
     assert_eq!(
@@ -1916,7 +1917,6 @@ fn observable_dictionary_publishes_to_hub() {
             CollectionChangeAction::Replace,
             CollectionChangeAction::Remove,
             CollectionChangeAction::Add,
-            CollectionChangeAction::Reset,
             CollectionChangeAction::Reset,
         ]
     );
@@ -2310,6 +2310,30 @@ fn token_load_uses_reset_collection_event() {
     );
 }
 
+/// COL-078 — a token-paged load of an empty page publishes no Reset
+#[test]
+fn token_load_of_an_empty_page_publishes_no_reset() {
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| (Vec::new(), None));
+    let pages_hub_record = pages.hub().record(1024);
+
+    pages.load_next();
+
+    assert_eq!(
+        collection_actions(&pages_hub_record),
+        Vec::<CollectionChangeAction>::new()
+    );
+    let property_names = pages_hub_record
+        .messages()
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::PropertyChanged(change) => Some(change.property_name),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(property_names, vec!["items", "current_token", "has_more"]);
+    assert!(!pages.has_more());
+}
+
 /// COL-030 — token-paged auto-construct-on-add
 #[test]
 fn token_auto_construct_constructs_before_reset_event() {
@@ -2513,6 +2537,11 @@ fn token_failed_rollback_returns_the_rollback_failure_once() {
         original: Box::new(VmxError::Other("construct failed".to_string())),
         compensation: Box::new(VmxError::Other("destruct failed".to_string())),
     };
+    assert_eq!(
+        expected.to_string(),
+        "lifecycle operation failed: construct failed; \
+         lifecycle compensation also failed: destruct failed"
+    );
     let stuck_page = || {
         let stuck =
             ComponentVm::with_model("stuck", "model", MessageHub::new(), vmx::NullDispatcher);
@@ -2730,4 +2759,38 @@ fn observable_multi_dictionary_add_publishes_its_insertion_index() {
         })
         .collect();
     assert_eq!(indices, vec![Some(0), Some(1)]);
+}
+
+/// COL-077 — a token pager never disposes the items it holds or drops.
+#[test]
+fn token_pager_never_disposes_the_items_it_holds_or_drops() {
+    let a1 = ComponentVm::with_model("a1", "model", MessageHub::new(), vmx::NullDispatcher);
+    let a2 = ComponentVm::with_model("a2", "model", MessageHub::new(), vmx::NullDispatcher);
+    let b1 = ComponentVm::with_model("b1", "model", MessageHub::new(), vmx::NullDispatcher);
+    let b2 = ComponentVm::with_model("b2", "model", MessageHub::new(), vmx::NullDispatcher);
+    let first = vec![a1.clone(), a2.clone()];
+    let second = vec![b1.clone(), b2.clone()];
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = calls.clone();
+    let pages = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
+        None,
+        move |_| {
+            if counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                (first.clone(), Some(1))
+            } else {
+                (second.clone(), None)
+            }
+        },
+    );
+
+    pages.load_next();
+    pages.refresh();
+
+    assert_eq!(a1.status(), ConstructionStatus::Constructed);
+    assert_eq!(a2.status(), ConstructionStatus::Constructed);
+    pages.dispose();
+    pages.dispose();
+    for vm in [&a1, &a2, &b1, &b2] {
+        assert_eq!(vm.status(), ConstructionStatus::Constructed);
+    }
 }

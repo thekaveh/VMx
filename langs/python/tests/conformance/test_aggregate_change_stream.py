@@ -478,7 +478,7 @@ def test_AGCH_008_empty_batch_and_move_are_stable_and_all_sources_adapt() -> Non
     assert first.changes.subscribe_count == 1
     assert first.changes.dispose_count == 0
 
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     child = ComponentVMBuilder().name("child").services(hub, dispatcher).build()
     composite = (
@@ -647,7 +647,7 @@ def test_AGCH_010_failures_disposal_ownership_and_observer_recovery_are_bounded(
     assert later_valid.changes.dispose_count == 1
     later.dispose()
 
-    component_hub: MessageHub[object] = MessageHub()
+    component_hub: MessageHub = MessageHub()
     component = (
         ComponentVMBuilder()
         .name("component")

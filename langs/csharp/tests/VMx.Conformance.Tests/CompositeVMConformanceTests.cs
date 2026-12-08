@@ -2255,4 +2255,53 @@ public class CompositeVMConformanceTests
         unrelatedOld.Should().BeEmpty();
         unrelatedDestination.Should().ContainSingle().Which.Should().BeSameAs(unrelated);
     }
+
+    // ── COMP-057 — A disposed composite or group refuses membership changes ──
+
+    /// <summary>
+    /// COMP-057: a disposed composite and a disposed group refuse add, remove, clear and
+    /// move with ObjectDisposedException, keep their members and order, leave the
+    /// refused item without a parent, and publish no message.
+    /// </summary>
+    [Fact, Trait("Conformance", "COMP-057")]
+    public void COMP_057_Disposed_Composite_And_Group_Refuse_Membership_Changes()
+    {
+        var (composite, hub, dispatcher) = BuildComposite();
+        composite.Construct();
+        var a = BuildChild(hub, dispatcher, "a");
+        var b = BuildChild(hub, dispatcher, "b");
+        composite.Add(a);
+        composite.Add(b);
+        composite.Current = a;
+
+        var group = GroupVM<ComponentVM<string>>.Builder()
+            .Name("group").Services(hub, dispatcher).Children(() => []).Build();
+        group.Construct();
+        var x = BuildChild(hub, dispatcher, "x");
+        var y = BuildChild(hub, dispatcher, "y");
+        group.Add(x);
+        group.Add(y);
+
+        composite.Dispose();
+        group.Dispose();
+
+        var messages = new List<object>();
+        using var subscription = hub.Messages.Subscribe(m => messages.Add(m));
+        var c = BuildChild(hub, dispatcher, "c");
+
+        Assert.Throws<ObjectDisposedException>(() => composite.Add(c));
+        Assert.Throws<ObjectDisposedException>(() => { composite.Remove(a); });
+        Assert.Throws<ObjectDisposedException>(() => composite.Clear());
+        Assert.Throws<ObjectDisposedException>(() => composite.Move(0, 1));
+
+        Assert.Throws<ObjectDisposedException>(() => group.Add(c));
+        Assert.Throws<ObjectDisposedException>(() => { group.Remove(x); });
+        Assert.Throws<ObjectDisposedException>(() => group.Clear());
+        Assert.Throws<ObjectDisposedException>(() => group.Move(0, 1));
+
+        composite.Should().Equal(a, b);
+        group.Should().Equal(x, y);
+        c.Parent.Should().BeNull();
+        messages.Should().BeEmpty();
+    }
 }

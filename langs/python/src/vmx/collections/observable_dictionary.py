@@ -274,7 +274,12 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
             raise KeyError(key)
 
     def clear(self) -> None:
-        """Remove all entries and emit on_reset. Does NOT fire per-entry events."""
+        """Remove all entries and emit on_reset. Does NOT fire per-entry events.
+
+        An empty clear emits nothing.
+        """
+        if not self._data:
+            return
         self._data.clear()
         self._key_order.clear()
         self._version += 1

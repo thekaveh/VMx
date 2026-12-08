@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    AsyncValue, Command, DialogService, FileFilter, ModalVm, NotificationSeverity,
-    NullDialogService, RelayCommand,
+    AsyncValue, DialogService, FileFilter, ModalVm, NotificationSeverity, NullDialogService,
+    RelayCommand,
 };
 
 /// DIA-001 — PickFileToOpen contract

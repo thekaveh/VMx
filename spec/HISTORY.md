@@ -4,7 +4,38 @@ This file records how each spec release changed the chapters and the
 conformance catalog. [`README.md`](README.md) lists the current chapters. The
 ADRs in [`ADRs/`](ADRs/README.md) hold the rationale for each change.
 
-## 1. v2.1.0 chapter extensions
+## 1. v1.0.0 to v2.1.0 releases
+
+### 1.1 v1.0.0
+
+v1.0.0 is the first spec release. It holds chapters `00-overview.md` to
+`12-conformance.md` and 68 conformance IDs: `LIFE-001..013`, `HUB-001..007`,
+`PROP-001..004`, `CMD-001..007`, `CVM-001..006`, `COMP-001..011`,
+`GRP-001..004`, `AGG-001..005`, `FWD-001..003`, `BLD-001..004` and
+`THR-001..004`.
+
+See ADR-0001 through ADR-0007.
+
+### 1.2 v1.0.0 → v2.0.0 changes
+
+v2.0.0 adds chapters `13-tree-utilities.md`, `14-capabilities.md`,
+`15-derived-properties.md`, `16-notifications.md` and `17-localization.md`. Its
+84 new conformance IDs bring the catalog to 152: `COMP-012..024`,
+`GRP-005..010`, `UTIL-001..003`, `CAP-001..020`, `NULL-001..003`,
+`LOC-001..003`, `EXP-001..005`, `NOTIF-001..010`, `CMDD-001..009` and
+`DPROP-001..012`.
+
+See ADR-0008 through ADR-0019. ADR-0008 and ADR-0009 carry the label 1.1.0, a
+version with no tag.
+
+### 1.3 v2.0.0 → v2.1.0 changes
+
+v2.1.0 adds chapters `18-hierarchical-vm.md`, `19-dialogs.md`, `20-form-vm.md`
+and `21-collections.md`. Its 67 new conformance IDs bring the catalog to 219:
+`CMD-008..011`, `CAP-021..022`, `NOTIF-011..016`, `COL-001..023`,
+`HIER-001..014`, `DIA-001..008` and `FORM-001..010`.
+
+It also extends these chapters:
 
 - `03-messages.md` — §7 Convenience helpers (ADR-0032, informative):
   `PropertyValueChangedMessagesFor` batch publisher.
@@ -16,6 +47,8 @@ ADRs in [`ADRs/`](ADRs/README.md) hold the rationale for each change.
   lazy initialization.
 - `16-notifications.md` — §6–§7 render-side VMs `NotificationVM` and
   `ConfirmationVM` (ADR-0031, NOTIF-011..016) with auto-dismiss lifecycle.
+
+See ADR-0020 through ADR-0033.
 
 ## 2. v2.1.x → v2.2.0 changes
 
@@ -540,7 +573,8 @@ boundaries, callback-safe lifecycle publication, isolated container membership
 transactions, cycle-aware cross-hub coordination, and the intentional Rust
 ID-based sender identity. It also records targeted TypeScript and documentation
 contract corrections, current five-flavor catalog clarifications, and stable
-membership ordering for disposal racing ownership transfer. The final
+membership ordering for disposal racing ownership transfer. The aggregate
+reconstruction transaction rule (ADR-0125) adds `AGG-007`, and the final
 forwarding-ownership clarification adds `FWD-004`, bringing the current catalog
 to 397 library IDs plus 5 scenario IDs.
 
@@ -695,6 +729,16 @@ carries consumer node data, and a Rust token read holds no lock while
 factory on the first construct, and Rust containers own their registered
 members.
 
+ADR-0262 bounds a notification's remaining time by its lifespan and clamps its opacity to [0, 1] in every flavor. The Python threading rule takes Option A, which locks the resolution claim and the remaining-time read.
+
+ADR-0264 decides how a structural call on a container during its own publication behaves. Option A is chosen: the call fails before it mutates anything, and the publication is not changed.
+
+ADR-0265 writes the reconstruct failure channel of ADR-0263 into the spec. Chapter 05 §5 and the new `CVM-012` ID state it, and ADR-0009 §2.38 records the flavor difference. The spec version stays at 3.30.0.
+
+ADR-0266 decides the batch-exit gap of ADR-0264: the outermost batch completion holds the membership transaction, and a `Reset` that finds a transaction open waits for it to end. Chapters 06 and 07 and the `GRP-018` and `COMP-055` IDs state the rule.
+
+ADR-0267 states that an externally cancelled async execution stays in flight until its body ends (chapter 04 §10.2, `CMD-022`, #1618). The Python awaiter now waits for the body before it re-raises the cancellation.
+
 v3.30.0 also clarifies lifecycle and container behavior. A cross-thread
 container disposal that would close a wait cycle defers to the transaction
 owner, and each threaded flavor records its blocking waits in one wait-for
@@ -846,12 +890,26 @@ value, so a cancel returns to that `Error`. The baseline is `Idle` only after a
 value was relinquished. Swift now matches the other flavors (`ARES-013`). See
 ADR-0228 and chapter 23 §7 and §8.
 
+v3.30.0 also fixes seven smaller behaviors and catalog clauses. The sender-filter
+hub helpers match a forwarding decorator by its canonical ownership identity
+(ADR-0233, `FWD-007`). A failing token-paging subscriber skips no later
+notification step (ADR-0239, `COL-073`). A TypeScript aggregate reconciliation
+that sees disposal releases what it staged (ADR-0240). The derived-property
+fixture scenarios record their `ValueChanged` emissions (ADR-0241).
+`SelectCommand` and `DeselectCommand` re-raise `CanExecuteChanged` on their
+selection inputs (ADR-0242, `CVM-011`). A load or reload from an observer of the
+`Disposed` publication starts no loader (ADR-0244). The catalog clauses of
+`UTIL-002` and `HIER-012` match the spec, and `LIFE-004` asserts `Disposed` in
+every flavor (ADR-0245).
+
 v3.30.0 also corrects spec prose that disagreed with the code and names all
 five flavors where ADR-0121 requires it. It moves the spec release history from
 `spec/README.md` to this file. These changes add no behavior.
 
-The 72 new conformance IDs bring the catalog to 497 library IDs plus 5
-scenario IDs. Chapter count stays at 24.
+v3.30.0 also states that a disposed composite or group refuses `add`, `remove`, `clear` and `move`, with the result of each flavor (chapter 06 §4.4, chapter 07 §1.2, ADR-0285, `COMP-057`). No library code changes.
+
+The new conformance IDs are named above. `spec/12-conformance.md` is the catalog of
+all IDs. The chapter count is unchanged.
 
 v3.30.0 also records five decisions on registered reactive state for
 view-models, which no flavor implements yet. They add no conformance ID.
@@ -906,3 +964,107 @@ flavor destructs the items that the operation constructed, in reverse order,
 publishes no notification, and reports the failure once through its command. A
 failed compensation is the rollback failure. Rust's pager had committed the page
 and dropped the error; it now returns the error.
+
+v3.30.0 also records how a nested structural call during a container's publication
+behaves (ADR-0264, #1915). Option A is chosen: the call fails before it mutates
+anything. No behavior changes in this release on account of it.
+v3.30.0 also records how a failed built-in reconstruct reaches its caller in Swift and
+Rust (ADR-0263, #1920). Option B is chosen: a command-level error channel. No behavior
+changes in this release on account of it, because the implementation lands later.
+v3.30.0 also gives the hub one subscriber-failure rule, chapter 03 §3.6, and states the
+development drain bound of 10,000 deliveries with its abandoned queue (ADR-0268, #1761,
+`HUB-014`).
+v3.30.0 also states that a `CompositeCommand` runs its children in constructor order and
+stops at a child whose `Execute` throws, and that a decorator's post-action runs when its
+inner command throws (ADR-0269, #1760, `CMDD-020`).
+v3.30.0 also corrects the chapter 20 summaries to match §5.1 to §5.5 (ADR-0270, #1771).
+The `CanExecute` formulas include the in-flight gate, `ApproveErrors` names every
+command-path failure, and `Dispose()` also completes `ErrorsChanged`, which `FORM-014`
+now asserts. No behavior changes.
+
+v3.30.0 also states the `PagedComposition` property-change sequences in chapter 21 §5.7 and
+adds the property-changed member to the §5.1 shape (ADR-0271, #1782, `COL-076`). No flavor's
+behavior changes.
+
+v3.30.0 also states the `DerivedProperty` value before the first value, the write-back
+configurations, the empty-source-list outcomes and one disposal rule in chapter 15 (ADR-0272,
+#1767, `DPROP-014`).
+
+v3.30.0 also records that the caller owns the items of a token pager: the pager never
+disposes an item (ADR-0273, #2282, `COL-077`).
+
+v3.30.0 also states that a failing `Pending` subscriber drops no snapshot: the chapter 03 §3.6
+channel list covers `Pending`, and the C# and Python hubs deliver every queued snapshot
+(ADR-0274, #1876, `NOTIF-022`).
+
+v3.30.0 also lists `ExpandableState.IsExpandedChanged` as a stream-fed channel of chapter 03
+§3.6 (ADR-0275, #1882, `EXP-009`). A failing subscriber no longer stops the expansion
+commands' triggers in C# and Python.
+
+v3.30.0 also makes the start notifications of a run stream-fed (ADR-0276, #1909, `CMD-023`):
+a failing `CanExecuteChanged` observer no longer cancels an `AsyncRelayCommand` run, an
+`AsyncResourceVM` load or a `FormVM` approval in C# and Python.
+
+v3.30.0 also adds `TreeSelection.CurrentChanged` to the library channels whose failing subscriber
+stops no delivery (ADR-0277, #2302, `HIER-046`). C# and Python now reach every subscriber.
+
+v3.30.0 also records the subscriber-failure route of command disposal and of
+`NotificationHub` `Post`, `Resolve` and `Dispose` (ADR-0278, #1847, `NOTIF-023`). Both are
+call-fed, as C# and Python already behaved. `CMD-021` gains a disposal step, and C# and
+Python `ConfirmationVM` raise their resolution changes even when `Resolve` throws.
+
+v3.30.0 also gives the Python stream-fed subscriber-failure log records a stable
+`vmx_channel` attribute (ADR-0279, #1636). A redaction filter matches the channel, not
+the message text.
+
+v3.30.0 also makes a cross-thread notification-hub wait join the wait-for graph (ADR-0280,
+#1877, `NOTIF-024`). A cyclic wait is refused and returns at once; its snapshot is delivered
+later, in order. The C# members that `VMx.Notifications` calls stay internal and frozen.
+
+v3.30.0 also fixes batch attachment: a structural root that gains a parent hands its parked
+items to the new structural root, and a resent parked instance is reported once (ADR-0281,
+#1880, `HIER-047`, `HIER-048`).
+
+v3.30.0 also makes a modeled leaf's setter prepare the hint, commit `Model` and `ModeledHint`
+together, and then notify (ADR-0282, #1879, `CVM-013`). A failing hinter changes nothing, and a
+nested assignment supersedes the outer call's hint notification and callback.
+
+v3.30.0 also makes a confirmed modeled-CRUD Update or Delete run only on the item that was
+current when the prompt opened (ADR-0283, #1906, `COMP-056`). A selection change while the prompt
+is open skips the action. Rust's helper requires `VM: PartialEq`.
+
+v3.30.0 also orders the two messages of a structural tree call: the `TreeStructureChangedMessage`
+first, then the moved child's `Parent` message (ADR-0284, #1908, `HIER-049`). A change that a `Parent`
+subscriber makes is now published after the call's own structure message.
+
+v3.30.0 also makes a refused `CompositeVMOf` projection dispose its unowned candidates in every flavor (ADR-0286, #2299, `COMP-058`). A failure after a child's construct starts still rolls back and stays retryable.
+
+v3.30.0 also makes a token pager load whose page is empty publish no `Reset` (ADR-0287, #2310, `COL-078`). It still publishes the `Items`, `CurrentToken` and `HasMore` notifications. C#, Python, TypeScript and Swift published a `Reset`; Rust already did not.
+
+v3.30.0 also treats a panicking Rust slot factory or `ModeledCompositeVm` projector as a failed population: the fresh candidates that nobody owns are disposed, and the panic then resumes (ADR-0288, #2317).
+
+Rust view-models release their stored hooks and composite callbacks when disposal completes, so a hook may capture its own view-model (ADR-0289, #1605).
+
+v3.30.0 also states the notification order of a deny (ADR-0290, #1772, `FORM-046`): `ErrorsChanged`, `FormRevertedMessage`, the model message, then `CanExecuteChanged`. Every flavor already sends this order.
+
+v3.30.0 also states that strict mode gates only `ApproveCommand.CanExecute()`: an awaited approve on a valid, unchanged strict form invokes the persister (chapter 20 §9, ADR-0291, `FORM-009`). Every flavor already behaved this way.
+
+v3.30.0 also makes `Clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` a true no-op: no key-view, local or hub notification, and no batch `Reset` (ADR-0292, #1781, `COL-022`, `COMP-042`, `COMP-043`, `GRP-012`, `GRP-013`). Rust changes only `ObservableMultiDictionary`.
+
+v3.30.0 also makes a raising command predicate a MUST rule (`CanExecute` returns `false` and nothing propagates), makes the consumer the subject of the throwing cancellation option, names the dialog-service `Confirm` helpers in chapter 04 §9.1, and rewrites the §4.1 trigger recipe with `whenPropertyChanged` and a Rust hub form (ADR-0293, #1762, `CMD-024`).
+
+v3.30.0 also records that Rust built-in commands refresh from a VM-local status trigger instead of a hub subscription (ADR-0294, #1608); they now notify inside a hub batch and on a null hub, as in the other flavors.
+
+v3.30.0 also clarifies ADR-0058 §3.5 for Rust: one declarative macro generates the constructors and inherent impls of `AggregateVm1` to `AggregateVm6`, with the public surface unchanged (ADR-0295, #1952). No conformance ID is added.
+
+v3.30.0 also states that `AsyncResourceVM` is constructor-only in every flavor, with no builder or `create` factory, and gives Rust an associated constructor `AsyncResourceVm::with_hint` that fixes the presentation hint (ADR-0296, #1589). ARES-001 gains the hint assertion in every flavor; no conformance ID is added.
+
+v3.30.0 also adds `vmx::delegate_vm_node!`, which implements `VmNode`, `PartialEq` and `Eq` for a Rust wrapper view-model by forwarding every method to one field (ADR-0297, #1606). No conformance ID is added.
+
+v3.30.0 also stops Rust containers from sending a hub `PropertyChanged("Count")` per membership change, so every flavor sends one `CollectionChangedMessage` (ADR-0298, #2505). `ObservableList::with_hub` is unchanged. No conformance ID is added.
+
+v3.30.0 also corrects chapter 02 §6: since #2418, the Rust builder composites and groups start factory-populated children during population, as the other four flavors do, so background children in those containers can run concurrently (ADR-0299, #2429). No code or conformance ID changes.
+
+v3.30.0 also adds the Swift non-suspending `postWithoutWaiting(_:)` to `NotificationHubProtocol` (ADR-0300, #1641).
+
+v3.30.0 also adds an optional `cleanupItem` callback to `TokenPagedComposition` (chapter 21 §6.2). The callback releases each item that the pager displaces, drops uncommitted or holds at disposal, once, after the notification steps. The new IDs are `COL-079`..`COL-081`, and ADR-0301 extends ADR-0273 (#1627). The spec version stays at 3.30.0. Every flavor implements the callback in the same release, because the conformance gate requires each catalogued ID to execute and pass.

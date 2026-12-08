@@ -4,9 +4,11 @@ VMx keeps a small benchmark suite for the TypeScript, Python, and Rust flavors
 under `benchmarks/`, committed baselines under `benchmarks/baselines/`, and a
 comparison tool at `tools/compare-benchmarks.py`. The suite gives each change a
 review signal: a person compares a run against the baseline and looks at any
-case outside its noise band. It is not a CI gate, it promises no absolute speed,
-and it does not rank languages. The flavors run different runtimes and
-harnesses, so only runs of the same flavor on the same machine are compared.
+case outside its noise band. It is not a CI gate: CI runs each harness with
+`--quick` only to check that it still runs, and never compares a timing. It
+promises no absolute speed, and it does not rank languages. The flavors run
+different runtimes and harnesses, so only runs of the same flavor on the same
+machine are compared.
 
 Nothing in `benchmarks/` ships in a published package, and the harnesses use
 no benchmark libraries: each one uses its runtime's own timer and allocator
@@ -89,6 +91,7 @@ line up the same workload across reports without comparing their numbers.
 | `hub.observer/recorder` (Rust)                  | A `MessageRecorder` of capacity 1,024 attached (ADR-0141).                                                  |
 | `hub.batch/size=100`, `1000`                    | Bursts of 100 or 1,000 sends inside one `batch` transaction, one subscriber.                                |
 | `property.set`                                  | Assign a new model to a component view-model whose hub has one subscriber.                                  |
+| `property.set/idle_components=1000` (Rust)      | The `property.set` workload with 1,000 idle component view-models on the same hub.                          |
 | `collection.push/size=…`                        | Fill an observable list to 1,000, 10,000, or 100,000 items by appending.                                    |
 | `collection.insert0/size=…`                     | Fill a list to 1,000 or 10,000 items by inserting at the front.                                             |
 | `lifecycle.construct_dispose`                   | Build, construct, and dispose a component view-model on a shared hub.                                       |

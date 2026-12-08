@@ -190,6 +190,20 @@ final class HubCollectionChangesTests: XCTestCase {
         XCTAssertEqual(hubSawMember, [true, false])
     }
 
+    /// COMP-042 — clearing an empty composite raises no local event and sends
+    /// no hub message.
+    func testCOMP042EmptyClearPublishesNothing() {
+        let hub = MessageHub()
+        let parent = composite(hub, "empty")
+        let log = interleave(parent.collectionChanged, from: parent, on: hub)
+        let recorder = record(hub)
+
+        parent.clear()
+
+        XCTAssertEqual(log.entries, [])
+        XCTAssertTrue(recorder.messages.isEmpty)
+    }
+
     // ── COMP-043 ─────────────────────────────────────────────────────────
 
     /// COMP-043 — nothing is published while any batch scope (including a
@@ -229,7 +243,13 @@ final class HubCollectionChangesTests: XCTestCase {
         let batch = parent.batchUpdate()
         try parent.move(from: 0, to: 0)
         batch.dispose()
+        let empty = composite(hub, "empty")
+        let emptyLog = interleave(empty.collectionChanged, from: empty, on: hub)
+        let emptyBatch = empty.batchUpdate()
+        empty.clear()
+        emptyBatch.dispose()
 
+        XCTAssertEqual(emptyLog.entries, [])
         XCTAssertTrue(recorder.messages.isEmpty)
     }
 
@@ -434,6 +454,20 @@ final class HubCollectionChangesTests: XCTestCase {
         XCTAssertTrue(recorder.messages.filter { $0.senderObject === peers }.isEmpty)
     }
 
+    /// GRP-012 — clearing an empty group raises no local event and sends no
+    /// hub message.
+    func testGRP012EmptyClearPublishesNothing() {
+        let hub = MessageHub()
+        let peers = group(hub, "empty")
+        let log = interleave(peers.collectionChanged, from: peers, on: hub)
+        let recorder = record(hub)
+
+        peers.clear()
+
+        XCTAssertEqual(log.entries, [])
+        XCTAssertTrue(recorder.messages.isEmpty)
+    }
+
     // ── GRP-013 ──────────────────────────────────────────────────────────
 
     /// GRP-013 — nothing is published inside a (nested) batch, one hub Reset
@@ -446,6 +480,12 @@ final class HubCollectionChangesTests: XCTestCase {
 
         peers.batchUpdate().dispose()
         XCTAssertEqual(log.entries, [])
+        let empty = group(hub, "empty")
+        let emptyLog = interleave(empty.collectionChanged, from: empty, on: hub)
+        let emptyBatch = empty.batchUpdate()
+        empty.clear()
+        emptyBatch.dispose()
+        XCTAssertEqual(emptyLog.entries, [])
         let outer = peers.batchUpdate()
         peers.add(child(hub, "a"))
         let inner = peers.batchUpdate()

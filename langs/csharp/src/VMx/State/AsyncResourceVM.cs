@@ -270,14 +270,15 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
                 return;
             }
         }
+        // The Loading publication is stream-fed: a failing observer is discarded and
+        // the loader still runs (spec/03 §3.6, ADR-0276).
         try
         {
             NotifyStateChanged();
         }
-        catch (Exception error)
+        catch (Exception)
         {
-            RollBackStart(operation, error).Throw();
-            throw;
+            // stream-fed route: discard
         }
         // An observer of the Loading publication may have disposed the VM or
         // started a newer operation; a stale start never calls the loader.

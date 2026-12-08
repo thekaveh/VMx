@@ -1,9 +1,11 @@
+use std::sync::mpsc::channel;
+use std::thread;
 use std::time::Duration;
 
 use vmx::{
-    make_confirm, Command, ConfirmationVm, Notification, NotificationHub, NotificationHubApi,
-    NotificationReaction, NotificationType, NotificationVm, NullNotificationHub, SystemScheduler,
-    ValueSubscription, VirtualTimeScheduler,
+    make_confirm, Command, ConfirmationVm, Message, MessageHub, Notification, NotificationHub,
+    NotificationHubApi, NotificationReaction, NotificationType, NotificationVm,
+    NullNotificationHub, Scheduler, SystemScheduler, ValueSubscription, VirtualTimeScheduler,
 };
 
 type Snapshots = std::sync::Arc<std::sync::Mutex<Vec<Vec<Notification>>>>;
@@ -1429,5 +1431,351 @@ fn notification_vm_auto_dismiss_timeline_with_a_panicking_pending_changed_subscr
         waiter.try_get(),
         Some(NotificationReaction::Approve),
         "the awaitable from Post completes"
+    );
+}
+
+/// NOTIF-022 — a failing Pending subscriber drops no snapshot
+#[test]
+fn failing_pending_subscriber_drops_no_snapshot() {
+    let hub = NotificationHub::new();
+    let n1 = hub.post(NotificationType::Notification, "n1");
+    let n1_id = n1.id;
+    let resolver = hub.clone();
+    let _resolve = hub.pending_stream().subscribe(move |pending| {
+        if pending.len() == 2 {
+            resolver.resolve(n1_id, NotificationReaction::Approve);
+        }
+    });
+    let armed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let fail = armed.clone();
+    let _failing = hub.pending_stream().subscribe(move |pending| {
+        if pending.len() == 2 && fail.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            panic!("subscriber fails");
+        }
+    });
+    let (_recorder, committed) = record_committed_snapshots(&hub);
+
+    let n2 = hub.post(NotificationType::Notification, "n2");
+
+    assert_eq!(
+        *committed.lock().unwrap(),
+        vec![vec![n1.clone(), n2.clone()], vec![n2.clone()]]
+    );
+    assert_eq!(hub.pending(), vec![n2]);
+}
+
+/// NOTIF-023 — A failing Pending subscriber takes the call-fed route of Resolve: the call
+/// returns, the later subscriber receives the empty list, and the Post waiter completes.
+#[test]
+fn resolve_with_a_failing_pending_subscriber_returns_and_later_subscribers_see_empty() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let hub = NotificationHub::new();
+    let (notification, waiter) = hub.post_with_waiter(NotificationType::Notification, "resolve");
+    // A fails on the empty list, which only the resolution publishes. It is armed
+    // after its replayed snapshot, so the subscription itself does not fail.
+    let armed = Arc::new(AtomicBool::new(false));
+    let fail = armed.clone();
+    let _failing = hub.pending_stream().subscribe(move |pending| {
+        if pending.is_empty() && fail.load(Ordering::SeqCst) {
+            panic!("the Pending subscriber A fails on the empty list");
+        }
+    });
+    armed.store(true, Ordering::SeqCst);
+    // B subscribes after A, so it receives each committed snapshot after A's failure.
+    let (_recorder, committed) = record_committed_snapshots(&hub);
+
+    let id = notification.id;
+    let resolved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        hub.resolve(id, NotificationReaction::Approve);
+    }));
+
+    assert!(
+        resolved.is_ok(),
+        "Resolve returns normally although A fails"
+    );
+    assert_eq!(
+        committed.lock().unwrap().last(),
+        Some(&Vec::new()),
+        "the later subscriber B receives the empty list"
+    );
+    assert_eq!(waiter.try_get(), Some(NotificationReaction::Approve));
+}
+
+/// NOTIF-023 — A failing Pending subscriber does not stop ConfirmationVM from resolving: the
+/// approve call returns normally, and the VM reports the resolution it raised.
+#[test]
+fn confirmation_approve_with_a_failing_pending_subscriber_still_resolves_the_vm() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
+    let hub = NotificationHub::new();
+    let (notification, waiter) = hub.post_with_waiter(NotificationType::Confirmation, "confirm?");
+    // Fails on the empty list, which only the approval publishes.
+    let ran_at_resolution = Arc::new(AtomicBool::new(false));
+    let flag = ran_at_resolution.clone();
+    let _failing = hub.pending_stream().subscribe(move |pending| {
+        if pending.is_empty() {
+            flag.store(true, Ordering::SeqCst);
+            panic!("the Pending subscriber fails on the empty list");
+        }
+    });
+    let vm = ConfirmationVm::with_hub(notification.clone(), hub.clone());
+    let approve = vm.approve_command();
+
+    let approved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| approve.execute()));
+
+    assert!(
+        ran_at_resolution.load(Ordering::SeqCst),
+        "the failing subscriber ran on the resolve emission, so the failure was exercised"
+    );
+    assert!(approved.is_ok(), "the approve call returns normally");
+    // Rust exposes no IsResolved change stream. The VM sets its resolved state before it
+    // calls the hub, so the state it reports is raised even though A failed.
+    assert!(vm.is_resolved(), "the IsResolved state is raised");
+    assert_eq!(hub.reaction(notification.id), NotificationReaction::Approve);
+    assert_eq!(waiter.try_get(), Some(NotificationReaction::Approve));
+}
+
+/// NOTIF-023 — A Pending subscriber whose completion fails does not make Dispose raise, and
+/// every open waiter completes with Pending.
+#[test]
+fn hub_dispose_with_a_failing_pending_completion_returns_and_completes_waiters() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let hub = NotificationHub::new();
+    let (_notification, waiter) = hub.post_with_waiter(NotificationType::Notification, "dispose");
+    let completions = Arc::new(AtomicUsize::new(0));
+    let observed = completions.clone();
+    let _failing = hub.pending_stream().subscribe_with_completion(
+        |_pending| {},
+        move || {
+            observed.fetch_add(1, Ordering::SeqCst);
+            panic!("the Pending completion fails");
+        },
+    );
+
+    let disposed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hub.dispose()));
+
+    assert!(
+        disposed.is_ok(),
+        "Dispose returns normally although the completion fails"
+    );
+    assert_eq!(completions.load(Ordering::SeqCst), 1, "the completion ran");
+    assert_eq!(waiter.try_get(), Some(NotificationReaction::Pending));
+}
+
+/// The bound on each step of a cycle test. A cycle that is not refused blocks
+/// forever, so the bound turns the hang into a failure.
+const CYCLE_BOUND: Duration = Duration::from_secs(3);
+
+/// The message that a notification subscriber sends on a message hub.
+fn cycle_ping() -> Message {
+    Message::Custom {
+        sender_id: 0,
+        sender_name: "NotificationCycle".to_string(),
+        name: "ping".to_string(),
+    }
+}
+
+/// NOTIF-024 — A Resolve on a second thread that waits for the hub's drainer records its wait
+/// in the wait-for graph, so a cycle through a message hub batch is refused: the Resolve
+/// returns, both threads finish, and the snapshots are delivered in order.
+#[test]
+fn resolve_waiting_on_the_drainer_through_a_message_batch_cycle_is_refused() {
+    let hub = NotificationHub::new();
+    let messages = MessageHub::new();
+    let n1 = hub.post(NotificationType::Notification, "n1");
+    let n2 = hub.post(NotificationType::Notification, "n2");
+    let recorded = Snapshots::default();
+    let seen = recorded.clone();
+    let observer_messages = messages.clone();
+    let observer_n2 = n2.clone();
+    let (delivering_tx, delivering_rx) = channel();
+    // The observer runs on the drainer. On [n2] it signals B, then sends on the message hub.
+    let _observer = hub.pending_stream().subscribe(move |pending| {
+        seen.lock().unwrap().push(pending.clone());
+        if pending == [observer_n2.clone()] {
+            let _ = delivering_tx.send(());
+            observer_messages.send(cycle_ping());
+        }
+    });
+
+    let (batch_open_tx, batch_open_rx) = channel();
+    let (b_done_tx, b_done_rx) = channel();
+    let b_hub = hub.clone();
+    let b_messages = messages.clone();
+    let b_id = n2.id;
+    let b = thread::spawn(move || {
+        b_messages.batch(|| {
+            let _ = batch_open_tx.send(());
+            let _ = delivering_rx.recv_timeout(CYCLE_BOUND);
+            thread::sleep(Duration::from_millis(300));
+            b_hub.resolve(b_id, NotificationReaction::Approve);
+        });
+        let _ = b_done_tx.send(());
+    });
+
+    let a_hub = hub.clone();
+    let a_id = n1.id;
+    let (a_done_tx, a_done_rx) = channel();
+    let a = thread::spawn(move || {
+        let _ = batch_open_rx.recv_timeout(CYCLE_BOUND);
+        a_hub.resolve(a_id, NotificationReaction::Approve);
+        let _ = a_done_tx.send(());
+    });
+
+    let a_finished = a_done_rx.recv_timeout(CYCLE_BOUND).is_ok();
+    let b_finished = b_done_rx.recv_timeout(CYCLE_BOUND).is_ok();
+    assert!(
+        a_finished,
+        "thread A's Resolve of n1 returns within the bound"
+    );
+    assert!(
+        b_finished,
+        "thread B's batch and Resolve of n2 return within the bound"
+    );
+    a.join().expect("thread A finished without panicking");
+    b.join().expect("thread B finished without panicking");
+    assert_eq!(
+        *recorded.lock().unwrap(),
+        vec![vec![n1.clone(), n2.clone()], vec![n2.clone()], Vec::new()],
+        "the snapshots are delivered in order: the subscription, then [n2], then the empty list"
+    );
+}
+
+/// NOTIF-024 — A second Dispose on a thread that waits for the hub's drainer records its wait,
+/// so a cycle through a message hub batch is refused: the second Dispose returns at once.
+#[test]
+fn second_dispose_waiting_on_the_drainer_through_a_message_batch_cycle_is_refused() {
+    let hub = NotificationHub::new();
+    let messages = MessageHub::new();
+    let n1 = hub.post(NotificationType::Notification, "n1");
+    let recorded = Snapshots::default();
+    let seen = recorded.clone();
+    let observer_hub = hub.clone();
+    let observer_messages = messages.clone();
+    let (disposed_tx, disposed_rx) = channel();
+    // The observer runs on the drainer. On the empty list it disposes the hub, which
+    // queues the terminal publication behind this delivery, then sends on the message hub.
+    let _observer = hub.pending_stream().subscribe(move |pending| {
+        seen.lock().unwrap().push(pending.clone());
+        if pending.is_empty() {
+            observer_hub.dispose();
+            let _ = disposed_tx.send(());
+            observer_messages.send(cycle_ping());
+        }
+    });
+
+    let (batch_open_tx, batch_open_rx) = channel();
+    let (b_done_tx, b_done_rx) = channel();
+    let b_hub = hub.clone();
+    let b_messages = messages.clone();
+    let b = thread::spawn(move || {
+        b_messages.batch(|| {
+            let _ = batch_open_tx.send(());
+            let _ = disposed_rx.recv_timeout(CYCLE_BOUND);
+            thread::sleep(Duration::from_millis(300));
+            b_hub.dispose();
+        });
+        let _ = b_done_tx.send(());
+    });
+
+    let a_hub = hub.clone();
+    let a_id = n1.id;
+    let (a_done_tx, a_done_rx) = channel();
+    let a = thread::spawn(move || {
+        let _ = batch_open_rx.recv_timeout(CYCLE_BOUND);
+        a_hub.resolve(a_id, NotificationReaction::Approve);
+        let _ = a_done_tx.send(());
+    });
+
+    let a_finished = a_done_rx.recv_timeout(CYCLE_BOUND).is_ok();
+    let b_finished = b_done_rx.recv_timeout(CYCLE_BOUND).is_ok();
+    assert!(
+        a_finished,
+        "thread A's Resolve of n1 returns within the bound"
+    );
+    assert!(
+        b_finished,
+        "thread B's batch and second Dispose return within the bound"
+    );
+    a.join().expect("thread A finished without panicking");
+    b.join().expect("thread B finished without panicking");
+    assert_eq!(
+        *recorded.lock().unwrap(),
+        vec![vec![n1.clone()], Vec::new()],
+        "the subscription replays [n1], then the resolution delivers the empty list"
+    );
+}
+
+/// NOTIF-024 — An expiry on the VMx timer thread delivers a snapshot whose subscriber sends on a
+/// message hub batch that another thread holds, and that thread's Resolve would wait for the
+/// timer. The cycle is refused, so the timer finishes its delivery and runs a later action.
+#[test]
+fn notification_expiry_on_the_timer_survives_a_message_batch_cycle() {
+    let hub = NotificationHub::new();
+    let messages = MessageHub::new();
+    let n1 = hub.post(NotificationType::Notification, "expiring");
+    let n2 = hub.post(NotificationType::Notification, "n2");
+    let recorded = Snapshots::default();
+    let seen = recorded.clone();
+    let observer_messages = messages.clone();
+    let observer_n2 = n2.clone();
+    let (delivering_tx, delivering_rx) = channel();
+    // The expiry resolves n1, so the timer thread drains [n2] and runs this observer.
+    let _observer = hub.pending_stream().subscribe(move |pending| {
+        seen.lock().unwrap().push(pending.clone());
+        if pending == [observer_n2.clone()] {
+            let _ = delivering_tx.send(());
+            observer_messages.send(cycle_ping());
+        }
+    });
+
+    let (batch_open_tx, batch_open_rx) = channel();
+    let (b_done_tx, b_done_rx) = channel();
+    let b_hub = hub.clone();
+    let b_messages = messages.clone();
+    let b_id = n2.id;
+    let b = thread::spawn(move || {
+        b_messages.batch(|| {
+            let _ = batch_open_tx.send(());
+            let _ = delivering_rx.recv_timeout(CYCLE_BOUND);
+            thread::sleep(Duration::from_millis(300));
+            b_hub.resolve(b_id, NotificationReaction::Approve);
+        });
+        let _ = b_done_tx.send(());
+    });
+
+    // The batch is open before the lifespan starts, so the expiry happens inside the cycle.
+    batch_open_rx
+        .recv_timeout(CYCLE_BOUND)
+        .expect("thread B opened its batch");
+    let _vm = NotificationVm::with_scheduler(n1.clone(), hub.clone(), SystemScheduler::new(), 50);
+    let (later_tx, later_rx) = channel();
+    let _later = SystemScheduler::new().schedule(
+        Duration::from_millis(100),
+        Box::new(move || {
+            let _ = later_tx.send(());
+        }),
+    );
+
+    let later_ran = later_rx.recv_timeout(CYCLE_BOUND).is_ok();
+    let b_finished = b_done_rx.recv_timeout(CYCLE_BOUND).is_ok();
+    assert!(
+        later_ran,
+        "a later scheduled action runs on the VMx timer thread within the bound"
+    );
+    assert!(
+        b_finished,
+        "thread B's batch and Resolve of n2 return within the bound"
+    );
+    b.join().expect("thread B finished without panicking");
+    assert_eq!(
+        *recorded.lock().unwrap(),
+        vec![vec![n1.clone(), n2.clone()], vec![n2.clone()], Vec::new()],
+        "the snapshots are delivered in order: the subscription, then [n2], then the empty list"
     );
 }

@@ -612,6 +612,28 @@ final class ObservableDictionaryTests: XCTestCase {
         XCTAssertEqual(sut.size, 0)
     }
 
+    /// COL-022 — clear() on an empty dictionary changes nothing: no key-view,
+    /// local or hub notification.
+    func testCOL022EmptyClearSendsNothing() {
+        let hub = MessageHub()
+        let sut = ObservableDictionary<String, Int, Double>(hub: hub)
+        var log: [String] = []
+        sut.itemAdded.sink { _ in log.append("local:add") }.store(in: &cancellables)
+        sut.itemRemoved.sink { _ in log.append("local:remove") }.store(in: &cancellables)
+        sut.itemReplaced.sink { _ in log.append("local:replace") }.store(in: &cancellables)
+        sut.reset.sink { _ in log.append("local:reset") }.store(in: &cancellables)
+        sut.keys1.reset.sink { _ in log.append("keys1:reset") }.store(in: &cancellables)
+        sut.keys2.reset.sink { _ in log.append("keys2:reset") }.store(in: &cancellables)
+        hub.messages
+            .compactMap { $0 as? CollectionChangedMessage<DictionaryEntry<String, Int, Double>> }
+            .sink { _ in log.append("hub") }
+            .store(in: &cancellables)
+
+        sut.clear()
+
+        XCTAssertEqual(log, [])
+    }
+
     /// add(_:_:_:) strict-inserts and throws duplicateKey on an existing pair
     /// (unlike set, which upserts) — spec/21 §4.1, parity with C#/Python/TS.
     func testStrictAddInsertsAndThrowsOnDuplicate() throws {

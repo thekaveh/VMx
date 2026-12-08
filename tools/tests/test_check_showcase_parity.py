@@ -525,3 +525,46 @@ def test_a_python_theme_test_disabled_in_a_string_is_not_a_marker(
     monkeypatch.setattr("sys.argv", ["check-showcase-parity.py", "--root", str(tmp_path)])
     assert csp.main() == 1
     assert "python: missing executable scenario marker 'THEME-001'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "theme_001",
+    [
+        "#if false\n[Fact]\npublic void THEME_001_Scenario() { }\n#endif",
+        '#if false\n[Fact, Trait("Conformance", "THEME-001")]\n'
+        "public void Scenario_1() { }\n#endif",
+        "#if DEBUG\n#if false\n[Fact]\npublic void THEME_001_Scenario() { }\n#endif\n#endif",
+    ],
+)
+def test_a_csharp_theme_test_inside_if_false_is_not_a_marker(
+    tmp_path, monkeypatch, capsys, theme_001
+) -> None:
+    """A C# THEME test that `#if false` excludes from compilation does not count."""
+    _build_valid_tree(tmp_path)
+    live = "\n".join(f"[Fact]\npublic void THEME_{i:03d}_Scenario() {{ }}" for i in range(2, 6))
+    cs = tmp_path / "examples/csharp/avalonia/NotesShowcase.Tests/ThemeVMTests.cs"
+    cs.write_text(theme_001 + "\n" + live + "\n", encoding="utf-8")
+
+    monkeypatch.setattr("sys.argv", ["check-showcase-parity.py", "--root", str(tmp_path)])
+    assert csp.main() == 1
+    assert "csharp: missing executable scenario marker 'THEME-001'" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "theme_001",
+    [
+        "#if false\n#else\n[Fact]\npublic void THEME_001_Scenario() { }\n#endif",
+        "#if DEBUG\n[Fact]\npublic void THEME_001_Scenario() { }\n#endif",
+    ],
+)
+def test_a_csharp_theme_test_in_a_compiled_branch_is_a_marker(
+    tmp_path, monkeypatch, capsys, theme_001
+) -> None:
+    """The `#else` of `#if false`, and any other condition, still count."""
+    _build_valid_tree(tmp_path)
+    live = "\n".join(f"[Fact]\npublic void THEME_{i:03d}_Scenario() {{ }}" for i in range(2, 6))
+    cs = tmp_path / "examples/csharp/avalonia/NotesShowcase.Tests/ThemeVMTests.cs"
+    cs.write_text(theme_001 + "\n" + live + "\n", encoding="utf-8")
+
+    monkeypatch.setattr("sys.argv", ["check-showcase-parity.py", "--root", str(tmp_path)])
+    assert csp.main() == 0, capsys.readouterr().err

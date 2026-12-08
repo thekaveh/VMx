@@ -53,7 +53,7 @@ class RunningAsyncioDispatcher:
                 watcher.set()
             return disposable
 
-        foreground.schedule = schedule  # type: ignore[method-assign]
+        foreground.schedule = schedule  # type: ignore[assignment]
 
     def _run(self) -> None:
         asyncio.set_event_loop(self.loop)
@@ -114,7 +114,11 @@ class RunningAsyncioDispatcher:
         if any(worker.is_alive() for worker in self.worker_threads):
             cleanup_errors.append(AssertionError("RxPY pool workers did not stop"))
         if self.thread.is_alive():
-            attempt(lambda: self.loop.call_soon_threadsafe(self.loop.stop))
+
+            def _stop_loop() -> None:
+                self.loop.call_soon_threadsafe(self.loop.stop)
+
+            attempt(_stop_loop)
             attempt(lambda: join_thread(self.thread, self.timeout))
         if self.thread.is_alive():
             cleanup_errors.append(AssertionError("foreground event loop did not stop"))

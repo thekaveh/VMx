@@ -1,5 +1,5 @@
 //
-// FormNestedUpdateNotificationTests.swift — FORM-041..042 conformance tests.
+// FormNestedUpdateNotificationTests.swift — FORM-041..042 and FORM-046 conformance tests.
 //
 // A `setModel`, deny, or approve call nested in a preparation callback or an
 // `errorsChanged` sink of `setModel` or deny returns before its
@@ -266,6 +266,33 @@ final class FormNestedUpdateNotificationTests: XCTestCase {
         )
         XCTAssertEqual(held.count, 1)
         XCTAssertEqual(form.model, "a", "the outer assignment commits")
+    }
+
+    // ── FORM-046 ──────────────────────────────────────────────────────────────
+
+    /// FORM-046 — a top-level deny sends ErrorsChanged, FormRevertedMessage,
+    /// the model message, then CanExecuteChanged.
+    func testForm046_denySendsItsHubMessagesBeforeCanExecuteChanged() {
+        let hub = MessageHub()
+        let log = NestedEventLog()
+        let form = FormVM(
+            initial: "initial",
+            persister: { (_: String) in },
+            hub: hub,
+            validators: ["name": { candidate in candidate == "x" ? "x-error" : nil }]
+        )
+        form.setModel("x")
+        XCTAssertFalse(form.isValid)
+        logNotifications(of: form, hub: hub, into: log, &cancellables)
+
+        form.denyCommand.execute()
+
+        XCTAssertEqual(
+            log.events,
+            ["ErrorsChanged", "FormRevertedMessage", "model message", "CanExecuteChanged"]
+        )
+        XCTAssertEqual(form.model, form.snapshot)
+        XCTAssertTrue(form.isValid)
     }
 
     // ── FORM-042 ──────────────────────────────────────────────────────────────

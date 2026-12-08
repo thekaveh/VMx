@@ -15,6 +15,7 @@ from reactivex.abc import DisposableBase, ObserverBase
 from reactivex.subject import Subject
 from typing_extensions import TypeVar
 
+from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
 from vmx.messages.protocols import Message
 
@@ -153,7 +154,9 @@ class MessageHub(Generic[_THubMessage]):
                 # subscribers (spec/03-messages.md §Subscriber resilience). It
                 # is logged (not silently discarded) so the failure is still
                 # observable to operators via the logging framework.
-                _logger.exception(
+                log_stream_fed_failure(
+                    _logger,
+                    "MessageHub.messages",
                     "MessageHub subscriber raised while handling %r; isolating per HUB-007",
                     type(value).__name__,
                 )

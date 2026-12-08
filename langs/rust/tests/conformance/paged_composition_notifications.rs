@@ -189,3 +189,23 @@ fn pager_outlives_its_composite_source() {
     pages.push(child(&hub, "c"));
     assert_eq!(pages.page_count(), 2);
 }
+
+/// COL-076 — each paging trigger publishes its whole sequence in order
+#[test]
+fn each_paging_trigger_publishes_its_sequence_in_order() {
+    let pages = PagedComposition::new((0..6).collect::<Vec<_>>(), 2);
+    let (seen, _subscription) = names(&pages.hub(), pages.id());
+
+    pages.set_page_size(2);
+    pages.move_to_previous_page();
+    assert!(take(&seen).is_empty());
+
+    pages.set_page_size(3);
+    assert_eq!(take(&seen), SIZE_CHANGE);
+    pages.move_to_next_page();
+    assert_eq!(take(&seen), MOVE);
+    pages.set_source((10..16).collect());
+    assert_eq!(take(&seen), SOURCE, "same page count");
+    pages.set_source((0..3).collect());
+    assert_eq!(take(&seen), CLAMPED_SOURCE);
+}

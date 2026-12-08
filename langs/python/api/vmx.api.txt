@@ -1310,7 +1310,7 @@ module vmx
     attribute attempted_operation: str
     attribute current_status: ConstructionStatus
   class TokenPagedComposition(typing.Generic[~TVM, ~TToken])
-    def __init__(self, fetch_next: 'FetchNext[TToken, TVM]', *, auto_construct_on_add: 'bool' = False, pages_equal: 'PagesEqual[TVM] | None' = None) -> 'None'
+    def __init__(self, fetch_next: 'FetchNext[TToken, TVM]', *, auto_construct_on_add: 'bool' = False, pages_equal: 'PagesEqual[TVM] | None' = None, cleanup_item: 'CleanupItem[TVM] | None' = None) -> 'None'
     property current_token [get] -> TToken | None
     def dispose(self) -> 'None'
     property has_more [get] -> bool

@@ -42,7 +42,7 @@ async def test_predicate_cannot_reentrantly_admit_a_second_execution() -> None:
 
 
 @pytest.mark.asyncio
-async def test_start_observer_failure_restores_idle_without_running_task() -> None:
+async def test_start_observer_failure_runs_the_task_and_restores_idle() -> None:
     calls = 0
 
     async def task() -> None:
@@ -57,7 +57,7 @@ async def test_start_observer_failure_restores_idle_without_running_task() -> No
     with pytest.raises(RuntimeError, match="start observer"):
         await command.execute_async()
 
-    assert calls == 0
+    assert calls == 1
     assert command.is_executing is False
     assert command.can_execute() is True
 
@@ -166,7 +166,12 @@ def test_execute_without_running_loop_returns_before_async_work_finishes() -> No
         finished.set()
 
     command = AsyncRelayCommand.builder().task(task).build()
-    caller = Thread(target=lambda: (command.execute(), returned.set()), daemon=True)
+
+    def _call() -> None:
+        command.execute()
+        returned.set()
+
+    caller = Thread(target=_call, daemon=True)
     caller.start()
 
     try:
@@ -338,8 +343,13 @@ def test_observer_can_wait_for_foreign_disposer_without_deadlock(
 
     def observe(item: object) -> None:
         events.append(("next", item))
+
+        def _dispose() -> None:
+            command.dispose()
+            dispose_finished.set()
+
         disposer = Thread(
-            target=lambda: (command.dispose(), dispose_finished.set()),
+            target=_dispose,
             daemon=True,
         )
         disposer_threads.append(disposer)
@@ -390,8 +400,12 @@ def test_observer_can_wait_for_other_channel_emission_without_deadlock(
     target_threads: list[Thread] = []
 
     def observe(_: object) -> None:
+        def _emit() -> None:
+            target_emit(command, target_value)
+            target_finished.set()
+
         target = Thread(
-            target=lambda: (target_emit(command, target_value), target_finished.set()),
+            target=_emit,
             daemon=True,
         )
         target_threads.append(target)
@@ -532,12 +546,16 @@ async def test_execute_raises_the_start_notification_before_returning() -> None:
 
 
 @pytest.mark.asyncio
-async def test_throwing_start_observer_releases_the_admission() -> None:
+async def test_throwing_start_observer_does_not_cancel_the_run() -> None:
     import asyncio
 
     from vmx.commands.async_relay_command import AsyncRelayCommand
 
+    calls = 0
+
     async def task() -> None:
+        nonlocal calls
+        calls += 1
         await asyncio.sleep(0)
 
     command = AsyncRelayCommand.builder().task(task).build()
@@ -550,16 +568,18 @@ async def test_throwing_start_observer_releases_the_admission() -> None:
 
     command.can_execute_changed.subscribe(observer)
 
-    with pytest.raises(RuntimeError):
-        command.execute()
+    command.execute()
+    for _ in range(10):
+        await asyncio.sleep(0)
 
+    assert calls == 1
     assert not command.is_executing
     assert command.can_execute()
     command.dispose()
 
 
 @pytest.mark.asyncio
-async def test_throwing_start_observer_sends_a_compensating_notification() -> None:
+async def test_throwing_start_observer_still_runs_the_body_and_notifies_the_release() -> None:
     """Issue #1328: observers that saw the start edge also see the release."""
     calls = 0
 
@@ -582,12 +602,11 @@ async def test_throwing_start_observer_sends_a_compensating_notification() -> No
     command.can_execute_changed.subscribe(recorder)
     command.can_execute_changed.subscribe(thrower)
 
-    with pytest.raises(RuntimeError, match="start observer failed"):
-        command.execute()
+    command.execute()
 
     for _ in range(10):
         await asyncio.sleep(0)
-    assert calls == 0, "the task body does not run"
+    assert calls == 1, "the task body runs once"
     assert seen == [(True, False), (False, True)]
     assert not command.is_executing
     assert command.can_execute()
@@ -596,13 +615,13 @@ async def test_throwing_start_observer_sends_a_compensating_notification() -> No
     deadline = time.monotonic() + HANG_GUARD
     while command.is_executing and time.monotonic() < deadline:
         await asyncio.sleep(0.01)
-    assert calls == 1, "a later execute() runs the task body once"
+    assert calls == 2, "a later execute() runs the task body once more"
     command.dispose()
 
 
 @pytest.mark.asyncio
-async def test_start_observer_failure_wins_over_a_release_notification_failure() -> None:
-    """Issue #1328: the start-notification exception reaches the caller."""
+async def test_start_observer_failure_does_not_cancel_the_run() -> None:
+    """Issue #1909: a failing start observer is isolated; the run still starts."""
 
     async def task() -> None:
         await asyncio.sleep(0)
@@ -622,10 +641,11 @@ async def test_start_observer_failure_wins_over_a_release_notification_failure()
 
     command.can_execute_changed.subscribe(thrower)
 
-    with pytest.raises(StartObserverError):
-        command.execute()
+    command.execute()
+    for _ in range(10):
+        await asyncio.sleep(0)
 
-    assert raised == [], "the release notification also ran"
+    assert raised == [], "the start and release notifications both ran"
     assert not command.is_executing
     assert command.can_execute()
     command.dispose()
@@ -761,4 +781,143 @@ async def test_raising_task_factory_error_wins_over_a_raising_completion_observe
     assert notifications == 2
     assert command.is_executing is False
     assert command.can_execute() is True
+    command.dispose()
+
+
+class _HoldingBody:
+    """A body that, once cancelled, ends only after ``release`` is set (#1618)."""
+
+    def __init__(self) -> None:
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.runs = 0
+
+    async def __call__(self) -> None:
+        self.runs += 1
+        self.started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await self.release.wait()
+            raise
+
+
+def _record_is_executing(command: AsyncRelayCommand) -> list[bool]:
+    events: list[bool] = []
+    command.can_execute_changed.subscribe(lambda _: events.append(command.is_executing))
+    return events
+
+
+@pytest.mark.asyncio
+async def test_awaiter_cancel_keeps_the_run_in_flight_until_the_body_ends() -> None:
+    body = _HoldingBody()
+    command = AsyncRelayCommand.builder().task(body).build()
+    events = _record_is_executing(command)
+    run = asyncio.create_task(command.execute_async())
+    await asyncio.wait_for(body.started.wait(), HANG_GUARD)
+
+    run.cancel()
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    assert not run.done()
+    assert command.is_executing is True
+    assert command.can_execute() is False
+    await command.execute_async()
+    assert body.runs == 1
+    body.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    assert command.is_executing is False
+    assert command.can_execute() is True
+    assert events == [True, False]
+    command.dispose()
+
+
+@pytest.mark.asyncio
+async def test_wait_for_timeout_keeps_the_run_in_flight_until_the_body_ends() -> None:
+    body = _HoldingBody()
+    command = AsyncRelayCommand.builder().task(body).build()
+    events = _record_is_executing(command)
+    waiter = asyncio.create_task(asyncio.wait_for(command.execute_async(), 0.01))
+    await asyncio.wait_for(body.started.wait(), HANG_GUARD)
+
+    await asyncio.sleep(0.05)
+
+    assert not waiter.done()
+    assert command.is_executing is True
+    assert command.can_execute() is False
+    body.release.set()
+    with pytest.raises(asyncio.TimeoutError):
+        await waiter
+    assert command.is_executing is False
+    assert events == [True, False]
+    command.dispose()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_scheduled_execution_keeps_the_run_in_flight_until_the_body_ends() -> None:
+    body = _HoldingBody()
+    command = AsyncRelayCommand.builder().task(body).build()
+    events = _record_is_executing(command)
+    before = asyncio.all_tasks()
+    command.execute()
+    (scheduled,) = asyncio.all_tasks() - before
+    await asyncio.wait_for(body.started.wait(), HANG_GUARD)
+
+    scheduled.cancel()
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    assert not scheduled.done()
+    assert command.is_executing is True
+    assert command.can_execute() is False
+    body.release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await scheduled
+    assert command.is_executing is False
+    assert events == [True, False]
+    command.dispose()
+
+
+@pytest.mark.asyncio
+async def test_command_cancel_then_awaiter_cancel_keeps_the_run_in_flight() -> None:
+    body = _HoldingBody()
+    command = AsyncRelayCommand.builder().task(body).build()
+    events = _record_is_executing(command)
+    run = asyncio.create_task(command.execute_async())
+    await asyncio.wait_for(body.started.wait(), HANG_GUARD)
+
+    command.cancel()
+    run.cancel()
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+    assert not run.done()
+    assert command.is_executing is True
+    assert command.can_execute() is False
+    body.release.set()
+    await run
+    assert command.is_executing is False
+    assert events == [True, False]
+    command.dispose()
+
+
+@pytest.mark.asyncio
+async def test_second_awaiter_cancel_is_forwarded_to_the_body() -> None:
+    body = _HoldingBody()
+    command = AsyncRelayCommand.builder().task(body).build()
+    run = asyncio.create_task(command.execute_async())
+    await asyncio.wait_for(body.started.wait(), HANG_GUARD)
+
+    run.cancel()
+    for _ in range(10):
+        await asyncio.sleep(0)
+    assert command.is_executing is True
+
+    run.cancel()
+    await asyncio.wait((run,), timeout=HANG_GUARD)
+
+    assert run.cancelled()
+    assert command.is_executing is False
     command.dispose()

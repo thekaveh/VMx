@@ -301,7 +301,7 @@ VMx.Collections.TokenPagedComposition<TVM, TToken>.Items.get -> System.Collectio
 VMx.Collections.TokenPagedComposition<TVM, TToken>.LoadMoreCommand.get -> VMx.Commands.AsyncRelayCommand!
 VMx.Collections.TokenPagedComposition<TVM, TToken>.PropertyChanged -> System.ComponentModel.PropertyChangedEventHandler?
 VMx.Collections.TokenPagedComposition<TVM, TToken>.RefreshCommand.get -> VMx.Commands.AsyncRelayCommand!
-VMx.Collections.TokenPagedComposition<TVM, TToken>.TokenPagedComposition(System.Func<TToken?, System.Threading.Tasks.Task<VMx.Collections.TokenPage<TVM, TToken>!>!>! fetchNext, bool autoConstructOnAdd = false, System.Func<System.Collections.Generic.IReadOnlyList<TVM>!, System.Collections.Generic.IReadOnlyList<TVM>!, bool>? pagesEqual = null) -> void
+VMx.Collections.TokenPagedComposition<TVM, TToken>.TokenPagedComposition(System.Func<TToken?, System.Threading.Tasks.Task<VMx.Collections.TokenPage<TVM, TToken>!>!>! fetchNext, bool autoConstructOnAdd = false, System.Func<System.Collections.Generic.IReadOnlyList<TVM>!, System.Collections.Generic.IReadOnlyList<TVM>!, bool>? pagesEqual = null, System.Action<TVM>? cleanupItem = null) -> void
 VMx.Commands.AsyncRelayCommand
 VMx.Commands.AsyncRelayCommand.CanExecute(object? parameter) -> bool
 VMx.Commands.AsyncRelayCommand.CanExecuteChanged -> System.EventHandler?

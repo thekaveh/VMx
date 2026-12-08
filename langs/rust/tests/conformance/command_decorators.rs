@@ -66,6 +66,21 @@ fn composite_command_execute_invokes_only_enabled() {
     assert_eq!(*log.lock().unwrap(), vec!["a", "c"]);
 }
 
+/// CMDD-020 — CompositeCommand stops at a child whose Execute panics
+#[test]
+fn composite_command_stops_at_a_child_whose_execute_panics() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let a = recording_command(log.clone(), "a", true);
+    let b = RelayCommand::new(|| panic!("b failed"));
+    let c = recording_command(log.clone(), "c", true);
+    let command = CompositeCommand::from_commands(vec![a, b, c]);
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| command.execute()));
+
+    assert!(result.is_err());
+    assert_eq!(*log.lock().unwrap(), vec!["a"]);
+}
+
 /// CMDD-003 — CompositeCommand propagates inner CanExecuteChanged
 #[test]
 fn composite_command_propagates_inner_can_execute_changed() {

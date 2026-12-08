@@ -14,7 +14,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
 
-use crate::runtime::lock;
+use crate::sync_support::lock;
 
 /// One queued notification, run when the outermost scope closes.
 type Emit = Box<dyn FnOnce()>;

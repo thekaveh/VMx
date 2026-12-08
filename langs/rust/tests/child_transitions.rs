@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use vmx::{
-    Command, ComponentVm, ConstructionStatus, GroupVm, LifecycleSettleCallback, ManualDispatcher,
-    Message, MessageHub, ParentHandle, Subscription, VmNode, VmxError, VmxResult,
+    ComponentVm, ConstructionStatus, GroupVm, LifecycleSettleCallback, ManualDispatcher, Message,
+    MessageHub, ParentHandle, Subscription, VmNode, VmxError, VmxResult,
 };
 
 type Member = ComponentVm<i32, ManualDispatcher>;
