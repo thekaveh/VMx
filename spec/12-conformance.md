@@ -6332,6 +6332,30 @@ outside `Idle`, and cancel only in `Loading`
 **And** ensure-loaded after disposal calls no loader and publishes no
 notification
 
+### ARES-016 — Reset returns a loaded, failed or loading resource to Idle
+
+**Given** an async resource VM with counted `State` notifications, under each
+retention policy
+**When** `Reset` is called while it is `Ready`, a value-bearing `Error`, a
+value-less `Error`, or `Loading`
+**Then** the state is `Idle` and exactly one `State` property-change is published
+**And** `LoadCommand` can execute, and `ReloadCommand` and `CancelCommand` cannot
+**When** `Reset` is called while it is `Idle`, or after the VM is disposed
+**Then** no notification is published and the loader is not called
+
+### ARES-017 — Reset releases owned values and makes in-flight work stale
+
+**Given** an async resource VM with a cleanup callback and a loader that ignores
+cancellation
+**When** `Reset` is called while it is `Ready(v1)`
+**Then** `v1` is cleaned exactly once
+**When** a `RetainPrevious` reload is in flight as `Loading(v2)`, `Reset` is
+called, and the loader then returns `late`
+**Then** `v2` and `late` are each cleaned exactly once, `late` is never
+installed, and the state stays `Idle` with no further notification
+**And** the awaited `Reload` completes normally, and no async-command error is
+emitted
+
 ______________________________________________________________________
 
 ## 33. Delayed work (`DLY-NNN`) — spec v3.30

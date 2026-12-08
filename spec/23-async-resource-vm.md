@@ -7,8 +7,8 @@ retry, cancellation, stale-result suppression, and optional value ownership.
 ## 1. Scope
 
 The primitive owns one loader and at most one current operation. It exposes an
-immutable state snapshot plus load, reload, refresh, ensure-loaded, and cancel
-intents. It composes the ordinary component hub/property-change surface and
+immutable state snapshot plus load, reload, refresh, ensure-loaded, cancel, and
+reset intents. It composes the ordinary component hub/property-change surface and
 existing command types.
 
 It does not own routes, caches, pages, product factories, transport clients, or
@@ -72,6 +72,7 @@ Reload / ReloadAsync             // admitted from Ready, Error, or Loading
 Refresh / RefreshAsync           // decides from the status, per the rules below
 EnsureLoaded / EnsureLoadedAsync // decides from the status, per the rules below
 Cancel                           // effective only while Loading
+Reset                            // effective from Loading, Ready, or Error; no command
 
 LoadCommand    : AsyncRelayCommand
 ReloadCommand  : AsyncRelayCommand
@@ -91,6 +92,15 @@ reads the status and admits its operation in one step, under the lock that
   starts a reload, as a retry (§7). From `Loading` or `Ready` it starts nothing
   and completes at once. It does not wait for the current operation, which stays
   current.
+
+`Reset` returns the resource to `Idle`. It advances the operation identity (§6),
+cancels the current operation and both async commands, releases the accepted or
+retained value through `CleanupValue` (§9), installs `Idle` as both the visible
+and the stable state, and publishes one `State` property-change that also
+invalidates the three command predicates. Like `Cancel`, it does not throw. A
+reset from `Idle` and a reset after disposal are silent no-ops; a reset never
+calls the loader. `Reset` has no command. An awaited `Load` or `Reload` that a
+reset supersedes completes normally, as a stale completion (§6, §7).
 
 The command predicates mirror intent eligibility. The existing per-command
 in-flight guard still applies, so the same async command instance cannot
@@ -117,6 +127,10 @@ no-ops.
 | `Loading` | current success           | `Ready(newValue)`                    |
 | `Loading` | current failure           | `Error(previous?, error)`            |
 | `Loading` | current cancellation      | saved stable state, or `Idle`        |
+| `Loading` | Reset                     | `Idle`, new identity                 |
+| `Ready`   | Reset                     | `Idle`, new identity                 |
+| `Error`   | Reset                     | `Idle`, new identity                 |
+| `Idle`    | Reset                     | unchanged                            |
 | any       | stale completion          | unchanged                            |
 | any       | Dispose                   | externally unchanged, terminal/inert |
 
@@ -142,6 +156,9 @@ An older loader that ignores cancellation MAY return, but its result cannot
 mutate state, invalidate commands, publish notifications, or become current.
 Identity equality, not numeric ordering, decides currency; flavors use their
 normal large-integer or wrapping increment idiom.
+
+A reset advances the identity without starting an operation, so every in-flight
+completion is stale.
 
 ## 7. Failure, retry, and cancellation
 
@@ -207,7 +224,8 @@ Cleanup runs exactly once when an ownership unit is:
 
 - discarded at reload start;
 - replaced by a newer current success;
-- produced by a stale or post-dispose success; or
+- produced by a stale or post-dispose success;
+- released by `Reset`; or
 - retained when the VM is disposed.
 
 Without the callback VMx does not inspect or dispose `T`. Cleanup failure is
@@ -239,13 +257,14 @@ mapping adds no general VM/observer thread-safety or UI scheduling guarantee.
 Chapter 12 §32 holds the `ARES` IDs. The table maps each ID to the rules of
 this chapter, and chapter 12 states the behavior of each ID.
 
-| IDs                                | Rules                                              |
-| ---------------------------------- | -------------------------------------------------- |
-| `ARES-001`                         | §2 state, §3 construction, §4 intents and commands |
-| `ARES-002`                         | §5 transitions                                     |
-| `ARES-003`..`ARES-005`, `ARES-012` | §7 failure, retry, and cancellation                |
-| `ARES-006`, `ARES-007`, `ARES-013` | §8 previous-value policy                           |
-| `ARES-008`, `ARES-009`             | §6 latest-start-wins                               |
-| `ARES-010`                         | §9 optional value ownership                        |
-| `ARES-011`                         | §10 disposal and scheduling                        |
-| `ARES-014`, `ARES-015`             | §4 intents and commands                            |
+| IDs                                | Rules                                                                     |
+| ---------------------------------- | ------------------------------------------------------------------------- |
+| `ARES-001`                         | §2 state, §3 construction, §4 intents and commands                        |
+| `ARES-002`                         | §5 transitions                                                            |
+| `ARES-003`..`ARES-005`, `ARES-012` | §7 failure, retry, and cancellation                                       |
+| `ARES-006`, `ARES-007`, `ARES-013` | §8 previous-value policy                                                  |
+| `ARES-008`, `ARES-009`             | §6 latest-start-wins                                                      |
+| `ARES-010`                         | §9 optional value ownership                                               |
+| `ARES-011`                         | §10 disposal and scheduling                                               |
+| `ARES-014`, `ARES-015`             | §4 intents and commands                                                   |
+| `ARES-016`, `ARES-017`             | §4 reset intent, §5 transitions, §6 latest-start-wins, §9 value ownership |
