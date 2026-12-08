@@ -124,6 +124,9 @@ public final class ThemeVM: ComponentVMBase {
 
         super.init(name: name, hint: hint, hub: hub, dispatcher: dispatcher)
 
+        own { [currentTheme] in currentTheme.dispose() }
+        own { [followsSystem] in followsSystem.dispose() }
+
         // ── Phase 2: rewire commands with self-capturing closures ──────────
         // `self` is fully initialised at this point.
 
@@ -146,6 +149,12 @@ public final class ThemeVM: ComponentVMBase {
         followSystemCommand = RelayCommand.builder()
             .task({ [weak self] in self?.applyFollowSystem() })
             .build()
+
+        own { [setThemeCommand] in setThemeCommand.dispose() }
+        own { [toggleHighContrast] in toggleHighContrast.dispose() }
+        own { [setAccentColor] in setAccentColor.dispose() }
+        own { [setFontScale] in setFontScale.dispose() }
+        own { [followSystemCommand] in followSystemCommand.dispose() }
     }
 
     // ── Public throwing API ────────────────────────────────────────────────
@@ -264,14 +273,9 @@ public final class ThemeVM: ComponentVMBase {
     // ── Dispose ────────────────────────────────────────────────────────────
 
     override public func _onDispose() {
-        currentTheme.dispose()
-        followsSystem.dispose()
+        // kept in the hook: completes the model subject that backs the derived
+        // properties before their owned releases run.
         _modelSubject.send(completion: .finished)
-        setThemeCommand.dispose()
-        toggleHighContrast.dispose()
-        setAccentColor.dispose()
-        setFontScale.dispose()
-        followSystemCommand.dispose()
         super._onDispose()
     }
 

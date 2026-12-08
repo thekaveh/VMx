@@ -38,9 +38,6 @@ public final class StatusBarVM: ComponentVMBase {
     private let _nvSubject: CurrentValueSubject<NotesViewVM, Never>
     private let _nfSubject: CurrentValueSubject<NoteFormVM, Never>
 
-    private var _nvCancellable: AnyCancellable?
-    private var _nfCancellable: AnyCancellable?
-
     // ── Derived properties ─────────────────────────────────────────────────
 
     /// "N note(s)" — total count of filtered items in the note list.
@@ -95,7 +92,7 @@ public final class StatusBarVM: ComponentVMBase {
         // Pattern mirrors C# `.Where(m => ReferenceEquals(m.Sender, notesView))`:
         // filter `PropertyChangedMessage`s whose `sender` is the watched VM,
         // then foreground-marshal the subject re-send.
-        _nvCancellable = hub.messages
+        own(hub.messages
             .compactMap { $0 as? PropertyChangedMessage }
             .filter { [weak notesView] m in m.sender === notesView }
             .sink { [weak self] _ in
@@ -104,9 +101,9 @@ public final class StatusBarVM: ComponentVMBase {
                     guard let self else { return }
                     self._nvSubject.send(self._notesView)
                 }
-            }
+            })
 
-        _nfCancellable = hub.messages
+        own(hub.messages
             .compactMap { $0 as? PropertyChangedMessage }
             .filter { [weak noteForm] m in m.sender === noteForm }
             .sink { [weak self] _ in
@@ -115,21 +112,20 @@ public final class StatusBarVM: ComponentVMBase {
                     guard let self else { return }
                     self._nfSubject.send(self._noteForm)
                 }
-            }
+            })
+
+        own { [noteCountText] in noteCountText.dispose() }
+        own { [starredText] in starredText.dispose() }
+        own { [editingText] in editingText.dispose() }
     }
 
     // ── Lifecycle overrides ────────────────────────────────────────────────
 
     public override func _onDispose() {
-        _nvCancellable?.cancel()
-        _nvCancellable = nil
-        _nfCancellable?.cancel()
-        _nfCancellable = nil
+        // kept in the hook: completes the subjects that back the watched-view-model
+        // subscriptions before their owned releases run.
         _nvSubject.send(completion: .finished)
         _nfSubject.send(completion: .finished)
-        noteCountText.dispose()
-        starredText.dispose()
-        editingText.dispose()
         super._onDispose()
     }
 

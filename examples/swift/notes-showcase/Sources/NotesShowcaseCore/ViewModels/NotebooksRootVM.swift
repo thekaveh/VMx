@@ -204,6 +204,7 @@ public final class NotebooksRootVM: ComponentVMBase, NewCreatable {
                 try await self.addNotebook(parentId: nil, name: "New Notebook")
             })
             .build()
+        own { [addNotebookCommand] in addNotebookCommand.dispose() }
     }
 
     // ── Lifecycle overrides ────────────────────────────────────────────────
@@ -214,8 +215,9 @@ public final class NotebooksRootVM: ComponentVMBase, NewCreatable {
     }
 
     public override func _onDispose() {
+        // kept in the hook: the child notebooks are created and removed at runtime,
+        // so each one is disposed here rather than registered at creation.
         for nb in _all { nb.dispose() }
-        addNotebookCommand.dispose()
         super._onDispose()
     }
 

@@ -127,13 +127,7 @@ public final class NotebookVM: ComponentVMBase,
         _expansion = ExpandableState(initiallyExpanded: initiallyExpanded)
         _childrenGetter = childrenGetter
         super.init(name: name, hint: hint, hub: hub, dispatcher: dispatcher)
-    }
-
-    // ── Dispose ────────────────────────────────────────────────────────────
-
-    override public func _onDispose() {
-        _expansion.dispose()
-        super._onDispose()
+        own { [expansion = _expansion] in expansion.dispose() }
     }
 
     // ── Builder ────────────────────────────────────────────────────────────

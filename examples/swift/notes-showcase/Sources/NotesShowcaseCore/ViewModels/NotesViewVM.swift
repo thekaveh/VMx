@@ -63,8 +63,6 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
     private var _activeFetchTask: Task<[NoteModel]?, Never>?
     private var _fetchGeneration: UInt64 = 0
 
-    private var _pagedChangedCancellable: AnyCancellable?
-    private var _searchCancellable: AnyCancellable?
 
     // MARK: - Commands
 
@@ -242,6 +240,12 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
 
         super.init(name: name, hint: hint, hub: hub, dispatcher: dispatcher)
 
+        own { [paged = _paged] in paged.dispose() }
+        own { [search = _search] in search.dispose() }
+        own { [isEmpty = isEmptyDerived] in isEmpty.dispose() }
+        own { [pageLabel = pageLabelDerived] in pageLabel.dispose() }
+        own { [inner = _inner] in inner.dispose() }
+
         // Phase 2: rewire commands with real self-capturing closures.
         moveToFirstPageCommand = RelayCommand.builder()
             .predicate({ [weak self] in
@@ -278,7 +282,7 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
 
         // Re-broadcast PagedComposition property changes through our own INPC + hub
         // so subscribers bound to NotesViewVM (not the inner PagedComposition) see them.
-        _pagedChangedCancellable = _paged.propertyChanged.sink { [weak self] propName in
+        own(_paged.propertyChanged.sink { [weak self] propName in
             guard let self else { return }
             self._notifyPropertyChanged(propName)
             // Page-index / size / count changes also update the page label and slice.
@@ -288,12 +292,17 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
                 self._pageLabelState.send(self.pageLabel)
                 self._pageCommandTrigger.send(())
             }
-        }
+        })
 
         // Whenever the debounced search term fires, run the combined filter pipeline.
-        _searchCancellable = _search.filtered.sink { [weak self] _ in
+        own(_search.filtered.sink { [weak self] _ in
             self?.recomputeFiltered()
-        }
+        })
+
+        own { [moveToFirstPageCommand] in moveToFirstPageCommand.dispose() }
+        own { [moveToPreviousPageCommand] in moveToPreviousPageCommand.dispose() }
+        own { [moveToNextPageCommand] in moveToNextPageCommand.dispose() }
+        own { [moveToLastPageCommand] in moveToLastPageCommand.dispose() }
     }
 
     // MARK: - Public async operations
@@ -505,20 +514,9 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
     public override func _onDispose() {
         _activeFetchTask?.cancel()
         _activeFetchTask = nil
+        // kept in the hook: the child note view-models are added and removed at runtime,
+        // so each one is disposed here rather than registered at creation.
         releaseChildren()
-        _pagedChangedCancellable?.cancel()
-        _pagedChangedCancellable = nil
-        _paged.dispose()
-        _searchCancellable?.cancel()
-        _searchCancellable = nil
-        _search.dispose()
-        isEmptyDerived.dispose()
-        pageLabelDerived.dispose()
-        _inner.dispose()
-        moveToFirstPageCommand.dispose()
-        moveToPreviousPageCommand.dispose()
-        moveToNextPageCommand.dispose()
-        moveToLastPageCommand.dispose()
         super._onDispose()
     }
 

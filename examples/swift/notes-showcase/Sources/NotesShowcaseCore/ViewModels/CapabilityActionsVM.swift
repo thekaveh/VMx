@@ -229,13 +229,16 @@ public final class CapabilityActionsVM: ComponentVMBase {
             .task(addNoteAction)
             .triggers(subject.map { _ in () }.eraseToAnyPublisher())
             .build()
+
+        own { [actions] in actions.dispose() }
+        own { [addNoteCommand] in addNoteCommand.dispose() }
     }
 
     // ── Lifecycle overrides ────────────────────────────────────────────────
 
     public override func _onDispose() {
-        actions.dispose()
-        addNoteCommand.dispose()
+        // kept in the hook: completes the focus subject that backs the derived actions
+        // before their owned release runs.
         _focusSubject.send(completion: .finished)
         super._onDispose()
     }
