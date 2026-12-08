@@ -193,12 +193,26 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     public func load() async {
-        guard let admitted = admit(reload: false) else { return }
+        guard let admitted = admit(.load) else { return }
         await waitForOperation(admitted)
     }
 
     public func reload() async {
-        guard let admitted = admit(reload: true) else { return }
+        guard let admitted = admit(.reload) else { return }
+        await waitForOperation(admitted)
+    }
+
+    /// Starts a load from `Idle`, or a reload from `Loading`, `Ready` or `Error`
+    /// that supersedes the current operation. Disposed: silent no-op (ARES-014).
+    public func refresh() async {
+        guard let admitted = admit(.refresh) else { return }
+        await waitForOperation(admitted)
+    }
+
+    /// Starts a load from `Idle`, or a retry from `Error`. In `Loading` or `Ready`
+    /// it starts nothing and returns at once. Disposed: silent no-op (ARES-015).
+    public func ensureLoaded() async {
+        guard let admitted = admit(.ensureLoaded) else { return }
         await waitForOperation(admitted)
     }
 
@@ -252,7 +266,31 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         return !resourceDisposed && currentState.status == .loading
     }
 
-    private func admit(reload: Bool) -> AsyncResourceOperation? {
+    private enum StartIntent {
+        case load
+        case reload
+        case refresh
+        case ensureLoaded
+    }
+
+    /// Whether `intent` starts an operation from the `current` status. `load`
+    /// needs Idle and `reload` needs a non-idle status. `refresh` starts either,
+    /// and `ensureLoaded` starts a load from Idle or a retry from Error (ARES-014,
+    /// ARES-015).
+    private func admits(_ intent: StartIntent, from current: AsyncResourceStatus) -> Bool {
+        switch intent {
+        case .load:
+            return current == .idle
+        case .reload:
+            return current != .idle
+        case .refresh:
+            return true
+        case .ensureLoaded:
+            return current == .idle || current == .error
+        }
+    }
+
+    private func admit(_ intent: StartIntent) -> AsyncResourceOperation? {
         resourceLock.lock()
         // `status` turns Disposed before observers of that publication run,
         // while `_onDispose` sets `resourceDisposed` only afterwards. Checking
@@ -260,7 +298,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         // no loader (ARES-011, ADR-0244).
         let allowed = !resourceDisposed
             && status != .disposed
-            && (reload ? currentState.status != .idle : currentState.status == .idle)
+            && admits(intent, from: currentState.status)
         guard allowed else {
             resourceLock.unlock()
             return nil

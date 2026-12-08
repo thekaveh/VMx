@@ -18,6 +18,12 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `AsyncResourceVM.refresh()` and `AsyncResourceVM.ensureLoaded()` intents (ADR-0302,
+  `ARES-014`, `ARES-015`, #2182). `refresh()` loads from `Idle` and reloads from any other
+  status, superseding the current operation. `ensureLoaded()` loads from `Idle`, retries from
+  `Error`, and starts nothing in `Loading` or `Ready`. Both are silent no-ops after disposal.
+  Neither adds a command; `ARES-001`..`ARES-013` keep their meaning.
+
 - `NotificationHubProtocol.postWithoutWaiting(_:)`, a non-suspending post. It adds the
   notification to `pending` before it returns, and a later `resolve` removes it
   (ADR-0300, #1641).
