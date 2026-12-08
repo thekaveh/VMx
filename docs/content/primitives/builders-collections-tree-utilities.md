@@ -72,6 +72,8 @@ The main operational rules:
   refresh superseded by a later one commits nothing
 - `TokenPagedComposition` never disposes its items; the caller owns them, also after a
   replacing refresh and after `dispose()` (ADR-0273)
+- with the optional `cleanupItem`, the pager hands each item it displaces, drops
+  uncommitted or holds at disposal back to the caller, once (ADR-0301)
 - tree utilities are pure reads; they do not trigger lifecycle transitions
 
 Batch handles, paging helpers, disposable collections, and frozen projections

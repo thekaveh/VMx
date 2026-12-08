@@ -4,21 +4,12 @@ import VMx
 
 private final class GlobalSearchResultOwner: @unchecked Sendable {
     private let lock = NSLock()
-    private var results: [ObjectIdentifier: NoteVM] = [:]
-    /// The search term that fetched each owned result.
+    /// The search term that fetched each result the pager holds. The pager's
+    /// cleanup callback forgets a result's term when it releases the result.
     private var terms: [ObjectIdentifier: String] = [:]
-    private var disposed = false
 
     func track(_ result: NoteVM, term: String) -> NoteVM {
-        let disposeImmediately = lock.withLock { () -> Bool in
-            guard !disposed else { return true }
-            results[ObjectIdentifier(result)] = result
-            terms[ObjectIdentifier(result)] = term
-            return false
-        }
-        if disposeImmediately {
-            result.dispose()
-        }
+        lock.withLock { terms[ObjectIdentifier(result)] = term }
         return result
     }
 
@@ -26,18 +17,9 @@ private final class GlobalSearchResultOwner: @unchecked Sendable {
         lock.withLock { terms[ObjectIdentifier(result)] }
     }
 
-    func disposeAll() {
-        let owned = lock.withLock { () -> [NoteVM] in
-            disposed = true
-            defer {
-                results.removeAll()
-                terms.removeAll()
-            }
-            return Array(results.values)
-        }
-        for result in owned {
-            result.dispose()
-        }
+    /// Forgets the term of a result that the pager releases.
+    func forget(_ result: NoteVM) {
+        lock.withLock { terms[ObjectIdentifier(result)] = nil }
     }
 }
 
@@ -191,6 +173,12 @@ public final class GlobalSearchVM: ComponentVMBase {
                         pair.0.model.id == pair.1.model.id
                             && resultOwner.term(of: pair.0) == resultOwner.term(of: pair.1)
                     }
+            },
+            // The pager releases each result it displaces, drops uncommitted or holds
+            // at disposal, once (ADR-0301). The callback forgets the term and disposes it.
+            cleanupItem: { result in
+                resultOwner.forget(result)
+                result.dispose()
             }
         )
         self.paged = paged
@@ -332,8 +320,8 @@ public final class GlobalSearchVM: ComponentVMBase {
             searchPending = false
         }
         cancellables.removeAll()
-        resultOwner.disposeAll()
         loadMoreCommand.dispose()
+        // The pager releases the results it holds through its cleanup callback.
         paged.dispose()
         search.dispose()
         super._onDispose()
