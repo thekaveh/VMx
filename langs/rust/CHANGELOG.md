@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `AsyncResourceVm::reset` returns a loaded, failed or loading resource to `Idle` and releases its value through the cleanup callback once. It adds no command, and a reset from `Idle` or after disposal does nothing (ADR-0303, spec 23 §4 and §5, `ARES-016`, `ARES-017`, #1622).
+
 - `AsyncResourceVm::refresh_async` loads from `Idle` and reloads from `Loading`, `Ready` or `Error`; `AsyncResourceVm::ensure_loaded_async` loads from `Idle`, retries from `Error`, and starts nothing in `Loading` or `Ready`. Neither adds a command, and both reject a disposed resource (ADR-0302, spec 23 §4, `ARES-014`, `ARES-015`).
 
 - `TokenPagedComposition::with_cleanup_item` takes an optional callback that releases each item the pager displaces, does not commit, or holds at disposal, once each. A panicking callback skips no later item (ADR-0301, spec 21 §6.2, `COL-079`..`COL-081`, #1627).

@@ -1534,3 +1534,266 @@ fn async_resource_ares_015_ensure_loaded_after_dispose_is_inert() {
     assert_eq!(vm.state(), AsyncResourceState::Idle);
     assert_eq!(counter.get(), notifications);
 }
+
+/// ARES-016 — Reset from Ready returns the resource to Idle, publishes one
+/// `state` change, and leaves only the load command executable, under each
+/// retention policy
+#[test]
+fn async_resource_ares_016_reset_from_ready_publishes_one_idle_state() {
+    for retention in [
+        AsyncResourceRetention::DiscardPrevious,
+        AsyncResourceRetention::RetainPrevious,
+    ] {
+        let (send, receive) = channel();
+        let (vm, starts) = controlled_vm(vec![receive], retention, None);
+        let load = vm.load_async();
+        wait_until(|| starts.load(Ordering::SeqCst) == 1);
+        send.send(Ok(1)).unwrap();
+        load.join().unwrap().unwrap();
+        let recorder = vm.hub().record(1024);
+
+        vm.reset();
+
+        assert_eq!(vm.state(), AsyncResourceState::Idle);
+        assert_eq!(hub_state_count(&recorder, &vm), 1);
+        assert_command_predicates(&vm);
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+    }
+}
+
+/// ARES-016 — Reset from Error, with or without a retained value, returns the
+/// resource to Idle with one `state` change
+#[test]
+fn async_resource_ares_016_reset_from_error_publishes_one_idle_state() {
+    // A value-less Error from a discard-mode load.
+    let (send, receive) = channel();
+    let (vm, starts) = controlled_vm(vec![receive], AsyncResourceRetention::DiscardPrevious, None);
+    let load = vm.load_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    send.send(Err(VmxError::Other("offline".into()))).unwrap();
+    load.join().unwrap().unwrap();
+    assert!(matches!(
+        vm.state(),
+        AsyncResourceState::Error { previous: None, .. }
+    ));
+    let recorder = vm.hub().record(1024);
+
+    vm.reset();
+
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+    assert_eq!(hub_state_count(&recorder, &vm), 1);
+    assert_command_predicates(&vm);
+
+    // A value-bearing Error from a failed retained reload.
+    let (send1, receive1) = channel();
+    let (send2, receive2) = channel();
+    let (vm, starts) = controlled_vm(
+        vec![receive1, receive2],
+        AsyncResourceRetention::RetainPrevious,
+        None,
+    );
+    let first = vm.load_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    send1.send(Ok(1)).unwrap();
+    first.join().unwrap().unwrap();
+    let reload = vm.reload_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    send2.send(Err(VmxError::Other("offline".into()))).unwrap();
+    reload.join().unwrap().unwrap();
+    assert!(matches!(
+        vm.state(),
+        AsyncResourceState::Error {
+            previous: Some(1),
+            ..
+        }
+    ));
+    let recorder = vm.hub().record(1024);
+
+    vm.reset();
+
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+    assert_eq!(hub_state_count(&recorder, &vm), 1);
+    assert_command_predicates(&vm);
+}
+
+/// ARES-016 — Reset while Loading cancels the loader's token, publishes one
+/// `state` change, and lets the awaited load complete before the loader returns
+#[test]
+fn async_resource_ares_016_reset_while_loading_publishes_one_idle_state() {
+    let (send, receive) = channel();
+    let (vm, starts, tokens) = token_vm(vec![receive], None);
+    let load = vm.load_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    let recorder = vm.hub().record(1024);
+
+    vm.reset();
+
+    assert!(tokens.lock().unwrap()[0].is_cancelled());
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+    assert_eq!(hub_state_count(&recorder, &vm), 1);
+    assert_command_predicates(&vm);
+    // Bounded wait: the awaited load returns while its loader is still blocked.
+    wait_until(|| load.is_finished());
+    load.join().unwrap().unwrap();
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+
+    send.send(Err(VmxError::Cancelled)).unwrap();
+    thread::sleep(Duration::from_millis(10));
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+    assert_eq!(hub_state_count(&recorder, &vm), 1);
+}
+
+/// ARES-016 — Reset from Idle, and reset after disposal, publish nothing and
+/// never call the loader
+#[test]
+fn async_resource_ares_016_reset_from_idle_and_after_dispose_is_silent() {
+    let (_send, receive) = channel();
+    let (vm, starts) = controlled_vm(vec![receive], AsyncResourceRetention::DiscardPrevious, None);
+    let counter = NotificationCounter::new(&vm);
+
+    vm.reset();
+
+    assert_eq!(counter.get(), 0);
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+
+    vm.dispose().unwrap();
+    let notifications = counter.get();
+    vm.reset();
+
+    assert_eq!(counter.get(), notifications);
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+}
+
+/// ARES-016 — After a reset a load runs the loader again, and a cancel from
+/// Idle changes nothing
+#[test]
+fn async_resource_ares_016_load_after_reset_runs_the_loader_again() {
+    let (send1, receive1) = channel();
+    let (send2, receive2) = channel();
+    let (vm, starts) = controlled_vm(
+        vec![receive1, receive2],
+        AsyncResourceRetention::DiscardPrevious,
+        None,
+    );
+    let first = vm.load_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    send1.send(Ok(1)).unwrap();
+    first.join().unwrap().unwrap();
+
+    vm.reset();
+    vm.cancel();
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+
+    let second = vm.load_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    send2.send(Ok(2)).unwrap();
+    second.join().unwrap().unwrap();
+
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 2 });
+    assert_command_predicates(&vm);
+}
+
+/// ARES-017 — Reset releases a Ready value exactly once under each retention
+/// policy, and neither a second reset nor a later dispose releases it again
+#[test]
+fn async_resource_ares_017_reset_releases_ready_value_once() {
+    for retention in [
+        AsyncResourceRetention::DiscardPrevious,
+        AsyncResourceRetention::RetainPrevious,
+    ] {
+        let (send, receive) = channel();
+        let cleaned = Arc::new(Mutex::new(Vec::new()));
+        let (vm, starts) = controlled_vm(vec![receive], retention, Some(cleaned.clone()));
+        let load = vm.load_async();
+        wait_until(|| starts.load(Ordering::SeqCst) == 1);
+        send.send(Ok(1)).unwrap();
+        load.join().unwrap().unwrap();
+
+        vm.reset();
+        assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
+        vm.reset();
+        vm.dispose().unwrap();
+
+        assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
+    }
+}
+
+/// ARES-017 — Reset releases the value that a failed retained reload kept,
+/// exactly once, and a later dispose does not release it again
+#[test]
+fn async_resource_ares_017_reset_releases_retained_value_of_error_once() {
+    let (send1, receive1) = channel();
+    let (send2, receive2) = channel();
+    let cleaned = Arc::new(Mutex::new(Vec::new()));
+    let (vm, starts) = controlled_vm(
+        vec![receive1, receive2],
+        AsyncResourceRetention::RetainPrevious,
+        Some(cleaned.clone()),
+    );
+    let first = vm.load_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    send1.send(Ok(1)).unwrap();
+    first.join().unwrap().unwrap();
+    let reload = vm.reload_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    send2.send(Err(VmxError::Other("offline".into()))).unwrap();
+    reload.join().unwrap().unwrap();
+    assert!(matches!(
+        vm.state(),
+        AsyncResourceState::Error {
+            previous: Some(1),
+            ..
+        }
+    ));
+    assert!(cleaned.lock().unwrap().is_empty());
+
+    vm.reset();
+    assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
+    vm.dispose().unwrap();
+
+    assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
+}
+
+/// ARES-017 — Reset during a retained reload: the retained value and the late
+/// result are each cleaned exactly once, the late result is never installed,
+/// no further `state` change is published, and the awaited command completes
+/// without a command error
+#[test]
+fn async_resource_ares_017_reset_makes_in_flight_reload_stale() {
+    let (send1, receive1) = channel();
+    let (send2, receive2) = channel();
+    let cleaned = Arc::new(Mutex::new(Vec::new()));
+    let (vm, starts) = controlled_vm(
+        vec![receive1, receive2],
+        AsyncResourceRetention::RetainPrevious,
+        Some(cleaned.clone()),
+    );
+    let first = vm.load_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    send1.send(Ok(1)).unwrap();
+    first.join().unwrap().unwrap();
+    let (command_errors, _error_subscriptions) = reload_command_errors(&vm);
+    let reload = vm.reload_command().execute_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    assert_eq!(
+        vm.state(),
+        AsyncResourceState::Loading { previous: Some(1) }
+    );
+    let recorder = vm.hub().record(1024);
+
+    vm.reset();
+
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+    assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
+    assert_eq!(hub_state_count(&recorder, &vm), 1);
+
+    send2.send(Ok(2)).unwrap();
+    reload.join().unwrap().unwrap();
+    wait_until(|| cleaned.lock().unwrap().as_slice() == [1, 2]);
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+    assert_eq!(hub_state_count(&recorder, &vm), 1);
+    assert_eq!(command_errors.load(Ordering::SeqCst), 0);
+    assert_command_predicates(&vm);
+}
