@@ -205,6 +205,12 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Fixed
 
+- The shared child-transition helper joins a child construct that another
+  thread started after the walk read the status, as it joins a raced destruct.
+  A `ComponentVm` leaf walk or an aggregate construct no longer fails with
+  `InvalidLifecycleTransition { from: Constructing }` in that window (spec/02
+  §6, ADR-0227 §5, #2293).
+
 - A hook, current selector or current-changed callback that captured its own view-model kept it alive after `dispose()`. Disposal now releases them, and a closure set after disposal is dropped (ADR-0289, #1605).
 
 - A slot factory of `AggregateVm1` to `AggregateVm6` that panics during `construct()` or `reconstruct()`, and a `ModeledCompositeVm` projector that panics during `construct()`, dispose the fresh candidates that nobody owns before the panic resumes. Before, their `on_dispose` hooks and `own()` cleanups never ran (ADR-0288, #2317).
