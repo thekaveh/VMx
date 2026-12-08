@@ -132,6 +132,11 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Changed
 
+- The Cargo `homepage` names the documentation site,
+  `https://thekaveh.github.io/VMx/`, instead of the repository, and the crate
+  README links its guide pages on the site (#1870). `repository` and
+  `documentation` are unchanged.
+
 - A trigger emission of `RelayCommand` now names the sender `RelayCommand`, as a raise does (was `RelayCommandBuilder`). `RelayCommand` and `RelayCommandOf` share one internal core, and the `can_execute_changed` message is built in one function (#1932).
 
 - `COMP-057`: a disposed composite or group refuses membership changes (ADR-0285, #1800).

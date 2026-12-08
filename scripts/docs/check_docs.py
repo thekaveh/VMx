@@ -20,6 +20,7 @@ from scripts.docs.links import (
     find_links,
     find_reference_links,
     is_forbidden,
+    is_site_url,
     table_line_indexes,
 )
 from scripts.docs.manifest import load_manifest
@@ -162,7 +163,7 @@ def _scan_repo_surface_markdown(repo_root: Path) -> list[Path]:
         )
         if (repo_root / name).is_file()
     ]
-    for root_name in ("docs/content", "docs/maintenance", "examples", "langs", "tools"):
+    for root_name in ("docs/content", "docs/maintenance", "examples", "langs", "packages", "tools"):
         for path in _scan_markdown(repo_root / root_name):
             if REPO_SURFACE_EXCLUDED_PARTS.intersection(path.relative_to(repo_root).parts):
                 continue
@@ -288,8 +289,17 @@ def check_self_containment(repo_root: Path) -> list[Finding]:
         text = path.read_text(encoding="utf-8")
         targets = [link.target for link in find_links(text)]
         targets.extend(attribute.target for attribute in find_html_link_attributes(text))
+        content_page = path.relative_to(repo_root).parts[:2] == ("docs", "content")
         for target in targets:
-            if is_forbidden(target, "repo"):
+            if content_page and is_site_url(target):
+                findings.append(
+                    Finding(
+                        "error",
+                        f"{path.relative_to(repo_root)}: docs/content page links the site; "
+                        f"link the source page instead: {target}",
+                    )
+                )
+            elif is_forbidden(target, "repo"):
                 findings.append(
                     Finding(
                         "error",
@@ -393,6 +403,25 @@ def _repository_url_target(
     return repo_root.joinpath(*segments), None
 
 
+SITE_BASE_PATH = "/VMx"
+
+
+def _site_url_findings(repo_root: Path, relative: Path, target: str) -> list[Finding]:
+    """Resolve a documentation-site URL against generated/site, with its fragment."""
+    parsed = urlsplit(html.unescape(target.strip()))
+    route = parsed.path
+    if not route.endswith("/") and "." not in route.rsplit("/", 1)[-1]:
+        route = f"{route}/"
+    site_root = repo_root / "generated/site"
+    page = _generated_site_target(site_root / "index.md", site_root, route, SITE_BASE_PATH)
+    if page is None:
+        return [Finding("error", f"{relative}: site page does not exist: {target}")]
+    fragment = unquote(parsed.fragment)
+    if fragment and page.suffix == ".md" and fragment not in _heading_anchors(page):
+        return [Finding("error", f"{relative}: site heading fragment does not exist: {target}")]
+    return []
+
+
 def check_canonical_links(repo_root: Path) -> list[Finding]:
     """Reject repository-local links whose target or heading fragment is absent.
 
@@ -418,6 +447,9 @@ def check_canonical_links(repo_root: Path) -> list[Finding]:
         targets = [link.target for link in find_links(text)]
         targets.extend(attribute.target for attribute in find_html_link_attributes(text))
         for target in targets:
+            if is_site_url(target):
+                findings.extend(_site_url_findings(repo_root, relative, target))
+                continue
             if target.startswith(("http://", "https://")):
                 resolved, problem = _repository_url_target(target, repo_root, tracked)
                 if problem is not None:
