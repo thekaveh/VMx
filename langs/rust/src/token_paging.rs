@@ -12,7 +12,7 @@ use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 use std::{
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Condvar,
     },
     thread::{self, ThreadId},
@@ -77,6 +77,10 @@ impl TokenPagerLifecycle {
     fn is_terminal(&self) -> bool {
         let state = lock(&self.state);
         state.dispose_requested || state.disposed
+    }
+
+    fn is_disposed(&self) -> bool {
+        lock(&self.state).disposed
     }
 
     fn begin_commit(self: &Arc<Self>) -> Option<TokenPagerCommit> {
@@ -367,6 +371,70 @@ impl RefreshPlan {
 /// `Token: Sync`.
 type Cursor<Token> = Mutex<Option<Arc<Token>>>;
 
+/// A caller's release of one item (ADR-0301). The pager passes it each unit it
+/// displaces, does not commit, or holds at disposal.
+type ItemCleanup<T> = Arc<dyn Fn(T) + Send + Sync + 'static>;
+
+/// The cleanup callback of one pager and the one-time flag for its held items.
+/// The callback is read at each release, so `with_cleanup_item` can set it
+/// before the first load.
+struct ItemRelease<T> {
+    callback: Mutex<Option<ItemCleanup<T>>>,
+    held_released: AtomicBool,
+}
+
+impl<T> ItemRelease<T> {
+    fn new() -> Self {
+        Self {
+            callback: Mutex::new(None),
+            held_released: AtomicBool::new(false),
+        }
+    }
+}
+
+/// Passes each unit to the callback once, in order. A callback that panics
+/// skips no later unit (ADR-0301 rule 5). `values` runs only when the pager has
+/// a callback, so a pager without one calls no caller code (rule 1). No pager
+/// lock is held while the callback or a `T::clone` in `values` runs.
+fn release_values<T>(release: &ItemRelease<T>, values: impl FnOnce() -> Vec<T>) {
+    let callback = lock(&release.callback).clone();
+    let Some(callback) = callback else {
+        return;
+    };
+    for value in values() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(value)));
+    }
+}
+
+/// Releases the units of stored items. Each value is cloned from the stored
+/// read copy only when the pager has a callback.
+fn release_stored<T: Clone>(release: &ItemRelease<T>, stored: Vec<StoredItem<T>>) {
+    release_values(release, || {
+        stored.iter().map(|item| clone_locked(&item.read)).collect()
+    });
+}
+
+/// Releases the items the pager holds once its disposal has finished, once. An
+/// operation creates it first, so it drops after the operation's commit guard
+/// and after its own releases (ADR-0301 rule 2). Items stop changing once the
+/// disposal is complete, so the copy taken here is the held set.
+struct HeldItems<T: Clone> {
+    items: Arc<StoredItems<T>>,
+    lifecycle: Arc<TokenPagerLifecycle>,
+    release: Arc<ItemRelease<T>>,
+}
+
+impl<T: Clone> Drop for HeldItems<T> {
+    fn drop(&mut self) {
+        if !self.lifecycle.is_disposed() || self.release.held_released.swap(true, Ordering::SeqCst)
+        {
+            return;
+        }
+        let stored = lock(&self.items).clone();
+        release_stored(&self.release, stored);
+    }
+}
+
 /// Clones the stored token with no pager lock held while `Token::clone` runs.
 ///
 /// The reader's `Arc` drops after the clone, also with no lock held, so a
@@ -569,6 +637,7 @@ pub struct TokenPagedComposition<
     lifecycle: Arc<TokenPagerLifecycle>,
     operation_generation: Arc<AtomicUsize>,
     operation_gate: Arc<Mutex<()>>,
+    item_release: Arc<ItemRelease<T>>,
 }
 
 impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static>
@@ -623,6 +692,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         let command_change_trigger = MessageHub::new();
         let operation_generation = Arc::new(AtomicUsize::new(0));
         let operation_gate = Arc::new(Mutex::new(()));
+        let item_release = Arc::new(ItemRelease::new());
 
         let load_more_items = items.clone();
         let load_more_token = next_token.clone();
@@ -633,9 +703,15 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         let load_more_trigger = command_change_trigger.clone();
         let load_more_generation = operation_generation.clone();
         let load_more_gate = operation_gate.clone();
+        let load_more_release = item_release.clone();
         let load_more_construct = construct;
         let load_more_command = AsyncRelayCommand::builder()
             .task(move |_cancellation| {
+                let _held = HeldItems {
+                    items: load_more_items.clone(),
+                    lifecycle: load_more_lifecycle.clone(),
+                    release: load_more_release.clone(),
+                };
                 if load_more_lifecycle.is_terminal() {
                     return Ok(());
                 }
@@ -651,16 +727,27 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                 let (page, next) = load_more_loader(token);
                 let compare = compare_copies(&page);
                 let Some(commit) = load_more_lifecycle.begin_commit() else {
+                    release_values(&load_more_release, || page);
                     return Ok(());
                 };
-                if !run_construct_step(
+                match run_construct_step(
                     load_more_construct,
                     &page,
                     &load_more_generation,
                     operation,
                     &commit,
-                )? {
-                    return Ok(());
+                ) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        drop(commit);
+                        release_values(&load_more_release, || page);
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        drop(commit);
+                        release_values(&load_more_release, || page);
+                        return Err(error);
+                    }
                 }
                 let page = store_page(page, compare);
                 let Some(current) = lock_current(
@@ -670,6 +757,8 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                     operation,
                     &commit,
                 ) else {
+                    drop(commit);
+                    release_stored(&load_more_release, page);
                     return Ok(());
                 };
                 let changed = !page.is_empty();
@@ -702,9 +791,15 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         let refresh_trigger = command_change_trigger.clone();
         let refresh_generation = operation_generation.clone();
         let refresh_gate = operation_gate.clone();
+        let refresh_release = item_release.clone();
         let refresh_construct = construct;
         let refresh_command = AsyncRelayCommand::builder()
             .task(move |_cancellation| {
+                let _held = HeldItems {
+                    items: refresh_items.clone(),
+                    lifecycle: refresh_lifecycle.clone(),
+                    release: refresh_release.clone(),
+                };
                 if refresh_lifecycle.is_terminal() {
                     return Ok(());
                 }
@@ -722,21 +817,37 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                 drop(current);
                 let compare = plan.compare_copies(&page);
                 let Some(commit) = refresh_lifecycle.begin_commit() else {
+                    release_values(&refresh_release, || page);
                     return Ok(());
                 };
                 if !commit.is_allowed() || !is_current_operation(&refresh_generation, operation) {
+                    drop(commit);
+                    release_values(&refresh_release, || page);
                     return Ok(());
                 }
-                if plan.replace_items
-                    && !run_construct_step(
+                let constructed = if plan.replace_items {
+                    run_construct_step(
                         refresh_construct,
                         &page,
                         &refresh_generation,
                         operation,
                         &commit,
-                    )?
-                {
-                    return Ok(());
+                    )
+                } else {
+                    Ok(true)
+                };
+                match constructed {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        drop(commit);
+                        release_values(&refresh_release, || page);
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        drop(commit);
+                        release_values(&refresh_release, || page);
+                        return Err(error);
+                    }
                 }
                 let (page, unadopted) = plan.store_page(page, compare);
                 let Some(current) = lock_current(
@@ -746,9 +857,12 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                     operation,
                     &commit,
                 ) else {
+                    drop(commit);
+                    release_stored(&refresh_release, page);
+                    release_values(&refresh_release, || unadopted.unwrap_or_default());
                     return Ok(());
                 };
-                let displaced = current.write(
+                let (displaced, displaced_token) = current.write(
                     |items| plan.apply_items(items, page),
                     || plan.apply_token(&refresh_next_token, &refresh_has_more, next),
                 );
@@ -758,7 +872,9 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                 if publish_command {
                     publish_command_change(&refresh_trigger, id);
                 }
-                drop((displaced, unadopted));
+                release_stored(&refresh_release, displaced);
+                drop(displaced_token);
+                release_values(&refresh_release, || unadopted.unwrap_or_default());
                 Ok(())
             })
             .trigger(command_change_trigger.clone())
@@ -776,12 +892,33 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
             lifecycle,
             operation_generation,
             operation_gate,
+            item_release,
         }
     }
 
     /// Returns this pager's stable sender identity.
     pub fn id(&self) -> usize {
         self.id
+    }
+
+    /// Sets the callback that releases each item the pager displaces, does not
+    /// commit, or holds at disposal, once each (ADR-0301). Call it before the
+    /// first load. Without a callback the pager calls no caller code for release.
+    pub fn with_cleanup_item<F>(self, cleanup: F) -> Self
+    where
+        F: Fn(T) + Send + Sync + 'static,
+    {
+        let callback: ItemCleanup<T> = Arc::new(cleanup);
+        *lock(&self.item_release.callback) = Some(callback);
+        self
+    }
+
+    fn held_items(&self) -> HeldItems<T> {
+        HeldItems {
+            items: self.items.clone(),
+            lifecycle: self.lifecycle.clone(),
+            release: self.item_release.clone(),
+        }
     }
 
     /// Returns a snapshot of all items accumulated so far.
@@ -888,6 +1025,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         if self.lifecycle.is_terminal() {
             return;
         }
+        let _held = self.held_items();
         let operation = begin_operation(&self.operation_gate, &self.operation_generation);
         let token = read_cursor(&self.next_token);
         if self.lifecycle.is_terminal() {
@@ -896,6 +1034,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         let (page, next_token) = loader(token);
         let compare = compare_copies(&page);
         let Some(commit) = self.lifecycle.begin_commit() else {
+            release_values(&self.item_release, || page);
             return;
         };
         let page = store_page(page, compare);
@@ -906,6 +1045,8 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
             operation,
             &commit,
         ) else {
+            drop(commit);
+            release_stored(&self.item_release, page);
             return;
         };
         let changed = !page.is_empty();
@@ -945,6 +1086,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
 
     /// Makes loading and refreshing terminally inert and disposes both commands.
     pub fn dispose(&self) {
+        let _held = self.held_items();
         self.lifecycle.request_dispose();
         self.load_more_command.dispose();
         self.refresh_command.dispose();

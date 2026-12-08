@@ -22,6 +22,12 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   notification to `pending` before it returns, and a later `resolve` removes it
   (ADR-0300, #1641).
 
+- `TokenPagedComposition` gains a `cleanupItem:` designated initializer. The callback
+  releases each item the composition displaces, drops uncommitted or holds at disposal,
+  once, after the notification steps (ADR-0301, spec/21 §6.2, `COL-079`..`COL-081`,
+  #1627). The previous initializer stays as a convenience initializer, so existing calls
+  compile unchanged.
+
 - `ARES-001` tests assert the construction hint (ADR-0296, #1589). This flavor already behaved this way.
 
 - `CMD-024` structural test: a Swift predicate cannot throw (ADR-0293).

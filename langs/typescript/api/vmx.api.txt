@@ -827,6 +827,7 @@ interface TokenPage<TVM, TToken> {
 interface TokenPagedCompositionOptions<TVM> {
     readonly autoConstructOnAdd?: boolean;
     readonly pagesEqual?: (left: readonly TVM[], right: readonly TVM[]) => boolean;
+    readonly cleanupItem?: (item: TVM) => void;
 }
 declare class TokenPagedComposition<TVM, TToken> {
     #private;

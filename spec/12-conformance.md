@@ -4261,6 +4261,43 @@ loaded a page of two component VMs
 
 > Spec: `21-collections.md` §6.2 and §8, ADR-0273.
 
+### COL-079 — cleanupItem runs once for each displaced and each held item
+
+**Given** a `TokenPagedComposition` with a `cleanupItem` callback that records each
+item it receives, and an accumulator of `[a1, a2]`
+**When** a refresh returns `[b1, b2]`, which replaces the accumulator, and the
+re-signal step runs
+**Then** the recorder holds `a1` and `a2`, each once
+**And** `dispose()` adds `b1` and `b2`, each once
+**And** a second `dispose()` adds nothing
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0301.
+
+### COL-080 — cleanupItem runs once for each fetched item that is not committed
+
+**Given** a `TokenPagedComposition` with auto-construct-on-add enabled and a
+`cleanupItem` callback that records each item it receives
+**When** these fetched pages are not committed: a refresh page while the accumulator
+is retained; a load page that completes after a later refresh started; a page that
+completes after `dispose()`; and an auto-construct page whose second construct fails
+**Then** the recorder holds each item of those pages exactly once
+**And** `Items`, `CurrentToken` and `HasMore` do not change in any of these cases
+**And** for the failed construct, the callback runs after the rollback, and every
+item of that page is `Destructed`
+
+> Spec: `21-collections.md` §6.2 and §8, ADR-0301.
+
+### COL-081 — a failing cleanupItem skips no later cleanup
+
+**Given** a `TokenPagedComposition` with an accumulator of `[a1, a2]` and a
+`cleanupItem` callback that fails when it receives `a1`
+**When** a refresh returns `[b1, b2]`, which replaces the accumulator
+**Then** the callback still receives `a2`
+**And** every notification step of the refresh runs, and the refresh command succeeds
+
+> Swift's callback cannot throw, so its test asserts the order of the calls only.
+> Spec: `21-collections.md` §6.2 and §8, ADR-0301.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
 ### COL-078 — a token-paged load of an empty page publishes no Reset

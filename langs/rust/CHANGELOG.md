@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `TokenPagedComposition::with_cleanup_item` takes an optional callback that releases each item the pager displaces, does not commit, or holds at disposal, once each. A panicking callback skips no later item (ADR-0301, spec 21 §6.2, `COL-079`..`COL-081`, #1627).
+
 - `AsyncResourceVm::with_hint` constructs a resource with a static hint, as the other flavors' constructors do (ADR-0296, #1589).
 
 - `CMD-024` conformance test: a raising predicate makes `CanExecute` return `false` (ADR-0293).

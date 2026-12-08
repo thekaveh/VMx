@@ -652,4 +652,191 @@ public class COL_024_to_031_TokenPagedCompositionTests
         notifications.Should().Equal("Items", "CurrentToken", "HasMore");
         sut.HasMore.Should().BeFalse();
     }
+
+    /// <summary>COL-079: cleanupItem runs once for each displaced and each held item, after the Reset.</summary>
+    [Fact, Trait("Conformance", "COL-079")]
+    public async Task COL_079_CleanupItemRunsOnceForEachDisplacedAndHeldItem()
+    {
+        var a1 = new TokenItem("a1");
+        var a2 = new TokenItem("a2");
+        var b1 = new TokenItem("b1");
+        var b2 = new TokenItem("b2");
+        var pages = new Queue<TokenPage<TokenItem, string>>(
+        [
+            new TokenPage<TokenItem, string>([a1, a2], "next"),
+            new TokenPage<TokenItem, string>([b1, b2], null),
+        ]);
+        var released = new List<string>();
+        var releasedAtReset = new List<string>();
+        var sut = new TokenPagedComposition<TokenItem, string>(
+            _ => Task.FromResult(pages.Dequeue()),
+            cleanupItem: item => released.Add(item.Name));
+        sut.CollectionChanged += (_, _) => releasedAtReset.AddRange(released);
+        await sut.LoadMoreCommand.ExecuteAsync();
+        await sut.RefreshCommand.ExecuteAsync();
+
+        releasedAtReset.Should().BeEmpty("an item is released only after the Reset that drops it");
+        released.Should().Equal("a1", "a2");
+        sut.Dispose();
+        sut.Dispose();
+        released.Should().Equal("a1", "a2", "b1", "b2");
+    }
+
+    /// <summary>COL-080: a refresh page that keeps the accumulator is released once, and the accumulator stays.</summary>
+    [Fact, Trait("Conformance", "COL-080")]
+    public async Task COL_080_RetainedRefreshPageIsReleasedOnce()
+    {
+        var a1 = new TokenItem("a1");
+        var a2 = new TokenItem("a2");
+        var r1 = new TokenItem("a1");
+        var r2 = new TokenItem("a2");
+        var pages = new Queue<TokenPage<TokenItem, string>>(
+        [
+            new TokenPage<TokenItem, string>([a1, a2], "next"),
+            new TokenPage<TokenItem, string>([r1, r2], "next-2"),
+        ]);
+        var released = new List<TokenItem>();
+        var sut = new TokenPagedComposition<TokenItem, string>(
+            _ => Task.FromResult(pages.Dequeue()),
+            pagesEqual: (left, right) => left.Select(i => i.Name).SequenceEqual(right.Select(i => i.Name)),
+            cleanupItem: released.Add);
+        await sut.LoadMoreCommand.ExecuteAsync();
+        await sut.RefreshCommand.ExecuteAsync();
+
+        sut.Items.Should().Equal(a1, a2);
+        sut.CurrentToken.Should().Be("next-2");
+        released.Should().Equal(r1, r2);
+    }
+
+    /// <summary>COL-080: a stale load page and a page that completes after dispose are each released once.</summary>
+    [Fact, Trait("Conformance", "COL-080")]
+    public async Task COL_080_StaleAndPostDisposePagesAreReleasedOnce()
+    {
+        var first = new TokenItem("first");
+        var fresh = new TokenItem("fresh");
+        var stale = new TokenItem("stale");
+        var late = new TokenItem("late");
+        var loaded = false;
+        var staleGate = new TaskCompletionSource<TokenPage<TokenItem, string>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var lateGate = new TaskCompletionSource<TokenPage<TokenItem, string>>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+        var released = new List<string>();
+        var sut = new TokenPagedComposition<TokenItem, string>(token =>
+        {
+            if (token == "next") return staleGate.Task;
+            if (!loaded)
+            {
+                loaded = true;
+                return Task.FromResult(new TokenPage<TokenItem, string>([first], "next"));
+            }
+            return Task.FromResult(new TokenPage<TokenItem, string>([fresh], null));
+        }, cleanupItem: item => released.Add(item.Name));
+        await sut.LoadMoreCommand.ExecuteAsync();
+
+        var staleLoad = sut.LoadMoreCommand.ExecuteAsync();
+        await sut.RefreshCommand.ExecuteAsync();
+        staleGate.SetResult(new TokenPage<TokenItem, string>([stale], "x"));
+        await staleLoad;
+
+        sut.Items.Should().Equal(fresh);
+        released.Should().Equal("first", "stale");
+
+        var lateLoad = new TokenPagedComposition<TokenItem, string>(_ => lateGate.Task,
+            cleanupItem: item => released.Add(item.Name));
+        var postDisposeLoad = lateLoad.LoadMoreCommand.ExecuteAsync();
+        lateLoad.Dispose();
+        lateGate.SetResult(new TokenPage<TokenItem, string>([late], null));
+        await postDisposeLoad;
+
+        lateLoad.Items.Should().BeEmpty();
+        released.Should().Equal("first", "stale", "late");
+    }
+
+    /// <summary>COL-080: items of an auto-construct page that rolled back are released once, after the rollback.</summary>
+    [Fact, Trait("Conformance", "COL-080")]
+    public async Task COL_080_RolledBackAutoConstructPageIsReleasedOnce()
+    {
+        var first = ComponentVM.Builder().Name("first").WithNullServices().Build();
+        var second = ComponentVM.Builder().Name("second").WithNullServices()
+            .OnConstruct(() => throw new InvalidOperationException("construct failed")).Build();
+        var page = new[] { first, second };
+        var released = new List<ComponentVM>();
+        var statusesAtRelease = new List<ConstructionStatus>();
+        var sut = new TokenPagedComposition<ComponentVM, string>(
+            _ => Task.FromResult(new TokenPage<ComponentVM, string>(page, "next")),
+            autoConstructOnAdd: true,
+            cleanupItem: vm =>
+            {
+                released.Add(vm);
+                statusesAtRelease.Add(vm.Status);
+            });
+
+        Func<Task> load = () => sut.LoadMoreCommand.ExecuteAsync();
+        await load.Should().ThrowAsync<InvalidOperationException>().WithMessage("construct failed");
+
+        released.Should().Equal(first, second);
+        statusesAtRelease.Should().Equal(ConstructionStatus.Destructed, ConstructionStatus.Destructed);
+        sut.Items.Should().BeEmpty();
+    }
+
+    /// <summary>COL-081: a failing cleanupItem skips no later cleanup, and the refresh still succeeds.</summary>
+    [Fact, Trait("Conformance", "COL-081")]
+    public async Task COL_081_FailingCleanupItemSkipsNoLaterCleanup()
+    {
+        var a1 = new TokenItem("a1");
+        var a2 = new TokenItem("a2");
+        var b1 = new TokenItem("b1");
+        var b2 = new TokenItem("b2");
+        var pages = new Queue<TokenPage<TokenItem, string>>(
+        [
+            new TokenPage<TokenItem, string>([a1, a2], "next"),
+            new TokenPage<TokenItem, string>([b1, b2], null),
+        ]);
+        var received = new List<string>();
+        var notifications = new List<string>();
+        var sut = new TokenPagedComposition<TokenItem, string>(
+            _ => Task.FromResult(pages.Dequeue()),
+            cleanupItem: item =>
+            {
+                received.Add(item.Name);
+                if (ReferenceEquals(item, a1)) throw new InvalidOperationException("cleanup failed");
+            });
+        await sut.LoadMoreCommand.ExecuteAsync();
+        sut.CollectionChanged += (_, _) => notifications.Add("Reset");
+        sut.PropertyChanged += (_, e) => notifications.Add(e.PropertyName ?? string.Empty);
+
+        await sut.RefreshCommand.ExecuteAsync();
+
+        received.Should().Equal("a1", "a2");
+        notifications.Should().Equal("Reset", "Items", "CurrentToken", "HasMore");
+        sut.Items.Should().Equal(b1, b2);
+    }
+
+    /// <summary>Without cleanupItem the same operations complete and keep the displaced items' status.</summary>
+    [Fact]
+    public async Task CleanupItem_Absent_LeavesDisplacedItemsUntouched()
+    {
+        var a1 = ComponentVM.Builder().Name("a1").WithNullServices().Build();
+        var b1 = ComponentVM.Builder().Name("b1").WithNullServices().Build();
+        var pages = new Queue<TokenPage<ComponentVM, string>>(
+        [
+            new TokenPage<ComponentVM, string>([a1], "next"),
+            new TokenPage<ComponentVM, string>([b1], null),
+        ]);
+        var sut = new TokenPagedComposition<ComponentVM, string>(
+            _ => Task.FromResult(pages.Dequeue()), autoConstructOnAdd: true);
+        await sut.LoadMoreCommand.ExecuteAsync();
+        await sut.RefreshCommand.ExecuteAsync();
+        sut.Dispose();
+
+        sut.Items.Should().Equal(b1);
+        a1.Status.Should().Be(ConstructionStatus.Constructed);
+        b1.Status.Should().Be(ConstructionStatus.Constructed);
+    }
+
+    private sealed class TokenItem(string name)
+    {
+        public string Name { get; } = name;
+    }
 }
