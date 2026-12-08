@@ -2286,3 +2286,51 @@ def test_repository_changelogs_follow_the_placement_rule() -> None:
     manifests = cvc.collect_manifests(root)
 
     assert cvc.check_unreleased_source_placement(root, manifests) == []
+
+
+_BREAKING_CHANGELOG = (
+    "## [Unreleased]\n\n## [3.30.0] — unreleased source version\n\n### Changed\n\n"
+    "- **BREAKING:** A source break.\n\n## [3.23.1]\n\n- Tagged notes.\n"
+)
+
+
+def test_python_release_with_breaking_entries_needs_a_major(tmp_path: Path) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(_BREAKING_CHANGELOG, encoding="utf-8")
+
+    assert cvc.check_release_breaking_major(
+        changelog, "python-v3.30.0", {"python-v3.23.1", "python-v3.30.0"}
+    ) == [
+        f"  {changelog}: python-v3.30.0 keeps the major version of python-v3.23.1, "
+        "but its notes hold **BREAKING:** entries in [3.30.0]; "
+        "README §6.1 and ADR-0231 require a major version"
+    ]
+
+
+def test_python_major_release_with_breaking_entries_passes(tmp_path: Path) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(
+        _BREAKING_CHANGELOG.replace("## [3.30.0]", "## [4.0.0]\n\n- Release.\n\n## [3.30.0]"),
+        encoding="utf-8",
+    )
+
+    assert cvc.check_release_breaking_major(changelog, "python-v4.0.0", {"python-v3.23.1"}) == []
+
+
+def test_python_release_without_breaking_entries_passes(tmp_path: Path) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(_BREAKING_CHANGELOG.replace("**BREAKING:** ", ""), encoding="utf-8")
+
+    assert cvc.check_release_breaking_major(changelog, "python-v3.30.0", {"python-v3.23.1"}) == []
+
+
+def test_python_breaking_entry_in_an_older_release_is_ignored(tmp_path: Path) -> None:
+    changelog = tmp_path / "CHANGELOG.md"
+    changelog.write_text(_BREAKING_CHANGELOG, encoding="utf-8")
+
+    assert (
+        cvc.check_release_breaking_major(
+            changelog, "python-v3.30.1", {"python-v3.23.1", "python-v3.30.0"}
+        )
+        == []
+    )
