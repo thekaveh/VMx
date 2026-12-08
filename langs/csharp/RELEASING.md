@@ -72,6 +72,10 @@ version or reuse that tag.
    `VMx`, `## [<package> X.Y.Z]` for a companion) with the release date,
    immediately before its tag, so the heading date equals the tag date
    (`CONTRIBUTING.md` §4.3).
+      For the first NuGet release of a package, the same PR checks that its
+      section starts with a note, above the first `###` subheading or the first
+      bullet, that names the earlier sections the package also contains. The
+      `VMx` note names the 1.0.0 to 3.29.0 sections.
 2. From a clean current `origin/main`, confirm the tag and NuGet version are
    absent. For example:
 

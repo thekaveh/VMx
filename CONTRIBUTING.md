@@ -578,6 +578,15 @@ so the heading date equals the tag date. After a release and before the next
 bump, new entries go under `[Unreleased]`, and the bump PR moves them into the
 new section.
 
+A heading date appears only on a version whose tag `<prefix>-vX.Y.Z` exists,
+or on the current version between its release-prep PR and its tag. A version
+that was dated but never tagged keeps its source date in the form
+`## [X.Y.Z] — source version of YYYY-MM-DD, not tagged`. An older version that
+was never dated keeps `unreleased source version`. Push the tag before a later
+bump makes another version current. `tools/check-version-consistency.py`
+rejects a dated heading whose tag does not exist, except for the package's
+current version.
+
 In C#, each of `VMx`, `VMx.Notifications` and
 `VMx.Extensions.DependencyInjection` applies this rule to its own sections:
 `## [X.Y.Z]` for `VMx` and `## [<package> X.Y.Z]` for a companion. `[Unreleased]`
@@ -588,7 +597,8 @@ whose current section is an unreleased source version.
 
 The React adapter changelog, `packages/react/CHANGELOG.md`, follows the same rule; its headings
 use ` - ` as the separator, for example
-`## [X.Y.Z] - unreleased source version`.
+`## [X.Y.Z] - unreleased source version` and
+`## [X.Y.Z] - source version of YYYY-MM-DD, not tagged`.
 
 **Publication claims.** Publication claims never precede public evidence. After
 the public artifact and a fresh consumer verify, update the repository docs and

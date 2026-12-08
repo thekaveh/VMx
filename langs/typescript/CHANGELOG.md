@@ -1101,7 +1101,7 @@ this package contains every change listed below for them.
   `hub` inputs. Both run in the integration-recipes fixture against pinned
   `svelte` 5.57.1 (#343).
 
-## [3.24.0] — 2026-07-25
+## [3.24.0] — source version of 2026-07-25, not tagged
 
 ### Added
 
@@ -1134,7 +1134,7 @@ this package contains every change listed below for them.
 - The locked ESLint dependency graph now uses `brace-expansion` 5.0.8, removing
   the unbounded-expansion denial-of-service advisory.
 
-## [3.23.1] — 2026-07-23
+## [3.23.1] — source version of 2026-07-23, not tagged
 
 ### Changed
 
@@ -1211,7 +1211,7 @@ this package contains every change listed below for them.
   both key axes, so differently typed primitives and distinct object or symbol
   identities cannot collide through string coercion (COL-010, ADR-0111).
 
-## [3.23.0] — 2026-07-14
+## [3.23.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 
@@ -1221,7 +1221,7 @@ Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
   rethrowing the first failure, so one faulty child or subclass hook cannot
   strand siblings, commands, resources, or streams (LIFE-013, ADR-0108).
 
-## [3.22.0] — 2026-07-14
+## [3.22.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 
@@ -1245,7 +1245,7 @@ Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 - `NotificationHub` serializes reentrant pending snapshots in mutation order
   and gives late subscribers one current snapshot without queued history.
 
-## [3.21.1] — 2026-07-14
+## [3.21.1] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 
@@ -1258,7 +1258,7 @@ Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 - `ForwardingCompositeVM` delegates hub, parent selection, snapshots,
   membership subscriptions, and moves in addition to the existing surface.
 
-## [3.21.0] — 2026-07-12
+## [3.21.0] — source version of 2026-07-12, not tagged
 
 Continues to implement `spec-v3.20.0` with 391/391 library conformance IDs.
 
@@ -1279,7 +1279,7 @@ Continues to implement `spec-v3.20.0` with 391/391 library conformance IDs.
   it supports a one-time token bootstrap followed by npm trusted publishing,
   public-registry polling, provenance verification, and GitHub release notes.
 
-## [3.20.0] — 2026-07-12
+## [3.20.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.20.0` and keeps TypeScript at full library parity: 391/391
 conformance IDs covered.
@@ -1296,7 +1296,7 @@ conformance IDs covered.
   keeps the accepted value visible, and acquisition-based cleanup releases
   discarded, replaced, stale, and terminal values exactly once.
 
-## [3.19.0] — 2026-07-12
+## [3.19.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.19.0` and keeps TypeScript at full library parity: 380/380
 conformance IDs covered.
@@ -1313,7 +1313,7 @@ conformance IDs covered.
   cancel only the helper-owned subscription on disposal. The VMX-093
   snapshot-only warning is removed.
 
-## [3.18.0] — 2026-07-12
+## [3.18.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.18.0` and keeps TypeScript at full library parity: 373/373
 conformance IDs covered.
@@ -1334,7 +1334,7 @@ conformance IDs covered.
   batches coalesce aggregate output, and idempotent disposal detaches only
   aggregate-owned subscriptions without owning source items.
 
-## [3.17.0] — 2026-07-12
+## [3.17.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.17.0` and keeps TypeScript at full library parity: 363/363
 conformance IDs covered.
@@ -1352,7 +1352,7 @@ conformance IDs covered.
 - Key lookup and present-key upsert use the captured-key index; item lifecycle
   remains caller-owned and external transactions still defer only hub delivery.
 
-## [3.16.0] — 2026-07-12
+## [3.16.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.16.0` and keeps TypeScript at full library parity: 354/354
 conformance IDs covered.
@@ -1372,7 +1372,7 @@ conformance IDs covered.
 - Empty clear, empty-to-empty replacement, and same-index move no-ops are
   notification-free; serviced mutations never acquire item lifecycle ownership.
 
-## [3.15.0] — 2026-07-11
+## [3.15.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.15.0` and keeps TypeScript at full library parity: 346/346
 conformance IDs covered.
@@ -1385,7 +1385,7 @@ conformance IDs covered.
   handle. Re-entrant ordering, batching, disposal, and subscriber failure
   behavior follow the existing hub contract (`SUBV-001..004`, ADR-0095).
 
-## [3.14.0] — 2026-07-11
+## [3.14.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.14.0` and keeps TypeScript at full library parity: 342/342
 conformance IDs covered.
@@ -1401,7 +1401,7 @@ conformance IDs covered.
   compose with `Array.filter`, RxJS `filter`, and the existing higher-level
   message helpers without changing message semantics (ADR-0094).
 
-## [3.13.0] — 2026-07-11
+## [3.13.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.13.0` and keeps TypeScript at full library parity: 342/342
 conformance IDs covered.
@@ -1413,7 +1413,7 @@ conformance IDs covered.
   hinter, and callback work, and emits one ordinary `"model"` hub/local pair
   (`CVM-010`, ADR-0093).
 
-## [3.12.0] — 2026-07-11
+## [3.12.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.12.0` and keeps TypeScript at full library parity: 341/341
 conformance IDs covered.
@@ -1428,7 +1428,7 @@ conformance IDs covered.
   distinct equality-equal candidate is retained silently instead of replacing
   the live model and rerunning validators.
 
-## [3.11.0] — 2026-07-11
+## [3.11.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.11.0` and keeps TypeScript at full library parity: 340/340
 conformance IDs covered.
@@ -1439,7 +1439,7 @@ conformance IDs covered.
   retained-state, hinting, validation, command-state, callback, or notification
   work after disposal (`DISP-014`, ADR-0091).
 
-## [3.10.0] — 2026-07-10
+## [3.10.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.10.0` and keeps TypeScript at full library parity: 339/339
 conformance IDs covered.
@@ -1450,7 +1450,7 @@ conformance IDs covered.
 - `ComponentVMBase.own(...)` registers functions, disposables, or subscriptions
   for exactly-once LIFO terminal cleanup (`DISP-007..013`).
 
-## [3.9.0] — 2026-07-10
+## [3.9.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.9.0` and keeps TypeScript at full library parity: 332/332
 conformance IDs covered.
@@ -1460,7 +1460,7 @@ conformance IDs covered.
 - `ObservableList.replaceAll(...)` snapshots iterable input and emits one Reset
   plus cardinality-dependent `Count` (`COL-040..047`).
 
-## [3.8.0] — 2026-07-10
+## [3.8.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.8.0` and keeps TypeScript at full library parity: 324/324
 conformance IDs covered.
@@ -1471,7 +1471,7 @@ conformance IDs covered.
   non-replacing deduplication, park/reject orphan policy, structured rejection
   results, and root-owned disposal cleanup (`HIER-023..030`).
 
-## [3.7.0] — 2026-07-10
+## [3.7.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.7.0` and keeps TypeScript at full library parity: 316/316
 conformance IDs covered.
@@ -1482,7 +1482,7 @@ conformance IDs covered.
   including independent snapshots, revalidation, deterministic race semantics,
   and existing approval error routing (`FORM-024..029`).
 
-## [3.6.0] — 2026-07-10
+## [3.6.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.6.0` and keeps TypeScript at full library parity: 310/310
 conformance IDs covered.
@@ -1501,7 +1501,7 @@ conformance IDs covered.
   `snapshotter`/`equals` escape hatch. Custom snapshotter errors remain
   unchanged (#102).
 
-## [3.5.0] — 2026-07-10
+## [3.5.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.5.0` and keeps TypeScript at full library parity: 304/304
 conformance IDs covered.
@@ -1515,7 +1515,7 @@ conformance IDs covered.
 - The React collection adapter now accepts both groups and composites without
   casts.
 
-## [3.4.0] — 2026-07-10
+## [3.4.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.4.0` and keeps TypeScript at full library parity: 296/296
 conformance IDs covered.
@@ -1528,7 +1528,7 @@ conformance IDs covered.
 - A public disposal-surface inventory documenting completion, owned teardown,
   post-dispose behavior, and second-call behavior.
 
-## [3.3.0] — 2026-07-10
+## [3.3.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.3.0` and keeps TypeScript at full library parity: 290/290
 conformance IDs covered.
@@ -1545,7 +1545,7 @@ conformance IDs covered.
   Showcase setters now use the shared helper after equality checks and
   assignment.
 
-## [3.2.0] — 2026-07-10
+## [3.2.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.2.0` and keeps TypeScript at full library parity: 287/287
 conformance IDs covered.
@@ -1562,7 +1562,7 @@ conformance IDs covered.
 - `NullMessageHub` executes transaction callbacks while continuing to publish
   nothing.
 
-## [3.1.0] — 2026-07-01
+## [3.1.0] — source version of 2026-07-01, not tagged
 
 Implements `spec-v3.1.0` and keeps TypeScript at full library parity: 281/281
 conformance IDs covered.
@@ -1593,7 +1593,7 @@ conformance IDs covered.
 - Removed the ineffective `MessageHub` subscriber-error diagnostic constructor
   hook; RxJS reports subscriber throws through `config.onUnhandledError`.
 
-## [3.0.0] — 2026-06-28
+## [3.0.0] — source version of 2026-06-28, not tagged
 
 The **v3 framework overhaul** — a breaking release that hardens the
 lifecycle/dispose concurrency path and reconciles the public surface across
@@ -1668,7 +1668,7 @@ composite builders, plus four ADRs capturing absorption-audit decisions.
 - ADR-0041 — Single disposable lifecycle, no two-tier bags (teaching).
 - ADR-0042 — `CompositeVMBuilder.current` + `onCurrentChanged` (behavior change).
 
-## [2.5.0] — 2026-06-10
+## [2.5.0] — source version of 2026-06-10, not tagged
 
 Implements `spec-v2.5.0` (ADR-0037).
 
@@ -1974,7 +1974,7 @@ opt-in notifications sub-package, and a localization hook.
   to match the ADR-0006 idiom mapping (`from_sources` in Python).
   Update imports.
 
-## [1.2.0] — 2026-05-23
+## [1.2.0] — source version of 2026-05-23, not tagged
 
 ### Added
 
@@ -1996,7 +1996,7 @@ opt-in notifications sub-package, and a localization hook.
 - Module docstring on `version.ts` documenting the manual-sync contract that
   the new `check-version-sync.mjs` enforces.
 
-## [1.1.0] — 2026-05-23
+## [1.1.0] — source version of 2026-05-23, not tagged
 
 Initial release. Implements all 75 conformance IDs from spec v1.1.0 with full
 parity against the C# and Python flavors.

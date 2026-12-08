@@ -127,6 +127,17 @@ _EXTRACTOR_BOUNDARY_RE = re.compile(r"##(?:[ \t\v\f\r]|$)", re.ASCII)
 _REACT_CHANGELOG_HEADING_RE = re.compile(
     r"^## \[([^\]\s]+)\](?:\([^)\s]*\))?(?:[ \t]+.*)?$", re.ASCII
 )
+# A dated version heading; CONTRIBUTING.md §4.3 requires its release tag.
+_DATED_HEADING_RE = re.compile(r"^## \[([^\]]+)\](?: —| -) (\d{4}-\d{2}-\d{2})\s*$")
+_DATED_HEADING_CHANGELOGS = (
+    ("langs/csharp/CHANGELOG.md", "csharp", " — "),
+    ("langs/python/CHANGELOG.md", "python", " — "),
+    ("langs/typescript/CHANGELOG.md", "typescript", " — "),
+    ("langs/swift/CHANGELOG.md", "swift", " — "),
+    ("langs/rust/CHANGELOG.md", "rust", " — "),
+    ("packages/react/CHANGELOG.md", "react", " - "),
+)
+
 _COMMONMARK = MarkdownIt("commonmark")
 
 # Matches the spec column of a matrix row like "2.6.x" or "1.1.x".
@@ -709,6 +720,54 @@ def check_unreleased_source_placement(
             issues.append(
                 f"  {label}: [Unreleased]{scope} has notes, but [{heading}] is an unreleased "
                 "source version; record them in that section"
+            )
+    return issues
+
+
+def check_dated_changelog_headings(
+    repo_root: Path, manifests: dict[str, dict[str, str]], tags: set[str]
+) -> list[str]:
+    """Report a dated CHANGELOG heading whose release tag does not exist.
+
+    CONTRIBUTING.md §4.3: a heading date is the tag date. A version that was
+    never tagged keeps its date as ``source version of YYYY-MM-DD, not
+    tagged``. Each package's current version is exempt between its
+    release-prep PR and its tag.
+    """
+    current = {
+        f"{info['tag_prefix']}-v{info['version']}"
+        for info in manifests.values()
+        if info.get("tag_prefix") and info.get("version")
+    }
+    react_package = repo_root / "packages" / "react" / "package.json"
+    if react_package.is_file():
+        react_version = str(
+            json.loads(react_package.read_text(encoding="utf-8")).get("version", "")
+        )
+        if react_version:
+            current.add(f"react-v{react_version}")
+
+    issues: list[str] = []
+    for relative, prefix, separator in _DATED_HEADING_CHANGELOGS:
+        changelog = repo_root / relative
+        if not changelog.is_file():
+            continue
+        lines = changelog.read_text(encoding="utf-8").splitlines()
+        for number, line in enumerate(lines, start=1):
+            match = _DATED_HEADING_RE.fullmatch(line)
+            if not match:
+                continue
+            key, date = match.groups()
+            package, _, version = key.rpartition(" ")
+            tag_prefix = CSHARP_TAG_PREFIXES.get(package) if package else prefix
+            if tag_prefix is None:
+                continue  # Not a package key; the section checks report it.
+            tag = f"{tag_prefix}-v{version}"
+            if tag in tags or tag in current:
+                continue
+            issues.append(
+                f"  {relative}:{number}: [{key}] is dated {date}, but tag {tag} does not "
+                f"exist; write '## [{key}]{separator}source version of {date}, not tagged'"
             )
     return issues
 
@@ -1339,6 +1398,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     msv_issues.extend(check_changelog_sections(repo_root, manifests))
     msv_issues.extend(check_react_changelog_section(repo_root))
     msv_issues.extend(check_unreleased_source_placement(repo_root, manifests))
+    msv_issues.extend(check_dated_changelog_headings(repo_root, manifests, tags))
     if any(
         flavor in manifests
         for flavor in (
