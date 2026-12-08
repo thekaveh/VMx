@@ -118,6 +118,7 @@ export class AggregateChangeStream<T extends object> {
       if (membershipSubscription == null) {
         throw new TypeError("membership source returned no subscription");
       }
+      // eslint-disable-next-line @typescript-eslint/no-unsafe-class-instance-assignment -- the source contract returns an rxjs Subscription; the null check above is the runtime guard
       this.#membershipSubscription = membershipSubscription as Subscription;
       this.#initialize();
     } catch (error) {
