@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -486,4 +487,92 @@ fn source_does_not_keep_a_dropped_view_alive() {
         "the source subscription kept the view alive"
     );
     source.add(child(2)).unwrap();
+}
+
+/// A child with `name`, so a comparer can order it by name.
+fn named_child(name: &str, model: i32) -> ComponentVm<i32> {
+    ComponentVm::with_model(
+        name,
+        model,
+        vmx::MessageHub::new(),
+        vmx::NullDispatcher::new(),
+    )
+}
+
+/// Orders children by name, so children with equal names tie.
+fn by_name(left: &ComponentVm<i32>, right: &ComponentVm<i32>) -> Ordering {
+    left.name().cmp(&right.name())
+}
+
+/// The visible models, in order.
+fn visible_models(filtered: &FilteredCompositeVm<ComponentVm<i32>>) -> Vec<i32> {
+    filtered.visible().iter().map(|vm| vm.model()).collect()
+}
+
+/// The visible names, in order.
+fn visible_names(filtered: &FilteredCompositeVm<ComponentVm<i32>>) -> Vec<String> {
+    filtered.visible().iter().map(|vm| vm.name()).collect()
+}
+
+/// COMP-059 — a comparer orders the visible items with stable ties
+#[test]
+fn comp_059_comparer_orders_visible_items_with_stable_ties() {
+    // Source [b1, a, b2, c]; the models 1 to 4 mark the source positions.
+    let source = CompositeVm::new("source");
+    for (name, model) in [("b", 1), ("a", 2), ("b", 3), ("c", 4)] {
+        source.add(named_child(name, model)).unwrap();
+    }
+    let filtered = FilteredCompositeVm::new(source.clone(), |_| true);
+    let (seen, _, _subscription) = record_changes(&filtered);
+
+    filtered.set_order(by_name);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![(vec![2, 1, 3, 4], Some(1))],
+        "setting the comparer sends one change, orders [a, b1, b2, c], and keeps current"
+    );
+
+    filtered.clear_order();
+    assert_eq!(
+        seen.lock().unwrap().last().unwrap(),
+        &(vec![1, 2, 3, 4], Some(1)),
+        "clearing the comparer restores source order"
+    );
+    assert_eq!(seen.lock().unwrap().len(), 2);
+
+    let built = FilteredCompositeVm::new(source.clone(), |_| true).with_order(by_name);
+    assert_eq!(visible_models(&built), vec![2, 1, 3, 4]);
+    assert_eq!(built.current().map(|vm| vm.model()), Some(2));
+
+    filtered.dispose();
+    filtered.set_order(|left, right| right.name().cmp(&left.name()));
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        2,
+        "a disposed view sends nothing"
+    );
+    assert_eq!(visible_models(&filtered), vec![1, 2, 3, 4]);
+}
+
+/// COMP-060 — a comparer breaks score ties on a scored view
+#[test]
+fn comp_060_comparer_breaks_score_ties_on_a_scored_view() {
+    // Given as (score, name): p(1, d), q(2, c), r(2, a), s(1, b).
+    let source = CompositeVm::new("source");
+    for (score, name) in [(1, "d"), (2, "c"), (2, "a"), (1, "b")] {
+        source.add(named_child(name, score)).unwrap();
+    }
+    let filtered = FilteredCompositeVm::scored(source, |vm: &ComponentVm<i32>| Some(vm.model()));
+    assert_eq!(
+        visible_names(&filtered),
+        vec!["c", "a", "d", "b"],
+        "without a comparer the order is q, r, p, s"
+    );
+
+    filtered.set_order(by_name);
+    assert_eq!(
+        visible_names(&filtered),
+        vec!["a", "c", "b", "d"],
+        "the comparer breaks the score ties: r, q, s, p"
+    );
 }
