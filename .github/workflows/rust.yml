@@ -208,6 +208,9 @@ jobs:
       - name: Check benchmark harness
         run: cargo check --locked --all-targets --manifest-path benchmarks/rust/Cargo.toml
 
+      - name: Smoke benchmark harness
+        run: cargo run --release --locked --manifest-path benchmarks/rust/Cargo.toml -- --quick --out "$RUNNER_TEMP/bench-rust.json"
+
   package:
     timeout-minutes: 15
     name: package (${{ matrix.toolchain }})

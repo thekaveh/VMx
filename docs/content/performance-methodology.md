@@ -4,9 +4,11 @@ VMx keeps a small benchmark suite for the TypeScript, Python, and Rust flavors
 under `benchmarks/`, committed baselines under `benchmarks/baselines/`, and a
 comparison tool at `tools/compare-benchmarks.py`. The suite gives each change a
 review signal: a person compares a run against the baseline and looks at any
-case outside its noise band. It is not a CI gate, it promises no absolute speed,
-and it does not rank languages. The flavors run different runtimes and
-harnesses, so only runs of the same flavor on the same machine are compared.
+case outside its noise band. It is not a CI gate: CI runs each harness with
+`--quick` only to check that it still runs, and never compares a timing. It
+promises no absolute speed, and it does not rank languages. The flavors run
+different runtimes and harnesses, so only runs of the same flavor on the same
+machine are compared.
 
 Nothing in `benchmarks/` ships in a published package, and the harnesses use
 no benchmark libraries: each one uses its runtime's own timer and allocator

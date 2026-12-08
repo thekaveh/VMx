@@ -8,6 +8,7 @@ on:
     branches: [main, develop]
     paths:
       - "langs/typescript/**"
+      - "benchmarks/typescript/**"
       - "packages/react/**"
       # The React 18 matrix cell copies these two files into packages/react (#1836).
       - "packages/react-18-deps/**"
@@ -108,6 +109,10 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Smoke benchmark harness
+        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '20'
+        run: node --expose-gc ../../benchmarks/typescript/run.mjs --quick --out "$RUNNER_TEMP/bench-typescript.json"
 
       - name: Compare public declarations with the API baseline
         # The declarations come from the locked TypeScript and tsup versions,
