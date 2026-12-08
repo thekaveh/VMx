@@ -83,6 +83,13 @@ returns an empty list; a caller subscribes to `pending_stream()` instead
 `post_notification`, `resolve`, `pending` and `pending_stream`, and
 `NotificationHub` and `NullNotificationHub` both implement it.
 
+Swift `post(_:)` is `async` and returns the reaction. Swift also declares
+`postWithoutWaiting(_:)` on `NotificationHubProtocol`. It adds the notification
+to the pending list and enqueues the new `Pending` snapshot before it returns,
+and the caller gets no reaction. A later `resolve` removes it, and an `async`
+`post` of the same instance joins it as a waiter. A call for a notification that
+is already pending, or a call after dispose, does nothing (ADR-0300).
+
 ### 2.1 `Post` semantics
 
 - Adds `notification` to the pending list.
@@ -126,6 +133,7 @@ returns an empty list; a caller subscribes to `pending_stream()` instead
 - `Post`, `Resolve` and `Dispose` are call-fed (chapter 03 §3.6, ADR-0278): C#
   and Python rethrow the first `Pending` subscriber failure after the hub has
   committed the change and completed its waiters.
+- Swift `postWithoutWaiting(_:)` does nothing.
 
 ### 2.4 Hub disposal
 

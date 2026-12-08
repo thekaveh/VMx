@@ -67,6 +67,13 @@ public protocol NotificationHubProtocol: AnyObject {
     /// - After `dispose()`: returns `.pending` immediately without enqueuing.
     func post(_ n: Notification) async -> NotificationReaction
 
+    /// Post a notification without suspending the caller.
+    ///
+    /// - Appends `n` to the pending list and emits a new snapshot before the call returns.
+    /// - Does not wait: no reaction is returned, and a later `resolve(_:_:)` removes `n`.
+    /// - A call for a notification that is already pending, or a call after `dispose()`, does nothing.
+    func postWithoutWaiting(_ n: Notification)
+
     /// Resolve a previously posted notification with a reaction.
     ///
     /// - Removes `n` from the pending list and emits a new snapshot.
@@ -183,6 +190,24 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             afterDeliveryEnqueued?()
             publish(delivery)
         }
+    }
+
+    /// Post without suspending. See `NotificationHubProtocol.postWithoutWaiting(_:)`.
+    public func postWithoutWaiting(_ n: Notification) {
+        lock.lock()
+        let key = ObjectIdentifier(n)
+        if disposed || waiters[key] != nil {
+            lock.unlock()
+            return
+        }
+        pendingList.append(n)
+        waiters[key] = []  // resolve() needs an entry to remove `n`
+        let snapshot = pendingList
+        pendingSequence &+= 1  // subscribers skip a snapshot without a new sequence
+        let delivery = enqueueLocked(.snapshot(snapshot, pendingSequence))
+        lock.unlock()
+        afterDeliveryEnqueued?()
+        publish(delivery)
     }
 
     /// Resolve `n` with `reaction`. No-op if `n` is not pending (NOTIF-008).

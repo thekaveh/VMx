@@ -351,4 +351,66 @@ final class NotificationHubTests: XCTestCase {
                        "NOTIF-023: hub dispose completes the open waiter with pending")
         cancellables.removeAll()
     }
+
+    // MARK: postWithoutWaiting (ADR-0300)
+
+    func testPostWithoutWaitingEnqueuesBeforeReturn() {
+        let hub = NotificationHub()
+        let n = Notif(type: .notification, message: "info")
+        let recorder = SnapshotRecorder()
+        var cancellables = Set<AnyCancellable>()
+        hub.pending.sink { recorder.append($0) }.store(in: &cancellables)
+
+        hub.postWithoutWaiting(n)
+        XCTAssertTrue(recorder.snapshots.last?.contains(where: { $0 === n }) ?? false,
+                      "postWithoutWaiting: n is pending before the call returns")
+
+        hub.resolve(n, .approve)
+        XCTAssertEqual(recorder.snapshots.last?.count, 0,
+                       "resolve removes a notification posted without waiting")
+        cancellables.removeAll()
+    }
+
+    func testPostWithoutWaitingTwiceKeepsOneEntry() {
+        let hub = NotificationHub()
+        let n = Notif(type: .notification, message: "info")
+        let recorder = SnapshotRecorder()
+        var cancellables = Set<AnyCancellable>()
+        hub.pending.sink { recorder.append($0) }.store(in: &cancellables)
+
+        hub.postWithoutWaiting(n)
+        hub.postWithoutWaiting(n)
+        XCTAssertEqual(recorder.snapshots.last?.count, 1,
+                       "a second post of a pending notification keeps one entry")
+        cancellables.removeAll()
+    }
+
+    func testPostWithoutWaitingAfterDisposeEnqueuesNothing() {
+        let counter = WithoutWaitingCounter()
+        let hub = NotificationHub(beforeDeliveryDrain: {},
+                                  afterDeliveryEnqueued: { counter.value += 1 })
+        hub.dispose()
+        let before = counter.value
+
+        hub.postWithoutWaiting(Notif(type: .notification, message: "late"))
+        XCTAssertEqual(counter.value, before,
+                       "a call after dispose enqueues nothing")
+    }
+
+    func testNullHubPostWithoutWaitingEmitsNothing() {
+        let hub = NullNotificationHub()
+        let recorder = SnapshotRecorder()
+        var cancellables = Set<AnyCancellable>()
+        hub.pending.sink { recorder.append($0) }.store(in: &cancellables)
+
+        hub.postWithoutWaiting(Notif(type: .notification, message: "info"))
+        XCTAssertTrue(recorder.snapshots.allSatisfy { $0.isEmpty },
+                      "the null hub never has pending notifications")
+        cancellables.removeAll()
+    }
+}
+
+/// Counts delivery enqueues for the post-after-dispose test.
+private final class WithoutWaitingCounter {
+    var value = 0
 }

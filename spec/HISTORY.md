@@ -1064,3 +1064,5 @@ v3.30.0 also adds `vmx::delegate_vm_node!`, which implements `VmNode`, `PartialE
 v3.30.0 also stops Rust containers from sending a hub `PropertyChanged("Count")` per membership change, so every flavor sends one `CollectionChangedMessage` (ADR-0298, #2505). `ObservableList::with_hub` is unchanged. No conformance ID is added.
 
 v3.30.0 also corrects chapter 02 §6: since #2418, the Rust builder composites and groups start factory-populated children during population, as the other four flavors do, so background children in those containers can run concurrently (ADR-0299, #2429). No code or conformance ID changes.
+
+v3.30.0 also adds the Swift non-suspending `postWithoutWaiting(_:)` to `NotificationHubProtocol` (ADR-0300, #1641).
