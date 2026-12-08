@@ -12,6 +12,10 @@ First PyPI release since 3.23.0. The 3.23.1 tag never reached PyPI, and 3.23.2
 to 3.29.0 were source-only versions. This package contains every change listed
 below for them.
 
+Its notes hold `**BREAKING:**` entries, so README §6.1 and ADR-0231 require that this source ships
+as the next major version, not as 3.30.0. The release-prep pull request sets that version, and the
+release-tag check of `tools/check-version-consistency.py` rejects a tag that keeps major version 3.
+
 ### Added
 
 - `ARES-001` tests assert the construction hint (ADR-0296, #1589). This flavor already behaved this way.
@@ -209,19 +213,19 @@ below for them.
   (ADR-0216, spec/20 §5.2, `FORM-045`, #1355). A non-strict `set_model` runs
   the equality once, and a non-strict deny not at all.
 
-- `ObservableDictionary.add` raises `ValueError`, not `KeyError`, for a key
+- **BREAKING:** `ObservableDictionary.add` raises `ValueError`, not `KeyError`, for a key
   pair that is already present (#1308, ADR-0214, `COL-071`). This is the
   duplicate-key type of `KeyedServicedObservableCollection`. The call changes
   nothing and emits nothing. Code that catches `KeyError` from a duplicate
   `add` must catch `ValueError`; `get` still raises `KeyError` for an absent
   key pair.
 
-- A refused child `select()` or `deselect()` now changes nothing and raises
+- **BREAKING:** A refused child `select()` or `deselect()` now changes nothing and raises
   nothing (ADR-0188, spec/05 §6, #1424). Before, it raised inside the caller's
   own uncommitted membership transaction and while disposal of the composite
   was pending.
 
-- A `CollectionChangedMessage` from a `CompositeVM` or `GroupVM` now carries
+- **BREAKING:** A `CollectionChangedMessage` from a `CompositeVM` or `GroupVM` now carries
   the container's `name` as its `sender_name` (#1309, ADR-0194). Before, it
   carried the runtime type name, such as `CompositeVM`. A hub filter on that
   type name must use the container's name or sender identity instead. Plain

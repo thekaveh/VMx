@@ -160,6 +160,11 @@ compatibility-matrix, tag, and changelog checks. PEP 440 pre-release segments
 are intentionally unsupported; introduce them only through a reviewed policy
 change that updates every release validator and workflow together.
 
+A release whose CHANGELOG sections since the previous `python-v` tag hold a `**BREAKING:**` entry
+raises the major version (README §6.1, ADR-0231). The release-metadata job of
+`.github/workflows/release.yml` runs `tools/check-version-consistency.py --release-tag`, which fails
+such a tag when it keeps the previous tag's major version.
+
 ## 3. Verifying a release
 
 ```bash
