@@ -14,6 +14,7 @@
 
 import type { Observable } from "rxjs";
 
+import type { CollectionChangedEvent } from "./collectionChangedEvent.js";
 import type {
   ItemAddedEvent,
   ItemRemovedEvent,
@@ -51,6 +52,11 @@ export class ReadOnlyObservableList<T> implements Iterable<T> {
   /** Emits (void) on a reset of the source. */
   get reset(): Observable<void> {
     return this.#source.reset;
+  }
+
+  /** Emits the source's any-change signal (reset-action CollectionChangedEvent). */
+  get collectionChanged(): Observable<CollectionChangedEvent> {
+    return this.#source.collectionChanged;
   }
 
   /** Emits the property name ("Count") when the source's count changes. */

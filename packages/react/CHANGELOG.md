@@ -28,7 +28,12 @@ this package also contains the changes in the 0.1.2 section of
 
 ### Changed
 
-- The `@thekaveh/vmx` peer range is now `^3.30.0`; it was `^3.24.1` (#1357).
+- `useObservableList` subscribes once, to `ObservableList.collectionChanged`
+  (ADR-0304, #1632), instead of its four granular streams. It re-renders on the
+  same changes. The member first ships in `@thekaveh/vmx` 3.31.0, so the peer
+  range moved to `^3.31.0`; with `^3.30.0` the hook would fail on an older core.
+
+- The `@thekaveh/vmx` peer range is now `^3.31.0`; it was `^3.24.1` (#1357).
   `useVm` and `createVmxStore` see `CompositeVM` and `GroupVM` membership
   changes only through hub messages, and the core sends those messages from
   3.27.0. Version 3.30.0 is the lowest published core that sends them. With

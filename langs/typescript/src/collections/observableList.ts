@@ -6,6 +6,9 @@
  *   - itemRemoved   — emits { item, index } (index before removal) on remove
  *   - itemReplaced  — emits { newItem, oldItem, index } on replace
  *   - reset         — emits void on clear or batch completion
+ *   - collectionChanged — emits one reset-action CollectionChangedEvent per
+ *                     effective change, after the granular event and before
+ *                     "Count" (spec/21-collections.md §3.2, ADR-0304)
  *
  * A propertyChanged Subject emits the property name ("Count") after every
  * mutation that changes Count (add and remove; not replace). This ordering
@@ -19,6 +22,7 @@
 
 import { Observable, Subject } from "rxjs";
 
+import { type CollectionChangedEvent, makeCollectionChangedEvent } from "./collectionChangedEvent.js";
 import { emittedIndex } from "./emittedIndex.js";
 import { itemAt } from "./itemAt.js";
 
@@ -53,6 +57,7 @@ export class ObservableList<T> {
   readonly #itemRemoved = new Subject<ItemRemovedEvent<T>>();
   readonly #itemReplaced = new Subject<ItemReplacedEvent<T>>();
   readonly #reset = new Subject<void>();
+  readonly #collectionChanged = new Subject<CollectionChangedEvent>();
   readonly #propertyChanged = new Subject<string>();
 
   // ── Observables ─────────────────────────────────────────────────────────────
@@ -75,6 +80,18 @@ export class ObservableList<T> {
   /** Emits (void) on clear or when a batch completes with mutations. */
   get reset(): Observable<void> {
     return this.#reset.asObservable();
+  }
+
+  /**
+   * Emits once for each effective change, as a reset-action
+   * CollectionChangedEvent: a signal that the list changed, not a delta.
+   * Ordering: after the granular event and before "Count". Suppressed inside a
+   * batch; the outermost batch exit that mutated the list emits it once.
+   * No-op calls (clear of an empty list, empty replaceAll of an empty list) emit nothing.
+   * See spec/21-collections.md §3.2 and ADR-0304.
+   */
+  get collectionChanged(): Observable<CollectionChangedEvent> {
+    return this.#collectionChanged.asObservable();
   }
 
   /**
@@ -229,6 +246,7 @@ export class ObservableList<T> {
         const finalCount = this.#items.length;
         this.#mutatedInBatch = false;
         this.#reset.next();
+        this.#collectionChanged.next(makeCollectionChangedEvent("reset"));
         // Emit Count notification only if count actually changed (spec §3.3).
         if (finalCount !== this.#countAtBatchStart) {
           this.#propertyChanged.next("Count");
@@ -268,6 +286,7 @@ export class ObservableList<T> {
       return;
     }
     this.#itemAdded.next({ item, index });
+    this.#collectionChanged.next(makeCollectionChangedEvent("reset"));
     this.#propertyChanged.next("Count");
   }
 
@@ -277,6 +296,7 @@ export class ObservableList<T> {
       return;
     }
     this.#itemRemoved.next({ item, index });
+    this.#collectionChanged.next(makeCollectionChangedEvent("reset"));
     this.#propertyChanged.next("Count");
   }
 
@@ -286,6 +306,7 @@ export class ObservableList<T> {
       return;
     }
     this.#itemReplaced.next({ newItem, oldItem, index });
+    this.#collectionChanged.next(makeCollectionChangedEvent("reset"));
     // Count does not change on replace — no propertyChanged("Count")
   }
 
@@ -295,5 +316,6 @@ export class ObservableList<T> {
       return;
     }
     this.#reset.next();
+    this.#collectionChanged.next(makeCollectionChangedEvent("reset"));
   }
 }
