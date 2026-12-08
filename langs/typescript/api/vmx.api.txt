@@ -1327,6 +1327,8 @@ declare class FilteredCompositeVM<VM extends ComponentVMBase> {
     get current(): VM | null;
     set current(value: VM | null);
     get changed(): Observable<void>;
+    get collectionChanged(): Observable<CollectionChangedEvent>;
+    [Symbol.iterator](): Iterator<VM>;
     setPredicate(predicate: (vm: VM) => boolean): void;
     setCurrent(item: VM | null): void;
     moveToNextVisible(): void;
