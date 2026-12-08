@@ -1138,6 +1138,7 @@ module vmx
     property count [get] -> int
     def dispose(self) -> 'None'
     def insert(self, index: 'int', item: 'T') -> 'None'
+    property on_collection_changed [get] -> rx.Observable[CollectionChangedEvent]
     property on_item_added [get] -> rx.Observable[tuple[T, int]]
     property on_item_removed [get] -> rx.Observable[tuple[T, int]]
     property on_item_replaced [get] -> rx.Observable[tuple[T, T, int]]
@@ -1192,6 +1193,7 @@ module vmx
     def __iter__(self) -> 'Iterator[T]'
     def __len__(self) -> 'int'
     property count [get] -> int
+    property on_collection_changed [get] -> rx.Observable[CollectionChangedEvent]
     property on_item_added [get] -> rx.Observable[tuple[T, int]]
     property on_item_removed [get] -> rx.Observable[tuple[T, int]]
     property on_item_replaced [get] -> rx.Observable[tuple[T, T, int]]

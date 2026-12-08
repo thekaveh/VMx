@@ -16,14 +16,18 @@ from reactivex.subject import Subject
 from vmx._disposal import _run_disposal_steps
 from vmx._indexes import _reject_bool_index
 from vmx._subscriber_failures import FanOutSubject
+from vmx.collections.collection_changed import CollectionChangedEvent
 
 T = TypeVar("T")
+
+# The any-change signal carries no items and no indexes (spec/21 §3.2, ADR-0304).
+_COLLECTION_RESET = CollectionChangedEvent("reset")
 
 
 class ObservableList(Generic[T]):
     """An observable list that raises granular per-mutation events.
 
-    Four observables are exposed:
+    Four granular observables are exposed:
 
     - ``on_item_added``    — ``Observable[tuple[T, int]]`` emits ``(item, index)``
     - ``on_item_removed``  — ``Observable[tuple[T, int]]`` emits ``(item, index)``
@@ -31,12 +35,18 @@ class ObservableList(Generic[T]):
     - ``on_item_replaced`` — ``Observable[tuple[T, T, int]]`` emits ``(new_item, old_item, index)``
     - ``on_reset``         — ``Observable[None]``
 
+    ``on_collection_changed`` is the any-change stream under the name of the
+    sibling container types. It emits ``CollectionChangedEvent("reset")`` once for
+    each effective change, after the granular event and before ``Count``
+    (spec/21 §3.2, ADR-0304).
+
     A ``PropertyChanged("Count")`` signal is emitted via ``on_property_changed``
     **after** the granular event for every mutation that changes Count (add and
     remove; not replace). This ordering is normative per spec §3.3 and ADR-0026.
 
     Inside a ``batch_update()`` context manager, granular events are suppressed.
-    A single ``Reset`` fires when the outermost batch exits (ref-counted).
+    A single ``Reset`` fires when the outermost batch exits (ref-counted), and
+    ``on_collection_changed`` fires once with it.
 
     A raising subscriber does not stop the delivery: every subscriber receives
     the event, the ``Count`` notification still follows, and the first
@@ -58,6 +68,8 @@ class ObservableList(Generic[T]):
         self._removed_subject: Subject[tuple[T, int]] = FanOutSubject()
         self._replaced_subject: Subject[tuple[T, T, int]] = FanOutSubject()
         self._reset_subject: Subject[None] = FanOutSubject()
+        # Any-change subject: one CollectionChangedEvent("reset") per effective change
+        self._collection_changed_subject: Subject[CollectionChangedEvent] = FanOutSubject()
         # Property-changed subject (emits the property name as a string)
         self._prop_changed_subject: Subject[str] = FanOutSubject()
 
@@ -85,6 +97,16 @@ class ObservableList(Generic[T]):
     def on_reset(self) -> rx.Observable[None]:
         """Hot observable: emits ``None`` on clear or batch completion."""
         return self._reset_subject.pipe(ops.as_observable())
+
+    @property
+    def on_collection_changed(self) -> rx.Observable[CollectionChangedEvent]:
+        """Hot observable: emits ``CollectionChangedEvent("reset")`` once per effective change.
+
+        It fires after the granular event and before ``Count``, and it fires
+        once for a batch, at the outermost exit that mutated the list. A call
+        that changes nothing fires nothing (spec/21 §3.2, ADR-0304).
+        """
+        return self._collection_changed_subject.pipe(ops.as_observable())
 
     @property
     def on_property_changed(self) -> rx.Observable[str]:
@@ -248,6 +270,7 @@ class ObservableList(Generic[T]):
                     self._removed_subject,
                     self._replaced_subject,
                     self._reset_subject,
+                    self._collection_changed_subject,
                     self._prop_changed_subject,
                 )
                 for step in (subject.on_completed, subject.dispose)
@@ -278,8 +301,11 @@ class ObservableList(Generic[T]):
         if self._batch_depth > 0:
             self._mutated_in_batch = True
             return
-        self._replaced_subject.on_next((new_item, old_item, index))
         # Count does not change on replace — no PropertyChanged("Count")
+        self._notify(
+            lambda: self._replaced_subject.on_next((new_item, old_item, index)),
+            count_changed=False,
+        )
 
     def _on_reset(self, *, count_changed: bool) -> None:
         if self._disposed:
@@ -290,18 +316,24 @@ class ObservableList(Generic[T]):
         self._notify(lambda: self._reset_subject.on_next(None), count_changed)
 
     def _notify(self, deliver: Callable[[], None], count_changed: bool) -> None:
-        """Deliver the event, then ``Count`` when it changed (spec/21 §3.3).
+        """Deliver the granular event, then the any-change signal, then ``Count``.
 
-        A raising subscriber does not skip the ``Count`` notification of the
-        committed change. The first failure is re-raised after both steps.
-        A subscriber that disposes the list stops the ``Count`` step.
+        The any-change signal follows the granular event and precedes ``Count``
+        (spec/21 §3.2, ADR-0304). ``Count`` follows only when it changed
+        (spec/21 §3.3). Every step runs even when an earlier one raises, and the
+        first failure is re-raised after the last step. A subscriber that
+        disposes the list stops the remaining steps that would fire after it.
         """
+
+        def signal_collection_changed() -> None:
+            if not self._disposed:
+                self._collection_changed_subject.on_next(_COLLECTION_RESET)
 
         def raise_count() -> None:
             if count_changed and not self._disposed:
                 self._prop_changed_subject.on_next("Count")
 
-        _run_disposal_steps(deliver, raise_count)
+        _run_disposal_steps(deliver, signal_collection_changed, raise_count)
 
 
 class ReadOnlyObservableList(Generic[T]):
@@ -367,6 +399,11 @@ class ReadOnlyObservableList(Generic[T]):
     def on_reset(self) -> rx.Observable[None]:
         """Hot observable: emits ``None`` on clear or batch completion."""
         return self._source.on_reset
+
+    @property
+    def on_collection_changed(self) -> rx.Observable[CollectionChangedEvent]:
+        """Hot observable: emits ``CollectionChangedEvent("reset")`` once per effective change."""
+        return self._source.on_collection_changed
 
     @property
     def on_property_changed(self) -> rx.Observable[str]:
