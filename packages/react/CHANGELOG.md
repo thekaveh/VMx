@@ -111,7 +111,7 @@ First version published to npm. It also contains everything listed under
   internal first-value seam, so the `@thekaveh/vmx` peer minimum rises to
   3.24.1 (#415).
 
-## [0.1.0] - 2026-08-10
+## [0.1.0] - source version of 2026-08-10, not tagged
 
 ### Added
 

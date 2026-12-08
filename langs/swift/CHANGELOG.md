@@ -1368,7 +1368,7 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 - A taskless async command is now a true no-op and does not emit transient
   execution-state notifications.
 
-## [3.23.0] — 2026-07-23
+## [3.23.0] — source version of 2026-07-23, not tagged
 
 ### Added
 
@@ -1449,7 +1449,7 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   keeps its clock monotonic when overdue work runs, and retains work scheduled
   through Combine's `Void`-returning overloads until advancement.
 
-## [3.22.0] — 2026-07-14
+## [3.22.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 
@@ -1458,7 +1458,7 @@ Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 - The existing non-throwing, complete disposal cascade is now part of the
   normative cross-flavor contract (LIFE-013, ADR-0108).
 
-## [3.21.0] — 2026-07-14
+## [3.21.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 
@@ -1489,7 +1489,7 @@ Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
   and disposal while allowing admitted mutations to finish their observable
   contract.
 
-## [3.20.1] — 2026-07-14
+## [3.20.1] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 
@@ -1523,7 +1523,7 @@ conformance IDs covered.
   keeps the accepted value visible, and acquisition-based cleanup releases
   discarded, replaced, stale, and terminal values exactly once.
 
-## [3.19.0] — 2026-07-12
+## [3.19.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.19.0` and keeps Swift at full library parity: 380/380
 conformance IDs covered.
@@ -1540,7 +1540,7 @@ conformance IDs covered.
   boundaries and value-equal emissions, isolate source completion, and cancel
   only the helper-owned subscription on disposal.
 
-## [3.18.0] — 2026-07-12
+## [3.18.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.18.0` and keeps Swift at full library parity: 373/373
 conformance IDs covered.
@@ -1561,7 +1561,7 @@ conformance IDs covered.
   batches coalesce aggregate output, and idempotent disposal detaches only
   aggregate-owned subscriptions without owning source items.
 
-## [3.17.0] — 2026-07-12
+## [3.17.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.17.0` and keeps Swift at full library parity: 363/363
 conformance IDs covered.
@@ -1579,7 +1579,7 @@ conformance IDs covered.
 - Key lookup and present-key upsert use the captured-key index; item lifecycle
   remains caller-owned and external transactions still defer only hub delivery.
 
-## [3.16.0] — 2026-07-12
+## [3.16.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.16.0` and keeps Swift at full library parity: 354/354
 conformance IDs covered.
@@ -1599,7 +1599,7 @@ conformance IDs covered.
 - Empty clear, empty-to-empty replacement, and same-index move no-ops are
   notification-free; serviced mutations never acquire item lifecycle ownership.
 
-## [3.15.0] — 2026-07-11
+## [3.15.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.15.0` and keeps Swift at full library parity: 346/346
 conformance IDs covered.
@@ -1613,7 +1613,7 @@ conformance IDs covered.
   and subscriber failure behavior follow the existing hub contract
   (`SUBV-001..004`, ADR-0095).
 
-## [3.14.0] — 2026-07-11
+## [3.14.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.14.0` and keeps Swift at full library parity: 342/342
 conformance IDs covered.
@@ -1624,7 +1624,7 @@ conformance IDs covered.
   surface is unchanged because ADR-0094 records TypeScript-only message
   predicate ergonomics and adds no language-neutral conformance requirement.
 
-## [3.13.0] — 2026-07-11
+## [3.13.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.13.0` and keeps Swift at full library parity: 342/342
 conformance IDs covered.
@@ -1636,7 +1636,7 @@ conformance IDs covered.
   hinter, and callback work, and emits one ordinary `"model"` hub/local pair
   (`CVM-010`, ADR-0093).
 
-## [3.12.0] — 2026-07-11
+## [3.12.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.12.0` and keeps Swift at full library parity: 341/341
 conformance IDs covered.
@@ -1650,7 +1650,7 @@ conformance IDs covered.
   distinct equality-equal candidate is retained silently instead of replacing
   the live model and rerunning validators.
 
-## [3.11.0] — 2026-07-11
+## [3.11.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.11.0` and keeps Swift at full library parity: 340/340
 conformance IDs covered.
@@ -1662,7 +1662,7 @@ conformance IDs covered.
   work after disposal (`DISP-014`, ADR-0091). The read-only modeled component's
   internal update path inherits the same terminal guard.
 
-## [3.10.0] — 2026-07-10
+## [3.10.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.10.0` and keeps Swift at full library parity: 339/339
 conformance IDs covered.
@@ -1673,7 +1673,7 @@ conformance IDs covered.
   for exactly-once LIFO terminal cleanup; the existing public read-only `hub`
   now forms the common cross-flavor baseline (`DISP-007..013`).
 
-## [3.9.0] — 2026-07-10
+## [3.9.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.9.0` and keeps Swift at full library parity: 332/332
 conformance IDs covered.
@@ -1685,7 +1685,7 @@ conformance IDs covered.
 - `withBatch` now accepts throwing closures and restores batch state with
   `rethrows` semantics.
 
-## [3.8.0] — 2026-07-10
+## [3.8.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.8.0` and keeps Swift at full library parity: 324/324
 conformance IDs covered.
@@ -1696,7 +1696,7 @@ conformance IDs covered.
   non-replacing deduplication, park/reject orphan policy, structured rejection
   results, and root-owned disposal cleanup (`HIER-023..030`).
 
-## [3.7.0] — 2026-07-10
+## [3.7.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.7.0` and keeps Swift at full library parity: 316/316
 conformance IDs covered.
@@ -1708,7 +1708,7 @@ conformance IDs covered.
   deterministic race semantics, and existing approval error routing
   (`FORM-024..029`).
 
-## [3.6.0] — 2026-07-10
+## [3.6.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.6.0` and keeps Swift at full library parity: 310/310
 conformance IDs covered.
@@ -1719,7 +1719,7 @@ conformance IDs covered.
   `AsyncRelayCommand`, including exact live, repeated, trigger-additive,
   in-flight, and post-dispose behavior (`CMD-014..019`).
 
-## [3.5.0] — 2026-07-10
+## [3.5.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.5.0` and keeps Swift at full library parity: 304/304
 conformance IDs covered.
@@ -1731,7 +1731,7 @@ conformance IDs covered.
 - Catchable, atomic identity-preserving `move(from:to:)` and `.move`
   collection events (`COL-032..039`).
 
-## [3.4.0] — 2026-07-10
+## [3.4.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.4.0` and keeps Swift at full library parity: 296/296
 conformance IDs covered.
@@ -1744,7 +1744,7 @@ conformance IDs covered.
 - A public disposal-surface inventory documenting completion, owned teardown,
   post-dispose behavior, and second-call behavior.
 
-## [3.3.0] — 2026-07-10
+## [3.3.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.3.0` and keeps Swift at full library parity: 290/290
 conformance IDs covered.
@@ -1761,7 +1761,7 @@ conformance IDs covered.
   Showcase setters now use the shared helper after equality checks and
   assignment.
 
-## [3.2.0] — 2026-07-10
+## [3.2.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.2.0` and keeps Swift at full library parity: 287/287
 conformance IDs covered.
@@ -1778,7 +1778,7 @@ conformance IDs covered.
 - `NullMessageHub` executes transaction bodies while continuing to publish
   nothing.
 
-## [3.1.0] — 2026-07-01
+## [3.1.0] — source version of 2026-07-01, not tagged
 
 Implements `spec-v3.1.0` and keeps Swift at full library parity: 281/281
 conformance IDs covered.
@@ -1821,7 +1821,7 @@ conformance IDs covered.
   three-phase behavior (background flush leaves the VM `Constructing`; the
   terminal transition lands only after the foreground flush).
 
-## [3.0.0] — 2026-06-28
+## [3.0.0] — source version of 2026-06-28, not tagged
 
 The **v3 framework overhaul**. Implements `spec-v3.0.0`; the Swift-specific
 convergence is ADR-0053. (This in-development version was grown to full library
@@ -1875,7 +1875,7 @@ Swift's documented subset; see `README.md` §5).
 - ADR-0042 — `CompositeVMBuilder.current` + `onCurrentChanged` (behavior change).
 - Conformance subset bumped 39 → 41 (+ COMP-025, COMP-026).
 
-## [2.5.0] — 2026-06-10
+## [2.5.0] — source version of 2026-06-10, not tagged
 
 Implements the spec-v2.5.0 subset (ADR-0037). 39 conformance IDs claimed
 (honest recount — see the corrected 2.4.0 notes below).
