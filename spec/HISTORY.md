@@ -1068,3 +1068,5 @@ v3.30.0 also corrects chapter 02 §6: since #2418, the Rust builder composites a
 v3.30.0 also adds the Swift non-suspending `postWithoutWaiting(_:)` to `NotificationHubProtocol` (ADR-0300, #1641).
 
 v3.30.0 also adds an optional `cleanupItem` callback to `TokenPagedComposition` (chapter 21 §6.2). The callback releases each item that the pager displaces, drops uncommitted or holds at disposal, once, after the notification steps. The new IDs are `COL-079`..`COL-081`, and ADR-0301 extends ADR-0273 (#1627). The spec version stays at 3.30.0. Every flavor implements the callback in the same release, because the conformance gate requires each catalogued ID to execute and pass.
+
+v3.30.0 also adds the `refresh()` and `ensureLoaded()` intents to `AsyncResourceVM` (chapter 23 §4, ADR-0302, #2182). `refresh` loads from `Idle` and reloads from every other state, and `ensureLoaded` starts work only from `Idle` or `Error`. Neither intent is a command. The new IDs are `ARES-014` and `ARES-015`, and ADR-0302 extends ADR-0100. The spec version stays at 3.30.0, and every flavor adds both intents in the same release.

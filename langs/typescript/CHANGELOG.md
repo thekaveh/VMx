@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `AsyncResourceVM` has two intents, `refresh(signal?)` and `ensureLoaded(signal?)`, both `Promise<void>` (spec 23 §4, ADR-0302, `ARES-014`, `ARES-015`, #2182). `refresh()` loads from `Idle` and reloads from `Loading`, `Ready` or `Error`. `ensureLoaded()` loads from `Idle`, retries from `Error`, and starts nothing from `Loading` or `Ready`; it does not wait for a running operation. Both are silent no-ops on a disposed VM. Neither adds a command. Subclass conflict: `AsyncResourceVM` is open to subclassing, so a subclass that already declares a member named `refresh` or `ensureLoaded` now collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base method. Rename the subclass member to keep it.
+
 - `TokenPagedComposition` accepts an optional `cleanupItem` option. The pager calls it once for each item it releases: a displaced item, a fetched item it does not commit, and a held item at `dispose()` (spec 21 §6.2, ADR-0301, `COL-079`..`COL-081`, #1627).
 
 - `ARES-001` tests assert the construction hint (ADR-0296, #1589). This flavor already behaved this way.

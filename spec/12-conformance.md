@@ -6300,6 +6300,38 @@ causes no state or command notification
 **And** no value is cleaned, and the reload intent completes without a command
 error
 
+### ARES-014 — Refresh loads from Idle and reloads from every other state
+
+**Given** an async resource VM with a counting loader
+**When** refresh is awaited while the VM is `Idle`
+**Then** one loader call starts, and state progresses from `Loading` to
+`Ready(value)` as for load
+**When** refresh is awaited in `Ready` and again in `Error`
+**Then** each call starts one reload, as reload would start it
+**When** refresh is called while `Loading`
+**Then** the older loader receives cancellation, and only the newer completion
+determines the final state
+**And** after each call settles, load is enabled only in `Idle`, reload only
+outside `Idle`, and cancel only in `Loading`
+**And** refresh after disposal calls no loader and publishes no notification
+
+### ARES-015 — EnsureLoaded loads only when no value is current
+
+**Given** an async resource VM with a counting loader
+**When** ensure-loaded is awaited while the VM is `Idle`
+**Then** one loader call starts, as for load
+**When** ensure-loaded is awaited in `Error`
+**Then** one reload starts, as a retry
+**When** ensure-loaded is awaited in `Ready`
+**Then** no loader call starts, and no state or command notification occurs
+**When** ensure-loaded is called while `Loading`
+**Then** no loader call starts, the current operation stays current, and the
+call completes before that operation settles
+**And** after each call settles, load is enabled only in `Idle`, reload only
+outside `Idle`, and cancel only in `Loading`
+**And** ensure-loaded after disposal calls no loader and publishes no
+notification
+
 ______________________________________________________________________
 
 ## 33. Delayed work (`DLY-NNN`) — spec v3.30

@@ -137,6 +137,27 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
     await this.#start(signal);
   }
 
+  /**
+   * Loads from Idle and reloads from Loading, Ready or Error; a reload from
+   * Loading supersedes the current operation (chapter 23 §4, ARES-014). A
+   * disposed VM is a silent no-op. Admission reads the status once, before
+   * the first await.
+   */
+  async refresh(signal?: AbortSignal): Promise<void> {
+    if (this.#isInert()) return;
+    await this.#start(signal);
+  }
+
+  /**
+   * Loads from Idle, retries from Error, and does nothing from Loading or
+   * Ready. It never waits for a running operation (chapter 23 §4, ARES-015).
+   * A disposed VM is a silent no-op.
+   */
+  async ensureLoaded(signal?: AbortSignal): Promise<void> {
+    if (!this.#canEnsureLoaded()) return;
+    await this.#start(signal);
+  }
+
   cancel(): void {
     if (!this.#canCancel()) return;
     const controller = this.#controller;
@@ -177,6 +198,12 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
 
   #canReload(): boolean {
     return !this.#isInert() && this.#state.status !== AsyncResourceStatus.Idle;
+  }
+
+  #canEnsureLoaded(): boolean {
+    if (this.#isInert()) return false;
+    const status = this.#state.status;
+    return status === AsyncResourceStatus.Idle || status === AsyncResourceStatus.Error;
   }
 
   #canCancel(): boolean {

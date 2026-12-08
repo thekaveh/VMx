@@ -144,6 +144,22 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
     public Task ReloadAsync(CancellationToken cancellationToken = default) =>
         StartAsync(StartIntent.Reload, cancellationToken);
 
+    /// <summary>
+    /// Loads from <c>Idle</c> and reloads from <c>Loading</c>, <c>Ready</c> or <c>Error</c>,
+    /// superseding a current operation (spec/23 §4, ARES-014). Decided and admitted in one
+    /// step under the resource gate. A disposed resource is a silent no-op.
+    /// </summary>
+    public Task RefreshAsync(CancellationToken cancellationToken = default) =>
+        StartAsync(StartIntent.Refresh, cancellationToken);
+
+    /// <summary>
+    /// Loads from <c>Idle</c> and retries from <c>Error</c>. In <c>Loading</c> or <c>Ready</c>
+    /// it starts nothing and completes at once without waiting for the current operation
+    /// (spec/23 §4, ARES-015). A disposed resource is a silent no-op.
+    /// </summary>
+    public Task EnsureLoadedAsync(CancellationToken cancellationToken = default) =>
+        StartAsync(StartIntent.EnsureLoaded, cancellationToken);
+
     /// <summary>Cancels the current operation and restores its stable baseline.</summary>
     public void Cancel()
     {
@@ -228,6 +244,10 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
             if (externalToken.IsCancellationRequested) return;
             if (intent == StartIntent.Load && _state.Status != AsyncResourceStatus.Idle) return;
             if (intent == StartIntent.Reload && _state.Status == AsyncResourceStatus.Idle) return;
+            // Refresh loads from Idle and reloads otherwise, so it is always admitted here.
+            if (intent == StartIntent.EnsureLoaded &&
+                (_state.Status == AsyncResourceStatus.Loading || _state.Status == AsyncResourceStatus.Ready))
+                return;
 
             previousOperation = _operation;
             unchecked { _operationIdentity++; }
@@ -503,6 +523,8 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
     {
         Load,
         Reload,
+        Refresh,
+        EnsureLoaded,
     }
 
     private sealed class ResourceOperation : IDisposable

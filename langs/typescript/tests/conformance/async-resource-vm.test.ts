@@ -51,6 +51,15 @@ async function flush(): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
+function expectCommands(
+  vm: AsyncResourceVM<number>,
+  expected: { readonly load: boolean; readonly reload: boolean; readonly cancel: boolean },
+): void {
+  expect(vm.loadCommand.canExecute()).toBe(expected.load);
+  expect(vm.reloadCommand.canExecute()).toBe(expected.reload);
+  expect(vm.cancelCommand.canExecute()).toBe(expected.cancel);
+}
+
 describe("AsyncResourceVM conformance", () => {
   describe("ARES-001", () => {
     it("keeps the construction hint", () => {
@@ -1090,6 +1099,273 @@ describe("AsyncResourceVM conformance", () => {
       expect(last.status).toBe(AsyncResourceStatus.Error);
       expect(hasValue(last)).toBe(false);
       expect(reloadErrors).toEqual([]);
+    });
+  });
+
+  describe("ARES-014", () => {
+    it("loads from Idle as load does", async () => {
+      const result = deferred<number>();
+      let calls = 0;
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        loader: () => {
+          calls += 1;
+          return result.promise;
+        },
+      });
+
+      const refresh = vm.refresh();
+      expect(calls).toBe(1);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Loading });
+      result.resolve(1);
+      await refresh;
+
+      expect(calls).toBe(1);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 1 });
+      expectCommands(vm, { load: false, reload: true, cancel: false });
+    });
+
+    it("reloads once from Ready and once from Error", async () => {
+      let attempt = 0;
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        loader: () => {
+          attempt += 1;
+          if (attempt === 2) return Promise.reject(new Error("second"));
+          return Promise.resolve(attempt);
+        },
+      });
+
+      await vm.load();
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 1 });
+
+      await vm.refresh();
+      expect(attempt).toBe(2);
+      expect(vm.state.status).toBe(AsyncResourceStatus.Error);
+      expectCommands(vm, { load: false, reload: true, cancel: false });
+
+      const retry = vm.refresh();
+      expect(attempt).toBe(3);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Loading });
+      await retry;
+      expect(attempt).toBe(3);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 3 });
+      expectCommands(vm, { load: false, reload: true, cancel: false });
+    });
+
+    it("reloads from Loading, and only the newer completion settles the state", async () => {
+      const first = deferred<number>();
+      const second = deferred<number>();
+      const signals: AbortSignal[] = [];
+      const cleaned: number[] = [];
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        cleanupValue: (value) => cleaned.push(value),
+        loader: (signal) => {
+          signals.push(signal);
+          return signals.length === 1 ? first.promise : second.promise;
+        },
+      });
+
+      const older = vm.load();
+      const newer = vm.refresh();
+      expect(signals[0]?.aborted).toBe(true);
+      expect(signals[1]?.aborted).toBe(false);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Loading });
+
+      first.resolve(1);
+      await older;
+      await flush();
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Loading });
+      expect(cleaned).toEqual([1]);
+      expectCommands(vm, { load: false, reload: true, cancel: true });
+
+      second.resolve(2);
+      await newer;
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 2 });
+      expect(cleaned).toEqual([1]);
+      expectCommands(vm, { load: false, reload: true, cancel: false });
+    });
+
+    it("is a silent no-op after disposal", async () => {
+      let calls = 0;
+      const hub = new MessageHub();
+      const changes: string[] = [];
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub,
+        dispatcher: NullDispatcher.INSTANCE,
+        loader: () => {
+          calls += 1;
+          return Promise.resolve(1);
+        },
+      });
+      vm.propertyChanged.subscribe((name) => changes.push(name));
+      hub.messages.subscribe((message) => {
+        if (message instanceof PropertyChangedMessage && message.sender === vm) {
+          changes.push(`shared:${message.propertyName}`);
+        }
+      });
+      vm.dispose();
+      const beforeCall = changes.length;
+
+      await vm.refresh();
+
+      expect(calls).toBe(0);
+      expect(changes.length).toBe(beforeCall);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Idle });
+    });
+  });
+
+  describe("ARES-015", () => {
+    it("loads from Idle as load does", async () => {
+      const result = deferred<number>();
+      let calls = 0;
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        loader: () => {
+          calls += 1;
+          return result.promise;
+        },
+      });
+
+      const ensure = vm.ensureLoaded();
+      expect(calls).toBe(1);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Loading });
+      result.resolve(5);
+      await ensure;
+
+      expect(calls).toBe(1);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 5 });
+      expectCommands(vm, { load: false, reload: true, cancel: false });
+    });
+
+    it("retries once from Error", async () => {
+      let attempt = 0;
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        loader: () => {
+          attempt += 1;
+          if (attempt === 1) return Promise.reject(new Error("offline"));
+          return Promise.resolve(attempt);
+        },
+      });
+
+      await vm.load();
+      expect(vm.state.status).toBe(AsyncResourceStatus.Error);
+
+      const retry = vm.ensureLoaded();
+      expect(attempt).toBe(2);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Loading });
+      await retry;
+      expect(attempt).toBe(2);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 2 });
+      expectCommands(vm, { load: false, reload: true, cancel: false });
+    });
+
+    it("starts nothing from Ready and publishes nothing", async () => {
+      let calls = 0;
+      const hub = new MessageHub();
+      const changes: string[] = [];
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub,
+        dispatcher: NullDispatcher.INSTANCE,
+        loader: () => {
+          calls += 1;
+          return Promise.resolve(1);
+        },
+      });
+      await vm.load();
+      vm.propertyChanged.subscribe((name) => changes.push(`prop:${name}`));
+      hub.messages.subscribe((message) => {
+        if (message instanceof PropertyChangedMessage && message.sender === vm) {
+          changes.push(`shared:${message.propertyName}`);
+        }
+      });
+      for (const command of [vm.loadCommand, vm.reloadCommand, vm.cancelCommand]) {
+        command.canExecuteChanged.subscribe(() => changes.push("cmd"));
+      }
+
+      await vm.ensureLoaded();
+
+      expect(calls).toBe(1);
+      expect(changes).toEqual([]);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 1 });
+      expectCommands(vm, { load: false, reload: true, cancel: false });
+    });
+
+    it("starts nothing while Loading and completes before that operation settles", async () => {
+      const result = deferred<number>();
+      let calls = 0;
+      const signals: AbortSignal[] = [];
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        loader: (signal) => {
+          calls += 1;
+          signals.push(signal);
+          return result.promise;
+        },
+      });
+      const load = vm.load();
+      let loadSettled = false;
+      void load.then(() => {
+        loadSettled = true;
+      });
+
+      await vm.ensureLoaded();
+
+      expect(calls).toBe(1);
+      expect(signals[0]?.aborted).toBe(false);
+      expect(loadSettled).toBe(false);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Loading });
+      expectCommands(vm, { load: false, reload: true, cancel: true });
+
+      result.resolve(9);
+      await load;
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 9 });
+      expectCommands(vm, { load: false, reload: true, cancel: false });
+    });
+
+    it("is a silent no-op after disposal", async () => {
+      let calls = 0;
+      const hub = new MessageHub();
+      const changes: string[] = [];
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub,
+        dispatcher: NullDispatcher.INSTANCE,
+        loader: () => {
+          calls += 1;
+          return Promise.resolve(1);
+        },
+      });
+      vm.propertyChanged.subscribe((name) => changes.push(name));
+      hub.messages.subscribe((message) => {
+        if (message instanceof PropertyChangedMessage && message.sender === vm) {
+          changes.push(`shared:${message.propertyName}`);
+        }
+      });
+      vm.dispose();
+      const beforeCall = changes.length;
+
+      await vm.ensureLoaded();
+
+      expect(calls).toBe(0);
+      expect(changes.length).toBe(beforeCall);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Idle });
     });
   });
 });
