@@ -1,6 +1,6 @@
 # ADR 0070 — Add filtered and scored composite views
 
-**Status:** Accepted (2026-07-01; extended by ADR-0305 and ADR-0306)
+**Status:** Accepted (2026-07-01; extended by ADR-0305, ADR-0306 and ADR-0307)
 **Spec version:** introduced in 3.1.0
 
 ## 1. Context
