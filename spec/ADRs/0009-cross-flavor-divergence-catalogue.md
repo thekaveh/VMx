@@ -1,6 +1,6 @@
 # ADR 0009 — Cross-flavor divergence catalogue
 
-**Status:** Accepted (2026-05-23; clarified by ADR-0120, ADR-0121, ADR-0231, ADR-0312, ADR-0314)
+**Status:** Accepted (2026-05-23; clarified by ADR-0120, ADR-0121, ADR-0231, ADR-0312, ADR-0314, ADR-0316)
 **Spec version:** introduced in 1.1.0
 
 ## 1. Context
@@ -171,7 +171,7 @@ ADR-0006 and require no further action:
   type composes with code that targets the standard `list` API; JS code
   reads `list.push(x)` naturally.
 
-### 2.9 `NotificationVM.NotifyExternalResolve()` visibility
+### 2.9 `NotificationVM` helper visibility
 
 - **C# / Python**: `NotifyExternalResolve()` / `notify_external_resolve()` are
   public methods.
@@ -182,6 +182,15 @@ ADR-0006 and require no further action:
   all external resolution exclusively through the hub subscription. Both shapes
   satisfy NOTIF-015; the spec (chapter 16 + ADR-0031) does not mandate a
   particular visibility.
+- **Dismiss and resolve-with-reaction helpers** (ADR-0316): C# and TypeScript
+  `Dismiss`/`ResolveWith` and `dismiss`/`resolveWith` are `protected`; Python
+  `_dismiss`/`_resolve_with` are private; Swift `dismiss()`/`resolveWith(_:)`
+  are `public`; Rust `dismiss()` on both VMs, and `approve()` and `reject()` on
+  `ConfirmationVm`, are `pub`.
+- **A VM built after its notification was resolved** (ADR-0316): Rust reads the
+  hub's resolution record and reports `is_resolved() == true`; C#, Python,
+  TypeScript and Swift report `IsResolved == false`, and a `NotificationVM` then
+  resolves at expiry. Spec 16 §6 leaves this case unspecified.
 
 ### 2.10 `ObservableList.pop()` (TypeScript only)
 

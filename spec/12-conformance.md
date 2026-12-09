@@ -2411,6 +2411,20 @@ the current one.
 
 > Spec: `03-messages.md` §4.1, `16-notifications.md` §2, ADR-0280.
 
+### NOTIF-025 — A `NotificationVM` decay tick raises `RemainingTime`, then `Opacity` — spec v3.30.0
+
+**Given** a `NotificationVM` with `Lifespan = 10 s` and tick interval 1 s over a
+posted notification, under a `TestScheduler` or fake clock at virtual time 0,
+and a subscriber to its change stream
+**When** the clock advances by 1 s
+**Then** the subscriber received the `RemainingTime` name, then the `Opacity`
+name, and nothing else
+**Given** the same VM built with no tick interval
+**When** the clock advances by 1 s
+**Then** the subscriber received nothing
+
+> Spec: `16-notifications.md` §6, ADR-0316.
+
 ______________________________________________________________________
 
 ## 20. CompositeVM additions and SearchableState (`COMP-NNN`, `SRCH-NNN`)

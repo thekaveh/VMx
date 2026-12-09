@@ -1105,3 +1105,10 @@ v3.30.0 also gives the Rust `FormVm` typed error streams (ADR-0315, #1858).
 and `approve_errors()` are deprecated and keep sending. A denied Rust form names
 its component on `FormReverted`. The spec version stays at 3.30.0, and no
 conformance ID changes.
+
+v3.30.0 also specifies the `NotificationVM` change stream and tick interval
+(ADR-0316, #1859, `NOTIF-025`). `PropertyChanged` names each changed property,
+and a positive `TickInterval` raises `RemainingTime` and `Opacity` at each decay
+tick; the default is no tick. Chapter 16 §6 states both. ADR-0009 §2.9 records
+the helper visibility of each flavor and the `IsResolved` value of a VM built
+after its notification resolved. The spec version stays at 3.30.0.
