@@ -157,6 +157,7 @@ final class TokenPagingNotificationStepTests: XCTestCase {
 
         try await sut.loadMoreCommand.executeAsync()
 
-        XCTAssertEqual(trace.entries, [])
+        // Only the refresh command's one disposal notification (CMD-025).
+        XCTAssertEqual(trace.entries, ["command:canExecuteChanged"])
     }
 }

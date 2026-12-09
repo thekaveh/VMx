@@ -183,5 +183,12 @@ fn disposing_reset_subscriber_stops_the_later_steps() {
 
     pages.load_next();
 
-    assert_eq!(trace.entries(), vec!["collection:Reset".to_string()]);
+    // The refresh command's one disposal notification (CMD-025) precedes the Reset.
+    assert_eq!(
+        trace.entries(),
+        vec![
+            "command:can_execute_changed".to_string(),
+            "collection:Reset".to_string(),
+        ]
+    );
 }

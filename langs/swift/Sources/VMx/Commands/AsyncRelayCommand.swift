@@ -264,7 +264,8 @@ public final class AsyncRelayCommand: AsyncCommand {
 
     // MARK: - Lifecycle
 
-    /// Idempotent. Cancels any in-flight task and completes Combine subjects.
+    /// Idempotent. Cancels any in-flight task, sends one final `canExecuteChanged` once the
+    /// command is inert, and completes Combine subjects.
     public func dispose() {
         let result = stateQueue.sync { () -> (Bool, (() -> Void)?) in
             guard !disposed else { return (false, nil) }
@@ -279,6 +280,8 @@ public final class AsyncRelayCommand: AsyncCommand {
         guard result.0 else { return }
         result.1?()
         triggerCancellables.removeAll()
+        // One final notification once the command is inert (spec/04 §10.2, CMD-025).
+        canExecuteChangedSubject.send(())
         canExecuteChangedSubject.send(completion: .finished)
         errorsSubject.send(completion: .finished)
     }

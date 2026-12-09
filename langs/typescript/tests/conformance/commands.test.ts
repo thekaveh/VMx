@@ -237,11 +237,15 @@ describe("CMD-016", () => {
   });
 
   it("a raise from the final disposal notification publishes nothing more", () => {
-    // RelayCommand and RelayCommandOf set the disposed flag, publish one final
-    // notification, then complete the subject. A raise from that notification
-    // reaches the open subject, so only the disposed check drops it (#1341).
-    // AsyncRelayCommand publishes no final notification.
-    const commands = [RelayCommand.builder().build(), RelayCommandOf.builder<number>().build()];
+    // RelayCommand, RelayCommandOf and AsyncRelayCommand set the disposed flag,
+    // publish one final notification, then complete the subject. A raise from
+    // that notification reaches the open subject, so only the disposed check
+    // drops it (#1341, CMD-025).
+    const commands = [
+      RelayCommand.builder().build(),
+      RelayCommandOf.builder<number>().build(),
+      AsyncRelayCommand.builder().build(),
+    ];
     for (const command of commands) {
       let fired = 0;
       command.canExecuteChanged.subscribe(() => {
@@ -912,5 +916,55 @@ describe("CMD-023", () => {
     expect(cmd.isExecuting).toBe(false);
     expect(notified).toEqual([true, false]);
     expect(unhandled).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CMD-025
+// ---------------------------------------------------------------------------
+
+describe("CMD-025", () => {
+  it("disposing an idle concrete command notifies CanExecuteChanged once, reading it inert", () => {
+    const relay = RelayCommand.builder().build();
+    const parameterized = RelayCommandOf.builder<number>().build();
+    const asyncCommand = AsyncRelayCommand.builder().build();
+    const seen: string[] = [];
+    relay.canExecuteChanged.subscribe(() => seen.push(`relay:${relay.canExecute()}`));
+    parameterized.canExecuteChanged.subscribe(() => seen.push(`of:${parameterized.canExecute(0)}`));
+    asyncCommand.canExecuteChanged.subscribe(() => seen.push(`async:${asyncCommand.canExecute()}`));
+
+    for (const command of [relay, parameterized, asyncCommand]) {
+      command.dispose();
+      command.dispose();
+    }
+
+    expect(seen).toEqual(["relay:false", "of:false", "async:false"]);
+  });
+
+  it("disposing an in-flight async command notifies once after its start and not when the cancelled run ends", async () => {
+    let started!: () => void;
+    const startedSeen = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const command = AsyncRelayCommand.builder()
+      .task(async (signal) => {
+        started();
+        await new Promise<void>((_, reject) => {
+          signal.addEventListener("abort", () => reject(new DOMException("cancelled", "AbortError")));
+        });
+      })
+      .build();
+    const seen: boolean[] = [];
+    command.canExecuteChanged.subscribe(() => seen.push(command.canExecute()));
+    const run = command.executeAsync();
+    await startedSeen;
+
+    command.dispose();
+    command.dispose();
+    // Start notification, then the one disposal notification, before the run ends.
+    expect(seen).toEqual([false, false]);
+
+    await run;
+    expect(seen).toEqual([false, false]);
   });
 });

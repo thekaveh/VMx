@@ -357,7 +357,8 @@ final class TokenRefreshCursorTests: XCTestCase {
 
         XCTAssertEqual(sut.items, [1, 2, 3, 4])
         XCTAssertEqual(sut.currentToken, "t3")
-        XCTAssertEqual(trace.entries, [])
+        // The loadMore command's one disposal notification (CMD-025); nothing after it.
+        XCTAssertEqual(trace.entries, ["loadMore:canExecuteChanged"])
     }
 
     func testRetainedAndReplacedItemVMsAreNeverDisposedByTheComposition() async throws {

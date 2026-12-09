@@ -1,7 +1,7 @@
 //
 // RelayCommand conformance tests.
 //
-// Claimed IDs: CMD-001..004, CMD-006, CMD-014..016, CMD-021, CMD-024, plus BLD-005 (additive triggers on
+// Claimed IDs: CMD-001..004, CMD-006, CMD-014..016, CMD-021, CMD-024, CMD-025, plus BLD-005 (additive triggers on
 // the command builder). CMD-005 (parameterized RelayCommandOf) and CMD-007
 // (truth-table fixture) are covered by RelayCommandOfTests /
 // RelayCommandTruthTableTests (Phase 3 Inc 4).
@@ -267,5 +267,26 @@ final class RelayCommandTests: XCTestCase {
 
         XCTAssertFalse(cmd.canExecute())
         XCTAssertEqual(calls, 0)
+    }
+
+    /// CMD-025 — disposing an idle relay command or parameterized relay command sends one
+    /// `canExecuteChanged`, read as inert, and a repeated disposal sends nothing.
+    func testCmd025DisposingAnIdleRelayCommandNotifiesOnceReadingInert() {
+        let relay = RelayCommand.builder().build()
+        let parameterized = RelayCommandOf<Int>.builder().build()
+        var seen: [String] = []
+        let cancelRelay = relay.canExecuteChanged.sink { seen.append("relay:\(relay.canExecute())") }
+        let cancelOf = parameterized.canExecuteChanged.sink {
+            seen.append("of:\(parameterized.canExecute(0))")
+        }
+
+        relay.dispose()
+        relay.dispose()
+        parameterized.dispose()
+        parameterized.dispose()
+
+        XCTAssertEqual(seen, ["relay:false", "of:false"])
+        cancelRelay.cancel()
+        cancelOf.cancel()
     }
 }

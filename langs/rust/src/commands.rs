@@ -1378,12 +1378,17 @@ impl AsyncRelayCommand {
             .is_multiple_of(2)
     }
 
-    /// Cancels active work and disposes command-owned notification hubs.
+    /// Cancels active work, sends one final `can_execute_changed` message once the
+    /// command is inert, and disposes command-owned notification hubs.
     pub fn dispose(&self) {
         if self.disposed.swap(true, Ordering::SeqCst) {
             return;
         }
         self.cancel();
+        // One final notification once the command is inert (spec/04 §10.2, CMD-025).
+        // The completion notification of a run cancelled here is dropped by its guard.
+        self.can_execute_changed
+            .send(can_execute_changed_message(0, "AsyncRelayCommand"));
         lock(&self.trigger_subscriptions).clear();
         self.can_execute_changed.dispose();
         self.errors.dispose();

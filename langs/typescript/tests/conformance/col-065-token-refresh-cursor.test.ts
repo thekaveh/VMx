@@ -294,6 +294,9 @@ describe("COL-065", () => {
 
     const refresh = sut.refreshCommand.executeAsync();
     sut.dispose();
+    // The loadMore command's one disposal notification (CMD-025); nothing after it.
+    expect(trace).toEqual(["loadMore:canExecuteChanged"]);
+    trace.length = 0;
     releaseRefresh({ items: [1, 2], nextToken: "t2" });
     await refresh;
 
