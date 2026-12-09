@@ -274,8 +274,7 @@ released (ADR-0310, `DISP-015`).
 ## 5. Conformance
 
 Chapter 12 §30 states the cross-cutting `DISP-001` to `DISP-006` IDs and
-`DISP-015`. They
-check the §4 invariant for VM cascades, commands, hubs, interaction owners,
+`DISP-015`. They check the §4 invariant for VM cascades, commands, hubs, interaction owners,
 reactive helpers, and collection and projection helpers. The Conformance
 section of each owning chapter maps them to its rules.
 
