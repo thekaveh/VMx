@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle, ThreadId};
 use std::time::{Duration, Instant};
 
-use vmx::{wait_registered_for_testing, Message, MessageHub, TokenPagedComposition};
+use vmx::{wait_registered_for_testing, Message, MessageHub, TokenPagedComposition, VmxResult};
 
 /// The hang guard of every wait in this file.
 const BOUND: Duration = Duration::from_secs(5);
@@ -77,9 +77,9 @@ fn drainer_message() -> Message {
 
 fn call_from_drainer(pages: &Pages, call: Call) {
     match call {
-        Call::LoadMore => pages.load_more(|_| (vec![2], Some(2))),
-        Call::LoadNext => pages.load_next(),
-        Call::Refresh => pages.refresh(),
+        Call::LoadMore => pages.load_more(|_| Ok((vec![2], Some(2)))).unwrap(),
+        Call::LoadNext => pages.load_next().unwrap(),
+        Call::Refresh => pages.refresh().unwrap(),
         Call::Dispose => pages.dispose(),
     }
 }
@@ -89,7 +89,7 @@ fn call_from_drainer(pages: &Pages, call: Call) {
 /// drain. Returns the pager's items afterwards.
 fn call_from_the_drainer_during_a_commit(call: Call) -> Vec<i32> {
     let hub = MessageHub::new();
-    let pages = Pages::with_loader_and_hub(None, |_| (vec![9], Some(9)), hub.clone());
+    let pages = Pages::with_loader_and_hub(None, |_| Ok((vec![9], Some(9))), hub.clone());
     let deadline = Instant::now() + BOUND * 2;
 
     let a_thread = Slot::default();
@@ -125,7 +125,7 @@ fn call_from_the_drainer_during_a_commit(call: Call) -> Vec<i32> {
         thread::spawn(move || {
             assert!(eventually(|| draining.load(Ordering::SeqCst)));
             a_thread.set(thread::current().id());
-            pages.load_more(|_| (vec![1], Some(1)));
+            pages.load_more(|_| Ok((vec![1], Some(1)))).unwrap();
         })
     };
 
@@ -187,9 +187,9 @@ fn refresh_from_a_drainer_whose_commit_wait_closes_a_cycle_returns() {
 /// thread that holds no commit and drains nothing. Its join of the worker waits
 /// for A's commit, with no cycle, so the join blocks. Returns whether B recorded
 /// its wait, and the items after the call.
-fn join_from_a_thread_without_a_cycle(call: fn(&Pages)) -> (bool, Vec<i32>) {
+fn join_from_a_thread_without_a_cycle(call: fn(&Pages) -> VmxResult<()>) -> (bool, Vec<i32>) {
     let hub = MessageHub::new();
-    let pages = Pages::with_loader_and_hub(None, |_| (vec![9], Some(9)), hub.clone());
+    let pages = Pages::with_loader_and_hub(None, |_| Ok((vec![9], Some(9))), hub.clone());
     let pages_id = pages.id();
     let deadline = Instant::now() + BOUND * 2;
 
@@ -210,7 +210,7 @@ fn join_from_a_thread_without_a_cycle(call: fn(&Pages)) -> (bool, Vec<i32>) {
 
     let a = {
         let pages = pages.clone();
-        thread::spawn(move || pages.load_more(|_| (vec![1], Some(1))))
+        thread::spawn(move || pages.load_more(|_| Ok((vec![1], Some(1)))).unwrap())
     };
     let b = {
         let pages = pages.clone();
@@ -218,7 +218,7 @@ fn join_from_a_thread_without_a_cycle(call: fn(&Pages)) -> (bool, Vec<i32>) {
         thread::spawn(move || {
             assert!(eventually(|| !pages.items().is_empty()));
             b_thread.set(thread::current().id());
-            call(&pages);
+            call(&pages).unwrap();
             pages.items()
         })
     };
@@ -251,7 +251,7 @@ fn a_refresh_join_without_a_cycle_returns_the_refreshed_items() {
 #[test]
 fn a_load_without_a_cycle_waits_for_the_commit() {
     let hub = MessageHub::new();
-    let pages = Pages::with_loader_and_hub(None, |_| (vec![9], Some(9)), hub.clone());
+    let pages = Pages::with_loader_and_hub(None, |_| Ok((vec![9], Some(9))), hub.clone());
     let pages_id = pages.id();
     let deadline = Instant::now() + BOUND * 2;
 
@@ -272,7 +272,7 @@ fn a_load_without_a_cycle_waits_for_the_commit() {
 
     let a = {
         let pages = pages.clone();
-        thread::spawn(move || pages.load_more(|_| (vec![1], Some(1))))
+        thread::spawn(move || pages.load_more(|_| Ok((vec![1], Some(1)))).unwrap())
     };
     let b = {
         let pages = pages.clone();
@@ -280,7 +280,7 @@ fn a_load_without_a_cycle_waits_for_the_commit() {
         thread::spawn(move || {
             assert!(eventually(|| !pages.items().is_empty()));
             b_thread.set(thread::current().id());
-            pages.load_more(|_| (vec![2], Some(2)));
+            pages.load_more(|_| Ok((vec![2], Some(2)))).unwrap();
         })
     };
 

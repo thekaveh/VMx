@@ -2065,7 +2065,7 @@ fn observable_list_replace_only_batch_emits_reset_without_count() {
 /// COL-024 — TokenPagedComposition<TVM,TToken> initial state
 #[test]
 fn token_paged_initial_state_is_empty_and_loadable() {
-    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| (vec![1], Some(1)));
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| Ok((vec![1], Some(1))));
 
     assert!(pages.items().is_empty());
     assert_eq!(pages.current_token(), None);
@@ -2081,17 +2081,17 @@ fn token_load_more_appends_and_passes_next_token() {
     let pages = TokenPagedComposition::with_loader(Some(999), move |token| {
         seen.lock().unwrap().push(token);
         match token {
-            None => (vec![1, 2], Some(7)),
-            Some(7) => (vec![3], None),
-            _ => (Vec::new(), None),
+            None => Ok((vec![1, 2], Some(7))),
+            Some(7) => Ok((vec![3], None)),
+            _ => Ok((Vec::new(), None)),
         }
     });
 
-    pages.load_next();
+    pages.load_next().unwrap();
     assert_eq!(pages.items(), vec![1, 2]);
     assert_eq!(pages.current_token(), Some(7));
 
-    pages.load_next();
+    pages.load_next().unwrap();
     assert_eq!(pages.items(), vec![1, 2, 3]);
     assert_eq!(*seen_tokens.lock().unwrap(), vec![None, Some(7)]);
 }
@@ -2099,9 +2099,9 @@ fn token_load_more_appends_and_passes_next_token() {
 /// COL-026 — terminal token disables load-more
 #[test]
 fn token_terminal_token_disables_load_more() {
-    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| (vec![1], None));
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| Ok((vec![1], None)));
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert!(!pages.has_more());
     assert!(!pages.load_more_command().can_execute());
@@ -2115,13 +2115,13 @@ fn token_refresh_refetches_from_initial_token() {
     let pages = TokenPagedComposition::with_loader(Some(999), move |token| {
         seen.lock().unwrap().push(token);
         match seen.lock().unwrap().len() {
-            1 => (vec![1, 2], Some(9)),
-            _ => (vec![5], Some(3)),
+            1 => Ok((vec![1, 2], Some(9))),
+            _ => Ok((vec![5], Some(3))),
         }
     });
 
-    pages.load_next();
-    pages.refresh();
+    pages.load_next().unwrap();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![5]);
     assert_eq!(pages.current_token(), Some(3));
@@ -2135,17 +2135,17 @@ fn token_refresh_dedup_suppresses_redundant_reset() {
     let pages = TokenPagedComposition::with_loader_and_hub(
         None,
         |token| match token {
-            None => (vec![1, 2], Some(1)),
-            Some(1) => (vec![3], Some(2)),
-            _ => (Vec::new(), None),
+            None => Ok((vec![1, 2], Some(1))),
+            Some(1) => Ok((vec![3], Some(2))),
+            _ => Ok((Vec::new(), None)),
         },
         hub,
     );
     let pages_hub_record = pages.hub().record(1024);
 
-    pages.load_next();
-    pages.load_next();
-    pages.refresh();
+    pages.load_next().unwrap();
+    pages.load_next().unwrap();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![1, 2, 3]);
     assert_eq!(
@@ -2162,16 +2162,16 @@ fn token_auto_refresh_dedups_against_the_accumulator_head() {
         let first = first.clone();
         let second = second.clone();
         move |token| match token {
-            None => (vec![first.clone()], Some(1)),
-            Some(1) => (vec![second.clone()], Some(2)),
-            _ => (Vec::new(), None),
+            None => Ok((vec![first.clone()], Some(1))),
+            Some(1) => Ok((vec![second.clone()], Some(2))),
+            _ => Ok((Vec::new(), None)),
         }
     });
     let pages_hub_record = pages.hub().record(1024);
 
-    pages.load_next();
-    pages.load_next();
-    pages.refresh();
+    pages.load_next().unwrap();
+    pages.load_next().unwrap();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![first, second]);
     assert_eq!(
@@ -2193,9 +2193,9 @@ fn token_commands_are_single_flight_and_publish_eligibility_changes() {
             if call == 0 {
                 started_tx.send(()).unwrap();
                 release_rx.lock().unwrap().recv().unwrap();
-                (vec![1], None)
+                Ok((vec![1], None))
             } else {
-                (vec![1], Some(1))
+                Ok((vec![1], Some(1)))
             }
         }
     });
@@ -2226,7 +2226,7 @@ fn token_commands_are_single_flight_and_publish_eligibility_changes() {
     let after_terminal = eligibility_events.load(std::sync::atomic::Ordering::SeqCst);
     assert!(after_terminal > 0);
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert!(load.can_execute());
     assert!(eligibility_events.load(std::sync::atomic::Ordering::SeqCst) > after_terminal);
@@ -2234,7 +2234,7 @@ fn token_commands_are_single_flight_and_publish_eligibility_changes() {
 
 #[test]
 fn token_reset_observer_disposal_stops_later_notifications() {
-    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| (vec![1], Some(1)));
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| Ok((vec![1], Some(1))));
     let pages_hub_record = pages.hub().record(1024);
     let load = pages.load_more_command();
     let eligibility_events = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2249,7 +2249,7 @@ fn token_reset_observer_disposal_stops_later_notifications() {
         }
     });
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert!(pages_hub_record
         .messages()
@@ -2268,8 +2268,8 @@ fn token_reset_observer_can_start_refresh_without_deadlock() {
     let pages = TokenPagedComposition::with_loader(None, {
         let calls = calls.clone();
         move |_| match calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
-            0 => (vec![1], Some(1)),
-            _ => (vec![2], Some(2)),
+            0 => Ok((vec![1], Some(1))),
+            _ => Ok((vec![2], Some(2))),
         }
     });
     let callback_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2282,14 +2282,14 @@ fn token_reset_observer_can_start_refresh_without_deadlock() {
                 return;
             }
             if callback_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-                callback_pages.refresh();
+                callback_pages.refresh().unwrap();
             } else {
                 finished_tx.send(()).unwrap();
             }
         }
     });
 
-    pages.load_next();
+    pages.load_next().unwrap();
     finished_rx
         .recv_timeout(std::time::Duration::from_secs(1))
         .expect("reentrant refresh completed");
@@ -2300,10 +2300,10 @@ fn token_reset_observer_can_start_refresh_without_deadlock() {
 /// COL-029 — token-paged collection changes use reset semantics
 #[test]
 fn token_load_uses_reset_collection_event() {
-    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| (vec![1], Some(1)));
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| Ok((vec![1], Some(1))));
     let pages_hub_record = pages.hub().record(1024);
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert_eq!(
         collection_actions(&pages_hub_record),
@@ -2314,10 +2314,10 @@ fn token_load_uses_reset_collection_event() {
 /// COL-078 — a token-paged load of an empty page publishes no Reset
 #[test]
 fn token_load_of_an_empty_page_publishes_no_reset() {
-    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| (Vec::new(), None));
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| Ok((Vec::new(), None)));
     let pages_hub_record = pages.hub().record(1024);
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert_eq!(
         collection_actions(&pages_hub_record),
@@ -2343,7 +2343,7 @@ fn token_auto_construct_constructs_before_reset_event() {
     let observed = observed_status.clone();
     let pages = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
         None,
-        move |_| (vec![child.clone()], None),
+        move |_| Ok((vec![child.clone()], None)),
     );
     let pages_for_observer = pages.clone();
 
@@ -2356,7 +2356,7 @@ fn token_auto_construct_constructs_before_reset_event() {
         }
     });
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert_eq!(
         *observed_status.lock().unwrap(),
@@ -2388,7 +2388,7 @@ fn token_failed_auto_construct_load_rolls_back_the_page() {
     let page = vec![first.clone(), second.clone(), third.clone()];
     let pages = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
         None,
-        move |_| (page.clone(), Some(1)),
+        move |_| Ok((page.clone(), Some(1))),
     );
     let notifications = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = notifications.clone();
@@ -2447,13 +2447,13 @@ fn token_failed_auto_construct_refresh_keeps_the_accumulator() {
         None,
         move |_| {
             if loader_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-                (first_page.clone(), Some(1))
+                Ok((first_page.clone(), Some(1)))
             } else {
-                (fresh.clone(), None)
+                Ok((fresh.clone(), None))
             }
         },
     );
-    pages.load_next();
+    pages.load_next().unwrap();
     let notifications = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = notifications.clone();
     let _subscription = pages.hub().subscribe(move |message| {
@@ -2509,7 +2509,7 @@ fn token_failed_auto_construct_load_keeps_an_item_constructed_before_it() {
     let page = vec![prior.clone(), fresh.clone(), bad.clone()];
     let pages = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
         None,
-        move |_| (page.clone(), None),
+        move |_| Ok((page.clone(), None)),
     );
 
     let outcome = pages
@@ -2554,7 +2554,7 @@ fn token_failed_rollback_returns_the_rollback_failure_once() {
 
     let by_join = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
         None,
-        move |_| (stuck_page(), Some(1)),
+        move |_| Ok((stuck_page(), Some(1))),
     );
     let outcome = by_join
         .load_more_command()
@@ -2567,7 +2567,7 @@ fn token_failed_rollback_returns_the_rollback_failure_once() {
 
     let by_execute = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
         None,
-        move |_| (stuck_page(), Some(1)),
+        move |_| Ok((stuck_page(), Some(1))),
     );
     let errors = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let observed = errors.clone();
@@ -2594,7 +2594,7 @@ fn token_failed_auto_construct_load_rejects_a_disposed_item() {
     let page = vec![first.clone(), disposed.clone()];
     let pages = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
         None,
-        move |_| (page.clone(), None),
+        move |_| Ok((page.clone(), None)),
     );
 
     let outcome = pages
@@ -2621,15 +2621,15 @@ fn token_failed_auto_construct_load_rejects_a_disposed_item() {
 /// DISP-006 — token paging disposal terminally disables owned commands and direct loading
 #[test]
 fn token_paging_dispose_is_idempotent_and_terminal() {
-    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| (vec![1], Some(1)));
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| Ok((vec![1], Some(1))));
     let load_more = pages.load_more_command();
     let refresh = pages.refresh_command();
 
     pages.dispose();
     pages.dispose();
-    pages.load_next();
-    pages.refresh();
-    pages.load_more(|_| (vec![2], Some(2)));
+    pages.load_next().unwrap();
+    pages.refresh().unwrap();
+    pages.load_more(|_| Ok((vec![2], Some(2)))).unwrap();
     load_more.execute();
     refresh.execute();
 
@@ -2646,10 +2646,10 @@ fn token_paging_dispose_wins_against_an_in_flight_loader() {
     let pages = TokenPagedComposition::<i32, usize>::with_loader(None, move |_| {
         started_tx.send(()).unwrap();
         release_rx.lock().unwrap().recv().unwrap();
-        (vec![1], Some(1))
+        Ok((vec![1], Some(1)))
     });
     let loading = pages.clone();
-    let worker = std::thread::spawn(move || loading.load_next());
+    let worker = std::thread::spawn(move || loading.load_next().unwrap());
 
     started_rx.recv().unwrap();
     pages.dispose();
@@ -2673,11 +2673,11 @@ fn token_paging_dispose_prevents_late_auto_construction_and_commit() {
         move |_| {
             started_tx.send(()).unwrap();
             release_rx.lock().unwrap().recv().unwrap();
-            (vec![loaded_child.clone()], Some(1))
+            Ok((vec![loaded_child.clone()], Some(1)))
         },
     );
     let loading = pages.clone();
-    let worker = std::thread::spawn(move || loading.load_next());
+    let worker = std::thread::spawn(move || loading.load_next().unwrap());
 
     started_rx.recv().unwrap();
     pages.dispose();
@@ -2777,15 +2777,15 @@ fn token_pager_never_disposes_the_items_it_holds_or_drops() {
         None,
         move |_| {
             if counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-                (first.clone(), Some(1))
+                Ok((first.clone(), Some(1)))
             } else {
-                (second.clone(), None)
+                Ok((second.clone(), None))
             }
         },
     );
 
-    pages.load_next();
-    pages.refresh();
+    pages.load_next().unwrap();
+    pages.refresh().unwrap();
 
     assert_eq!(a1.status(), ConstructionStatus::Constructed);
     assert_eq!(a2.status(), ConstructionStatus::Constructed);

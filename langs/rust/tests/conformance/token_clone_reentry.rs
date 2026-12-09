@@ -16,7 +16,7 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-use vmx::{ComponentVm, MessageHub, NullDispatcher, TokenPagedComposition};
+use vmx::{ComponentVm, MessageHub, NullDispatcher, TokenPagedComposition, VmxResult};
 
 /// How long a hook waits inside `Token::clone`.
 const HOOK_BOUND: Duration = Duration::from_secs(2);
@@ -70,16 +70,16 @@ impl Backend {
         }
     }
 
-    fn fetch(&self, token: Option<HookToken>) -> (Vec<i32>, Option<HookToken>) {
+    fn fetch(&self, token: Option<HookToken>) -> VmxResult<(Vec<i32>, Option<HookToken>)> {
         match token.map(|token| token.n) {
             None => {
                 if let Some(fetched) = self.first_page_fetched.lock().unwrap().as_ref() {
                     let _ = fetched.send(());
                 }
-                (vec![900], Some(self.token(9)))
+                Ok((vec![900], Some(self.token(9))))
             }
-            Some(1) => (vec![2], Some(self.token(2))),
-            Some(_) => (Vec::new(), None),
+            Some(1) => Ok((vec![2], Some(self.token(2)))),
+            Some(_) => Ok((Vec::new(), None)),
         }
     }
 
@@ -102,8 +102,8 @@ impl Backend {
     fn auto_construct_pager(&self) -> TokenPagedComposition<Vm, HookToken> {
         let backend = self.clone();
         TokenPagedComposition::with_auto_construct_loader(None, move |token| {
-            let (ids, next) = backend.fetch(token);
-            (ids.into_iter().map(vm).collect(), next)
+            let (ids, next) = backend.fetch(token)?;
+            Ok((ids.into_iter().map(vm).collect(), next))
         })
     }
 }
@@ -147,7 +147,9 @@ fn token_number<T: Keyed>(pages: &TokenPagedComposition<T, HookToken>) -> Option
 
 /// Loads `[1]` with token 1 through an ad hoc load.
 fn load_first_page<T: Keyed>(pages: &TokenPagedComposition<T, HookToken>, backend: &Backend) {
-    pages.load_more(|_| (vec![T::make(1)], Some(backend.token(1))));
+    pages
+        .load_more(|_| Ok((vec![T::make(1)], Some(backend.token(1)))))
+        .unwrap();
     assert_eq!(keys(pages), [1]);
     assert_eq!(token_number(pages), Some(1));
 }
@@ -186,7 +188,7 @@ fn arm_refresh_and_wait<T: Keyed>(
     backend.arm(move || {
         let (done_tx, done_rx) = mpsc::channel();
         let refresh = thread::spawn(move || {
-            hook_pages.refresh();
+            hook_pages.refresh().unwrap();
             let _ = done_tx.send(());
         });
         *hook_refresher.lock().unwrap() = Some(refresh);
@@ -233,14 +235,16 @@ fn a_refresh_started_inside_current_token_clone_runs_after_another_load_commits(
     let b_pages = pages.clone();
     let b_backend = backend.clone();
     let loader_b = thread::spawn(move || {
-        b_pages.load_more(|token| {
-            assert_eq!(token.map(|token| token.n), Some(1));
-            b_started_tx.send(()).unwrap();
-            b_release_rx
-                .recv_timeout(BOUND)
-                .expect("the hook released B");
-            (vec![2], Some(b_backend.token(2)))
-        });
+        b_pages
+            .load_more(|token| {
+                assert_eq!(token.map(|token| token.n), Some(1));
+                b_started_tx.send(()).unwrap();
+                b_release_rx
+                    .recv_timeout(BOUND)
+                    .expect("the hook released B");
+                Ok((vec![2], Some(b_backend.token(2))))
+            })
+            .unwrap();
     });
     b_started_rx
         .recv_timeout(BOUND)
@@ -256,7 +260,8 @@ fn a_refresh_started_inside_current_token_clone_runs_after_another_load_commits(
             return;
         }
         let refresh_pages = hook_pages.clone();
-        *hook_refresher.lock().unwrap() = Some(thread::spawn(move || refresh_pages.refresh()));
+        *hook_refresher.lock().unwrap() =
+            Some(thread::spawn(move || refresh_pages.refresh().unwrap()));
         let loader_ran = first_page.recv_timeout(HOOK_BOUND).is_ok();
         hook_ran.store(loader_ran, Ordering::SeqCst);
     });
@@ -301,7 +306,7 @@ fn refresh_inside_load_cursor_read<T: Keyed>(
 fn a_refresh_started_inside_a_load_next_cursor_read_finishes() {
     let backend = Backend::new();
     refresh_inside_load_cursor_read(backend.plain_pager(), &backend, |pages| {
-        pages.load_next();
+        pages.load_next().unwrap();
     });
 }
 
@@ -309,7 +314,7 @@ fn a_refresh_started_inside_a_load_next_cursor_read_finishes() {
 fn a_refresh_started_inside_an_auto_construct_load_next_cursor_read_finishes() {
     let backend = Backend::new();
     refresh_inside_load_cursor_read(backend.auto_construct_pager(), &backend, |pages| {
-        pages.load_next();
+        pages.load_next().unwrap();
     });
 }
 
@@ -318,7 +323,7 @@ fn a_refresh_started_inside_an_ad_hoc_load_cursor_read_finishes() {
     let backend = Backend::new();
     let fetch = backend.clone();
     refresh_inside_load_cursor_read(backend.plain_pager(), &backend, move |pages| {
-        pages.load_more(|token| fetch.fetch(token));
+        pages.load_more(|token| fetch.fetch(token)).unwrap();
     });
 }
 
@@ -397,7 +402,7 @@ fn current_token_inside_load_cursor_read<T: Keyed>(
     });
 
     let load_pages = pages.clone();
-    let load = thread::spawn(move || load_pages.load_next());
+    let load = thread::spawn(move || load_pages.load_next().unwrap());
     join_bounded(load, "the load");
 
     assert_eq!(*inner.lock().unwrap(), Some(Some(1)));
@@ -434,11 +439,11 @@ fn a_send_and_sync_token_pages() {
     assert_send_sync::<TokenPagedComposition<i32, SharedToken>>();
     let pages =
         TokenPagedComposition::with_loader(None, |token: Option<SharedToken>| match token {
-            None => (vec![1], Some(SharedToken(Arc::new(AtomicUsize::new(1))))),
-            Some(_) => (vec![2], None),
+            None => Ok((vec![1], Some(SharedToken(Arc::new(AtomicUsize::new(1)))))),
+            Some(_) => Ok((vec![2], None)),
         });
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert_eq!(pages.items(), [1]);
     assert_eq!(

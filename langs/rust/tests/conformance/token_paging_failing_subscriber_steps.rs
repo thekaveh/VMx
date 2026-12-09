@@ -32,8 +32,8 @@ impl Backend {
     fn pager(&self) -> TokenPagedComposition<i32, &'static str> {
         let backend = self.clone();
         TokenPagedComposition::with_loader(None, move |token| match token {
-            None => backend.first_page.lock().unwrap().clone(),
-            Some(_) => (vec![3], None),
+            None => Ok(backend.first_page.lock().unwrap().clone()),
+            Some(_) => Ok((vec![3], None)),
         })
     }
 }
@@ -134,7 +134,7 @@ fn failing_reset_subscriber_skips_no_later_step_on_load() {
     let pages = Backend::new((vec![1, 2], None)).pager();
     let trace = record_trace(&pages, Some(is_reset), true);
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert_eq!(pages.items(), vec![1, 2]);
     assert!(!pages.has_more());
@@ -146,11 +146,11 @@ fn failing_reset_subscriber_skips_no_later_step_on_load() {
 fn failing_reset_subscriber_skips_no_later_step_on_replacing_refresh() {
     let backend = Backend::new((vec![1, 2], Some("t2")));
     let pages = backend.pager();
-    pages.load_next();
+    pages.load_next().unwrap();
     backend.set_first_page((vec![9], None));
     let trace = record_trace(&pages, Some(is_reset), false);
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![9]);
     assert_eq!(pages.current_token(), None);
@@ -164,7 +164,7 @@ fn failing_property_subscriber_skips_no_later_step() {
     let pages = Backend::new((vec![1, 2], None)).pager();
     let trace = record_trace(&pages, Some(is_property), true);
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert_eq!(trace.entries(), expected_steps());
 }
@@ -181,7 +181,7 @@ fn disposing_reset_subscriber_stops_the_later_steps() {
     });
     let trace = record_trace(&pages, None, true);
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     // The refresh command's one disposal notification (CMD-025) precedes the Reset.
     assert_eq!(

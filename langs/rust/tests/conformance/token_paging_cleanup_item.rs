@@ -7,18 +7,19 @@ use std::sync::{
 };
 use vmx::{
     ComponentVm, ConstructionStatus, Message, MessageHub, NullDispatcher, TokenPagedComposition,
-    VmxError,
+    VmxError, VmxResult,
 };
 
 /// Returns pages `[1, 2]` with a continuation, then `[3, 4]` with none, so a
 /// refresh after the first load replaces the accumulator.
-fn two_page_backend() -> impl Fn(Option<usize>) -> (Vec<i32>, Option<usize>) + Send + Sync {
+fn two_page_backend() -> impl Fn(Option<usize>) -> VmxResult<(Vec<i32>, Option<usize>)> + Send + Sync
+{
     let calls = AtomicUsize::new(0);
     move |_token| {
         if calls.fetch_add(1, Ordering::SeqCst) == 0 {
-            (vec![1, 2], Some(1))
+            Ok((vec![1, 2], Some(1)))
         } else {
-            (vec![3, 4], None)
+            Ok((vec![3, 4], None))
         }
     }
 }
@@ -38,8 +39,8 @@ fn cleanup_item_runs_once_per_displaced_and_held_item() {
     let pages = TokenPagedComposition::<i32, usize>::with_loader(None, two_page_backend())
         .with_cleanup_item(move |item| sink.lock().unwrap().push(item));
 
-    pages.load_next();
-    pages.refresh();
+    pages.load_next().unwrap();
+    pages.refresh().unwrap();
     assert_eq!(*released.lock().unwrap(), vec![1, 2]);
 
     pages.dispose();
@@ -59,15 +60,15 @@ fn cleanup_item_runs_once_for_a_page_a_retained_refresh_keeps_out() {
     let calls = AtomicUsize::new(0);
     let pages = TokenPagedComposition::<i32, usize>::with_loader(None, move |_token| {
         if calls.fetch_add(1, Ordering::SeqCst) == 0 {
-            (vec![1, 2], Some(1))
+            Ok((vec![1, 2], Some(1)))
         } else {
-            (vec![1], Some(2))
+            Ok((vec![1], Some(2)))
         }
     })
     .with_cleanup_item(move |item| sink.lock().unwrap().push(item));
 
-    pages.load_next();
-    pages.refresh();
+    pages.load_next().unwrap();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![1, 2]);
     assert_eq!(*released.lock().unwrap(), vec![1]);
@@ -84,10 +85,12 @@ fn cleanup_item_runs_once_for_a_stale_fetched_page() {
         .with_cleanup_item(move |item| sink.lock().unwrap().push(item));
     let handle = pages.clone();
 
-    pages.load_more(move |_token| {
-        handle.refresh();
-        (vec![9], None)
-    });
+    pages
+        .load_more(move |_token| {
+            handle.refresh().unwrap();
+            Ok((vec![9], None))
+        })
+        .unwrap();
 
     assert_eq!(pages.items(), vec![1, 2]);
     assert_eq!(*released.lock().unwrap(), vec![9]);
@@ -104,10 +107,12 @@ fn cleanup_item_runs_once_for_a_page_that_completes_after_dispose() {
         .with_cleanup_item(move |item| sink.lock().unwrap().push(item));
     let handle = pages.clone();
 
-    pages.load_more(move |_token| {
-        handle.dispose();
-        (vec![9], None)
-    });
+    pages
+        .load_more(move |_token| {
+            handle.dispose();
+            Ok((vec![9], None))
+        })
+        .unwrap();
 
     assert!(pages.items().is_empty());
     assert_eq!(*released.lock().unwrap(), vec![9]);
@@ -130,7 +135,7 @@ fn cleanup_item_runs_once_for_an_auto_construct_page_that_rolls_back() {
     let sink = released.clone();
     let pages = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
         None,
-        move |_token| (page.clone(), Some(1)),
+        move |_token| Ok((page.clone(), Some(1))),
     )
     .with_cleanup_item(move |vm| sink.lock().unwrap().push(vm));
 
@@ -175,7 +180,7 @@ fn failing_cleanup_item_skips_no_later_cleanup() {
         }
     });
 
-    pages.load_next();
+    pages.load_next().unwrap();
     let before = collection_changes.load(Ordering::SeqCst);
     let outcome = pages
         .refresh_command()
@@ -195,8 +200,8 @@ fn failing_cleanup_item_skips_no_later_cleanup() {
 fn pager_without_cleanup_item_releases_nothing() {
     let pages = TokenPagedComposition::<i32, usize>::with_loader(None, two_page_backend());
 
-    pages.load_next();
-    pages.refresh();
+    pages.load_next().unwrap();
+    pages.refresh().unwrap();
     assert_eq!(pages.items(), vec![3, 4]);
 
     pages.dispose();

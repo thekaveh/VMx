@@ -1698,7 +1698,7 @@ fn a_dropped_token_pager_is_released() {
         None,
         move |_token: Option<String>| {
             let _ = &captured;
-            (Vec::new(), None)
+            Ok((Vec::new(), None))
         },
     );
 
