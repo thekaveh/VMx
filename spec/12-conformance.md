@@ -6094,6 +6094,19 @@ validation, callbacks, retained state, and notification or command signals
 **Then** the attempt performs none of that work
 **And** every retained value and signal remains unchanged
 
+### DISP-015 — A subscription made after disposal receives completion only
+
+**Given** a disposed message hub, a disposed `ExpandableState` and a disposed
+`AsyncRelayCommand`
+**When** a subscriber with value, error and completion handlers subscribes to
+the hub message stream, the expansion-change stream and the command error
+stream
+**Then** each subscriber records only one completion
+**And** no subscribe call raises
+**And** C# and Python report each backing subject as disposed
+
+> Spec: `01-concepts.md` §4, ADR-0310.
+
 ## 31. Dynamic aggregate change stream (`AGCH-NNN`) — spec v3.18
 
 These cases verify ADR-0098 and `spec/21-collections.md` §9. Across the family,

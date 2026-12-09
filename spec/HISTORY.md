@@ -1084,3 +1084,5 @@ ADR-0307 gives `FilteredCompositeVM` a public `Refresh()` in C#, Python, TypeScr
 ADR-0308 gives `PagedComposition` four page commands in every flavor (#1628). Each is a relay command whose predicate reads `CurrentPageIndex` and `PageCount`, and it re-evaluates on those two notifications. C#, Python and TypeScript also gain a public `Refresh()`/`refresh()`, which re-reads an unobserved live source and delivers the change as an observed source change does. Swift and Rust page a stored copy, so they add no refresh and keep `setSource(_:)` and `set_source`. The new IDs are `COL-086` and `COL-087`, and the spec version stays at 3.30.0.
 
 v3.30.0 also adds `ChangeSet<TKey>`, keyed change marks that coalesce until the host takes them (ADR-0309, #1658, `COL-088`..`COL-092`).
+
+v3.30.0 also gives a subscription made after disposal completion only, for every VMx-owned stream (ADR-0310, #1839, `DISP-015`). C# and Python streams had raised or sent a disposed-object error; TypeScript, Swift and Rust already completed. The C# and Python subjects stay released.

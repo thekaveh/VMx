@@ -272,6 +272,10 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - Stream-fed subscriber-failure log records carry a stable `vmx_channel` attribute (ADR-0279, #1636).
 
+- A subscription made after disposal to a VMx-owned stream now receives
+  completion only, instead of a disposed-object error or a raise at subscribe;
+  subjects are still released (spec/01 §4, ADR-0310, `DISP-015`, #1839).
+
 ### Fixed
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).

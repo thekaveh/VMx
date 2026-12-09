@@ -329,6 +329,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `CMD-021` disposal step and `NOTIF-023` conformance tests (#1847).
 
+- `DISP-015` conformance tests (#1839).
+
 ### Deprecated
 
 - The owning-parent members of `CompositeVMBase` (`owner`, `ownerParent`,

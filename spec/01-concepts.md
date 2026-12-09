@@ -265,9 +265,16 @@ inventory and per-type behaviors are published in the
 [Disposal Contract](../docs/content/primitives/disposal-contract.md). See
 ADR-0084 and `DISP-001..006`.
 
+A subscription made after `Dispose()` has returned, to a stream that its owner
+completes at disposal, receives completion only. It receives no value and no
+error, and the subscribe call does not raise. A subscription that races a
+dispose on another thread MAY first receive a value. The subject stays
+released (ADR-0310, `DISP-015`).
+
 ## 5. Conformance
 
-Chapter 12 §30 states the cross-cutting `DISP-001` to `DISP-006` IDs. They
+Chapter 12 §30 states the cross-cutting `DISP-001` to `DISP-006` IDs and
+`DISP-015`. They
 check the §4 invariant for VM cascades, commands, hubs, interaction owners,
 reactive helpers, and collection and projection helpers. The Conformance
 section of each owning chapter maps them to its rules.
