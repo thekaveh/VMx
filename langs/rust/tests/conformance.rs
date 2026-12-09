@@ -108,6 +108,7 @@ mod conformance {
     mod post_dispose_modeled_assignment;
     mod property_change;
     mod read_clone_outside_lock;
+    mod read_only_list_construction;
     // Every case here observes the wait-for graph through a test seam.
     #[cfg(feature = "test-seams")]
     mod recompute_wait_cycle;
