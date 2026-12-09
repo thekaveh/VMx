@@ -1120,3 +1120,5 @@ development drain bound, as Python and TypeScript have (ADR-0317, #2502,
 ADR-0318 records that Rust view-models take the concrete `MessageHub` and that
 Rust has no message-hub trait (#1845). The spec version stays at 3.30.0, and no
 conformance ID changes.
+
+ADR-0319 extends ADR-0072 with a dismissal signal that fires inside `Dismiss` on each library modal (`DIA-014` and `DIA-015`).

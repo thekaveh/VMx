@@ -66,6 +66,9 @@ their own, and `dyn DialogService` stays usable for the other four methods.
 `present` cannot be called through `dyn DialogService`, so code that presents
 modals holds a concrete or generic service type (ADR-0210).
 
+The dismissal signal of §3 adds no member to `IDialogService`. The service
+surface above is unchanged, so `DIA-013` holds without change.
+
 All five methods are `async` (return an awaitable). Callers must `await` them.
 Rust maps these awaitables to the executor-neutral `AsyncValue<T>` facade. It
 implements `Future` and supports blocking `wait()` for non-async hosts; a custom
@@ -86,6 +89,7 @@ ModalVM<Result>:
     result             : Result?      # absent before dismissal
     isDismissed        : bool
     completion         : awaitable<Result>
+    dismissed          : stream<Result>
 
     Dismiss(result : Result) -> void
     Dispose() -> void                 # resolves with cancellationResult
@@ -101,6 +105,18 @@ dialog implementation uses the same rule: presenting an undismissed modal
 through the null service dismisses it at once and resolves with
 `cancellationResult`. A modal that is already dismissed keeps its result, and
 the null service returns that result.
+
+The library modal exposes a dismissal stream. It emits the accepted result once
+and then completes. It emits inside `Dismiss` or `Dispose`, on the calling
+thread, after `Result` and `IsDismissed` are set, after any internal lock is
+released, and before the call returns. A later `Dismiss` emits nothing. A
+subscriber that joins after the dismissal receives the stored result at once,
+then completion. A failing subscriber follows the stream-fed route of chapter 03
+§3.6, and `Dismiss` returns normally. C# exposes the stream through the
+`IDismissalNotifyingModalVM<T>` extension interface and Swift through the
+`DismissalNotifyingModalVM` protocol, so existing implementers stay
+source-compatible. Rust exposes no separate member: a `ModalVm::completion().map`
+callback meets every rule above.
 
 ## 4. `NullDialogService`
 
@@ -211,4 +227,5 @@ of each ID.
 | `DIA-008`            | §8 `ConfirmationDecoratorCommand` integration |
 | `DIA-009`..`DIA-012` | §3 VM-backed modals                           |
 | `DIA-013`            | §2 contract surface                           |
+| `DIA-014`..`DIA-015` | §3 dismissal signal                           |
 | `DISP-004`           | §3 repeated modal disposal                    |

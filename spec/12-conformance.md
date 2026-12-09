@@ -5160,6 +5160,23 @@ resolves to `r` and the modal keeps `r` (first result wins, DIA-012)
 **When** `PickFileToOpen`, `PickFileToSave`, `Confirm`, and `Notify` are called
 **Then** they retain their existing names, parameters, and null-object return values
 
+### DIA-014 — The dismissal signal fires inside Dismiss — spec v3.30.0
+
+**Given** a modal VM with a subscriber on its dismissal signal
+**When** `Dismiss(r)` is called
+**Then** the subscriber receives `r` once, before `Dismiss` returns
+**And** during delivery `IsDismissed` is true and `Result` is `r`
+**And** the dismissal signal completes
+**And** a later `Dismiss` or `Dispose` delivers nothing
+**And** `Dispose` on an undismissed modal delivers `CancellationResult`
+
+### DIA-015 — Late and failing dismissal subscribers — spec v3.30.0
+
+**Given** a dismissed modal VM with result `r`
+**When** a subscriber joins the dismissal signal
+**Then** it receives `r` at once, then completion
+**And** with two subscribers before the dismissal, where the first fails, the second still receives `r` and `Dismiss` returns normally (Swift: subscribers cannot fail)
+
 ## 27. FORM — FormVM (chapter 20) — spec v2.1
 
 ### FORM-001 — Snapshot captured at construct
