@@ -4371,6 +4371,26 @@ item of that page is `Destructed`
 
 > Spec: `21-collections.md` §5.5 and §8, `06-composite-vm.md` §9, ADR-0305.
 
+### COL-086 — a page command is enabled by its predicate and re-evaluates on each page change
+
+**Given** a `PagedComposition` over 10 items with page size 3, its four page commands, and a recorder of each command's `CanExecuteChanged` event
+**When** the pager moves to the last page, then to the first page, then changes `PageSize` to 4, then delivers a source change that leaves 4 items, then (C#, Python and TypeScript) runs `Refresh()` after an unobserved source change that leaves 2 items, and then is disposed
+**Then** after each step, each command's `CanExecute` matches its predicate in chapter 21 §5.1: `CurrentPageIndex > 0` for the first and previous commands, and `CurrentPageIndex < PageCount - 1` for the next and last commands
+**And** `CanExecuteChanged` fires at least once after each step that changes `CurrentPageIndex` or `PageCount`
+**And** after `Dispose`, a read of each command returns a disposed command, and executing it changes no state and publishes nothing
+
+> Spec: `21-collections.md` §5.1, §5.6 and §8, ADR-0308. In Swift and Rust, the source change is a `setSource(_:)` or `set_source` call (§5.2).
+
+### COL-087 — Refresh re-reads an unobserved source, and a refresh after disposal changes nothing
+
+**Given** a `PagedComposition` over a factory source of 10 items with page size 3 and page index 3, and a recorder of the `PageCount`, `CurrentPageIndex` and `Items` notifications
+**When** the source shrinks to 4 items with no change signal, and then `Refresh()` runs (`refresh()` in Python and TypeScript)
+**Then** `PageCount` is 2, `CurrentPageIndex` is 1, and `Items` is the last page of the shrunk source
+**And** the notifications are `PageCount`, then `CurrentPageIndex`, then `Items`
+**And** after `Dispose`, a further `Refresh()` changes no state and publishes nothing
+
+> Spec: `21-collections.md` §5.2, §5.6 and §5.7, ADR-0308. In Swift and Rust, the same shrink is made in the stored copy with `setSource(_:)` or `set_source`, and the same notifications fire.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
 ### COL-078 — a token-paged load of an empty page publishes no Reset

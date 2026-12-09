@@ -381,6 +381,9 @@ major, the change rides in it.
 - **Swift**: `propertyChanged: AnyPublisher<String, Never>` (emits the changed property name)
 - **Rust**: a `PropertyChangedMessage` on the pager's `MessageHub` (`hub()`),
   with snake_case names, as Rust `TokenPagedComposition` does (ADR-0208)
+- **Refresh**: C#, Python and TypeScript `PagedComposition` have `Refresh()`/`refresh()`
+  for an unobserved live source. Swift and Rust page a stored copy and deliver a source
+  change with `setSource(_:)`/`set_source` (spec 21 §5.2, ADR-0308).
 - **Rationale**: C# implements the .NET-standard `INotifyPropertyChanged` contract
   required by XAML binding. Python/TS expose an Rx observable — same pattern as the
   `CollectionChanged` and `ServicedObservableCollection` observable divergences.
