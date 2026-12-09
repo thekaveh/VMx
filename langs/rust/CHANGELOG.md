@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `ReadOnlyObservableList::new` is public, so a consumer can wrap an `ObservableList` it owns in a read-only view (spec/21 §3.7, ADR-0313, `COL-093`, #1861). The view reads through to the list and stays attached to it, so create one view per list.
+
 - `ChangeSet<TKey>` collects keyed marks, `mark_added`, `mark_changed` and `mark_removed`, that coalesce per key until `take` returns them as a `ChangeSetDiff` with `added`, `changed` and `removed` lists in the set's order, and empties the set. A mark made after `take` belongs to the next take. `pending()` is a hot `ValueStream<()>` that emits when a mark makes the empty set non-empty, so a host can schedule one flush. `dispose` clears the set and completes `pending()`. The set is standalone and publishes nothing on a message hub (ADR-0309, spec 21 §10, `COL-088`..`COL-092`, #1658).
 
 - `PagedComposition` has four page commands: `move_to_first_page_command`, `move_to_previous_page_command`, `move_to_next_page_command` and `move_to_last_page_command`. Each returns a relay command, built on its first read and cached. The first and previous commands are enabled when `current_page_index > 0`, and the next and last commands when `current_page_index < page_count - 1`. They follow the pager's own `current_page_index` and `page_count` notifications through a private hub, never the hub passed to `with_hub`. `dispose` disposes the commands read so far, and a command read after dispose is inert. The `COL-087` test checks that a shrinking `set_source` clamps the index and publishes the refresh notifications; Rust adds no `refresh` method (ADR-0308, spec 21 §5.1, §5.2 and §5.6, `COL-086`, `COL-087`, #1628).

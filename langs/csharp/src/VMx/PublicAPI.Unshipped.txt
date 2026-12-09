@@ -9,6 +9,7 @@ VMx.Collections.ReadOnlyObservableList<T>.ItemAdded -> System.EventHandler<VMx.C
 VMx.Collections.ReadOnlyObservableList<T>.ItemRemoved -> System.EventHandler<VMx.Collections.ItemRemovedEventArgs<T>!>?
 VMx.Collections.ReadOnlyObservableList<T>.ItemReplaced -> System.EventHandler<VMx.Collections.ItemReplacedEventArgs<T>!>?
 VMx.Collections.ReadOnlyObservableList<T>.PropertyChanged -> System.ComponentModel.PropertyChangedEventHandler?
+VMx.Collections.ReadOnlyObservableList<T>.ReadOnlyObservableList(VMx.Collections.ObservableList<T>! source) -> void
 VMx.Collections.ReadOnlyObservableList<T>.Reset -> System.EventHandler?
 VMx.Collections.ReadOnlyObservableList<T>.this[int index].get -> T
 VMx.Composites.FilteredCompositeVM<VM>.CollectionChanged -> System.Collections.Specialized.NotifyCollectionChangedEventHandler?

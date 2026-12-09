@@ -2217,7 +2217,8 @@ impl<T: Clone + Send + 'static> Clone for ReadOnlyObservableList<T> {
 }
 
 impl<T: Clone + Send + 'static> ReadOnlyObservableList<T> {
-    fn new(list: ObservableList<T>) -> Self {
+    /// Creates a read-only view of `list` (spec/21 §3.7).
+    pub fn new(list: ObservableList<T>) -> Self {
         Self { list }
     }
 

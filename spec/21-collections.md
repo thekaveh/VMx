@@ -735,6 +735,17 @@ Inside an existing list batch, replacement only marks that batch dirty. It
 emits nothing immediately, and only the outermost batch exit emits the single
 Reset and cardinality-dependent `Count` notification defined in §3.5.
 
+### 3.7 Read-only facade
+
+`ReadOnlyObservableList<T>` (§4.2) is a live, read-only facade over one
+`ObservableList<T>`. A consumer MAY construct one over a list that it owns:
+`new ReadOnlyObservableList<T>(list)` in C#, `ReadOnlyObservableList(list)` in
+Python and Swift, `new ReadOnlyObservableList(list)` in TypeScript, and
+`ReadOnlyObservableList::new(list)` in Rust. A facade reads through to its
+source and stays attached to it for the source's lifetime. A view-model that
+exposes an owned list read-only SHOULD create one facade per list and return
+that facade on every read.
+
 ## 4. `ObservableDictionary`
 
 Per ADR-0025.
@@ -1348,7 +1359,7 @@ behavior of each ID.
 | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | `COL-001`..`COL-004`, `COL-048`..`COL-055`                                             | §2.1–§2.6 serviced observable collections (ADR-0024, ADR-0096, ADR-0097)                               |
 | `COL-056`..`COL-064`                                                                   | §2.7–§2.14 keyed serviced collection (ADR-0097, ADR-0214)                                              |
-| `COL-005`..`COL-009`, `COL-023`, `COL-040`..`COL-047`                                  | §3 `ObservableList<T>` (ADR-0026, ADR-0089)                                                            |
+| `COL-005`..`COL-009`, `COL-023`, `COL-040`..`COL-047`, `COL-093`                       | §3 `ObservableList<T>` (ADR-0026, ADR-0089)                                                            |
 | `COL-082`..`COL-083`                                                                   | §3 `ObservableList<T>` collection-changed stream and its failing-subscriber rule (ADR-0304)            |
 | `COL-010`..`COL-015`, `COL-022`, `COL-067`, `COL-068`, `COL-070`, `COL-071`            | §4 `ObservableDictionary` (ADR-0025, ADR-0177, ADR-0214)                                               |
 | `COL-016`..`COL-021`, `COL-031`, `COL-074`, `COL-076`, `COL-084`..`COL-087`            | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251, ADR-0271, ADR-0305, ADR-0308)                          |

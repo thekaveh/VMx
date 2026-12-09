@@ -257,6 +257,13 @@ dictionary. This was a source break in C#, TypeScript and Swift (ADR-0193,
 COL-070): code that edited a key view, or named its type as `ObservableList`,
 no longer compiles.
 
+A consumer can also wrap a list it owns in a read-only view of its own. Every
+flavor takes the owned list in its constructor: `new ReadOnlyObservableList<T>(list)`
+in C#, `ReadOnlyObservableList(list)` in Python and Swift,
+`new ReadOnlyObservableList(list)` in TypeScript, and
+`ReadOnlyObservableList::new(list)` in Rust. Create one view per list and return it
+on every read (spec chapter 21 §3.7, ADR-0313).
+
 ## 6.7.7. Serviced Mutation Contract
 
 The complete mutation surface is add, remove by value, remove by index,

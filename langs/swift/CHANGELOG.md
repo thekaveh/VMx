@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `ReadOnlyObservableList` has a public initializer, `ReadOnlyObservableList(_:)`, that wraps an `ObservableList` a consumer owns in a read-only view (spec/21 §3.7, ADR-0313, #1861). The view reads through to the list and stays attached to it, so create one view per list. The `COL-093` conformance test covers it.
+
 - `ChangeSet<Key>`: keyed added, changed and removed marks that coalesce until the host takes
   them. `markAdded(_:)`, `markChanged(_:)` and `markRemoved(_:)` record one mark for a key, and a
   key holds one pending kind by the table in spec/21 §10.1. `take()` returns a `ChangeSetDiff`
