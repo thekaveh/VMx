@@ -18,6 +18,14 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `ChangeSet<Key>`: keyed added, changed and removed marks that coalesce until the host takes
+  them. `markAdded(_:)`, `markChanged(_:)` and `markRemoved(_:)` record one mark for a key, and a
+  key holds one pending kind by the table in spec/21 §10.1. `take()` returns a `ChangeSetDiff`
+  with `added`, `changed` and `removed` lists in the set's order and empties the set, so a mark
+  made during a flush belongs to the next take. `pending` emits when a mark makes an empty set
+  non-empty. `dispose()` clears the set and completes `pending`; later marks do nothing
+  (ADR-0309, spec/21 §10, `COL-088`..`COL-092`, #1658).
+
 - `PagedComposition` page commands: `moveToFirstPageCommand`, `moveToPreviousPageCommand`,
   `moveToNextPageCommand` and `moveToLastPageCommand` are cached `RelayCommand` properties over the
   four page moves. The first and previous commands are enabled when `currentPageIndex > 0`; the
