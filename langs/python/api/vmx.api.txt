@@ -1680,6 +1680,7 @@ module vmx.notifications
     property opacity [get] -> float
     property property_changed [get] -> rx.Observable[str]
     property remaining_time [get] -> timedelta
+    static def without_expiry(notification: 'Notification', hub: 'INotificationHub', scheduler: 'SchedulerBase') -> 'NotificationVM'
   class NullNotificationHub(object)
     def __init__(self) -> 'None'
     property pending [get] -> Observable[list[Notification]]

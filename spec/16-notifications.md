@@ -222,6 +222,16 @@ notification with `NotificationReaction.Approve`. Manual `DismissCommand`
 invocation cancels the lifespan timer so the auto-fire path cannot
 double-resolve.
 
+A `NotificationVM` built with the no-expiry factory arms no lifespan timer and no
+decay tick, and never auto-dismisses. The factory takes the notification, the
+hub and the scheduler. Its `Lifespan` is the 60 s default, its `RemainingTime`
+equals `Lifespan`, and its `Opacity` is 1.0 at every read, before and after
+resolution or disposal. Its `DismissCommand` resolves the notification with
+`Approve`, and an observed hub resolution or disposal leaves both values
+unchanged. The factory is `NotificationVM.WithoutExpiry` in C#,
+`NotificationVM.without_expiry` in Python, `NotificationVM.withoutExpiry` in
+TypeScript and Swift, and `NotificationVm::without_expiry` in Rust (ADR-0320).
+
 `RemainingTime` stays within `[0, Lifespan]`. A clock that reads before the
 start instant counts as the start instant, so `RemainingTime` is then
 `Lifespan` and `Opacity` is 1.0. Every flavor keeps `Opacity` within
@@ -428,5 +438,6 @@ of each ID.
 | `NOTIF-023`                                        | §2.3 `Post`/`Resolve`/`Dispose` call-fed (ADR-0278)              |
 | `NOTIF-024`                                        | §2 cross-thread delivery wait (ADR-0280)                         |
 | `NOTIF-025`                                        | §6 change stream and tick interval (ADR-0316)                    |
+| `NOTIF-026`                                        | §6 no-expiry factory (ADR-0320)                                  |
 | `DISP-003`                                         | §2.4 hub disposal                                                |
 | `DISP-004`                                         | §6 and §7 repeated rendering-VM disposal                         |

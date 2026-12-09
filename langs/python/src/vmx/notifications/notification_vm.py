@@ -9,6 +9,7 @@ import logging
 import threading
 from collections.abc import Callable
 from datetime import timedelta
+from typing import ClassVar
 
 import reactivex as rx
 from reactivex import operators as ops
@@ -46,7 +47,8 @@ class NotificationVM:
 
     Auto-dismiss: when ``remaining_time`` reaches zero the VM resolves the
     notification with :attr:`NotificationReaction.APPROVE`.  Use
-    :class:`ConfirmationVM` if you want explicit user action instead.
+    :class:`ConfirmationVM` if you want explicit user action instead, or
+    :meth:`without_expiry` for a notification that stays until it is resolved.
 
     Change-notification (spec/16-notifications.md §6): :attr:`property_changed` emits property
     names so a binding view can repaint.  ``is_resolved`` always emits on
@@ -75,6 +77,9 @@ class NotificationVM:
         ``None`` (default) the two properties are poll-only.
     """
 
+    # False only for the VM that :meth:`without_expiry` builds: it arms no lifespan timer.
+    _expires: ClassVar[bool] = True
+
     def __init__(
         self,
         notification: Notification,
@@ -90,9 +95,9 @@ class NotificationVM:
         self._tick_interval: timedelta = (
             tick_interval if tick_interval is not None else timedelta(0)
         )
-        self._emits_decay_ticks: bool = self._tick_interval > timedelta(
-            0
-        ) and self._lifespan > timedelta(0)
+        self._emits_decay_ticks: bool = (
+            self._expires and self._tick_interval > timedelta(0) and self._lifespan > timedelta(0)
+        )
         self._start = scheduler.now
         # Guards the resolution claim, the expiry flag and disposal. The lock is never
         # held while the hub or a subscriber runs (ADR-0262).
@@ -135,8 +140,11 @@ class NotificationVM:
             ops.take(1),
         ).subscribe(on_next=lambda _: self._notify_external_resolve())
 
-        timer = scheduler.schedule_relative(self._lifespan, lambda sched, _state: self._expire())
-        self._hold_timer(timer)
+        if self._expires:
+            timer = scheduler.schedule_relative(
+                self._lifespan, lambda sched, _state: self._expire()
+            )
+            self._hold_timer(timer)
 
         # VMX-135: when a tick cadence is requested, periodically raise
         # property_changed for the decaying state so a bound view repaints the
@@ -144,6 +152,31 @@ class NotificationVM:
         # resolves, is disposed, or the decay completes (remaining_time hits 0).
         if self._emits_decay_ticks:
             self._schedule_decay_tick()
+
+    @staticmethod
+    def without_expiry(
+        notification: Notification,
+        hub: INotificationHub,
+        scheduler: SchedulerBase,
+    ) -> NotificationVM:
+        """Build a VM that never auto-dismisses and keeps full opacity (NOTIF-026).
+
+        The VM arms no lifespan timer and no decay tick. Its :attr:`lifespan` is the
+        60 s default, :attr:`remaining_time` equals it and :attr:`opacity` is 1.0 at
+        every read, also after resolution or disposal. The notification stays pending
+        until :attr:`dismiss_command` or the hub resolves it.
+
+        Parameters
+        ----------
+        notification:
+            The notification to render.
+        hub:
+            Hub used to resolve the notification.
+        scheduler:
+            Scheduler for time advancement; a :class:`~reactivex.testing.TestScheduler`
+            lets a test advance the clock past the default lifespan.
+        """
+        return _NoExpiryNotificationVM(notification, hub, scheduler)
 
     # ── Public properties ─────────────────────────────────────────────────────
 
@@ -246,8 +279,11 @@ class NotificationVM:
         Returns zero once the timer has fired, because a real timer can fire
         before the clock reaches expiry (ADR-0197). A clock that reads before the
         start instant counts as the start instant, so the result never exceeds the
-        lifespan (ADR-0262). Call with ``_lock`` held.
+        lifespan (ADR-0262). A VM that does not expire keeps the whole lifespan
+        (NOTIF-026). Call with ``_lock`` held.
         """
+        if not self._expires:
+            return self._lifespan
         if self._expired:
             return timedelta(0)
         elapsed = max(self._scheduler.now - self._start, timedelta(0))
@@ -415,3 +451,9 @@ class NotificationVM:
         if not self._try_claim_resolution():
             return
         self._raise_resolved_changes()
+
+
+class _NoExpiryNotificationVM(NotificationVM):
+    """The VM built by :meth:`NotificationVM.without_expiry`; not part of the public API."""
+
+    _expires: ClassVar[bool] = False

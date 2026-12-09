@@ -2014,3 +2014,76 @@ fn notif_025_change_stream_tick_interval_and_late_construction() {
         "NOTIF-025: a VM built after the hub resolved reports is_resolved() == true"
     );
 }
+
+/// NOTIF-026 — a no-expiry NotificationVM never auto-dismisses and keeps full opacity.
+#[test]
+fn notif_026_no_expiry_notification_vm_never_auto_dismisses() {
+    // Dismissed: still pending at 120 s, then resolved with the lifespan kept.
+    let scheduler = VirtualTimeScheduler::new();
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Notification, "sticky");
+    let vm = NotificationVm::without_expiry(notification.clone(), hub.clone(), scheduler.clone());
+    assert_eq!(vm.lifespan_ms(), 60_000);
+
+    scheduler.advance_by(Duration::from_secs(120));
+    assert!(
+        !vm.is_resolved(),
+        "NOTIF-026: a no-expiry VM is not resolved at 120 s"
+    );
+    assert_eq!(
+        hub.pending(),
+        vec![notification.clone()],
+        "NOTIF-026: the notification is still pending at 120 s"
+    );
+    assert_eq!(
+        vm.remaining_time_ms(),
+        60_000,
+        "NOTIF-026: remaining time equals the 60 s lifespan at 120 s"
+    );
+    assert_eq!(vm.opacity(), 1.0, "NOTIF-026: opacity is 1.0 at 120 s");
+
+    vm.dismiss_command().execute();
+    assert!(
+        vm.is_resolved(),
+        "NOTIF-026: DismissCommand resolves the VM"
+    );
+    assert_eq!(
+        hub.reaction(notification.id),
+        NotificationReaction::Approve,
+        "NOTIF-026: DismissCommand resolves the hub with Approve"
+    );
+    assert_eq!(
+        vm.remaining_time_ms(),
+        60_000,
+        "NOTIF-026: remaining time keeps the lifespan after resolution"
+    );
+    assert_eq!(
+        vm.opacity(),
+        1.0,
+        "NOTIF-026: opacity keeps 1.0 after resolution"
+    );
+
+    // Disposed: still pending after 120 s, and opacity stays 1.0.
+    let scheduler = VirtualTimeScheduler::new();
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Notification, "sticky disposed");
+    let disposed =
+        NotificationVm::without_expiry(notification.clone(), hub.clone(), scheduler.clone());
+    disposed.dispose();
+    scheduler.advance_by(Duration::from_secs(120));
+    assert_eq!(
+        hub.pending(),
+        vec![notification],
+        "NOTIF-026: disposal leaves the notification pending"
+    );
+    assert_eq!(
+        disposed.remaining_time_ms(),
+        60_000,
+        "NOTIF-026: remaining time keeps the lifespan after disposal"
+    );
+    assert_eq!(
+        disposed.opacity(),
+        1.0,
+        "NOTIF-026: opacity keeps 1.0 after disposal"
+    );
+}

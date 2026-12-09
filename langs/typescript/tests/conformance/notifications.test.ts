@@ -829,3 +829,43 @@ describe("NOTIF-025", () => {
     lateVm.dispose();
   });
 });
+
+describe("NOTIF-026", () => {
+  it("a no-expiry VM stays pending at full opacity past its lifespan until it is resolved", async () => {
+    const scheduler = new FakeScheduler();
+    const hub = new NotificationHub();
+    const notification = new Notification(NotificationType.Notification, "sticky");
+    const posted = hub.post(notification);
+    const sticky = NotificationVM.withoutExpiry(notification, hub, scheduler);
+
+    scheduler.advanceBy(120_000);
+    let pending: readonly Notification[] = [];
+    hub.pending.subscribe((list) => (pending = list)).unsubscribe();
+    expect(pending, "NOTIF-026: the notification is still pending after 120 s").toContain(
+      notification,
+    );
+    expect(sticky.isResolved, "NOTIF-026: IsResolved stays false").toBe(false);
+    expect(sticky.remainingMs, "NOTIF-026: RemainingTime equals Lifespan").toBe(60_000);
+    expect(sticky.opacity, "NOTIF-026: Opacity stays 1.0").toBe(1.0);
+
+    sticky.dismissCommand.execute();
+    await expect(posted).resolves.toBe(NotificationReaction.Approve);
+    expect(sticky.isResolved, "NOTIF-026: IsResolved is true after dismiss").toBe(true);
+    expect(sticky.remainingMs, "NOTIF-026: RemainingTime keeps Lifespan").toBe(60_000);
+    expect(sticky.opacity, "NOTIF-026: Opacity keeps 1.0").toBe(1.0);
+    sticky.dispose();
+  });
+
+  it("a disposed no-expiry VM keeps RemainingTime at Lifespan and Opacity at 1.0", () => {
+    const scheduler = new FakeScheduler();
+    const hub = new NotificationHub();
+    const notification = new Notification(NotificationType.Notification, "disposed");
+    void hub.post(notification);
+    const vm = NotificationVM.withoutExpiry(notification, hub, scheduler);
+
+    vm.dispose();
+    scheduler.advanceBy(120_000);
+    expect(vm.remainingMs, "NOTIF-026: RemainingTime keeps Lifespan after dispose").toBe(60_000);
+    expect(vm.opacity, "NOTIF-026: Opacity keeps 1.0 after dispose").toBe(1.0);
+  });
+});

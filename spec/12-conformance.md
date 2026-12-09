@@ -2433,6 +2433,19 @@ name, and nothing else
 
 > Spec: `16-notifications.md` §6, ADR-0316.
 
+### NOTIF-026 — A no-expiry `NotificationVM` never auto-dismisses and keeps full opacity — spec v3.30.0
+
+**Given** a posted notification and a `NotificationVM` built with the no-expiry
+factory over a virtual-time scheduler at time 0
+**When** the clock advances by 120 s
+**Then** the notification is still pending, `IsResolved` is false,
+`RemainingTime` equals `Lifespan` (60 s) and `Opacity` is 1.0
+**When** `DismissCommand` executes
+**Then** the hub resolves the notification with `Approve`, `IsResolved` is true,
+and `RemainingTime` and `Opacity` are still 60 s and 1.0
+
+> Spec: `16-notifications.md` §6, ADR-0320.
+
 ______________________________________________________________________
 
 ## 20. CompositeVM additions and SearchableState (`COMP-NNN`, `SRCH-NNN`)

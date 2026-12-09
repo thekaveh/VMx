@@ -1151,3 +1151,44 @@ async def test_NOTIF_025_change_stream_orders_resolution_and_decay_ticks() -> No
     assert late.is_resolved is True, "the VM resolves at lifespan expiry"
     late.dispose()
     late_hub.dispose()
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-026 — A no-expiry NotificationVM never auto-dismisses and keeps full opacity
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("NOTIF-026")
+async def test_NOTIF_026_no_expiry_vm_stays_pending_at_full_opacity() -> None:
+    """A without_expiry VM outlives its lifespan and reads Lifespan and 1.0 until resolved."""
+    hub = NotificationHub()
+    scheduler = TestScheduler()
+    notification = Notification(NotificationType.NOTIFICATION, "sticky")
+    posted = hub.post(notification)
+    sticky = NotificationVM.without_expiry(notification, hub, scheduler)
+
+    scheduler.advance_by(120)
+    snapshots: list[list[Notification]] = []
+    subscription = hub.pending.subscribe(snapshots.append)
+    assert snapshots[-1] == [notification], "the notification is still pending after 120 s"
+    subscription.dispose()
+    assert not sticky.is_resolved
+    assert sticky.remaining_time == timedelta(seconds=60)
+    assert sticky.opacity == pytest.approx(1.0)
+
+    sticky.dismiss_command.execute()
+    assert await posted == NotificationReaction.APPROVE
+    assert sticky.is_resolved
+    assert sticky.remaining_time == timedelta(seconds=60)
+    assert sticky.opacity == pytest.approx(1.0)
+    sticky.dispose()
+
+    disposed_scheduler = TestScheduler()
+    disposed = NotificationVM.without_expiry(
+        Notification(NotificationType.NOTIFICATION, "disposed"), hub, disposed_scheduler
+    )
+    disposed.dispose()
+    disposed_scheduler.advance_by(120)
+    assert disposed.remaining_time == timedelta(seconds=60)
+    assert disposed.opacity == pytest.approx(1.0)
+    hub.dispose()

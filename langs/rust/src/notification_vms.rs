@@ -32,7 +32,8 @@ struct NotificationShared {
     /// `scheduler.now()` at construction.
     start: Duration,
     lifespan_ms: u64,
-    /// The lifespan timer. Only a `NotificationVm` arms it (spec/16 §7).
+    expiry_kind: Expiry,
+    /// The lifespan timer. Only an `Expiry::AutoDismiss` VM arms it (spec/16 §7).
     expiry: DelayedTask,
     /// The decay tick that `with_tick_interval` arms. It stops at the first
     /// resolution or disposal.
@@ -52,13 +53,24 @@ struct NotificationFlags {
     kept_remaining_ms: Option<u64>,
 }
 
+/// How the lifespan of a notification ends (spec/16 §6, §7).
+enum Expiry {
+    /// The lifespan timer resolves the notification with `Approve`.
+    AutoDismiss,
+    /// The lifespan runs out but the notification stays pending (`ConfirmationVm`).
+    KeepPending,
+    /// No lifespan timer and no decay tick: the remaining time stays at the
+    /// lifespan (`NotificationVm::without_expiry`, NOTIF-026).
+    Never,
+}
+
 impl NotificationState {
     fn new(
         notification: Notification,
         hub: NotificationHub,
         scheduler: Arc<dyn Scheduler>,
         lifespan_ms: u64,
-        auto_dismiss: bool,
+        expiry: Expiry,
     ) -> Self {
         let start = scheduler.now();
         let state = Self {
@@ -72,6 +84,7 @@ impl NotificationState {
                 scheduler,
                 start,
                 lifespan_ms,
+                expiry_kind: expiry,
                 hub_subscription: Mutex::new(None),
             }),
         };
@@ -84,7 +97,7 @@ impl NotificationState {
         *lock(&state.shared.hub_subscription) = Some(subscription);
         // A notification resolved before construction stops the clock now.
         state.observe_hub_resolution();
-        if auto_dismiss {
+        if matches!(state.shared.expiry_kind, Expiry::AutoDismiss) {
             let expiring = Arc::downgrade(&state.shared);
             state
                 .shared
@@ -98,8 +111,12 @@ impl NotificationState {
         state
     }
 
-    /// Returns the remaining lifespan that the clock reads at `now`.
+    /// Returns the remaining lifespan that the clock reads at `now`. A VM that
+    /// never expires reads the whole lifespan at every instant.
     fn live_remaining_ms(&self, now: Duration) -> u64 {
+        if matches!(self.shared.expiry_kind, Expiry::Never) {
+            return self.shared.lifespan_ms;
+        }
         let elapsed = now.saturating_sub(self.shared.start).as_millis();
         let elapsed = u64::try_from(elapsed).unwrap_or(u64::MAX);
         self.shared.lifespan_ms.saturating_sub(elapsed)
@@ -114,9 +131,12 @@ impl NotificationState {
     }
 
     /// Arms the decay tick to fire `interval_ms` from now. An interval of 0,
-    /// or a lifespan of 0, arms nothing.
+    /// a lifespan of 0, or a VM that never expires arms nothing.
     fn start_ticks(&self, interval_ms: u64) {
-        if interval_ms == 0 || self.shared.lifespan_ms == 0 {
+        if interval_ms == 0
+            || self.shared.lifespan_ms == 0
+            || matches!(self.shared.expiry_kind, Expiry::Never)
+        {
             return;
         }
         let ticking = Arc::downgrade(&self.shared);
@@ -353,8 +373,59 @@ impl NotificationVm {
         scheduler: impl Scheduler,
         lifespan_ms: u64,
     ) -> Self {
-        let state =
-            NotificationState::new(notification, hub, Arc::new(scheduler), lifespan_ms, true);
+        let state = NotificationState::new(
+            notification,
+            hub,
+            Arc::new(scheduler),
+            lifespan_ms,
+            Expiry::AutoDismiss,
+        );
+        let dismiss_command = state.command(NotificationReaction::Approve);
+        Self {
+            state,
+            dismiss_command,
+        }
+    }
+
+    /// Creates a notification VM that never auto-dismisses, on `scheduler`.
+    ///
+    /// The VM arms no lifespan timer and no decay tick, so it stays pending
+    /// until the application or the user resolves it. Its lifespan is the
+    /// 60-second default, its remaining time stays at that lifespan, and its
+    /// opacity is `1.0` at every read, also after resolution or disposal
+    /// (spec/16 §6, NOTIF-026). [`with_tick_interval`](Self::with_tick_interval)
+    /// arms no tick on it.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use vmx::{NotificationHub, NotificationReaction, NotificationType, NotificationVm,
+    ///     VirtualTimeScheduler};
+    ///
+    /// let scheduler = VirtualTimeScheduler::new();
+    /// let hub = NotificationHub::new();
+    /// let notification = hub.post(NotificationType::Notification, "Sync paused");
+    /// let vm = NotificationVm::without_expiry(notification.clone(), hub.clone(),
+    ///     scheduler.clone());
+    ///
+    /// scheduler.advance_by(Duration::from_secs(120));
+    /// assert!(!vm.is_resolved());
+    /// assert_eq!(vm.remaining_time_ms(), 60_000);
+    /// assert_eq!(vm.opacity(), 1.0);
+    /// vm.dismiss();
+    /// assert_eq!(hub.reaction(notification.id), NotificationReaction::Approve);
+    /// ```
+    pub fn without_expiry(
+        notification: Notification,
+        hub: NotificationHub,
+        scheduler: impl Scheduler,
+    ) -> Self {
+        let state = NotificationState::new(
+            notification,
+            hub,
+            Arc::new(scheduler),
+            60_000,
+            Expiry::Never,
+        );
         let dismiss_command = state.command(NotificationReaction::Approve);
         Self {
             state,
@@ -494,8 +565,13 @@ impl ConfirmationVm {
         scheduler: impl Scheduler,
         lifespan_ms: u64,
     ) -> Self {
-        let state =
-            NotificationState::new(notification, hub, Arc::new(scheduler), lifespan_ms, false);
+        let state = NotificationState::new(
+            notification,
+            hub,
+            Arc::new(scheduler),
+            lifespan_ms,
+            Expiry::KeepPending,
+        );
         let notification_vm = NotificationVm {
             dismiss_command: state.command(NotificationReaction::Approve),
             state,
