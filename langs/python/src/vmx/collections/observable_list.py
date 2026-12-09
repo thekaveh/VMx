@@ -344,7 +344,8 @@ class ReadOnlyObservableList(Generic[T]):
     mutation methods. A consumer handed this view can observe the list but
     cannot mutate it — so it cannot desync state the owner maintains in lockstep.
     The view reads through to the live source, so it always reflects
-    the current contents.
+    the current contents. A view-model may wrap a list it owns; create one
+    facade per list (spec/21 §3.7).
     """
 
     __slots__ = ("_source",)

@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `ReadOnlyObservableList(source)` is documented as the public way for a consumer to wrap a list it owns in a read-only facade. Spec 21 §3.7 now documents the public constructor (#1861, `COL-093`, ADR-0313). Python's constructor is unchanged.
+
 - `GroupVM` gains `index`, slice indexing and `copy_to`; `CompositeVM` and `CompositeVMOf` gain `index_of`; `ForwardingCompositeVM` accepts a slice. All four container types now share one lookup surface (#1856).
 
 - `ChangeSet[K]` and `ChangeSetDiff[K]` collect keyed `mark_added`, `mark_changed` and `mark_removed` marks that coalesce per key until the host calls `take()` (ADR-0309, #1658, `COL-088`..`COL-092`, spec chapter 21 §10). Marks of one key combine by the table in §10.1, and a key that changes kind keeps its place in the set's order. `take()` returns `added`, `changed` and `removed` tuples and empties the set, so a mark made during a flush belongs to the next take. `pending` is a hot stream without replay that emits when a mark makes the set non-empty. `count` and `is_empty` read the set. `dispose()` clears the set and completes `pending`, and a later mark does nothing. Every member is safe from any thread. The set publishes nothing on a message hub.
