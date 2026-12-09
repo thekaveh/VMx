@@ -83,13 +83,24 @@ def log_stream_fed_failure(logger: logging.Logger, channel: str, msg: str, *args
     logger.exception(msg, *args, extra={"vmx_channel": channel})
 
 
-def isolated(source: Observable[T], logger: logging.Logger, channel: str) -> Observable[T]:
+def isolated(
+    source: Observable[T],
+    logger: logging.Logger,
+    channel: str,
+    *,
+    isolate_completion: bool = False,
+) -> Observable[T]:
     """Wrap each subscriber of *source* so that its failure is logged, not raised.
 
     This is the stream-fed route (spec/03 §3.6 rule 4), as in
     ``MessageHub.messages`` (``HUB-007``). The failure never reaches the
     upstream publisher, and the subscriber stays attached. The returned
     observable also hides the identity of *source*.
+
+    ``on_next`` failures are always isolated. ``on_completed`` failures are
+    isolated only when *isolate_completion* is true: spec/03 §3.6 rule 1 says
+    completion follows the same rule, and a channel that must reach every
+    subscriber on completion (``ModalVM.dismissed``, DIA-015) passes it.
     """
 
     def subscribe(
@@ -104,10 +115,21 @@ def isolated(source: Observable[T], logger: logging.Logger, channel: str) -> Obs
                     logger, channel, "%s subscriber raised; isolating per ADR-0191", channel
                 )
 
+        def on_completed() -> None:
+            if not isolate_completion:
+                observer.on_completed()
+                return
+            try:
+                observer.on_completed()
+            except Exception:
+                log_stream_fed_failure(
+                    logger, channel, "%s subscriber raised; isolating per ADR-0191", channel
+                )
+
         return source.subscribe(
             on_next=on_next,
             on_error=observer.on_error,
-            on_completed=observer.on_completed,
+            on_completed=on_completed,
             scheduler=scheduler,
         )
 

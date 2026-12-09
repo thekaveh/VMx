@@ -1092,6 +1092,7 @@ module vmx
     def __init__(self, cancellation_result: 'T') -> 'None'
     property cancellation_result [get] -> T
     def dismiss(self, result: 'T') -> 'None'
+    property dismissed [get] -> Observable[T]
     def dispose(self) -> 'None'
     property is_dismissed [get] -> bool
     property result [get] -> T | None

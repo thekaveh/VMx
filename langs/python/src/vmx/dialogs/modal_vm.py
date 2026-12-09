@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from typing import Generic, TypeVar, cast
 
+from reactivex import Observable
+from reactivex.subject import AsyncSubject
+
+from vmx._subscriber_failures import isolated
+
 T = TypeVar("T")
+
+_logger = logging.getLogger(__name__)
 
 
 def _complete_waiter(future: asyncio.Future[None]) -> None:
@@ -33,6 +41,9 @@ class ModalVM(Generic[T]):
     :meth:`dismiss` and :meth:`dispose` can run on any thread. The first result
     is claimed under a lock, and each waiter is woken on its own event loop
     (#1323).
+
+    :attr:`dismissed` emits the result once, inside :meth:`dismiss` and after
+    the state is set, then completes (DIA-014, DIA-015, ADR-0319).
     """
 
     def __init__(self, cancellation_result: T) -> None:
@@ -41,6 +52,7 @@ class ModalVM(Generic[T]):
         self._is_dismissed = False
         self._lock = threading.Lock()
         self._waiters: list[asyncio.Future[None]] = []
+        self._dismissed: AsyncSubject[T] = AsyncSubject()
 
     @property
     def cancellation_result(self) -> T:
@@ -57,6 +69,15 @@ class ModalVM(Generic[T]):
         """``True`` after dismissal or disposal."""
         return self._is_dismissed
 
+    @property
+    def dismissed(self) -> Observable[T]:
+        """One-shot dismissal signal: the result, then completion.
+
+        A subscriber that joins after the dismissal receives the stored result
+        at once. A failing subscriber is logged and isolated (ADR-0191).
+        """
+        return isolated(self._dismissed, _logger, "ModalVM.dismissed", isolate_completion=True)
+
     def dismiss(self, result: T) -> None:
         """Complete the modal with ``result``. Idempotent; the first result wins."""
         with self._lock:
@@ -65,6 +86,8 @@ class ModalVM(Generic[T]):
             self._result = result
             self._is_dismissed = True
             waiters, self._waiters = self._waiters, []
+        self._dismissed.on_next(result)
+        self._dismissed.on_completed()
         for waiter in waiters:
             _complete_waiter(waiter)
 
