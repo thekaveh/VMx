@@ -692,4 +692,17 @@ public class MessageHubTests
         completed.Should().BeTrue();
         error.Should().BeNull();
     }
+
+    [Fact]
+    public void Enabled_Development_Diagnostics_Bound_A_Cycle_In_Any_Build()
+    {
+        using var hub = new MessageHub(developmentDiagnostics: true);
+        using var subscription = hub.Messages.OfType<Stub>()
+            .Subscribe(message => hub.Send(new Stub(message.Tag)));
+
+        Action act = () => hub.Send(new Stub("cycle"));
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("*possible publish cycle involving: Stub*");
+    }
 }

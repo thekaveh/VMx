@@ -521,6 +521,14 @@ sends every message it receives back to the hub
 with `development_diagnostics=True`; TypeScript: a hub built with
 `developmentDiagnostics: true`. Swift reports through its diagnostic handler.)
 
+### HUB-015 — A hub with development diagnostics off delivers a long finite drain
+
+Per spec/03-messages.md §3.3 and ADR-0317.
+
+**Given** a hub built with development diagnostics off, and one subscriber
+**When** one batch sends 10,001 messages
+**Then** the subscriber receives all 10,001 messages, in any build configuration
+
 ______________________________________________________________________
 
 ## 5. Property change and selected-state subscription (`PROP-NNN`, `SUBV-NNN`)

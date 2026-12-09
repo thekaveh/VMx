@@ -425,4 +425,22 @@ final class MessageHubConformanceTests: XCTestCase {
         XCTAssertTrue(delivered.value)
         cancellable.cancel()
     }
+
+    /// HUB-015 — A hub with development diagnostics off delivers a long finite drain.
+    func testDisabledDevelopmentDiagnosticsDeliverALongFiniteDrain() throws {
+        let hub = MessageHub(developmentDiagnostics: false)
+        let recorder = Recorder()
+        let cancellable = hub.messages.sink { [recorder] _ in
+            recorder.entries.append("m")
+        }
+
+        try hub.batch {
+            for index in 0..<10_001 {
+                hub.send(makeMsg("\(index)"))
+            }
+        }
+
+        XCTAssertEqual(recorder.entries.count, 10_001, "HUB-015: every batched message delivered")
+        cancellable.cancel()
+    }
 }

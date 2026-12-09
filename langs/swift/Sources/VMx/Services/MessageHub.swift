@@ -87,12 +87,18 @@ extension MessageHubProtocol {
 /// Default Combine-backed `MessageHubProtocol`. Uses a
 /// `PassthroughSubject` for hot, multicast delivery.
 public final class MessageHub: TransactionalMessageHubProtocol {
-#if DEBUG
     private static let developmentDrainLimit = 10_000
+    /// The default for `developmentDiagnostics`: on in a DEBUG build only.
+#if DEBUG
+    private static let defaultDevelopmentDiagnostics = true
+#else
+    private static let defaultDevelopmentDiagnostics = false
 #endif
     private let subject = PassthroughSubject<any Message, Never>()
     private let gate = NSCondition()
     private let diagnosticHandler: ((MessageHubOverflowError) -> Void)?
+    /// Whether a drain applies the development drain bound (spec/03 §3.3).
+    private let developmentDiagnostics: Bool
     private var pending: [any Message] = []
     private var pendingHead = 0
     private var disposed = false
@@ -121,10 +127,24 @@ public final class MessageHub: TransactionalMessageHubProtocol {
 
     public init() {
         self.diagnosticHandler = nil
+        self.developmentDiagnostics = Self.defaultDevelopmentDiagnostics
     }
 
     public init(diagnosticHandler: @escaping (MessageHubOverflowError) -> Void) {
         self.diagnosticHandler = diagnosticHandler
+        self.developmentDiagnostics = Self.defaultDevelopmentDiagnostics
+    }
+
+    /// Creates a hub that applies the development drain bound when
+    /// `developmentDiagnostics` is true, in any build (spec/03 §3.3). With no
+    /// `diagnosticHandler`, an overflow calls `preconditionFailure`, which traps
+    /// in every build, so an explicit opt-in is never silent.
+    public init(
+        developmentDiagnostics: Bool,
+        diagnosticHandler: ((MessageHubOverflowError) -> Void)? = nil
+    ) {
+        self.diagnosticHandler = diagnosticHandler
+        self.developmentDiagnostics = developmentDiagnostics
     }
 
     public var messages: AnyPublisher<any Message, Never> {
@@ -262,10 +282,8 @@ public final class MessageHub: TransactionalMessageHubProtocol {
     }
 
     private func drain() {
-#if DEBUG
         var delivered = 0
         var messageTypes = Set<String>()
-#endif
 
         while true {
             var shouldComplete = false
@@ -315,11 +333,11 @@ public final class MessageHub: TransactionalMessageHubProtocol {
             let message = pending[pendingHead]
             pendingHead += 1
             gate.unlock()
-#if DEBUG
-            messageTypes.insert(String(describing: type(of: message)))
-#endif
+            if developmentDiagnostics {
+                messageTypes.insert(String(describing: type(of: message)))
+            }
             subject.send(message)
-#if DEBUG
+            guard developmentDiagnostics else { continue }
             delivered += 1
             gate.lock()
             if delivered >= Self.developmentDrainLimit && pendingHead < pending.count && !disposed {
@@ -340,12 +358,11 @@ public final class MessageHub: TransactionalMessageHubProtocol {
                 if let diagnosticHandler {
                     diagnosticHandler(diagnostic)
                 } else {
-                    assertionFailure(diagnostic.description)
+                    preconditionFailure(diagnostic.description)
                 }
                 return
             }
             gate.unlock()
-#endif
         }
     }
 

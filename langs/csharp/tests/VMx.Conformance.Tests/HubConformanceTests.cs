@@ -295,6 +295,21 @@ public class HubConformanceTests
 #endif
     }
 
+    [Fact, Trait("Conformance", "HUB-015")]
+    public void HUB_015_Disabled_Development_Diagnostics_Deliver_A_Long_Finite_Drain()
+    {
+        using var hub = new MessageHub(developmentDiagnostics: false);
+        var delivered = 0;
+        using var subscription = hub.Messages.Subscribe(_ => delivered++);
+
+        hub.Batch(() =>
+        {
+            for (var index = 0; index < 10_001; index++) hub.Send(new Stub("batch"));
+        });
+
+        delivered.Should().Be(10_001);
+    }
+
     private sealed class OrderingFixture
     {
         public List<Scenario> Scenarios { get; init; } = new();

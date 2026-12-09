@@ -12,8 +12,12 @@ namespace VMx.Services;
 public sealed class MessageHub : ITransactionalMessageHub, IDisposable
 {
 #if DEBUG
-    private const int DevelopmentDrainLimit = 10_000;
+    private const bool DefaultDevelopmentDiagnostics = true;
+#else
+    private const bool DefaultDevelopmentDiagnostics = false;
 #endif
+    private const int DevelopmentDrainLimit = 10_000;
+    private readonly bool _developmentDiagnostics;
     private readonly object _gate = new();
     private readonly Queue<IMessage> _pending = new();
     private readonly Subject<IMessage> _subject = new();
@@ -33,6 +37,28 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
     // borrowed scope records an edge to it. A borrower's own sends, batches
     // and disposal on this hub never wait (spec/03 §4.2, ADR-0172).
     private readonly Dictionary<int, int> _borrowers = new();
+
+    /// <summary>
+    /// Creates a hub that applies the development drain bound in a Debug build
+    /// and does not apply it in a Release build (spec/03 §3.3).
+    /// </summary>
+    public MessageHub() : this(DefaultDevelopmentDiagnostics)
+    {
+    }
+
+    /// <summary>
+    /// Creates a hub that applies the development drain bound when
+    /// <paramref name="developmentDiagnostics"/> is true, in any build, and
+    /// applies no bound when it is false (spec/03 §3.3).
+    /// </summary>
+    /// <remarks>
+    /// The bound is a cycle detector, not a limit. When it applies, a drain that
+    /// delivers 10,000 messages with messages still queued drops the queue and
+    /// throws an <see cref="InvalidOperationException"/> that names the message
+    /// types. Pass <c>false</c> for a hub that carries a long finite batch, such
+    /// as a map load, in a Debug build.
+    /// </remarks>
+    public MessageHub(bool developmentDiagnostics) => _developmentDiagnostics = developmentDiagnostics;
 
     /// <inheritdoc/>
     /// <remarks>
@@ -203,10 +229,8 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
     private void DrainQueue()
     {
         var caller = Environment.CurrentManagedThreadId;
-#if DEBUG
         var delivered = 0;
-        var messageTypes = new HashSet<string>(StringComparer.Ordinal);
-#endif
+        var messageTypes = _developmentDiagnostics ? new HashSet<string>(StringComparer.Ordinal) : null;
         while (true)
         {
             IMessage? message = null;
@@ -236,9 +260,7 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
             }
             if (shouldTerminateSubject) TerminateSubject();
             if (stopDraining) return;
-#if DEBUG
-            messageTypes.Add(message!.GetType().Name);
-#endif
+            messageTypes?.Add(message!.GetType().Name);
             try
             {
                 _subject.OnNext(message!);
@@ -249,7 +271,7 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
                 catch { /* preserve the original delivery failure */ }
                 throw;
             }
-#if DEBUG
+            if (messageTypes is null) continue;
             delivered++;
             lock (_gate)
             {
@@ -263,7 +285,6 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
                 $"{string.Join(", ", messageTypes.OrderBy(name => name, StringComparer.Ordinal))}");
             AbandonPending();
             throw cycleError;
-#endif
         }
     }
 

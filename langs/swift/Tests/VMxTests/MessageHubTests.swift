@@ -104,6 +104,20 @@ final class MessageHubTests: XCTestCase {
 #endif
     }
 
+    /// A hub built with development diagnostics on bounds a publish cycle in
+    /// any build configuration, and the diagnostic names the message type.
+    func testEnabledDevelopmentDiagnosticsBoundACycleInAnyBuild() {
+        var diagnostic: MessageHubOverflowError?
+        let hub = MessageHub(developmentDiagnostics: true) { diagnostic = $0 }
+        let cancellable = hub.messages.sink { message in hub.send(message) }
+
+        hub.send(msg("cycle"))
+
+        XCTAssertEqual(diagnostic?.limit, 10_000)
+        XCTAssertTrue(diagnostic?.messageTypes.contains("PropertyChangedMessage") == true)
+        cancellable.cancel()
+    }
+
     func testConcurrentProducerWaitsForBatchThenDeliversOnOwnThread() {
         let hub = MessageHub()
         let batchEntered = DispatchSemaphore(value: 0)

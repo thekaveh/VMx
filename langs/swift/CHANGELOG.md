@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `MessageHub(developmentDiagnostics:diagnosticHandler:)` sets the development drain bound per hub, in any build: `true` applies it, `false` never applies it. `MessageHub()` and `MessageHub(diagnosticHandler:)` keep the DEBUG default. The `HUB-015` conformance test covers a hub with diagnostics off delivering a 10,001-message batch (#2502).
+
 - `ReadOnlyObservableList` has a public initializer, `ReadOnlyObservableList(_:)`, that wraps an `ObservableList` a consumer owns in a read-only view (spec/21 §3.7, ADR-0313, #1861). The view reads through to the list and stays attached to it, so create one view per list. The `COL-093` conformance test covers it.
 
 - `ChangeSet<Key>`: keyed added, changed and removed marks that coalesce until the host takes
@@ -277,6 +279,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   predicate again (spec/06 §9, `COMP-061`, ADR-0307, #1631).
 
 ### Changed
+
+- An overflow of an enabled development drain bound with no `diagnosticHandler` calls `preconditionFailure`, so it traps in every build, not only DEBUG (#2502). A default DEBUG hub traps as before; a release hub has the bound off by default.
 
 - **Breaking:** `NotificationHubProtocol` gains the requirement `postWithoutWaiting(_:)`; a
   type outside VMx that conforms to the protocol must implement it (ADR-0300).

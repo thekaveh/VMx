@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- `new MessageHub(bool developmentDiagnostics)` sets the development drain bound per hub, in any build: `true` applies it and `false` applies none. `new MessageHub()` keeps the default, which applies it in a Debug build and not in a Release build (spec/03 §3.3, ADR-0317, #2502). A hub with the bound off delivers a finite batch of any length. `HUB-015` conformance test covers it.
+
 - `ReadOnlyObservableList<T>` has a public constructor, `new ReadOnlyObservableList<T>(list)`, that wraps an `ObservableList<T>` a consumer owns in a read-only facade (spec/21 §3.7, ADR-0313, #1861). The facade reads through to the list and stays attached to it, so create one facade per list. `COL-093` conformance test covers it.
 
 - `ChangeSet<TKey>` collects keyed added, changed and removed marks that coalesce until the host takes them (spec/21 §10, ADR-0309, #1658). `MarkAdded`, `MarkChanged` and `MarkRemoved` combine per key by the §10.1 table. `Take()` returns a `ChangeSetDiff<TKey>` with `Added`, `Changed` and `Removed` lists in the set's order, and empties the set, so a mark made after it belongs to the next take. `Pending` emits when a mark makes an empty set non-empty. `Dispose()` clears the set and completes `Pending`. Every member is safe from any thread. `COL-088` to `COL-092` conformance tests cover them, and a unit test covers four threads marking 1,000 distinct keys each.

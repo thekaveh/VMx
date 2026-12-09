@@ -166,7 +166,8 @@ a drain cycle has delivered 10,000 messages and messages are still pending, the
 hub abandons the pending queue and emits a loud overflow diagnostic that names
 the queued message types (ADR-0082 §2.4, `HUB-014`). This is a cycle detector,
 not a production limit: optimized/release configurations MUST disable or
-compile out the bound and continue the correctness-preserving iterative drain
+compile out the bound by default, unless a hub is built with development
+diagnostics on (below), and continue the correctness-preserving iterative drain
 without dropping a finite message sequence. The Swift flavor reports through its development
 diagnostic hook because its established `send` surface is non-throwing; the
 other flavors raise/panic idiomatically.
@@ -183,6 +184,12 @@ development build. A default run, with or without `-O`, is unbounded. A hub
 built with `development_diagnostics=True` enables the bound, and one built with
 `development_diagnostics=False` disables it, under any interpreter mode
 (ADR-0256).
+
+C#, Swift and Rust apply the bound in a development build by default (C#
+`DEBUG`, Swift `DEBUG`, Rust `debug_assertions`). A hub built with development
+diagnostics on applies the bound in any build, and one built with them off
+applies no bound in any build (ADR-0317). Swift traps, in every build, when an
+enabled bound overflows on a hub without a diagnostic handler.
 
 ### 3.4 Subscriber resilience
 
@@ -686,6 +693,7 @@ chapter 12 states the behavior of each ID.
 | `HUB-006`                       | §5 fixture (`fixtures/message-ordering.json`) |
 | `HUB-008`..`HUB-013`            | §3.3 hub transactions and re-entrant delivery |
 | `HUB-014`                       | §3.3 development drain bound (ADR-0268)       |
+| `HUB-015`                       | §3.3 per-hub development drain bound switch   |
 | `PROP-001`..`PROP-004`          | §2.1 `PropertyChangedMessage<TSender>`        |
 | `SUBV-001`..`SUBV-004`          | §7.4 `subscribeValue`                         |
 | `FWD-007`                       | §7.1, §7.2 sender rule and §7.4 (ADR-0233)    |
