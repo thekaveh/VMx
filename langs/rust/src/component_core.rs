@@ -144,6 +144,23 @@ impl<D: Dispatcher> ComponentCoreInner<D> {
     fn hook_waiters(&mut self) -> &mut usize {
         &mut self.hook_waiters
     }
+
+    /// The error of a construct, destruct or reconstruct once disposal has
+    /// started: the inline cascade closed hook admission, or the core is
+    /// `Disposed` (spec/02 §7.2, LIFE-021).
+    fn refusal_after_disposal(&self, operation: &'static str) -> Option<VmxError> {
+        (self.hook_admission_closed || self.status == ConstructionStatus::Disposed)
+            .then(|| invalid_transition(ConstructionStatus::Disposed, operation))
+    }
+
+    /// Starts a transition: bumps the generation, marks the core
+    /// transitioning and sets `transient`. Returns the new generation.
+    fn begin_transition(&mut self, transient: ConstructionStatus) -> u64 {
+        self.transition_generation = self.transition_generation.wrapping_add(1);
+        self.transitioning = true;
+        self.status = transient;
+        self.transition_generation
+    }
 }
 
 /// Admits `reconstruct` from `status` with the error the lifecycle core
@@ -479,14 +496,8 @@ impl<D: Dispatcher> ComponentCore<D> {
                 let mut inner = lock(&self.inner);
                 // The inline dispose cascade refuses the call first (spec/02
                 // §7.2).
-                if inner.status == ConstructionStatus::Disposed || inner.hook_admission_closed {
-                    return (
-                        Err(invalid_transition(
-                            ConstructionStatus::Disposed,
-                            "reconstruct",
-                        )),
-                        None,
-                    );
+                if let Some(error) = inner.refusal_after_disposal("reconstruct") {
+                    return (Err(error), None);
                 }
                 if inner.transitioning || inner.status != ConstructionStatus::Constructed {
                     return (
@@ -494,10 +505,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                         None,
                     );
                 }
-                inner.transition_generation = inner.transition_generation.wrapping_add(1);
-                let generation = inner.transition_generation;
-                inner.transitioning = true;
-                inner.status = ConstructionStatus::Destructing;
+                let generation = inner.begin_transition(ConstructionStatus::Destructing);
                 inner.active_hook_owner = Some(thread::current().id());
                 (
                     Ok((
@@ -699,14 +707,8 @@ impl<D: Dispatcher> ComponentCore<D> {
             let mut inner = lock(&self.inner);
             // The inline dispose cascade refuses the call before the
             // idempotent no-op (spec/02 §7.2).
-            if inner.hook_admission_closed || inner.status == ConstructionStatus::Disposed {
-                return (
-                    Err(invalid_transition(
-                        ConstructionStatus::Disposed,
-                        operation.name(),
-                    )),
-                    None,
-                );
+            if let Some(error) = inner.refusal_after_disposal(operation.name()) {
+                return (Err(error), None);
             }
             match (inner.status, operation) {
                 (ConstructionStatus::Constructed, LifecycleOperation::Construct)
@@ -734,10 +736,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                 LifecycleOperation::Destruct => ConstructionStatus::Destructed,
                 LifecycleOperation::Dispose => unreachable!(),
             };
-            inner.transition_generation = inner.transition_generation.wrapping_add(1);
-            let generation = inner.transition_generation;
-            inner.transitioning = true;
-            inner.status = transition_status;
+            let generation = inner.begin_transition(transition_status);
             let hook = match operation {
                 LifecycleOperation::Construct => inner.on_construct.clone(),
                 LifecycleOperation::Destruct => inner.on_destruct.clone(),
@@ -973,16 +972,10 @@ impl<D: Dispatcher> ComponentCore<D> {
                 // destruct fails as from Disposed, before the idempotent
                 // no-op, the legality check, and the concurrent-operation
                 // check (spec/02 §7.2, LIFE-021).
-                if operation != LifecycleOperation::Dispose
-                    && (inner.hook_admission_closed || inner.status == ConstructionStatus::Disposed)
-                {
-                    return (
-                        Err(invalid_transition(
-                            ConstructionStatus::Disposed,
-                            operation.name(),
-                        )),
-                        None,
-                    );
+                if operation != LifecycleOperation::Dispose {
+                    if let Some(error) = inner.refusal_after_disposal(operation.name()) {
+                        return (Err(error), None);
+                    }
                 }
                 match (inner.status, operation) {
                     // A sealed construct still publishing Constructed is in
@@ -1029,10 +1022,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                     LifecycleOperation::Destruct => ConstructionStatus::Destructed,
                     LifecycleOperation::Dispose => ConstructionStatus::Disposed,
                 };
-                inner.transition_generation = inner.transition_generation.wrapping_add(1);
-                let generation = inner.transition_generation;
-                inner.transitioning = true;
-                inner.status = transition_status;
+                let generation = inner.begin_transition(transition_status);
                 stale_settle = inner.child_settle.take();
                 if operation != LifecycleOperation::Dispose {
                     inner.active_hook_owner = Some(thread::current().id());
