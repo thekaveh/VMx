@@ -13,6 +13,7 @@ mod conformance {
     mod builder_population;
     mod builders;
     mod capabilities;
+    mod change_set;
     mod child_transition_helper;
     mod collection_changed_stream;
     mod collection_failing_local_subscriber;

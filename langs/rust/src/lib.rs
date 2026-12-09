@@ -258,6 +258,10 @@ pub use hierarchical::{
 };
 mod tree_selection;
 pub use tree_selection::TreeSelection;
+
+mod change_set;
+pub use change_set::{ChangeSet, ChangeSetDiff};
+
 /// Returns the embedded language-neutral lifecycle transition fixture.
 pub fn lifecycle_transition_fixture() -> &'static str {
     include_str!("fixtures/lifecycle-transitions.json")
