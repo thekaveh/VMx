@@ -1172,12 +1172,17 @@ module vmx
     property is_paging_enabled [get] -> bool
     property items [get] -> list[TVM]
     def move_to_first_page(self) -> 'None'
+    property move_to_first_page_command [get] -> RelayCommand
     def move_to_last_page(self) -> 'None'
+    property move_to_last_page_command [get] -> RelayCommand
     def move_to_next_page(self) -> 'None'
+    property move_to_next_page_command [get] -> RelayCommand
     def move_to_previous_page(self) -> 'None'
+    property move_to_previous_page_command [get] -> RelayCommand
     property on_property_changed [get] -> rx.Observable[str]
     property page_count [get] -> int
     property page_size [get/set] -> int
+    def refresh(self) -> 'None'
     property source [get] -> Iterable[TVM] | Callable[[], Iterable[TVM]]
   class ParameterizedCommand(typing.Protocol[-T])
     def can_execute(self, parameter: 'T | None' = None) -> 'bool'
