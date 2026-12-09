@@ -1092,3 +1092,8 @@ v3.30.0 also makes every concrete command notify once at disposal (ADR-0311, #18
 v3.30.0 also settles three C# shapes (ADR-0312, #1841). `RelayCommand<T>` passes `null` to its delegates when `T` is a `Nullable<V>` value type, such as `int?`, and still rejects it for a reference type, `string?` included (ADR-0009 §2.41). `ConfirmationDecoratorCommand.ExecuteAsync` makes its parameter optional, so `ExecuteAsync()` compiles as it does on `IAsyncCommand`. A cancelled `Present` dismisses the modal with its `cancellationResult` and completes with that result without throwing (chapter 19 §7, `DIA-007`). The spec version stays at 3.30.0.
 
 v3.30.0 also lets consumers construct a `ReadOnlyObservableList` over a list they own, in every flavor (ADR-0313, #1861, `COL-093`). C#, Swift and Rust make the source-taking constructor public, TypeScript drops its `@internal` tag, and Python does not change. The spec version stays at 3.30.0.
+
+v3.30.0 also records that the lifecycle transition helper is public in C#,
+Python and TypeScript only, keeps its operation a string, and makes Python read
+the lifecycle table from its package data only (ADR-0314, #1786). No conformance
+ID or public API changes.
