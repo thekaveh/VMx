@@ -284,6 +284,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
   notification once the command is inert, so a bound control shows the disabled
   state (spec/04 §10.2, ADR-0311, `CMD-025`, #1849).
 
+- The lifecycle transition table loads from the package data only (ADR-0314, #1786). A missing `vmx/lifecycle/_data/lifecycle-transitions.json` raises `FileNotFoundError`; the validator no longer searches parent directories for `spec/fixtures/`.
+
 ### Fixed
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).

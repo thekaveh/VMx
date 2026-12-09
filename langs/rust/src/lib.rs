@@ -263,6 +263,9 @@ mod change_set;
 pub use change_set::{ChangeSet, ChangeSetDiff};
 
 /// Returns the embedded language-neutral lifecycle transition fixture.
+///
+/// The runtime does not read this text: lifecycle methods decide legality in
+/// code, and the `LIFE-011` conformance test checks them against every row.
 pub fn lifecycle_transition_fixture() -> &'static str {
     include_str!("fixtures/lifecycle-transitions.json")
 }
