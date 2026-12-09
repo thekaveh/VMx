@@ -197,36 +197,6 @@ class NotesViewVM(
             self._inner.property_changed.subscribe(on_next=self._on_inner_property_changed)
         )
 
-        # Paging commands (wrap PagedComposition's methods for view binding).
-        self._move_to_first_page_command = self._own(
-            RelayCommand.builder()
-            .predicate(lambda: self.current_page_index > 0)
-            .task(self.move_to_first_page)
-            .triggers(self._self_subject)
-            .build()
-        )
-        self._move_to_previous_page_command = self._own(
-            RelayCommand.builder()
-            .predicate(lambda: self.current_page_index > 0)
-            .task(self.move_to_previous_page)
-            .triggers(self._self_subject)
-            .build()
-        )
-        self._move_to_next_page_command = self._own(
-            RelayCommand.builder()
-            .predicate(lambda: self.current_page_index < self.page_count - 1)
-            .task(self.move_to_next_page)
-            .triggers(self._self_subject)
-            .build()
-        )
-        self._move_to_last_page_command = self._own(
-            RelayCommand.builder()
-            .predicate(lambda: self.current_page_index < self.page_count - 1)
-            .task(self.move_to_last_page)
-            .triggers(self._self_subject)
-            .build()
-        )
-
     # ── Convenience hub accessor ───────────────────────────────────────────
     @property
     def hub(self) -> MessageHubProto[Message]:
@@ -376,21 +346,22 @@ class NotesViewVM(
     def move_to_last_page(self) -> None:
         self._paged.move_to_last_page()
 
+    # The pager owns these commands and disposes them with itself.
     @property
     def move_to_first_page_command(self) -> RelayCommand:
-        return self._move_to_first_page_command
+        return self._paged.move_to_first_page_command
 
     @property
     def move_to_previous_page_command(self) -> RelayCommand:
-        return self._move_to_previous_page_command
+        return self._paged.move_to_previous_page_command
 
     @property
     def move_to_next_page_command(self) -> RelayCommand:
-        return self._move_to_next_page_command
+        return self._paged.move_to_next_page_command
 
     @property
     def move_to_last_page_command(self) -> RelayCommand:
-        return self._move_to_last_page_command
+        return self._paged.move_to_last_page_command
 
     # ── Bind-to (async fetch) ──────────────────────────────────────────────
     async def bind_to_async(self, notebook_id: str) -> None:

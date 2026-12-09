@@ -52,7 +52,6 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
     private let _search: SearchableState<NoteVM>
     private let _filteredState: CurrentValueSubject<[NoteVM], Never>
     private let _pageLabelState: CurrentValueSubject<String, Never>
-    private let _pageCommandTrigger = PassthroughSubject<Void, Never>()
 
     private var _showStarredOnly: Bool = false
     private var _currentNotebookIsReadonly: Bool = false
@@ -66,10 +65,10 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
 
     // MARK: - Commands
 
-    public private(set) var moveToFirstPageCommand: RelayCommand
-    public private(set) var moveToPreviousPageCommand: RelayCommand
-    public private(set) var moveToNextPageCommand: RelayCommand
-    public private(set) var moveToLastPageCommand: RelayCommand
+    public var moveToFirstPageCommand: RelayCommand { _paged.moveToFirstPageCommand }
+    public var moveToPreviousPageCommand: RelayCommand { _paged.moveToPreviousPageCommand }
+    public var moveToNextPageCommand: RelayCommand { _paged.moveToNextPageCommand }
+    public var moveToLastPageCommand: RelayCommand { _paged.moveToLastPageCommand }
 
     public let isEmptyDerived: DerivedProperty<Bool>
     public let pageLabelDerived: DerivedProperty<String>
@@ -237,13 +236,6 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
             _pageLabelState.eraseToAnyPublisher()
         ) { $0 }
 
-        // Phase 1: placeholder commands (required before `super.init`).
-        let placeholder = RelayCommand(task: nil, predicate: nil, triggers: [])
-        moveToFirstPageCommand = placeholder
-        moveToPreviousPageCommand = placeholder
-        moveToNextPageCommand = placeholder
-        moveToLastPageCommand = placeholder
-
         super.init(name: name, hint: hint, hub: hub, dispatcher: dispatcher)
 
         owner.value = self
@@ -255,40 +247,6 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
         own { [isEmpty = isEmptyDerived] in isEmpty.dispose() }
         own { [pageLabel = pageLabelDerived] in pageLabel.dispose() }
 
-        // Phase 2: rewire commands with real self-capturing closures.
-        moveToFirstPageCommand = RelayCommand.builder()
-            .predicate({ [weak self] in
-                guard let self else { return false }
-                return self.currentPageIndex > 0
-            })
-            .task({ [weak self] in self?.moveToFirstPage() })
-            .triggers(_pageCommandTrigger.eraseToAnyPublisher())
-            .build()
-        moveToPreviousPageCommand = RelayCommand.builder()
-            .predicate({ [weak self] in
-                guard let self else { return false }
-                return self.currentPageIndex > 0
-            })
-            .task({ [weak self] in self?.moveToPreviousPage() })
-            .triggers(_pageCommandTrigger.eraseToAnyPublisher())
-            .build()
-        moveToNextPageCommand = RelayCommand.builder()
-            .predicate({ [weak self] in
-                guard let self else { return false }
-                return self.currentPageIndex < self.pageCount - 1
-            })
-            .task({ [weak self] in self?.moveToNextPage() })
-            .triggers(_pageCommandTrigger.eraseToAnyPublisher())
-            .build()
-        moveToLastPageCommand = RelayCommand.builder()
-            .predicate({ [weak self] in
-                guard let self else { return false }
-                return self.currentPageIndex < self.pageCount - 1
-            })
-            .task({ [weak self] in self?.moveToLastPage() })
-            .triggers(_pageCommandTrigger.eraseToAnyPublisher())
-            .build()
-
         // Re-broadcast PagedComposition property changes through our own INPC + hub
         // so subscribers bound to NotesViewVM (not the inner PagedComposition) see them.
         own(_paged.propertyChanged.sink { [weak self] propName in
@@ -299,7 +257,6 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
                 self._notifyPropertyChanged("pageLabel")
                 self._notifyPropertyChanged("visibleItems")
                 self._pageLabelState.send(self.pageLabel)
-                self._pageCommandTrigger.send(())
             }
         })
 
@@ -318,11 +275,6 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
         own(_search.filtered.sink { [weak self] _ in
             self?.refreshView()
         })
-
-        own { [moveToFirstPageCommand] in moveToFirstPageCommand.dispose() }
-        own { [moveToPreviousPageCommand] in moveToPreviousPageCommand.dispose() }
-        own { [moveToNextPageCommand] in moveToNextPageCommand.dispose() }
-        own { [moveToLastPageCommand] in moveToLastPageCommand.dispose() }
     }
 
     // MARK: - Public async operations
@@ -495,7 +447,6 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
     private func publishVisibleState() {
         _filteredState.send(_view.visible)
         _pageLabelState.send(pageLabel)
-        _pageCommandTrigger.send(())
 
         for propName in ["filteredItems", "isEmpty", "visibleItems", "pageLabel"] {
             _notifyPropertyChanged(propName)
