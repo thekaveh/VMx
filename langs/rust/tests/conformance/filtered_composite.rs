@@ -576,3 +576,41 @@ fn comp_060_comparer_breaks_score_ties_on_a_scored_view() {
         "the comparer breaks the score ties: r, q, s, p"
     );
 }
+
+/// COMP-061 — refresh reruns the predicate after an external flag changes
+#[test]
+fn comp_061_refresh_reruns_predicate_after_an_external_flag_changes() {
+    // The predicate reads a threshold that lives outside the source. Changing
+    // it sends no change until `refresh` reconciles current and notifies.
+    let threshold = Arc::new(Mutex::new(1));
+    let reader = Arc::clone(&threshold);
+    let source = source_with(&[1, 2, 3]);
+    let filtered = FilteredCompositeVm::with_cursor_policy(
+        source.clone(),
+        move |vm: &ComponentVm<i32>| vm.model() >= *reader.lock().unwrap(),
+        FilteredCursorPolicy::PreserveIfVisible,
+    );
+    filtered
+        .set_current(Some(source.items()[1].clone()))
+        .unwrap();
+    let (seen, _, _subscription) = record_changes(&filtered);
+
+    *threshold.lock().unwrap() = 3;
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "a flag change alone sends no change"
+    );
+
+    filtered.refresh();
+
+    assert_eq!(visible_models(&filtered), vec![3]);
+    assert!(
+        filtered.current().is_none(),
+        "PreserveIfVisible clears a current item that the refresh hides"
+    );
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![(vec![3], None)],
+        "refresh sends one change that carries the new state"
+    );
+}
