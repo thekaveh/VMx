@@ -11,15 +11,20 @@ from reactivex.scheduler import ImmediateScheduler
 from vmx import AsyncRelayCommand, ConstructionStatus, MessageHub, RxDispatcher
 from vmx.messages.protocols import Message
 from vmx.notifications import Notification, NotificationHub, NotificationType
+from vmx.services.dispatcher import Dispatcher
 
 from notes_showcase.models.in_memory_repository import InMemoryNoteRepository
 from notes_showcase.models.note_model import NoteModel
 from notes_showcase.models.seed import build_seed
+from notes_showcase.models.theme_model import DARK_PRESET
 from notes_showcase.viewmodels.dialog_service import IDialogService
-from notes_showcase.viewmodels.workspace_vm import WorkspaceVM
+from notes_showcase.viewmodels.theme_vm import ThemeVM
+from notes_showcase.viewmodels.workspace_vm import ThemeFactory, WorkspaceVM
 
 
-def _build(*, with_notification_hub: bool = True) -> WorkspaceVM:
+def _build(
+    *, with_notification_hub: bool = True, theme_factory: ThemeFactory | None = None
+) -> WorkspaceVM:
     repo = InMemoryNoteRepository(
         build_seed(),
         load_all_delay=0.0,
@@ -39,6 +44,8 @@ def _build(*, with_notification_hub: bool = True) -> WorkspaceVM:
     )
     if with_notification_hub:
         builder = builder.notification_hub(NotificationHub())
+    if theme_factory is not None:
+        builder = builder.theme_factory(theme_factory)
     return builder.build()
 
 
@@ -158,6 +165,36 @@ async def test_dispose_propagates_through_aggregate() -> None:
     await ws.construct_async()
     ws.dispose()
     assert ws.status == ConstructionStatus.DISPOSED
+
+
+def test_root_status_follows_construct_destruct_and_dispose() -> None:
+    ws = _build()
+    assert ws.status == ConstructionStatus.DESTRUCTED
+    ws.construct()
+    assert ws.status == ConstructionStatus.CONSTRUCTED
+    ws.destruct()
+    assert ws.status == ConstructionStatus.DESTRUCTED
+    ws.dispose()
+    assert ws.status == ConstructionStatus.DISPOSED
+
+
+def test_failed_theme_construct_rolls_the_root_back_to_destructed() -> None:
+    class _FailingThemeVM(ThemeVM):
+        def _on_construct(self) -> None:
+            raise RuntimeError("theme failed to construct")
+
+    def _failing_theme(hub: MessageHub[Message], dispatcher: Dispatcher) -> ThemeVM:
+        return _FailingThemeVM(
+            name="theme", hint="", initial=DARK_PRESET, hub=hub, dispatcher=dispatcher
+        )
+
+    ws = _build(theme_factory=_failing_theme)
+    with pytest.raises(RuntimeError, match="theme failed to construct"):
+        ws.construct()
+    # Only the root's status is asserted: spec/02 §6.1 does not undo the
+    # aggregate, which constructed before the theme failed.
+    assert ws.status == ConstructionStatus.DESTRUCTED
+    ws.dispose()
 
 
 def test_builder_requires_repository() -> None:

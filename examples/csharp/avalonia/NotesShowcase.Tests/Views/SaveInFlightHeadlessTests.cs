@@ -45,7 +45,7 @@ public sealed class SaveInFlightHeadlessTests
             .MessageHub(new MessageHub())
             .Dispatcher(new AvaloniaDispatcher())
             .Build();
-        var construct = workspace.ConstructAsync();
+        var construct = workspace.ConstructAndLoadAsync();
         var window = new MainWindow { DataContext = workspace };
         window.Show();
         window.UpdateLayout();
@@ -167,7 +167,7 @@ public sealed class SaveInFlightHeadlessTests
             .MessageHub(new MessageHub())
             .Dispatcher(new AvaloniaDispatcher())
             .Build();
-        var construct = workspace.ConstructAsync();
+        var construct = workspace.ConstructAndLoadAsync();
         var window = new MainWindow { DataContext = workspace };
         window.Show();
         window.UpdateLayout();

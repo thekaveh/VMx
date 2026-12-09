@@ -1,11 +1,12 @@
 /**
  * WorkspaceVM — root VM for the Notes Workspace.
  *
- * VMx-API adaptation (mirrors C# / Python flavors): instead of subclassing
- * `AggregateVM6`, this VM composes one and exposes `notebooksRoot`,
- * `notesView`, `noteForm`, `statusBar`, `notifications`, and
- * `capabilityActions` as direct accessors. Lifecycle delegates to the inner
- * aggregate — the cascade rules of ADR-0034 still apply, via composition.
+ * A component view-model (ADR-0162) that owns three members: the six-slot
+ * `AggregateVM6` (exposed as `notebooksRoot`, `notesView`, `noteForm`,
+ * `statusBar`, `notifications`, and `capabilityActions`), the `ThemeVM` seam,
+ * and `GlobalSearchVM`. It registers them with `ownMember` and transitions them
+ * with `_transitionChildren`, so the root's own status follows the cascade
+ * (spec/02 §6.1, §7.1). Its subscriptions and commands are released with `own`.
  *
  * Adds the toolbar commands (`newNotebookCommand`, `newNoteCommand`,
  * `exportCommand`) and a `focusedVM` derivation — a reactive projection of the
@@ -13,13 +14,15 @@
  * `focusedGetter` callback (see the builder wiring below), not through this
  * derivation.
  */
-import { BehaviorSubject, Subject, observeOn, type Subscription } from "rxjs";
+import { BehaviorSubject, Subject, observeOn } from "rxjs";
 import {
   AggregateVM6,
   AsyncRelayCommand,
+  ComponentVMBase,
   DerivedProperty,
   MessageHub,
   RxDispatcher,
+  ViewModelType,
   whenPropertyChanged,
   type ICommand,
   type IDispatcher,
@@ -47,10 +50,15 @@ import { ThemeVM } from "./themeVM.js";
 
 const SENTINEL = Symbol("not-set");
 
-export class WorkspaceVM {
+/** Builds the theme seam on the shared services. The default is a plain `ThemeVM`. */
+export type ThemeFactory = (hub: IMessageHub, dispatcher: IDispatcher) => ThemeVM;
+
+const defaultThemeFactory: ThemeFactory = (hub, dispatcher) =>
+  new ThemeVM({ name: "theme", hint: "", hub, dispatcher });
+
+export class WorkspaceVM extends ComponentVMBase {
   readonly #repo: INoteRepository;
   readonly #dialogService: IDialogService;
-  readonly #hub: IMessageHub;
   readonly #notificationHub: INotificationHub;
   readonly #notebooks: NotebooksRootVM;
   readonly #notesView: NotesViewVM;
@@ -77,11 +85,6 @@ export class WorkspaceVM {
   readonly #newNoteCommand: AsyncRelayCommand;
   readonly #exportCommand: AsyncRelayCommand;
 
-  // current-selection rebinding: rebind noteForm whenever notesView.current
-  // changes. The VM-level subscription is the single bridge — views set
-  // `notesView.current` and everything downstream flows from here.
-  readonly #currentNoteSubscription: Subscription;
-  readonly #savedNoteSubscription: Subscription;
   // Pushed whenever toolbar-command predicates may have flipped
   // (construct completes, notebook selection changes) — without a trigger
   // the commands' canExecuteChanged never fires and useCommand's disabled
@@ -100,10 +103,16 @@ export class WorkspaceVM {
     notificationHub: INotificationHub;
     hub: IMessageHub;
     dispatcher: IDispatcher;
+    themeFactory?: ThemeFactory;
   }) {
+    super({
+      name: opts.name,
+      hint: opts.hint,
+      hub: opts.hub,
+      dispatcher: opts.dispatcher,
+    });
     this.#repo = opts.repository;
     this.#dialogService = opts.dialogService;
-    this.#hub = opts.hub;
     this.#notificationHub = opts.notificationHub;
 
     this.#notebooks = NotebooksRootVM.builder()
@@ -166,47 +175,51 @@ export class WorkspaceVM {
       )
       .addNoteAction(() => this.#addNewNoteToCurrentAsync())
       .build();
-    this.#globalSearch = GlobalSearchVM.builder()
-      .name("global-search")
-      .services(opts.hub, opts.dispatcher)
-      .repository(opts.repository)
-      .pageSize(5)
-      .searchDebounceMs(150)
-      .build();
+    // Registration order is the dispose order (spec/02 §7.1): the theme seam,
+    // then global search, then the aggregate, as the hand-written cascade had it.
+    // VMX-129: the theme seam is workspace-owned and sits beside the aggregate.
+    const themeFactory = opts.themeFactory ?? defaultThemeFactory;
+    this.#theme = this.ownMember(themeFactory(opts.hub, opts.dispatcher));
+    this.#globalSearch = this.ownMember(
+      GlobalSearchVM.builder()
+        .name("global-search")
+        .services(opts.hub, opts.dispatcher)
+        .repository(opts.repository)
+        .pageSize(5)
+        .searchDebounceMs(150)
+        .build(),
+    );
 
-    this.#aggregate = AggregateVM6.builder<
-      NotebooksRootVM,
-      NotesViewVM,
-      NoteFormVM,
-      StatusBarVM,
-      NotificationsVM,
-      CapabilityActionsVM
-    >()
-      .name(opts.name)
-      .hint(opts.hint)
-      .services(opts.hub, opts.dispatcher)
-      .component1(() => this.#notebooks)
-      .component2(() => this.#notesView)
-      .component3(() => this.#noteForm)
-      .component4(() => this.#statusBar)
-      .component5(() => this.#notifications)
-      .component6(() => this.#capabilityActions)
-      .build();
-
-    // VMX-129: build the workspace-owned theme seam on the shared services.
-    this.#theme = new ThemeVM({
-      name: "theme",
-      hint: "",
-      hub: opts.hub,
-      dispatcher: opts.dispatcher,
-    });
+    this.#aggregate = this.ownMember(
+      AggregateVM6.builder<
+        NotebooksRootVM,
+        NotesViewVM,
+        NoteFormVM,
+        StatusBarVM,
+        NotificationsVM,
+        CapabilityActionsVM
+      >()
+        .name(opts.name)
+        .hint(opts.hint)
+        .services(opts.hub, opts.dispatcher)
+        .component1(() => this.#notebooks)
+        .component2(() => this.#notesView)
+        .component3(() => this.#noteForm)
+        .component4(() => this.#statusBar)
+        .component5(() => this.#notifications)
+        .component6(() => this.#capabilityActions)
+        .build(),
+    );
 
     this.#focusSubject = new BehaviorSubject<object | null>(null);
-    this.#focusedVMDerived = new DerivedProperty<object | null>(
-      this.#focusSubject.asObservable(),
-      null,
-      null,
+    this.#focusedVMDerived = this.own(
+      new DerivedProperty<object | null>(
+        this.#focusSubject.asObservable(),
+        null,
+        null,
+      ),
     );
+    this.own(() => this.#focusSubject.complete());
 
     // current-selection rebinding: subscribe to notesView "current" PropertyChanged
     // and rebind the note form. Captures locals so we don't reference
@@ -226,54 +239,68 @@ export class WorkspaceVM {
     // spec requires for PropertyChanged delivery (THR-001 parity).
     const notesViewRef = this.#notesView;
     const noteFormRef = this.#noteForm;
+    // The VM-level subscription is the single bridge — views set
+    // `notesView.current` and everything downstream flows from here.
     // VMX-017: the typed `whenPropertyChanged` hub helper replaces the
     // hand-rolled `filter(instanceof + sender === + propertyName)` filter.
-    this.#currentNoteSubscription = whenPropertyChanged(
-      notesViewRef.hub,
-      notesViewRef,
-      "current",
-    )
-      .pipe(observeOn(opts.dispatcher.foreground))
-      .subscribe(() => {
-        const current = notesViewRef.current;
-        if (current !== null) {
-          noteFormRef.bindTo(current.model);
-          this.setFocus(current);
-        } else {
-          noteFormRef.unbind();
-          this.setFocus(this.#notebooks.current);
-        }
-      });
+    this.own(
+      whenPropertyChanged(notesViewRef.hub, notesViewRef, "current")
+        .pipe(observeOn(opts.dispatcher.foreground))
+        .subscribe(() => {
+          const current = notesViewRef.current;
+          if (current !== null) {
+            noteFormRef.bindTo(current.model);
+            this.setFocus(current);
+          } else {
+            noteFormRef.unbind();
+            this.setFocus(this.#notebooks.current);
+          }
+        }),
+    );
 
     // Live-binding invariant: refresh the saved note's list row (title /
     // star were construction-time snapshots and went stale after every
     // save). Mirrors the Python flagship's on_saved → refresh_note wiring.
-    this.#savedNoteSubscription = this.#noteForm.onSaved
-      .pipe(observeOn(opts.dispatcher.foreground))
-      .subscribe((saved) => {
-        notesViewRef.refreshNote(saved);
-      });
+    this.own(
+      this.#noteForm.onSaved
+        .pipe(observeOn(opts.dispatcher.foreground))
+        .subscribe((saved) => {
+          notesViewRef.refreshNote(saved);
+        }),
+    );
 
-    this.#newNotebookCommand = AsyncRelayCommand.builder()
-      .predicate(() => this.isConstructed)
-      .task(async () => { await this.#notebooks.addNotebookAsync(null, "New Notebook"); })
-      .triggers(this.#commandTrigger)
-      .build();
-    this.#newNoteCommand = AsyncRelayCommand.builder()
-      .predicate(
-        () =>
-          this.isConstructed &&
-          this.#notebooks.current !== null &&
-          !this.#notesView.currentNotebookIsReadonly,
-      )
-      .task(async () => { await this.#addNewNoteToCurrentAsync(); })
-      .triggers(this.#commandTrigger)
-      .build();
-    this.#exportCommand = AsyncRelayCommand.builder()
-      .predicate(() => this.isConstructed)
-      .task(async () => { await this.#exportInternalAsync(); })
-      .triggers(this.#commandTrigger)
-      .build();
+    this.own(() => this.#commandTrigger.complete());
+    this.#newNotebookCommand = this.own(
+      AsyncRelayCommand.builder()
+        .predicate(() => this.isConstructed)
+        .task(async () => { await this.#notebooks.addNotebookAsync(null, "New Notebook"); })
+        .triggers(this.#commandTrigger)
+        .build(),
+    );
+    this.#newNoteCommand = this.own(
+      AsyncRelayCommand.builder()
+        .predicate(
+          () =>
+            this.isConstructed &&
+            this.#notebooks.current !== null &&
+            !this.#notesView.currentNotebookIsReadonly,
+        )
+        .task(async () => { await this.#addNewNoteToCurrentAsync(); })
+        .triggers(this.#commandTrigger)
+        .build(),
+    );
+    this.#exportCommand = this.own(
+      AsyncRelayCommand.builder()
+        .predicate(() => this.isConstructed)
+        .task(async () => { await this.#exportInternalAsync(); })
+        .triggers(this.#commandTrigger)
+        .build(),
+    );
+  }
+
+  /** The root's kind, as its members are component view-models. */
+  get type(): ViewModelType {
+    return ViewModelType.Component;
   }
 
   /**
@@ -358,14 +385,6 @@ export class WorkspaceVM {
     return this.#theme;
   }
 
-  get hub(): IMessageHub {
-    return this.#hub;
-  }
-
-  get isConstructed(): boolean {
-    return this.#aggregate.isConstructed;
-  }
-
   get newNotebookCommand(): ICommand {
     return this.#newNotebookCommand;
   }
@@ -394,20 +413,30 @@ export class WorkspaceVM {
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
-  construct(): void {
-    this.#aggregate.construct();
-    this.#theme.construct();
-    this.#globalSearch.construct();
+  /** Construct cascade: the aggregate, then the theme seam, then global search. */
+  protected override _onConstruct(): void {
+    super._onConstruct();
+    this._transitionChildren(
+      [this.#aggregate, this.#theme, this.#globalSearch],
+      true,
+    );
+  }
+
+  /** Destruct cascade: the reverse of construct, then the base destruct hook. */
+  protected override _onDestruct(): void {
+    this._transitionChildren(
+      [this.#theme, this.#globalSearch, this.#aggregate],
+      false,
+      () => super._onDestruct(),
+    );
   }
 
   /**
-   * Async construct: builds the aggregate, populates notebooks, sets the
+   * Async construct: constructs the members, populates notebooks, sets the
    * first root as current, and binds the notes view to it.
    */
   async constructAsync(): Promise<void> {
-    this.#aggregate.construct();
-    this.#theme.construct();
-    this.#globalSearch.construct();
+    this.construct();
     await this.#notebooks.populateAsync();
     const [first] = this.#notebooks.roots;
     if (first !== undefined) {
@@ -422,26 +451,6 @@ export class WorkspaceVM {
       await this.#noteForm.refreshTagSuggestionsAsync();
     }
     this.#commandTrigger.next();
-  }
-
-  destruct(): void {
-    this.#theme.destruct();
-    this.#globalSearch.destruct();
-    this.#aggregate.destruct();
-  }
-
-  dispose(): void {
-    this.#currentNoteSubscription.unsubscribe();
-    this.#savedNoteSubscription.unsubscribe();
-    this.#commandTrigger.complete();
-    this.#focusedVMDerived.dispose();
-    this.#focusSubject.complete();
-    this.#newNotebookCommand.dispose();
-    this.#newNoteCommand.dispose();
-    this.#exportCommand.dispose();
-    this.#theme.dispose();
-    this.#globalSearch.dispose();
-    this.#aggregate.dispose();
   }
 
   // ── Internal command implementations ──────────────────────────────────────
@@ -497,6 +506,7 @@ export class WorkspaceVMBuilder {
   #notificationHub: INotificationHub | null = null;
   #hub: IMessageHub | null = null;
   #dispatcher: IDispatcher | null = null;
+  #themeFactory: ThemeFactory | null = null;
 
   constructor(from?: WorkspaceVMBuilder) {
     if (from) {
@@ -507,6 +517,7 @@ export class WorkspaceVMBuilder {
       this.#notificationHub = from.#notificationHub;
       this.#hub = from.#hub;
       this.#dispatcher = from.#dispatcher;
+      this.#themeFactory = from.#themeFactory;
     }
   }
 
@@ -552,6 +563,13 @@ export class WorkspaceVMBuilder {
     return b;
   }
 
+  /** Replaces the default `ThemeVM` seam; tests use it to inject a failing theme. */
+  themeFactory(factory: ThemeFactory): WorkspaceVMBuilder {
+    const b = new WorkspaceVMBuilder(this);
+    b.#themeFactory = factory;
+    return b;
+  }
+
   build(): WorkspaceVM {
     if (this.#repo === SENTINEL) throw new Error("repository is required");
     return new WorkspaceVM({
@@ -562,6 +580,7 @@ export class WorkspaceVMBuilder {
       notificationHub: this.#notificationHub ?? new NotificationHub(),
       hub: this.#hub ?? new MessageHub(),
       dispatcher: this.#dispatcher ?? RxDispatcher.immediate(),
+      ...(this.#themeFactory !== null ? { themeFactory: this.#themeFactory } : {}),
     });
   }
 }

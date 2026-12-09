@@ -175,7 +175,7 @@ public sealed class SelectionStabilityHeadlessTests
             .Build();
         // Same ordering as the real App: start the async construct, bind the
         // window before it completes, then let it finish.
-        var construct = workspace.ConstructAsync();
+        var construct = workspace.ConstructAndLoadAsync();
         var window = new MainWindow { DataContext = workspace };
         window.Show();
         window.UpdateLayout();

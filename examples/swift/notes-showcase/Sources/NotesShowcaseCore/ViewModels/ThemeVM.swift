@@ -36,7 +36,7 @@ public enum ThemeError: Error, Equatable {
 ///
 /// Mirror of `ThemeVM` in the C# Avalonia flavor; follows Swift camelCase
 /// idiom per ADR-0006.
-public final class ThemeVM: ComponentVMBase {
+public class ThemeVM: ComponentVMBase {
 
     // ── Private state ──────────────────────────────────────────────────────
 
@@ -87,7 +87,7 @@ public final class ThemeVM: ComponentVMBase {
 
     // ── Init ───────────────────────────────────────────────────────────────
 
-    private init(
+    internal init(
         name: String,
         hint: String,
         initialModel: ThemeModel,
