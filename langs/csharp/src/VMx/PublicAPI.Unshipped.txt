@@ -43,3 +43,17 @@ VMx.Collections.PagedComposition<TVM>.MoveToLastPageCommand.get -> VMx.Commands.
 VMx.Collections.PagedComposition<TVM>.MoveToNextPageCommand.get -> VMx.Commands.RelayCommand!
 VMx.Collections.PagedComposition<TVM>.MoveToPreviousPageCommand.get -> VMx.Commands.RelayCommand!
 VMx.Collections.PagedComposition<TVM>.Refresh() -> void
+VMx.Collections.ChangeSet<TKey>
+VMx.Collections.ChangeSet<TKey>.ChangeSet() -> void
+VMx.Collections.ChangeSet<TKey>.Count.get -> int
+VMx.Collections.ChangeSet<TKey>.Dispose() -> void
+VMx.Collections.ChangeSet<TKey>.IsEmpty.get -> bool
+VMx.Collections.ChangeSet<TKey>.MarkAdded(TKey key) -> void
+VMx.Collections.ChangeSet<TKey>.MarkChanged(TKey key) -> void
+VMx.Collections.ChangeSet<TKey>.MarkRemoved(TKey key) -> void
+VMx.Collections.ChangeSet<TKey>.Pending.get -> System.IObservable<System.Reactive.Unit>!
+VMx.Collections.ChangeSet<TKey>.Take() -> VMx.Collections.ChangeSetDiff<TKey>!
+VMx.Collections.ChangeSetDiff<TKey>
+VMx.Collections.ChangeSetDiff<TKey>.Added.get -> System.Collections.Generic.IReadOnlyList<TKey>!
+VMx.Collections.ChangeSetDiff<TKey>.Changed.get -> System.Collections.Generic.IReadOnlyList<TKey>!
+VMx.Collections.ChangeSetDiff<TKey>.Removed.get -> System.Collections.Generic.IReadOnlyList<TKey>!
