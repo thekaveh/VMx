@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `ModalVM.dismissed` is a one-shot dismissal signal (ADR-0319, `DIA-014` and `DIA-015`, spec chapter 19 §3). It emits the result once inside `dismiss`, after the state is set and before `dismiss` returns, then completes. A `dispose()` on an undismissed modal emits the cancellation result. A later `dismiss` or `dispose` emits nothing. A late subscriber receives the stored result at once. A failing subscriber is logged and isolated (ADR-0191), and `dismiss` returns normally. A presenter can drop a dismissed modal from its stack in the same turn, without awaiting `wait_result`. Subclass conflict: `ModalVM` is open to subclassing, so a subclass that already declares `dismissed` now shadows the new property, and one that assigns `_dismissed` breaks `dismiss`. Rename that member before upgrading.
+
 - `ReadOnlyObservableList(source)` is documented as the public way for a consumer to wrap a list it owns in a read-only facade. Spec 21 §3.7 now documents the public constructor (#1861, `COL-093`, ADR-0313). Python's constructor is unchanged.
 
 - `GroupVM` gains `index`, slice indexing and `copy_to`; `CompositeVM` and `CompositeVMOf` gain `index_of`; `ForwardingCompositeVM` accepts a slice. All four container types now share one lookup surface (#1856).

@@ -563,3 +563,106 @@ fn null_dialog_service_exposes_existing_method_names() {
         .notify("Done", None, NotificationSeverity::Info)
         .wait();
 }
+
+/// Subscribes to the dismissal signal of `modal`, which Rust spells
+/// `completion().map` (ADR-0319), and records each result it delivers. The
+/// returned handle completes when delivery does.
+fn dismissal_signal(
+    modal: &ModalVm<&'static str>,
+) -> (Arc<Mutex<Vec<&'static str>>>, AsyncValue<()>) {
+    let deliveries = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&deliveries);
+    let signal = modal.completion().map(move |result| {
+        sink.lock().unwrap().push(result);
+    });
+    (deliveries, signal)
+}
+
+/// DIA-014 — The dismissal signal fires inside Dismiss, once, with the result set
+#[test]
+fn dismissal_signal_fires_inside_dismiss_with_state_set() {
+    let modal = ModalVm::new("cancel");
+    // The presenter's stack lists the modal until its dismissal signal removes it.
+    let stack = Arc::new(Mutex::new(vec![modal.clone()]));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let subscriber_modal = modal.clone();
+    let subscriber_stack = Arc::clone(&stack);
+    let subscriber_seen = Arc::clone(&seen);
+    drop(modal.completion().map(move |result| {
+        // Runs on this thread inside `dismiss`, after the state is set.
+        subscriber_seen.lock().unwrap().push((
+            result,
+            subscriber_modal.is_dismissed(),
+            subscriber_modal.result(),
+        ));
+        subscriber_stack
+            .lock()
+            .unwrap()
+            .retain(|open| !open.is_dismissed());
+    }));
+
+    modal.dismiss("accepted");
+
+    assert!(
+        stack.lock().unwrap().is_empty(),
+        "the presenter drops the modal before dismiss returns"
+    );
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![("accepted", true, Some("accepted"))]
+    );
+}
+
+/// DIA-014 — The signal completes after its one result, and a later Dismiss or Dispose delivers nothing
+#[test]
+fn dismissal_signal_completes_and_later_dismiss_or_dispose_delivers_nothing() {
+    let modal = ModalVm::new("cancel");
+    let (deliveries, signal) = dismissal_signal(&modal);
+
+    modal.dismiss("first");
+    modal.dismiss("second");
+    modal.dispose();
+
+    assert_eq!(*deliveries.lock().unwrap(), vec!["first"]);
+    assert_eq!(signal.try_get(), Some(()));
+}
+
+/// DIA-014 — Dispose on an undismissed modal delivers the cancellation result
+#[test]
+fn dispose_on_undismissed_modal_delivers_cancellation_result() {
+    let modal = ModalVm::new("cancel");
+    let (deliveries, _signal) = dismissal_signal(&modal);
+
+    modal.dispose();
+
+    assert_eq!(*deliveries.lock().unwrap(), vec!["cancel"]);
+    assert!(modal.is_dismissed());
+}
+
+/// DIA-015 — A subscriber that joins after the dismissal receives the stored result at once, then completion
+#[test]
+fn late_dismissal_subscriber_receives_stored_result_then_completion() {
+    let modal = ModalVm::new("cancel");
+    modal.dismiss("chosen");
+
+    let (deliveries, signal) = dismissal_signal(&modal);
+
+    assert_eq!(*deliveries.lock().unwrap(), vec!["chosen"]);
+    assert_eq!(signal.try_get(), Some(()));
+}
+
+/// DIA-015 — A failing dismissal subscriber does not stop the next one
+#[test]
+fn failing_dismissal_subscriber_does_not_stop_the_next_one() {
+    let modal = ModalVm::new("cancel");
+    let failing = modal
+        .completion()
+        .map(|_: &'static str| panic!("dismissal subscriber fails"));
+    let (deliveries, _signal) = dismissal_signal(&modal);
+
+    modal.dismiss("accepted");
+
+    assert_eq!(*deliveries.lock().unwrap(), vec!["accepted"]);
+    assert_eq!(modal.result(), Some("accepted"));
+    assert!(matches!(failing.try_result(), Some(Err(_))));
+}

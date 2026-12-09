@@ -1,13 +1,20 @@
+using System.Reactive.Subjects;
+using VMx.Internal;
+
 namespace VMx.Dialogs;
 
 /// <summary>
 /// Small base implementation for result-bearing VM-backed modals.
 /// </summary>
 /// <typeparam name="T">Modal result type.</typeparam>
-public sealed class ModalVM<T> : IModalVM<T>
+public sealed class ModalVM<T> : IDismissalNotifyingModalVM<T>
 {
     private readonly TaskCompletionSource<T> _completion =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // Replays the accepted result to a late subscriber. Emits once, inside Dismiss (ADR-0319).
+    private readonly AsyncSubject<T> _dismissed = new();
+    private readonly IsolatedObservable<T> _dismissedView;
 
     // Guards the claim: the first Dismiss to take the lock sets _result and _isDismissed.
     private readonly object _gate = new();
@@ -18,6 +25,7 @@ public sealed class ModalVM<T> : IModalVM<T>
     public ModalVM(T cancellationResult)
     {
         CancellationResult = cancellationResult;
+        _dismissedView = new IsolatedObservable<T>(_dismissed, captureCompletionFailures: true);
     }
 
     /// <inheritdoc/>
@@ -39,6 +47,9 @@ public sealed class ModalVM<T> : IModalVM<T>
     public Task<T> Completion => _completion.Task;
 
     /// <inheritdoc/>
+    public IObservable<T> Dismissed => _dismissedView;
+
+    /// <inheritdoc/>
     public void Dismiss(T result)
     {
         lock (_gate)
@@ -47,6 +58,11 @@ public sealed class ModalVM<T> : IModalVM<T>
             _result = result;
             _isDismissed = true;
         }
+        // Outside the lock, so a subscriber can read IsDismissed and Result, and a
+        // subscriber that throws is isolated (spec/03 §3.6, stream-fed route).
+        _dismissed.OnNext(result);
+        _dismissed.OnCompleted();
+        _ = _dismissedView.TakeCompletionFailure();
         _completion.TrySetResult(result);
     }
 

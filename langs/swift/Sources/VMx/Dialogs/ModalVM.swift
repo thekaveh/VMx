@@ -2,6 +2,7 @@
 // ModalVM — VM-backed modal result primitive.
 //
 
+import Combine
 import Foundation
 
 private enum BasicModalState<Result: Sendable> {
@@ -37,11 +38,30 @@ public protocol ModalVM: AnyObject {
     func waitResult() async -> Result
 }
 
+/// A `ModalVM` that also emits its dismissal to subscribers (ADR-0319).
+///
+/// Existing `ModalVM` implementers need no change: the signal is a refining
+/// protocol, not a requirement of `ModalVM`.
+public protocol DismissalNotifyingModalVM: ModalVM {
+    /// Emits the accepted result once, then completes. It emits inside
+    /// `dismiss(_:)` or `dispose()`, on the calling thread, after `result` and
+    /// `isDismissed` are set and before the call returns. A subscriber that joins
+    /// after the dismissal receives the stored result at once, then completion.
+    var dismissed: AnyPublisher<Result, Never> { get }
+}
+
 /// Small base implementation for result-bearing VM-backed modals.
-public final class BasicModalVM<Result: Sendable>: ModalVM {
+public final class BasicModalVM<Result: Sendable>: ModalVM, DismissalNotifyingModalVM {
     public let cancellationResult: Result
     private let lock = NSLock()
     private var state: BasicModalState<Result> = .pending([])
+    // Replays the stored result to late subscribers. Never completed: the
+    // per-subscriber `prefix(1)` completes each subscription instead.
+    private let dismissedSubject = CurrentValueSubject<Result?, Never>(nil)
+
+    public var dismissed: AnyPublisher<Result, Never> {
+        dismissedSubject.compactMap { $0 }.prefix(1).eraseToAnyPublisher()
+    }
 
     public var result: Result? {
         lock.withLock {
@@ -79,6 +99,7 @@ public final class BasicModalVM<Result: Sendable>: ModalVM {
             }
         }
         guard let continuations else { return }
+        dismissedSubject.send(result)
         for continuation in continuations {
             continuation.resume(returning: result)
         }

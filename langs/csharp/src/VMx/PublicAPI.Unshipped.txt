@@ -60,3 +60,6 @@ VMx.Collections.ChangeSetDiff<TKey>.Changed.get -> System.Collections.Generic.IR
 VMx.Collections.ChangeSetDiff<TKey>.Removed.get -> System.Collections.Generic.IReadOnlyList<TKey>!
 VMx.Commands.ConfirmationDecoratorCommand.ExecuteAsync(object? parameter = null) -> System.Threading.Tasks.Task!
 VMx.Services.MessageHub.MessageHub(bool developmentDiagnostics) -> void
+VMx.Dialogs.IDismissalNotifyingModalVM<T>
+VMx.Dialogs.IDismissalNotifyingModalVM<T>.Dismissed.get -> System.IObservable<T>!
+VMx.Dialogs.ModalVM<T>.Dismissed.get -> System.IObservable<T>!
