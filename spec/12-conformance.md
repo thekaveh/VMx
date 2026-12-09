@@ -4391,6 +4391,47 @@ item of that page is `Destructed`
 
 > Spec: `21-collections.md` §5.2, §5.6 and §5.7, ADR-0308. In Swift and Rust, the same shrink is made in the stored copy with `setSource(_:)` or `set_source`, and the same notifications fire.
 
+### COL-088 — change-set marks coalesce per key
+
+**Given** an empty `ChangeSet`
+**When** keys get these marks: a (added, changed), b (added, removed), c (removed, added), d (changed, removed), e (removed, changed), f (changed, added), then b (added)
+**Then** `Count` is 6 and `Take()` returns `Added` [a, b], `Changed` [c, f] and `Removed` [d, e]
+
+> Spec: `21-collections.md` §10.1 and §8, ADR-0309.
+
+### COL-089 — `Take` returns the set's order and empties the set
+
+**Given** a `ChangeSet` with keys marked changed in the order x, y, z, then x marked removed
+**When** `Take()` runs twice
+**Then** the first take returns `Changed` [y, z] and `Removed` [x], `IsEmpty` is then true, and the second take returns three empty lists
+
+> Spec: `21-collections.md` §10.2 and §8, ADR-0309.
+
+### COL-090 — `Pending` emits once per empty-to-non-empty mark
+
+**Given** a subscriber to `Pending`
+**When** keys 1, 2 and 1 are marked changed, `Take()` runs, and key 3 is marked changed
+**Then** the subscriber saw two emissions, one at the first mark and one at the last
+**And** a subscriber added after an emission receives no replay
+
+> Spec: `21-collections.md` §10.3 and §8, ADR-0309.
+
+### COL-091 — a mark made during a flush belongs to the next take
+
+**Given** a `Pending` subscriber that calls `Take()` and records the result, and on its first call then marks key b changed
+**When** key a is marked changed
+**Then** the recorded takes are `Changed` [a], then `Changed` [b]
+
+> Spec: `21-collections.md` §10.2 and §8, ADR-0309.
+
+### COL-092 — disposal clears the set and completes `Pending`
+
+**Given** a `ChangeSet` with one pending key and a `Pending` subscriber
+**When** `Dispose()` runs twice and a key is then marked
+**Then** `Pending` completed once and emitted nothing more, `Count` is 0, and `Take()` returns three empty lists
+
+> Spec: `21-collections.md` §10.4 and §8, ADR-0309.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
 ### COL-078 — a token-paged load of an empty page publishes no Reset

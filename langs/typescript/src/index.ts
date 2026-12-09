@@ -65,6 +65,7 @@ export {
   type ItemReplacedEvent,
 } from "./collections/observableList.js";
 export { ReadOnlyObservableList } from "./collections/readOnlyObservableList.js";
+export { ChangeSet, type ChangeSetDiff } from "./collections/changeSet.js";
 export {
   ObservableDictionary,
   type DictionaryEntry,
