@@ -101,6 +101,12 @@ ITransactionalMessageHub : IMessageHub:
     Batch(transaction) : void
 ```
 
+Rust has no message-hub trait: view-models and builders take the concrete
+`MessageHub` (ADR-0318). A Rust consumer does not substitute its own hub
+implementation; it records messages with `MessageHub::record` and observes or
+forwards them with `subscribe`. The custom implementations that §3.3 mentions
+exist in C#, Python, TypeScript and Swift.
+
 ### 3.1 Hot stream semantics
 
 The hub is a **hot** stream (Rx in C#, Python, and TypeScript; Combine in

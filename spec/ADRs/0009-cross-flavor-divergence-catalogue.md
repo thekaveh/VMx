@@ -1,6 +1,6 @@
 # ADR 0009 — Cross-flavor divergence catalogue
 
-**Status:** Accepted (2026-05-23; clarified by ADR-0120, ADR-0121, ADR-0231, ADR-0312, ADR-0314, ADR-0316)
+**Status:** Accepted (2026-05-23; clarified by ADR-0120, ADR-0121, ADR-0231, ADR-0312, ADR-0314, ADR-0316, ADR-0318)
 **Spec version:** introduced in 1.1.0
 
 ## 1. Context
@@ -32,7 +32,7 @@ ADR-0006 and require no further action:
 | Lifecycle helper name                                          | `LifecycleTransitionValidator.Require`                                                 | `vmx.lifecycle.require`                                                                     | `requireTransition`                                                      | `require` is a reserved global in CommonJS contexts in TS. Swift keeps its table internal and Rust exports only `lifecycle_transition_fixture()`; both enforce the same table, which `LIFE-011` checks (ADR-0314).                                                                                                      |
 | `CollectionChanged` event shape                                | `event NotifyCollectionChangedEventHandler`                                            | `Observable[CollectionChangedEvent]`                                                        | `Observable<CollectionChangedEvent>`                                     | C# binds to WPF/MAUI/Avalonia which expect the BCL contract.                                                                                                                                                                                                                                                            |
 | `CollectionChangedEvent` record                                | BCL `NotifyCollectionChangedEventArgs`                                                 | `vmx.collections.CollectionChangedEvent`                                                    | `CollectionChangedEvent`                                                 | Same reason as above; C# defers to the BCL payload.                                                                                                                                                                                                                                                                     |
-| `MessageHub` parameterisation                                  | `IMessageHub.Send<TMessage>` (per-call generic)                                        | `MessageHub[Message]` (class-generic; bare `MessageHub` means this, ADR-0231)               | `send(message: IMessage)` (no generic)                                   | Each shape is the most idiomatic for its language's type system.                                                                                                                                                                                                                                                        |
+| `MessageHub` parameterisation                                  | `IMessageHub.Send<TMessage>` (per-call generic)                                        | `MessageHub[Message]` (class-generic; bare `MessageHub` means this, ADR-0231)               | `send(message: IMessage)` (no generic)                                   | Each shape is the most idiomatic for its language's type system. Rust takes the concrete `MessageHub` struct and has no hub trait (ADR-0318); a test records with `MessageHub::record`, and a consumer observes or forwards with `subscribe`.                                                                           |
 | Container batch API (`CompositeVM` / `GroupVM`)                | `BatchUpdate(): IDisposable`                                                           | `batch_update()` context-manager (`BatchUpdateHandle`)                                      | `batchUpdate(): BatchUpdateHandle`                                       | C#, Python, and TypeScript return idempotent handles; Swift returns an explicit-dispose handle per ADR-0060; Rust uses `batch_update(callback)` so scope ownership remains expressible without a borrowed handle. All forms preserve the same nesting, suppression, and normal outermost-reset behavior.                |
 | `ObservableList` batch API                                     | `BatchUpdate(): IDisposable`                                                           | `batch_update()` context-manager                                                            | `withBatch(callback: () => void): void`                                  | TypeScript and Swift use `withBatch(callback)`; Rust uses `batch_update(callback)`. These callback scopes are idiomatic forms of the same nested suppression and outermost-reset contract.                                                                                                                              |
 | Async lifecycle methods                                        | `ConstructAsync()` etc. ship on `IComponentVM`                                         | Not provided                                                                                | Not provided                                                             | See ADR-0008 — TAP is .NET-specific affordance.                                                                                                                                                                                                                                                                         |
@@ -759,6 +759,19 @@ Rust give their containers none.
 - **Reason**: the members follow each host language's list protocol
   (ADR-0006). No spec chapter names a lookup member, and the issue records no
   consumer evidence for one in the other three flavors.
+
+### 2.43 Rust concrete message hub (ADR-0318)
+
+- **C#, Python, TypeScript and Swift**: view-models and builders take a
+  message-hub contract (`IMessageHub`, `MessageHubProto`, `IMessageHub`,
+  `MessageHubProtocol`) and accept any implementation of it.
+- **Rust**: view-models and builders take the concrete `MessageHub` struct, and
+  Rust has no hub trait. A test records messages with `MessageHub::record`; a
+  consumer observes or forwards them with `subscribe`,
+  `subscribe_with_completion` or `subscribe_value`.
+- **Reason**: a hub type parameter would reach every public signature that
+  names `MessageHub`, and the closed `Message` enum leaves a custom hub nothing
+  to carry (ADR-0318).
 
 ## 3. Rationale
 

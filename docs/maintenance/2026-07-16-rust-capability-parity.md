@@ -70,6 +70,16 @@ Rust has no subclassing, so `HierarchicalVm<M, N = ()>` takes a node-data type
 follows the same node type. The Rust `HIER-001` test builds a three-level tree
 of a consumer node-data type and reads it from each accessor.
 
+### 12.2.3. Concrete Message Hub Is An Accepted Idiom
+
+Rust has no message-hub trait. View-models and builders take the concrete
+`MessageHub`, where the other four flavors accept any implementation of their
+hub contract (ADR-0318, #1845). A test records messages with
+`MessageHub::record` (ADR-0141); a consumer observes or forwards them with
+`subscribe`, `subscribe_with_completion` or `subscribe_value`, and marshals
+delivery through the `Dispatcher` trait. `Message` is a closed enum, so a
+custom hub could carry nothing more.
+
 ## 12.3. Capability And Reusable-State Closure
 
 ### 12.3.1. Selection And Expansion Opt-In (CAP-020)
@@ -337,10 +347,10 @@ recorded in §12.3 and §12.4 is resolved and backed by focused Rust tests. Rust
 is both catalog-complete and aligned with the canonical public concepts and
 observable behavior covered by this review.
 
-The ADR-0120 sender representation in §12.2.1 and the ADR-0202 node-data
-parameter in §12.2.2 are the intentional flavor-specific shapes in this
-ledger. The §12.5 editorial note applies to all five flavors and is not a
-parity backlog. §12.7 to §12.17 record the items and differences found
+The ADR-0120 sender representation in §12.2.1, the ADR-0202 node-data
+parameter in §12.2.2 and the ADR-0318 concrete message hub in §12.2.3 are the
+intentional flavor-specific shapes in this ledger. The §12.5 editorial note
+applies to all five flavors and is not a parity backlog. §12.7 to §12.17 record the items and differences found
 after closure; §12.8 to §12.13 are now closed or resolved, §12.7 is a
 recorded difference, §12.14 is closed (ADR-0227), §12.15 is closed
 (ADR-0259), §12.16 is closed (#1603), and §12.17 is resolved (ADR-0315).

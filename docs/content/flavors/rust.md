@@ -25,8 +25,9 @@ Rust is the fifth VMx source flavor. It lives under `langs/rust/` as the
     The ledger's section "Recorded Difference: Background Child Settle" has the
     details.
   - Retained idioms: message sender identity uses the `sender_id` and
-    `sender_name` fields (ADR-0120), and `HierarchicalVm<M, N>` takes node data
-    in place of a subclass (ADR-0202).
+    `sender_name` fields (ADR-0120), `HierarchicalVm<M, N>` takes node data
+    in place of a subclass (ADR-0202), and view-models take the concrete
+    `MessageHub`, with no hub trait (ADR-0318).
   - The [Rust parity ledger](../../maintenance/2026-07-16-rust-capability-parity.md)
     records the evidence and the closed items.
 
