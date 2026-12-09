@@ -4,7 +4,8 @@ use vmx::{
     AggregateVm6, ComponentVm, CompositeVm, ConfirmationVm, DecoratorCommand, DiscriminatorVm,
     FilteredCompositeVm, FormVm, MessageHub, Notification, NotificationHub, NotificationReaction,
     NotificationType, NotificationVm, NullDispatcher, PagedComposition, RelayCommand, Scheduler,
-    SearchableState, SystemScheduler, TokenPagedComposition, VmNode, VmxError, VmxResult, NO_HOOK,
+    SearchableState, SystemScheduler, TokenPagedComposition, ValueStream, ValueSubscription,
+    VmNode, VmxError, VmxResult, NO_HOOK,
 };
 
 const PAGE_SIZE: usize = 2;
@@ -748,6 +749,14 @@ impl NotificationEntry {
         }
     }
 
+    /// The property names that the entry's VM sends as they change.
+    pub fn property_changes(&self) -> ValueStream<&'static str> {
+        match self {
+            Self::Timed(vm) => vm.property_changes(),
+            Self::Confirmation(vm) => vm.property_changes(),
+        }
+    }
+
     pub fn dismiss_command(&self) -> RelayCommand {
         match self {
             Self::Timed(vm) => vm.dismiss_command(),
@@ -797,6 +806,9 @@ pub struct NotificationsVm {
     /// tests.
     scheduler: Arc<dyn Scheduler>,
     entries: Arc<Mutex<NotificationEntries>>,
+    /// One subscription per entry to its property changes, keyed by the
+    /// notification id. Dropping a subscription unsubscribes it.
+    watchers: Arc<Mutex<Vec<(u64, ValueSubscription)>>>,
 }
 
 impl NotificationsVm {
@@ -806,9 +818,11 @@ impl NotificationsVm {
             hub: NotificationHub::new(),
             scheduler,
             entries: Arc::new(Mutex::new(NotificationEntries::default())),
+            watchers: Arc::new(Mutex::new(Vec::new())),
         };
         let entries = vm.entries.clone();
         let notification_hub = vm.hub.clone();
+        let watchers = vm.watchers.clone();
         vm.core.own(move || {
             let remaining = {
                 let mut entries = lock(&entries);
@@ -818,6 +832,10 @@ impl NotificationsVm {
             for entry in remaining {
                 entry.dispose();
             }
+            // The entries are gone, so their watchers go too. The lock is
+            // released before the subscriptions are dropped.
+            let removed = std::mem::take(&mut *lock(&watchers));
+            drop(removed);
             notification_hub.dispose();
         });
         vm
@@ -832,7 +850,7 @@ impl NotificationsVm {
     /// hub stores nothing and no entry is added.
     pub fn post(&self, kind: NotificationType, message: impl Into<String>) -> u64 {
         let notification = self.hub.post(kind, message);
-        let (resolved, dropped) = {
+        let (resolved, dropped, entry) = {
             let mut entries = lock(&self.entries);
             if entries.disposed {
                 return notification.id;
@@ -841,7 +859,7 @@ impl NotificationsVm {
             let resolved = entries.take_resolved();
             let hub = self.hub.clone();
             let scheduler = self.scheduler.clone();
-            entries.vms.push(match kind {
+            let entry = match kind {
                 NotificationType::Confirmation => NotificationEntry::Confirmation(
                     ConfirmationVm::with_scheduler(notification.clone(), hub, scheduler, 60_000),
                 ),
@@ -851,9 +869,14 @@ impl NotificationsVm {
                     scheduler,
                     60_000,
                 )),
-            });
+            };
+            entries.vms.push(entry.clone());
             let excess = entries.vms.len().saturating_sub(NOTIFICATION_CAP);
-            (resolved, entries.vms.drain(..excess).collect::<Vec<_>>())
+            (
+                resolved,
+                entries.vms.drain(..excess).collect::<Vec<_>>(),
+                entry,
+            )
         };
         // A removed entry is disposed, as in spec 16 §8.1.
         for vm in resolved {
@@ -865,6 +888,7 @@ impl NotificationsVm {
             vm.evict();
             vm.dispose();
         }
+        self.watch(notification.id, &entry);
         notification.id
     }
 
@@ -902,10 +926,38 @@ impl NotificationsVm {
 
     /// Removes the resolved entries and disposes them, as in spec 16 §8.1.
     fn dispose_resolved(&self) {
-        let resolved = lock(&self.entries).take_resolved();
-        for vm in resolved {
-            vm.dispose();
-        }
+        dispose_resolved_entries(&self.entries);
+    }
+
+    /// Subscribes to the entry's property changes, so that a resolution
+    /// removes it at once. Watchers of entries that have left the list are
+    /// dropped first, and the new watcher is pushed last.
+    fn watch(&self, notification_id: u64, entry: &NotificationEntry) {
+        let entries = Arc::downgrade(&self.entries);
+        let subscription = entry.property_changes().subscribe(move |name| {
+            if name == "is_resolved" {
+                if let Some(entries) = entries.upgrade() {
+                    dispose_resolved_entries(&entries);
+                }
+            }
+        });
+        let mut watchers = lock(&self.watchers);
+        let listed: Vec<u64> = lock(&self.entries)
+            .vms
+            .iter()
+            .map(|vm| vm.notification().id)
+            .collect();
+        watchers.retain(|(id, _)| listed.contains(id));
+        watchers.push((notification_id, subscription));
+    }
+}
+
+/// Removes the resolved entries and disposes them, as in spec 16 §8.1. The
+/// lock is released before the entries are disposed.
+fn dispose_resolved_entries(entries: &Mutex<NotificationEntries>) {
+    let resolved = lock(entries).take_resolved();
+    for vm in resolved {
+        vm.dispose();
     }
 }
 
