@@ -340,10 +340,11 @@ observable behavior covered by this review.
 The ADR-0120 sender representation in §12.2.1 and the ADR-0202 node-data
 parameter in §12.2.2 are the intentional flavor-specific shapes in this
 ledger. The §12.5 editorial note applies to all five flavors and is not a
-parity backlog. §12.7 to §12.16 record the items and differences found
+parity backlog. §12.7 to §12.17 record the items and differences found
 after closure; §12.8 to §12.13 are now closed or resolved, §12.7 is a
 recorded difference, §12.14 is closed (ADR-0227), §12.15 is closed
-(ADR-0259), and §12.16 is closed (#1603). Future differences still require
+(ADR-0259), §12.16 is closed (#1603), and §12.17 is resolved (ADR-0315).
+Future differences still require
 spec/ADR review. This record is evidence of the 0.27.0 convergence for the
 original scope. It is not permission to add undocumented divergence.
 
@@ -377,7 +378,8 @@ setters (#1271). It forwards the lifecycle hooks (ADR-0203).
 
 **Resolved (ADR-0210, #1270).** `FormVm::subscribe_approved_with_completion`
 takes an approval callback and a completion callback. Disposal calls the
-completion once, after `errors_changed` and `approve_errors` complete, as the
+completion once, after `errors_changed`, `approve_errors`, `error_map_changes()`
+and `approve_error_stream()` complete, as the
 other flavors complete `OnApproved` (spec/20 §10). A subscription on a
 disposed form completes at once, and a detached one is not completed.
 `subscribe_approved` keeps its signature. Evidence:
@@ -497,3 +499,17 @@ in `langs/rust/tests/modeled_composite_surface.rs`.
 Six names stay `CompositeVm`-only: the constructors `create`, `with_services`
 and `with_destruct_order`, the tree helpers `child_nodes` and
 `is_expanded_for_walk`, and the test seam `set_seal_probe_for_testing`.
+
+## 12.17. Resolved: FormVm Typed Error Streams
+
+**Resolved (ADR-0315, #1858).** `FormVm` exposes the spec 20 `Errors`,
+`ErrorsChanged` and `ApproveErrors` members as typed Rust values. `error_map()`
+returns the effective error map as `BTreeMap<String, String>`, and `errors()`
+keeps its `Vec<String>`. `error_map_changes()` is a hot `ValueStream` of the map
+each committed update produces, and `approve_error_stream()` is a
+`CommandErrorStream` that delivers the persister's original `VmxError`. The
+name-only `errors_changed()` and `approve_errors()` hubs are deprecated and keep
+sending. A denied form names its component on `FormReverted`, the same name its
+model message carries. The regression tests are in
+`langs/rust/tests/conformance/forms.rs` (FORM-008, FORM-015) and
+`langs/rust/tests/conformance/form_nested_update_notifications.rs` (FORM-041).

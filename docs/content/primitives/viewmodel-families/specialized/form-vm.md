@@ -198,6 +198,9 @@ then approve; do not rely on a second call made during the save.
 | Awaitable/direct approve | `ApproveAsync()`            | `approve_async()`            | `approveAsync()`            | `approveAsync()`          | `approve()`               |
 | Reset builder            | `ResetOnApproved`           | `reset_on_approved`          | `resetOnApproved`           | `resetOnApproved`         | `reset_on_approved`       |
 | Approval subscription    | `OnApproved.Subscribe(...)` | `on_approved.subscribe(...)` | `onApproved.subscribe(...)` | `onApproved.sink { ... }` | `subscribe_approved(...)` |
+| Error map                | `Errors`                    | `errors`                     | `errors`                    | `errors`                  | `error_map()`             |
+| Errors changed           | `ErrorsChanged`             | `errors_changed`             | `errorsChanged`             | `errorsChanged`           | `error_map_changes()`     |
+| Approve errors           | `ApproveErrors`             | `approve_errors`             | `approveErrors`             | `approveErrors`           | `approve_error_stream()`  |
 
 Each approval subscription detaches on its own: dispose the C# `IDisposable`,
 Python disposable, or TypeScript `Subscription`, cancel the Swift

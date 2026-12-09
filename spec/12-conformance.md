@@ -5731,9 +5731,6 @@ message, `outer returned`
 **And** the first map holds the error for `a`, the second map is empty, and
 `Model == c`
 
-In Rust, `errors_changed` carries no map, so the test reads `error_map()` when
-the notification arrives.
-
 > Spec: `20-form-vm.md §5.2/§5.4/§5.5`, ADR-0180.
 
 ### FORM-042 — disposal before the persister starts prevents the persister call

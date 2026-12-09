@@ -1097,3 +1097,11 @@ v3.30.0 also records that the lifecycle transition helper is public in C#,
 Python and TypeScript only, keeps its operation a string, and makes Python read
 the lifecycle table from its package data only (ADR-0314, #1786). No conformance
 ID or public API changes.
+
+v3.30.0 also gives the Rust `FormVm` typed error streams (ADR-0315, #1858).
+`error_map_changes()` is a hot stream of the error map each update commits, and
+`approve_error_stream()` delivers the persister's original `VmxError`. The
+`errors()` and `error_map()` accessors keep their shapes. Rust `errors_changed()`
+and `approve_errors()` are deprecated and keep sending. A denied Rust form names
+its component on `FormReverted`. The spec version stays at 3.30.0, and no
+conformance ID changes.

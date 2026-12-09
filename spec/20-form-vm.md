@@ -131,6 +131,8 @@ generic `Model` has no default equality; the `Equatable` convenience
 initializer and the builder default it to `==` (§4). Rust bounds the model type by `PartialEq` and uses it
 for dirty tracking, with no separate equality hook.
 
+Rust names `Errors` `error_map()`, `ErrorsChanged` `error_map_changes()` and `ApproveErrors` `approve_error_stream()` (ADR-0315).
+
 ## 3. Snapshot policy
 
 The default snapshot is flavor-idiomatic. C#, Python, TypeScript, and Rust provide a
@@ -878,7 +880,7 @@ publish a model property message.
 ```
 FormRevertedMessage:
     sender      : FormVM          # the FormVM that was reverted
-    sender_name : string          # per-flavor: type name of sender
+    sender_name : string          # per-flavor: type name of sender; Rust: component name (ADR-0315)
 ```
 
 ### 8.2 Approve signals: `OnApproved` and `ApproveErrors`
