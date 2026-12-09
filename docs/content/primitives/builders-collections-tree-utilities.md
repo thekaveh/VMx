@@ -240,6 +240,7 @@ contained values are children rather than caller-owned data.
 | `ObservableDictionary<K1, K2, V>`                              | dual-key observable lookup plus live key views   |
 | `PagedComposition<TVM>` / `TokenPagedComposition<TVM, TToken>` | paging helpers                                   |
 | `AggregateChangeStream<T>`                                     | membership plus member-stream fan-in             |
+| `ChangeSet<TKey>`                                              | keyed change marks taken once per flush          |
 | `walk`, `find`, `walk_expanded`                                | tree traversal helpers                           |
 
 Paging sizes and indexes are integer state. TypeScript rejects `NaN`, infinities,
@@ -476,7 +477,28 @@ supersedes an older load or refresh that is in progress. Unlike
 `AsyncResourceVM`, the composition has no Error state to show. In Rust the
 fetch function returns a page and cannot fail.
 
-## 6.7.12. Example
+## 6.7.12. Change Set
+
+`ChangeSet<TKey>` collects keyed change marks between two takes. Its three mark
+methods record that a key was added, changed or removed, and `take` returns the
+pending keys as three lists, `Added`, `Changed` and `Removed`, then empties the
+set. Marks of one key coalesce by the table below, and a mark made after a take
+belongs to the next take, so a change made during a flush is never lost
+([ADR-0309](../../../spec/ADRs/0309-change-set-keyed-coalescing.md),
+[spec/21 §10](../../../spec/21-collections.md#10-change-set)).
+
+| Pending | Mark added | Mark changed | Mark removed |
+| ------- | ---------- | ------------ | ------------ |
+| none    | added      | changed      | removed      |
+| added   | added      | added        | none         |
+| changed | changed    | changed      | removed      |
+| removed | changed    | removed      | removed      |
+
+A `none` result removes the key from the set. For a user interface, schedule one
+flush per emission of `pending` with `DelayedTask` on the scheduler
+([spec/11 §6.3](../../../spec/11-threading.md#63-delayedtask)).
+
+## 6.7.13. Example
 
 Representative traversal contract:
 
@@ -495,7 +517,7 @@ Representative traversal contract:
 On the collection side, the Notes Workspace note lists and notifications layers
 are practical references for observable-list and paging composition.
 
-## 6.7.13. Common Pitfalls
+## 6.7.14. Common Pitfalls
 
 - Mutating a builder and expecting in-place changes. Builder setters return new
   instances.
@@ -515,7 +537,7 @@ are practical references for observable-list and paging composition.
 - Rewriting custom tree walkers when the built-in helpers already express the
   intended traversal semantics.
 
-## 6.7.14. Related Primitives
+## 6.7.15. Related Primitives
 
 - [Composite Family](viewmodel-families/composite-family.md)
 - [Hierarchical Family](viewmodel-families/hierarchical-family.md)

@@ -1355,6 +1355,7 @@ behavior of each ID.
 | `COL-024`..`COL-030`, `COL-065`, `COL-075`, `COL-077`, `COL-078`, `COL-079`..`COL-081` | §6 `TokenPagedComposition<TVM, TToken>` (ADR-0069, ADR-0202, ADR-0261, ADR-0273, ADR-0287, ADR-0301)   |
 | `COL-032`..`COL-039`                                                                   | chapter 01 §1.4 shared `Move` (ADR-0085)                                                               |
 | `COL-066`, `COL-069`, `COL-072`, `COL-073`                                             | §2, §3, §4 and §6.2 failing subscribers (ADR-0171, ADR-0191, ADR-0220, ADR-0239)                       |
+| `COL-088`..`COL-092`                                                                   | §10 `ChangeSet<TKey>` (ADR-0309)                                                                       |
 | `AGCH-001`..`AGCH-012`                                                                 | §9 dynamic aggregate change stream (ADR-0098, ADR-0192, ADR-0214)                                      |
 | `DISP-006`                                                                             | §2.6, §5.6 and §6 repeated disposal of the collection, paging, batch, aggregate and projection helpers |
 
@@ -1627,3 +1628,63 @@ releases it when it sees the disposal, and the aggregate ignores its values.
 
 The supported source families expose no common source-completion signal.
 Source lifetime therefore does not replace explicit aggregate disposal.
+
+## 10. Change set
+
+Per ADR-0309, `ChangeSet<TKey>` collects keyed change marks between two takes, so
+that a host does one expensive action, such as one redraw, for many changes. It
+is a standalone helper. It publishes nothing on a message hub, observes no
+source, and keeps no values or history. A hub transaction stays lossless
+(chapter 03 §3.3).
+
+### 10.1 Marks and coalescing
+
+`MarkAdded(key)`, `MarkChanged(key)` and `MarkRemoved(key)` record that `key`
+was added, changed or removed since the last take. Keys use the flavor's
+dictionary-key equality. Each key holds at most one pending kind. A mark
+combines with its key's pending kind by this table; "none" means no pending
+change:
+
+| Pending | `MarkAdded` | `MarkChanged` | `MarkRemoved` |
+| ------- | ----------- | ------------- | ------------- |
+| none    | added       | changed       | removed       |
+| added   | added       | added         | none          |
+| changed | changed     | changed       | removed       |
+| removed | changed     | removed       | removed       |
+
+A key that goes from none to a kind enters at the end of the set's order. A key
+that changes kind keeps its position. A key that goes to none leaves the set.
+`Count` is the number of keys with a pending kind; `IsEmpty` is `Count == 0`.
+
+### 10.2 Take
+
+`Take()` returns the pending changes as three lists, `Added`, `Changed` and
+`Removed`, each in the set's order, and leaves the set empty. A mark made after
+`Take` returns, also from a `Pending` subscriber or while the host applies the
+result, belongs to the next take. A take of an empty set returns three empty
+lists.
+
+### 10.3 Pending signal
+
+`Pending` is a hot stream without replay. It emits once each time a mark makes
+an empty set non-empty, and at no other time; `Take` emits nothing. A host
+subscribes to schedule one flush. A later mark can empty the set again
+(`MarkAdded`, then `MarkRemoved`), so a flush can take three empty lists.
+
+### 10.4 Threading and disposal
+
+In C#, Python, Swift and Rust, every member is safe from any thread and runs
+under one internal lock. `Pending` emits on the marking thread after the lock is
+released. TypeScript is single-threaded. `Dispose` clears the pending changes
+and completes `Pending`. After disposal, a mark does nothing, `Take` returns
+three empty lists, and `Dispose` does nothing.
+
+### 10.5 Relation to other helpers
+
+- The host chooses the flush. A game calls `Take` once per tick or frame. A user
+  interface schedules one flush per `Pending` emission with `DelayedTask` on
+  its scheduler (chapter 11 §6.3).
+- A producer marks explicitly. A hub subscriber that marks each message's sender
+  is a recipe, not a hub change.
+- `MarkAdded` and `MarkRemoved` carry membership. The set observes no
+  membership source and is independent of `AggregateChangeStream` (§9).
