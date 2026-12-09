@@ -143,6 +143,15 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
     }
 
     /// <summary>
+    /// Run the current predicate again over the current source children and
+    /// reconcile current by the cursor policy, as a predicate change does. Use it
+    /// when the predicate reads state outside the source. Raises one
+    /// <see cref="Changed"/>; a throwing predicate changes nothing. A disposed
+    /// projection changes nothing and raises nothing (spec/06 §9).
+    /// </summary>
+    public void Refresh() => Recompute();
+
+    /// <summary>
     /// Replace the comparer that orders the visible items and recompute the
     /// projection. Pass null to restore source order. Equal items keep source
     /// order; a scored view orders by descending score first (ADR-0306).
