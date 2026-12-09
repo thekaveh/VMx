@@ -728,6 +728,7 @@ module vmx
     def move_to_previous_visible(self) -> 'None'
     property on_changed [get] -> rx.Observable[None]
     property on_collection_changed [get] -> rx.Observable[CollectionChangedEvent]
+    def refresh(self) -> 'None'
     def set_current(self, item: 'VM | None') -> 'None'
     def set_key(self, key: 'Callable[[VM], Any] | None', *, reverse: 'bool' = False) -> 'None'
     def set_predicate(self, predicate: 'Callable[[VM], bool]') -> 'None'
