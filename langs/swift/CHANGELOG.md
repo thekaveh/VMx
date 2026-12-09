@@ -286,6 +286,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Changed
 
+- Internal: a property change no longer copies the subscriber array of its local `propertyChanged` stream. `VMxConcurrentSubject.send(_:)` iterates a copy-on-write snapshot of the entries, so the notification allocates no array. No public member changes (#2501).
+
 - An overflow of an enabled development drain bound with no `diagnosticHandler` calls `preconditionFailure`, so it traps in every build, not only DEBUG (#2502). A default DEBUG hub traps as before; a release hub has the bound off by default.
 
 - **Breaking:** `NotificationHubProtocol` gains the requirement `postWithoutWaiting(_:)`; a
