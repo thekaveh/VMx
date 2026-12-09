@@ -1,3 +1,5 @@
+import { AsyncSubject, type Observable } from "rxjs";
+
 /**
  * VM-backed modal result primitive.
  */
@@ -7,6 +9,7 @@ export class ModalVM<T> {
   #isDismissed = false;
   readonly #completion: Promise<T>;
   #resolve!: (result: T) => void;
+  readonly #dismissed = new AsyncSubject<T>();
 
   constructor(cancellationResult: T) {
     this.#cancellationResult = cancellationResult;
@@ -35,11 +38,23 @@ export class ModalVM<T> {
     return this.#completion;
   }
 
+  /**
+   * One-shot dismissal signal: the result, then completion. It emits inside
+   * `dismiss`, after the state is set, so a subscriber sees the dismissal before
+   * `dismiss` returns (DIA-014, DIA-015, ADR-0319). A subscriber that joins
+   * later receives the stored result at once.
+   */
+  get dismissed(): Observable<T> {
+    return this.#dismissed.asObservable();
+  }
+
   /** Complete the modal with `result`. Idempotent. */
   dismiss(result: T): void {
     if (this.#isDismissed) return;
     this.#result = result;
     this.#isDismissed = true;
+    this.#dismissed.next(result);
+    this.#dismissed.complete();
     this.#resolve(result);
   }
 

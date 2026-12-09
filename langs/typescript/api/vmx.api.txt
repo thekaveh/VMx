@@ -1023,6 +1023,7 @@ declare class ModalVM<T> {
     get result(): T | null;
     get isDismissed(): boolean;
     get completion(): Promise<T>;
+    get dismissed(): Observable<T>;
     dismiss(result: T): void;
     dispose(): void;
 }
