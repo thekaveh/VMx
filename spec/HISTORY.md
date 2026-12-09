@@ -1116,3 +1116,7 @@ after its notification resolved. The spec version stays at 3.30.0.
 v3.30.0 also gives the Rust, C# and Swift hubs a per-hub switch for the
 development drain bound, as Python and TypeScript have (ADR-0317, #2502,
 `HUB-015`). Defaults are unchanged.
+
+ADR-0318 records that Rust view-models take the concrete `MessageHub` and that
+Rust has no message-hub trait (#1845). The spec version stays at 3.30.0, and no
+conformance ID changes.
