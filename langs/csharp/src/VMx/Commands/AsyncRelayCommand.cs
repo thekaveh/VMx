@@ -219,8 +219,10 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
     }
 
     /// <summary>
-    /// Cancels any in-flight execution, disposes trigger subscriptions, and completes
-    /// the <see cref="Errors"/> channel. Idempotent.
+    /// Cancels any in-flight execution, sends one <see cref="CanExecuteChanged"/>
+    /// notification once the command is inert, disposes trigger subscriptions, and
+    /// completes the <see cref="Errors"/> channel. Idempotent: a repeated disposal
+    /// sends no notification (spec/04 §10.2, ADR-0311).
     /// </summary>
     public void Dispose()
     {
@@ -239,6 +241,10 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
         ExceptionDispatchInfo? firstError = null;
         if (cts is not null)
             FirstFailure.Capture(ref firstError, () => CancelIgnoringDisposed(cts));
+        // Raised directly, not through RaiseCanExecuteChanged, which returns early
+        // once _disposed is set. Mirrors RelayCore.Dispose (ADR-0222, ADR-0311).
+        var raiseError = FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty));
+        firstError ??= raiseError;
         foreach (var subscription in _triggerSubscriptions)
             FirstFailure.Capture(ref firstError, subscription.Dispose);
         FirstFailure.Capture(ref firstError, _errors.OnCompleted);

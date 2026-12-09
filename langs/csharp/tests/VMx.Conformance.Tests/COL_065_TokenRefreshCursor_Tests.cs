@@ -332,7 +332,9 @@ public class COL_065_TokenRefreshCursorTests
 
         sut.Items.Should().Equal(1, 2, 3, 4);
         sut.CurrentToken.Should().Be("t3");
-        trace.Should().BeEmpty();
+        // The only notification is the LoadMore disposal notification (CMD-025);
+        // the cancelled refresh completes without touching state.
+        trace.Should().Equal("LoadMore:CanExecuteChanged");
     }
 
     [Fact]
