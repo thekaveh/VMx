@@ -126,6 +126,7 @@ mod conformance {
     mod subscribe_value;
     mod threading;
     mod token_clone_reentry;
+    mod token_fetch_failure;
     mod token_load_terminal;
     // Every case here observes the wait-for graph through a test seam.
     #[cfg(feature = "test-seams")]

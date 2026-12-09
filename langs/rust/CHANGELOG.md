@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `COL-094` conformance tests: a failed token-page fetch through each command, through `load_more`, `load_next` and `refresh`, changes nothing and publishes nothing; a panicking loader resumes on the blocking caller; a failed fetch supersedes an operation in flight (ADR-0321, #1894).
+
 - `NotificationVm::without_expiry(notification, hub, scheduler)` builds a notification that never auto-dismisses. It arms no lifespan timer and no decay tick, so `with_tick_interval` arms none either. Its `remaining_time_ms()` stays at the 60 000 ms lifespan and its `opacity()` at `1.0` until the notification is resolved or the VM is disposed. The `NOTIF-026` conformance test covers it (spec/16 §6, ADR-0320, #1640).
 
 - The `DIA-014` and `DIA-015` conformance tests cover the modal dismissal signal (ADR-0319, #1638). Rust adds no API: `ModalVm::completion().map` is its form, and it runs inside `dismiss`, once, after the result is stored.
@@ -161,6 +163,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   return the model it replaced when the assignment took effect (#2513).
 
 ### Changed
+
+- (breaking) Token pager loaders return `VmxResult<(Vec<T>, Option<Token>)>`; `refresh()`, `load_next()` and `load_more()` return `VmxResult<()>` (#1894). A failed fetch changes nothing and reaches the caller: `execute()` sends it to `error_stream()` once, `execute_async()` joins it, and `refresh()`, `load_next()` and `load_more()` return it. A loader panic resumes on the caller of `refresh()` and `load_next()` (ADR-0321, `COL-094`). The constructors `with_loader`, `with_loader_and_hub` and `with_auto_construct_loader` take the new loader type.
 
 - `FormVm::errors_changed()` and `FormVm::approve_errors()` are deprecated since 0.37.0. The first carries no map and the second only the error text. Both still send. Use `error_map_changes()` and `approve_error_stream()` (ADR-0315, #1858). A deny's `FormReverted` now names the form's component name, as its model message does; it named every form `"FormVm"` before. A `FormVmBuilder` form is still named `FormVm`.
 

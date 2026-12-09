@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves Items, CurrentToken and HasMore unchanged, and publishes nothing (spec 21 §6.2, #1894).
+
 - `ModalVM<T>` implements `IDismissalNotifyingModalVM<T>`, whose `Dismissed` stream emits the result once inside `Dismiss`, after `Result` and `IsDismissed` are set, then completes. A subscriber that joins after the dismissal receives the stored result at once. The interface is an extension, so existing `IModalVM<T>` implementers stay source-compatible. `DIA-014` and `DIA-015` conformance tests cover it (spec/19 §3, ADR-0319, #1638).
 
 - `new MessageHub(bool developmentDiagnostics)` sets the development drain bound per hub, in any build: `true` applies it and `false` applies none. `new MessageHub()` keeps the default, which applies it in a Debug build and not in a Release build (spec/03 §3.3, ADR-0317, #2502). A hub with the bound off delivers a finite batch of any length. `HUB-015` conformance test covers it.

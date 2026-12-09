@@ -1123,3 +1123,5 @@ Rust has no message-hub trait (#1845). The spec version stays at 3.30.0, and no
 conformance ID changes.
 
 ADR-0319 extends ADR-0072 with a dismissal signal that fires inside `Dismiss` on each library modal (`DIA-014` and `DIA-015`).
+
+ADR-0321 makes the Rust token pager loaders return `VmxResult`, so a failed fetch fails through the load and refresh commands (`COL-094`, #1894). `refresh()`, `load_next()` and `load_more()` return the failure instead of discarding it, and a loader panic resumes on the caller of `refresh()` and `load_next()`. The other flavors do not change, and the spec version stays at 3.30.0.

@@ -648,15 +648,19 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     /// The token argument is retained for source compatibility and ignored;
     /// token paging always starts and refreshes from `None`.
     pub fn new(_initial_token: Option<Token>) -> Self {
-        Self::with_loader(None, |_token| (Vec::new(), None))
+        Self::with_loader(None, |_token| Ok((Vec::new(), None)))
     }
 
     /// Creates a pager with a private message hub and the supplied loader.
     ///
     /// The token argument is retained for source compatibility and ignored.
+    ///
+    /// The loader returns `Err` when the fetch fails, and a failed fetch changes
+    /// no state. The failure takes the route of [`refresh()`](Self::refresh)
+    /// and [`load_next()`](Self::load_next) (spec 21 §6.2).
     pub fn with_loader<F>(_initial_token: Option<Token>, loader: F) -> Self
     where
-        F: Fn(Option<Token>) -> (Vec<T>, Option<Token>) + Send + Sync + 'static,
+        F: Fn(Option<Token>) -> VmxResult<(Vec<T>, Option<Token>)> + Send + Sync + 'static,
     {
         Self::build(None, loader, MessageHub::new(), None)
     }
@@ -664,9 +668,10 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     /// Creates a pager that publishes collection resets to `hub`.
     ///
     /// The token argument is retained for source compatibility and ignored.
+    /// The loader's failure route is the same as [`with_loader`](Self::with_loader).
     pub fn with_loader_and_hub<F>(_initial_token: Option<Token>, loader: F, hub: MessageHub) -> Self
     where
-        F: Fn(Option<Token>) -> (Vec<T>, Option<Token>) + Send + Sync + 'static,
+        F: Fn(Option<Token>) -> VmxResult<(Vec<T>, Option<Token>)> + Send + Sync + 'static,
     {
         Self::build(None, loader, hub, None)
     }
@@ -681,7 +686,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         construct: Option<ConstructStep<T>>,
     ) -> Self
     where
-        F: Fn(Option<Token>) -> (Vec<T>, Option<Token>) + Send + Sync + 'static,
+        F: Fn(Option<Token>) -> VmxResult<(Vec<T>, Option<Token>)> + Send + Sync + 'static,
     {
         let id = next_id();
         let items = Arc::new(Mutex::new(Vec::new()));
@@ -724,7 +729,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                 if load_more_lifecycle.is_terminal() {
                     return Ok(());
                 }
-                let (page, next) = load_more_loader(token);
+                let (page, next) = load_more_loader(token)?;
                 let compare = compare_copies(&page);
                 let Some(commit) = load_more_lifecycle.begin_commit() else {
                     release_values(&load_more_release, || page);
@@ -804,7 +809,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                     return Ok(());
                 }
                 let operation = begin_operation(&refresh_gate, &refresh_generation);
-                let (page, next) = refresh_loader(None);
+                let (page, next) = refresh_loader(None)?;
                 // Compare before the commit begins, on a copy, so no pager
                 // lock is held and no other commit waits while `T::clone` and
                 // `PartialEq` run: they may wait for another load or refresh
@@ -982,22 +987,24 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     /// this pager (#1277). Comparison clones of one stored item take turns,
     /// so such a clone must not wait for another thread's refresh.
     ///
-    /// Outside a reentrant context, this call waits for the command and then
-    /// discards its result. A failed refresh, such as an item whose construct
-    /// hook fails under `with_auto_construct_loader` (ADR-0261), is not returned
-    /// and is not sent to `error_stream()`. Inside a reentrant context, the call
-    /// uses `execute()`, which sends the failure to
-    /// `refresh_command().error_stream()`. Issue #1894 tracks a route for the
-    /// failure. To observe failures now, call `refresh_command().execute()` and
-    /// subscribe to its `error_stream()`.
-    pub fn refresh(&self) {
+    /// Outside a reentrant context, this call waits for the command and returns
+    /// its result: a loader error, or an item whose construct fails under
+    /// `with_auto_construct_loader` (ADR-0261), returns `Err`, and a loader
+    /// panic resumes on this thread. Inside a reentrant context, the call uses
+    /// `execute()`, which sends the failure to `refresh_command().error_stream()`,
+    /// and returns `Ok(())`. When the wait-for graph refuses the join (ADR-0260),
+    /// the call returns `Ok(())` and the command finishes on its worker.
+    pub fn refresh(&self) -> VmxResult<()> {
         if self.lifecycle.is_terminal() {
-            return;
+            return Ok(());
         }
         if self.lifecycle.is_reentrant_context() {
             self.refresh_command.execute();
-        } else {
-            let _ = self.refresh_command.execute_and_join();
+            return Ok(());
+        }
+        match self.refresh_command.execute_and_join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
         }
     }
 
@@ -1017,25 +1024,28 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     /// results are discarded and do not commit. A load or refresh that starts
     /// after this call supersedes it in the same way.
     ///
-    /// After [`dispose()`](Self::dispose), the call does nothing.
-    pub fn load_more<F>(&self, loader: F)
+    /// When the loader returns `Err`, the call changes no state and publishes
+    /// nothing, and returns that error. A loader panic unwinds into the caller.
+    ///
+    /// After [`dispose()`](Self::dispose), the call does nothing and returns `Ok(())`.
+    pub fn load_more<F>(&self, loader: F) -> VmxResult<()>
     where
-        F: FnOnce(Option<Token>) -> (Vec<T>, Option<Token>),
+        F: FnOnce(Option<Token>) -> VmxResult<(Vec<T>, Option<Token>)>,
     {
         if self.lifecycle.is_terminal() {
-            return;
+            return Ok(());
         }
         let _held = self.held_items();
         let operation = begin_operation(&self.operation_gate, &self.operation_generation);
         let token = read_cursor(&self.next_token);
         if self.lifecycle.is_terminal() {
-            return;
+            return Ok(());
         }
-        let (page, next_token) = loader(token);
+        let (page, next_token) = loader(token)?;
         let compare = compare_copies(&page);
         let Some(commit) = self.lifecycle.begin_commit() else {
             release_values(&self.item_release, || page);
-            return;
+            return Ok(());
         };
         let page = store_page(page, compare);
         let Some(current) = lock_current(
@@ -1047,7 +1057,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         ) else {
             drop(commit);
             release_stored(&self.item_release, page);
-            return;
+            return Ok(());
         };
         let changed = !page.is_empty();
         let ((), previous_token) = current.write(
@@ -1061,26 +1071,29 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
             publish_command_change(&self.command_change_trigger, self.id);
         }
         drop(previous_token);
+        Ok(())
     }
 
     /// Executes the configured next-page command.
     ///
-    /// Outside a reentrant context, this call waits for the command and then
-    /// discards its result. A failed load, such as an item whose construct hook
-    /// fails under `with_auto_construct_loader` (ADR-0261), is not returned and
-    /// is not sent to `error_stream()`. Inside a reentrant context, the call
-    /// uses `execute()`, which sends the failure to
-    /// `load_more_command().error_stream()`. Issue #1894 tracks a route for the
-    /// failure. To observe failures now, call `load_more_command().execute()`
-    /// and subscribe to its `error_stream()`.
-    pub fn load_next(&self) {
+    /// Outside a reentrant context, this call waits for the command and returns
+    /// its result: a loader error, or an item whose construct fails under
+    /// `with_auto_construct_loader` (ADR-0261), returns `Err`, and a loader
+    /// panic resumes on this thread. Inside a reentrant context, the call uses
+    /// `execute()`, which sends the failure to `load_more_command().error_stream()`,
+    /// and returns `Ok(())`. When the wait-for graph refuses the join (ADR-0260),
+    /// the call returns `Ok(())` and the command finishes on its worker.
+    pub fn load_next(&self) -> VmxResult<()> {
         if self.lifecycle.is_terminal() {
-            return;
+            return Ok(());
         }
         if self.lifecycle.is_reentrant_context() {
             self.load_more_command.execute();
-        } else {
-            let _ = self.load_more_command.execute_and_join();
+            return Ok(());
+        }
+        match self.load_more_command.execute_and_join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
         }
     }
 
@@ -1104,7 +1117,7 @@ impl<T: VmNode, Token: Clone + Send + Sync + 'static> TokenPagedComposition<T, T
     /// The token argument is retained for source compatibility and ignored.
     pub fn with_auto_construct_loader<F>(_initial_token: Option<Token>, loader: F) -> Self
     where
-        F: Fn(Option<Token>) -> (Vec<T>, Option<Token>) + Send + Sync + 'static,
+        F: Fn(Option<Token>) -> VmxResult<(Vec<T>, Option<Token>)> + Send + Sync + 'static,
     {
         let hub = MessageHub::new();
         let construct: ConstructStep<T> = construct_while_current::<T>;
@@ -1211,13 +1224,13 @@ mod lifecycle_tests {
             let calls = calls.clone();
             move |_| {
                 let call = calls.fetch_add(1, Ordering::SeqCst);
-                (vec![loaded.clone()], Some(call + 1))
+                Ok((vec![loaded.clone()], Some(call + 1)))
             }
         });
         *holder.lock().expect("item holder") = Some(pages.clone());
 
-        pages.load_next();
-        pages.refresh();
+        pages.load_next().unwrap();
+        pages.refresh().unwrap();
 
         assert_eq!(pages.current_token(), Some(1));
         assert!(pages.has_more());
@@ -1268,8 +1281,8 @@ mod controlled_interleaving_tests {
             {
                 let calls = calls.clone();
                 move |_| match calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
-                    0 => (vec![1], Some(1)),
-                    _ => (vec![2], Some(2)),
+                    0 => Ok((vec![1], Some(1))),
+                    _ => Ok((vec![2], Some(2))),
                 }
             },
             hub.clone(),
@@ -1287,7 +1300,7 @@ mod controlled_interleaving_tests {
                 let result = catch_unwind(AssertUnwindSafe(|| {
                     if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                         lock(&trace).push("nested refresh");
-                        pages.refresh();
+                        pages.refresh().unwrap();
                     } else {
                         lock(&trace).push("nested disposal");
                         pages.dispose();
@@ -1553,7 +1566,7 @@ mod operation_start_tests {
                             gate: gate.clone(),
                         })
                         .collect();
-                    (page, next)
+                    Ok((page, next))
                 }
             };
             let pages = if auto_construct {
@@ -1561,8 +1574,8 @@ mod operation_start_tests {
             } else {
                 TokenPagedComposition::with_loader(None, loader)
             };
-            pages.load_next();
-            pages.load_next();
+            pages.load_next().unwrap();
+            pages.load_next().unwrap();
             let rig = Self {
                 pages,
                 first_page,
@@ -1588,7 +1601,7 @@ mod operation_start_tests {
             let before = self.fetch_count();
             let load = thread::spawn({
                 let pages = self.pages.clone();
-                move || pages.load_next()
+                move || pages.load_next().unwrap()
             });
             let (count, fetched) = &*self.fetches;
             let (_count, timeout) = fetched
@@ -1608,7 +1621,7 @@ mod operation_start_tests {
         let (reached, release) = rig.gate.arm();
         let refresh = thread::spawn({
             let pages = rig.pages.clone();
-            move || pages.refresh()
+            move || pages.refresh().unwrap()
         });
         reached
             .recv_timeout(BOUND)
@@ -1646,12 +1659,14 @@ mod operation_start_tests {
         let ad_hoc = thread::spawn({
             let (pages, gate) = (rig.pages.clone(), rig.gate.clone());
             move || {
-                pages.load_more(move |token| {
-                    assert_eq!(token, Some(2));
-                    reached.send(()).unwrap();
-                    let _ = release_rx.recv_timeout(BOUND);
-                    (vec![Item { value: 555, gate }], Some(9))
-                });
+                pages
+                    .load_more(move |token| {
+                        assert_eq!(token, Some(2));
+                        reached.send(()).unwrap();
+                        let _ = release_rx.recv_timeout(BOUND);
+                        Ok((vec![Item { value: 555, gate }], Some(9)))
+                    })
+                    .unwrap();
             }
         });
         reached_rx
@@ -1688,10 +1703,12 @@ mod operation_start_tests {
                         let _ = release_rx.recv_timeout(BOUND);
                     }));
                 });
-                pages.load_more(move |token| {
-                    assert_eq!(token, Some(2));
-                    (vec![Item { value: 555, gate }], Some(3))
-                });
+                pages
+                    .load_more(move |token| {
+                        assert_eq!(token, Some(2));
+                        Ok((vec![Item { value: 555, gate }], Some(3)))
+                    })
+                    .unwrap();
             }
         });
         inside_rx
@@ -1700,7 +1717,7 @@ mod operation_start_tests {
         let fetches_before = rig.fetch_count();
         let load = thread::spawn({
             let pages = rig.pages.clone();
-            move || pages.load_next()
+            move || pages.load_next().unwrap()
         });
         // Give a start that ignored the gate the time to fetch for token 2.
         thread::sleep(Duration::from_millis(100));

@@ -629,7 +629,7 @@ impl GlobalSearchVm {
                         progress.first_page = Some(hits.clone());
                     }
                 }
-                (hits, next.map(|offset| SearchCursor { term, offset }))
+                Ok((hits, next.map(|offset| SearchCursor { term, offset })))
             },
             hub.clone(),
         );
@@ -670,7 +670,8 @@ impl GlobalSearchVm {
         let _run = RefreshRun(&self.progress);
         for _ in 0..SEARCH_RUNS {
             let fetches = lock(&self.progress).first_page_fetches;
-            self.pages.refresh();
+            // The loader never fails, so the refresh result is always Ok.
+            let _ = self.pages.refresh();
             let (fetched, first_page) = {
                 let progress = lock(&self.progress);
                 (
@@ -696,7 +697,8 @@ impl GlobalSearchVm {
         if lock(&self.progress).refreshing > 0 {
             return;
         }
-        self.pages.load_next();
+        // The loader never fails, so the load result is always Ok.
+        let _ = self.pages.load_next();
     }
 
     /// Reports whether Load more can run: a next page exists and no refresh

@@ -102,10 +102,10 @@ impl Backend {
         }
     }
 
-    fn fetch(&self, token: Option<u8>) -> (Vec<HookItem>, Option<u8>) {
+    fn fetch(&self, token: Option<u8>) -> VmxResult<(Vec<HookItem>, Option<u8>)> {
         match token {
-            None => (vec![self.item(900)], Some(9)),
-            Some(_) => (Vec::new(), None),
+            None => Ok((vec![self.item(900)], Some(9))),
+            Some(_) => Ok((Vec::new(), None)),
         }
     }
 
@@ -131,7 +131,9 @@ fn keys(pages: &Pager) -> Vec<i32> {
 /// Loads `[1]` with token 1 through an ad hoc load.
 fn load_first_page(pages: &Pager, backend: &Backend) {
     let first = backend.item(1);
-    pages.load_more(move |_| (vec![first], Some(1)));
+    pages
+        .load_more(move |_| Ok((vec![first], Some(1))))
+        .unwrap();
     assert_eq!(keys(pages), [1]);
     assert_eq!(pages.current_token(), Some(1));
 }
@@ -175,7 +177,11 @@ fn join_spawned(spawned: &Spawned, what: &str) {
 /// The ad hoc load of cases 2 and 3: it appends `[2]` with token 2.
 fn second_page_load(pages: &Pager, backend: &Backend) -> impl FnOnce() + Send + 'static {
     let (pages, second) = (pages.clone(), backend.item(2));
-    move || pages.load_more(move |_| (vec![second], Some(2)))
+    move || {
+        pages
+            .load_more(move |_| Ok((vec![second], Some(2))))
+            .unwrap()
+    }
 }
 
 /// Case 1: `items()` clones an item whose hook refreshes on another thread.
@@ -186,7 +192,7 @@ fn a_refresh_started_inside_an_items_clone_finishes() {
     let pages = backend.plain_pager();
     load_first_page(&pages, &backend);
     let refresh_pages = pages.clone();
-    let (finished, spawned) = arm_and_wait(&backend, move || refresh_pages.refresh());
+    let (finished, spawned) = arm_and_wait(&backend, move || refresh_pages.refresh().unwrap());
 
     let returned = keys(&pages);
     join_spawned(&spawned, "the refresh");
@@ -228,7 +234,7 @@ fn load_inside_refresh_comparison(pages: Pager, backend: &Backend) {
     let (finished, spawned) = arm_and_wait(backend, second_page_load(&pages, backend));
 
     let refresh_pages = pages.clone();
-    let refresh = thread::spawn(move || refresh_pages.refresh());
+    let refresh = thread::spawn(move || refresh_pages.refresh().unwrap());
     join_bounded(refresh, "the refresh");
     join_spawned(&spawned, "the load");
 

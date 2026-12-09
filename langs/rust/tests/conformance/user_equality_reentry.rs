@@ -410,11 +410,11 @@ fn token_paged_refresh_eq_may_read_the_pager() {
     let probe: Probe = Arc::new(Mutex::new(None));
     let pages_probe = Arc::clone(&probe);
     let pager = TokenPagedComposition::with_loader(None, move |token: Option<u8>| match token {
-        None => (vec![Probing::new(1, &pages_probe)], Some(1)),
-        Some(_) => (vec![Probing::new(2, &pages_probe)], None),
+        None => Ok((vec![Probing::new(1, &pages_probe)], Some(1))),
+        Some(_) => Ok((vec![Probing::new(2, &pages_probe)], None)),
     });
-    pager.load_next();
-    pager.load_next();
+    pager.load_next().unwrap();
+    pager.load_next().unwrap();
     let reader = pager.clone();
     *probe.lock().unwrap() = Some(Arc::new(move || {
         let _ = reader.items();
@@ -422,7 +422,7 @@ fn token_paged_refresh_eq_may_read_the_pager() {
     let ids = within_timeout("TokenPagedComposition::refresh", BOUND, {
         let pager = pager.clone();
         move || {
-            pager.refresh();
+            pager.refresh().unwrap();
             pager.items().iter().map(|item| item.id).collect::<Vec<_>>()
         }
     });
@@ -836,20 +836,22 @@ fn superseded_refresh_pager(probe: &Probe) -> TokenPagedComposition<Probing, u8>
         let refreshing = Arc::clone(&refreshing);
         move |token: Option<u8>| match token {
             None if refreshing.load(Ordering::SeqCst) => {
-                (vec![Probing::new(3, &pages_probe)], None)
+                Ok((vec![Probing::new(3, &pages_probe)], None))
             }
-            None => (vec![Probing::new(1, &pages_probe)], Some(1)),
-            Some(_) => (vec![Probing::new(2, &pages_probe)], None),
+            None => Ok((vec![Probing::new(1, &pages_probe)], Some(1))),
+            Some(_) => Ok((vec![Probing::new(2, &pages_probe)], None)),
         }
     });
-    pager.load_next();
-    pager.load_next();
+    pager.load_next().unwrap();
+    pager.load_next().unwrap();
     refreshing.store(true, Ordering::SeqCst);
     let writer = pager.clone();
     let appended = Probing::new(9, probe);
     *probe.lock().unwrap() = Some(first_call(move || {
         let appended = appended.clone();
-        writer.load_more(move |_| (vec![appended], None));
+        writer
+            .load_more(move |_| Ok((vec![appended], None)))
+            .unwrap();
     }));
     pager
 }
@@ -861,7 +863,7 @@ fn token_paged_refresh_yields_to_an_operation_started_by_eq() {
     let ids = within_timeout("TokenPagedComposition::refresh", BOUND, {
         let pager = pager.clone();
         move || {
-            pager.refresh();
+            pager.refresh().unwrap();
             pager.items().iter().map(|item| item.id).collect::<Vec<_>>()
         }
     });
@@ -917,24 +919,26 @@ fn auto_construct_token_paged_refresh_yields_to_an_operation_started_by_eq() {
     let pager = TokenPagedComposition::with_auto_construct_loader(None, {
         let refreshing = Arc::clone(&refreshing);
         move |token: Option<u8>| match token {
-            None if refreshing.load(Ordering::SeqCst) => (vec![node(3)], None),
-            None => (vec![node(1)], Some(1)),
-            Some(_) => (vec![node(2)], None),
+            None if refreshing.load(Ordering::SeqCst) => Ok((vec![node(3)], None)),
+            None => Ok((vec![node(1)], Some(1))),
+            Some(_) => Ok((vec![node(2)], None)),
         }
     });
-    pager.load_next();
-    pager.load_next();
+    pager.load_next().unwrap();
+    pager.load_next().unwrap();
     refreshing.store(true, Ordering::SeqCst);
     let writer = pager.clone();
     let appended = ProbingNode(Probing::new(9, &probe));
     *probe.lock().unwrap() = Some(first_call(move || {
         let appended = appended.clone();
-        writer.load_more(move |_| (vec![appended], None));
+        writer
+            .load_more(move |_| Ok((vec![appended], None)))
+            .unwrap();
     }));
     let ids = within_timeout("TokenPagedComposition::refresh (auto-construct)", BOUND, {
         let pager = pager.clone();
         move || {
-            pager.refresh();
+            pager.refresh().unwrap();
             pager.items().iter().map(VmNode::id).collect::<Vec<_>>()
         }
     });

@@ -1,6 +1,6 @@
 # ADR 0261 — A token pager load or refresh fails and rolls back when an auto-construct fails
 
-- **Status:** Accepted
+- **Status:** Accepted (§2 amended by ADR-0321)
 - **Date:** 2026-11-27
 - **Spec version:** 3.30.0 (chapter 21 §6.2 and §8; chapter 12 `COL-075`)
 - **Extends:** [ADR-0069](0069-token-paged-composition.md). Related:

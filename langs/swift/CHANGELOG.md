@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves `items`, `currentToken` and `hasMore` unchanged, and publishes nothing (spec 21 §6.2, #1894).
+
 - `NotificationVM.withoutExpiry(notification:hub:scheduler:)` builds a notification that never auto-dismisses. It arms no lifespan timer and no decay tick, and its `remaining` stays at the 60 s lifespan and its `opacity` at 1.0 until the notification is resolved or the VM is disposed. The `NOTIF-026` conformance test covers it (spec/16 §6, ADR-0320, #1640).
 
 - `DismissalNotifyingModalVM` is a refining protocol of `ModalVM` with `dismissed: AnyPublisher<Result, Never>`, and `BasicModalVM` conforms. The signal emits the accepted result once inside `dismiss(_:)` and `dispose()`, before they return, then completes; a subscriber that joins after the dismissal receives the stored result at once. `ModalVM` gains no requirement, so existing implementers stay source-compatible. The `DIA-014` and `DIA-015` conformance tests cover it (ADR-0319, #1638).

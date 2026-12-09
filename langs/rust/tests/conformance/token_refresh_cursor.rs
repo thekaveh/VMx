@@ -11,7 +11,7 @@ use std::{
 };
 use vmx::{
     AsyncRelayCommand, CollectionChangeAction, ComponentVm, ConstructionStatus, Message,
-    MessageHub, Subscription, TokenPagedComposition, VmNode, VmxResult,
+    MessageHub, Subscription, TokenPagedComposition, VmNode, VmxError, VmxResult,
 };
 
 type Page = (Vec<i32>, Option<&'static str>);
@@ -39,13 +39,13 @@ impl Backend {
         self.requested.lock().unwrap().clone()
     }
 
-    fn fetch(&self, token: Option<&'static str>) -> Page {
+    fn fetch(&self, token: Option<&'static str>) -> VmxResult<Page> {
         self.requested.lock().unwrap().push(token);
         match token {
-            None => self.first_page.lock().unwrap().clone(),
-            Some("t2") => (vec![3, 4], Some("t3")),
-            Some("t3") => (vec![5, 6], Some("t4")),
-            Some("t4") => (vec![7], None),
+            None => Ok(self.first_page.lock().unwrap().clone()),
+            Some("t2") => Ok((vec![3, 4], Some("t3"))),
+            Some("t3") => Ok((vec![5, 6], Some("t4"))),
+            Some("t4") => Ok((vec![7], None)),
             Some(other) => panic!("unexpected token {other}"),
         }
     }
@@ -58,7 +58,7 @@ impl Backend {
 
 fn load(pages: &TokenPagedComposition<i32, &'static str>, count: usize) {
     for _ in 0..count {
-        pages.load_next();
+        pages.load_next().unwrap();
     }
 }
 
@@ -123,13 +123,13 @@ fn unchanged_head_refresh_keeps_cursor_so_load_more_never_refetches_page_two() {
     let pages = backend.pager();
     load(&pages, 3);
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![1, 2, 3, 4, 5, 6]);
     assert_eq!(pages.current_token(), Some("t4"));
     assert!(pages.has_more());
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert_eq!(pages.items(), vec![1, 2, 3, 4, 5, 6, 7]);
     assert_eq!(
@@ -148,12 +148,12 @@ fn shorter_matching_non_terminal_head_keeps_accumulator_and_cursor() {
     load(&pages, 2);
     backend.set_first_page((vec![1], Some("u1")));
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![1, 2, 3, 4]);
     assert_eq!(pages.current_token(), Some("t3"));
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert_eq!(pages.items(), vec![1, 2, 3, 4, 5, 6]);
     assert_eq!(
@@ -172,7 +172,7 @@ fn unchanged_single_page_adopts_changed_opaque_token_without_reset() {
     backend.set_first_page((vec![1, 2], Some("fresh-t2")));
     let trace = trace(&pages);
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![1, 2]);
     assert_eq!(pages.current_token(), Some("fresh-t2"));
@@ -187,7 +187,7 @@ fn unchanged_single_page_adopts_newly_terminal_token() {
     load(&pages, 1);
     backend.set_first_page((vec![1, 2], None));
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![1, 2]);
     assert_eq!(pages.current_token(), None);
@@ -204,7 +204,7 @@ fn changed_head_replaces_accumulator_and_adopts_refreshed_token() {
     backend.set_first_page((vec![9, 2], Some("u2")));
     let trace = trace(&pages);
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![9, 2]);
     assert_eq!(pages.current_token(), Some("u2"));
@@ -219,7 +219,7 @@ fn terminal_first_page_shorter_than_accumulator_replaces_it() {
     load(&pages, 2);
     backend.set_first_page((vec![1, 2], None));
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![1, 2]);
     assert_eq!(pages.current_token(), None);
@@ -235,7 +235,7 @@ fn empty_terminal_first_page_clears_non_empty_accumulator() {
     backend.set_first_page((Vec::new(), None));
     let trace = trace(&pages);
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert!(pages.items().is_empty());
     assert_eq!(pages.current_token(), None);
@@ -251,7 +251,7 @@ fn empty_first_page_with_continuation_replaces_and_adopts_token() {
     load(&pages, 2);
     backend.set_first_page((Vec::new(), Some("u1")));
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert!(pages.items().is_empty());
     assert_eq!(pages.current_token(), Some("u1"));
@@ -266,7 +266,7 @@ fn refresh_after_reaching_the_end_keeps_terminal_cursor() {
     load(&pages, 4);
     let trace = trace(&pages);
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![1, 2, 3, 4, 5, 6, 7]);
     assert_eq!(pages.current_token(), None);
@@ -283,7 +283,7 @@ fn no_mutation_branch_publishes_properties_then_command_signal() {
     load(&pages, 3);
     let trace = trace(&pages);
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert_eq!(
         trace.entries(),
@@ -305,7 +305,7 @@ fn replacement_branch_publishes_reset_properties_then_command_signal() {
     backend.set_first_page((vec![8, 9], Some("u2")));
     let trace = trace(&pages);
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert_eq!(
         trace.entries(),
@@ -345,7 +345,7 @@ fn pager_with_blocked_call(
             backend.requested.lock().unwrap().push(token);
             started_tx.send(()).unwrap();
             release_rx.lock().unwrap().recv().unwrap();
-            return result.clone();
+            return Ok(result.clone());
         }
         backend.fetch(token)
     });
@@ -392,12 +392,12 @@ fn publications(
 fn load_started_during_refresh_makes_the_refresh_result_stale() {
     let backend = Backend::new();
     let (pages, started, release) = pager_with_blocked_call(&backend, 1, (vec![9], Some("stale")));
-    pages.load_next();
+    pages.load_next().unwrap();
     let refreshing = pages.clone();
-    let refresh = std::thread::spawn(move || refreshing.refresh());
+    let refresh = std::thread::spawn(move || refreshing.refresh().unwrap());
     started.recv().unwrap();
 
-    pages.load_next();
+    pages.load_next().unwrap();
     let published = publications(&pages, &pages.load_more_command());
     release.send(()).unwrap();
     refresh.join().unwrap();
@@ -413,13 +413,13 @@ fn load_started_during_refresh_makes_the_refresh_result_stale() {
 fn load_finishing_after_a_later_refresh_is_stale() {
     let backend = Backend::new();
     let (pages, started, release) = pager_with_blocked_call(&backend, 1, (vec![3, 4], Some("t3")));
-    pages.load_next();
+    pages.load_next().unwrap();
     let loading = pages.clone();
-    let load = std::thread::spawn(move || loading.load_next());
+    let load = std::thread::spawn(move || loading.load_next().unwrap());
     started.recv().unwrap();
     backend.set_first_page((vec![8, 9], Some("u2")));
 
-    pages.refresh();
+    pages.refresh().unwrap();
     let published = publications(&pages, &pages.refresh_command());
     release.send(()).unwrap();
     load.join().unwrap();
@@ -430,14 +430,16 @@ fn load_finishing_after_a_later_refresh_is_stale() {
 }
 
 #[test]
-fn panicking_refresh_loader_leaves_items_cursor_and_notifications_untouched() {
+fn failing_refresh_loader_leaves_items_cursor_and_notifications_untouched() {
     let backend = Backend::new();
     let fail = Arc::new(AtomicBool::new(false));
     let pages = TokenPagedComposition::with_loader(None, {
         let backend = backend.clone();
         let fail = fail.clone();
         move |token| {
-            assert!(!fail.load(Ordering::SeqCst), "offline");
+            if fail.load(Ordering::SeqCst) {
+                return Err(VmxError::Other("offline".into()));
+            }
             backend.fetch(token)
         }
     });
@@ -447,7 +449,10 @@ fn panicking_refresh_loader_leaves_items_cursor_and_notifications_untouched() {
 
     let outcome = pages.refresh_command().execute_async().join();
 
-    assert!(outcome.is_err());
+    assert!(
+        matches!(outcome, Ok(Err(_))),
+        "a failed fetch returns its error"
+    );
     assert_eq!(pages.items(), vec![1, 2, 3, 4]);
     assert_eq!(pages.current_token(), Some("t3"));
     assert!(trace.entries().is_empty());
@@ -478,11 +483,11 @@ fn panicking_item_equality_leaves_items_cursor_and_notifications_untouched() {
         }
     };
     let pages = TokenPagedComposition::with_loader(None, move |token| match token {
-        None => (vec![item(1), item(2)], Some("t2")),
-        Some(_) => (vec![item(3), item(4)], Some("t3")),
+        None => Ok((vec![item(1), item(2)], Some("t2"))),
+        Some(_) => Ok((vec![item(3), item(4)], Some("t3"))),
     });
-    pages.load_next();
-    pages.load_next();
+    pages.load_next().unwrap();
+    pages.load_next().unwrap();
     fail.store(true, Ordering::SeqCst);
     let resets = Arc::new(Mutex::new(0usize));
     let _subscription = pages.hub().subscribe({
@@ -520,7 +525,7 @@ fn disposal_before_retained_prefix_refresh_completes_leaves_state_untouched() {
     load(&pages, 2);
     let trace = trace(&pages);
     let refreshing = pages.clone();
-    let refresh = std::thread::spawn(move || refreshing.refresh());
+    let refresh = std::thread::spawn(move || refreshing.refresh().unwrap());
     started.recv().unwrap();
 
     pages.dispose();
@@ -549,15 +554,15 @@ fn retained_and_replaced_item_vms_are_never_disposed_by_the_composition() {
         let changed_head = changed_head.clone();
         let replace_head = replace_head.clone();
         move |token| match token {
-            None if replace_head.load(Ordering::SeqCst) => (changed_head.clone(), Some("t2")),
-            None => (loaded[..2].to_vec(), Some("t2")),
-            Some(_) => (loaded[2..].to_vec(), Some("t3")),
+            None if replace_head.load(Ordering::SeqCst) => Ok((changed_head.clone(), Some("t2"))),
+            None => Ok((loaded[..2].to_vec(), Some("t2"))),
+            Some(_) => Ok((loaded[2..].to_vec(), Some("t3"))),
         }
     });
-    pages.load_next();
-    pages.load_next();
+    pages.load_next().unwrap();
+    pages.load_next().unwrap();
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), loaded);
     assert_eq!(pages.current_token(), Some("t3"));
@@ -566,7 +571,7 @@ fn retained_and_replaced_item_vms_are_never_disposed_by_the_composition() {
         .all(|item| item.status() == ConstructionStatus::Constructed));
 
     replace_head.store(true, Ordering::SeqCst);
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), changed_head);
     assert!(changed_head
@@ -593,22 +598,22 @@ fn auto_construct_pager_drops_a_load_that_finishes_after_a_later_refresh() {
         let (first, stale, fresh) = (first.clone(), stale.clone(), fresh.clone());
         let refreshed = refreshed.clone();
         move |token| match token {
-            None if refreshed.load(Ordering::SeqCst) => (fresh.clone(), Some("u2")),
-            None => (first.clone(), Some("t2")),
+            None if refreshed.load(Ordering::SeqCst) => Ok((fresh.clone(), Some("u2"))),
+            None => Ok((first.clone(), Some("t2"))),
             Some(_) => {
                 started_tx.send(()).unwrap();
                 release_rx.lock().unwrap().recv().unwrap();
-                (stale.clone(), Some("t3"))
+                Ok((stale.clone(), Some("t3")))
             }
         }
     });
-    pages.load_next();
+    pages.load_next().unwrap();
     let loading = pages.clone();
-    let load = std::thread::spawn(move || loading.load_next());
+    let load = std::thread::spawn(move || loading.load_next().unwrap());
     started_rx.recv().unwrap();
     refreshed.store(true, Ordering::SeqCst);
 
-    pages.refresh();
+    pages.refresh().unwrap();
     release_tx.send(()).unwrap();
     load.join().unwrap();
 
@@ -709,7 +714,7 @@ impl ConstructRig {
                 let (count, fetched) = &*fetches;
                 *count.lock().unwrap() += 1;
                 fetched.notify_all();
-                (page, next)
+                Ok((page, next))
             }
         });
         Self {
@@ -726,8 +731,8 @@ impl ConstructRig {
     /// Loads `[1, 101]` with token `2`.
     fn loaded_two_pages() -> Self {
         let rig = Self::new();
-        rig.pages.load_next();
-        rig.pages.load_next();
+        rig.pages.load_next().unwrap();
+        rig.pages.load_next().unwrap();
         assert_eq!(rig.values(), vec![1, 101]);
         assert_eq!(rig.pages.current_token(), Some(2));
         rig.constructed.lock().unwrap().clear();
@@ -745,7 +750,7 @@ impl ConstructRig {
     /// The first time `trigger` is constructed, starts `operation` on another
     /// thread and returns from the hook only once that operation has called
     /// the loader, so it has started and made every earlier operation stale.
-    fn on_construct(&self, trigger: i32, operation: fn(&HookPager)) {
+    fn on_construct(&self, trigger: i32, operation: fn(&HookPager) -> VmxResult<()>) {
         let fired = AtomicBool::new(false);
         let pages = self.pages.clone();
         let fetches = self.fetches.clone();
@@ -757,7 +762,7 @@ impl ConstructRig {
             let (count, fetched) = &*fetches;
             let before = *count.lock().unwrap();
             let pages = pages.clone();
-            *started.lock().unwrap() = Some(thread::spawn(move || operation(&pages)));
+            *started.lock().unwrap() = Some(thread::spawn(move || operation(&pages).unwrap()));
             let (_count, timeout) = fetched
                 .wait_timeout_while(count.lock().unwrap(), Duration::from_secs(5), |count| {
                     *count == before
@@ -797,7 +802,7 @@ fn auto_construct_refresh_superseded_by_a_load_its_construct_hook_starts_commits
     *rig.first_page.lock().unwrap() = vec![900];
     rig.on_construct(900, HookPager::load_next);
 
-    rig.pages.refresh();
+    rig.pages.refresh().unwrap();
     rig.join_started();
 
     assert_eq!(rig.constructed(), vec![900, 102]);
@@ -811,7 +816,7 @@ fn auto_construct_load_superseded_by_a_refresh_its_construct_hook_starts_commits
     let (changes, _subscription) = collection_changes(&rig.pages);
     rig.on_construct(102, HookPager::refresh);
 
-    rig.pages.load_next();
+    rig.pages.load_next().unwrap();
     rig.join_started();
 
     assert_eq!(rig.constructed(), vec![102]);
@@ -826,7 +831,7 @@ fn auto_construct_load_stops_constructing_once_a_construct_hook_starts_a_newer_o
     *rig.third_page.lock().unwrap() = vec![102, 103];
     rig.on_construct(102, HookPager::refresh);
 
-    rig.pages.load_next();
+    rig.pages.load_next().unwrap();
     rig.join_started();
 
     assert_eq!(rig.constructed(), vec![102]);
@@ -839,7 +844,7 @@ fn auto_construct_refresh_stops_constructing_once_a_construct_hook_starts_a_newe
     *rig.first_page.lock().unwrap() = vec![900, 901];
     rig.on_construct(900, HookPager::load_next);
 
-    rig.pages.refresh();
+    rig.pages.refresh().unwrap();
     rig.join_started();
 
     assert_eq!(rig.constructed(), vec![900, 102]);
