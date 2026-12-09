@@ -327,15 +327,17 @@ describe("HUB-014", () => {
 });
 
 describe("MessageHub development diagnostics", () => {
-  it("does not bound a finite drain when diagnostics are disabled", () => {
-    const hub = new MessageHub({ developmentDiagnostics: false });
-    let delivered = 0;
-    hub.messages.subscribe(() => { delivered += 1; });
+  describe("HUB-015", () => {
+    it("does not bound a finite drain when diagnostics are disabled", () => {
+      const hub = new MessageHub({ developmentDiagnostics: false });
+      let delivered = 0;
+      hub.messages.subscribe(() => { delivered += 1; });
 
-    hub.batch(() => {
-      for (let index = 0; index < 10_001; index += 1) hub.send(makeMsg(String(index)));
+      hub.batch(() => {
+        for (let index = 0; index < 10_001; index += 1) hub.send(makeMsg(String(index)));
+      });
+
+      expect(delivered).toBe(10_001);
     });
-
-    expect(delivered).toBe(10_001);
   });
 });
