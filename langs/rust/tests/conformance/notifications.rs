@@ -1947,3 +1947,70 @@ fn a_panicking_property_subscriber_does_not_stop_the_resolution() {
         "the failing subscriber still receives all three names"
     );
 }
+
+/// NOTIF-025 — `property_changes()` sends `is_resolved`, `remaining_time_ms`, `opacity` on the
+/// first resolution and `remaining_time_ms`, `opacity` on each decay tick; no tick interval sends
+/// no tick name; a VM built after the hub resolved its notification reports `is_resolved() == true`.
+#[test]
+fn notif_025_change_stream_tick_interval_and_late_construction() {
+    // First resolution: the names come in this order.
+    let scheduler = VirtualTimeScheduler::new();
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Notification, "resolve");
+    let vm = NotificationVm::with_scheduler(notification, hub, scheduler, 10_000);
+    let (_resolve_subscription, resolve_names) = record_property_names(&vm.property_changes());
+
+    vm.dismiss();
+
+    assert_eq!(
+        *resolve_names.lock().unwrap(),
+        RESOLUTION_NAMES,
+        "NOTIF-025: the first resolution sends is_resolved, remaining_time_ms, opacity"
+    );
+
+    // Each decay tick: remaining_time_ms, then opacity.
+    let scheduler = VirtualTimeScheduler::new();
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Notification, "tick");
+    let vm = NotificationVm::with_scheduler(notification, hub, scheduler.clone(), 10_000)
+        .with_tick_interval(1_000);
+    let (_tick_subscription, tick_names) = record_property_names(&vm.property_changes());
+
+    scheduler.advance_by(Duration::from_secs(1));
+    assert_eq!(
+        *tick_names.lock().unwrap(),
+        TICK_NAMES,
+        "NOTIF-025: the first decay tick sends remaining_time_ms, then opacity"
+    );
+    scheduler.advance_by(Duration::from_secs(2));
+    assert_eq!(
+        *tick_names.lock().unwrap(),
+        TICK_NAMES.repeat(3),
+        "NOTIF-025: each later decay tick sends remaining_time_ms, then opacity"
+    );
+
+    // No tick interval (the default): no change before the lifespan ends.
+    let scheduler = VirtualTimeScheduler::new();
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Notification, "poll");
+    let vm = NotificationVm::with_scheduler(notification, hub, scheduler.clone(), 10_000);
+    let (_poll_subscription, poll_names) = record_property_names(&vm.property_changes());
+
+    scheduler.advance_by(Duration::from_secs(3));
+    assert!(
+        poll_names.lock().unwrap().is_empty(),
+        "NOTIF-025: no tick interval sends no tick change"
+    );
+
+    // Late construction: the hub resolved the notification before the VM was built.
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Notification, "late");
+    hub.resolve(notification.id, NotificationReaction::Approve);
+    let scheduler = VirtualTimeScheduler::new();
+    let late_vm = NotificationVm::with_scheduler(notification, hub, scheduler, 10_000);
+
+    assert!(
+        late_vm.is_resolved(),
+        "NOTIF-025: a VM built after the hub resolved reports is_resolved() == true"
+    );
+}
