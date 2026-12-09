@@ -141,6 +141,45 @@ async def test_bind_to_swaps_inner_items() -> None:
     assert {n.model.id for n in vm.inner} == {"note-11", "note-12"}
 
 
+async def test_notes_of_a_replaced_notebook_reach_disposed_and_clear_the_selection() -> None:
+    vm = _build()
+    vm.construct()
+    await vm.bind_to_async("nb-reviews")
+    replaced = list(vm.inner)
+    vm.current = replaced[0]
+
+    await vm.bind_to_async("nb-personal")
+
+    assert vm.current is None
+    assert vm.inner.count == 2
+    assert all(note.status == ConstructionStatus.DISPOSED for note in replaced)
+
+
+async def test_deleted_note_leaves_the_store_clears_the_selection_and_reaches_disposed() -> None:
+    repo = InMemoryNoteRepository(
+        build_seed(),
+        load_all_delay=0.0,
+        load_notes_delay=0.0,
+        save_note_delay=0.0,
+        delete_note_delay=0.0,
+    )
+    hub = MessageHub[Message]()
+    dispatcher = RxDispatcher(foreground=ImmediateScheduler(), background=ImmediateScheduler())
+    vm = NotesViewVM.builder().name("notes").services(hub, dispatcher).repository(repo).build()
+    vm.construct()
+    await vm.bind_to_async("nb-personal")
+    target = vm.inner[0]
+    before = vm.inner.count
+    vm.current = target
+
+    await target.delete_command.execute_async()
+
+    assert vm.inner.count == before - 1
+    assert all(note is not target for note in vm.inner)
+    assert vm.current is None
+    assert target.status == ConstructionStatus.DISPOSED
+
+
 async def test_is_empty_derived_property_tracks_filtered_count() -> None:
     vm = _build()
     vm.construct()
