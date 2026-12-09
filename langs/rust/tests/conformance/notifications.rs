@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::thread;
 use std::time::Duration;
@@ -5,7 +6,8 @@ use std::time::Duration;
 use vmx::{
     make_confirm, Command, ConfirmationVm, Message, MessageHub, Notification, NotificationHub,
     NotificationHubApi, NotificationReaction, NotificationType, NotificationVm,
-    NullNotificationHub, Scheduler, SystemScheduler, ValueSubscription, VirtualTimeScheduler,
+    NullNotificationHub, Scheduler, SystemScheduler, ValueStream, ValueSubscription,
+    VirtualTimeScheduler,
 };
 
 type Snapshots = std::sync::Arc<std::sync::Mutex<Vec<Vec<Notification>>>>;
@@ -1777,5 +1779,171 @@ fn notification_expiry_on_the_timer_survives_a_message_batch_cycle() {
         *recorded.lock().unwrap(),
         vec![vec![n1.clone(), n2.clone()], vec![n2.clone()], Vec::new()],
         "the snapshots are delivered in order: the subscription, then [n2], then the empty list"
+    );
+}
+
+/// The names that a first resolution sends, in order.
+const RESOLUTION_NAMES: [&str; 3] = ["is_resolved", "remaining_time_ms", "opacity"];
+/// The names that one decay tick sends, in order.
+const TICK_NAMES: [&str; 2] = ["remaining_time_ms", "opacity"];
+
+type PropertyNames = std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>;
+
+/// Records the property names that `changes` sends from now on.
+fn record_property_names(
+    changes: &ValueStream<&'static str>,
+) -> (ValueSubscription, PropertyNames) {
+    let names = PropertyNames::default();
+    let recorded = names.clone();
+    let subscription = changes.subscribe(move |name| recorded.lock().unwrap().push(name));
+    (subscription, names)
+}
+
+#[test]
+fn dismiss_sends_the_resolution_names_once() {
+    let scheduler = VirtualTimeScheduler::new();
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Notification, "n");
+    let vm = NotificationVm::with_scheduler(notification, hub, scheduler, 10_000);
+    let (_subscription, names) = record_property_names(&vm.property_changes());
+
+    vm.dismiss();
+    vm.dismiss();
+
+    assert_eq!(vm.lifespan_ms(), 10_000);
+    assert_eq!(*names.lock().unwrap(), RESOLUTION_NAMES);
+}
+
+#[test]
+fn a_hub_resolution_sends_the_resolution_names() {
+    let scheduler = VirtualTimeScheduler::new();
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Notification, "n");
+    let vm = NotificationVm::with_scheduler(notification.clone(), hub.clone(), scheduler, 10_000);
+    let (_subscription, names) = record_property_names(&vm.property_changes());
+
+    hub.resolve(notification.id, NotificationReaction::Approve);
+
+    assert_eq!(*names.lock().unwrap(), RESOLUTION_NAMES);
+}
+
+#[test]
+fn lifespan_expiry_sends_the_resolution_names() {
+    let scheduler = VirtualTimeScheduler::new();
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Notification, "n");
+    let vm = NotificationVm::with_scheduler(notification, hub, scheduler.clone(), 10_000);
+    let (_subscription, names) = record_property_names(&vm.property_changes());
+
+    scheduler.advance_by(Duration::from_secs(10));
+
+    assert_eq!(*names.lock().unwrap(), RESOLUTION_NAMES);
+}
+
+#[test]
+fn decay_ticks_send_a_pair_each_interval_until_the_resolution() {
+    let scheduler = VirtualTimeScheduler::new();
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Notification, "n");
+    let vm = NotificationVm::with_scheduler(notification, hub, scheduler.clone(), 10_000)
+        .with_tick_interval(1_000);
+    let (_subscription, names) = record_property_names(&vm.property_changes());
+
+    scheduler.advance_by(Duration::from_secs(1));
+    assert_eq!(*names.lock().unwrap(), TICK_NAMES);
+
+    scheduler.advance_by(Duration::from_secs(9));
+    let mut expected = TICK_NAMES.repeat(9);
+    expected.extend(RESOLUTION_NAMES);
+    assert_eq!(*names.lock().unwrap(), expected);
+
+    scheduler.advance_by(Duration::from_secs(5));
+    assert_eq!(*names.lock().unwrap(), expected);
+}
+
+#[test]
+fn no_tick_interval_sends_nothing_before_the_lifespan_ends() {
+    let scheduler = VirtualTimeScheduler::new();
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Notification, "n");
+    let vm = NotificationVm::with_scheduler(notification, hub, scheduler.clone(), 10_000);
+    let (_subscription, names) = record_property_names(&vm.property_changes());
+
+    scheduler.advance_by(Duration::from_secs(1));
+
+    assert!(names.lock().unwrap().is_empty());
+}
+
+#[test]
+fn dispose_completes_the_property_stream_once_and_sends_nothing_after() {
+    let scheduler = VirtualTimeScheduler::new();
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Notification, "n");
+    let vm = NotificationVm::with_scheduler(notification, hub, scheduler.clone(), 10_000)
+        .with_tick_interval(1_000);
+    let names = PropertyNames::default();
+    let sink = names.clone();
+    let completions = std::sync::Arc::new(AtomicUsize::new(0));
+    let completed = completions.clone();
+    let _subscription = vm.property_changes().subscribe_with_completion(
+        move |name| sink.lock().unwrap().push(name),
+        move || {
+            completed.fetch_add(1, Ordering::SeqCst);
+        },
+    );
+
+    scheduler.advance_by(Duration::from_secs(1));
+    vm.dispose();
+    vm.dispose();
+    scheduler.advance_by(Duration::from_secs(10));
+    vm.dismiss();
+
+    assert_eq!(completions.load(Ordering::SeqCst), 1);
+    assert_eq!(*names.lock().unwrap(), TICK_NAMES);
+}
+
+#[test]
+fn a_confirmation_sends_the_names_for_ticks_and_approval_and_nothing_after() {
+    let scheduler = VirtualTimeScheduler::new();
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Confirmation, "Delete?");
+    let vm = ConfirmationVm::with_scheduler(notification, hub, scheduler.clone(), 10_000)
+        .with_tick_interval(1_000);
+    let (_subscription, names) = record_property_names(&vm.property_changes());
+    assert_eq!(vm.lifespan_ms(), 10_000);
+
+    scheduler.advance_by(Duration::from_secs(1));
+    assert_eq!(*names.lock().unwrap(), TICK_NAMES);
+
+    vm.approve();
+    let mut expected = TICK_NAMES.to_vec();
+    expected.extend(RESOLUTION_NAMES);
+    assert_eq!(*names.lock().unwrap(), expected);
+
+    scheduler.advance_by(Duration::from_secs(10));
+    assert_eq!(*names.lock().unwrap(), expected);
+}
+
+#[test]
+fn a_panicking_property_subscriber_does_not_stop_the_resolution() {
+    let scheduler = VirtualTimeScheduler::new();
+    let hub = NotificationHub::new();
+    let notification = hub.post(NotificationType::Notification, "n");
+    let vm = NotificationVm::with_scheduler(notification, hub, scheduler, 10_000);
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let _subscription = vm.property_changes().subscribe(move |_| {
+        if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+            panic!("the first property change fails");
+        }
+    });
+
+    vm.dismiss();
+
+    assert!(vm.is_resolved());
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        3,
+        "the failing subscriber still receives all three names"
     );
 }

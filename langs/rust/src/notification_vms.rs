@@ -5,7 +5,7 @@
 use super::{lock, Arc, Mutex};
 use super::{
     DelayedTask, Notification, NotificationHub, NotificationReaction, RelayCommand, Scheduler,
-    Subscription, SystemScheduler,
+    Subscription, SystemScheduler, ValueStream,
 };
 use std::time::Duration;
 
@@ -34,6 +34,11 @@ struct NotificationShared {
     lifespan_ms: u64,
     /// The lifespan timer. Only a `NotificationVm` arms it (spec/16 §7).
     expiry: DelayedTask,
+    /// The decay tick that `with_tick_interval` arms. It stops at the first
+    /// resolution or disposal.
+    tick: DelayedTask,
+    /// Hot: a subscriber sees the names sent after it subscribes.
+    changes: ValueStream<&'static str>,
     /// Observes hub resolutions, so the clock stops at an external
     /// resolution, not at the next read (ADR-0197).
     hub_subscription: Mutex<Option<Subscription>>,
@@ -62,6 +67,8 @@ impl NotificationState {
                 hub,
                 flags: Mutex::new(NotificationFlags::default()),
                 expiry: DelayedTask::new(scheduler.clone()),
+                tick: DelayedTask::new(scheduler.clone()),
+                changes: ValueStream::hot(""),
                 scheduler,
                 start,
                 lifespan_ms,
@@ -98,11 +105,51 @@ impl NotificationState {
         self.shared.lifespan_ms.saturating_sub(elapsed)
     }
 
-    /// Stops the lifespan timer and releases the hub subscription.
+    /// Stops the lifespan and decay timers and releases the hub subscription.
     fn stop_clock(&self) {
         self.shared.expiry.cancel();
+        self.shared.tick.cancel();
         let subscription = lock(&self.shared.hub_subscription).take();
         drop(subscription);
+    }
+
+    /// Arms the decay tick to fire `interval_ms` from now. An interval of 0,
+    /// or a lifespan of 0, arms nothing.
+    fn start_ticks(&self, interval_ms: u64) {
+        if interval_ms == 0 || self.shared.lifespan_ms == 0 {
+            return;
+        }
+        let ticking = Arc::downgrade(&self.shared);
+        self.shared
+            .tick
+            .schedule(Duration::from_millis(interval_ms), move || {
+                if let Some(shared) = ticking.upgrade() {
+                    Self { shared }.decay_tick(interval_ms);
+                }
+            });
+    }
+
+    /// Sends the decay names and re-arms the tick, unless the VM has resolved,
+    /// is disposed, or its lifespan has run out.
+    fn decay_tick(&self, interval_ms: u64) {
+        let now = self.shared.scheduler.now();
+        {
+            let flags = lock(&self.shared.flags);
+            if flags.resolved || flags.disposed || self.live_remaining_ms(now) == 0 {
+                return;
+            }
+        }
+        self.shared.changes.send("remaining_time_ms");
+        self.shared.changes.send("opacity");
+        self.start_ticks(interval_ms);
+    }
+
+    /// Sends the names of a first resolution, in order. The caller invokes it
+    /// after the flags lock is released.
+    fn raise_resolved_changes(&self) {
+        for name in ["is_resolved", "remaining_time_ms", "opacity"] {
+            self.shared.changes.send(name);
+        }
     }
 
     /// Resolves the hub notification once with `reaction`, unless this VM
@@ -126,6 +173,7 @@ impl NotificationState {
             self.shared
                 .hub
                 .resolve(self.shared.notification.id, reaction);
+            self.raise_resolved_changes();
         }
     }
 
@@ -133,18 +181,19 @@ impl NotificationState {
     /// `Approve` (spec/16 §6). A real timer can fire while the clock still
     /// reads a little before expiry, so this does not read the clock.
     fn expire(&self) {
-        let should_resolve = {
+        // `newly_resolved` is true for each branch that sets `resolved`.
+        let (should_resolve, newly_resolved) = {
             let mut flags = lock(&self.shared.flags);
             if flags.resolved || flags.disposed {
-                false
+                (false, false)
             } else if self.shared.hub.was_resolved(self.shared.notification.id) {
                 // The hub resolution came first and stopped the clock.
                 flags.resolved = true;
-                false
+                (false, true)
             } else {
                 flags.resolved = true;
                 flags.kept_remaining_ms = Some(0);
-                true
+                (true, true)
             }
         };
         self.stop_clock();
@@ -152,6 +201,9 @@ impl NotificationState {
             self.shared
                 .hub
                 .resolve(self.shared.notification.id, NotificationReaction::Approve);
+        }
+        if newly_resolved {
+            self.raise_resolved_changes();
         }
     }
 
@@ -175,6 +227,7 @@ impl NotificationState {
         };
         if observed {
             self.stop_clock();
+            self.raise_resolved_changes();
         }
     }
 
@@ -342,6 +395,32 @@ impl NotificationVm {
         self.state.opacity()
     }
 
+    /// Returns the lifespan in milliseconds that the remaining time decays
+    /// over.
+    pub fn lifespan_ms(&self) -> u64 {
+        self.state.shared.lifespan_ms
+    }
+
+    /// Returns a hot stream of the names of the properties that changed:
+    /// `"is_resolved"`, `"remaining_time_ms"` and `"opacity"`.
+    ///
+    /// The first resolution sends all three names in that order. Each decay
+    /// tick sends `"remaining_time_ms"` and then `"opacity"`. Disposal
+    /// completes the stream. A subscriber receives only the names sent after
+    /// it subscribes.
+    pub fn property_changes(&self) -> ValueStream<&'static str> {
+        self.state.shared.changes.clone()
+    }
+
+    /// Sets the decay tick interval in milliseconds and returns the VM. The
+    /// first tick fires `interval_ms` after this call. An interval of `0`,
+    /// the default, sends no ticks. Ticks stop at the first resolution or
+    /// disposal.
+    pub fn with_tick_interval(self, interval_ms: u64) -> Self {
+        self.state.start_ticks(interval_ms);
+        self
+    }
+
     /// Returns the command that dismisses this notification.
     ///
     /// Every call returns a clone of the same command, which
@@ -361,6 +440,7 @@ impl NotificationVm {
     pub fn dispose(&self) {
         if self.state.claim_dispose() {
             self.dismiss_command.dispose();
+            self.state.shared.changes.dispose();
         }
     }
 }
@@ -512,6 +592,25 @@ impl ConfirmationVm {
         self.notification_vm.opacity()
     }
 
+    /// Returns the lifespan in milliseconds that the remaining time decays
+    /// over. A confirmation arms no expiry, so the lifespan does not resolve it.
+    pub fn lifespan_ms(&self) -> u64 {
+        self.notification_vm.lifespan_ms()
+    }
+
+    /// Returns a hot stream of the names of the properties that changed, as
+    /// [`NotificationVm::property_changes`] does.
+    pub fn property_changes(&self) -> ValueStream<&'static str> {
+        self.notification_vm.property_changes()
+    }
+
+    /// Sets the decay tick interval in milliseconds and returns the
+    /// confirmation, as [`NotificationVm::with_tick_interval`] does.
+    pub fn with_tick_interval(self, interval_ms: u64) -> Self {
+        self.notification_vm.state.start_ticks(interval_ms);
+        self
+    }
+
     /// Disposes the confirmation once and does not resolve it.
     ///
     /// The approve, reject and dismiss commands, and every clone of them,
@@ -527,6 +626,7 @@ impl ConfirmationVm {
             self.notification_vm.dismiss_command.dispose();
             self.approve_command.dispose();
             self.reject_command.dispose();
+            self.notification_vm.state.shared.changes.dispose();
         }
     }
 }

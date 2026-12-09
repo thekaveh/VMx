@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `NotificationVm` and `ConfirmationVm` have `lifespan_ms()`, `property_changes()` and `with_tick_interval(interval_ms)`. `property_changes()` is a hot `ValueStream<&'static str>` of the changed property names: the first resolution sends `"is_resolved"`, `"remaining_time_ms"` and `"opacity"`, each decay tick sends `"remaining_time_ms"` and `"opacity"`, and disposal completes it. `with_tick_interval` starts the decay tick, and its default `0` sends no ticks (spec/16 §6, #1859).
+
 - `FormVm::error_map_changes()` returns a hot `ValueStream<BTreeMap<String, String>>` that sends the committed error map once per effective change of the errors, in the same publication scope as the `errors_changed` hub message. `FormVm::approve_error_stream()` returns a `CommandErrorStream` that delivers each approval persister failure as the original `VmxError`, as `ApproveErrors` does in the other flavors (spec/20 §2, ADR-0315, #1858). `error_map()` is the Rust name for the spec's `Errors` map.
 
 - `ReadOnlyObservableList::new` is public, so a consumer can wrap an `ObservableList` it owns in a read-only view (spec/21 §3.7, ADR-0313, `COL-093`, #1861). The view reads through to the list and stays attached to it, so create one view per list.
