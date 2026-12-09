@@ -207,12 +207,14 @@ state with a timed auto-dismiss lifecycle.
 
 ```
 NotificationVM:
-    Notification    : Notification     # the consumed data object
-    Lifespan        : TimeSpan         # default 60 s; injected at construction
-    RemainingTime   : TimeSpan         # decays toward 0 via injected scheduler; within [0, Lifespan]
-    Opacity         : double           # derived: RemainingTime / Lifespan; clamped [0.0, 1.0]
-    IsResolved      : bool             # true once the hub notification is resolved
-    DismissCommand  : ICommand         # resolves hub with Approve; cancels timer
+    Notification    : Notification       # the consumed data object
+    Lifespan        : TimeSpan           # default 60 s; injected at construction
+    RemainingTime   : TimeSpan           # decays toward 0 via injected scheduler; within [0, Lifespan]
+    Opacity         : double             # derived: RemainingTime / Lifespan; clamped [0.0, 1.0]
+    IsResolved      : bool               # true once the hub notification is resolved
+    DismissCommand  : ICommand           # resolves hub with Approve; cancels timer
+    PropertyChanged : observable<string> # changed property names; completes at Dispose (C#: event)
+    TickInterval    : TimeSpan           # optional, at construction; default none (no ticks)
 ```
 
 Auto-dismiss: when `RemainingTime` reaches zero, the VM resolves the hub
@@ -272,8 +274,22 @@ reschedules while `RemainingTime` is positive, even after a handler failed.
 `ResolveWith`, which the `ConfirmationVM` approve and reject commands call (§7),
 keeps its order.
 
+`PropertyChanged` carries the flavor name of each changed property: C#
+`IsResolved`, `RemainingTime` and `Opacity`; Python `is_resolved`,
+`remaining_time` and `opacity`; TypeScript `isResolved`, `remainingMs` and
+`opacity`; Swift `isResolved`, `remaining` and `opacity`; Rust `is_resolved`,
+`remaining_time_ms` and `opacity` (`property_changes()`). With a positive
+`TickInterval`, each tick raises `RemainingTime`, then `Opacity`, while
+`RemainingTime` is positive and the VM is neither resolved nor disposed. With no
+tick interval, the VM raises no change before its resolution. The stream
+completes at `Dispose` in every flavor but C#, whose event has no completion
+(ADR-0316).
+
 A `NotificationVM` built over a disposed hub constructs normally. Its pending
-subscription completes at once, and the hub ignores its resolve call.
+subscription completes at once, and the hub ignores its resolve call. A VM built
+while its notification is pending, or before `Post`, follows the rules above. For
+a VM built after the hub resolved its notification, `IsResolved` is not specified
+(ADR-0009 §2.9).
 
 ### 6.1 Lifespan timeline
 
@@ -411,5 +427,6 @@ of each ID.
 | `NOTIF-022`                                        | §2.3 a failing `Pending` subscriber drops no snapshot (ADR-0274) |
 | `NOTIF-023`                                        | §2.3 `Post`/`Resolve`/`Dispose` call-fed (ADR-0278)              |
 | `NOTIF-024`                                        | §2 cross-thread delivery wait (ADR-0280)                         |
+| `NOTIF-025`                                        | §6 change stream and tick interval (ADR-0316)                    |
 | `DISP-003`                                         | §2.4 hub disposal                                                |
 | `DISP-004`                                         | §6 and §7 repeated rendering-VM disposal                         |
