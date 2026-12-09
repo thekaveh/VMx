@@ -12,7 +12,9 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use vmx::{ApprovalSubscription, FormVm, Message, MessageHub, Subscription, VmxError};
+use vmx::{
+    ApprovalSubscription, FormVm, Message, MessageHub, Subscription, ValueSubscription, VmxError,
+};
 
 /// Holds the form for callbacks that the builder needs before it exists.
 type Slot = Arc<Mutex<Option<FormVm<i32>>>>;
@@ -39,6 +41,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
 /// `"model"` and `FormReverted` messages, and each approval.
 struct Recorder {
     log: Log,
+    _errors: ValueSubscription,
     _observers: Vec<Subscription>,
     _approved: ApprovalSubscription,
 }
@@ -46,7 +49,7 @@ struct Recorder {
 impl Recorder {
     fn new(form: &FormVm<i32>, hub: &MessageHub) -> Self {
         let log: Log = Arc::default();
-        let errors = form.errors_changed().subscribe({
+        let errors = form.error_map_changes().subscribe({
             let (form, log) = (form.clone(), Arc::clone(&log));
             move |_| log.lock().unwrap().push(format!("errors:{}", form.model()))
         });
@@ -83,7 +86,8 @@ impl Recorder {
         });
         Self {
             log,
-            _observers: vec![errors, can_execute, messages],
+            _errors: errors,
+            _observers: vec![can_execute, messages],
             _approved: approved,
         }
     }
@@ -276,7 +280,7 @@ fn form_039_updates_queued_by_a_failed_reset_replay_before_the_failure_is_routed
         form.set_model(3);
         let recorder = Recorder::new(&form, &hub);
         let routed = Arc::new(Mutex::new(Vec::new()));
-        let _errors = form.approve_errors().subscribe({
+        let _errors = form.approve_error_stream().subscribe({
             let (form, routed) = (form.clone(), Arc::clone(&routed));
             move |_| routed.lock().unwrap().push(form.model())
         });
@@ -367,7 +371,7 @@ fn form_040_a_preparation_failure_reaches_the_caller_and_queues_nothing() {
     for command_path in [false, true] {
         let repro = issue_1050();
         let routed = Arc::new(Mutex::new(0usize));
-        let _errors = repro.form.approve_errors().subscribe({
+        let _errors = repro.form.approve_error_stream().subscribe({
             let routed = Arc::clone(&routed);
             move |_| *routed.lock().unwrap() += 1
         });
@@ -532,7 +536,7 @@ fn form_040_a_replay_failure_does_not_stop_later_replays_and_surfaces_once() {
     for command_path in [false, true] {
         let replays = failing_replays(false);
         let routed = Arc::new(Mutex::new(0usize));
-        let _errors = replays.form.approve_errors().subscribe({
+        let _errors = replays.form.approve_error_stream().subscribe({
             let routed = Arc::clone(&routed);
             move |_| *routed.lock().unwrap() += 1
         });

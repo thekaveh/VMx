@@ -222,7 +222,7 @@ fn another_threads_dispose_during_a_preparation_defers_the_teardown() {
         .build()
         .unwrap();
     slot.fill(&form);
-    let _completion = form.errors_changed().subscribe_with_completion(|_| {}, {
+    let _completion = form.error_map_changes().subscribe_with_completion(|_| {}, {
         let completed = completed.clone();
         move || completed.store(true, Ordering::SeqCst)
     });
@@ -398,7 +398,7 @@ fn edit_in_the_own_window_while_another_thread_publishes(edit: Edit) -> (bool, F
             );
         }
     });
-    let _observer = form.errors_changed().subscribe(move |_| hold());
+    let _observer = form.error_map_changes().subscribe(move |_| hold());
 
     let approving = thread::spawn({
         let form = form.clone();

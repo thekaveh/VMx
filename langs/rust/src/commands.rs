@@ -964,7 +964,7 @@ pub struct CommandErrorStream {
 }
 
 impl CommandErrorStream {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             stream: ValueStream::hot(None),
         }
@@ -998,11 +998,11 @@ impl CommandErrorStream {
         )
     }
 
-    fn publish(&self, error: VmxError) {
+    pub(crate) fn publish(&self, error: VmxError) {
         self.stream.send(Some(error));
     }
 
-    fn dispose(&self) {
+    pub(crate) fn dispose(&self) {
         self.stream.dispose();
     }
 }

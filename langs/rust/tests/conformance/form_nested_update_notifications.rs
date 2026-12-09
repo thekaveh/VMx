@@ -17,7 +17,8 @@ use std::thread;
 use std::time::Duration;
 
 use vmx::{
-    ApprovalSubscription, FormVm, FormVmBuilder, Message, MessageHub, Subscription, VmxError,
+    ApprovalSubscription, FormVm, FormVmBuilder, Message, MessageHub, Subscription,
+    ValueSubscription, VmxError,
 };
 
 // The cross-thread case observes the wait-for graph through a test seam.
@@ -66,13 +67,13 @@ impl Slot {
     }
 }
 
-/// Logs each `errors_changed`, eligibility change, `FormReverted`, and model
-/// message. `errors_changed` carries no map, so it logs the error map read
-/// when the notification arrives.
-fn observe(form: &FormVm<Model>, log: &Log) -> Vec<Subscription> {
-    let errors = form.errors_changed().subscribe({
-        let (form, log) = (form.clone(), log.clone());
-        move |_| log.push(format!("errors {:?}", form.error_map()))
+/// Logs each error map change, eligibility change, `FormReverted`, and model
+/// message. `error_map_changes` delivers the committed map, so the log holds
+/// the map of its own change.
+fn observe(form: &FormVm<Model>, log: &Log) -> (ValueSubscription, Vec<Subscription>) {
+    let errors = form.error_map_changes().subscribe({
+        let log = log.clone();
+        move |map| log.push(format!("errors {map:?}"))
     });
     let command = form.approve_command().can_execute_changed().subscribe({
         let log = log.clone();
@@ -88,7 +89,15 @@ fn observe(form: &FormVm<Model>, log: &Log) -> Vec<Subscription> {
             _ => {}
         }
     });
-    vec![errors, command, hub]
+    (errors, vec![command, hub])
+}
+
+/// Counts each value that a typed stream delivers to the subscriber.
+fn bump<T>(counter: &Arc<AtomicUsize>) -> impl Fn(T) + Send + Sync + 'static {
+    let counter = Arc::clone(counter);
+    move |_| {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 /// A non-strict form with a private hub whose validator rejects `rejected`
@@ -214,7 +223,7 @@ fn an_update_from_an_errors_changed_subscriber_notifies_in_commit_order() {
         }
     });
     let _observers = observe(&form, &log);
-    let _nested = form.errors_changed().subscribe(move |_| nested());
+    let _nested = form.error_map_changes().subscribe(move |_| nested());
 
     form.set_model("a");
     log.push("outer returned");
@@ -291,7 +300,7 @@ fn a_registration_from_an_errors_changed_subscriber_notifies_in_commit_order() {
         }
     });
     let _observers = observe(&form, &log);
-    let _nested = form.errors_changed().subscribe(move |_| nested());
+    let _nested = form.error_map_changes().subscribe(move |_| nested());
 
     form.set_model("a");
     log.push("outer returned");
@@ -395,7 +404,7 @@ fn a_nested_approval_routes_its_failure_to_approve_errors() {
         .unwrap();
     slot.fill(&form);
     let _observers = observe(&form, &log);
-    let _errors = form.approve_errors().subscribe({
+    let _errors = form.approve_error_stream().subscribe({
         let log = log.clone();
         move |_| log.push("approve error")
     });
@@ -489,20 +498,31 @@ impl Counters {
             })
     }
 
-    fn observe(&self, form: &FormVm<Model>) -> (Vec<Subscription>, ApprovalSubscription) {
+    fn observe(
+        &self,
+        form: &FormVm<Model>,
+    ) -> (
+        Vec<Subscription>,
+        Vec<ValueSubscription>,
+        ApprovalSubscription,
+    ) {
         let count = |counter: &Arc<AtomicUsize>| {
             let counter = Arc::clone(counter);
             move |_: &Message| {
                 counter.fetch_add(1, Ordering::SeqCst);
             }
         };
+        let values = vec![
+            form.error_map_changes()
+                .subscribe(bump(&self.notifications)),
+            form.approve_error_stream()
+                .subscribe(bump(&self.notifications)),
+        ];
         let subscriptions = vec![
-            form.errors_changed().subscribe(count(&self.notifications)),
             form.approve_command()
                 .can_execute_changed()
                 .subscribe(count(&self.notifications)),
             form.hub().subscribe(count(&self.notifications)),
-            form.approve_errors().subscribe(count(&self.notifications)),
         ];
         let approved = form.subscribe_approved({
             let counter = Arc::clone(&self.notifications);
@@ -510,7 +530,7 @@ impl Counters {
                 counter.fetch_add(1, Ordering::SeqCst);
             }
         });
-        (subscriptions, approved)
+        (subscriptions, values, approved)
     }
 
     fn persists(&self) -> usize {
@@ -693,7 +713,7 @@ fn a_nested_call_takes_the_refused_wait_result_while_another_thread_holds_a_scop
 
     let (release_y, release_y_rx) = mpsc::channel::<()>();
     let release_y = Mutex::new(Some(release_y));
-    let _x_sink = form.errors_changed().subscribe({
+    let _x_sink = form.error_map_changes().subscribe({
         let (h, x_id) = (h.clone(), Arc::clone(&x_id));
         move |_| {
             if x_id.get() == Some(&thread::current().id()) {

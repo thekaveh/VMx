@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use vmx::{FormVm, FormVmBuilder, Message, MessageHub, Subscription};
+use vmx::{FormVm, FormVmBuilder, Message, MessageHub, Subscription, ValueSubscription};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -51,6 +51,7 @@ fn assert_unwinds_from(site: &'static str, update: impl FnOnce()) {
 /// `errors`, `can_execute`, `reverted`, and `model <value read at publication>`.
 struct Trace {
     events: Arc<Mutex<Vec<String>>>,
+    _errors: ValueSubscription,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -64,7 +65,10 @@ impl Trace {
             let events = Arc::clone(&events);
             move |_: &Message| events.lock().unwrap().push(event.to_string())
         };
-        let errors = form.errors_changed().subscribe(push("errors"));
+        let errors = form.error_map_changes().subscribe({
+            let events = Arc::clone(&events);
+            move |_| events.lock().unwrap().push("errors".to_string())
+        });
         let command = form
             .approve_command()
             .can_execute_changed()
@@ -83,7 +87,8 @@ impl Trace {
         });
         Self {
             events,
-            _subscriptions: vec![errors, command, hub],
+            _errors: errors,
+            _subscriptions: vec![command, hub],
         }
     }
 

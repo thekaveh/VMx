@@ -201,6 +201,9 @@ pub(super) struct Publication<M> {
     outer_pre_publishing: bool,
     scope_open: bool,
     finished: bool,
+    /// The error map that the update committed, for an update scope whose
+    /// errors changed. Its `error_map_changes` value is a copy of it.
+    pub(super) errors: Option<BTreeMap<String, String>>,
 }
 
 impl<M> Publication<M> {
@@ -238,6 +241,7 @@ impl<M> Publication<M> {
             outer_pre_publishing,
             scope_open: false,
             finished: false,
+            errors: None,
         }
     }
 

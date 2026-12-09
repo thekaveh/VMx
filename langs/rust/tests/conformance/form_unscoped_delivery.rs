@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(feature = "test-seams")]
 use vmx::wait_registered_for_testing;
-use vmx::{FormVm, Subscription, VmxError};
+use vmx::{FormVm, ValueSubscription, VmxError};
 
 /// The hang guard of every wait in this file.
 const BOUND: Duration = Duration::from_secs(10);
@@ -52,7 +52,7 @@ fn form(persister: fn(&i32) -> vmx::VmxResult<()>) -> FormVm<i32> {
 struct Completion {
     errors_changed: Arc<AtomicBool>,
     approve_errors: Arc<AtomicBool>,
-    _subscriptions: Vec<Subscription>,
+    _subscriptions: Vec<ValueSubscription>,
 }
 
 impl Completion {
@@ -60,14 +60,15 @@ impl Completion {
         let errors_changed = Arc::new(AtomicBool::new(false));
         let approve_errors = Arc::new(AtomicBool::new(false));
         let subscriptions = vec![
-            form.errors_changed().subscribe_with_completion(|_| {}, {
+            form.error_map_changes().subscribe_with_completion(|_| {}, {
                 let completed = Arc::clone(&errors_changed);
                 move || completed.store(true, Ordering::SeqCst)
             }),
-            form.approve_errors().subscribe_with_completion(|_| {}, {
-                let completed = Arc::clone(&approve_errors);
-                move || completed.store(true, Ordering::SeqCst)
-            }),
+            form.approve_error_stream()
+                .subscribe_with_completion(|_| {}, {
+                    let completed = Arc::clone(&approve_errors);
+                    move || completed.store(true, Ordering::SeqCst)
+                }),
         ];
         Self {
             errors_changed,
@@ -99,9 +100,9 @@ struct Block {
 ///
 /// Returns whether any channel had completed when B's `dispose()` returned
 /// and when A's observer returned.
-fn dispose_during(
+fn dispose_during<S>(
     form: &FormVm<i32>,
-    observe: impl FnOnce(Arc<dyn Fn() + Send + Sync>) -> Subscription,
+    observe: impl FnOnce(Arc<dyn Fn() + Send + Sync>) -> S,
     deliver: impl FnOnce(FormVm<i32>) + Send + 'static,
 ) -> (bool, bool, Completion) {
     let completion = Completion::watch(form);
@@ -235,7 +236,7 @@ fn a_dispose_during_an_approve_errors_send_completes_the_channels_after_it() {
     let form = form(|_| Err(VmxError::Other("persist failed".to_string())));
     let outcome = dispose_during(
         &form,
-        |observer| form.approve_errors().subscribe(move |_| observer()),
+        |observer| form.approve_error_stream().subscribe(move |_| observer()),
         |form| form.approve_command().execute(),
     );
     assert_deferred(outcome, "approve_errors");
@@ -309,14 +310,14 @@ fn a_deferred_teardown_runs_on_the_thread_that_ends_the_last_delivery() {
     let form = form(|_| Err(VmxError::Other("persist failed".to_string())));
     let completion = Completion::watch(&form);
     let completed_on = Arc::new(Mutex::new(None::<ThreadId>));
-    let _completed_on = form.errors_changed().subscribe_with_completion(|_| {}, {
+    let _completed_on = form.error_map_changes().subscribe_with_completion(|_| {}, {
         let completed_on = Arc::clone(&completed_on);
         move || *completed_on.lock().unwrap() = Some(thread::current().id())
     });
     let (gate_a, entered_a, release_a) = Gate::new();
     let (gate_c, entered_c, release_c) = Gate::new();
     let completed_on_a_return = Arc::new(Mutex::new(None::<bool>));
-    let _approve_errors = form.approve_errors().subscribe({
+    let _approve_errors = form.approve_error_stream().subscribe({
         let gate_a = Arc::clone(&gate_a);
         let completed_on_a_return = Arc::clone(&completed_on_a_return);
         let errors_changed = Arc::clone(&completion.errors_changed);
@@ -417,7 +418,7 @@ fn a_validator_registration_waits_for_another_threads_settlement_scope() {
             log.lock().unwrap().push("A's subscriber returns");
         }
     });
-    let _errors = form.errors_changed().subscribe({
+    let _errors = form.error_map_changes().subscribe({
         let log = Arc::clone(&log);
         move |_| log.lock().unwrap().push("errors_changed")
     });

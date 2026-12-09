@@ -1099,7 +1099,7 @@ fn a_pre_publication_edit_does_not_wait_for_another_threads_update_scope() {
     let (x_entered, x_entered_rx) = mpsc::channel::<()>();
     let (x_release, x_release_rx) = mpsc::channel::<()>();
     let (x_entered, x_release_rx) = (Mutex::new(x_entered), Mutex::new(x_release_rx));
-    let _x_observer = form.errors_changed().subscribe({
+    let _x_observer = form.error_map_changes().subscribe({
         let form = form.clone();
         move |_| {
             if form.model() == -1 && thread::current().name() == Some("x") {
@@ -1164,7 +1164,7 @@ fn disposal_ends_another_threads_wait_for_a_publication_scope() {
         Mutex::new(dispose_rx),
         Mutex::new(x_release_rx),
     );
-    let _x_observer = form.errors_changed().subscribe({
+    let _x_observer = form.error_map_changes().subscribe({
         let form = form.clone();
         move |_| {
             if thread::current().name() == Some("x") {

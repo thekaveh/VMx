@@ -227,11 +227,12 @@ fn run(sink: Sink, call: Call, order: Order) -> Outcome {
     };
     let x_sink = Arc::new(x_sink);
     let mut keep = Vec::new();
+    let mut keep_errors = Vec::new();
     let mut keep_approval = None;
     match sink {
         Sink::UpdateErrorsChanged | Sink::ResetErrorsChanged => {
             let x_sink = Arc::clone(&x_sink);
-            keep.push(form.errors_changed().subscribe(move |_| x_sink()));
+            keep_errors.push(form.error_map_changes().subscribe(move |_| x_sink()));
         }
         Sink::OnApproved | Sink::OnApprovedSetsModel => {
             let x_sink = Arc::clone(&x_sink);
@@ -254,7 +255,7 @@ fn run(sink: Sink, call: Call, order: Order) -> Outcome {
     }
     let approval_subscription = keep_approval.unwrap_or_else(|| form.subscribe_approved(|_| {}));
     let completed = Arc::new(AtomicBool::new(false));
-    keep.push(form.errors_changed().subscribe_with_completion(|_| {}, {
+    keep_errors.push(form.error_map_changes().subscribe_with_completion(|_| {}, {
         let completed = Arc::clone(&completed);
         move || completed.store(true, Ordering::SeqCst)
     }));
@@ -364,6 +365,7 @@ fn run(sink: Sink, call: Call, order: Order) -> Outcome {
         y_approve: y_approve.lock().unwrap().take(),
     };
     drop(keep);
+    drop(keep_errors);
     outcome
 }
 
@@ -534,7 +536,7 @@ fn a_refused_update_that_panics_at_replay_reaches_the_publishers_update() {
     let (y_draining_tx, y_draining) = mpsc::channel::<()>();
     let (release_y, release_y_rx) = mpsc::channel::<()>();
     let release_y = Mutex::new(Some(release_y));
-    let _x_sink = form.errors_changed().subscribe({
+    let _x_sink = form.error_map_changes().subscribe({
         let (h, x_slot) = (h.clone(), x_slot.clone());
         move |_| {
             if x_slot.get() == Some(thread::current().id()) {
