@@ -25,9 +25,7 @@ import type {
 export class ReadOnlyObservableList<T> implements Iterable<T> {
   readonly #source: ObservableList<T>;
 
-  /**
-   * @internal Wraps `source`. VMx creates the key views of ObservableDictionary.
-   */
+  /** Wraps `source` read-only. Create one facade per list (spec/21 §3.7). */
   constructor(source: ObservableList<T>) {
     this.#source = source;
   }
