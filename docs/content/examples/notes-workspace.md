@@ -50,7 +50,7 @@ Each host README gives the project layout, the tests, and the other commands:
 The portfolio is the working example for the four UI-backed flagship hosts:
 
 - a notebook tree with the `HierarchicalVM` tree contract
-- selectable notes list through an app-owned `current` slot
+- selectable notes list through `CompositeVM.Current`
 - strict `FormVM` editing and validation
 - `DerivedProperty` status and enablement
 - `SearchableState`, paged notes, and token-paged global search
