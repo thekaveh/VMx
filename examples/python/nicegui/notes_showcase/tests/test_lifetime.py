@@ -32,9 +32,9 @@ def _vm(hub: MessageHub[Message]) -> ComponentVMOf[str]:
 
 
 def _hub_subscribers(hub: MessageHub[Message]) -> int:
-    # The hub's subject is private; counting its observers is the direct way
-    # to prove a binding left no subscription behind.
-    return len(hub._subject.observers)
+    # The hub's observer tuple is private; counting it is the direct way to
+    # prove a binding left no subscription behind.
+    return len(hub._observers)
 
 
 async def test_bindings_survive_a_reconnect_and_are_released_when_the_client_is_deleted() -> None:

@@ -32,4 +32,4 @@ def test_disp_015_late_subscription_receives_completion_only() -> None:
 
     for stream in streams:
         assert _late_notifications(stream) == ["completed"]
-    assert hub._subject.is_disposed and state._changes.is_disposed and command._errors.is_disposed
+    assert hub._terminated and state._changes.is_disposed and command._errors.is_disposed

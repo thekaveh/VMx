@@ -1,4 +1,4 @@
-"""Message hub — Protocol and concrete Subject-backed implementation."""
+"""Message hub — Protocol and concrete implementation."""
 
 from __future__ import annotations
 
@@ -12,10 +12,9 @@ from typing import Generic, Protocol, runtime_checkable
 
 import reactivex as rx
 from reactivex.abc import DisposableBase, ObserverBase
-from reactivex.subject import Subject
+from reactivex.disposable import Disposable
 from typing_extensions import TypeVar
 
-from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
 from vmx.messages.protocols import Message
@@ -60,8 +59,33 @@ class TransactionalMessageHubProto(MessageHubProto[TMessage], Protocol[TMessage]
 _THubMessage = TypeVar("_THubMessage", bound=Message, default=Message)
 
 
+class _IsolatedObserver:
+    """One hub subscription: delivers to its observer and isolates its failures (HUB-007)."""
+
+    __slots__ = ("observer",)
+
+    def __init__(self, observer: ObserverBase[Message]) -> None:
+        self.observer = observer
+
+    def on_next(self, value: Message) -> None:
+        try:
+            self.observer.on_next(value)
+        except Exception:
+            # Isolate the failing subscriber (HUB-007): the exception is
+            # swallowed so it cannot terminate the stream for other
+            # subscribers (spec/03-messages.md §Subscriber resilience). It
+            # is logged (not silently discarded) so the failure is still
+            # observable to operators via the logging framework.
+            log_stream_fed_failure(
+                _logger,
+                "MessageHub.messages",
+                "MessageHub subscriber raised while handling %r; isolating per HUB-007",
+                type(value).__name__,
+            )
+
+
 class MessageHub(Generic[_THubMessage]):
-    """Default Subject-backed hub.  Hot stream — no replay buffer.
+    """Default hub.  Hot stream — no replay buffer.
 
     Subscriber-handler exceptions are isolated per-subscription so a raising
     handler does not terminate the stream for other subscribers (HUB-007).
@@ -75,7 +99,13 @@ class MessageHub(Generic[_THubMessage]):
         self._development_diagnostics: bool = (
             sys.flags.dev_mode if development_diagnostics is None else development_diagnostics
         )
-        self._subject: Subject[Message] = Subject()
+        # The subscriber list is an immutable tuple that subscribe and
+        # unsubscribe replace under ``_gate``. A drain reads it without a copy.
+        self._observers: tuple[_IsolatedObserver, ...] = ()
+        # Set when termination releases the subscriber list. A subscription
+        # made after that completes only (ADR-0310).
+        self._terminated = False
+        self._messages: rx.Observable[Message] = rx.create(self._subscribe_safely)
         self._gate = Condition(RLock())
         self._pending: deque[Message] = deque()
         self._disposed: bool = False
@@ -139,35 +169,28 @@ class MessageHub(Generic[_THubMessage]):
     @property
     def messages(self) -> rx.Observable[Message]:
         """Per HUB-007: wrap each subscription so exceptions are swallowed."""
-        return rx.create(self._subscribe_safely)
+        return self._messages
 
     def _subscribe_safely(
         self,
         observer: ObserverBase[Message],
         scheduler: object = None,
     ) -> DisposableBase:
-        def on_next(value: Message) -> None:
-            try:
-                observer.on_next(value)
-            except Exception:
-                # Isolate the failing subscriber (HUB-007): the exception is
-                # swallowed so it cannot terminate the stream for other
-                # subscribers (spec/03-messages.md §Subscriber resilience). It
-                # is logged (not silently discarded) so the failure is still
-                # observable to operators via the logging framework.
-                log_stream_fed_failure(
-                    _logger,
-                    "MessageHub.messages",
-                    "MessageHub subscriber raised while handling %r; isolating per HUB-007",
-                    type(value).__name__,
-                )
+        entry = _IsolatedObserver(observer)
+        with self._gate:
+            terminated = self._terminated
+            if not terminated:
+                self._observers = (*self._observers, entry)
+        if terminated:
+            # A subscription made after termination completes only (ADR-0310).
+            observer.on_completed()
+            return Disposable()
 
-        # A subscription made after disposal completes only (ADR-0310).
-        return completes_after_dispose(self._subject).subscribe(
-            on_next=on_next,
-            on_error=observer.on_error,
-            on_completed=observer.on_completed,
-        )
+        def unsubscribe() -> None:
+            with self._gate:
+                self._observers = tuple(item for item in self._observers if item is not entry)
+
+        return Disposable(unsubscribe)
 
     def send(self, message: _THubMessage) -> None:
         """Publish *message* synchronously to all current subscribers."""
@@ -314,7 +337,10 @@ class MessageHub(Generic[_THubMessage]):
                 message_types.add(type(message).__name__)
             try:
                 assert message is not None
-                self._subject.on_next(message)
+                # One read of the tuple: a subscriber added during this message
+                # gets only the next one (HUB-002).
+                for entry in self._observers:
+                    entry.on_next(message)
             except BaseException:
                 try:
                     self._abandon_pending()
@@ -363,13 +389,15 @@ class MessageHub(Generic[_THubMessage]):
         return should_terminate_subject
 
     def _terminate_subject(self) -> None:
-        try:
-            self._subject.on_completed()
-        finally:
-            self._subject.dispose()
+        with self._gate:
+            observers = self._observers
+            self._observers = ()
+            self._terminated = True
+        for entry in observers:
+            entry.observer.on_completed()
 
     def dispose(self) -> None:
-        """Complete and dispose the underlying subject."""
+        """Complete the subscribers and release the subscriber list."""
         caller = get_ident()
         should_terminate_subject = False
         with self._gate:
