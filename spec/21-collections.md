@@ -227,8 +227,8 @@ Rust preserves its established non-generic, hub-oriented message shape:
 ```
 CollectionChangedMessage:
     sender_id    : usize
-    sender_name  : String
-    property_name: String
+    sender_name  : Arc<str>
+    property_name: Cow<'static, str>
     action       : CollectionChangeAction
     old_index    : Option<usize>
     new_index    : Option<usize>
