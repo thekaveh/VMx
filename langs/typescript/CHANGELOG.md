@@ -341,6 +341,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   notification once the command is inert, so a bound control shows the disabled
   state (spec/04 §10.2, ADR-0311, `CMD-025`, #1849).
 
+- `MessageHub.messages` returns one cached `Observable` instead of building a new one on every read, and a subscription no longer adds a second rxjs subscriber layer. Delivery order and subscriber isolation are unchanged (#2499).
+
 ### Deprecated
 
 - The owning-parent members of `CompositeVMBase` (`owner`, `ownerParent`,

@@ -14,6 +14,7 @@ import sys
 from threading import Event, Thread, get_ident
 
 import pytest
+from reactivex.abc import DisposableBase
 
 from tests.liveness import join_thread, wait_event
 from vmx.collections.serviced_observable_collection import ServicedObservableCollection
@@ -111,6 +112,64 @@ def test_subscriber_exception_isolated() -> None:
     # The good subscriber must receive both messages and no exception propagated.
     assert len(good_received) == 2
     hub.dispose()
+
+
+def test_messages_returns_one_cached_observable() -> None:
+    """The hub's ``messages`` stream is one observable, not a new one per read."""
+    hub: MessageHub[PropertyChangedMessage[object]] = MessageHub()
+    assert hub.messages is hub.messages
+    hub.dispose()
+
+
+def test_subscriber_added_during_delivery_gets_only_the_next_message() -> None:
+    """HUB-002: A subscriber added while a message is delivered misses that message."""
+    hub: MessageHub[PropertyChangedMessage[object]] = MessageHub()
+    first = _make_msg("FIRST")
+    second = _make_msg("SECOND")
+    late_received: list[object] = []
+
+    def subscribe_late(message: object) -> None:
+        if message is first:
+            hub.messages.subscribe(late_received.append)
+
+    hub.messages.subscribe(subscribe_late)
+    hub.send(first)
+    hub.send(second)
+
+    assert late_received == [second]
+    hub.dispose()
+
+
+def test_subscriber_detached_by_an_earlier_handler_is_skipped_for_that_message() -> None:
+    """A subscriber disposed by an earlier handler of the same message gets no delivery."""
+    hub: MessageHub[PropertyChangedMessage[object]] = MessageHub()
+    subscriptions: list[DisposableBase] = []
+    later_received: list[object] = []
+
+    def detach_later(_: object) -> None:
+        subscriptions[0].dispose()
+
+    hub.messages.subscribe(detach_later)
+    subscriptions.append(hub.messages.subscribe(later_received.append))
+    hub.send(_make_msg("M1"))
+
+    assert later_received == []
+    hub.dispose()
+
+
+def test_subscription_after_dispose_completes_only() -> None:
+    """ADR-0310: a subscription made after dispose completes only and does not raise."""
+    hub: MessageHub[PropertyChangedMessage[object]] = MessageHub()
+    hub.dispose()
+    seen: list[str] = []
+
+    hub.messages.subscribe(
+        on_next=lambda _: seen.append("next"),
+        on_error=lambda _: seen.append("error"),
+        on_completed=lambda: seen.append("completed"),
+    )
+
+    assert seen == ["completed"]
 
 
 def test_message_hub_satisfies_proto() -> None:

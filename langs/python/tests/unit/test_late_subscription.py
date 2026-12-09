@@ -52,6 +52,17 @@ class _Case(NamedTuple):
     released: Callable[[Any], Any] | None
 
 
+class _HubRelease:
+    """Reads whether a hub's dispose released its subscriber list, as ``is_disposed``."""
+
+    def __init__(self, hub: MessageHub[Any]) -> None:
+        self._hub = hub
+
+    @property
+    def is_disposed(self) -> bool:
+        return self._hub._terminated
+
+
 def _constructed(container: Any) -> Any:
     container.construct()
     return container
@@ -163,7 +174,7 @@ def _component_vm() -> ComponentVM:
 
 
 _CASES: tuple[_Case, ...] = (
-    _Case("MessageHub.messages", MessageHub, lambda o: o.messages, lambda o: o._subject),
+    _Case("MessageHub.messages", MessageHub, lambda o: o.messages, lambda o: _HubRelease(o)),
     _Case(
         "ExpandableState.is_expanded_changed",
         ExpandableState,

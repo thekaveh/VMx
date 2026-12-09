@@ -239,6 +239,15 @@ where
     })
 }
 
+/// The placeholder that a drain puts in its snapshot where a detached handler
+/// was, once that handler's turn is over, so the handler drops at that point.
+fn inert_subscriber() -> Subscriber {
+    Arc::new(SubscriberSlot {
+        active: AtomicBool::new(false),
+        handler: |_: &Message| {},
+    })
+}
+
 type MessageHubCompletion = Arc<dyn Fn() + Send + Sync + 'static>;
 
 #[derive(Clone, Default)]
@@ -274,12 +283,20 @@ impl Default for MessageHubShared {
 struct HubTeardown {
     completions: Vec<MessageHubCompletion>,
     released: Option<(BTreeMap<usize, Subscriber>, VecDeque<Message>)>,
+    /// The drain snapshot taken out with the subscribers; released with them.
+    snapshot: Option<Arc<[Subscriber]>>,
 }
 
 #[derive(Default)]
 struct MessageHubInner {
     next_subscription_id: usize,
     subscribers: BTreeMap<usize, Subscriber>,
+    /// The subscribers in `subscribers` order, shared by drains. It is rebuilt
+    /// on the next drain after any change to `subscribers`, and every path that
+    /// changes `subscribers` takes it out under the lock. The taken value is
+    /// released after the lock, because it may hold the last reference to a
+    /// handler.
+    snapshot: Option<Arc<[Subscriber]>>,
     completion_subscribers: BTreeMap<usize, MessageHubCompletion>,
     recorders: BTreeMap<usize, Weak<Mutex<RecorderState>>>,
     pending: VecDeque<Message>,
@@ -296,6 +313,19 @@ struct MessageHubInner {
 }
 
 impl MessageHubInner {
+    /// Returns the shared subscriber list for a drain, or `None` when no
+    /// subscriber is attached. It is built only after `subscribers` changed.
+    fn subscriber_snapshot(&mut self) -> Option<Arc<[Subscriber]>> {
+        if self.subscribers.is_empty() {
+            return None;
+        }
+        let subscribers = &self.subscribers;
+        let snapshot = self
+            .snapshot
+            .get_or_insert_with(|| subscribers.values().map(Arc::clone).collect());
+        Some(Arc::clone(snapshot))
+    }
+
     fn is_borrower(&self, thread: ThreadId) -> bool {
         self.borrowers
             .iter()
@@ -548,6 +578,9 @@ impl MessageHub {
         inner.next_subscription_id += 1;
         let id = inner.next_subscription_id;
         inner.subscribers.insert(id, subscriber(handler));
+        let stale = inner.snapshot.take();
+        drop(inner);
+        drop(stale);
         Subscription {
             id,
             hub: Arc::downgrade(&self.inner),
@@ -574,6 +607,9 @@ impl MessageHub {
         let id = inner.next_subscription_id;
         inner.subscribers.insert(id, subscriber(handler));
         inner.completion_subscribers.insert(id, completion);
+        let stale = inner.snapshot.take();
+        drop(inner);
+        drop(stale);
         Subscription {
             id,
             hub: Arc::downgrade(&self.inner),
@@ -842,6 +878,7 @@ impl MessageHub {
         for subscriber in subscribers.values() {
             subscriber.deactivate();
         }
+        let snapshot = inner.snapshot.take();
         let pending = std::mem::take(&mut inner.pending);
         for recorder in std::mem::take(&mut inner.recorders).into_values() {
             if let Some(recorder) = recorder.upgrade() {
@@ -855,20 +892,32 @@ impl MessageHub {
                 .into_values()
                 .collect(),
             released: Some((subscribers, pending)),
+            snapshot,
         }
     }
 
-    /// Drops the released subscribers and messages, then runs completions.
-    /// Callers invoke this only after releasing the hub's state lock.
+    /// Drops the released subscribers, snapshot and messages, then runs
+    /// completions. Callers invoke this only after releasing the hub's state
+    /// lock.
     fn notify_completions(teardown: HubTeardown) {
         let HubTeardown {
             completions,
             released,
+            snapshot,
         } = teardown;
+        drop(snapshot);
         drop(released);
         for completion in completions {
             let _ = catch_unwind(AssertUnwindSafe(|| completion()));
         }
+    }
+
+    /// The sorted message type names of a cycle diagnostic, joined by `, `.
+    /// Built only on the failure path, once per cycle.
+    fn message_type_list(message_types: &HashSet<&'static str>) -> String {
+        let mut names = message_types.iter().copied().collect::<Vec<_>>();
+        names.sort_unstable();
+        names.join(", ")
     }
 
     fn drain(&self, current: ThreadId) {
@@ -912,11 +961,7 @@ impl MessageHub {
             }
             debug_assert_eq!(inner.draining_owner, Some(current));
             let message = inner.pending.pop_front().expect("queue checked non-empty");
-            let subscribers = inner
-                .subscribers
-                .values()
-                .map(Arc::clone)
-                .collect::<Vec<_>>();
+            let subscribers = inner.subscriber_snapshot();
             drop(inner);
             Self::notify_completions(completions);
 
@@ -926,18 +971,23 @@ impl MessageHub {
             // A subscriber detached by an earlier handler of this same message
             // is skipped inside `deliver`; a handler that detaches itself
             // still finishes the message it is handling. Only handlers run
-            // inside the delivery guard. The copy may hold the last reference
-            // to a detached handler, so the guard is left while that copy
-            // drops: the handler drops after its own turn, as before (#766).
-            {
+            // inside the delivery guard. The drain's snapshot is the only
+            // reference left to a detached handler, so once that handler's
+            // turn is over, its slot is replaced with an inert subscriber and
+            // the guard is re-entered: the handler drops after its own turn,
+            // as before (#766). When the snapshot is shared, the slot keeps
+            // the handler until the snapshot drops.
+            if let Some(mut subscribers) = subscribers {
                 let hub_id = Arc::as_ptr(&self.inner) as usize;
                 let sender_id = message.sender_id();
                 let mut delivery = Some(MessageHubDeliveryGuard::enter(hub_id, sender_id));
-                for subscriber in subscribers {
-                    let _ = catch_unwind(AssertUnwindSafe(|| subscriber.deliver(&message)));
-                    if !subscriber.is_active() {
+                for index in 0..subscribers.len() {
+                    let _ = catch_unwind(AssertUnwindSafe(|| subscribers[index].deliver(&message)));
+                    if !subscribers[index].is_active() {
                         drop(delivery.take());
-                        drop(subscriber);
+                        if let Some(slots) = Arc::get_mut(&mut subscribers) {
+                            slots[index] = inert_subscriber();
+                        }
                         delivery = Some(MessageHubDeliveryGuard::enter(hub_id, sender_id));
                     }
                 }
@@ -953,11 +1003,7 @@ impl MessageHub {
                         inner.pending.clear();
                         inner.draining_owner = None;
                         self.wake(&mut inner);
-                        let names = {
-                            let mut names = message_types.iter().copied().collect::<Vec<_>>();
-                            names.sort_unstable();
-                            names.join(", ")
-                        };
+                        let names = Self::message_type_list(&message_types);
                         drop(inner);
                         panic!(
                             "MessageHub drain exceeded 10000 messages; possible publish cycle involving: {names}"
@@ -1167,10 +1213,21 @@ impl Subscription {
             let removed = {
                 let mut state = lock(&hub.state);
                 let subscriber = state.subscribers.remove(&self.id);
+                // Only a removal changes the subscriber list, so only then is
+                // the snapshot taken out; it is released after the lock.
+                let stale = if subscriber.is_some() {
+                    state.snapshot.take()
+                } else {
+                    None
+                };
                 if let Some(subscriber) = &subscriber {
                     subscriber.deactivate();
                 }
-                (subscriber, state.completion_subscribers.remove(&self.id))
+                (
+                    subscriber,
+                    state.completion_subscribers.remove(&self.id),
+                    stale,
+                )
             };
             drop(removed);
         }

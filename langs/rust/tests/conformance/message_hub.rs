@@ -140,6 +140,36 @@ fn late_subscribers_do_not_see_prior_messages() {
     assert_eq!(*received.lock().unwrap(), vec!["B", "C"]);
 }
 
+/// A subscriber added while a message is delivered does not get that message,
+/// and gets every message sent after it (HUB-002).
+#[test]
+fn a_subscriber_added_during_delivery_gets_only_the_next_message() {
+    let hub = MessageHub::new();
+    let late_received = Arc::new(Mutex::new(Vec::new()));
+    let late_subscription = Arc::new(Mutex::new(None::<Subscription>));
+    let subscribing_hub = hub.clone();
+    let subscribed_late_received = late_received.clone();
+    let subscribed_late_subscription = late_subscription.clone();
+    let _first = hub.subscribe(move |message| {
+        if custom_name(message) == "1" {
+            let late_received = subscribed_late_received.clone();
+            *subscribed_late_subscription.lock().unwrap() =
+                Some(subscribing_hub.subscribe(move |message| {
+                    late_received
+                        .lock()
+                        .unwrap()
+                        .push(custom_name(message).to_string());
+                }));
+        }
+    });
+
+    hub.send(make_msg("1"));
+    hub.send(make_msg("2"));
+
+    assert_eq!(*late_received.lock().unwrap(), vec!["2"]);
+    assert!(late_subscription.lock().unwrap().is_some());
+}
+
 /// HUB-003 — Single-producer FIFO order
 #[test]
 fn single_producer_fifo_order() {
