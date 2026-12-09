@@ -371,6 +371,21 @@ module vmx
   class BuilderValidationError(ValueError)
     def __init__(self, missing_field: 'str') -> 'None'
     attribute missing_field: str
+  class ChangeSet(typing.Generic[~K])
+    def __init__(self) -> 'None'
+    property count [get] -> int
+    def dispose(self) -> 'None'
+    property is_empty [get] -> bool
+    def mark_added(self, key: 'K') -> 'None'
+    def mark_changed(self, key: 'K') -> 'None'
+    def mark_removed(self, key: 'K') -> 'None'
+    property pending [get] -> Observable[None]
+    def take(self) -> 'ChangeSetDiff[K]'
+  class ChangeSetDiff(typing.Generic[~K])
+    def __init__(self, added: 'tuple[K, ...]', changed: 'tuple[K, ...]', removed: 'tuple[K, ...]') -> None
+    attribute added: tuple[K, ...]
+    attribute changed: tuple[K, ...]
+    attribute removed: tuple[K, ...]
   class ChildOrder(Enum)
     member INSERTION = 'insertion'
     member REVERSE = 'reverse'
@@ -1455,6 +1470,8 @@ module vmx.collections
   AggregateChangeReason = vmx.AggregateChangeReason
   AggregateChangeStream = vmx.AggregateChangeStream
   BatchUpdateHandle = vmx.BatchUpdateHandle
+  ChangeSet = vmx.ChangeSet
+  ChangeSetDiff = vmx.ChangeSetDiff
   CollectionChangedEvent = vmx.CollectionChangedEvent
   KeyedServicedObservableCollection = vmx.KeyedServicedObservableCollection
   ObservableDictionary = vmx.ObservableDictionary

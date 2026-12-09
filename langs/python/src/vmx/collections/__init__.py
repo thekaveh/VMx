@@ -14,6 +14,9 @@ is its read-only facade, returned by the dictionary key views (ADR-0193).
 
 :class:`ObservableDictionary` is a two-key observable dictionary with distinct-key
 observable views. See spec/21-collections.md §4 and ADR-0025.
+
+:class:`ChangeSet` collects keyed ``added``, ``changed`` and ``removed`` marks that
+coalesce until the host takes them. See spec/21-collections.md §10 and ADR-0309.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from vmx.collections.aggregate_change_stream import (
     AggregateChangeStream,
 )
 from vmx.collections.batch import BatchUpdateHandle
+from vmx.collections.change_set import ChangeSet, ChangeSetDiff
 from vmx.collections.collection_changed import CollectionChangedEvent
 from vmx.collections.keyed_serviced_observable_collection import (
     KeyedServicedObservableCollection,
@@ -41,6 +45,8 @@ __all__ = [
     "AggregateChangeReason",
     "AggregateChangeStream",
     "BatchUpdateHandle",
+    "ChangeSet",
+    "ChangeSetDiff",
     "CollectionChangedEvent",
     "KeyedServicedObservableCollection",
     "ObservableDictionary",
