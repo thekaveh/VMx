@@ -1,6 +1,6 @@
 """Lifecycle transition validator.
 
-Loads spec/fixtures/lifecycle-transitions.json once (lazy) and exposes three
+Loads the package copy of the lifecycle table once (lazy) and exposes three
 module-level helpers:
 
 - ``is_legal(current, operation)`` — returns bool
@@ -12,19 +12,16 @@ from __future__ import annotations
 
 import json
 import threading
-from pathlib import Path
 from typing import Any
 
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
 
 # ---------------------------------------------------------------------------
-# JSON loading — two-pronged strategy
+# JSON loading — package data only
 # ---------------------------------------------------------------------------
-# 1. importlib.resources (works in installed wheels and editable checkouts
-#    because the JSON is tracked under vmx/lifecycle/_data/).
-# 2. Repo-relative fallback (kept as a diagnostic escape hatch if package data
-#    is accidentally omitted from a source checkout).
+# importlib.resources reads the copy tracked under vmx/lifecycle/_data/; it
+# works in installed wheels and in editable checkouts.
 # ---------------------------------------------------------------------------
 
 _FIXTURE_NAME = "lifecycle-transitions.json"
@@ -38,25 +35,14 @@ def _load_from_importlib() -> str:
     return data_pkg.read_text(encoding="utf-8")
 
 
-def _load_from_repo() -> str:
-    """Fallback: walk up from this file to find spec/fixtures/ in the repo."""
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        candidate = parent / "spec" / "fixtures" / _FIXTURE_NAME
-        if candidate.is_file():
-            return candidate.read_text(encoding="utf-8")
-    raise FileNotFoundError(
-        f"Cannot locate {_FIXTURE_NAME} via importlib.resources or repo walk. "
-        "Ensure vmx/lifecycle/_data/lifecycle-transitions.json is present in "
-        "the package or that you are running from within the VMx repository."
-    )
-
-
 def _load_table() -> list[dict[str, Any]]:
     try:
         raw = _load_from_importlib()
-    except (FileNotFoundError, ModuleNotFoundError, TypeError):
-        raw = _load_from_repo()
+    except (FileNotFoundError, ModuleNotFoundError, TypeError) as exc:
+        raise FileNotFoundError(
+            f"Cannot locate {_FIXTURE_NAME} in the vmx package data "
+            f"(vmx/lifecycle/_data/{_FIXTURE_NAME}); reinstall vmx."
+        ) from exc
     data: dict[str, Any] = json.loads(raw)
     transitions: list[dict[str, Any]] = data["transitions"]
     return transitions
