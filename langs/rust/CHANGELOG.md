@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- The `DIA-014` and `DIA-015` conformance tests cover the modal dismissal signal (ADR-0319, #1638). Rust adds no API: `ModalVm::completion().map` is its form, and it runs inside `dismiss`, once, after the result is stored.
+
 - `MessageHub::with_development_diagnostics(bool)` turns the development drain bound on or off per hub in any build; `MessageHub::new()` keeps the `debug_assertions` default (ADR-0317, #2502).
 
 - `NotificationVm` and `ConfirmationVm` have `lifespan_ms()`, `property_changes()` and `with_tick_interval(interval_ms)`. `property_changes()` is a hot `ValueStream<&'static str>` of the changed property names: the first resolution sends `"is_resolved"`, `"remaining_time_ms"` and `"opacity"`, each decay tick sends `"remaining_time_ms"` and `"opacity"`, and disposal completes it. `with_tick_interval` starts the decay tick, and its default `0` sends no ticks (spec/16 §6, #1859).
