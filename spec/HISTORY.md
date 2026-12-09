@@ -727,7 +727,8 @@ notification VMs take a scheduler in place of `advance_by_ms`. Rust
 carries consumer node data, and a Rust token read holds no lock while
 `Token::clone` runs. A built Rust `CompositeVm` or `GroupVm` runs its children
 factory on the first construct, and Rust containers own their registered
-members.
+members. v3.30.0 also adds a no-expiry `NotificationVM` factory in every flavor
+(`NOTIF-026`, ADR-0320, #1640).
 
 ADR-0262 bounds a notification's remaining time by its lifespan and clamps its opacity to [0, 1] in every flavor. The Python threading rule takes Option A, which locks the resolution claim and the remaining-time read.
 

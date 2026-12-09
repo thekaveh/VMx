@@ -35,17 +35,21 @@ render-time lifecycle:
   the values they had at that moment (`NOTIF-019`, ADR-0197)
 - a VM built over a disposed hub constructs normally; its pending
   subscription completes at once (`NOTIF-020`)
+- a VM built with the no-expiry factory arms no timer and never auto-dismisses;
+  `RemainingTime` stays at `Lifespan` and `Opacity` at 1.0, also after
+  resolution or disposal (`NOTIF-026`, ADR-0320)
 
 Timer, subscription, command, and property-stream teardown happens at most
 once under the [Disposal Contract](../../disposal-contract.md).
 
 ## 6.2.9.4.4. Cross-Language Surface
 
-| Concept          | C#               | Python            | TypeScript       | Swift            | Rust                |
-| ---------------- | ---------------- | ----------------- | ---------------- | ---------------- | ------------------- |
-| Type             | `NotificationVM` | `NotificationVM`  | `NotificationVM` | `NotificationVM` | `NotificationVm`    |
-| Lifespan default | 60 s             | 60 s              | 60 s             | 60 s             | 60 s                |
-| Dismiss command  | `DismissCommand` | `dismiss_command` | `dismissCommand` | `dismissCommand` | `dismiss_command()` |
+| Concept           | C#               | Python            | TypeScript       | Swift            | Rust                |
+| ----------------- | ---------------- | ----------------- | ---------------- | ---------------- | ------------------- |
+| Type              | `NotificationVM` | `NotificationVM`  | `NotificationVM` | `NotificationVM` | `NotificationVm`    |
+| Lifespan default  | 60 s             | 60 s              | 60 s             | 60 s             | 60 s                |
+| Dismiss command   | `DismissCommand` | `dismiss_command` | `dismissCommand` | `dismissCommand` | `dismiss_command()` |
+| No-expiry factory | `WithoutExpiry`  | `without_expiry`  | `withoutExpiry`  | `withoutExpiry`  | `without_expiry`    |
 
 Swift accepts any `NotificationScheduler`: `DispatchQueue.main`,
 `RunLoop.main` or `OperationQueue.main` in an app, and `VirtualTimeScheduler`
