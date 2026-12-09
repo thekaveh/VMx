@@ -90,7 +90,7 @@ integration to cover the feature. The values are:
 | #   | Spec feature (chapter / capability)                   | C# / Avalonia | Python / Textual | TypeScript / React | Swift / SwiftUI |
 | --- | ----------------------------------------------------- | ------------- | ---------------- | ------------------ | --------------- |
 | 1   | `HierarchicalVM` (ch. 18) — notebooks tree[^hier]     | Emulated      | Emulated         | Library            | Emulated        |
-| 2   | App-owned `current` selection (models `CompositeVM.Current`, ch. 6) — notes selection[^current] | Emulated | Emulated         | Emulated           | Emulated        |
+| 2   | `CompositeVM.Current` selection (ch. 6) — notes selection[^current] | Library       | Library          | Library            | Library         |
 | 3   | `ComponentVM<M>` modeled (ch. 5) — `NoteVM`/`NotebookVM`[^modeled] | Emulated   | Library          | Emulated           | Emulated        |
 | 4   | `FormVM` snapshot/revert/validation (ch. 20) — note editor with title errors | Library | Library | Library | Library |
 | 5   | `DerivedProperty` (ch. 15) — status bar, capability actions | Library | Library          | Library            | Library         |
@@ -151,17 +151,19 @@ with their search term. Thus it owns no lifecycle-bearing search results.
     flag controls. Seed data and VM tests show that the command is disabled when
     the focused notebook is read-only.
 
-[^current]: All four flagships drive selection through an app-owned `current`
-    slot, not through `CompositeVM.Current`. They store their notes list in
-    different ways. C# and Swift keep the notes in a `CompositeVM<NoteVM>` that
-    they use only as storage. Python keeps them in an `ObservableList`, and
-    TypeScript keeps them in a plain array.
+[^current]: All four flagships store their notes in a `CompositeVM<NoteVM>` and
+    select through its `Current`. The flagship's `current`/`Current` property
+    reads and writes that composite's `Current`. The visible notes come from a
+    `FilteredCompositeVM<NoteVM>` over the composite, whose predicate combines
+    the starred filter, the custom filter, and the search term. The pager pages
+    that filtered view.
 
-    Each flagship exposes its own `current`/`Current` property and a selection
-    command. The observable selection contract is the same in all flavors: one
-    current note, a change notification, and a clear on delete. The per-VM test
-    suites cover this contract. The library conformance corpus tests the
-    `CompositeVM.Current` primitive directly (COMP-006/010/025).
+    The observable selection contract is the same in all flavors: one current
+    note, a change notification, and a clear on delete. The per-VM test suites
+    cover this contract. The library conformance corpus tests the
+    `CompositeVM.Current` primitive directly (COMP-006/010/025) and the
+    `FilteredCompositeVM` visible projection, count, and current (COMP-028 to
+    COMP-030).
 
 [^dispatcher]: Only C# and Swift wire the async-`construct()` marshalling half
     of this row to a live UI dispatcher. C# uses `AvaloniaDispatcher` on

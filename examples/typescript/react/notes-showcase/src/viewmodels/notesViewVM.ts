@@ -1,14 +1,15 @@
 /**
  * NotesViewVM — centre pane: paged, searchable, filterable list of notes.
  *
- * VMx-API adaptation (mirrors C# / Python flavors): `PagedComposition` is a
- * sealed read-only decorator, so we compose rather than subclass. Internal
- * pipeline:
- *   inner storage   = plain `NoteVM[]` (lifecycle owned by this VM)
- *   filtered view   = recomputed on every collection / filter / search change
- *   paged view      = `PagedComposition<NoteVM>` over a lazy factory of the
- *                     filtered list
- *   search          = `SearchableState<NoteVM>` (debounced 150 ms)
+ * Internal pipeline (mirrors the C# / Python / Swift flavors; `PagedComposition`
+ * is a sealed read-only decorator, so we compose rather than subclass):
+ *   store           = `CompositeVM<NoteVM>` with auto-construct on add; owns the
+ *                     notes and the selection (`current`, ADR-0201 §2.1)
+ *   visible notes   = `FilteredCompositeVM<NoteVM>` over the store: starred flag,
+ *                     then the custom filter, then the search term
+ *   paged view      = `PagedComposition<NoteVM>` over the visible notes
+ *   search          = `SearchableState<NoteVM>` (debounced 150 ms); each emission
+ *                     re-runs the view
  *
  * `bindToAsync(notebookId)` cancels any prior fetch by ignoring its result
  * (in-flight fetches finish but become no-ops if a newer call superseded them).
@@ -21,9 +22,11 @@ import {
 } from "rxjs";
 import {
   ComponentVMBase,
+  CompositeVM,
   ConstructionStatus,
   declareCapabilities,
   DerivedProperty,
+  FilteredCompositeVM,
   PagedComposition,
   RelayCommand,
   SearchableState,
@@ -49,8 +52,8 @@ export class NotesViewVM extends ComponentVMBase {
   readonly #dialogService: IDialogService | null;
   readonly #notificationHub: INotificationHub | null;
   readonly #saveNote: SaveNoteHandler | null;
-  readonly #inner: NoteVM[] = [];
-  readonly #filtered: NoteVM[] = [];
+  readonly #inner: CompositeVM<NoteVM>;
+  readonly #view: FilteredCompositeVM<NoteVM>;
   readonly #paged: PagedComposition<NoteVM>;
   readonly #search: SearchableState<NoteVM>;
   readonly #moveFirst: RelayCommand;
@@ -63,7 +66,6 @@ export class NotesViewVM extends ComponentVMBase {
 
   #showStarredOnly = false;
   #filter: ((vm: NoteVM) => boolean) | null = null;
-  #current: NoteVM | null = null;
   #activeBindingToken = 0;
   #boundNotebookId: string | null = null;
   // Edge-case backfill (readonly notebook gating): mirrors the readonly
@@ -104,10 +106,38 @@ export class NotesViewVM extends ComponentVMBase {
       "IReconstructable",
     );
 
-    this.#paged = new PagedComposition<NoteVM>(
-      () => this.#filtered.slice(),
-      opts.pageSize,
+    // The store is owned, not a member: a member is disposed before `_onDispose`,
+    // and a disposed composite refuses `clear()`, so `_onDispose` could not empty it.
+    this.#inner = this.own(
+      CompositeVM.builder<NoteVM>()
+        .name(`${opts.name}:notes`)
+        .services(this._hub, this._dispatcher)
+        .children(() => [])
+        .autoConstructOnAdd(true)
+        .build(),
     );
+    this.#search = new SearchableState<NoteVM>({
+      items: () => this.#inner.snapshot(),
+      // The term match is the view's predicate too; this stream re-runs the view
+      // on each debounced term.
+      predicate: (n, term) => noteMatches(n.model, term),
+      debounceMs: opts.searchDebounceMs,
+      scheduler: opts.searchScheduler ?? asyncScheduler,
+    });
+    this.own(this.#search);
+    this.#view = this.own(
+      new FilteredCompositeVM<NoteVM>(this.#inner, { predicate: (vm) => this.#isVisible(vm) }),
+    );
+    this.own(this.#view.changed.subscribe(() => this.#onViewChanged()));
+    // Subscribed after the view exists: `filtered` is a BehaviorSubject, so it
+    // calls back once at once, before the view has been assigned otherwise.
+    this.#search.filtered.subscribe(() => this.#refreshView());
+    this.own(
+      this.#inner.propertyChanged.subscribe((name) => {
+        if (name === "current") this._notifyPropertyChanged("current");
+      }),
+    );
+    this.#paged = new PagedComposition<NoteVM>(this.#view, opts.pageSize);
     this.own(this.#paged);
     this.#paged.propertyChanged.subscribe((name) => {
       this._notifyPropertyChanged(name);
@@ -121,19 +151,8 @@ export class NotesViewVM extends ComponentVMBase {
       }
     });
 
-    this.#search = new SearchableState<NoteVM>({
-      items: () => this.#inner.slice(),
-      // Predicate is unused — we re-run #recomputeFiltered ourselves on every
-      // debounced term emission below, blending starred + arbitrary filters.
-      predicate: () => true,
-      debounceMs: opts.searchDebounceMs,
-      scheduler: opts.searchScheduler ?? asyncScheduler,
-    });
-    this.#search.filtered.subscribe(() => this.#recomputeFiltered());
-    this.own(this.#search);
-
     this.#isEmptyDerived = new DerivedProperty<boolean>(
-      this.#stateSubject.asObservable().pipe(map(() => this.#filtered.length === 0)),
+      this.#stateSubject.asObservable().pipe(map(() => this.#view.visibleCount === 0)),
       null,
       null,
     );
@@ -190,11 +209,11 @@ export class NotesViewVM extends ComponentVMBase {
   }
 
   get inner(): readonly NoteVM[] {
-    return this.#inner;
+    return this.#inner.snapshot();
   }
 
   get filteredItems(): readonly NoteVM[] {
-    return this.#filtered;
+    return this.#view.visible;
   }
 
   get visibleItems(): readonly NoteVM[] {
@@ -202,7 +221,7 @@ export class NotesViewVM extends ComponentVMBase {
   }
 
   get count(): number {
-    return this.#filtered.length;
+    return this.#view.visibleCount;
   }
 
   // ── ISearchable ──────────────────────────────────────────────────────────
@@ -226,7 +245,7 @@ export class NotesViewVM extends ComponentVMBase {
   }
 
   get isEmpty(): boolean {
-    return this.#filtered.length === 0;
+    return this.#view.visibleCount === 0;
   }
 
   get pageLabel(): string {
@@ -251,7 +270,7 @@ export class NotesViewVM extends ComponentVMBase {
   set filter(value: ((vm: NoteVM) => boolean) | null) {
     if (this.#filter === value) return;
     this.#filter = value;
-    this.#recomputeFiltered();
+    this.#refreshView();
   }
 
   canFilter(): boolean {
@@ -266,7 +285,7 @@ export class NotesViewVM extends ComponentVMBase {
     if (this.#showStarredOnly === value) return;
     this.#showStarredOnly = value;
     this._notifyPropertyChanged("showStarredOnly");
-    this.#recomputeFiltered();
+    this.#refreshView();
   }
 
   // ── IPageable ────────────────────────────────────────────────────────────
@@ -330,13 +349,11 @@ export class NotesViewVM extends ComponentVMBase {
   // ── Current ─────────────────────────────────────────────────────────────
 
   get current(): NoteVM | null {
-    return this.#current;
+    return this.#inner.current;
   }
 
   set current(value: NoteVM | null) {
-    if (this.#current === value) return;
-    this.#current = value;
-    this._notifyPropertyChanged("current");
+    this.#inner.current = value;
   }
 
   get boundNotebookId(): string | null {
@@ -371,10 +388,10 @@ export class NotesViewVM extends ComponentVMBase {
    * combined filter so row labels, the star marker, the starred filter,
    * and search results reflect the saved values. */
   refreshNote(note: NoteModel): void {
-    const vm = this.#inner.find((n) => n.model.id === note.id);
+    const vm = this.#inner.snapshot().find((n) => n.model.id === note.id);
     if (vm === undefined) return;
     vm.model = note;
-    this.#recomputeFiltered();
+    this.#refreshView();
   }
 
   async bindToAsync(notebookId: string): Promise<void> {
@@ -387,8 +404,19 @@ export class NotesViewVM extends ComponentVMBase {
   }
 
   #replaceItems(notes: readonly NoteModel[]): void {
-    for (const prev of this.#inner) prev.dispose();
-    this.#inner.length = 0;
+    // One batch for the whole swap: the view and the derived state see the new
+    // list once, as the old single recompute did, not each intermediate state.
+    const batch = this.#inner.batchUpdate();
+    try {
+      this.#swapNotes(notes);
+    } finally {
+      batch.dispose();
+    }
+    this.#paged.moveToFirstPage();
+  }
+
+  #swapNotes(notes: readonly NoteModel[]): void {
+    this.#clearNotes();
     for (const m of notes) {
       let builder = NoteVM.builder()
         .name(`note:${m.id}`)
@@ -399,7 +427,7 @@ export class NotesViewVM extends ComponentVMBase {
         // note.saveCommand/closeCommand, but nothing wired the handlers —
         // both actions were silent no-ops.
         .onClose((vm) => {
-          if (this.#current === vm) this.current = null;
+          if (this.current === vm) this.current = null;
         })
         // ADR-0201 §2.3: the host's save handler when set (WorkspaceVM makes
         // it the editor Save for the edited note), else the stored model.
@@ -416,69 +444,66 @@ export class NotesViewVM extends ComponentVMBase {
         builder = builder.notificationHub(this.#notificationHub);
       }
       const vm = builder.build();
-      vm.construct();
-      this.#inner.push(vm);
+      // The store constructs a note it adds while this VM is constructed.
+      this.#inner.add(vm);
     }
-    this.#current = null;
-    this._notifyPropertyChanged("current");
-    this.#recomputeFiltered();
-    this.#paged.moveToFirstPage();
   }
 
   async #deleteNoteAsync(note: NoteVM): Promise<void> {
     await this.#repo.deleteNote(note.model.id);
-    const idx = this.#inner.indexOf(note);
-    if (idx < 0) return;
-    this.#inner.splice(idx, 1);
-    if (this.#current === note) {
-      this.#current = null;
-      this._notifyPropertyChanged("current");
-    }
-    this.#recomputeFiltered();
+    // Already gone from the store (a reload or dispose cleared it): nothing to do.
+    if (!this.#inner.snapshot().includes(note)) return;
+    // Removing the current note clears the selection (spec 06 §4.3).
+    this.#inner.remove(note);
     note.dispose();
   }
 
-  #recomputeFiltered(): void {
-    const term = this.#search.searchTerm;
-    this.#filtered.length = 0;
-    for (const n of this.#inner) {
-      if (this.#showStarredOnly && !n.model.starred) continue;
-      if (this.#filter !== null && !this.#filter(n)) continue;
-      if (!noteMatches(n.model, term)) continue;
-      this.#filtered.push(n);
-    }
-    // The paged view reads #filtered through a factory, so it gets no mutation
-    // signal; re-clamp the page so a shrunken list never shows "Page 2 of 1"
-    // (spec/21 §5.2).
-    const pageIndex = this.#paged.currentPageIndex;
-    this.#paged.currentPageIndex = pageIndex;
+  /** Removes every note from the store, then disposes each removed note. */
+  #clearNotes(): void {
+    const removed = this.#inner.snapshot();
+    this.#inner.clear();
+    for (const note of removed) note.dispose();
+  }
+
+  /** The view's predicate (ADR-0201 §2.1): starred flag, custom filter, then term. */
+  #isVisible(vm: NoteVM): boolean {
+    if (this.#showStarredOnly && !vm.model.starred) return false;
+    if (this.#filter !== null && !this.#filter(vm)) return false;
+    return noteMatches(vm.model, this.#search.searchTerm);
+  }
+
+  /** Re-runs the view's predicate; the view's `changed` then refreshes the derived state. */
+  #refreshView(): void {
+    this.#view.refresh();
+  }
+
+  /** Re-notifies the derived state of the visible notes after each view recompute. */
+  #onViewChanged(): void {
     for (const name of ["filteredItems", "isEmpty", "visibleItems", "pageLabel", "count"]) {
       this._notifyPropertyChanged(name);
     }
     this.#stateSubject.next();
   }
 
-  #releaseChildren(): void {
-    for (const prev of this.#inner) prev.dispose();
-    this.#inner.length = 0;
-    this.#filtered.length = 0;
-    this.#current = null;
-    this.#boundNotebookId = null;
+  protected override _onConstruct(): void {
+    super._onConstruct();
+    this._transitionChildren([this.#inner], true);
   }
 
   protected override _onDestruct(): void {
     // Invalidate a load still in flight so it cannot repopulate this VM.
     this.#activeBindingToken += 1;
-    this.#releaseChildren();
-    super._onDestruct();
+    this.#boundNotebookId = null;
+    this.#clearNotes();
+    this._transitionChildren([this.#inner], false, () => super._onDestruct());
   }
 
   protected override _onDispose(): void {
     // Invalidate a load still in flight so it cannot repopulate this VM.
     this.#activeBindingToken += 1;
-    // kept in the hook: each load replaces the note view-models after creation, so the
-    // hook releases the current set.
-    this.#releaseChildren();
+    this.#boundNotebookId = null;
+    // The store is still open here (it is owned, and disposed after this hook).
+    this.#clearNotes();
     super._onDispose();
   }
 

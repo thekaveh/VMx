@@ -324,6 +324,46 @@ public sealed class NotesViewVMTests
         Assert.DoesNotContain(reload, n => n.Id == target.NoteId);
     }
 
+    [Fact]
+    public async Task A_deleted_note_leaves_the_composite_and_the_view_and_reaches_Disposed()
+    {
+        var repo = new InMemoryNoteRepository(
+            SeedData.Build(),
+            loadAllDelay: TimeSpan.Zero,
+            loadNotesDelay: TimeSpan.Zero,
+            saveNoteDelay: TimeSpan.Zero,
+            deleteNoteDelay: TimeSpan.Zero);
+        var vm = BuildVM(repo);
+        vm.Construct();
+        await vm.BindToAsync("nb-personal");
+        var target = vm.Inner[0];
+
+        target.DeleteCommand.Execute(null);
+        await TestWait.WaitUntilAsync(() => target.Status == ConstructionStatus.Disposed);
+
+        Assert.DoesNotContain(target, vm.Inner);
+        Assert.DoesNotContain(target, vm.FilteredItems);
+        Assert.Equal(ConstructionStatus.Disposed, target.Status);
+        vm.Dispose();
+    }
+
+    [Fact]
+    public async Task Replacing_the_notebook_disposes_the_previous_notes_and_auto_constructs_the_new_ones()
+    {
+        var (vm, _) = await BuildAndBindAsync("nb-reviews");
+        var previous = vm.Inner.ToArray();
+        vm.Current = previous[0];
+
+        await vm.BindToAsync("nb-work");
+
+        Assert.All(previous, note => Assert.Equal(ConstructionStatus.Disposed, note.Status));
+        Assert.NotEmpty(vm.Inner);
+        Assert.All(vm.Inner, note => Assert.Equal("nb-work", note.Model.NotebookId));
+        Assert.All(vm.Inner, note => Assert.Equal(ConstructionStatus.Constructed, note.Status));
+        Assert.Null(vm.Current);
+        vm.Dispose();
+    }
+
     // Spec §8.3.2 / ADR-0145: awaiting a ConfirmationDecoratorCommand over an
     // async inner command waits for the inner operation. The note's confirmed
     // delete therefore resumes only after the repository delete finishes.

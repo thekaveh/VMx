@@ -23,14 +23,11 @@ namespace NotesShowcase.ViewModels;
 /// <summary>
 /// VM for the centre pane: paged, searchable, filterable list of notes.
 ///
-/// VMx-API adaptation (plan §3.a.8): the plan asked to subclass
-/// <c>PagedComposition&lt;NoteVM&gt;</c>, but
-/// <see cref="PagedComposition{TVM}"/> is a sealed read-only decorator (not a
-/// base class). Composition instead:
-///   * inner storage = <see cref="CompositeVM{VM}"/> of <see cref="NoteVM"/>
-///     (mutable, lifecycle-aware, hub-published collection),
-///   * filtered view = an <see cref="ObservableCollection{T}"/> mirror updated
-///     on every collection / filter / search change,
+/// Composition over the shipped primitives:
+///   * storage and selection = <see cref="CompositeVM{VM}"/> of <see cref="NoteVM"/>
+///     (auto-construct on add; its <see cref="CompositeVM{VM}.Current"/> is the note selection),
+///   * visible notes = <see cref="FilteredCompositeVM{VM}"/> over the composite
+///     (starred flag, custom filter, search term),
 ///   * paged view = <see cref="PagedComposition{TVM}"/> over the filtered view,
 ///   * search = <see cref="SearchableState{TItem}"/> (debounced 150 ms).
 /// </summary>
@@ -50,7 +47,7 @@ public sealed class NotesViewVM
     private readonly IScheduler _searchScheduler;
 
     private readonly CompositeVM<NoteVM> _inner;
-    private readonly System.Collections.ObjectModel.ObservableCollection<NoteVM> _filtered = new();
+    private readonly FilteredCompositeVM<NoteVM> _view;
     private readonly PagedComposition<NoteVM> _paged;
     // Stable, in-place-synced page slice bound by the ListBox. Re-publishing a
     // fresh list per recompute made the ListBox reset its items and write
@@ -60,7 +57,6 @@ public sealed class NotesViewVM
     private readonly System.Collections.ObjectModel.ReadOnlyObservableCollection<NoteVM> _visibleView;
     private bool _syncingVisible;
     private bool _reselecting;
-    private bool _recomputing;
 
     private readonly BehaviorSubject<bool> _showStarredOnly = new(false);
     private readonly BehaviorSubject<Unit> _stateSubject = new(Unit.Default);
@@ -70,7 +66,6 @@ public sealed class NotesViewVM
     private bool _showStarredOnlyField;
     private bool _currentNotebookIsReadOnly;
     private System.Predicate<NoteVM>? _filter;
-    private NoteVM? _current;
     private bool _ownDisposed;
 
     /// <inheritdoc/>
@@ -82,8 +77,8 @@ public sealed class NotesViewVM
     /// <summary>The inner composite storing all loaded notes (unfiltered).</summary>
     public CompositeVM<NoteVM> Inner => _inner;
 
-    /// <summary>Filtered + searched items (paged source). Mirrored read-only.</summary>
-    public IReadOnlyList<NoteVM> FilteredItems => _filtered;
+    /// <summary>Filtered + searched items (paged source), the view's visible projection.</summary>
+    public IReadOnlyList<NoteVM> FilteredItems => _view.Visible;
 
     /// <summary>
     /// Items on the current page (decoded slice over <see cref="FilteredItems"/>).
@@ -117,7 +112,7 @@ public sealed class NotesViewVM
     public void Search() => _search.Search();
 
     /// <summary>True when current filters / search produce no visible items.</summary>
-    public bool IsEmpty => _filtered.Count == 0;
+    public bool IsEmpty => _view.VisibleCount == 0;
 
     /// <summary>"Page X of Y" label (plan §3.a.8).</summary>
     public string PageLabel => $"Page {CurrentPageIndex + 1} of {Math.Max(1, PageCount)}";
@@ -144,7 +139,7 @@ public sealed class NotesViewVM
         {
             if (ReferenceEquals(_filter, value)) return;
             _filter = value;
-            RecomputeFiltered();
+            RefreshView();
         }
     }
 
@@ -164,7 +159,7 @@ public sealed class NotesViewVM
             _showStarredOnlyField = value;
             _showStarredOnly.OnNext(value);
             NotifyPropertyChanged(nameof(ShowStarredOnly));
-            RecomputeFiltered();
+            RefreshView();
         }
     }
 
@@ -213,19 +208,23 @@ public sealed class NotesViewVM
 
     // ── Current note (selected from the paged list) ───────────────────────
 
-    /// <summary>Currently selected note (two-way bindable).</summary>
+    /// <summary>
+    /// Currently selected note (two-way bindable). The selection is the inner
+    /// composite's <see cref="CompositeVM{VM}.Current"/>.
+    /// </summary>
     public NoteVM? Current
     {
-        get => _reselecting ? null : _current;
+        get => _reselecting ? null : _inner.Current;
         set
         {
-            if (ReferenceEquals(_current, value)) return;
+            // Inert after dispose: the composite refuses a selection once disposed.
+            if (_ownDisposed) return;
+            if (ReferenceEquals(_inner.Current, value)) return;
             // A refilter never changes the selection (ADR-0201 §2.1): ignore
             // the null a bound selector writes back while the visible slice is
             // being synced and the current note drops out.
             if ((_syncingVisible || _reselecting) && value is null) return;
-            _current = value;
-            NotifyPropertyChanged(nameof(Current));
+            _inner.Current = value;
         }
     }
 
@@ -294,56 +293,48 @@ public sealed class NotesViewVM
         }
         if (match is null) return;
         match.Model = note;
-        RecomputeFiltered();
+        RefreshView();
     }
 
     private void ReplaceItems(IReadOnlyList<NoteModel> notes)
     {
-        // Dispose existing children to release their hub subscriptions.
-        for (var i = _inner.Count - 1; i >= 0; i--)
-        {
-            var prev = _inner[i];
-            _inner.RemoveAt(i);
-            prev.Dispose();
-        }
+        // The previous notes leave the composite and are disposed (a removal
+        // does not dispose, ch. 06 §5); the composite auto-constructs the new ones.
+        DisposeNotes();
 
-        foreach (var note in notes)
+        using (_inner.BatchUpdate())
         {
-            var builder = NoteVM.Builder()
-                .Name($"note:{note.Id}")
-                .Services(_hub, Dispatcher)
-                .Model(note)
-                .OnDelete(DeleteNoteAsyncInternal)
-                // Live-binding invariant: the capability bar projects
-                // NoteVM.SaveCommand/CloseCommand, but nothing wired the
-                // handlers — both actions were silent no-ops.
-                .OnClose(vm =>
+            foreach (var note in notes)
+            {
+                var builder = NoteVM.Builder()
+                    .Name($"note:{note.Id}")
+                    .Services(_hub, Dispatcher)
+                    .Model(note)
+                    .OnDelete(DeleteNoteAsyncInternal)
+                    // Live-binding invariant: the capability bar projects
+                    // NoteVM.SaveCommand/CloseCommand, but nothing wired the
+                    // handlers — both actions were silent no-ops.
+                    .OnClose(vm =>
+                    {
+                        if (ReferenceEquals(Current, vm)) Current = null;
+                    })
+                    // ADR-0201 §2.3: the host's save-note hook decides what a note
+                    // save persists; without one, the stored model is saved.
+                    .OnSave(vm => _saveNote is not null ? _saveNote(vm) : _repo.SaveNoteAsync(vm.Model));
+                if (_dialogService is not null)
                 {
-                    if (ReferenceEquals(Current, vm)) Current = null;
-                })
-                // ADR-0201 §2.3: the host's save-note hook decides what a note
-                // save persists; without one, the stored model is saved.
-                .OnSave(vm => _saveNote is not null ? _saveNote(vm) : _repo.SaveNoteAsync(vm.Model));
-            if (_dialogService is not null)
-            {
-                builder = builder.ConfirmDelete(n =>
-                    _dialogService.Confirm(
-                        $"Delete “{n.Title}”?",
-                        title: "Delete note"));
+                    builder = builder.ConfirmDelete(n =>
+                        _dialogService.Confirm(
+                            $"Delete “{n.Title}”?",
+                            title: "Delete note"));
+                }
+                if (_notificationHub is not null)
+                {
+                    builder = builder.NotificationHub(_notificationHub);
+                }
+                _inner.Add(builder.Build());
             }
-            if (_notificationHub is not null)
-            {
-                builder = builder.NotificationHub(_notificationHub);
-            }
-            var vm = builder.Build();
-            vm.Construct();
-            _inner.Add(vm);
         }
-
-        _current = null;
-        NotifyPropertyChanged(nameof(Current));
-
-        RecomputeFiltered();
         _paged.MoveToFirstPage();
     }
 
@@ -355,56 +346,58 @@ public sealed class NotesViewVM
         // (live binding).
         Dispatcher.Foreground.Schedule(() =>
         {
-            var index = -1;
-            for (var i = 0; i < _inner.Count; i++)
-            {
-                if (ReferenceEquals(_inner[i], note)) { index = i; break; }
-            }
-            if (index < 0) return;
-            _inner.RemoveAt(index);
-            if (ReferenceEquals(_current, note))
-            {
-                _current = null;
-                NotifyPropertyChanged(nameof(Current));
-            }
-            RecomputeFiltered();
+            if (!_inner.Contains(note)) return;
+            // Removing the current note clears the selection (ch. 06 §4.3); the
+            // view refilters on the composite's change. A removal does not
+            // dispose, so the note is disposed here.
+            _inner.Remove(note);
             note.Dispose();
         });
     }
 
-    private void RecomputeFiltered()
+    // The view's predicate reads the live starred flag, custom filter and search
+    // term on every run, so Refresh() sees the same state as a predicate change.
+    private Func<NoteVM, bool> BuildPredicate() => n =>
+        (!_showStarredOnlyField || n.Model.Starred)
+        && (_filter is null || _filter(n))
+        && NoteSearch.Matches(n.Model, _search.SearchTerm);
+
+    private void RefreshView()
     {
         // Inert after dispose: the debounced search subscription can fire during
-        // teardown, and Hub.Send / _stateSubject.OnNext on disposed subjects throw.
+        // teardown, and the view is frozen once disposed.
         if (_ownDisposed) return;
-        var term = _search.SearchTerm;
-        // Clear() resets the paged view to page 0; keep the reader's page and
-        // re-clamp it after the refill, as the other flavors do.
-        var pageIndex = _paged.CurrentPageIndex;
-        // Defer the visible-slice sync to the end: syncing against the
-        // transiently empty filtered list would drop the selected row.
-        _recomputing = true;
-        try
-        {
-            _filtered.Clear();
-            foreach (var n in _inner)
-            {
-                if (_showStarredOnlyField && !n.Model.Starred) continue;
-                if (_filter is not null && !_filter(n)) continue;
-                if (!NoteSearch.Matches(n.Model, term)) continue;
-                _filtered.Add(n);
-            }
-            _paged.CurrentPageIndex = pageIndex;
-        }
-        finally
-        {
-            _recomputing = false;
-        }
+        _view.Refresh();
+    }
+
+    private void OnViewChanged(object? sender, EventArgs e)
+    {
+        if (_ownDisposed) return;
         NotifyPropertyChanged(nameof(FilteredItems));
         NotifyPropertyChanged(nameof(IsEmpty));
-        SyncVisible();
         NotifyPropertyChanged(nameof(PageLabel));
         _stateSubject.OnNext(Unit.Default);
+    }
+
+    // The composite owns the selection: re-raise its Current for this view-model's bindings.
+    private void OnInnerPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Current)) NotifyPropertyChanged(nameof(Current));
+    }
+
+    // Copies the notes out, clears the composite, then disposes each copy. A
+    // removal does not dispose a child (ch. 06 §5), so this is the dispose point.
+    private void DisposeNotes()
+    {
+        var notes = _inner.Snapshot().ToArray();
+        _inner.Clear();
+        foreach (var note in notes) note.Dispose();
+    }
+
+    private void ReleaseChildren()
+    {
+        DisposeNotes();
+        BoundNotebookId = null;
     }
 
     private NotesViewVM(
@@ -428,35 +421,40 @@ public sealed class NotesViewVM
         _hub = hub;
         _searchScheduler = searchScheduler ?? ImmediateScheduler.Instance;
 
-        _inner = CompositeVM<NoteVM>.Builder()
+        // Storage and selection: auto-construct on add, and a member of this VM
+        // (constructed and disposed with it, ch. 06 §5, component-family §6.2.3.7).
+        _inner = OwnMember(CompositeVM<NoteVM>.Builder()
             .Name($"{name}:inner")
             .Services(hub, dispatcher)
             .Children(() => Array.Empty<NoteVM>())
-            .Build();
-
-        _paged = new PagedComposition<NoteVM>(_filtered, pageSize);
-        _visibleView = new System.Collections.ObjectModel.ReadOnlyObservableCollection<NoteVM>(_visible);
-        _paged.PropertyChanged += OnPagedPropertyChanged;
+            .AutoConstructOnAdd(true)
+            .Build());
+        _inner.PropertyChanged += OnInnerPropertyChanged;
+        Own(() => _inner.PropertyChanged -= OnInnerPropertyChanged);
 
         _search = new SearchableState<NoteVM>(
             items: () => _inner,
-            // Predicate is unused — we re-run RecomputeFiltered ourselves on every
-            // debounced term emission below, because we also blend in starred /
-            // capability filters that SearchableState doesn't know about.
-            predicate: (_, _) => true,
+            // The debounced term emission (below) refreshes the view, which runs
+            // this same term match through BuildPredicate().
+            predicate: (n, term) => NoteSearch.Matches(n.Model, term),
             debounce: searchDebounce,
             scheduler: _searchScheduler);
-        // Whenever the debounced search term updates the filtered snapshot,
-        // run our combined filter pipeline — marshalled onto the dispatcher
-        // foreground so the UI-bound `_filtered` ObservableCollection is only ever
-        // mutated on the foreground thread. SearchableState throttles on a
-        // background scheduler, so without this ObserveOn `RecomputeFiltered`
-        // (Clear + re-add) would run off the UI thread and race UI/reads.
-        _search.Filtered.ObserveOn(Dispatcher.Foreground).Subscribe(_ => RecomputeFiltered());
+
+        _view = Own(new FilteredCompositeVM<NoteVM>(_inner, BuildPredicate()));
+        _view.Changed += OnViewChanged;
+
+        _paged = new PagedComposition<NoteVM>(_view, pageSize);
+        _visibleView = new System.Collections.ObjectModel.ReadOnlyObservableCollection<NoteVM>(_visible);
+        _paged.PropertyChanged += OnPagedPropertyChanged;
+
+        // Whenever the debounced search term changes, refresh the view. Marshalled
+        // onto the dispatcher foreground: SearchableState throttles on a background
+        // scheduler, and the view's refresh raises INPC into the UI-bound slice.
+        _search.Filtered.ObserveOn(Dispatcher.Foreground).Subscribe(_ => RefreshView());
 
         IsEmptyDerived = DerivedProperty.From(
             _stateSubject,
-            _ => _filtered.Count == 0);
+            _ => _view.VisibleCount == 0);
         PageLabelDerived = DerivedProperty.From(
             _stateSubject,
             _ => PageLabel);
@@ -499,11 +497,12 @@ public sealed class NotesViewVM
         else
             NotifyPropertyChanged(propertyName);
         // Page index/size/count changes also change the "Page X of Y" label
-        // and the visible-items slice.
-        if (e.PropertyName is nameof(CurrentPageIndex) or nameof(PageCount) or nameof(PageSize))
+        // and the visible-items slice. The pager raises "Items" on every view
+        // refresh (a refilter), so the slice follows the view too.
+        if (e.PropertyName is nameof(CurrentPageIndex) or nameof(PageCount) or nameof(PageSize) or "Items")
         {
             NotifyPropertyChanged(nameof(PageLabel));
-            if (!_recomputing) SyncVisible();
+            SyncVisible();
             _stateSubject.OnNext(Unit.Default);
         }
     }
@@ -515,7 +514,7 @@ public sealed class NotesViewVM
         // is never removed (a bound selector keeps it selected).
         var target = _paged.Items.ToList();
         var keep = new HashSet<NoteVM>(target, ReferenceEqualityComparer.Instance);
-        var current = _current;
+        var current = _inner.Current;
         var currentWasVisible = current is not null && _visible.Any(n => ReferenceEquals(n, current));
         _syncingVisible = true;
         try
@@ -557,25 +556,16 @@ public sealed class NotesViewVM
         }
     }
 
-    private void ReleaseChildren()
-    {
-        for (var i = _inner.Count - 1; i >= 0; i--)
-        {
-            var prev = _inner[i];
-            _inner.RemoveAt(i);
-            prev.Dispose();
-        }
-        _filtered.Clear();
-        _visible.Clear();
-        _current = null;
-        BoundNotebookId = null;
-    }
+    /// <inheritdoc/>
+    protected override void OnConstruct() =>
+        CompleteLifecycleHookAfter(TransitionChildrenAsync(new[] { _inner }, construct: true));
 
     /// <inheritdoc/>
     protected override void OnDestruct()
     {
         ReleaseChildren();
-        base.OnDestruct();
+        CompleteLifecycleHookAfter(TransitionChildrenAsync(
+            new[] { _inner }, construct: false, after: () => base.OnDestruct()));
     }
 
     /// <inheritdoc/>
@@ -588,6 +578,7 @@ public sealed class NotesViewVM
         _activeFetchCts?.Cancel();
         _activeFetchCts?.Dispose();
         ReleaseChildren();
+        _view.Changed -= OnViewChanged;
         _paged.PropertyChanged -= OnPagedPropertyChanged;
         _paged.Dispose();
         _search.Dispose();
@@ -599,7 +590,7 @@ public sealed class NotesViewVM
         _showStarredOnly.Dispose();
         _stateSubject.OnCompleted();
         _stateSubject.Dispose();
-        _inner.Dispose();
+        // The member _inner and the owned view are disposed by the base.
         base.Dispose();
     }
 

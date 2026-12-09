@@ -43,8 +43,8 @@ private func buildVM(
         // Tests drive search through the immediate `vm.search()` path. Keep the
         // debounced path idle for the test's lifetime: the search scheduler
         // defaults to `DispatchQueue.main`, and Combine re-emits the initial
-        // term after the debounce, which would run `recomputeFiltered()` on
-        // the main thread while the async test body mutates the VM off-main.
+        // term after the debounce, which would re-run the view on the main
+        // thread while the async test body mutates the VM off-main.
         .searchDebounce(.seconds(3600))
         .build()
 }
@@ -328,6 +328,19 @@ final class NotesViewVMTests: XCTestCase {
         )
     }
 
+    func testBindTo_different_notebook_disposes_the_replaced_notes() async throws {
+        let (vm, _) = try await buildAndBind(notebookId: "nb-reviews")
+        let replaced = vm.inner.snapshot()
+        XCTAssertFalse(replaced.isEmpty, "Precondition: notes loaded")
+
+        await vm.bindTo(notebookId: "nb-work")
+
+        XCTAssertTrue(
+            replaced.allSatisfy { $0.status == .disposed },
+            "Notes of the replaced notebook are disposed"
+        )
+    }
+
     func testOverlappingBindTo_onlyLatestRequestCanCommit() async throws {
         let repo = ControlledLoadRepository()
         let vm = try buildVM(repo: repo)
@@ -403,6 +416,20 @@ final class NotesViewVMTests: XCTestCase {
         XCTAssertEqual(before - 1, vm.inner.count,
                        "Inner count should decrement by 1 after delete")
         XCTAssertNil(vm.current, "Current should be cleared when the selected note is deleted")
+    }
+
+    func testDeleteNote_disposes_the_removed_note() async throws {
+        let repo = makeRepo(deleteNoteDelay: 0)
+        let vm = try buildVM(repo: repo, pageSize: 5)
+        try vm.construct()
+        await vm.bindTo(notebookId: "nb-personal")
+
+        let target = vm.inner.at(0)
+        let deleteCommand = try XCTUnwrap(target.deleteCommand as? AsyncRelayCommand)
+        try await deleteCommand.executeAsync()
+
+        XCTAssertEqual(target.status, .disposed, "A deleted note is disposed, not only removed")
+        XCTAssertFalse(vm.inner.snapshot().contains { $0 === target })
     }
 
     // MARK: - Reconstruct

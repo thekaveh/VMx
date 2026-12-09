@@ -5,9 +5,10 @@
 // See spec/ADRs/0067-swift-notes-showcase-flagship.md.
 //
 // Architecture (plan §3.a.8):
-//   * inner storage  = CompositeVM<NoteVM>  (mutable, lifecycle-aware)
-//   * filtered view  = [NoteVM] mirror updated on every filter / search change
-//   * paged view     = PagedComposition<NoteVM> over the filtered array
+//   * inner storage  = CompositeVM<NoteVM>, auto-constructs on add; its Current
+//                      is the note selection
+//   * visible notes  = FilteredCompositeVM<NoteVM> over the inner composite
+//   * paged view     = PagedComposition<NoteVM> over the visible notes
 //   * search         = SearchableState<NoteVM> (debounced, 150 ms default)
 //
 // Cross-module subclassing enabled by ADR-0066: `hub`, `dispatcher`, and
@@ -46,7 +47,7 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
     private let _notificationHub: NotificationHubProtocol?
 
     private let _inner: CompositeVM<NoteVM>
-    private var _filteredItems: [NoteVM] = []
+    private let _view: FilteredCompositeVM<NoteVM>
     private let _paged: PagedComposition<NoteVM>
     private let _search: SearchableState<NoteVM>
     private let _filteredState: CurrentValueSubject<[NoteVM], Never>
@@ -56,7 +57,6 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
     private var _showStarredOnly: Bool = false
     private var _currentNotebookIsReadonly: Bool = false
     private var _filter: ((NoteVM) -> Bool)?
-    private var _current: NoteVM?
 
     /// Handle for the current in-flight `bindTo` fetch.
     /// Cancelled by a superseding `bindTo` call or by `_onDispose`.
@@ -79,8 +79,8 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
     /// The inner composite storing all loaded notes (unfiltered).
     public var inner: CompositeVM<NoteVM> { _inner }
 
-    /// Filtered + searched items (the paged source).
-    public var filteredItems: [NoteVM] { _filteredItems }
+    /// Filtered + searched items: the visible projection of the inner composite.
+    public var filteredItems: [NoteVM] { _view.visible }
 
     /// Items on the current page (decoded slice over `filteredItems`).
     public var visibleItems: [NoteVM] { _paged.items }
@@ -100,20 +100,18 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
 
     // MARK: - Current selection
 
-    /// Currently selected note (two-way bindable).
+    /// Currently selected note (two-way bindable). It is the inner composite's
+    /// `Current`; a search, the starred filter or a page change never moves it
+    /// (ADR-0201 §2.1).
     public var current: NoteVM? {
-        get { _current }
-        set {
-            guard _current !== newValue else { return }
-            _current = newValue
-            _notifyPropertyChanged("current")
-        }
+        get { _inner.current }
+        set { _inner.current = newValue }
     }
 
     // MARK: - Derived properties
 
     /// `true` when the current filter / search yields no visible items.
-    public var isEmpty: Bool { _filteredItems.isEmpty }
+    public var isEmpty: Bool { _view.visibleCount == 0 }
 
     /// "Page X of Y" label.
     public var pageLabel: String {
@@ -143,21 +141,21 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
         get { _filter }
         set {
             _filter = newValue
-            recomputeFiltered()
+            refreshView()
         }
     }
 
     public func canFilter() -> Bool { status == .constructed }
 
-    /// When `true`, only starred notes pass the combined filter. Triggers a
-    /// recompute of `filteredItems`.
+    /// When `true`, only starred notes pass the combined filter. Re-runs the
+    /// view, so `filteredItems` follows.
     public var showStarredOnly: Bool {
         get { _showStarredOnly }
         set {
             guard _showStarredOnly != newValue else { return }
             _showStarredOnly = newValue
             _notifyPropertyChanged("showStarredOnly")
-            recomputeFiltered()
+            refreshView()
         }
     }
 
@@ -202,23 +200,31 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
         _notificationHub = notificationHub
 
         // Build the inner composite directly (avoids `try!` / builder throw path).
-        _inner = CompositeVM<NoteVM>(
+        // Auto-construct on add: a note constructs when it joins the composite.
+        let innerRef = CompositeVM<NoteVM>(
             name: "\(name):inner",
             hub: hub,
             dispatcher: dispatcher,
-            childrenFactory: { [] }
+            childrenFactory: { [] },
+            autoConstructOnAdd: true
         )
+        _inner = innerRef
 
-        _paged = PagedComposition<NoteVM>(source: [], pageSize: pageSize)
+        // The view's predicate needs `self`, which is not available before
+        // `super.init`, so it reads this VM through a weak box filled in after it.
+        let owner = WeakBox<NotesViewVM>()
+        let view = FilteredCompositeVM<NoteVM>(innerRef, predicate: { [owner] note in
+            owner.value?.passesFilters(note) ?? false
+        })
+        _view = view
+        _paged = PagedComposition<NoteVM>(sourceFiltered: view, pageSize: pageSize)
 
         // Capture `_inner` as a reference before `super.init` so the
         // `SearchableState` items provider can lazily enumerate it at call time.
-        let innerRef = _inner
         _search = SearchableState<NoteVM>(
             items: { (0..<innerRef.count).map { innerRef.at($0) } },
-            // Predicate is always true — all filtering is done inside
-            // `recomputeFiltered()` when the debounced term fires (mirrors C#).
-            predicate: { _, _ in true },
+            // The real term match. Each debounced term re-runs the view (below).
+            predicate: { note, term in note.model.matches(searchTerm: term) },
             debounce: searchDebounce,
             scheduler: searchScheduler ?? .main
         )
@@ -240,11 +246,14 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
 
         super.init(name: name, hint: hint, hub: hub, dispatcher: dispatcher)
 
+        owner.value = self
+        // The inner composite is a member: disposal cascades to the notes.
+        ownMember(_inner)
+        own { [view = _view] in view.dispose() }
         own { [paged = _paged] in paged.dispose() }
         own { [search = _search] in search.dispose() }
         own { [isEmpty = isEmptyDerived] in isEmpty.dispose() }
         own { [pageLabel = pageLabelDerived] in pageLabel.dispose() }
-        own { [inner = _inner] in inner.dispose() }
 
         // Phase 2: rewire commands with real self-capturing closures.
         moveToFirstPageCommand = RelayCommand.builder()
@@ -294,9 +303,20 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
             }
         })
 
-        // Whenever the debounced search term fires, run the combined filter pipeline.
+        // The view's projection changed (after its reset): push the derived state.
+        own(_view.changed.sink { [weak self] in
+            self?.publishVisibleState()
+        })
+
+        // Re-notify `current` when the composite's selection changes.
+        own(_inner.propertyChanged.sink { [weak self] propName in
+            guard propName == "current" else { return }
+            self?._notifyPropertyChanged("current")
+        })
+
+        // Each debounced search term re-runs the view.
         own(_search.filtered.sink { [weak self] _ in
-            self?.recomputeFiltered()
+            self?.refreshView()
         })
 
         own { [moveToFirstPageCommand] in moveToFirstPageCommand.dispose() }
@@ -349,7 +369,7 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
             let vm = _inner.at(i)
             if vm.noteId == note.id {
                 vm.model = note
-                recomputeFiltered()
+                refreshView()
                 return
             }
         }
@@ -374,7 +394,7 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
             })
             .onClose({ [weak self, box] in
                 guard let self else { return }
-                if let vm = box.value, self._current === vm {
+                if let vm = box.value, self.current === vm {
                     self.current = nil
                 }
             })
@@ -415,28 +435,30 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
 
     /// Replaces the inner note collection. Must be called on the foreground thread.
     ///
-    /// Disposes existing children, builds fresh NoteVMs with wired callbacks,
-    /// clears `current`, recomputes the filter, and resets to page 1.
+    /// Releases the previous notes, adds fresh NoteVMs with wired callbacks (the
+    /// composite constructs each one on add), and resets to page 1. The
+    /// composite's `clear()` drops `current`, and the view follows the adds.
     private func replaceItems(_ notes: [NoteModel]) {
-        // Dispose existing children to release their hub subscriptions.
-        for i in stride(from: _inner.count - 1, through: 0, by: -1) {
-            let vm = _inner.at(i)
-            _inner.removeAt(i)
+        releaseNotes()
+
+        // One `.reset` after all adds, so the view recomputes once.
+        let batch = _inner.batchUpdate()
+        for note in notes {
+            _inner.add(buildNoteVM(note: note))
+        }
+        batch.dispose()
+
+        _paged.moveToFirstPage()
+    }
+
+    /// Removes every note from `_inner`, then disposes each one. A removal does
+    /// not dispose a child (chapter 06 §5), so the view disposes them here.
+    private func releaseNotes() {
+        let notes = _inner.snapshot()
+        _inner.clear()
+        for vm in notes {
             vm.dispose()
         }
-
-        for note in notes {
-            let vm = buildNoteVM(note: note)
-            try? vm.construct()
-            _inner.add(vm)
-        }
-
-        // Clear current selection.
-        _current = nil
-        _notifyPropertyChanged("current")
-
-        recomputeFiltered()
-        _paged.moveToFirstPage()
     }
 
     /// Persists deletion, then removes the note from `inner` on the foreground
@@ -448,38 +470,30 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
         try await repo.deleteNote(id: noteID)
         await runOnForeground { [weak self, weak vm] in
             guard let self, let vm else { return }
-            for i in 0..<self._inner.count {
-                if self._inner.at(i) === vm {
-                    self._inner.removeAt(i)
-                    if self._current === vm {
-                        self._current = nil
-                        self._notifyPropertyChanged("current")
-                    }
-                    self.recomputeFiltered()
-                    vm.dispose()
-                    break
-                }
-            }
+            // `remove` drops `current` when it is this note (chapter 06 §4.3).
+            guard self._inner.remove(vm) else { return }
+            vm.dispose()
         }
     }
 
-    /// Recomputes `filteredItems` by blending `showStarredOnly` + custom `filter`
-    /// + the current search term (`NoteModel.matches(searchTerm:)`, the rule
-    /// every showcase shares).
-    /// Updates the paged source and fires property-changed signals.
-    private func recomputeFiltered() {
-        let term = _search.searchTerm
-        var filtered: [NoteVM] = []
-        for i in 0..<_inner.count {
-            let n = _inner.at(i)
-            if _showStarredOnly && !n.starred { continue }
-            if let f = _filter, !f(n) { continue }
-            if !n.model.matches(searchTerm: term) { continue }
-            filtered.append(n)
-        }
-        _filteredItems = filtered
-        _paged.setSource(_filteredItems)
-        _filteredState.send(_filteredItems)
+    /// The view's predicate: the starred flag, then the custom `filter`, then the
+    /// search term (`NoteModel.matches(searchTerm:)`, the rule every showcase shares).
+    private func passesFilters(_ note: NoteVM) -> Bool {
+        if _showStarredOnly && !note.starred { return false }
+        if let f = _filter, !f(note) { return false }
+        return note.model.matches(searchTerm: _search.searchTerm)
+    }
+
+    /// Re-runs the view over the inner composite. It changes no selection, so
+    /// `current` stays put (ADR-0201 §2.1).
+    private func refreshView() {
+        _view.refresh()
+    }
+
+    /// Pushes the derived state after the view's projection changed. The pager
+    /// has already taken the new visible notes, so the page label is current.
+    private func publishVisibleState() {
+        _filteredState.send(_view.visible)
         _pageLabelState.send(pageLabel)
         _pageCommandTrigger.send(())
 
@@ -490,33 +504,29 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
 
     // MARK: - Lifecycle overrides
 
-    private func releaseChildren() {
-        // Remove and dispose all NoteVMs so direct dispose and destruct both
-        // release membership as well as child-owned subscriptions.
-        while _inner.count > 0 {
-            let i = _inner.count - 1
-            let vm = _inner.at(i)
-            _inner.removeAt(i)
-            vm.dispose()
-        }
-        _filteredItems = []
-        _paged.setSource([])
-        _filteredState.send([])
-        _current = nil
-        boundNotebookId = nil
+    public override func _onConstruct() throws {
+        try _transitionChildren([_inner], construct: true) { try super._onConstruct() }
     }
 
     public override func _onDestruct() throws {
-        releaseChildren()
-        try super._onDestruct()
+        releaseNotes()
+        boundNotebookId = nil
+        try _transitionChildren([_inner], construct: false) { try super._onDestruct() }
+    }
+
+    public override func dispose() {
+        // The member cascade disposes `_inner` before `_onDispose` runs, so the
+        // notes leave the composite here, while it is still alive.
+        if status != .disposed {
+            releaseNotes()
+        }
+        super.dispose()
     }
 
     public override func _onDispose() {
         _activeFetchTask?.cancel()
         _activeFetchTask = nil
-        // kept in the hook: the child note view-models are added and removed at runtime,
-        // so each one is disposed here rather than registered at creation.
-        releaseChildren()
+        boundNotebookId = nil
         super._onDispose()
     }
 

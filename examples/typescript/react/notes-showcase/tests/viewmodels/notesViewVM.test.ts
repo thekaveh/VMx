@@ -480,6 +480,40 @@ describe("NotesViewVM", () => {
     const reload = await repo.loadNotes("nb-personal");
     expect(reload.some((n) => n.id === target.noteId)).toBe(false);
   });
+
+  it("a deleted note and the notes of a replaced notebook reach Disposed", async () => {
+    const repo = new InMemoryNoteRepository(buildSeed(), {
+      loadNotesDelayMs: 0,
+      deleteNoteDelayMs: 0,
+    });
+    const vm = NotesViewVM.builder()
+      .name("notes")
+      .services(new MessageHub(), RxDispatcher.immediate())
+      .repository(repo)
+      .pageSize(5)
+      .searchDebounceMs(0)
+      .dialogService({
+        pickFileToOpen: () => Promise.resolve(null),
+        pickFileToSave: () => Promise.resolve(null),
+        confirm: () => Promise.resolve(true),
+        notify: () => Promise.resolve(),
+      })
+      .build();
+    vm.construct();
+    await vm.bindToAsync("nb-personal");
+    const deleted = vm.inner[0]!;
+    deleted.deleteCommand.execute();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(vm.inner).not.toContain(deleted);
+    expect(deleted.status).toBe(ConstructionStatus.Disposed);
+
+    const replaced = [...vm.inner];
+    expect(replaced.length).toBeGreaterThan(0);
+    await vm.bindToAsync("nb-reviews");
+    expect(replaced.every((n) => n.status === ConstructionStatus.Disposed)).toBe(true);
+    expect(vm.inner.length).toBe(7);
+    vm.dispose();
+  });
 });
 
 /** Records each search call and holds the calls made while `hold()` is on. */
