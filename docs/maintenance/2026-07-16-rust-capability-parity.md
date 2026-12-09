@@ -513,3 +513,7 @@ sending. A denied form names its component on `FormReverted`, the same name its
 model message carries. The regression tests are in
 `langs/rust/tests/conformance/forms.rs` (FORM-008, FORM-015) and
 `langs/rust/tests/conformance/form_nested_update_notifications.rs` (FORM-041).
+
+## 12.18. Resolved: NotificationVm Change Stream And Tick
+
+**Resolved (#2579).** `NotificationVm` and `ConfirmationVm` have `lifespan_ms()`, `property_changes()` and `with_tick_interval()`. The regression tests are in `langs/rust/tests/conformance/notifications.rs`.
