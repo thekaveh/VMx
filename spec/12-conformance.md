@@ -4444,6 +4444,17 @@ item of that page is `Destructed`
 
 > Spec: `21-collections.md` §10.4 and §8, ADR-0309.
 
+### COL-093 — a consumer wraps its own list in a read-only facade
+
+**Given** a consumer-owned `ObservableList` that holds `"a"`
+**When** the consumer constructs a `ReadOnlyObservableList` over it with the
+public entry point of chapter 21 §3.7, subscribes to the facade's item-added
+stream, and appends `"b"` to the list
+**Then** the item-added stream emits once, with item `"b"` at index 1
+**And** the facade's count is 2, and it lists `"a"` then `"b"`
+
+> Spec: `21-collections.md` §3.7 and §8, ADR-0313.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
 ### COL-078 — a token-paged load of an empty page publishes no Reset
