@@ -14,14 +14,14 @@ import Combine
 /// Each publisher is the backing list's publisher, so subscribers see the same
 /// events, in the same order, with the same payloads.
 ///
-/// `ObservableDictionary.keys1` and `keys2` return this view. Only the
-/// dictionary changes a key view.
+/// `ObservableDictionary.keys1` and `keys2` return this view, and a consumer
+/// may wrap a list it owns (spec/21 §3.7).
 public final class ReadOnlyObservableList<T> {
 
     private let source: ObservableList<T>
 
     /// Creates a read-only view of `source`.
-    init(_ source: ObservableList<T>) {
+    public init(_ source: ObservableList<T>) {
         self.source = source
     }
 
