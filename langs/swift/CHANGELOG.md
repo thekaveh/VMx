@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `DismissalNotifyingModalVM` is a refining protocol of `ModalVM` with `dismissed: AnyPublisher<Result, Never>`, and `BasicModalVM` conforms. The signal emits the accepted result once inside `dismiss(_:)` and `dispose()`, before they return, then completes; a subscriber that joins after the dismissal receives the stored result at once. `ModalVM` gains no requirement, so existing implementers stay source-compatible. The `DIA-014` and `DIA-015` conformance tests cover it (ADR-0319, #1638).
+
 - `MessageHub(developmentDiagnostics:diagnosticHandler:)` sets the development drain bound per hub, in any build: `true` applies it, `false` never applies it. `MessageHub()` and `MessageHub(diagnosticHandler:)` keep the DEBUG default. The `HUB-015` conformance test covers a hub with diagnostics off delivering a 10,001-message batch (#2502).
 
 - `ReadOnlyObservableList` has a public initializer, `ReadOnlyObservableList(_:)`, that wraps an `ObservableList` a consumer owns in a read-only view (spec/21 §3.7, ADR-0313, #1861). The view reads through to the list and stays attached to it, so create one view per list. The `COL-093` conformance test covers it.
