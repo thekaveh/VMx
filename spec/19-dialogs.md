@@ -159,7 +159,9 @@ conform to the contract; neither is normatively required.
 When a pending dialog call is cancelled via a `CancellationToken` (where supported):
 
 - The awaitable **completes** with the cancellation result (`null` for `PickFile*`,
-  `false` for `Confirm`).
+  `false` for `Confirm`, and for `Present` the modal's `cancellationResult`: the
+  implementation dismisses the modal with it, and a modal that is already dismissed
+  keeps its result, §3).
 - The awaitable does **not** throw `OperationCanceledException` unless the
   host adapter explicitly opts into that behavior.
 

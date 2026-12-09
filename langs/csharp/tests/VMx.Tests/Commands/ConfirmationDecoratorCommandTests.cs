@@ -11,6 +11,20 @@ namespace VMx.Tests.Commands;
 public class ConfirmationDecoratorCommandTests
 {
     [Fact]
+    public async Task ExecuteAsync_Without_An_Argument_Passes_Null_To_A_Nullable_Inner_Command()
+    {
+        var sawNull = false;
+        var inner = RelayCommand<int?>.Builder()
+            .Task(v => sawNull = v is null)
+            .Build();
+        var command = new ConfirmationDecoratorCommand(inner, () => Task.FromResult(true));
+
+        await command.ExecuteAsync();
+
+        sawNull.Should().BeTrue("the optional parameter defaults to null, which an int? inner command receives");
+    }
+
+    [Fact]
     public void Dispose_Disposes_Error_Channel_When_Completion_Observer_Throws()
     {
         var inner = RelayCommand.Builder().Build();

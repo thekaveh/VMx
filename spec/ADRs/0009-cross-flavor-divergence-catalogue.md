@@ -1,6 +1,6 @@
 # ADR 0009 — Cross-flavor divergence catalogue
 
-**Status:** Accepted (2026-05-23; clarified by ADR-0120, ADR-0121, ADR-0231)
+**Status:** Accepted (2026-05-23; clarified by ADR-0120, ADR-0121, ADR-0231, ADR-0312)
 **Spec version:** introduced in 1.1.0
 
 ## 1. Context
@@ -722,6 +722,18 @@ Rust reads the model by clone under a lock, so `ComponentVm` and `ForwardingComp
 `replace_model`, which returns the previous model; the other flavors read the stored model by
 property access, so they need no call (#2513). The Rust hinter also no longer runs on an equal
 assignment, as in the other four flavors.
+
+### 2.41 Null parameter of a C# reference-type `RelayCommand<T>` (ADR-0312)
+
+- **C#**: `RelayCommand<T>` passes `null` to its predicate and task only when
+  `T` is a `Nullable<V>` value type. For a reference type, including one
+  written `string?`, `CanExecute(null)` is false and `Execute(null)` is a
+  no-op.
+- **Python, TypeScript, Swift and Rust**: a `T` that admits an absent value
+  (`str | None`, `string | null`, `String?`, `Option<String>`) receives it.
+- **Reason**: nullable reference annotations do not exist at run time, so C#
+  cannot tell `string?` from `string`; admitting `null` for both would hand a
+  fabricated default to a non-nullable delegate (VMX-063).
 
 ## 3. Rationale
 

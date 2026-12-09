@@ -57,3 +57,4 @@ VMx.Collections.ChangeSetDiff<TKey>
 VMx.Collections.ChangeSetDiff<TKey>.Added.get -> System.Collections.Generic.IReadOnlyList<TKey>!
 VMx.Collections.ChangeSetDiff<TKey>.Changed.get -> System.Collections.Generic.IReadOnlyList<TKey>!
 VMx.Collections.ChangeSetDiff<TKey>.Removed.get -> System.Collections.Generic.IReadOnlyList<TKey>!
+VMx.Commands.ConfirmationDecoratorCommand.ExecuteAsync(object? parameter = null) -> System.Threading.Tasks.Task!

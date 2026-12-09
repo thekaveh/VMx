@@ -333,7 +333,6 @@ VMx.Commands.ConfirmationDecoratorCommand.ConfirmationDecoratorCommand(System.Wi
 VMx.Commands.ConfirmationDecoratorCommand.Dispose() -> void
 VMx.Commands.ConfirmationDecoratorCommand.Errors.get -> System.IObservable<System.Exception!>!
 VMx.Commands.ConfirmationDecoratorCommand.Execute(object? parameter) -> void
-VMx.Commands.ConfirmationDecoratorCommand.ExecuteAsync(object? parameter) -> System.Threading.Tasks.Task!
 VMx.Commands.DecoratorCommand
 VMx.Commands.DecoratorCommand.CanExecute(object? parameter) -> bool
 VMx.Commands.DecoratorCommand.CanExecuteChanged -> System.EventHandler?
