@@ -230,6 +230,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   once the command is inert, so a bound control shows the disabled state (spec/04
   §10.2, ADR-0311, `CMD-025`, #1849).
 
+- Internal: the three lifecycle transition paths share the transition start and the post-disposal refusal (#1951).
+
 ### Removed
 
 - `NotificationVm::advance_by_ms` and `ConfirmationVm::advance_by_ms`. Advance
