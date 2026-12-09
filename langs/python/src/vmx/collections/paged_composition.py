@@ -19,8 +19,12 @@ from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
 from vmx.capabilities.pageable import Pageable
+from vmx.commands.relay_command import RelayCommand
 
 TVM = TypeVar("TVM")
+
+# The property changes that move a page command's predicate (ADR-0308).
+_COMMAND_TRIGGER_NAMES = frozenset({"current_page_index", "page_count"})
 
 
 class PagedComposition(Pageable, Generic[TVM]):
@@ -74,6 +78,11 @@ class PagedComposition(Pageable, Generic[TVM]):
         self._page_size: int = max(0, page_size)
         self._current_page_index: int = 0
         self._disposed = False
+        # Built on first read (ADR-0159, ADR-0308); see the command properties.
+        self._move_to_first_page_command: RelayCommand | None = None
+        self._move_to_previous_page_command: RelayCommand | None = None
+        self._move_to_next_page_command: RelayCommand | None = None
+        self._move_to_last_page_command: RelayCommand | None = None
 
         # Property-changed observable
         self._prop_changed: Subject[str] = Subject()
@@ -158,6 +167,58 @@ class PagedComposition(Pageable, Generic[TVM]):
             return
         self._move_to(max(0, self.page_count - 1))
 
+    @property
+    def move_to_first_page_command(self) -> RelayCommand:
+        """Runs :meth:`move_to_first_page` when the current page is not the first.
+
+        This pager owns the command: :meth:`dispose` disposes it, and callers
+        must not.
+        """
+        if self._move_to_first_page_command is None:
+            self._move_to_first_page_command = self._build_command(
+                self._has_previous_page, self.move_to_first_page
+            )
+        return self._move_to_first_page_command
+
+    @property
+    def move_to_previous_page_command(self) -> RelayCommand:
+        """Runs :meth:`move_to_previous_page` when the current page is not the first.
+
+        This pager owns the command: :meth:`dispose` disposes it, and callers
+        must not.
+        """
+        if self._move_to_previous_page_command is None:
+            self._move_to_previous_page_command = self._build_command(
+                self._has_previous_page, self.move_to_previous_page
+            )
+        return self._move_to_previous_page_command
+
+    @property
+    def move_to_next_page_command(self) -> RelayCommand:
+        """Runs :meth:`move_to_next_page` when the current page is not the last.
+
+        This pager owns the command: :meth:`dispose` disposes it, and callers
+        must not.
+        """
+        if self._move_to_next_page_command is None:
+            self._move_to_next_page_command = self._build_command(
+                self._has_next_page, self.move_to_next_page
+            )
+        return self._move_to_next_page_command
+
+    @property
+    def move_to_last_page_command(self) -> RelayCommand:
+        """Runs :meth:`move_to_last_page` when the current page is not the last.
+
+        This pager owns the command: :meth:`dispose` disposes it, and callers
+        must not.
+        """
+        if self._move_to_last_page_command is None:
+            self._move_to_last_page_command = self._build_command(
+                self._has_next_page, self.move_to_last_page
+            )
+        return self._move_to_last_page_command
+
     # ── PagedComposition-specific surface ─────────────────────────────────────
 
     @property
@@ -195,23 +256,67 @@ class PagedComposition(Pageable, Generic[TVM]):
         """
         return self._prop_changed.pipe(ops.as_observable())
 
+    def refresh(self) -> None:
+        """Re-read the source, clamp ``current_page_index`` and publish the change.
+
+        For a source the pager cannot observe (a factory, or a plain sequence
+        that changed in place), this runs the observed-source handler: it
+        publishes ``page_count``, ``current_page_index`` when the clamp moved it,
+        and ``items``. It changes nothing and publishes nothing after
+        :meth:`dispose` (spec/21 §5.2, ADR-0308).
+        """
+        if self._disposed:
+            return
+        self._on_source_mutated()
+
     # ── Disposal ──────────────────────────────────────────────────────────────
 
     def dispose(self) -> None:
-        """Detach from source observables.  Idempotent."""
+        """Dispose the built page commands, then detach from source observables.  Idempotent."""
         if self._disposed:
             return
         self._disposed = True
         subscriptions = list(self._subscriptions)
         self._subscriptions.clear()
-        # Every step runs, then the first failure is re-raised (#768).
+        commands = (
+            self._move_to_first_page_command,
+            self._move_to_previous_page_command,
+            self._move_to_next_page_command,
+            self._move_to_last_page_command,
+        )
+        # Every step runs, then the first failure is re-raised (#768). The
+        # commands go before the change stream completes, so their trigger
+        # subscriptions end first (ADR-0308).
         _run_disposal_steps(
+            *(command.dispose for command in commands if command is not None),
             *(sub.dispose for sub in subscriptions),  # type: ignore[attr-defined]
             self._prop_changed.on_completed,
             self._prop_changed.dispose,
         )
 
     # ── Internal helpers ──────────────────────────────────────────────────────
+
+    def _has_previous_page(self) -> bool:
+        return self._current_page_index > 0
+
+    def _has_next_page(self) -> bool:
+        return self._current_page_index < self.page_count - 1
+
+    def _build_command(
+        self, predicate: Callable[[], bool], task: Callable[[], None]
+    ) -> RelayCommand:
+        # A command read after disposal has no trigger and is disposed at once,
+        # so it is inert like the others (ADR-0068, ADR-0308).
+        builder = RelayCommand.builder().predicate(predicate).task(task)
+        if not self._disposed:
+            trigger: rx.Observable[object] = self.on_property_changed.pipe(
+                ops.filter(lambda name: name in _COMMAND_TRIGGER_NAMES)
+            )
+            builder = builder.triggers(trigger)
+        command = builder.build()
+        if self._disposed:
+            command.dispose()
+        return command
 
     def _source_count(self) -> int:
         src = self._source_factory()

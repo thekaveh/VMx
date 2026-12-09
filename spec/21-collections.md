@@ -938,6 +938,12 @@ PagedComposition<TVM>:
     move_to_next_page()        # clamps a stale index first (ADR-0251); no-op at upper bound
     move_to_last_page()        # targets max(0, PageCount-1) (ADR-0251); no-op when at last page
 
+    move_to_first_page_command     # RelayCommand; enabled when CurrentPageIndex > 0 (ADR-0308)
+    move_to_previous_page_command  # RelayCommand; enabled when CurrentPageIndex > 0
+    move_to_next_page_command      # RelayCommand; enabled when CurrentPageIndex < PageCount-1
+    move_to_last_page_command      # RelayCommand; enabled when CurrentPageIndex < PageCount-1
+    refresh()                      # C#, Python and TypeScript only; delivers a source change (§5.2)
+
     Items : Iterable<TVM>      # read-only; current page slice
     Count : int                # count of items in current page (not total)
     PropertyChanged : event/Observable<string>   # paging property names (§5.7): C# event,
@@ -949,6 +955,16 @@ The state fields are integers. TypeScript's `number`-typed constructor and
 setters reject `NaN`, infinities, and fractional candidates with `RangeError`
 before mutation or notification; negative finite integers retain the normal
 zero-clamping behavior (ADR-0114).
+
+Each page command is a `RelayCommand` (chapter 04) whose task calls the matching
+move call. C#, Python, TypeScript and Swift expose the commands as properties,
+and Rust as a method that returns one. A command is built on its first read and
+cached (ADR-0159). Each publication of the pager's `CurrentPageIndex` or
+`PageCount` notification (§5.7) re-evaluates the command's predicate and raises
+`CanExecuteChanged`. A notification for `Items` alone does not. A source change
+that the pager does not observe reaches a command only when the pager next
+publishes one of those two names (§5.2). The trigger in each flavor is set out in
+ADR-0308.
 
 ### 5.2 Decorator semantics
 
@@ -981,11 +997,19 @@ index clamps to `0` rather than to `-1` (§5.4).
 In C#, Python and TypeScript, a change to a live source that the pager does not
 observe shows on the next read. The pager does not clamp `CurrentPageIndex`
 until a delivered change, the next `CurrentPageIndex` assignment, a `PageSize`
-assignment that changes the page size, or a page move call. A previous or next
+assignment that changes the page size, a page move call, or a `Refresh()` call
+(`refresh()` in Python and TypeScript). A previous or next
 move clamps a stale index before it picks its target. A first or last move
 targets `0` or `max(0, PageCount-1)` without reading the stored index. Each move
 lands on a page in `[0, max(0, PageCount-1)]` and publishes only when the index
 changes (ADR-0251).
+
+`Refresh()` is the delivered change for such a source in C#, Python and
+TypeScript. It runs the path of an observed change (§5.5): it re-reads the
+source, clamps `CurrentPageIndex`, and publishes the delivered-change sequence of
+§5.7, also when nothing changed. After disposal it changes nothing and publishes
+nothing (§5.6). Swift and Rust page a stored copy and have no refresh call, so a
+caller updates their copy through the calls named above (ADR-0308).
 
 In Python and TypeScript, a source that can be enumerated only once is the one
 exception to on-demand slices. In TypeScript, a one-shot source is a direct
@@ -1072,7 +1096,8 @@ gives the rest of the disposal rule.
 
 After `dispose()`, a pager's paging and source calls change no state and
 publish nothing. The calls are the page-size and page-index writes, the four
-page move calls, and the calls that change the stored copy: `setSource(_:)` in
+page move calls, the refresh call in C#, Python and TypeScript, and the calls that
+change the stored copy: `setSource(_:)` in
 Swift, and `set_source`, `push` and `remove_at` in Rust. Rust also has
 `next_page` and `previous_page`, so its page move calls number six, and all six
 change no state after disposal. A Rust `remove_at` removes nothing and returns
@@ -1080,6 +1105,11 @@ change no state after disposal. A Rust `remove_at` removes nothing and returns
 page count and items. All five flavors follow this rule (ADR-0214 rule 1,
 corrected by ADR-0254). It is the post-disposal behavior that `DISP-006`
 requires of this helper.
+
+The page commands (§5.1) follow the same rule. `Dispose()` disposes every command
+that the pager has built, before it completes the property-changed stream. A
+command read after disposal is disposed, and executing it changes no state and
+publishes nothing (ADR-0308).
 
 ### 5.7 Property notifications
 
@@ -1321,7 +1351,7 @@ behavior of each ID.
 | `COL-005`..`COL-009`, `COL-023`, `COL-040`..`COL-047`                                  | §3 `ObservableList<T>` (ADR-0026, ADR-0089)                                                            |
 | `COL-082`..`COL-083`                                                                   | §3 `ObservableList<T>` collection-changed stream and its failing-subscriber rule (ADR-0304)            |
 | `COL-010`..`COL-015`, `COL-022`, `COL-067`, `COL-068`, `COL-070`, `COL-071`            | §4 `ObservableDictionary` (ADR-0025, ADR-0177, ADR-0214)                                               |
-| `COL-016`..`COL-021`, `COL-031`, `COL-074`, `COL-076`, `COL-084`..`COL-085`            | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251, ADR-0271, ADR-0305)                                    |
+| `COL-016`..`COL-021`, `COL-031`, `COL-074`, `COL-076`, `COL-084`..`COL-087`            | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251, ADR-0271, ADR-0305, ADR-0308)                          |
 | `COL-024`..`COL-030`, `COL-065`, `COL-075`, `COL-077`, `COL-078`, `COL-079`..`COL-081` | §6 `TokenPagedComposition<TVM, TToken>` (ADR-0069, ADR-0202, ADR-0261, ADR-0273, ADR-0287, ADR-0301)   |
 | `COL-032`..`COL-039`                                                                   | chapter 01 §1.4 shared `Move` (ADR-0085)                                                               |
 | `COL-066`, `COL-069`, `COL-072`, `COL-073`                                             | §2, §3, §4 and §6.2 failing subscribers (ADR-0171, ADR-0191, ADR-0220, ADR-0239)                       |

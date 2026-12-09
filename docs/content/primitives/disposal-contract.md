@@ -246,7 +246,8 @@ flavor unless the exceptions below say otherwise.
   exposed and release source subscriptions and paging commands. Reads remain;
   late token fetches cannot mutate. After disposal, `PagedComposition`
   `page_size` and `current_page_index` writes and the four move calls change no
-  state and emit nothing (ADR-0214).
+  state and emit nothing (ADR-0214). After disposal, `refresh()` also changes
+  nothing and publishes nothing (`COL-087`, ADR-0308).
 - `ObservableList` and `ObservableDictionary` are disposable only in Python.
 - `AsyncResourceVM` invalidates the active operation synchronously. Native
   cancellation and late-value cleanup run on the operation loop; see

@@ -220,8 +220,8 @@ public class COL_016_to_021_PagedCompositionTests
         searchable.SearchTerm = "A";
         searchable.Search();  // force synchronous recompute (debounce=0)
 
-        // Notify the PagedComposition that its source changed (simulate via clamping)
-        sut.CurrentPageIndex = sut.CurrentPageIndex; // no-op but triggers recalc
+        // The LazySource is unobserved, so Refresh re-reads it and clamps the index
+        sut.Refresh();
         sut.PageCount.Should().Be(2);   // ceil(4/3)
 
         // Page 0 should yield the first 3 filtered items

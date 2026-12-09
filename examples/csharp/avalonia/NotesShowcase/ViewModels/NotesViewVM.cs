@@ -197,14 +197,14 @@ public sealed class NotesViewVM
     /// <inheritdoc/>
     public void MoveToLastPage() => _paged.MoveToLastPage();
 
-    /// <summary>Bindable command for first page (plan §3.a.8).</summary>
-    public ICommand MoveToFirstPageCommand { get; }
-    /// <summary>Bindable command for previous page.</summary>
-    public ICommand MoveToPreviousPageCommand { get; }
-    /// <summary>Bindable command for next page.</summary>
-    public ICommand MoveToNextPageCommand { get; }
-    /// <summary>Bindable command for last page.</summary>
-    public ICommand MoveToLastPageCommand { get; }
+    /// <summary>Bindable command for first page (plan §3.a.8); the pager's own command.</summary>
+    public ICommand MoveToFirstPageCommand => _paged.MoveToFirstPageCommand;
+    /// <summary>Bindable command for previous page; the pager's own command.</summary>
+    public ICommand MoveToPreviousPageCommand => _paged.MoveToPreviousPageCommand;
+    /// <summary>Bindable command for next page; the pager's own command.</summary>
+    public ICommand MoveToNextPageCommand => _paged.MoveToNextPageCommand;
+    /// <summary>Bindable command for last page; the pager's own command.</summary>
+    public ICommand MoveToLastPageCommand => _paged.MoveToLastPageCommand;
 
     // ── Current note (selected from the paged list) ───────────────────────
 
@@ -460,31 +460,6 @@ public sealed class NotesViewVM
             _ => PageLabel);
         IsEmptyBindable = new BindableDerived<bool>(IsEmptyDerived);
         PageLabelBindable = new BindableDerived<string>(PageLabelDerived);
-
-        var moveToFirstPageCommand = Own(RelayCommand.Builder()
-            .Predicate(() => CurrentPageIndex > 0)
-            .Task(MoveToFirstPage)
-            .Triggers(_stateSubject)
-            .Build());
-        MoveToFirstPageCommand = moveToFirstPageCommand;
-        var moveToPreviousPageCommand = Own(RelayCommand.Builder()
-            .Predicate(() => CurrentPageIndex > 0)
-            .Task(MoveToPreviousPage)
-            .Triggers(_stateSubject)
-            .Build());
-        MoveToPreviousPageCommand = moveToPreviousPageCommand;
-        var moveToNextPageCommand = Own(RelayCommand.Builder()
-            .Predicate(() => CurrentPageIndex < PageCount - 1)
-            .Task(MoveToNextPage)
-            .Triggers(_stateSubject)
-            .Build());
-        MoveToNextPageCommand = moveToNextPageCommand;
-        var moveToLastPageCommand = Own(RelayCommand.Builder()
-            .Predicate(() => CurrentPageIndex < PageCount - 1)
-            .Task(MoveToLastPage)
-            .Triggers(_stateSubject)
-            .Build());
-        MoveToLastPageCommand = moveToLastPageCommand;
     }
 
     private void OnPagedPropertyChanged(object? _, PropertyChangedEventArgs e)

@@ -58,8 +58,8 @@ class InstanceGrid:
         return [instance for instance in self.instances if self.filter.model in instance.name]
 
     def _reclamp_page(self) -> None:
-        # The setter clamps the index to the current page count.
-        self.page.current_page_index = self.page.current_page_index
+        # Refresh re-reads the rows and clamps the index to the new page count.
+        self.page.refresh()
 
     def select(self, key: str) -> None:
         self.selection.model = key

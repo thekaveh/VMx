@@ -790,6 +790,11 @@ declare class PagedComposition<TVM> implements IPageable {
     moveToPreviousPage(): void;
     moveToNextPage(): void;
     moveToLastPage(): void;
+    get moveToFirstPageCommand(): RelayCommand;
+    get moveToPreviousPageCommand(): RelayCommand;
+    get moveToNextPageCommand(): RelayCommand;
+    get moveToLastPageCommand(): RelayCommand;
+    refresh(): void;
     get source(): PagedCompositionSource<TVM>;
     get items(): TVM[];
     get count(): number;

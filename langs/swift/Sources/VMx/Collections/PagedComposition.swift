@@ -2,7 +2,7 @@
 // PagedComposition.swift — paged view over a source array.
 //
 // Implements Pageable (CAP-022, ADR-0023). See spec/21-collections.md §5.
-// Conforms to: COL-016, COL-017, COL-018, COL-019, COL-020, COL-021, COL-085.
+// Conforms to: COL-016, COL-017, COL-018, COL-019, COL-020, COL-021, COL-085, COL-086.
 //
 // Clamping rules (mirror Pageable.swift / CAP-022):
 //   - `pageSize` clamps to ≥ 0; `pageSize == 0` disables paging.
@@ -41,6 +41,10 @@ public final class PagedComposition<TVM>: Pageable {
     private let _propertyChangedSubject = PassthroughSubject<String, Never>()
     private var _sourceCancellables: Set<AnyCancellable> = []
     private var _disposed = false
+    private var builtMoveToFirstPageCommand: RelayCommand?
+    private var builtMoveToPreviousPageCommand: RelayCommand?
+    private var builtMoveToNextPageCommand: RelayCommand?
+    private var builtMoveToLastPageCommand: RelayCommand?
 
     // MARK: - Init
 
@@ -143,6 +147,60 @@ public final class PagedComposition<TVM>: Pageable {
         _propertyChangedSubject.send("items")
     }
 
+    // MARK: - Page commands (COL-086)
+
+    /// Runs `moveToFirstPage()`. Enabled when `currentPageIndex > 0`. This pager
+    /// owns the command: `dispose()` disposes it, and callers must not.
+    public var moveToFirstPageCommand: RelayCommand {
+        if let command = builtMoveToFirstPageCommand { return command }
+        let command = buildPageCommand(
+            predicate: { [weak self] in (self?.currentPageIndex ?? 0) > 0 },
+            task: { [weak self] in self?.moveToFirstPage() }
+        )
+        builtMoveToFirstPageCommand = command
+        return command
+    }
+
+    /// Runs `moveToPreviousPage()`. Enabled when `currentPageIndex > 0`. This
+    /// pager owns the command: `dispose()` disposes it, and callers must not.
+    public var moveToPreviousPageCommand: RelayCommand {
+        if let command = builtMoveToPreviousPageCommand { return command }
+        let command = buildPageCommand(
+            predicate: { [weak self] in (self?.currentPageIndex ?? 0) > 0 },
+            task: { [weak self] in self?.moveToPreviousPage() }
+        )
+        builtMoveToPreviousPageCommand = command
+        return command
+    }
+
+    /// Runs `moveToNextPage()`. Enabled when `currentPageIndex < pageCount - 1`.
+    /// This pager owns the command: `dispose()` disposes it, and callers must not.
+    public var moveToNextPageCommand: RelayCommand {
+        if let command = builtMoveToNextPageCommand { return command }
+        let command = buildPageCommand(
+            predicate: { [weak self] in
+                self.map { $0.currentPageIndex < $0.pageCount - 1 } ?? false
+            },
+            task: { [weak self] in self?.moveToNextPage() }
+        )
+        builtMoveToNextPageCommand = command
+        return command
+    }
+
+    /// Runs `moveToLastPage()`. Enabled when `currentPageIndex < pageCount - 1`.
+    /// This pager owns the command: `dispose()` disposes it, and callers must not.
+    public var moveToLastPageCommand: RelayCommand {
+        if let command = builtMoveToLastPageCommand { return command }
+        let command = buildPageCommand(
+            predicate: { [weak self] in
+                self.map { $0.currentPageIndex < $0.pageCount - 1 } ?? false
+            },
+            task: { [weak self] in self?.moveToLastPage() }
+        )
+        builtMoveToLastPageCommand = command
+        return command
+    }
+
     // MARK: - PagedComposition-specific surface
 
     /// Items on the current page.
@@ -185,18 +243,46 @@ public final class PagedComposition<TVM>: Pageable {
         _propertyChangedSubject.send("items")
     }
 
-    /// Detaches source observation and completes `propertyChanged`. Idempotent.
-    /// After disposal, `pageSize` and `currentPageIndex` writes, the four move
-    /// calls and `setSource(_:)` change no state and emit nothing. Reads keep
-    /// the last page (ADR-0214).
+    /// Detaches source observation, disposes the page commands that were read,
+    /// and completes `propertyChanged`. Idempotent. After disposal, `pageSize`
+    /// and `currentPageIndex` writes, the four move calls and `setSource(_:)`
+    /// change no state and emit nothing. Reads keep the last page (ADR-0214).
     public func dispose() {
         guard !_disposed else { return }
         _disposed = true
         _sourceCancellables.removeAll()
+        builtMoveToFirstPageCommand?.dispose()
+        builtMoveToPreviousPageCommand?.dispose()
+        builtMoveToNextPageCommand?.dispose()
+        builtMoveToLastPageCommand?.dispose()
         _propertyChangedSubject.send(completion: .finished)
     }
 
     // MARK: - Private helpers
+
+    /// Re-evaluates the page commands when the page index or the page count
+    /// changes. Other notifications, such as `items` alone, do not raise.
+    private var pageStateChanged: AnyPublisher<Void, Never> {
+        propertyChanged
+            .filter { $0 == "currentPageIndex" || $0 == "pageCount" }
+            .map { _ in () }
+            .eraseToAnyPublisher()
+    }
+
+    /// Builds one page command. A pager already disposed gets no triggers and
+    /// returns a disposed, inert command (ADR-0068, ADR-0214).
+    private func buildPageCommand(
+        predicate: @escaping () -> Bool,
+        task: @escaping () -> Void
+    ) -> RelayCommand {
+        var builder = RelayCommand.builder().predicate(predicate).task(task)
+        if !_disposed {
+            builder = builder.triggers(pageStateChanged)
+        }
+        let command = builder.build()
+        if _disposed { command.dispose() }
+        return command
+    }
 
     /// Clamps `index` to `[0, max(0, pageCount - 1)]`.
     /// When `pageCount == 0` (empty source + paging enabled), index stays at 0.

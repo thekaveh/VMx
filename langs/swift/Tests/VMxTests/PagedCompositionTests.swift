@@ -1,7 +1,7 @@
 //
 // PagedCompositionTests.swift — conformance tests for PagedComposition<TVM>.
 //
-// Claimed IDs: COL-016, COL-017, COL-018, COL-019, COL-020, COL-021, COL-074, COL-084, COL-085.
+// Claimed IDs: COL-016, COL-017, COL-018, COL-019, COL-020, COL-021, COL-074, COL-084, COL-085, COL-086, COL-087.
 //
 // Ports langs/typescript/tests/conformance/col-016-to-021-paged-composition.test.ts.
 // See spec/21-collections.md §5 and ADR-0023.
@@ -443,5 +443,205 @@ final class PagedCompositionTests: XCTestCase {
         src.add(try makeChild("keep9"))
         XCTAssertEqual(sut.pageCount, 2)
         XCTAssertEqual(sut.items.map(\.name), ["keep3"])
+    }
+
+    // ── Page commands (COL-086) ──────────────────────────────────────────────
+
+    /// COL-086 — each page command is cached, its canExecute follows its predicate after a move and a pageSize change, and its task runs the matching move.
+    func testCOL086CommandPredicatesFollowPageIndexAndPageCount() {
+        // Given: 10 items, pageSize 3 → pageCount 4, index 0
+        let sut = PagedComposition<Int>(source: Array(0..<10), pageSize: 3)
+        let first = sut.moveToFirstPageCommand
+        let previous = sut.moveToPreviousPageCommand
+        let next = sut.moveToNextPageCommand
+        let last = sut.moveToLastPageCommand
+
+        // Cached: a second read returns the same command
+        XCTAssertTrue(sut.moveToFirstPageCommand === first)
+        XCTAssertTrue(sut.moveToLastPageCommand === last)
+
+        // At index 0: first and previous are disabled, next and last are enabled
+        XCTAssertFalse(first.canExecute())
+        XCTAssertFalse(previous.canExecute())
+        XCTAssertTrue(next.canExecute())
+        XCTAssertTrue(last.canExecute())
+
+        // Each task runs the matching move
+        next.execute()
+        XCTAssertEqual(sut.currentPageIndex, 1)
+        XCTAssertTrue(first.canExecute())
+        XCTAssertTrue(previous.canExecute())
+
+        last.execute()
+        XCTAssertEqual(sut.currentPageIndex, 3)
+        XCTAssertFalse(next.canExecute())
+        XCTAssertFalse(last.canExecute())
+
+        previous.execute()
+        XCTAssertEqual(sut.currentPageIndex, 2)
+        XCTAssertTrue(next.canExecute())
+        XCTAssertTrue(last.canExecute())
+
+        first.execute()
+        XCTAssertEqual(sut.currentPageIndex, 0)
+        XCTAssertFalse(first.canExecute())
+        XCTAssertFalse(previous.canExecute())
+
+        // A pageSize change to 10 leaves one page: next and last are disabled
+        last.execute()
+        sut.pageSize = 10
+        XCTAssertEqual(sut.pageCount, 1)
+        XCTAssertEqual(sut.currentPageIndex, 0)
+        XCTAssertFalse(next.canExecute())
+        XCTAssertFalse(last.canExecute())
+        XCTAssertFalse(first.canExecute())
+        XCTAssertFalse(previous.canExecute())
+    }
+
+    /// COL-086 — canExecuteChanged fires after a move, a pageSize change and a source change that alter the index or page count, and not after a no-op.
+    func testCOL086CanExecuteChangedFollowsPageIndexAndPageCount() {
+        let sut = PagedComposition<Int>(source: Array(0..<10), pageSize: 3)
+        let first = sut.moveToFirstPageCommand
+        let next = sut.moveToNextPageCommand
+        var firstRaised = 0
+        var nextRaised = 0
+        first.canExecuteChanged.sink { firstRaised += 1 }.store(in: &cancellables)
+        next.canExecuteChanged.sink { nextRaised += 1 }.store(in: &cancellables)
+
+        // A no-op move at index 0 raises nothing
+        sut.moveToFirstPage()
+        XCTAssertEqual(firstRaised, 0)
+        XCTAssertEqual(nextRaised, 0)
+
+        // A move that changes the index raises once on each command
+        sut.moveToNextPage()
+        XCTAssertEqual(firstRaised, 1)
+        XCTAssertEqual(nextRaised, 1)
+
+        // A pageSize change alters pageCount and the index, so both raise
+        sut.pageSize = 5
+        XCTAssertGreaterThan(firstRaised, 1)
+        XCTAssertGreaterThan(nextRaised, 1)
+
+        // A pageSize write that changes nothing raises nothing
+        let nextBeforeNoOp = nextRaised
+        sut.pageSize = 5
+        XCTAssertEqual(nextRaised, nextBeforeNoOp)
+
+        // A source change that shrinks pageCount raises
+        let firstBeforeShrink = firstRaised
+        sut.setSource(Array(0..<3))
+        XCTAssertEqual(sut.pageCount, 1)
+        XCTAssertGreaterThan(firstRaised, firstBeforeShrink)
+    }
+
+    /// COL-086 — an observed source change (a filtered view's reset) re-evaluates the page commands after the pager clamps its index.
+    func testCOL086ObservedSourceChangeReevaluatesCommands() throws {
+        // Given: 10 items (4 keep, 6 drop), pageSize 3, on the last page (index 3)
+        let src = try makeSource((0..<4).map { "keep\($0)" } + (0..<6).map { "drop\($0)" })
+        let view = FilteredCompositeVM(src) { _ in true }
+        let sut = PagedComposition<ComponentVM>(sourceFiltered: view, pageSize: 3)
+        let previous = sut.moveToPreviousPageCommand
+        let next = sut.moveToNextPageCommand
+        let last = sut.moveToLastPageCommand
+        sut.moveToLastPage()
+        XCTAssertEqual(sut.currentPageIndex, 3)
+        XCTAssertFalse(next.canExecute())
+        XCTAssertFalse(last.canExecute())
+        XCTAssertTrue(previous.canExecute())
+        var raised = 0
+        last.canExecuteChanged.sink { raised += 1 }.store(in: &cancellables)
+
+        // A predicate that leaves 4 items: pageCount 2, the index clamps to 1
+        view.setPredicate { $0.name.hasPrefix("keep") }
+        XCTAssertEqual(sut.pageCount, 2)
+        XCTAssertEqual(sut.currentPageIndex, 1)
+        XCTAssertGreaterThan(raised, 0)
+        XCTAssertFalse(next.canExecute())
+        XCTAssertFalse(last.canExecute())
+        XCTAssertTrue(previous.canExecute())
+    }
+
+    /// COL-086 — after dispose every page command is inert: canExecute is false, execute moves nothing, a command built before dispose completes its canExecuteChanged, and a command read after dispose is inert too.
+    func testCOL086CommandsAreInertAfterDispose() {
+        let sut = PagedComposition<Int>(source: Array(0..<10), pageSize: 3)
+        let next = sut.moveToNextPageCommand
+        next.execute()
+        XCTAssertEqual(sut.currentPageIndex, 1)
+        var completions = 0
+        next.canExecuteChanged
+            .sink(
+                receiveCompletion: { _ in completions += 1 },
+                receiveValue: { _ in }
+            )
+            .store(in: &cancellables)
+
+        sut.dispose()
+        XCTAssertEqual(completions, 1)
+        XCTAssertFalse(next.canExecute())
+        next.execute()
+        XCTAssertEqual(sut.currentPageIndex, 1)
+
+        // A command first read after dispose is disposed too
+        let previous = sut.moveToPreviousPageCommand
+        XCTAssertFalse(previous.canExecute())
+        previous.execute()
+        XCTAssertEqual(sut.currentPageIndex, 1)
+    }
+
+    // ── Refresh by source change (COL-087) ───────────────────────────────────
+
+    /// COL-087 — after the stored copy shrinks through setSource, the pager clamps the index and publishes pageCount, currentPageIndex and items, in that order.
+    func testCOL087SetSourceShrinkClampsAndPublishesPageCountIndexAndItems() {
+        // Given: 10 items, pageSize 3, on the last page (index 3)
+        let sut = PagedComposition<Int>(source: Array(0..<10), pageSize: 3)
+        sut.moveToLastPage()
+        XCTAssertEqual(sut.currentPageIndex, 3)
+        var names: [String] = []
+        sut.propertyChanged.sink { names.append($0) }.store(in: &cancellables)
+
+        // When: the stored copy shrinks to 4 items
+        sut.setSource(Array(0..<4))
+
+        // Then: pageCount 2, the index clamps to 1, and items is the last page
+        XCTAssertEqual(sut.pageCount, 2)
+        XCTAssertEqual(sut.currentPageIndex, 1)
+        XCTAssertEqual(sut.items, [3])
+        XCTAssertEqual(names, ["pageCount", "currentPageIndex", "items"])
+    }
+
+    /// COL-087 — a source shrink that leaves the index in range publishes pageCount and items, but not currentPageIndex.
+    func testCOL087ShrinkWithinRangePublishesNoIndex() {
+        // Given: 10 items, pageSize 3, on the first page
+        let sut = PagedComposition<Int>(source: Array(0..<10), pageSize: 3)
+        var names: [String] = []
+        sut.propertyChanged.sink { names.append($0) }.store(in: &cancellables)
+
+        // When: the stored copy shrinks to 5 items; the index 0 stays in range
+        sut.setSource(Array(0..<5))
+
+        XCTAssertEqual(sut.pageCount, 2)
+        XCTAssertEqual(sut.currentPageIndex, 0)
+        XCTAssertEqual(names, ["pageCount", "items"])
+    }
+
+    /// COL-087 — after dispose, setSource changes no state and publishes nothing; the propertyChanged stream completes.
+    func testCOL087SetSourceAfterDisposeChangesNothing() {
+        let sut = PagedComposition<Int>(source: Array(0..<10), pageSize: 3)
+        sut.moveToLastPage()
+        var events: [String] = []
+        sut.propertyChanged
+            .sink(
+                receiveCompletion: { _ in events.append("completed") },
+                receiveValue: { events.append($0) }
+            )
+            .store(in: &cancellables)
+
+        sut.dispose()
+        sut.setSource(Array(0..<4))
+
+        XCTAssertEqual(sut.pageCount, 4)
+        XCTAssertEqual(sut.currentPageIndex, 3)
+        XCTAssertEqual(events, ["completed"])
     }
 }

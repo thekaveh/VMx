@@ -28,7 +28,6 @@ import {
   DerivedProperty,
   FilteredCompositeVM,
   PagedComposition,
-  RelayCommand,
   SearchableState,
   ViewModelType,
   type ICommand,
@@ -56,10 +55,6 @@ export class NotesViewVM extends ComponentVMBase {
   readonly #view: FilteredCompositeVM<NoteVM>;
   readonly #paged: PagedComposition<NoteVM>;
   readonly #search: SearchableState<NoteVM>;
-  readonly #moveFirst: RelayCommand;
-  readonly #movePrev: RelayCommand;
-  readonly #moveNext: RelayCommand;
-  readonly #moveLast: RelayCommand;
   readonly #stateSubject: BehaviorSubject<void> = new BehaviorSubject<void>(undefined);
   readonly #isEmptyDerived: DerivedProperty<boolean>;
   readonly #pageLabelDerived: DerivedProperty<string>;
@@ -144,9 +139,8 @@ export class NotesViewVM extends ComponentVMBase {
       if (name === "currentPageIndex" || name === "pageCount" || name === "pageSize") {
         this._notifyPropertyChanged("pageLabel");
         this._notifyPropertyChanged("visibleItems");
-        // pageLabelDerived and the four paging commands' canExecute triggers
-        // read #stateSubject, not propertyChanged; without this push a plain
-        // page move left "Page 1 of 2" and stale button enablement on screen.
+        // pageLabelDerived reads #stateSubject, not propertyChanged; without
+        // this push a plain page move left "Page 1 of 2" stale on screen.
         this.#stateSubject.next();
       }
     });
@@ -170,34 +164,6 @@ export class NotesViewVM extends ComponentVMBase {
     this.own(this.#pageLabelDerived);
     // DerivedProperty caches first value; ensure subscribers see initial state.
     this.#stateSubject.next();
-
-    // Predicates + triggers are required; without them
-    // canExecute() was always true and canExecuteChanged never fired, so
-    // the pagination buttons' disabled mirror was vacuous.
-    this.#moveFirst = RelayCommand.builder()
-      .predicate(() => this.currentPageIndex > 0)
-      .task(() => this.#paged.moveToFirstPage())
-      .triggers(this.#stateSubject)
-      .build();
-    this.#movePrev = RelayCommand.builder()
-      .predicate(() => this.currentPageIndex > 0)
-      .task(() => this.#paged.moveToPreviousPage())
-      .triggers(this.#stateSubject)
-      .build();
-    this.#moveNext = RelayCommand.builder()
-      .predicate(() => this.currentPageIndex < this.pageCount - 1)
-      .task(() => this.#paged.moveToNextPage())
-      .triggers(this.#stateSubject)
-      .build();
-    this.#moveLast = RelayCommand.builder()
-      .predicate(() => this.currentPageIndex < this.pageCount - 1)
-      .task(() => this.#paged.moveToLastPage())
-      .triggers(this.#stateSubject)
-      .build();
-    this.own(this.#moveFirst);
-    this.own(this.#movePrev);
-    this.own(this.#moveNext);
-    this.own(this.#moveLast);
   }
 
   get type(): ViewModelType {
@@ -331,19 +297,19 @@ export class NotesViewVM extends ComponentVMBase {
   }
 
   get moveToFirstPageCommand(): ICommand {
-    return this.#moveFirst;
+    return this.#paged.moveToFirstPageCommand;
   }
 
   get moveToPreviousPageCommand(): ICommand {
-    return this.#movePrev;
+    return this.#paged.moveToPreviousPageCommand;
   }
 
   get moveToNextPageCommand(): ICommand {
-    return this.#moveNext;
+    return this.#paged.moveToNextPageCommand;
   }
 
   get moveToLastPageCommand(): ICommand {
-    return this.#moveLast;
+    return this.#paged.moveToLastPageCommand;
   }
 
   // ── Current ─────────────────────────────────────────────────────────────
