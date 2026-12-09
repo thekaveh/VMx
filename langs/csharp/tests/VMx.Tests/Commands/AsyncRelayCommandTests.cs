@@ -315,6 +315,46 @@ public class AsyncRelayCommandTests
     }
 
     [Fact]
+    public void Dispose_Of_An_Idle_Command_Notifies_Once_While_Inert()
+    {
+        var command = AsyncRelayCommand.Builder().Build();
+        var seen = new List<bool>();
+        command.CanExecuteChanged += (_, _) => seen.Add(command.CanExecute(null));
+
+        command.Dispose();
+        command.Dispose();
+
+        seen.Should().HaveCount(1, "one disposal notification (CMD-025)")
+            .And.OnlyContain(canExecute => !canExecute, "it is read after the command is inert");
+    }
+
+    [Fact]
+    public async Task Dispose_In_Flight_Notifies_Once_And_Drops_The_Cancelled_Completion()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var command = AsyncRelayCommand.Builder()
+            .Task(async token =>
+            {
+                started.TrySetResult();
+                await Task.Delay(Timeout.Infinite, token);
+            })
+            .Build();
+        var seen = new List<bool>();
+        command.CanExecuteChanged += (_, _) => seen.Add(command.CanExecute(null));
+
+        var run = command.ExecuteAsync();
+        await started.Task;
+        command.Dispose();
+        command.Dispose();
+        await run;
+
+        seen.Should().HaveCount(
+            2,
+            "the execution-start notification, then one disposal notification; the cancelled run's completion is not sent (CMD-025)")
+            .And.OnlyContain(canExecute => !canExecute, "both are read while the command is inert");
+    }
+
+    [Fact]
     public void Triggers_Are_Immutable_Per_Builder_Step()
     {
         var first = new Subject<Unit>();

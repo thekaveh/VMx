@@ -379,6 +379,10 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 - `DISP-015` conformance tests (#1839).
 
+- Disposing an `AsyncRelayCommand` now sends one `canExecuteChanged`
+  notification once the command is inert, so a bound control shows the disabled
+  state (spec/04 §10.2, ADR-0311, `CMD-025`, #1849).
+
 ### Fixed
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).

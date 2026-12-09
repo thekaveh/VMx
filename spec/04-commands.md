@@ -188,9 +188,10 @@ Disposing a relay command makes it inert. After disposal:
 - `Execute` is a no-op and MUST NOT invoke the task.
 - disposal remains idempotent.
 
-This applies equally to parameterized relay commands. A flavor MAY notify
-`CanExecuteChanged` during disposal so bound controls can refresh disabled state;
-the normative state is the post-disposal `CanExecute == false` result.
+This applies equally to parameterized relay commands. Disposing a live relay
+command MUST send exactly one `CanExecuteChanged` notification, after the command
+is inert and before its stream completes, so a bound control shows the disabled
+state (spec v3.30, ADR-0311). A repeated disposal sends nothing.
 
 ## 6. Builder semantics
 
@@ -549,6 +550,10 @@ caller-supplied token.
 - `IsExecuting` exposes the in-flight flag for direct binding.
 - The completion `CanExecuteChanged` runs where the task completes. The
   command does not marshal it to the caller's thread (chapter 11 §3.1).
+- Disposing a live `AsyncRelayCommand`, idle or in flight, MUST send exactly
+  one `CanExecuteChanged` notification after the command is inert and before
+  its streams complete (spec v3.30, ADR-0311). The completion notification of a
+  run cancelled by the disposal is not sent. A repeated disposal sends nothing.
 
 ### 10.3 Cancellation is non-throwing by default
 
@@ -624,6 +629,7 @@ behavior of each ID.
 | `CMD-022`                          | §10.2 in-flight state until the body ends (ADR-0267)                  |
 | `CMD-023`                          | §10.2 a failing start observer does not cancel the run (ADR-0276)     |
 | `CMD-024`                          | §2 raising predicate (ADR-0293)                                       |
+| `CMD-025`                          | §5 and §10.2 disposal notification (ADR-0311)                         |
 | `CMDD-001`..`CMDD-003`, `CMDD-020` | §8.1 `CompositeCommand` (ADR-0269)                                    |
 | `CMDD-004`..`CMDD-006`             | §8.2 `DecoratorCommand`                                               |
 | `CMDD-007`..`CMDD-009`             | §8.3 `ConfirmationDecoratorCommand`                                   |

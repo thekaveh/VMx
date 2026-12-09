@@ -181,6 +181,9 @@ export class AsyncRelayCommand implements IAsyncCommand {
     this.#disposed = true;
     if (this.#isExecuting) this.#cancellationOrigin ??= "command";
     this.#controller?.abort();
+    // One final notification once the command is inert (spec/04 §10.2, CMD-025).
+    // The cancelled run's completion notification is dropped by raiseCanExecuteChanged.
+    this.#canExecuteChangedSubject.next();
     this.#canExecuteChangedSubject.complete();
     this.#errorsSubject.complete();
     this.#subscriptions.unsubscribe();

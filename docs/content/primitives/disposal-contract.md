@@ -35,7 +35,7 @@ resource cancellation.
 | Family                        | Representative surfaces                                                                | Cross-cutting ID | Detailed coverage                                                                                                                                                                                                   |
 | ----------------------------- | -------------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | VM and owner cascades         | Component, composite, group, aggregate, hierarchy, forwarding                          | `DISP-001`       | `AGG-007`, `AGG-008`, `COMP-045`, `COMP-049`, `COMP-050`, `CVM-009`, `HIER-030`, `HIER-038`, `HIER-041`, `HIER-045`, `LIFE-004`, `LIFE-005`, `LIFE-006`, `LIFE-012`, `LIFE-013`, `LIFE-018`, `LIFE-021`, `LIFE-022` |
-| Commands                      | Relay, async relay, composite/decorator, modeled CRUD                                  | `DISP-002`       | `CMD-013`, `CMD-016`, `CMDD-011`..`CMDD-013`, `CMDD-017`, `CMDD-019`                                                                                                                                                |
+| Commands                      | Relay, async relay, composite/decorator, modeled CRUD                                  | `DISP-002`       | `CMD-013`, `CMD-016`, `CMD-025`, `CMDD-011`..`CMDD-013`, `CMDD-017`, `CMDD-019`                                                                                                                                     |
 | Hubs and services             | Message hub, notification hub                                                          | `DISP-003`       | `HUB-004`, `HUB-012`, `NOTIF-017`, `NOTIF-020`, `SUBV-003`                                                                                                                                                          |
 | Interaction owners            | Form, modal, notification rendering VMs                                                | `DISP-004`       | `DIA-011`, `FORM-014`, `FORM-028`, `FORM-034`, `FORM-038`, `FORM-042`, `NOTIF-017`, `NOTIF-018`, `NOTIF-019`                                                                                                        |
 | Reactive helpers              | Derived property, expansion/search state, discriminator, delayed task, `TreeSelection` | `DISP-005`       | `DLY-004`, `DPROP-011`, `EXP-008`, `HIER-040`, `SRCH-006`                                                                                                                                                           |
@@ -212,8 +212,8 @@ flavor unless the exceptions below say otherwise.
   and the indexer setter raise `ObjectDisposedException`. A composite selection
   raises `ObjectDisposedException`, a null clear included, unless it assigns the
   child that is already current, which changes nothing.
-- `RelayCommand` and `RelayCommand<T>` can raise one final `CanExecuteChanged`
-  before the terminal disabled state.
+- `RelayCommand`, `RelayCommand<T>` and `AsyncRelayCommand` raise one final
+  `CanExecuteChanged` once they are inert (ADR-0311).
 - The message stream is `Messages`; the derived-property stream is
   `ValueChanged`. Post-dispose `DerivedProperty<T>` writes follow the
   type-specific validator contract.

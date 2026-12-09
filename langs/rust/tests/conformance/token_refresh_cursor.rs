@@ -529,7 +529,11 @@ fn disposal_before_retained_prefix_refresh_completes_leaves_state_untouched() {
 
     assert_eq!(pages.items(), vec![1, 2, 3, 4]);
     assert_eq!(pages.current_token(), Some("t3"));
-    assert!(trace.entries().is_empty());
+    // The load command's one disposal notification (CMD-025); nothing after it.
+    assert_eq!(
+        trace.entries(),
+        vec!["load_more:can_execute_changed".to_string()]
+    );
 }
 
 #[test]

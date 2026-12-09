@@ -2255,9 +2255,10 @@ fn token_reset_observer_disposal_stops_later_notifications() {
         .messages()
         .iter()
         .all(|message| !matches!(message, Message::PropertyChanged(_))));
+    // The load command's own one disposal notification (CMD-025) is the second.
     assert_eq!(
         eligibility_events.load(std::sync::atomic::Ordering::SeqCst),
-        1
+        2
     );
 }
 

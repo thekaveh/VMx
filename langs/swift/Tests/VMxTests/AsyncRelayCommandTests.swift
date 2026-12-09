@@ -1,5 +1,5 @@
 //
-// AsyncRelayCommandTests — CMD-012, CMD-016, CMD-018, CMD-019, CMD-020.
+// AsyncRelayCommandTests — CMD-012, CMD-016, CMD-018, CMD-019, CMD-020, CMD-025.
 //
 // See spec/04-commands.md §10, ADR-0056, and ADR-0195.
 //
@@ -228,8 +228,8 @@ final class AsyncRelayCommandTests: XCTestCase {
         // Disposal finishes the change subject, and a finished subject drops
         // later values. So the closed channel alone keeps a later raise from
         // reaching this subscriber, with or without the disposed check. The
-        // async dispose() sends no final value, so no subscriber can raise
-        // from one.
+        // async dispose() sends one final value before it finishes the subject
+        // (CMD-025), so a raise from that value must be dropped by the disposed check.
         var fires = 0
         let cancel = cmd.canExecuteChanged.sink { fires += 1 }
         cmd.dispose()
@@ -238,6 +238,50 @@ final class AsyncRelayCommandTests: XCTestCase {
         cmd.raiseCanExecuteChanged()
 
         XCTAssertEqual(fires, 0)
+        cancel.cancel()
+    }
+
+    /// CMD-025 — disposing an idle async command sends one `canExecuteChanged`, read as inert,
+    /// and a repeated disposal sends nothing.
+    func testCmd025DisposingAnIdleCommandNotifiesOnceAndReadsInert() {
+        let cmd = AsyncRelayCommand.builder().build()
+        var seen: [Bool] = []
+        let cancel = cmd.canExecuteChanged.sink { seen.append(cmd.canExecute()) }
+
+        cmd.dispose()
+        cmd.dispose()
+
+        XCTAssertEqual(seen, [false])
+        cancel.cancel()
+    }
+
+    /// CMD-025 — disposing an in-flight async command sends one `canExecuteChanged` after its
+    /// start notification, and no completion notification when the cancelled run ends.
+    func testCmd025DisposingAnInFlightCommandNotifiesOnceAndNotAfterTheRunEnds() async throws {
+        let startedExp = expectation(description: "CMD-025: body is running")
+        let cmd = AsyncRelayCommand.builder()
+            .task {
+                startedExp.fulfill()
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 1_000_000) // 1 ms
+                }
+                try Task.checkCancellation()
+            }
+            .build()
+        var seen: [Bool] = []
+        let cancel = cmd.canExecuteChanged.sink { seen.append(cmd.canExecute()) }
+        let run = Task<Void, Error> {
+            try await cmd.executeAsync()
+        }
+        await fulfillment(of: [startedExp], timeout: hangGuard)
+
+        cmd.dispose()
+        cmd.dispose()
+        // The start notification, then the one disposal notification.
+        XCTAssertEqual(seen, [false, false])
+
+        try await run.value
+        XCTAssertEqual(seen, [false, false])
         cancel.cancel()
     }
 

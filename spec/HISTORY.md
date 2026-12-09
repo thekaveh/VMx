@@ -1086,3 +1086,5 @@ ADR-0308 gives `PagedComposition` four page commands in every flavor (#1628). Ea
 v3.30.0 also adds `ChangeSet<TKey>`, keyed change marks that coalesce until the host takes them (ADR-0309, #1658, `COL-088`..`COL-092`).
 
 v3.30.0 also gives a subscription made after disposal completion only, for every VMx-owned stream (ADR-0310, #1839, `DISP-015`). C# and Python streams had raised or sent a disposed-object error; TypeScript, Swift and Rust already completed. The C# and Python subjects stay released.
+
+v3.30.0 also makes every concrete command notify once at disposal (ADR-0311, #1849, `CMD-025`). Disposing a live `AsyncRelayCommand`, idle or in flight, now sends one `CanExecuteChanged` after the command is inert, and the relay-command notification of chapter 04 §5 changes from MAY to MUST, which every flavor's relay commands already met. The spec version stays at 3.30.0.

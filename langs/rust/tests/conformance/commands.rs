@@ -1955,3 +1955,87 @@ fn async_relay_failing_start_observer_does_not_cancel_the_run() {
     assert!(!command.is_executing());
     assert_eq!(notified.load(Ordering::SeqCst), 2);
 }
+
+/// CMD-025 — disposing an idle concrete command sends one `can_execute_changed` message, read as
+/// not executable, and a repeated disposal sends nothing.
+#[test]
+fn disposing_an_idle_concrete_command_notifies_once_reading_inert() {
+    let relay = Arc::new(RelayCommand::noop());
+    let parameterized = Arc::new(RelayCommandOf::<i32>::noop());
+    let asynchronous = Arc::new(AsyncRelayCommand::noop());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+
+    let relay_probe = Arc::downgrade(&relay);
+    let relay_seen = seen.clone();
+    let _relay_subscription = relay.can_execute_changed().subscribe(move |_| {
+        let executable = relay_probe.upgrade().map(|command| command.can_execute());
+        relay_seen.lock().unwrap().push(("relay", executable));
+    });
+    let parameterized_probe = Arc::downgrade(&parameterized);
+    let parameterized_seen = seen.clone();
+    let _parameterized_subscription = parameterized.can_execute_changed().subscribe(move |_| {
+        let executable = parameterized_probe
+            .upgrade()
+            .map(|command| command.can_execute(&0));
+        parameterized_seen
+            .lock()
+            .unwrap()
+            .push(("parameterized", executable));
+    });
+    let async_probe = Arc::downgrade(&asynchronous);
+    let async_seen = seen.clone();
+    let _async_subscription = asynchronous.can_execute_changed().subscribe(move |_| {
+        let executable = async_probe.upgrade().map(|command| command.can_execute());
+        async_seen.lock().unwrap().push(("async", executable));
+    });
+
+    relay.dispose();
+    relay.dispose();
+    parameterized.dispose();
+    parameterized.dispose();
+    asynchronous.dispose();
+    asynchronous.dispose();
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            ("relay", Some(false)),
+            ("parameterized", Some(false)),
+            ("async", Some(false)),
+        ]
+    );
+}
+
+/// CMD-025 — disposing an in-flight async command sends one `can_execute_changed` message after its
+/// start, read as not executable, and none when the cancelled run ends.
+#[test]
+fn disposing_an_in_flight_async_command_notifies_once_after_its_start() {
+    let body_started = Arc::new(AtomicBool::new(false));
+    let body_started_flag = body_started.clone();
+    let command = Arc::new(AsyncRelayCommand::new(move |token| {
+        body_started_flag.store(true, Ordering::SeqCst);
+        while !token.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Ok(())
+    }));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let probe = Arc::downgrade(&command);
+    let recorded = seen.clone();
+    let _subscription = command.can_execute_changed().subscribe(move |_| {
+        let executable = probe.upgrade().map(|command| command.can_execute());
+        recorded.lock().unwrap().push(executable);
+    });
+
+    let run = command.execute_async();
+    while !body_started.load(Ordering::SeqCst) {
+        std::thread::yield_now();
+    }
+    command.dispose();
+    command.dispose();
+    // The start message, then the one disposal message, before the run ends.
+    assert_eq!(*seen.lock().unwrap(), vec![Some(false), Some(false)]);
+
+    run.join().unwrap().unwrap();
+    assert_eq!(*seen.lock().unwrap(), vec![Some(false), Some(false)]);
+}

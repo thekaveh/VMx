@@ -800,10 +800,6 @@ form does not apply
 
 > Spec: `04-commands.md` §4 and §4.3, `03-messages.md` §3.6, ADR-0191.
 
-______________________________________________________________________
-
-## 7. ComponentVM (`CVM-NNN`)
-
 ### CMD-022 — An externally cancelled async execution stays in flight until its body ends
 
 **Given** an `AsyncRelayCommand` whose body, once cancelled, waits for a release signal before it ends
@@ -836,6 +832,22 @@ ______________________________________________________________________
 structure
 
 > Spec: `04-commands.md` §2, ADR-0293.
+
+### CMD-025 — disposing a live concrete command notifies `CanExecuteChanged` once
+
+**Given** an idle `RelayCommand`, `RelayCommand<T>` and `AsyncRelayCommand`,
+each with no predicate and one `CanExecuteChanged` subscriber
+**When** each command is disposed twice
+**Then** each subscriber observes exactly one notification
+**And** `CanExecute` read inside that notification returns `false`
+**And** an `AsyncRelayCommand` disposed while in flight sends exactly one
+notification after its start notification, and none when the cancelled run ends
+
+> Spec: `04-commands.md` §5 and §10.2, ADR-0311.
+
+______________________________________________________________________
+
+## 7. ComponentVM (`CVM-NNN`)
 
 ### CVM-001 — Construct emits ConstructionStatusChangedMessage(Constructed)
 
