@@ -16,7 +16,7 @@ from vmx.components.component_vm import ComponentVMOf
 from vmx.composites.builders import CompositeVMOfBuilder
 from vmx.composites.composite_vm import CompositeVMOf
 from vmx.lifecycle.status import ConstructionStatus
-from vmx.services.dispatcher import RxDispatcher
+from vmx.services.dispatcher import Dispatcher, RxDispatcher
 from vmx.services.message_hub import MessageHub
 
 # ---------------------------------------------------------------------------
@@ -37,12 +37,12 @@ class _Model:
         self.id = id_
 
 
-def _make_child_vm(model: _Model, hub: object, dispatcher: object) -> ComponentVMOf[_Model]:
+def _make_child_vm(model: _Model, hub: MessageHub, dispatcher: Dispatcher) -> ComponentVMOf[_Model]:
     return (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[_Model]()
         .name(f"child-{model.id}")
         .model(model)
-        .services(hub, dispatcher)  # type: ignore[arg-type]
+        .services(hub, dispatcher)
         .build()
     )
 
@@ -60,7 +60,7 @@ def test_modeled_composite_populates_children_from_models() -> None:
     m2 = _Model(2)
 
     comp: CompositeVMOf[_Model, ComponentVMOf[_Model]] = (
-        CompositeVMOfBuilder()
+        CompositeVMOfBuilder[_Model, ComponentVMOf[_Model]]()
         .name("comp")
         .services(hub, disp)
         .children_models(lambda: [m1, m2])
@@ -81,7 +81,7 @@ def test_modeled_composite_children_are_constructed() -> None:
     models = [_Model(i) for i in range(3)]
 
     comp: CompositeVMOf[_Model, ComponentVMOf[_Model]] = (
-        CompositeVMOfBuilder()
+        CompositeVMOfBuilder[_Model, ComponentVMOf[_Model]]()
         .name("comp")
         .services(hub, disp)
         .children_models(lambda: list(models))
@@ -109,7 +109,7 @@ def test_failed_model_mapping_rolls_back_and_retries() -> None:
         return _make_child_vm(model, hub, disp)
 
     comp: CompositeVMOf[_Model, ComponentVMOf[_Model]] = (
-        CompositeVMOfBuilder()
+        CompositeVMOfBuilder[_Model, ComponentVMOf[_Model]]()
         .name("comp")
         .services(hub, disp)
         .children_models(lambda: models)
@@ -136,10 +136,10 @@ def test_modeled_composite_builder_missing_children_models_raises() -> None:
     disp = _dispatcher()
     with pytest.raises(BuilderValidationError):
         (
-            CompositeVMOfBuilder()
+            CompositeVMOfBuilder[_Model, ComponentVMOf[_Model]]()
             .name("x")
             .services(hub, disp)
-            .child_model_to_child_view_model(lambda m: m)
+            .child_model_to_child_view_model(lambda m: _make_child_vm(m, hub, disp))
             .build()
         )
 
@@ -150,11 +150,17 @@ def test_modeled_composite_builder_missing_mapper_raises() -> None:
     hub = _hub()
     disp = _dispatcher()
     with pytest.raises(BuilderValidationError):
-        (CompositeVMOfBuilder().name("x").services(hub, disp).children_models(lambda: []).build())
+        (
+            CompositeVMOfBuilder[_Model, ComponentVMOf[_Model]]()
+            .name("x")
+            .services(hub, disp)
+            .children_models(lambda: [])
+            .build()
+        )
 
 
 def test_modeled_composite_builder_name_returns_new_instance() -> None:
-    b1 = CompositeVMOfBuilder()
+    b1 = CompositeVMOfBuilder[_Model, ComponentVMOf[_Model]]()
     b2 = b1.name("y")
     assert b1 is not b2
     assert b1._name is None
@@ -174,7 +180,7 @@ def test_modeled_current_selector_drives_initial_selection_after_construct() -> 
     models = [_Model(i) for i in range(3)]
 
     comp: CompositeVMOf[_Model, ComponentVMOf[_Model]] = (
-        CompositeVMOfBuilder()
+        CompositeVMOfBuilder[_Model, ComponentVMOf[_Model]]()
         .name("comp")
         .services(hub, disp)
         .children_models(lambda: list(models))
@@ -194,7 +200,7 @@ def test_modeled_current_selector_returning_none_leaves_current_none() -> None:
     disp = _dispatcher()
 
     comp: CompositeVMOf[_Model, ComponentVMOf[_Model]] = (
-        CompositeVMOfBuilder()
+        CompositeVMOfBuilder[_Model, ComponentVMOf[_Model]]()
         .name("comp")
         .services(hub, disp)
         .children_models(lambda: [_Model(1)])
@@ -222,7 +228,7 @@ def test_modeled_on_current_changed_fires_after_each_change() -> None:
     observed: list[ComponentVMOf[_Model] | None] = []
 
     comp: CompositeVMOf[_Model, ComponentVMOf[_Model]] = (
-        CompositeVMOfBuilder()
+        CompositeVMOfBuilder[_Model, ComponentVMOf[_Model]]()
         .name("comp")
         .services(hub, disp)
         .children_models(lambda: list(models))
@@ -243,7 +249,7 @@ def test_modeled_composite_destruct_clears_current() -> None:
     m1 = _Model(1)
 
     comp: CompositeVMOf[_Model, ComponentVMOf[_Model]] = (
-        CompositeVMOfBuilder()
+        CompositeVMOfBuilder[_Model, ComponentVMOf[_Model]]()
         .name("comp")
         .services(hub, disp)
         .children_models(lambda: [m1])

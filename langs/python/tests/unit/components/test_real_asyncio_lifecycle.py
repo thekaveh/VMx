@@ -12,6 +12,7 @@ from tests.unit.helpers.real_asyncio_dispatcher import RunningAsyncioDispatcher
 from vmx.components.component_vm import ComponentVM
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.messages.construction_status_changed import ConstructionStatusChangedMessage
+from vmx.messages.protocols import Message
 from vmx.services.message_hub import MessageHub
 
 
@@ -87,15 +88,17 @@ def test_real_asyncio_background_lifecycle_delivers_terminal_status_on_loop(
 
             terminal_threads: list[int] = []
             terminal = threading.Event()
-            subscription = hub.messages.subscribe(
-                lambda message: (
-                    (terminal_threads.append(threading.get_ident()), terminal.set())
-                    if isinstance(message, ConstructionStatusChangedMessage)
+
+            def record_terminal(message: Message) -> None:
+                if (
+                    isinstance(message, ConstructionStatusChangedMessage)
                     and message.sender is vm
                     and message.status is expected
-                    else None
-                )
-            )
+                ):
+                    terminal_threads.append(threading.get_ident())
+                    terminal.set()
+
+            subscription = hub.messages.subscribe(record_terminal)
             try:
                 admission = harness.watch_next_foreground_admission()
                 if operation == "destruct":

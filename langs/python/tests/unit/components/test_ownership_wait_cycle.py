@@ -103,8 +103,17 @@ def test_crossed_ownership_lock_waits_raise_instead_of_hanging(kind: str) -> Non
     hub: MessageHub = MessageHub()
     g1, g2, g3, g4 = (_container(kind, name, hub) for name in ("g1", "g2", "g3", "g4"))
     barrier = threading.Barrier(2)
-    aa = _child("aa", hub, lambda: (barrier.wait(HANG_GUARD), _add(g3, bb)))
-    bb = _child("bb", hub, lambda: (barrier.wait(HANG_GUARD), _add(g4, aa)))
+
+    def hook_aa() -> None:
+        barrier.wait(HANG_GUARD)
+        _add(g3, bb)
+
+    def hook_bb() -> None:
+        barrier.wait(HANG_GUARD)
+        _add(g4, aa)
+
+    aa = _child("aa", hub, hook_aa)
+    bb = _child("bb", hub, hook_bb)
 
     first = _Worker(lambda: _add(g1, aa))
     second = _Worker(lambda: _add(g2, bb))
@@ -172,7 +181,12 @@ def test_a_contested_ownership_wait_without_a_cycle_still_waits(kind: str) -> No
     first = _Worker(lambda: _add(g1, c))
     assert wait_event(hook_entered)
     second_done = threading.Event()
-    second = _Worker(lambda: (_add(g2, c), second_done.set()))
+
+    def contend() -> None:
+        _add(g2, c)
+        second_done.set()
+
+    second = _Worker(contend)
     try:
         wait_until_waiting(second.ident)
         assert not second_done.wait(0.05), "the contested wait returned while the lock was held"

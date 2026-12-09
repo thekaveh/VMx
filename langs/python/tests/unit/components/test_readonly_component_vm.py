@@ -14,6 +14,7 @@ import pytest
 from vmx.builders.exceptions import BuilderValidationError
 from vmx.components.builders import ReadonlyComponentVMOfBuilder
 from vmx.components.protocols import ViewModelType
+from vmx.components.readonly_component_vm import ReadonlyComponentVMOf
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
@@ -31,11 +32,11 @@ def make_readonly_vm(
     name: str = "ro-vm",
     model: object = "initial",
     hint: str = "",
-) -> object:
+) -> ReadonlyComponentVMOf[object]:
     hub = make_hub()
     dispatcher = make_dispatcher()
     return (
-        ReadonlyComponentVMOfBuilder()
+        ReadonlyComponentVMOfBuilder[object]()
         .name(name)
         .model(model)
         .hint(hint)
@@ -69,7 +70,7 @@ class TestReadonlyComponentVMOfIdentity:
         hub = make_hub()
         dispatcher = make_dispatcher()
         vm = (
-            ReadonlyComponentVMOfBuilder()
+            ReadonlyComponentVMOfBuilder[int]()
             .name("v")
             .model(42)
             .services(hub, dispatcher)
@@ -111,7 +112,7 @@ class TestReadonlyComponentVMOfBuilder:
         hub = make_hub()
         dispatcher = make_dispatcher()
         with pytest.raises(BuilderValidationError) as exc_info:
-            ReadonlyComponentVMOfBuilder().model("m").services(hub, dispatcher).build()
+            ReadonlyComponentVMOfBuilder[str]().model("m").services(hub, dispatcher).build()
         assert exc_info.value.missing_field == "name"
 
     def test_missing_model_raises(self) -> None:
@@ -123,11 +124,11 @@ class TestReadonlyComponentVMOfBuilder:
 
     def test_missing_hub_raises(self) -> None:
         with pytest.raises(BuilderValidationError) as exc_info:
-            ReadonlyComponentVMOfBuilder().name("v").model("m").build()
+            ReadonlyComponentVMOfBuilder[str]().name("v").model("m").build()
         assert exc_info.value.missing_field == "hub"
 
     def test_setter_returns_new_instance(self) -> None:
-        b1 = ReadonlyComponentVMOfBuilder()
+        b1 = ReadonlyComponentVMOfBuilder[str]()
         b2 = b1.name("x")
         assert b1 is not b2
         assert b1._name is None
@@ -136,7 +137,13 @@ class TestReadonlyComponentVMOfBuilder:
     def test_repeated_build_produces_distinct_vms(self) -> None:
         hub = make_hub()
         dispatcher = make_dispatcher()
-        b = ReadonlyComponentVMOfBuilder().name("v").model("m").hint("h").services(hub, dispatcher)
+        b = (
+            ReadonlyComponentVMOfBuilder[str]()
+            .name("v")
+            .model("m")
+            .hint("h")
+            .services(hub, dispatcher)
+        )
         vm_a = b.build()
         vm_b = b.build()
         assert vm_a is not vm_b
@@ -147,6 +154,12 @@ class TestReadonlyComponentVMOfBuilder:
     def test_defaults_applied(self) -> None:
         hub = make_hub()
         dispatcher = make_dispatcher()
-        vm = ReadonlyComponentVMOfBuilder().name("v").model("m").services(hub, dispatcher).build()
+        vm = (
+            ReadonlyComponentVMOfBuilder[str]()
+            .name("v")
+            .model("m")
+            .services(hub, dispatcher)
+            .build()
+        )
         assert vm.hint == ""
         assert vm.type == ViewModelType.READONLY_COMPONENT

@@ -250,7 +250,7 @@ def test_destruct_walk_joins_a_destruct_another_thread_started() -> None:
 
 def test_destruct_walk_accepts_a_destruct_that_finished_before_the_join_check() -> None:
     """The other destruct finishes between the walk's refusal and its join check."""
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     entered = threading.Event()
     release = threading.Event()
@@ -317,7 +317,7 @@ def test_destruct_walk_accepts_a_destruct_that_finished_before_the_join_check() 
 
 def test_construct_walk_accepts_a_construct_that_finished_before_the_join_check() -> None:
     """The other construct finishes between the walk's refusal and its join check."""
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     entered = threading.Event()
     release = threading.Event()

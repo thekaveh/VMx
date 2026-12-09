@@ -20,6 +20,7 @@ import pytest
 
 from tests.liveness import HANG_GUARD, join_thread, wait_event
 from vmx.components._late_child_starts import _LateChildStage
+from vmx.components.base import _ComponentVMBase
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder
@@ -328,7 +329,7 @@ def test_a_constructed_subscriber_sees_a_completed_construct(kind: str) -> None:
     def member() -> ComponentVM:
         return ComponentVMBuilder().name("member").services(hub, dispatcher).build()
 
-    vm: Any
+    vm: _ComponentVMBase
     if kind == "component":
         vm = ComponentVMBuilder().name("vm").services(hub, dispatcher).build()
     else:

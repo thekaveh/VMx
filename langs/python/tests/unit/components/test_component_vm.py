@@ -15,7 +15,7 @@ from __future__ import annotations
 import pytest
 
 from vmx.components.builders import ComponentVMBuilder, ComponentVMOfBuilder
-from vmx.components.component_vm import ComponentVM
+from vmx.components.component_vm import ComponentVM, ComponentVMOf
 from vmx.components.protocols import ViewModelType
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
@@ -43,7 +43,7 @@ def make_dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def make_vm(name: str = "test-vm", hint: str = "") -> object:
+def make_vm(name: str = "test-vm", hint: str = "") -> ComponentVM:
     """Build a non-modeled ComponentVM."""
     hub = make_hub()
     dispatcher = make_dispatcher()
@@ -54,11 +54,18 @@ def make_vm_of(
     name: str = "test-vm",
     model: object = "initial",
     hint: str = "",
-) -> tuple[object, MessageHub]:
+) -> tuple[ComponentVMOf[object], MessageHub]:
     """Build a ComponentVMOf[str] and return (vm, hub)."""
     hub = make_hub()
     dispatcher = make_dispatcher()
-    vm = ComponentVMOfBuilder().name(name).hint(hint).model(model).services(hub, dispatcher).build()
+    vm = (
+        ComponentVMOfBuilder[object]()
+        .name(name)
+        .hint(hint)
+        .model(model)
+        .services(hub, dispatcher)
+        .build()
+    )
     return vm, hub
 
 
@@ -361,7 +368,7 @@ class TestComponentVMOfModel:
         hub = make_hub()
         dispatcher = make_dispatcher()
         vm = (
-            ComponentVMOfBuilder()
+            ComponentVMOfBuilder[str]()
             .name("v")
             .model("initial")
             .services(hub, dispatcher)
@@ -379,7 +386,7 @@ class TestComponentVMOfModel:
         hub = make_hub()
         dispatcher = make_dispatcher()
         vm = (
-            ComponentVMOfBuilder()
+            ComponentVMOfBuilder[int]()
             .name("v")
             .model(7)
             .services(hub, dispatcher)
@@ -392,7 +399,7 @@ class TestComponentVMOfModel:
         hub = make_hub()
         dispatcher = make_dispatcher()
         vm = (
-            ComponentVMOfBuilder()
+            ComponentVMOfBuilder[int]()
             .name("v")
             .model(7)
             .services(hub, dispatcher)
@@ -406,7 +413,7 @@ class TestComponentVMOfModel:
         hub = make_hub()
         dispatcher = make_dispatcher()
         vm = (
-            ComponentVMOfBuilder()
+            ComponentVMOfBuilder[int]()
             .name("v")
             .model(7)
             .services(hub, dispatcher)
@@ -484,14 +491,14 @@ class TestComponentVMOfBuilder:
         assert exc_info.value.missing_field == "model"
 
     def test_setter_returns_new_instance(self) -> None:
-        b1 = ComponentVMOfBuilder()
+        b1 = ComponentVMOfBuilder[str]()
         b2 = b1.name("x")
         assert b1 is not b2
 
     def test_repeated_build_distinct_vms(self) -> None:
         hub = make_hub()
         dispatcher = make_dispatcher()
-        b = ComponentVMOfBuilder().name("v").model("m").services(hub, dispatcher)
+        b = ComponentVMOfBuilder[str]().name("v").model("m").services(hub, dispatcher)
         vm_a = b.build()
         vm_b = b.build()
         assert vm_a is not vm_b
@@ -502,7 +509,7 @@ class TestComponentVMOfBuilder:
 def test_builder_vm_type_overrides_reported_type() -> None:
     """The optional vm_type setter (spec/10 §2) overrides the reported type."""
     vm = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[str]()
         .name("typed")
         .model("m")
         .vm_type(ViewModelType.AGGREGATE)

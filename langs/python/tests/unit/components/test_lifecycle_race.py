@@ -27,6 +27,7 @@ import threading
 import traceback
 import types
 from concurrent.futures import Future, ThreadPoolExecutor
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -150,7 +151,7 @@ def test_background_construct_racing_dispose_is_atomic() -> None:
             dispatcher = _RealThreadDispatcher(background)
             hub: MessageHub = MessageHub()
             vm = (
-                ComponentVMOfBuilder()
+                ComponentVMOfBuilder[str]()
                 .name("vm")
                 .services(hub, dispatcher)
                 .model("m")
@@ -237,7 +238,7 @@ def test_construct_does_not_run_hook_after_dispose_wins_before_constructing() ->
     dispose_won_before_constructing = False
 
     vm = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[str]()
         .name("vm")
         .with_null_services()
         .model("m")
@@ -249,7 +250,12 @@ def test_construct_does_not_run_hook_after_dispose_wins_before_constructing() ->
     def instrumented_set_status(self: object, status: ConstructionStatus) -> bool:
         nonlocal dispose_won_before_constructing
         if status is ConstructionStatus.CONSTRUCTING:
-            disposer = threading.Thread(target=lambda: (vm.dispose(), dispose_done.set()))
+
+            def dispose_vm() -> None:
+                vm.dispose()
+                dispose_done.set()
+
+            disposer = threading.Thread(target=dispose_vm)
             disposer.start()
             dispose_won_before_constructing = dispose_done.wait(timeout=0.2)
             release_constructing.set()
@@ -276,7 +282,11 @@ def test_foreign_dispose_waits_for_ordinary_lifecycle_publication(
     wait_entered = threading.Event()
     disposed_seen = threading.Event()
     vm = (
-        ComponentVMOfBuilder().name("vm").services(hub, RxDispatcher.immediate()).model("m").build()
+        ComponentVMOfBuilder[str]()
+        .name("vm")
+        .services(hub, RxDispatcher.immediate())
+        .model("m")
+        .build()
     )
 
     class ObservedCompletion:
@@ -369,7 +379,7 @@ def test_opposing_lifecycle_observers_do_not_deadlock() -> None:
     """Two status callbacks may cross-dispose their peer without lock inversion."""
     hubs = [MessageHub(), MessageHub()]
     vms = [
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[int]()
         .name(f"vm-{index}")
         .services(hubs[index], RxDispatcher.immediate())
         .model(index)
@@ -416,11 +426,11 @@ def test_opposing_active_lifecycle_hooks_cross_dispose_without_deadlock() -> Non
         vms[1 - index].dispose()
 
     vms.extend(
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[int]()
         .name(f"vm-{index}")
         .with_null_services()
         .model(index)
-        .on_construct(lambda index=index: hook(index))
+        .on_construct(partial(hook, index))
         .build()
         for index in range(2)
     )
@@ -450,11 +460,11 @@ def test_cycle_broken_deferred_cleanup_does_not_replace_first_failure() -> None:
 
     for index, name in enumerate(("first", "second")):
         vm = (
-            ComponentVMOfBuilder()
+            ComponentVMOfBuilder[int]()
             .name(name)
             .with_null_services()
             .model(index)
-            .on_construct(lambda index=index: hook(index))
+            .on_construct(partial(hook, index))
             .build()
         )
         vm._on_dispose = types.MethodType(  # type: ignore[method-assign]
@@ -524,7 +534,7 @@ def test_cycle_deferred_disposal_failure_is_raised_from_hook_thread_construct() 
             name=name,
             hub=NULL_MESSAGE_HUB,
             dispatcher=NULL_DISPATCHER,
-            on_construct=lambda name=name, other=1 - index: hook(name, other),
+            on_construct=partial(hook, name, 1 - index),
         )
         container.append(child)
         containers.append(container)
@@ -655,7 +665,9 @@ class _CrossDisposeHarness:
 
 
 def _cross_vm(name: str, hub: MessageHub, on_construct: Callable[[], None] | None) -> Any:
-    builder = ComponentVMOfBuilder().name(name).services(hub, RxDispatcher.immediate()).model(name)
+    builder = (
+        ComponentVMOfBuilder[str]().name(name).services(hub, RxDispatcher.immediate()).model(name)
+    )
     if on_construct is not None:
         builder = builder.on_construct(on_construct)
     return builder.build()
