@@ -377,6 +377,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 - `CMD-021` disposal step and `NOTIF-023` conformance tests (#1847).
 
+- `DISP-015` conformance tests (#1839).
+
 ### Fixed
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).

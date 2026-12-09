@@ -679,15 +679,17 @@ public class MessageHubTests
     }
 
     [Fact]
-    public void LateSubscribeAfterDispose_DeliversObjectDisposedToOnError()
+    public void LateSubscribeAfterDispose_Completes()
     {
         var hub = new MessageHub();
         hub.Dispose();
         Exception? error = null;
+        var completed = false;
 
-        var act = () => hub.Messages.Subscribe(_ => { }, e => error = e, () => { });
+        var act = () => hub.Messages.Subscribe(_ => { }, e => error = e, () => completed = true);
 
         act.Should().NotThrow();
-        error.Should().BeOfType<ObjectDisposedException>();
+        completed.Should().BeTrue();
+        error.Should().BeNull();
     }
 }

@@ -391,4 +391,37 @@ final class DisposalInvariantTests: XCTestCase {
         XCTAssertEqual(events.map(\.action), [.reset])
         cancellable.cancel()
     }
+
+    /// DISP-015 — a subscription made after disposal receives completion only.
+    func testDisp015LateSubscriptionToDisposedStreamsCompletesWithoutValue() {
+        let hub = MessageHub()
+        let expansion = ExpandableState()
+        let command = AsyncRelayCommand.builder().build()
+        hub.dispose()
+        expansion.dispose()
+        command.dispose()
+
+        func lateSubscriberCounts<P: Publisher>(
+            _ publisher: P
+        ) -> (values: Int, completions: Int) where P.Failure == Never {
+            let values = LockedCounter()
+            let completions = LockedCounter()
+            let cancellable = publisher.sink(
+                receiveCompletion: { _ in completions.increment() },
+                receiveValue: { _ in values.increment() }
+            )
+            cancellable.cancel()
+            return (values.value, completions.value)
+        }
+
+        let late = [
+            ("messages", lateSubscriberCounts(hub.messages)),
+            ("isExpandedChanged", lateSubscriberCounts(expansion.isExpandedChanged)),
+            ("errors", lateSubscriberCounts(command.errors)),
+        ]
+        for (name, counts) in late {
+            XCTAssertEqual(counts.values, 0, "\(name) sent a value to a late subscriber")
+            XCTAssertEqual(counts.completions, 1, "\(name) did not complete a late subscriber once")
+        }
+    }
 }

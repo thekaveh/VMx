@@ -34,7 +34,7 @@ public sealed class DerivedProperty<TValue> : IDisposable
     {
         _canSet = canSet;
         _setAction = setAction;
-        _valueChanged = new IsolatedObservable<TValue>(_changes, captureCompletionFailures: true);
+        _valueChanged = new IsolatedObservable<TValue>(_changes.CompletesAfterDispose(), captureCompletionFailures: true);
         _subscription = derivedStream.Subscribe(OnNext);
     }
 

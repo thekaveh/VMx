@@ -10,11 +10,11 @@ from collections.abc import Callable
 from typing import Any, Generic, TypeVar
 
 from reactivex import Observable
-from reactivex import operators as ops
 from reactivex.abc import DisposableBase
 from reactivex.internal.exceptions import DisposedException
 
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import FanOutSubject
 from vmx.hierarchical.hierarchical_vm import HierarchicalVM
 from vmx.lifecycle.status import ConstructionStatus
@@ -84,7 +84,7 @@ class TreeSelection(Generic[TVM]):
         Emits once for every effective change and replays nothing to a new
         subscriber. Completes without a value when the helper is disposed.
         """
-        return self._changes.pipe(ops.as_observable())
+        return completes_after_dispose(self._changes)
 
     def can_select(self, node: TVM | None) -> bool:
         """Return whether *node* is a member of the root's materialized tree.

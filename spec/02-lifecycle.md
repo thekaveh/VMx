@@ -652,3 +652,4 @@ of each ID.
 | `DISP-007`..`DISP-011`                         | §2.3 owned resources                                       |
 | `DISP-012`, `DISP-013`                         | §2.3 shared hub; chapter 05 §2.2 hub exposure              |
 | `DISP-014`                                     | §7 modeled assignment after disposal                       |
+| `DISP-015`                                     | §7 late subscription after disposal (ADR-0310)             |

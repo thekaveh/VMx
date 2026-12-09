@@ -10,11 +10,11 @@ from contextlib import contextmanager
 from typing import Generic, TypeVar, overload
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
 from vmx._indexes import _reject_bool_index
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import FanOutSubject
 from vmx.collections.collection_changed import CollectionChangedEvent
 
@@ -81,22 +81,22 @@ class ObservableList(Generic[T]):
     @property
     def on_item_added(self) -> rx.Observable[tuple[T, int]]:
         """Hot observable: emits ``(item, index)`` on every add/insert."""
-        return self._added_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._added_subject)
 
     @property
     def on_item_removed(self) -> rx.Observable[tuple[T, int]]:
         """Hot observable: emits ``(item, index)`` (index before removal) on remove."""
-        return self._removed_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._removed_subject)
 
     @property
     def on_item_replaced(self) -> rx.Observable[tuple[T, T, int]]:
         """Hot observable: emits ``(new_item, old_item, index)`` on replace."""
-        return self._replaced_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._replaced_subject)
 
     @property
     def on_reset(self) -> rx.Observable[None]:
         """Hot observable: emits ``None`` on clear or batch completion."""
-        return self._reset_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._reset_subject)
 
     @property
     def on_collection_changed(self) -> rx.Observable[CollectionChangedEvent]:
@@ -106,12 +106,12 @@ class ObservableList(Generic[T]):
         once for a batch, at the outermost exit that mutated the list. A call
         that changes nothing fires nothing (spec/21 §3.2, ADR-0304).
         """
-        return self._collection_changed_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._collection_changed_subject)
 
     @property
     def on_property_changed(self) -> rx.Observable[str]:
         """Hot observable: emits the property name on every property change."""
-        return self._prop_changed_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._prop_changed_subject)
 
     # ── Count / indexing ──────────────────────────────────────────────────────
 

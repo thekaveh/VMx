@@ -1,5 +1,6 @@
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
+using System.Reflection;
 using FluentAssertions;
 using VMx.Capabilities;
 using VMx.Collections;
@@ -12,12 +13,13 @@ using VMx.Lifecycle;
 using VMx.Messages;
 using VMx.Notifications;
 using VMx.Properties;
+using VMx.Services;
 using VMx.Tests.Helpers;
 using Xunit;
 
 namespace VMx.Conformance.Tests;
 
-/// <summary>Cross-cutting disposal invariant (DISP-001..006).</summary>
+/// <summary>Cross-cutting disposal invariant (DISP-001..006, DISP-015).</summary>
 public class DisposalInvariantConformanceTests
 {
     private sealed class OwnedHookVM : ComponentVMBase
@@ -222,5 +224,41 @@ public class DisposalInvariantConformanceTests
         batch.Dispose();
 
         resets.Should().Be(1);
+    }
+
+    [Fact, Trait("Conformance", "DISP-015")]
+    public void DISP_015_Late_Subscription_After_Dispose_Receives_Completion_Only()
+    {
+        var hub = new MessageHub();
+        var expansion = new ExpandableState();
+        var command = AsyncRelayCommand.Builder().Build();
+        hub.Dispose();
+        expansion.Dispose();
+        command.Dispose();
+
+        Probe(hub.Messages).Should().Equal("completed");
+        Probe(expansion.IsExpandedChanged).Should().Equal("completed");
+        Probe(command.Errors).Should().Equal("completed");
+        SubjectIsDisposed(hub, "_subject").Should().BeTrue();
+        SubjectIsDisposed(expansion, "_changes").Should().BeTrue();
+        SubjectIsDisposed(command, "_errors").Should().BeTrue();
+    }
+
+    private static List<string> Probe<T>(IObservable<T> stream)
+    {
+        var events = new List<string>();
+        stream.Subscribe(
+            _ => events.Add("next"),
+            _ => events.Add("error"),
+            () => events.Add("completed"));
+        return events;
+    }
+
+    private static bool SubjectIsDisposed(object owner, string field)
+    {
+        var subject = owner.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)
+            ?.GetValue(owner)
+            ?? throw new InvalidOperationException($"{owner.GetType().Name}.{field} was not found.");
+        return (bool)subject.GetType().GetProperty("IsDisposed")!.GetValue(subject)!;
     }
 }

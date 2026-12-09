@@ -31,7 +31,7 @@ public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionToggl
     public ExpandableState(bool initiallyExpanded = false)
     {
         _isExpanded = initiallyExpanded;
-        _isExpandedChanged = new IsolatedObservable<bool>(_changes, captureCompletionFailures: true);
+        _isExpandedChanged = new IsolatedObservable<bool>(_changes.CompletesAfterDispose(), captureCompletionFailures: true);
     }
 
     /// <inheritdoc/>

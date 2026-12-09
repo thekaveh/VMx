@@ -15,6 +15,7 @@ from reactivex.abc import DisposableBase, ObserverBase
 from reactivex.subject import Subject
 from typing_extensions import TypeVar
 
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
 from vmx.messages.protocols import Message
@@ -161,7 +162,8 @@ class MessageHub(Generic[_THubMessage]):
                     type(value).__name__,
                 )
 
-        return self._subject.subscribe(
+        # A subscription made after disposal completes only (ADR-0310).
+        return completes_after_dispose(self._subject).subscribe(
             on_next=on_next,
             on_error=observer.on_error,
             on_completed=observer.on_completed,

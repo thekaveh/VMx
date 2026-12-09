@@ -194,6 +194,10 @@ time as disposal can hold a selected-item subscription that it staged but did
 not commit. That reconciliation releases the subscription when it sees the
 disposal, and the aggregate ignores its values (ADR-0214).
 
+A subscription made after disposal to any stream in this table that its owner
+completes at disposal receives completion only: no value, no error, and no
+raise (ADR-0310, `DISP-015`).
+
 Rows marked "only" exist in the named flavor. Every other row applies to every
 flavor unless the exceptions below say otherwise.
 

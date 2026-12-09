@@ -1,4 +1,5 @@
 using System.Reactive.Subjects;
+using System.Reflection;
 using FluentAssertions;
 using VMx.Components;
 using VMx.Hierarchical;
@@ -99,6 +100,14 @@ public class TreeSelectionTests
         public Node A { get; }
         public Node AA { get; }
         public Node B { get; }
+    }
+
+    private static bool SubjectIsDisposed(object owner, string field)
+    {
+        var subject = owner.GetType().GetField(field, BindingFlags.Instance | BindingFlags.NonPublic)
+            ?.GetValue(owner)
+            ?? throw new InvalidOperationException($"{owner.GetType().Name}.{field} was not found.");
+        return (bool)subject.GetType().GetProperty("IsDisposed")!.GetValue(subject)!;
     }
 
     private static List<Node?> Record(TreeSelection<Model, Node> selection)
@@ -410,8 +419,7 @@ public class TreeSelectionTests
 
         act.Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(boom);
         hub.ActiveSubscriptions.Should().Be(0);
-        selection.Invoking(s => s.CurrentChanged.Subscribe(_ => { }))
-            .Should().Throw<ObjectDisposedException>("the step after the failing one still runs");
+        SubjectIsDisposed(selection, "_changes").Should().BeTrue("the step after the failing one still runs");
         selection.Invoking(s => s.Dispose()).Should().NotThrow("a second Dispose is a no-op");
     }
 

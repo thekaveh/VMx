@@ -7,10 +7,10 @@ from enum import Enum
 from typing import Any, Generic, TypeVar
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx.collections.collection_changed import CollectionChangedEvent
 from vmx.components.base import _ComponentVMBase
 from vmx.composites.composite_vm import CompositeVM
@@ -83,12 +83,12 @@ class FilteredCompositeVM(Generic[VM]):
 
     @property
     def on_changed(self) -> rx.Observable[None]:
-        return self._changed.pipe(ops.as_observable())
+        return completes_after_dispose(self._changed)
 
     @property
     def on_collection_changed(self) -> rx.Observable[CollectionChangedEvent]:
         """Emits one ``reset`` after each projection recompute (ADR-0305)."""
-        return self._collection_changed.pipe(ops.as_observable())
+        return completes_after_dispose(self._collection_changed)
 
     def __iter__(self) -> Iterator[VM]:
         return iter(tuple(self._visible))

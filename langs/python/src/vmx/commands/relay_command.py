@@ -31,10 +31,10 @@ from collections.abc import Callable
 from typing import Generic, TypeVar
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import FanOutSubject, log_stream_fed_failure
 
 T = TypeVar("T")
@@ -191,7 +191,7 @@ class RelayCommand:
         The backing Subject is sealed behind ``as_observable`` so callers can
         only subscribe — never ``on_next``/``dispose`` the internal stream.
         """
-        return self._core.can_execute_changed_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._core.can_execute_changed_subject)
 
     def raise_can_execute_changed(self) -> None:
         """Emit one re-evaluation notification without invoking user delegates.
@@ -303,7 +303,7 @@ class RelayCommandOf(Generic[T]):
         The backing Subject is sealed behind ``as_observable`` so callers can
         only subscribe — never ``on_next``/``dispose`` the internal stream.
         """
-        return self._core.can_execute_changed_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._core.can_execute_changed_subject)
 
     def raise_can_execute_changed(self) -> None:
         """Emit one re-evaluation notification without invoking user delegates.

@@ -17,8 +17,8 @@ from dataclasses import dataclass
 from typing import Generic, Literal, TypeVar
 
 from reactivex import Observable
-from reactivex import operators as ops
 
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import FanOutSubject
 
 K = TypeVar("K")
@@ -78,7 +78,7 @@ class ChangeSet(Generic[K]):
 
         It completes on :meth:`dispose`.
         """
-        return self._pending.pipe(ops.as_observable())
+        return completes_after_dispose(self._pending)
 
     def mark_added(self, key: K) -> None:
         """Mark ``key`` as added since the last take."""

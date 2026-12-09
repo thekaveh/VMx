@@ -12,12 +12,12 @@ from concurrent.futures import Future
 from typing import Any
 
 from reactivex import Observable
-from reactivex import operators as ops
 from reactivex.internal.exceptions import DisposedException
 from reactivex.subject import Subject
 
 from vmx._asyncio_runner import submit_background
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx.commands._disposal_signal import DisposalSignal
 from vmx.commands.protocols import Command, _AsyncCommand
 
@@ -67,7 +67,7 @@ class ConfirmationDecoratorCommand:
         :meth:`execute_async` to observe failures inline. Completes on
         :meth:`dispose`.
         """
-        return self._errors.pipe(ops.as_observable())
+        return completes_after_dispose(self._errors)
 
     def can_execute(self, parameter: Any = None) -> bool:
         # Re-check after the call-out: the inner predicate may dispose this

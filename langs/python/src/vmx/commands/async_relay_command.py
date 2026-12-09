@@ -33,11 +33,11 @@ from types import TracebackType
 from typing import Literal, TypeVar
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._asyncio_runner import ScheduledRun, post_to_loop, submit_background
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import FanOutSubject, log_stream_fed_failure
 from vmx.commands.relay_command import _log_trigger_failure
 
@@ -333,7 +333,7 @@ class AsyncRelayCommand:
         The backing Subject is sealed behind ``as_observable`` so callers can only
         subscribe — never ``on_next``/``dispose`` the internal stream.
         """
-        return self._can_execute_changed_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._can_execute_changed_subject)
 
     @property
     def errors(self) -> rx.Observable[BaseException]:
@@ -344,7 +344,7 @@ class AsyncRelayCommand:
         :meth:`execute_async` to observe it inline. Cancellations never reach this
         channel. Completes on :meth:`dispose`.
         """
-        return self._errors.pipe(ops.as_observable())
+        return completes_after_dispose(self._errors)
 
     def _on_done(
         self,

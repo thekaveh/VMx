@@ -18,6 +18,7 @@ from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx.capabilities.pageable import Pageable
 from vmx.commands.relay_command import RelayCommand
 
@@ -254,7 +255,7 @@ class PagedComposition(Pageable, Generic[TVM]):
         subscribers can only subscribe — never ``on_next``/``dispose`` the
         internal stream.
         """
-        return self._prop_changed.pipe(ops.as_observable())
+        return completes_after_dispose(self._prop_changed)
 
     def refresh(self) -> None:
         """Re-read the source, clamp ``current_page_index`` and publish the change.

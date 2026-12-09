@@ -79,7 +79,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
     /// keeps its throw behavior — await it directly to handle the error inline.
     /// Cancellations never reach this channel. Completes on <see cref="Dispose"/>.
     /// </summary>
-    public IObservable<Exception> Errors => _errors.AsObservable();
+    public IObservable<Exception> Errors => _errors.CompletesAfterDispose();
 
     /// <summary>
     /// Returns false while an execution is in flight; otherwise true if no predicate is

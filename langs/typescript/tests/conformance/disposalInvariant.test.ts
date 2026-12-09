@@ -249,3 +249,53 @@ describe("DISP-006", () => {
     expect(owner.exits).toBe(1);
   });
 });
+
+describe("DISP-015", () => {
+  // A subscription made after disposal receives completion only: no value,
+  // no error and no raise. Each case subscribes late to one VMx-owned stream.
+  const recordLateSubscriber = (subscribe: (observer: {
+    next: () => void;
+    error: () => void;
+    complete: () => void;
+  }) => void): string[] => {
+    const seen: string[] = [];
+    expect(() =>
+      subscribe({
+        next: () => seen.push("next"),
+        error: () => seen.push("error"),
+        complete: () => seen.push("completed"),
+      }),
+    ).not.toThrow();
+    return seen;
+  };
+
+  it("completes a late subscriber to a disposed message hub", () => {
+    const hub = new MessageHub();
+    hub.dispose();
+
+    const seen = recordLateSubscriber((observer) => hub.messages.subscribe(observer));
+
+    expect(seen).toEqual(["completed"]);
+  });
+
+  it("completes a late subscriber to a disposed ExpandableState expansion stream", () => {
+    const state = new ExpandableState(false);
+    state.dispose();
+
+    const seen = recordLateSubscriber((observer) =>
+      state.isExpandedChanged.subscribe(observer),
+    );
+
+    expect(seen).toEqual(["completed"]);
+    expect(state.isExpanded).toBe(false);
+  });
+
+  it("completes a late subscriber to a disposed AsyncRelayCommand error stream", () => {
+    const command = AsyncRelayCommand.builder().build();
+    command.dispose();
+
+    const seen = recordLateSubscriber((observer) => command.errors.subscribe(observer));
+
+    expect(seen).toEqual(["completed"]);
+  });
+});

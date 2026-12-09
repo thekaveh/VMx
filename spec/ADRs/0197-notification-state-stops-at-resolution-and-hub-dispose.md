@@ -1,6 +1,6 @@
 # ADR 0197 — Notification state stops at resolution and at hub dispose
 
-- **Status:** Accepted
+- **Status:** Accepted (extended by ADR-0310)
 - **Date:** 2026-11-09
 - **Spec version:** 3.30.0 (chapter 16 §2.3, §6, §7 and §9; `NOTIF-017`,
   `NOTIF-019`, `NOTIF-020` and `DISP-003`)

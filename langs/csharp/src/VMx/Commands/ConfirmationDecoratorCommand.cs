@@ -1,4 +1,3 @@
-using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
@@ -60,7 +59,7 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IDisposable
     /// <see cref="ExecuteAsync"/> path keeps its throw behavior — await it directly
     /// to handle the error inline. Completes on <see cref="Dispose"/>.
     /// </summary>
-    public IObservable<Exception> Errors => _errors.AsObservable();
+    public IObservable<Exception> Errors => _errors.CompletesAfterDispose();
 
     /// <inheritdoc/>
     /// <remarks>Re-checks disposal after the call-out, because the inner predicate

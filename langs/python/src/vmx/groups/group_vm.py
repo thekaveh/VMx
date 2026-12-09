@@ -18,12 +18,12 @@ from threading import Condition, Lock, RLock, get_ident
 from typing import Generic, TypeVar
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.abc import DisposableBase
 from reactivex.subject import Subject
 
 from vmx._first_failure import run_every_step
 from vmx._indexes import _reject_bool_index
+from vmx._late_subscription import completes_after_dispose
 from vmx._refusals import child_is_none, container_disposing, transaction_in_progress
 from vmx._subscriber_failures import FanOutSubject
 from vmx._wait_for_graph import WAITS
@@ -171,7 +171,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         callers can only subscribe — never ``on_next``/``dispose`` the internal
         stream. The public type is ``Observable`` (was ``Subject``).
         """
-        return self._collection_changed_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._collection_changed_subject)
 
     def snapshot(self) -> tuple[VM, ...]:
         """Return the current ordered child-membership snapshot."""

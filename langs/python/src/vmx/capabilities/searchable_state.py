@@ -19,6 +19,7 @@ from reactivex.scheduler import TimeoutScheduler
 from reactivex.subject import BehaviorSubject, Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import FanOutBehaviorSubject, isolated, log_stream_fed_failure
 from vmx.capabilities.search import ISearchable
 
@@ -121,7 +122,9 @@ class SearchableState(ISearchable, Generic[T]):
         # value is preserved (a fresh subscriber still receives the latest
         # snapshot on subscribe). A failing subscriber is logged and stays
         # attached (spec/03 §3.6, ADR-0191).
-        return isolated(self._filtered_subject, _logger, "SearchableState.filtered")
+        return isolated(
+            completes_after_dispose(self._filtered_subject), _logger, "SearchableState.filtered"
+        )
 
     def can_search(self) -> bool:
         # next(iter(...), sentinel) materialises just one element instead of

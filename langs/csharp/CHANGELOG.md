@@ -346,6 +346,10 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 - `CMD-023` conformance test and stream-fed start notifications (ADR-0276, #1909): a failing `CanExecuteChanged` observer on the execution-start notification no longer cancels an `AsyncRelayCommand` run, an `AsyncResourceVM` load or a `FormVM` approval.
 
+- A subscription made after disposal to a VMx-owned stream now receives
+  completion only, instead of a disposed-object error or a raise at subscribe;
+  subjects are still released (spec/01 §4, ADR-0310, `DISP-015`, #1839).
+
 ### Fixed
 
 - The lifecycle table loads through a source-generated context. Before, the
