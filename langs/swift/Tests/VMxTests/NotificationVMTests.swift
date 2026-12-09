@@ -1,8 +1,8 @@
 //
-// NotificationVMTests.swift — NOTIF-011..016, NOTIF-018, NOTIF-019 and NOTIF-021 conformance.
+// NotificationVMTests.swift — NOTIF-011..016, NOTIF-018, NOTIF-019, NOTIF-021 and NOTIF-025 conformance.
 //
 // Claimed IDs: NOTIF-011, NOTIF-012, NOTIF-013, NOTIF-014, NOTIF-015,
-//              NOTIF-016, NOTIF-018, NOTIF-019, NOTIF-021.
+//              NOTIF-016, NOTIF-018, NOTIF-019, NOTIF-021, NOTIF-025.
 //
 // See spec/16-notifications.md §6-7, ADR-0031, ADR-0197, ADR-0257.
 //
@@ -442,6 +442,88 @@ final class NotificationVMTests: XCTestCase {
 
         cancellables.removeAll()
         sut.dispose()
+    }
+
+    // MARK: NOTIF-025
+
+    /// NOTIF-025 — `propertyChanged` sends `isResolved`, `remaining`, `opacity` on the first
+    /// resolution and `remaining`, `opacity` on each decay tick; no tick interval sends no tick
+    /// change; a VM built after the hub resolved its notification reports `isResolved` false and
+    /// resolves at expiry.
+    func testNotif025ChangeStreamTickIntervalAndLateConstruction() async {
+        var sinks = Set<AnyCancellable>()
+
+        // First resolution: the names come in this order.
+        let resolveHub = NotificationHub()
+        let resolving = Notif(type: .notification, message: "resolve")
+        let resolvePoster = await post(resolveHub, resolving)
+        let resolveVM = NotificationVM(notification: resolving, hub: resolveHub,
+                                       scheduler: VirtualTimeScheduler(), lifespan: 10)
+        let resolveNames = NameRecorder()
+        resolveVM.propertyChanged.sink { resolveNames.names.append($0) }.store(in: &sinks)
+
+        resolveVM.dismissCommand.execute()
+
+        XCTAssertEqual(resolveNames.names, ["isResolved", "remaining", "opacity"],
+                       "NOTIF-025: the first resolution sends isResolved, remaining, opacity")
+        await fulfillment(of: [resolvePoster.resolved], timeout: hangGuard)
+        XCTAssertEqual(resolvePoster.reaction, .approve,
+                       "NOTIF-025: the dismissal resolved the hub with .approve")
+        resolveVM.dispose()
+
+        // Each decay tick: remaining, then opacity.
+        let tickScheduler = VirtualTimeScheduler()
+        let tickHub = NotificationHub()
+        let ticking = Notif(type: .notification, message: "tick")
+        _ = await post(tickHub, ticking)
+        let tickVM = NotificationVM(notification: ticking, hub: tickHub,
+                                    scheduler: tickScheduler, lifespan: 10, tickInterval: 1)
+        let tickNames = NameRecorder()
+        tickVM.propertyChanged.sink { tickNames.names.append($0) }.store(in: &sinks)
+
+        tickScheduler.advance(by: .seconds(1))
+        XCTAssertEqual(tickNames.names, ["remaining", "opacity"],
+                       "NOTIF-025: the first decay tick sends remaining, then opacity")
+        tickScheduler.advance(by: .seconds(1))
+        tickScheduler.advance(by: .seconds(1))
+        XCTAssertEqual(tickNames.names,
+                       ["remaining", "opacity", "remaining", "opacity", "remaining", "opacity"],
+                       "NOTIF-025: each later decay tick sends remaining, then opacity")
+        tickVM.dispose()
+
+        // No tick interval (the default): no change before the resolution.
+        let pollScheduler = VirtualTimeScheduler()
+        let pollHub = NotificationHub()
+        let polling = Notif(type: .notification, message: "poll")
+        _ = await post(pollHub, polling)
+        let pollVM = NotificationVM(notification: polling, hub: pollHub,
+                                    scheduler: pollScheduler, lifespan: 10)
+        let pollNames = NameRecorder()
+        pollVM.propertyChanged.sink { pollNames.names.append($0) }.store(in: &sinks)
+
+        pollScheduler.advance(toSeconds: 3)
+        XCTAssertEqual(pollNames.names, [],
+                       "NOTIF-025: no tick interval sends no tick change")
+        pollVM.dispose()
+
+        // Late construction: the hub resolved the notification before the VM was built.
+        let lateHub = NotificationHub()
+        let late = Notif(type: .notification, message: "late")
+        let latePoster = await post(lateHub, late)
+        lateHub.resolve(late, .approve)
+        await fulfillment(of: [latePoster.resolved], timeout: hangGuard)
+        let lateScheduler = VirtualTimeScheduler()
+        let lateVM = NotificationVM(notification: late, hub: lateHub,
+                                    scheduler: lateScheduler, lifespan: 10)
+
+        XCTAssertFalse(lateVM.isResolved,
+                       "NOTIF-025: a VM built after the hub resolved reports isResolved false")
+        lateScheduler.advance(toSeconds: 10)
+        XCTAssertTrue(lateVM.isResolved,
+                      "NOTIF-025: the late VM resolves at expiry")
+        lateVM.dispose()
+
+        sinks.removeAll()
     }
 
     /// An approved `ConfirmationVM` keeps the opacity it had at approval.
