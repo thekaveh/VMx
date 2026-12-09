@@ -22,7 +22,7 @@ fn set_model_publishes_one_settled_hub_message() {
     trace.lock().unwrap().clear();
 
     let errors_trace = trace.clone();
-    let _errors_subscription = form.errors_changed().subscribe(move |_| {
+    let _errors_subscription = form.error_map_changes().subscribe(move |_| {
         errors_trace.lock().unwrap().push("errors".to_string());
     });
     let approve_command = form.approve_command();

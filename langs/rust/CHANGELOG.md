@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `FormVm::error_map_changes()` returns a hot `ValueStream<BTreeMap<String, String>>` that sends the committed error map once per effective change of the errors, in the same publication scope as the `errors_changed` hub message. `FormVm::approve_error_stream()` returns a `CommandErrorStream` that delivers each approval persister failure as the original `VmxError`, as `ApproveErrors` does in the other flavors (spec/20 §2, ADR-0315, #1858). `error_map()` is the Rust name for the spec's `Errors` map.
+
 - `ReadOnlyObservableList::new` is public, so a consumer can wrap an `ObservableList` it owns in a read-only view (spec/21 §3.7, ADR-0313, `COL-093`, #1861). The view reads through to the list and stays attached to it, so create one view per list.
 
 - `ChangeSet<TKey>` collects keyed marks, `mark_added`, `mark_changed` and `mark_removed`, that coalesce per key until `take` returns them as a `ChangeSetDiff` with `added`, `changed` and `removed` lists in the set's order, and empties the set. A mark made after `take` belongs to the next take. `pending()` is a hot `ValueStream<()>` that emits when a mark makes the empty set non-empty, so a host can schedule one flush. `dispose` clears the set and completes `pending()`. The set is standalone and publishes nothing on a message hub (ADR-0309, spec 21 §10, `COL-088`..`COL-092`, #1658).
@@ -151,6 +153,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   return the model it replaced when the assignment took effect (#2513).
 
 ### Changed
+
+- `FormVm::errors_changed()` and `FormVm::approve_errors()` are deprecated since 0.37.0. The first carries no map and the second only the error text. Both still send. Use `error_map_changes()` and `approve_error_stream()` (ADR-0315, #1858). A deny's `FormReverted` now names the form's component name, as its model message does; it named every form `"FormVm"` before. A `FormVmBuilder` form is still named `FormVm`.
 
 - The Cargo `homepage` names the documentation site,
   `https://thekaveh.github.io/VMx/`, instead of the repository, and the crate

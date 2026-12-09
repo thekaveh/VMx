@@ -1,3 +1,4 @@
+use super::form_error_streams::{record_approve_errors, record_error_maps};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Barrier, Mutex};
@@ -150,6 +151,9 @@ fn model_change_sender(messages: &[Message]) -> usize {
 }
 
 /// FORM-008 — Hub messages on revert
+///
+/// The deny sends `FormReverted` and the model change under the form's own
+/// component name, so one sender name covers both messages.
 #[test]
 fn revert_publishes_form_reverted_and_model_changed() {
     let hub = MessageHub::new();
@@ -167,16 +171,51 @@ fn revert_publishes_form_reverted_and_model_changed() {
     let history = recorder.messages();
     let messages = &history[start..];
     assert_eq!(messages.len(), 2);
-    let reverted_sender = match &messages[0] {
-        Message::FormReverted(reverted) if reverted.sender_name == "FormVm" => reverted.sender_id,
+    let (reverted_sender, reverted_name) = match &messages[0] {
+        Message::FormReverted(reverted) => (reverted.sender_id, reverted.sender_name.clone()),
         unexpected => panic!("expected FormReverted, got {unexpected:?}"),
     };
-    let changed_sender = match &messages[1] {
-        Message::PropertyChanged(change) if change.property_name == "model" => change.sender_id,
+    let (changed_sender, changed_name) = match &messages[1] {
+        Message::PropertyChanged(change) if change.property_name == "model" => {
+            (change.sender_id, change.sender_name.clone())
+        }
         unexpected => panic!("expected a model PropertyChanged, got {unexpected:?}"),
     };
     assert_eq!(reverted_sender, changed_sender);
+    assert_eq!(reverted_name, "form");
+    assert_eq!(changed_name, reverted_name);
     assert_ne!(reverted_sender, other_sender);
+}
+
+/// FORM-008 — a builder form's deny names both messages `FormVm`, its
+/// component name.
+#[test]
+fn builder_form_revert_names_both_messages_form_vm() {
+    let hub = MessageHub::new();
+    let recorder = hub.record(1024);
+    let form = FormVm::builder()
+        .initial(1)
+        .persister(|_: &i32| Ok(()))
+        .hub(hub.clone())
+        .build()
+        .unwrap();
+    form.set_model(2);
+    let start = recorder.messages().len();
+
+    form.revert();
+
+    let messages = &recorder.messages()[start..];
+    assert_eq!(messages.len(), 2);
+    match &messages[0] {
+        Message::FormReverted(reverted) => assert_eq!(reverted.sender_name, "FormVm"),
+        unexpected => panic!("expected FormReverted, got {unexpected:?}"),
+    }
+    match &messages[1] {
+        Message::PropertyChanged(change) if change.property_name == "model" => {
+            assert_eq!(change.sender_name, "FormVm");
+        }
+        unexpected => panic!("expected a model PropertyChanged, got {unexpected:?}"),
+    }
 }
 
 /// FORM-009 — Strict mode: ApproveCommand.CanExecute gates on IsDirty
@@ -346,7 +385,7 @@ fn disposed_form_is_inert() {
     );
     let errors_completed = Arc::new(AtomicUsize::new(0));
     let completed = Arc::clone(&errors_completed);
-    let _errors_subscription = form.errors_changed().subscribe_with_completion(
+    let _errors_subscription = form.error_map_changes().subscribe_with_completion(
         |_| {},
         move || {
             completed.fetch_add(1, Ordering::SeqCst);
@@ -386,21 +425,28 @@ fn form_dispose_closes_commands_and_owned_channels() {
     let deny = form.deny_command();
     let approve_changed = approve.can_execute_changed();
     let deny_changed = deny.can_execute_changed();
-    let errors_changed = form.errors_changed();
-    let approve_errors = form.approve_errors();
+    let errors_changed = form.error_map_changes();
     let notifications = Arc::new(AtomicUsize::new(0));
     let mut subscriptions = Vec::new();
-    for hub in [
-        approve_changed.clone(),
-        deny_changed.clone(),
-        errors_changed.clone(),
-        approve_errors.clone(),
-    ] {
+    for hub in [approve_changed.clone(), deny_changed.clone()] {
         let observed = Arc::clone(&notifications);
         subscriptions.push(hub.subscribe(move |_| {
             observed.fetch_add(1, Ordering::SeqCst);
         }));
     }
+    // The typed streams complete with the form and send nothing after it.
+    let error_map_subscription = errors_changed.subscribe({
+        let observed = Arc::clone(&notifications);
+        move |_| {
+            observed.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let approve_error_subscription = form.approve_error_stream().subscribe({
+        let observed = Arc::clone(&notifications);
+        move |_| {
+            observed.fetch_add(1, Ordering::SeqCst);
+        }
+    });
 
     form.dispose();
     approve.raise_can_execute_changed();
@@ -412,21 +458,16 @@ fn form_dispose_closes_commands_and_owned_channels() {
             name: "late-command-change".to_string(),
         });
     }
-    errors_changed.send(Message::Custom {
-        sender_id: 0,
-        sender_name: "errors_changed".to_string(),
-        name: "late-error-change".to_string(),
-    });
-    approve_errors.send(Message::Custom {
-        sender_id: 0,
-        sender_name: "approve_errors".to_string(),
-        name: "late-approve-error".to_string(),
-    });
+    errors_changed.send(BTreeMap::from([(
+        "late".to_string(),
+        "error-change".to_string(),
+    )]));
 
     assert!(!approve.can_execute());
     assert!(!deny.can_execute());
     assert_eq!(notifications.load(Ordering::SeqCst), 2);
     drop(subscriptions);
+    drop((error_map_subscription, approve_error_subscription));
 }
 
 #[test]
@@ -552,7 +593,7 @@ fn approve_command_surfaces_persister_failure_on_error_channel() {
         false,
         MessageHub::new(),
     );
-    let form_approve_errors_record = form.approve_errors().record(1024);
+    let form_approve_errors_record = record_approve_errors(form.approve_error_stream());
     let approved = Arc::new(AtomicUsize::new(0));
     let approved_inner = approved.clone();
     let _approved = form.subscribe_approved(move |_| {
@@ -562,17 +603,93 @@ fn approve_command_surfaces_persister_failure_on_error_channel() {
 
     form.approve_command().execute();
 
-    let errors = form_approve_errors_record.messages();
-    assert_eq!(errors.len(), 1);
-    // The emitted error is the persister's error `e`, not a substitute.
-    assert!(matches!(
-        &errors[0],
-        Message::Custom { name, .. }
-            if *name == VmxError::Other("boom".to_string()).to_string()
-    ));
+    // The stream delivers the persister's error `e` itself, not a substitute.
+    assert_eq!(
+        form_approve_errors_record.values(),
+        vec![VmxError::Other("boom".to_string())]
+    );
     assert_eq!(form.snapshot(), 1);
     assert!(form.is_dirty());
     assert_eq!(approved.load(Ordering::SeqCst), 0);
+}
+
+/// The deprecated `errors_changed()` hub keeps sending its name-only message,
+/// once per effective change of the errors.
+#[test]
+#[allow(deprecated)]
+fn deprecated_errors_changed_hub_still_sends_its_name() {
+    let form = FormVm::new("form", 0);
+    form.with_field_validator("amount", |model| {
+        (*model == 1).then(|| "must not be one".to_string())
+    });
+    let errors_changed = form.errors_changed().record(64);
+
+    // Each set is an effective change.
+    form.set_model(1);
+    form.set_model(2);
+
+    let names: Vec<String> = errors_changed
+        .messages()
+        .into_iter()
+        .map(|message| match message {
+            Message::Custom { name, .. } => name,
+            other => panic!("expected a Custom hub message, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(names, vec!["errors_changed", "errors_changed"]);
+}
+
+/// The deprecated `approve_errors()` hub keeps sending the error text, with
+/// no error value.
+#[test]
+#[allow(deprecated)]
+fn deprecated_approve_errors_hub_still_sends_the_error_text() {
+    let form = FormVm::with_options(
+        "form",
+        0,
+        |_| Err(VmxError::Other("boom".to_string())),
+        false,
+        MessageHub::new(),
+    );
+    let approve_errors = form.approve_errors().record(64);
+
+    form.set_model(1);
+    form.approve_command().execute();
+
+    let names: Vec<String> = approve_errors
+        .messages()
+        .into_iter()
+        .map(|message| match message {
+            Message::Custom { name, .. } => name,
+            other => panic!("expected a Custom hub message, got {other:?}"),
+        })
+        .collect();
+    assert_eq!(names, vec!["boom"]);
+}
+
+/// `error_map()` returns the field keys of a failing validator, and
+/// `error_map_changes()` delivers the same map once per change, and nothing
+/// for an unchanged map.
+#[test]
+fn error_map_changes_delivers_the_committed_map_once_per_change() {
+    let form = FormVm::new("form", 0);
+    form.with_field_validator("amount", |model| {
+        (*model > 0).then(|| "must be zero".to_string())
+    });
+    let record = record_error_maps(form.error_map_changes());
+    let failing = BTreeMap::from([("amount".to_string(), "must be zero".to_string())]);
+
+    form.set_model(1);
+    assert_eq!(form.error_map(), failing);
+    assert_eq!(record.values(), vec![failing.clone()]);
+
+    // Still failing with the same map: no change, nothing delivered.
+    form.set_model(2);
+    assert_eq!(record.len(), 1);
+
+    form.set_model(0);
+    assert!(form.error_map().is_empty());
+    assert_eq!(record.values(), vec![failing, BTreeMap::new()]);
 }
 
 /// FORM-016 — Field validator populates field error
@@ -667,23 +784,23 @@ fn validation_reruns_after_model_mutation() {
 #[test]
 fn errors_changed_fires_only_on_effective_changes() {
     let form = FormVm::new("form", 0);
-    let form_errors_changed_record = form.errors_changed().record(1024);
+    let form_errors_changed_record = record_error_maps(form.error_map_changes());
     form.with_field_validator("amount", |model| {
         (*model > 0).then(|| "must be zero".to_string())
     });
-    let initial = form_errors_changed_record.messages().len();
+    let initial = form_errors_changed_record.values().len();
     assert!(form.error_map().is_empty());
 
     // Effective change: the error map gains "amount".
     form.set_model(1);
-    assert_eq!(form_errors_changed_record.messages().len(), initial + 1);
+    assert_eq!(form_errors_changed_record.values().len(), initial + 1);
     let expected = BTreeMap::from([("amount".to_string(), "must be zero".to_string())]);
     assert_eq!(form.error_map(), expected);
 
     // The model changes but the effective error map is identical: no event.
     form.set_model(2);
     assert_eq!(form.model(), 2);
-    assert_eq!(form_errors_changed_record.messages().len(), initial + 1);
+    assert_eq!(form_errors_changed_record.values().len(), initial + 1);
     assert_eq!(form.error_map(), expected);
 }
 
@@ -770,7 +887,7 @@ fn reset_error_observer_mutation_runs_after_pristine_approval() {
         .build()
         .unwrap();
     let reentrant_form = form.clone();
-    let _subscription = form.errors_changed().subscribe(move |_| {
+    let _subscription = form.error_map_changes().subscribe(move |_| {
         reentrant_form.set_model("reentrant".to_string());
     });
     let observed = Arc::new(Mutex::new(Vec::new()));
@@ -884,7 +1001,7 @@ fn reset_failure_is_atomic_and_singly_observed() {
         .reset_on_approved(|_| Err(VmxError::Other("reset failed".to_string())))
         .build()
         .unwrap();
-    let direct_approve_errors_record = direct.approve_errors().record(1024);
+    let direct_approve_errors_record = record_approve_errors(direct.approve_error_stream());
     let direct_approved = Arc::new(AtomicUsize::new(0));
     let direct_approved_inner = direct_approved.clone();
     let _direct_approved = direct.subscribe_approved(move |_| {
@@ -900,7 +1017,7 @@ fn reset_failure_is_atomic_and_singly_observed() {
     assert_eq!(direct.model(), "saved");
     assert_eq!(direct.snapshot(), "initial");
     assert_eq!(direct_approved.load(Ordering::SeqCst), 0);
-    assert!(direct_approve_errors_record.messages().is_empty());
+    assert!(direct_approve_errors_record.values().is_empty());
 
     let command = FormVm::builder()
         .initial("initial".to_string())
@@ -908,7 +1025,7 @@ fn reset_failure_is_atomic_and_singly_observed() {
         .reset_on_approved(|_| Err(VmxError::Other("reset failed".to_string())))
         .build()
         .unwrap();
-    let command_approve_errors_record = command.approve_errors().record(1024);
+    let command_approve_errors_record = record_approve_errors(command.approve_error_stream());
     command.set_model("saved".to_string());
     let command_approved = Arc::new(AtomicUsize::new(0));
     let command_approved_inner = command_approved.clone();
@@ -916,13 +1033,10 @@ fn reset_failure_is_atomic_and_singly_observed() {
         command_approved_inner.fetch_add(1, Ordering::SeqCst);
     });
     command.approve_command().execute();
-    let errors = command_approve_errors_record.messages();
-    assert_eq!(errors.len(), 1);
-    assert!(matches!(
-        &errors[0],
-        Message::Custom { name, .. }
-            if *name == VmxError::Other("reset failed".to_string()).to_string()
-    ));
+    assert_eq!(
+        command_approve_errors_record.values(),
+        vec![VmxError::Other("reset failed".to_string())]
+    );
     assert_eq!(command_approved.load(Ordering::SeqCst), 0);
 }
 
@@ -1131,7 +1245,7 @@ fn assert_surfaces(form: &FormVm<i32>, expected: &[(&str, &str)]) {
 #[test]
 fn model_clear_removes_field_error_and_updates_admission_once() {
     let form = FormVm::new("form", 0);
-    let form_errors_changed_record = form.errors_changed().record(1024);
+    let form_errors_changed_record = record_error_maps(form.error_map_changes());
     let approval_record = form.approve_command().can_execute_changed().record(1024);
     form.with_field_validator("amount", amount_below_ten);
     form.with_clearing_model_validator(|model| {
@@ -1143,13 +1257,13 @@ fn model_clear_removes_field_error_and_updates_admission_once() {
     });
     assert_surfaces(&form, &[("amount", "below ten")]);
     let admission = approval_changes(&approval_record);
-    let events = form_errors_changed_record.messages().len();
+    let events = form_errors_changed_record.values().len();
 
     form.set_model(5);
 
     assert_surfaces(&form, &[]);
     assert_eq!(approval_changes(&approval_record), admission + 1);
-    assert_eq!(form_errors_changed_record.messages().len(), events + 1);
+    assert_eq!(form_errors_changed_record.values().len(), events + 1);
 }
 
 #[test]
@@ -1194,18 +1308,18 @@ fn empty_string_model_error_is_an_error() {
 #[test]
 fn clearing_an_unknown_field_is_a_noop() {
     let form = FormVm::new("form", 0);
-    let form_errors_changed_record = form.errors_changed().record(1024);
-    let events = form_errors_changed_record.messages().len();
+    let form_errors_changed_record = record_error_maps(form.error_map_changes());
+    let events = form_errors_changed_record.values().len();
     form.with_clearing_model_validator(|_| updates(&[("missing", None)]));
 
     assert_surfaces(&form, &[]);
-    assert_eq!(form_errors_changed_record.messages().len(), events);
+    assert_eq!(form_errors_changed_record.values().len(), events);
 }
 
 #[test]
 fn repeated_identical_effective_errors_emit_once() {
     let form = FormVm::new("form", 20);
-    let form_errors_changed_record = form.errors_changed().record(1024);
+    let form_errors_changed_record = record_error_maps(form.error_map_changes());
     form.with_field_validator("amount", amount_below_ten);
     form.with_clearing_model_validator(|model| {
         if *model == 5 {
@@ -1214,13 +1328,13 @@ fn repeated_identical_effective_errors_emit_once() {
             BTreeMap::new()
         }
     });
-    let events = form_errors_changed_record.messages().len();
+    let events = form_errors_changed_record.values().len();
 
     form.set_model(1);
     form.set_model(2);
     form.set_model(3);
 
-    assert_eq!(form_errors_changed_record.messages().len(), events + 1);
+    assert_eq!(form_errors_changed_record.values().len(), events + 1);
     assert_surfaces(&form, &[("amount", "below ten")]);
 }
 

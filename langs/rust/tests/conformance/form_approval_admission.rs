@@ -5,6 +5,9 @@
 //! another thread. Every wait is bounded, so a regression fails instead of
 //! hanging.
 
+use super::form_error_streams::{
+    count_approve_errors, count_error_maps, record_approve_errors, record_error_maps,
+};
 use std::collections::VecDeque;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -14,8 +17,7 @@ use std::thread;
 use std::time::Duration;
 
 use vmx::{
-    ApprovalSubscription, FormVm, FormVmBuilder, Message, MessageHub, Subscription, VmxError,
-    VmxResult,
+    ApprovalSubscription, FormVm, FormVmBuilder, MessageHub, Subscription, VmxError, VmxResult,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -154,14 +156,8 @@ fn approvals(form: &FormVm<i32>) -> (Arc<Mutex<Vec<i32>>>, ApprovalSubscription)
     (approved, subscription)
 }
 
-fn error_names(messages: &[Message]) -> Vec<String> {
-    messages
-        .iter()
-        .map(|message| match message {
-            Message::Custom { name, .. } => name.clone(),
-            other => panic!("unexpected approve error message {other:?}"),
-        })
-        .collect()
+fn error_names(errors: &[VmxError]) -> Vec<String> {
+    errors.iter().map(ToString::to_string).collect()
 }
 
 /// FORM-031 — a second approval during an in-flight approval is refused
@@ -170,8 +166,8 @@ fn a_second_approval_during_an_in_flight_approval_is_refused() {
     let persister = GatedPersister::default();
     let form = persister.form(1);
     let (approved, _approved) = approvals(&form);
-    let approve_errors = form.approve_errors().record(64);
-    let errors_changed = form.errors_changed().record(64);
+    let approve_errors = record_approve_errors(form.approve_error_stream());
+    let errors_changed = record_error_maps(form.error_map_changes());
     let hub = form.hub().record(64);
     let refused = Arc::new(Mutex::new(Vec::new()));
     // The admission notification reaches this handler first; it approves once.
@@ -238,7 +234,7 @@ fn an_admission_observer_that_disposes_the_form_prevents_the_persister_call() {
     let persister = GatedPersister::default();
     let form = persister.form(1);
     let (approved, _approved) = approvals(&form);
-    let approve_errors = form.approve_errors().record(64);
+    let approve_errors = record_approve_errors(form.approve_error_stream());
     let _handler = form.approve_command().can_execute_changed().subscribe({
         let form = form.clone();
         move |_| form.dispose()
@@ -259,7 +255,7 @@ fn an_approval_admitted_through_the_command_refuses_every_other_approval() {
     let persister = GatedPersister::default();
     let form = persister.form(1);
     let (approved, _approved) = approvals(&form);
-    let approve_errors = form.approve_errors().record(64);
+    let approve_errors = record_approve_errors(form.approve_error_stream());
     let reentrant = Arc::new(Mutex::new(Vec::new()));
     persister.reenter({
         let form = form.clone();
@@ -285,7 +281,7 @@ fn an_approval_admitted_through_the_command_refuses_every_other_approval() {
 
     // The one failure is routed once, to the command's error channel.
     assert_eq!(
-        error_names(&approve_errors.messages()),
+        error_names(&approve_errors.values()),
         vec!["persist failed"]
     );
     assert_eq!(persister.calls(), vec![2]);
@@ -302,7 +298,7 @@ fn the_approve_command_is_disabled_while_an_approval_is_in_flight() {
     let form = persister.builder().initial(1).strict(true).build().unwrap();
     let command = form.approve_command();
     let (changes, _changes) = counter(&command.can_execute_changed());
-    let approve_errors = form.approve_errors().record(64);
+    let approve_errors = record_approve_errors(form.approve_error_stream());
     let at_persist = Arc::new(Mutex::new(Vec::new()));
     let record_at_persist = || {
         let changes = Arc::clone(&changes);
@@ -348,7 +344,7 @@ fn the_approve_command_is_disabled_while_an_approval_is_in_flight() {
     assert_eq!(changes.load(Ordering::SeqCst), before + 2);
     assert!(command.can_execute());
     assert_eq!(
-        error_names(&approve_errors.messages()),
+        error_names(&approve_errors.values()),
         vec!["persist failed"]
     );
 }
@@ -393,7 +389,7 @@ fn reset_outcomes_settle_with_exactly_one_command_change() {
         .unwrap();
     let command = form.approve_command();
     let (changes, _changes) = counter(&command.can_execute_changed());
-    let (errors_changed, _errors_changed) = counter(&form.errors_changed());
+    let (errors_changed, _errors_changed) = count_error_maps(&form.error_map_changes());
     form.set_model(2);
     let before = changes.load(Ordering::SeqCst);
     let gate = persister.arm();
@@ -439,7 +435,7 @@ fn a_panicking_persister_or_reset_settles_before_the_panic_resumes() {
         let form = builder.build().unwrap();
         let command = form.approve_command();
         let (changes, _changes) = counter(&command.can_execute_changed());
-        let approve_errors = form.approve_errors().record(64);
+        let approve_errors = record_approve_errors(form.approve_error_stream());
         form.set_model(2);
         let before = changes.load(Ordering::SeqCst);
 
@@ -509,13 +505,13 @@ fn an_approve_errors_subscriber_is_admitted_after_a_failed_command_approval() {
     let (approved, _approved) = approvals(&form);
     let observed = Arc::new(Mutex::new(Vec::new()));
     let armed = Arc::new(AtomicBool::new(true));
-    let _subscriber = form.approve_errors().subscribe({
+    let _subscriber = form.approve_error_stream().subscribe({
         let form = form.clone();
         let observed = Arc::clone(&observed);
         let armed = Arc::clone(&armed);
         move |message| {
             let state = (
-                error_names(std::slice::from_ref(message)),
+                error_names(std::slice::from_ref(&message)),
                 form.model(),
                 form.snapshot(),
                 form.error_map().is_empty(),
@@ -573,7 +569,7 @@ fn an_approval_subscriber_executing_the_approve_command_is_admitted() {
         }
     });
     let (approved, _approved) = approvals(&form);
-    let approve_errors = form.approve_errors().record(64);
+    let approve_errors = record_approve_errors(form.approve_error_stream());
     form.set_model(2);
 
     settled(&execute_on_worker(&form)).unwrap();
@@ -600,7 +596,7 @@ fn an_approve_errors_subscriber_executing_the_approve_command_is_admitted() {
     let (approved, _approved) = approvals(&form);
     let observed = Arc::new(Mutex::new(Vec::new()));
     let armed = Arc::new(AtomicBool::new(true));
-    let _subscriber = form.approve_errors().subscribe({
+    let _subscriber = form.approve_error_stream().subscribe({
         let form = form.clone();
         let persister = persister.clone();
         let observed = Arc::clone(&observed);
@@ -611,7 +607,7 @@ fn an_approve_errors_subscriber_executing_the_approve_command_is_admitted() {
                 // Re-enters the command whose approval failed.
                 form.approve_command().execute();
                 observed.lock().unwrap().push((
-                    error_names(std::slice::from_ref(message)),
+                    error_names(std::slice::from_ref(&message)),
                     can_execute,
                     persister.calls(),
                     form.snapshot(),
@@ -688,7 +684,7 @@ fn the_awaiter_of_a_failed_approval_is_admitted_when_it_approves_again() {
     let persister = GatedPersister::default();
     let form = persister.form(1);
     let (approved, _approved) = approvals(&form);
-    let approve_errors = form.approve_errors().record(64);
+    let approve_errors = record_approve_errors(form.approve_error_stream());
     persister.fail_next("persist failed");
     form.set_model(2);
 
@@ -720,7 +716,7 @@ fn settlement_observers_see_an_idle_form_and_may_approve() {
         .unwrap();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let errors_armed = Arc::new(AtomicBool::new(false));
-    let _errors_observer = form.errors_changed().subscribe({
+    let _errors_observer = form.error_map_changes().subscribe({
         let form = form.clone();
         let seen = Arc::clone(&seen);
         let errors_armed = Arc::clone(&errors_armed);
@@ -874,8 +870,8 @@ fn disposal_during_an_in_flight_approval_suppresses_settlement() {
         let form = persister.form(1);
         let (approved, _approved) = approvals(&form);
         let (changes, _changes) = counter(&form.approve_command().can_execute_changed());
-        let (approve_errors, _approve_errors) = counter(&form.approve_errors());
-        let (errors_changed, _errors_changed) = counter(&form.errors_changed());
+        let (approve_errors, _approve_errors) = count_approve_errors(&form.approve_error_stream());
+        let (errors_changed, _errors_changed) = count_error_maps(&form.error_map_changes());
         form.set_model(2);
         let gate = persister.arm();
         let approval = if path == "direct" {

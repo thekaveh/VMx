@@ -56,6 +56,7 @@ mod conformance {
     mod form_approval_subscription;
     mod form_approval_update_queue;
     mod form_cross_thread_preparation;
+    mod form_error_streams;
     #[cfg(debug_assertions)]
     mod form_failed_queue_send;
     mod form_failure_atomic_updates;

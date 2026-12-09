@@ -6,9 +6,9 @@ use super::{
     catch_unwind, clone_locked, lock, resume_unwind, thread, Arc, AssertUnwindSafe, AtomicBool,
     AtomicU64, BTreeMap, ComponentVm, FormRevertedMessage, Message, MessageHub, Mutex,
     NullDispatcher, NullMessageHub, OnceLock, Ordering, RelayCommand, RelayCommandBuilder,
-    ThreadId, VmxError, VmxResult, Weak,
+    ThreadId, ValueStream, VmxError, VmxResult, Weak,
 };
-use crate::commands::can_execute_changed_message;
+use crate::commands::{can_execute_changed_message, CommandErrorStream};
 
 type FormPersister<M> = Arc<dyn Fn(&M) -> VmxResult<()> + Send + Sync>;
 type FormSnapshotter<M> = Arc<dyn Fn(&M) -> M + Send + Sync>;
@@ -208,6 +208,10 @@ pub struct FormVm<M: Clone + PartialEq + Send + 'static> {
     model_validators: Arc<Mutex<Vec<ModelValidator<M>>>>,
     errors_changed: MessageHub,
     approve_errors: MessageHub,
+    /// The hot stream of the committed error maps, one value per change.
+    error_map_changes: ValueStream<BTreeMap<String, String>>,
+    /// The hot stream of approval persister failures, as the original error.
+    approve_error_stream: CommandErrorStream,
     approve_can_execute_changed: MessageHub,
     approve_command: Arc<OnceLock<RelayCommand>>,
     deny_command: Arc<OnceLock<RelayCommand>>,
@@ -275,6 +279,8 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             model_validators: Arc::new(Mutex::new(Vec::new())),
             errors_changed: MessageHub::new(),
             approve_errors: MessageHub::new(),
+            error_map_changes: ValueStream::hot(BTreeMap::new()),
+            approve_error_stream: CommandErrorStream::new(),
             approve_can_execute_changed: MessageHub::new(),
             approve_command: Arc::new(OnceLock::new()),
             deny_command: Arc::new(OnceLock::new()),
@@ -519,9 +525,9 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             drop(guard);
             return Step::default();
         }
-        let errors_changed = self.commit_update(model, errors);
+        let changed_errors = self.commit_update(model, errors);
         let step = self.committed(
-            errors_changed,
+            changed_errors,
             vec![Notice::Eligibility(approve_gate_changed), Notice::Model],
         );
         drop(guard);
@@ -529,12 +535,16 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     }
 
     /// The notifications of a committed update: `errors_changed` in a scope
-    /// opened now, when the errors changed, then `after`. The caller holds
-    /// the update lock.
-    fn committed(&self, errors_changed: bool, after: Vec<Notice>) -> Step<M> {
+    /// opened now, when the errors changed (carrying the committed map), then
+    /// `after`. The caller holds the update lock.
+    fn committed(
+        &self,
+        changed_errors: Option<BTreeMap<String, String>>,
+        after: Vec<Notice>,
+    ) -> Step<M> {
         Step {
             notices: Notices {
-                errors: self.open_update_scope(errors_changed).into_iter().collect(),
+                errors: self.open_update_scope(changed_errors).into_iter().collect(),
                 after,
                 starts: Vec::new(),
             },
@@ -685,7 +695,8 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
                 delivering_errors.set(true);
                 let mut sent = 0;
                 while sent < publications.len() {
-                    self.publish_validation_changed();
+                    let errors = publications[sent].errors.clone().unwrap_or_default();
+                    self.publish_validation_changed(errors);
                     sent += 1;
                     if sent == publications.len() {
                         let scoped = lock(&self.nested)
@@ -711,7 +722,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
                         if !(nested && *lock(&self.disposed)) {
                             self.hub.send(Message::FormReverted(FormRevertedMessage {
                                 sender_id: self.component.id(),
-                                sender_name: "FormVm".to_string(),
+                                sender_name: self.component.name(),
                             }));
                         }
                     }
@@ -960,12 +971,12 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             self.persist_and_commit(&model, &mut window)
         }));
         match outcome {
-            Ok(Ok(Some(errors_changed))) => {
+            Ok(Ok(Some(changed_errors))) => {
                 let window = window.expect("a committed approval opened its window");
                 // Settlement step 1: every settlement observer sees an idle
                 // form. The commit already opened the settlement scope.
                 drop(flight);
-                self.settle_approved(model, errors_changed, window);
+                self.settle_approved(model, changed_errors, window);
                 Ok(())
             }
             // Disposal during the approval suppressed the commit and
@@ -1044,7 +1055,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         &self,
         model: &M,
         window: &mut Option<Publication<M>>,
-    ) -> VmxResult<Option<bool>> {
+    ) -> VmxResult<Option<Option<BTreeMap<String, String>>>> {
         (self.persister)(model)?;
         if *lock(&self.disposed) {
             return Ok(None);
@@ -1078,14 +1089,14 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// outcome is published, so synchronous observers cannot see a reset
     /// model paired with the previous snapshot or errors. A commit opens the
     /// settlement scope in `window` before it releases the update lock.
-    /// Returns whether the effective errors changed, or `None` when disposal
-    /// suppressed the commit.
+    /// Returns the committed error map when the effective errors changed, and
+    /// `None` when disposal suppressed the commit.
     fn commit_approval(
         &self,
         snapshot: M,
         reset: Option<M>,
         window: &mut Publication<M>,
-    ) -> Option<bool> {
+    ) -> Option<Option<BTreeMap<String, String>>> {
         // The reset model is validated before any field changes (#1046). A
         // validator registration on any thread during that run makes the
         // validation run again. An update needs no rerun: the reset is
@@ -1118,12 +1129,12 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         // install, for `is_dirty` (#1073); no user code runs inside it.
         self.pair_version.fetch_add(1, Ordering::SeqCst);
         let replaced_snapshot = std::mem::replace(&mut *lock(&self.snapshot), snapshot);
-        let (errors_changed, replaced_model) = match reset {
+        let (changed_errors, replaced_model) = match reset {
             Some((model, errors)) => {
-                let (errors_changed, replaced) = self.install(model, errors);
-                (errors_changed, Some(replaced))
+                let (changed_errors, replaced) = self.install(model, errors);
+                (changed_errors, Some(replaced))
             }
-            None => (false, None),
+            None => (None, None),
         };
         self.pair_version.fetch_add(1, Ordering::SeqCst);
         // The generation moves after the install, so a preparation that reads
@@ -1133,7 +1144,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         drop(serialized);
         // Replaced values are dropped after the update lock is released.
         drop((replaced_snapshot, replaced_model));
-        Some(errors_changed)
+        Some(changed_errors)
     }
 
     /// Settlement steps 2 to 4 of a committed approval. The in-flight mark is
@@ -1144,13 +1155,18 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// have run and the scope has closed (spec/20 §5.3, ADR-0174). A
     /// subscriber panic wins over a replay panic; otherwise the first replay
     /// panic resumes after the last replay (#740, #1050).
-    fn settle_approved(&self, model: M, errors_changed: bool, window: Publication<M>) {
+    fn settle_approved(
+        &self,
+        model: M,
+        changed_errors: Option<BTreeMap<String, String>>,
+        window: Publication<M>,
+    ) {
         // Updates made by these observers are queued until the approval
         // subscribers have seen the committed state. Hub delivery isolates
         // observer panics; the guard covers any other unwind.
         let notified = catch_unwind(AssertUnwindSafe(|| {
-            if errors_changed {
-                self.publish_validation_changed();
+            if let Some(errors) = changed_errors {
+                self.publish_validation_changed(errors);
             }
             // The one settlement notification also covers any strict or
             // validity change made by the commit.
@@ -1313,9 +1329,9 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             }
         }
         let approve_gate_changed = update.approve_gate_changed;
-        let errors_changed = self.commit_update(update.model, update.errors);
+        let changed_errors = self.commit_update(update.model, update.errors);
         let step = self.committed(
-            errors_changed,
+            changed_errors,
             vec![
                 Notice::Reverted { nested: false },
                 Notice::Model,
@@ -1381,13 +1397,41 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     }
 
     /// Returns the stream-like hub that publishes validation-map changes.
+    #[deprecated(since = "0.37.0", note = "carries no map; use `error_map_changes()`")]
     pub fn errors_changed(&self) -> MessageHub {
         self.errors_changed.clone()
     }
 
     /// Returns the hub that receives failures from fire-and-forget approval.
+    #[deprecated(
+        since = "0.37.0",
+        note = "carries only the error text; use `approve_error_stream()`, which delivers the original `VmxError`"
+    )]
     pub fn approve_errors(&self) -> MessageHub {
         self.approve_errors.clone()
+    }
+
+    /// Returns the typed stream of validation-map changes.
+    ///
+    /// Each commit that changes the effective errors sends the committed map
+    /// once, in the same publication scope as the `errors_changed` hub
+    /// message. It is hot: a subscriber receives the changes made after it
+    /// subscribes, and no earlier map. An unchanged map sends nothing.
+    ///
+    /// This is the spec's `ErrorsChanged` stream. The spec's `Errors` map is
+    /// [`error_map`](Self::error_map).
+    pub fn error_map_changes(&self) -> ValueStream<BTreeMap<String, String>> {
+        self.error_map_changes.clone()
+    }
+
+    /// Returns the typed stream of approval persister failures.
+    ///
+    /// A fire-and-forget approval that fails publishes its original
+    /// [`VmxError`] here once, to the subscribers present at that time. It
+    /// is the typed form of the `approve_errors` hub, which carries only the
+    /// error text. The stream completes when the form is disposed.
+    pub fn approve_error_stream(&self) -> CommandErrorStream {
+        self.approve_error_stream.clone()
     }
 
     /// Registers a callback invoked with each successfully persisted model.
@@ -1479,8 +1523,9 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// §10, ADR-0210).
     ///
     /// `on_completed` runs once, after the form's `errors_changed()` and
-    /// `approve_errors()` hubs are disposed, with no form lock held. A
-    /// repeated [`dispose`](Self::dispose) does not run it again. On a form
+    /// `approve_errors()` hubs and its `error_map_changes()` and
+    /// `approve_error_stream()` streams are disposed, with no form lock
+    /// held. A repeated [`dispose`](Self::dispose) does not run it again. On a form
     /// that is already disposed it runs at once, `on_approved` never runs,
     /// and the returned handle is inactive. Detaching the handle before the
     /// form is disposed releases both callbacks, and `on_completed` never
@@ -1653,6 +1698,8 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         self.approve_can_execute_changed.dispose();
         self.errors_changed.dispose();
         self.approve_errors.dispose();
+        self.error_map_changes.dispose();
+        self.approve_error_stream.dispose();
         let released = {
             let mut registry = lock(&self.approved_callbacks);
             registry.closed = true;
@@ -1739,10 +1786,10 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         };
         self.note_commit();
         let validity_changed = was_valid != errors.is_empty();
-        let errors_changed = self.replace_validation_errors(errors);
+        let changed_errors = self.replace_validation_errors(errors);
         // The generation moves after the install (see `commit_update`).
         self.commit_generation.fetch_add(1, Ordering::SeqCst);
-        let step = self.committed(errors_changed, vec![Notice::Eligibility(validity_changed)]);
+        let step = self.committed(changed_errors, vec![Notice::Eligibility(validity_changed)]);
         drop(guard);
         step
     }
@@ -1759,6 +1806,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             sender_name: self.component.name(),
             name: error.to_string(),
         });
+        self.approve_error_stream.publish(error.clone());
         if let Some(teardown) = delivery.end() {
             teardown();
         }
@@ -1933,11 +1981,16 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
 
     /// Opens a committed update's scope when its errors changed, so its
     /// `errors_changed` delivery reaches observers in commit order (spec/20
-    /// §5.5). The caller holds the update lock.
-    fn open_update_scope(&self, errors_changed: bool) -> Option<Publication<M>> {
-        errors_changed.then(|| {
+    /// §5.5). The scope keeps the committed map for `error_map_changes`. The
+    /// caller holds the update lock.
+    fn open_update_scope(
+        &self,
+        changed_errors: Option<BTreeMap<String, String>>,
+    ) -> Option<Publication<M>> {
+        changed_errors.map(|errors| {
             let mut publication = Publication::enter(&self.publication, None);
             publication.open_scope();
+            publication.errors = Some(errors);
             publication
         })
     }
@@ -1979,17 +2032,21 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// Commits a placed preparation in one step: the model and its errors.
     /// The caller holds the update lock and placed the update.
     ///
-    /// Returns whether the effective errors changed.
-    fn commit_update(&self, model: M, errors: BTreeMap<String, String>) -> bool {
+    /// Returns the committed error map when the effective errors changed.
+    fn commit_update(
+        &self,
+        model: M,
+        errors: BTreeMap<String, String>,
+    ) -> Option<BTreeMap<String, String>> {
         self.note_commit();
         // The replaced model is dropped after the model mutex is released.
-        let (errors_changed, replaced) = self.install(model, errors);
+        let (changed_errors, replaced) = self.install(model, errors);
         drop(replaced);
         // The generation moves after the install, so a preparation that reads
         // the new generation also reads the new model and errors. A
         // preparation that reads the old generation runs again (spec/20 §5.4).
         self.commit_generation.fetch_add(1, Ordering::SeqCst);
-        errors_changed
+        changed_errors
     }
 
     /// Installs `model` and its `errors` (see [`ErrorState`]). The caller
@@ -1997,18 +2054,25 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// model meanwhile. No user code runs between the three steps, and the
     /// replaced model is returned for the caller to drop.
     ///
-    /// Returns whether the effective errors changed, and the replaced model.
-    fn install(&self, model: M, errors: BTreeMap<String, String>) -> (bool, M) {
+    /// Returns the committed error map when the effective errors changed, and
+    /// the replaced model.
+    fn install(
+        &self,
+        model: M,
+        errors: BTreeMap<String, String>,
+    ) -> (Option<BTreeMap<String, String>>, M) {
         let generation = self.component.model_generation();
         lock(&self.errors).staged = Some((generation, errors));
         let replaced = self.component.store_model(model);
         let mut state = lock(&self.errors);
-        let errors_changed = state.staged.take().is_some_and(|(_, next)| {
-            let changed = state.committed != next;
-            state.committed = next;
-            changed
-        });
-        (errors_changed, replaced)
+        let changed_errors = match state.staged.take() {
+            Some((_, next)) if next != state.committed => {
+                state.committed = next;
+                Some(state.committed.clone())
+            }
+            _ => None,
+        };
+        (changed_errors, replaced)
     }
 
     /// Runs `read` on the errors of the model a reader can see now: the
@@ -2052,18 +2116,25 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     }
 
     /// Replaces the errors of the live model. The caller holds the update
-    /// lock, so no errors are staged.
-    fn replace_validation_errors(&self, next: BTreeMap<String, String>) -> bool {
+    /// lock, so no errors are staged. Returns the new error map when it
+    /// changed.
+    fn replace_validation_errors(
+        &self,
+        next: BTreeMap<String, String>,
+    ) -> Option<BTreeMap<String, String>> {
         let mut state = lock(&self.errors);
         if state.committed == next {
-            false
+            None
         } else {
+            let changed = next.clone();
             state.committed = next;
-            true
+            Some(changed)
         }
     }
 
-    fn publish_validation_changed(&self) {
+    /// Sends one `errors_changed` with the committed `errors`, and the same
+    /// map on `error_map_changes`, at the same point.
+    fn publish_validation_changed(&self, errors: BTreeMap<String, String>) {
         // A disposal whose teardown waits for this thread's publication makes
         // the rest of it inert, as an observer's own disposal does.
         if *lock(&self.disposed) {
@@ -2079,6 +2150,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             sender_name: self.component.name(),
             name: "errors_changed".to_string(),
         });
+        self.error_map_changes.send(errors);
     }
 
     /// Publishes the `"model"` hub message of a committed update, unless the
@@ -2250,6 +2322,8 @@ impl<M: Clone + PartialEq + Send + 'static> FormVmBuilder<M> {
             model_validators: Arc::new(Mutex::new(self.model_validators)),
             errors_changed: MessageHub::new(),
             approve_errors: MessageHub::new(),
+            error_map_changes: ValueStream::hot(BTreeMap::new()),
+            approve_error_stream: CommandErrorStream::new(),
             approve_can_execute_changed: MessageHub::new(),
             approve_command: Arc::new(OnceLock::new()),
             deny_command: Arc::new(OnceLock::new()),
