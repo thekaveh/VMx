@@ -2133,6 +2133,7 @@ declare class NotificationVM {
     #private;
     readonly dismissCommand: RelayCommand;
     constructor(notification: Notification, hub: INotificationHub, scheduler: SchedulerLike, lifespanMs?: number, tickIntervalMs?: number);
+    static withoutExpiry(notification: Notification, hub: INotificationHub, scheduler: SchedulerLike): NotificationVM;
     get notification(): Notification;
     get propertyChanged(): Observable<string>;
     get lifespanMs(): number;

@@ -37,7 +37,8 @@ const DEFAULT_LIFESPAN_MS = 60_000;
  *
  * Auto-dismiss: when `remainingMs` reaches 0, the VM resolves the notification
  * with {@link NotificationReaction.Approve}.
- * Use {@link ConfirmationVM} for explicit user action instead.
+ * Use {@link ConfirmationVM} for explicit user action instead, or
+ * {@link NotificationVM.withoutExpiry} for a notification that stays until it is resolved.
  *
  * Change-notification (spec/16-notifications.md §6): `propertyChanged` emits property names so a
  * binding view can repaint. `isResolved` always emits on resolution; when a
@@ -119,6 +120,27 @@ export class NotificationVM {
     // The recurring action self-terminates once the notification resolves, is
     // disposed, or the decay completes (remainingMs hits 0).
     if (this.#emitsDecayTicks) this.#scheduleDecayTick();
+  }
+
+  /**
+   * Builds a VM that never auto-dismisses and keeps full opacity (NOTIF-026).
+   *
+   * The VM arms no lifespan timer and no decay tick. Its `lifespanMs` is the
+   * 60 000 ms default, `remainingMs` equals it and `opacity` is 1.0 at every read,
+   * also after resolution or disposal. The notification stays pending until
+   * `dismissCommand` or the hub resolves it.
+   *
+   * @param notification - The notification to render.
+   * @param hub - Hub used to resolve the notification.
+   * @param scheduler - Scheduler for time advancement; a virtual-time scheduler lets a
+   *   test advance the clock past the default lifespan.
+   */
+  static withoutExpiry(
+    notification: Notification,
+    hub: INotificationHub,
+    scheduler: SchedulerLike,
+  ): NotificationVM {
+    return new NoExpiryNotificationVM(notification, hub, scheduler);
   }
 
   // ── Public properties ───────────────────────────────────────────────────────
@@ -308,5 +330,16 @@ export class NotificationVM {
     this.#tickHandle?.unsubscribe();
     this.#tickHandle = null;
     this.#raiseResolvedChanges();
+  }
+}
+
+/** The VM built by {@link NotificationVM.withoutExpiry}; not exported. */
+class NoExpiryNotificationVM extends NotificationVM {
+  protected override armsExpiryTimer(): boolean {
+    return false;
+  }
+
+  override get remainingMs(): number {
+    return this.lifespanMs;
   }
 }

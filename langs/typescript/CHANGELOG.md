@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `NotificationVM.withoutExpiry(notification, hub, scheduler)` builds a notification VM that never auto-dismisses and keeps full opacity (spec chapter 16 §6, ADR-0320, `NOTIF-026`, #1640). It arms no lifespan timer and no decay tick. `lifespanMs` is the 60 000 ms default, `remainingMs` equals it and `opacity` is 1.0 at every read, also after resolution or disposal. The VM stays pending until `dismissCommand` or the hub resolves it. The constructor is unchanged.
+
 - `ModalVM<T>.dismissed` is a one-shot dismissal signal, an rxjs `Observable<T>` (spec 19 §3, ADR-0319, `DIA-014` and `DIA-015`). It emits the result once inside `dismiss`, after the state is set and before `dismiss` returns, then completes. A `dispose()` on an undismissed modal emits the cancellation result. A later `dismiss` or `dispose` emits nothing. A late subscriber receives the stored result at once. A failing subscriber is reported through `config.onUnhandledError`, and `dismiss` returns normally. A presenter can drop a dismissed modal from its stack in the same turn, without awaiting `completion`. Subclass conflict: `ModalVM` is open to subclassing, so a subclass that already declares a member named `dismissed` collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base getter. Rename the subclass member to keep it.
 
 - The `ReadOnlyObservableList` constructor is documented as public. A consumer wraps a list it owns with `new ReadOnlyObservableList(list)` (spec 21 §3.7, ADR-0313, `COL-093`, #1861). The constructor was already public in the published declarations and is no longer tagged `@internal`.
