@@ -1064,3 +1064,90 @@ async def test_NOTIF_024_non_cyclic_cross_thread_wait_returns_after_its_snapshot
     assert not any(thread.is_alive() for thread in threads), "both threads finish within the bound"
     assert results == [True], "the wait returned only after its snapshot was delivered"
     subscription.dispose()
+
+
+# ---------------------------------------------------------------------------
+# NOTIF-025 — The change stream orders resolution and decay ticks; a zero tick interval is silent
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("NOTIF-025")
+async def test_NOTIF_025_change_stream_orders_resolution_and_decay_ticks() -> None:
+    """Resolution raises is_resolved, remaining_time, then opacity; each tick raises the last two.
+
+    A zero tick interval (the default) raises no tick change, and a VM built after its
+    notification was resolved reports is_resolved False until it expires.
+    """
+    tick_hub = NotificationHub()
+    tick_scheduler = TestScheduler()
+    ticked = Notification(NotificationType.NOTIFICATION, "tick")
+    tick_hub.post(ticked)
+    ticking = NotificationVM(
+        notification=ticked,
+        hub=tick_hub,
+        scheduler=tick_scheduler,
+        lifespan=timedelta(seconds=10),
+        tick_interval=timedelta(seconds=1),
+    )
+    tick_changes: list[str] = []
+    ticking.property_changed.subscribe(on_next=tick_changes.append)
+
+    tick_scheduler.advance_by(1)
+    assert tick_changes == ["remaining_time", "opacity"], (
+        "the first tick raises remaining_time, then opacity"
+    )
+    tick_changes.clear()
+    tick_scheduler.advance_by(1)
+    assert tick_changes == ["remaining_time", "opacity"], "the second tick raises the same pair"
+    tick_changes.clear()
+
+    tick_hub.resolve(ticked, NotificationReaction.APPROVE)
+    assert tick_changes == ["is_resolved", "remaining_time", "opacity"], (
+        "resolution raises the three names in order"
+    )
+    tick_changes.clear()
+    tick_scheduler.advance_by(1)
+    assert tick_changes == [], "a resolved VM raises no tick change"
+    ticking.dispose()
+    tick_hub.dispose()
+
+    plain_hub = NotificationHub()
+    plain_scheduler = TestScheduler()
+    plain = Notification(NotificationType.NOTIFICATION, "no tick")
+    plain_hub.post(plain)
+    unticked = NotificationVM(
+        notification=plain,
+        hub=plain_hub,
+        scheduler=plain_scheduler,
+        lifespan=timedelta(seconds=10),
+    )
+    plain_changes: list[str] = []
+    unticked.property_changed.subscribe(on_next=plain_changes.append)
+
+    plain_scheduler.advance_by(3)
+    assert plain_changes == [], "the default zero tick interval raises no tick change"
+    unticked.dismiss_command.execute()
+    assert plain_changes == ["is_resolved", "remaining_time", "opacity"], (
+        "the first resolution raises the same three"
+    )
+    unticked.dispose()
+    plain_hub.dispose()
+
+    late_hub = NotificationHub()
+    late_scheduler = TestScheduler()
+    early = Notification(NotificationType.NOTIFICATION, "late")
+    late_hub.post(early)
+    late_hub.resolve(early, NotificationReaction.APPROVE)
+    late = NotificationVM(
+        notification=early,
+        hub=late_hub,
+        scheduler=late_scheduler,
+        lifespan=timedelta(seconds=10),
+    )
+    assert late.is_resolved is False, (
+        "a VM built after the hub resolved the notification reports is_resolved False"
+    )
+    late_scheduler.advance_by(10)
+    assert late.is_resolved is True, "the VM resolves at lifespan expiry"
+    late.dispose()
+    late_hub.dispose()
