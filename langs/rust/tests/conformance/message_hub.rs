@@ -1008,3 +1008,46 @@ fn development_drain_diagnostic_names_message_type() {
 
     assert!(text.contains("CustomMessage"), "diagnostic was: {text}");
 }
+
+/// HUB-015 — a hub built with development diagnostics off delivers a long
+/// finite drain in any build configuration (spec/03 §3.3).
+#[test]
+fn a_hub_with_development_diagnostics_off_delivers_a_long_finite_drain() {
+    let hub = MessageHub::with_development_diagnostics(false);
+    let delivered = Arc::new(AtomicUsize::new(0));
+    let _subscription = hub.subscribe({
+        let delivered = Arc::clone(&delivered);
+        move |_| {
+            delivered.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+
+    hub.batch(|| {
+        for index in 0..10_001 {
+            hub.send(make_msg(&index.to_string()));
+        }
+    });
+
+    assert_eq!(delivered.load(Ordering::SeqCst), 10_001);
+}
+
+/// A hub built with development diagnostics on bounds a publish cycle in any
+/// build configuration, and the panic names the message type.
+#[test]
+fn a_hub_with_development_diagnostics_on_bounds_a_cycle_in_any_build() {
+    let hub = MessageHub::with_development_diagnostics(true);
+    let reentrant_hub = hub.clone();
+    let _subscription = hub.subscribe(move |message| reentrant_hub.send(message.clone()));
+
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        hub.send(make_msg("cycle"));
+    }))
+    .expect_err("an enabled publish cycle must panic");
+    let text = panic
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| panic.downcast_ref::<&str>().copied())
+        .unwrap_or_default();
+
+    assert!(text.contains("CustomMessage"), "diagnostic was: {text}");
+}

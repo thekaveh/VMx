@@ -175,7 +175,6 @@ impl Message {
         }
     }
 
-    #[cfg(debug_assertions)]
     fn type_name(&self) -> &'static str {
         match self {
             Self::PropertyChanged(_) => "PropertyChangedMessage",
@@ -253,10 +252,21 @@ pub struct MessageHub {
     inner: Arc<MessageHubShared>,
 }
 
-#[derive(Default)]
 struct MessageHubShared {
     state: Mutex<MessageHubInner>,
     ready: Condvar,
+    /// Whether a drain applies the development drain bound (spec/03 §3.3).
+    development_diagnostics: bool,
+}
+
+impl Default for MessageHubShared {
+    fn default() -> Self {
+        Self {
+            state: Mutex::default(),
+            ready: Condvar::default(),
+            development_diagnostics: cfg!(debug_assertions),
+        }
+    }
 }
 
 /// Hub state taken out under the lock by disposal, released after it.
@@ -389,6 +399,24 @@ impl MessageHub {
     /// Creates an active hub with no subscribers or recorders.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Creates an active hub that applies the development drain bound when
+    /// `enabled` is true and never applies it when `enabled` is false, in any
+    /// build (spec/03 §3.3).
+    ///
+    /// [`new`](Self::new) applies the bound only in a build with
+    /// `debug_assertions`. With the bound on, a drain that has delivered
+    /// 10,000 messages and still has messages queued drops the queue and
+    /// panics with the message types. Turn it off for a hub that carries a
+    /// long finite batch, such as a map load, in a debug build.
+    pub fn with_development_diagnostics(enabled: bool) -> Self {
+        Self {
+            inner: Arc::new(MessageHubShared {
+                development_diagnostics: enabled,
+                ..MessageHubShared::default()
+            }),
+        }
     }
 
     /// Starts recording the messages this hub accepts, keeping the newest
@@ -844,9 +872,8 @@ impl MessageHub {
     }
 
     fn drain(&self, current: ThreadId) {
-        #[cfg(debug_assertions)]
+        let bounded = self.inner.development_diagnostics;
         let mut delivered = 0usize;
-        #[cfg(debug_assertions)]
         let mut message_types = HashSet::new();
 
         loop {
@@ -893,8 +920,9 @@ impl MessageHub {
             drop(inner);
             Self::notify_completions(completions);
 
-            #[cfg(debug_assertions)]
-            message_types.insert(message.type_name());
+            if bounded {
+                message_types.insert(message.type_name());
+            }
             // A subscriber detached by an earlier handler of this same message
             // is skipped inside `deliver`; a handler that detaches itself
             // still finishes the message it is handling. Only handlers run
@@ -916,8 +944,7 @@ impl MessageHub {
                 drop(delivery);
             }
 
-            #[cfg(debug_assertions)]
-            {
+            if bounded {
                 delivered += 1;
                 if delivered >= 10_000 {
                     let mut inner = lock(&self.inner.state);
