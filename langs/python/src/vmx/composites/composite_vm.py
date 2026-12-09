@@ -522,6 +522,13 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 return index
         raise ValueError(f"{value!r} is not in composite")
 
+    def index_of(self, item: VM) -> int:
+        """Return the index of *item*, or ``-1`` if not found."""
+        return next(
+            (index for index, child in enumerate(self.snapshot()) if child is item),
+            -1,
+        )
+
     def insert(self, index: int, item: VM) -> None:
         """Insert *item* before *index*, emitting a collection-changed event
         whose ``new_index`` is the actual insertion position (stdlib

@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator
 from functools import partial
 from threading import Condition, Lock, RLock, get_ident
-from typing import Generic, TypeVar
+from typing import Generic, TypeVar, overload
 
 import reactivex as rx
 from reactivex.abc import DisposableBase
@@ -195,7 +195,13 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         with self._membership_gate:
             return any(child is item for child in self._children)
 
-    def __getitem__(self, index: int) -> VM:
+    @overload
+    def __getitem__(self, index: int) -> VM: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> list[VM]: ...
+
+    def __getitem__(self, index: int | slice) -> VM | list[VM]:
         with self._membership_gate:
             return self._children[index]
 
@@ -276,12 +282,35 @@ class GroupVM(Generic[VM], _ComponentVMBase):
     def __delitem__(self, index: int) -> None:
         self.remove_at(index)
 
+    def index(self, value: VM, start: int = 0, stop: int | None = None) -> int:
+        """Return the index of *value* in the group, raising ``ValueError`` on a miss."""
+        children = self.snapshot()
+        effective_stop = len(children) if stop is None else stop
+        for index in range(*slice(start, effective_stop).indices(len(children))):
+            if children[index] is value:
+                return index
+        raise ValueError(f"{value!r} is not in group")
+
     def index_of(self, item: VM) -> int:
         """Return the index of *item*, or ``-1`` if not found."""
         return next(
             (index for index, child in enumerate(self.snapshot()) if child is item),
             -1,
         )
+
+    def copy_to(self, target: list[VM], array_index: int) -> None:
+        """Copy the children into *target* starting at *array_index*.
+
+        Validates first, like ``List<T>.CopyTo``: a negative index or a target
+        too small for every child raises before anything is written.
+        """
+        children = self.snapshot()
+        if isinstance(array_index, bool) or array_index < 0:
+            raise IndexError(f"array_index {array_index!r} must be a non-negative int")
+        if array_index + len(children) > len(target):
+            raise IndexError("target is too small for the children")
+        for i, child in enumerate(children):
+            target[array_index + i] = child
 
     def insert(self, index: int, item: VM) -> None:
         """Insert *item* at *index*, shifting existing children right.

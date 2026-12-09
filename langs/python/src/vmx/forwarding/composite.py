@@ -15,7 +15,7 @@ spec/12-conformance.md.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from typing import Any, Generic, TypeVar, cast
+from typing import Any, Generic, TypeVar, cast, overload
 
 import reactivex as rx
 from reactivex.abc import DisposableBase
@@ -230,8 +230,14 @@ class ForwardingCompositeVM(_ForwardingMembership, Generic[VM]):
     def __iter__(self) -> Iterator[VM]:
         return iter(self._wrapped)
 
-    def __getitem__(self, index: int) -> VM:
-        return cast(VM, self._wrapped[index])
+    @overload
+    def __getitem__(self, index: int) -> VM: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> list[VM]: ...
+
+    def __getitem__(self, index: int | slice) -> VM | list[VM]:
+        return cast("VM | list[VM]", self._wrapped[index])
 
     def __setitem__(self, index: int, value: VM) -> None:
         self._wrapped[index] = value
@@ -248,8 +254,7 @@ class ForwardingCompositeVM(_ForwardingMembership, Generic[VM]):
     def index_of(self, item: VM) -> int:
         # CompositeVM exposes the standard MutableSequence `index()` which
         # raises ValueError on absence; convert to -1 to mirror C# `IList<T>.
-        # IndexOf` semantics (and GroupVM's own `index_of`). The `index_of`
-        # name on the wrapper matches the spec-canonical surface (chapter 06).
+        # IndexOf` semantics (and GroupVM's own `index_of`).
         try:
             return self._wrapped.index(item)
         except ValueError:

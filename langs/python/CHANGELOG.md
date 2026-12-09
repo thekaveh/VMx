@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `GroupVM` gains `index`, slice indexing and `copy_to`; `CompositeVM` and `CompositeVMOf` gain `index_of`; `ForwardingCompositeVM` accepts a slice. All four container types now share one lookup surface (#1856).
+
 - `ChangeSet[K]` and `ChangeSetDiff[K]` collect keyed `mark_added`, `mark_changed` and `mark_removed` marks that coalesce per key until the host calls `take()` (ADR-0309, #1658, `COL-088`..`COL-092`, spec chapter 21 §10). Marks of one key combine by the table in §10.1, and a key that changes kind keeps its place in the set's order. `take()` returns `added`, `changed` and `removed` tuples and empties the set, so a mark made during a flush belongs to the next take. `pending` is a hot stream without replay that emits when a mark makes the set non-empty. `count` and `is_empty` read the set. `dispose()` clears the set and completes `pending`, and a later mark does nothing. Every member is safe from any thread. The set publishes nothing on a message hub.
 
 - `PagedComposition` has four helper-owned page commands, `move_to_first_page_command`, `move_to_previous_page_command`, `move_to_next_page_command` and `move_to_last_page_command` (ADR-0308, `COL-086`, spec chapter 21 §5.1 and §5.6). The first and previous commands run when `current_page_index` is above 0. The next and last commands run when it is below `page_count - 1`. Each command re-evaluates on the pager's `current_page_index` and `page_count` notifications and raises `can_execute_changed` after each. A command is built on first read and cached. `dispose()` disposes the commands that were read, and a command read after disposal is inert. The four move methods are unchanged.
