@@ -18,6 +18,14 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `PagedComposition` page commands: `moveToFirstPageCommand`, `moveToPreviousPageCommand`,
+  `moveToNextPageCommand` and `moveToLastPageCommand` are cached `RelayCommand` properties over the
+  four page moves. The first and previous commands are enabled when `currentPageIndex > 0`; the
+  next and last commands when `currentPageIndex < pageCount - 1`. They re-evaluate on changes to
+  `currentPageIndex` and `pageCount` only. `dispose()` disposes the commands that were read, and a
+  command read after disposal is inert. Swift adds no `refresh`: `setSource(_:)` already delivers a
+  source change (ADR-0308, spec/21 §5.1, `COL-086`, `COL-087`, #1628).
+
 - `FilteredCompositeVM` ordering: an optional comparer orders the visible items. Pass it as
   `areInIncreasingOrder` to the new convenience initializer, or set it, or clear it with `nil`,
   through `setOrder(_:)`. Items that compare equal keep source order. A `ScoredFilteredCompositeVM`
