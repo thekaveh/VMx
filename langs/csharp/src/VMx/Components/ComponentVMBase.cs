@@ -2328,12 +2328,18 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
         // External observers run outside the lifecycle gate. Once admitted by
         // the terminal-state check, both channels complete even when a hub
         // observer disposes this VM re-entrantly.
+        // The static lambdas read their state from a value tuple, so a change
+        // allocates no closure and no delegate (#2501).
         ExceptionDispatchInfo? firstError = null;
         FirstFailure.Capture(
             ref firstError,
-            () => _hub.Send(
-                PropertyChangedMessage<IComponentVM>.Create(this, Name, propertyName)));
-        FirstFailure.Capture(ref firstError, () => RaiseLocalPropertyChanged(propertyName));
+            (Vm: this, Name: propertyName),
+            static s => s.Vm._hub.Send(
+                PropertyChangedMessage<IComponentVM>.Create(s.Vm, s.Vm.Name, s.Name)));
+        FirstFailure.Capture(
+            ref firstError,
+            (Vm: this, Name: propertyName),
+            static s => s.Vm.RaiseLocalPropertyChanged(s.Name));
         firstError?.Throw();
     }
 
