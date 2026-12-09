@@ -152,6 +152,16 @@ private final class FirstSightRecorder<Probe>: @unchecked Sendable {
     }
 }
 
+/// A `ThemeVM` whose construct hook throws, so the root's construct fails on
+/// its theme member (spec/02 §6.1). It inherits the internal designated init.
+private final class ConstructFailingThemeVM: ThemeVM {
+    private struct ConstructFailure: Error {}
+
+    override func _onConstruct() throws {
+        throw ConstructFailure()
+    }
+}
+
 // MARK: - WorkspaceVMTests
 
 final class WorkspaceVMTests: XCTestCase {
@@ -161,7 +171,8 @@ final class WorkspaceVMTests: XCTestCase {
     /// Builds a zero-delay workspace wired to the standard seed.
     private func buildWorkspace(
         dialogService: (any DialogService)? = nil,
-        addNotebookDelay: TimeInterval = 0
+        addNotebookDelay: TimeInterval = 0,
+        themeFactory: ((MessageHubProtocol, Dispatcher) -> ThemeVM)? = nil
     ) throws -> WorkspaceVM {
         let repo = InMemoryNoteRepository(
             seed: SeedData.build(),
@@ -174,6 +185,7 @@ final class WorkspaceVMTests: XCTestCase {
         )
         var b = WorkspaceVM.builder().repository(repo)
         if let ds = dialogService { b = b.dialogService(ds) }
+        if let tf = themeFactory { b = b.themeFactory(tf) }
         return try b.build()
     }
 
@@ -731,6 +743,46 @@ final class WorkspaceVMTests: XCTestCase {
         XCTAssertEqual(.destructed, ws.statusBar.status)
         XCTAssertEqual(.destructed, ws.notifications.status)
         XCTAssertEqual(.destructed, ws.capabilityActions.status)
+    }
+
+    func testRootStatus_followsConstructDestructAndDispose() throws {
+        let ws = try buildWorkspace()
+        XCTAssertEqual(.destructed, ws.status)
+
+        try ws.construct()
+        XCTAssertEqual(.constructed, ws.status)
+        XCTAssertTrue(ws.isConstructed)
+
+        try ws.destruct()
+        XCTAssertEqual(.destructed, ws.status)
+
+        ws.dispose()
+        XCTAssertEqual(.disposed, ws.status)
+        // The registered members (theme, global search, aggregate) are disposed
+        // with the root.
+        XCTAssertEqual(.disposed, ws.theme.status)
+        XCTAssertEqual(.disposed, ws.globalSearch.status)
+        XCTAssertEqual(.disposed, ws.notebooksRoot.status)
+        XCTAssertEqual(.disposed, ws.capabilityActions.status)
+    }
+
+    func testConstruct_failingThemeMember_rollsTheRootBackToDestructed() throws {
+        let ws = try buildWorkspace(themeFactory: { hub, dispatcher in
+            ConstructFailingThemeVM(
+                name: "theme",
+                hint: "",
+                initialModel: ThemeModel.DARK_PRESET,
+                hub: hub,
+                dispatcher: dispatcher,
+                systemThemeProvider: nil
+            )
+        })
+        defer { ws.dispose() }
+
+        XCTAssertThrowsError(try ws.construct())
+        // The walk rolls the root back. Siblings that already constructed are
+        // not undone (spec/02 §6.1), so only the root status is asserted.
+        XCTAssertEqual(.destructed, ws.status)
     }
 
     // MARK: - Export

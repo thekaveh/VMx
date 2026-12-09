@@ -5,21 +5,21 @@
 // See spec/ADRs/0067-swift-notes-showcase-flagship.md.
 //
 // Architecture notes (plan §3.a.11):
-//   AggregateVM6 is sealed (the generic instantiation cannot be subclassed),
-//   so WorkspaceVM wraps it rather than inheriting from it.  Lifecycle
-//   (construct / destruct / dispose) is delegated to the inner aggregate;
-//   the cascade rules of ADR-0034 still apply, just via composition.
+//   WorkspaceVM is a component view-model (ComponentVMBase). It registers three
+//   members with `ownMember(_:)`: the AggregateVM6 that owns six children, the
+//   workspace-owned ThemeVM seam, and GlobalSearchVM. Its `_onConstruct` and
+//   `_onDestruct` hooks transition those members with `_transitionChildren`, so
+//   the status, rollback and disposal rules of spec/02 (§6.1, §7.1, ADR-0162)
+//   come from the library, not from a hand-written cascade.
 //
-//   WorkspaceVM is NOT a ComponentVMBase.  It composes one, plus a 7th
-//   workspace-owned ThemeVM sibling that shares the same hub/dispatcher.
-//
-//   Cross-module subclassing is enabled by ADR-0066 for the child VMs;
-//   WorkspaceVM itself is a plain final class.
+//   AggregateVM6 is a generic `open` class; it is composed here, not subclassed.
+//   ThemeVM and GlobalSearchVM are ordinary component children that share the
+//   hub and dispatcher of this root.
 //
 //   Swift two-phase init note: all `let` stored properties are assigned
-//   in phase 1 (before `self` is usable).  Commands and wiring subscriptions
-//   that require self-capturing closures are (re-)wired in phase 2, after
-//   every stored property has a value.  The FocusCell below breaks the
+//   in phase 1 (before `super.init`, when `self` is not yet usable).  Commands
+//   and wiring subscriptions that require self-capturing closures are
+//   (re-)wired in phase 2, after `super.init`.  The FocusCell below breaks the
 //   specific chicken-and-egg problem between CapabilityActionsVM's
 //   `focusedGetter` and `self._focusCell`, which would otherwise form a
 //   forward-reference cycle inside the init body.
@@ -46,21 +46,20 @@ private final class FocusCell {
 
 /// Composition root for the Notes Showcase.
 ///
-/// Owns six aggregate children via
-/// `AggregateVM6<NotebooksRootVM, NotesViewVM, NoteFormVM, StatusBarVM,
-/// NotificationsVM, CapabilityActionsVM>`, plus a 7th workspace-owned
-/// `ThemeVM` sibling.
+/// Registers as members an `AggregateVM6<NotebooksRootVM, NotesViewVM,
+/// NoteFormVM, StatusBarVM, NotificationsVM, CapabilityActionsVM>` (six
+/// children), a workspace-owned `ThemeVM` sibling, and `GlobalSearchVM`.
 ///
-/// Lifecycle (construct / destruct / dispose) delegates to the inner
-/// aggregate, which cascades to all six children per ADR-0034.
-public final class WorkspaceVM {
+/// Construct and destruct transition the members through `_transitionChildren`;
+/// dispose disposes them through `ownMember(_:)` before the owned commands and
+/// subscriptions are released.
+public final class WorkspaceVM: ComponentVMBase {
 
     // MARK: - Private state
 
     private let _repo: any NoteRepository
     private let _dialogService: any DialogService
     private let _notificationHub: NotificationHubProtocol
-    private let _hub: MessageHubProtocol
     private let _dispatcher: Dispatcher
 
     // Pre-built children — stored separately so they are accessible before
@@ -89,12 +88,6 @@ public final class WorkspaceVM {
     /// Most recent notebook-bind request (set synchronously) — deduplicates
     /// the construct-time bind and rapid A→B→A notebook switches.
     private var _requestedNotebookId: String?
-    private var _disposed = false
-
-    // Wiring subscriptions
-    private var _currentNoteSubscription: AnyCancellable?
-    private var _notebookSubscription: AnyCancellable?
-    private var _savedNoteSubscription: AnyCancellable?
 
     // MARK: - Commands
 
@@ -140,20 +133,6 @@ public final class WorkspaceVM {
     /// Theme seam — workspace-owned, not an aggregate child (VMX-129).
     public var theme: ThemeVM { _theme }
 
-    // MARK: - Workspace surface
-
-    /// Shared message hub; also the hub for all child VMs.
-    public var hub: MessageHubProtocol { _hub }
-
-    /// Workspace name (proxied through the inner aggregate).
-    public var name: String { _agg.name }
-
-    /// Aggregate lifecycle status.
-    public var status: ConstructionStatus { _agg.status }
-
-    /// `true` once `construct()` / `constructAsync()` has finished.
-    public var isConstructed: Bool { _agg.isConstructed }
-
     // MARK: - Private helpers
 
     /// Updates the focused VM, refreshes the capability-action list, and
@@ -167,6 +146,14 @@ public final class WorkspaceVM {
         _commandTrigger.send(())
     }
 
+    /// The default theme seam: a fresh `ThemeVM` on the shared hub and dispatcher.
+    private static func makeDefaultTheme(hub: MessageHubProtocol, dispatcher: Dispatcher) -> ThemeVM {
+        try! ThemeVM.builder()
+            .name("theme")
+            .services(hub: hub, dispatcher: dispatcher)
+            .build()
+    }
+
     // MARK: - Init
 
     private init(
@@ -176,15 +163,15 @@ public final class WorkspaceVM {
         hub: MessageHubProtocol,
         dispatcher: Dispatcher,
         notificationScheduler: any NotificationScheduler,
+        themeFactory: ((MessageHubProtocol, Dispatcher) -> ThemeVM)?,
         name: String
     ) {
         // ── Phase 1: assign all let stored properties ──────────────────────
-        // (`self` cannot be used until every let property has a value.)
+        // (`self` cannot be used until `super.init` has run.)
 
         _repo = repo
         _dialogService = dialogService
         _notificationHub = notificationHub
-        _hub = hub
         _dispatcher = dispatcher
 
         // Pre-build all six children so siblings can wire to live references.
@@ -290,10 +277,8 @@ public final class WorkspaceVM {
 
         // Workspace-owned theme seam: shares the hub + dispatcher so
         // ThemeChangedMessages ride the same bus as the six children.
-        _theme = try! ThemeVM.builder()
-            .name("theme")
-            .services(hub: hub, dispatcher: dispatcher)
-            .build()
+        let makeTheme = themeFactory ?? WorkspaceVM.makeDefaultTheme
+        _theme = makeTheme(hub, dispatcher)
         _globalSearch = try! GlobalSearchVM.builder()
             .name("global-search")
             .services(hub: hub, dispatcher: dispatcher)
@@ -309,7 +294,7 @@ public final class WorkspaceVM {
 
         // Phase-1 placeholder commands — `var` properties must be assigned
         // before phase 2; real closures are wired immediately after (phase 2).
-        // The placeholder has no subscriptions to dispose.
+        // The placeholder is never registered, so it has nothing to dispose.
         let placeholder = AsyncRelayCommand(
             body: nil,
             predicate: nil,
@@ -320,13 +305,24 @@ public final class WorkspaceVM {
         newNoteCommand = placeholder
         exportCommand = placeholder
 
-        // ── Phase 2: all let stored properties are now assigned ────────────
-        // `self` is usable; safe to create [weak self] closures and set up
-        // subscriptions.
+        // ── Phase 2: ComponentVMBase is initialised; `self` is usable ──────
+
+        super.init(name: name, hub: hub, dispatcher: dispatcher)
+
+        // Members (spec/02 §7.1, ADR-0162). `dispose()` disposes them in
+        // registration order, before this VM publishes Disposed. Their construct
+        // and destruct order is set in `_onConstruct` / `_onDestruct`.
+        ownMember(_theme)
+        ownMember(_globalSearch)
+        ownMember(_agg)
+
+        // Commands and subscriptions are registered where they are created.
+        // The owned-resource helper releases them after the members dispose.
+        own { commandTrigger.send(completion: .finished) }
 
         let trigger = commandTrigger.eraseToAnyPublisher()
 
-        newNotebookCommand = AsyncRelayCommand.builder()
+        let notebookCommand = AsyncRelayCommand.builder()
             .predicate({ [weak self] in self?.isConstructed ?? false })
             .task({ [weak self] in
                 guard let self else { return }
@@ -334,8 +330,10 @@ public final class WorkspaceVM {
             })
             .triggers(trigger)
             .build()
+        newNotebookCommand = notebookCommand
+        own { notebookCommand.dispose() }
 
-        newNoteCommand = AsyncRelayCommand.builder()
+        let addNoteCommand = AsyncRelayCommand.builder()
             .predicate({ [weak self] in
                 guard let self else { return false }
                 return self.isConstructed && self._notebooks.current != nil
@@ -347,8 +345,10 @@ public final class WorkspaceVM {
             })
             .triggers(trigger)
             .build()
+        newNoteCommand = addNoteCommand
+        own { addNoteCommand.dispose() }
 
-        exportCommand = AsyncRelayCommand.builder()
+        let exportWorkspaceCommand = AsyncRelayCommand.builder()
             .predicate({ [weak self] in self?.isConstructed ?? false })
             .task({ [weak self] in
                 guard let self else { return }
@@ -356,6 +356,8 @@ public final class WorkspaceVM {
             })
             .triggers(trigger)
             .build()
+        exportCommand = exportWorkspaceCommand
+        own { exportWorkspaceCommand.dispose() }
 
         // ── Wiring subscriptions ───────────────────────────────────────────
 
@@ -363,12 +365,13 @@ public final class WorkspaceVM {
         // centre pane, bind the right-pane editor.  When selection clears
         // (e.g. the selected note is deleted), unbind so no ghost data lingers.
         // Foreground-marshalled per THR-001.
-        _currentNoteSubscription = hub
+        let currentNoteSubscription = hub
             .whenPropertyChanged(notesView, "current")
             .sink { [weak self] _ in
                 guard let self else { return }
                 self._dispatcher.scheduleForeground { [weak self] in
-                    guard let self else { return }
+                    // Queued work that outlives dispose() does nothing (spec/02 §7.1).
+                    guard let self, self.status != .disposed else { return }
                     if let current = self._notesView.current {
                         self._noteForm.bindTo(current.model)
                         self.trackFocus(current)
@@ -378,17 +381,18 @@ public final class WorkspaceVM {
                     }
                 }
             }
+        own(currentNoteSubscription)
 
         // Notebook selection → notes rebind: tracks focus + deduplicates so
         // a construct-time bind and a user click on the same notebook don't
         // trigger two concurrent loads.  Fire-and-forgets a Task for the async
         // bind so the foreground handler returns immediately.
-        _notebookSubscription = hub
+        let notebookSubscription = hub
             .whenPropertyChanged(notebooks, "current")
             .sink { [weak self] _ in
                 guard let self else { return }
                 self._dispatcher.scheduleForeground { [weak self] in
-                    guard let self else { return }
+                    guard let self, self.status != .disposed else { return }
                     guard let nb = self._notebooks.current else { return }
                     self._notesView.currentNotebookIsReadonly = nb.model.isReadonly
                     self.trackFocus(nb)
@@ -402,17 +406,20 @@ public final class WorkspaceVM {
                     }
                 }
             }
+        own(notebookSubscription)
 
         // Saved note → list row refresh: reseat the persisted model into the
         // matching NoteVM so row labels and the starred marker reflect saved
         // values.  Foreground-marshalled per THR-001.
-        _savedNoteSubscription = noteForm.onSaved
+        let savedNoteSubscription = noteForm.onSaved
             .sink { [weak self] note in
                 guard let self else { return }
                 self._dispatcher.scheduleForeground { [weak self] in
-                    self?._notesView.refreshNote(note)
+                    guard let self, self.status != .disposed else { return }
+                    self._notesView.refreshNote(note)
                 }
             }
+        own(savedNoteSubscription)
     }
 
     // MARK: - Private async helpers
@@ -510,25 +517,28 @@ public final class WorkspaceVM {
 
     // MARK: - Lifecycle
 
-    /// Synchronous construct — cascades to the aggregate (all six children)
-    /// and the theme seam.
-    public func construct() throws {
-        try _agg.construct()
-        try _theme.construct()
-        try _globalSearch.construct()
+    /// Constructs the aggregate (six children), then the theme seam, then the
+    /// global search, in that order (spec/02 §6.1). `construct()` on this VM
+    /// runs this hook, so a failing member rolls this VM back to Destructed.
+    public override func _onConstruct() throws {
+        try _transitionChildren([_agg, _theme, _globalSearch], construct: true)
     }
 
-    /// Async construct: builds the aggregate + theme, populates notebooks,
-    /// selects the first root, and binds the notes view to it.
+    /// Destructs the theme seam, then the global search, then the aggregate
+    /// (the reverse of construction).
+    public override func _onDestruct() throws {
+        try _transitionChildren([_theme, _globalSearch, _agg], construct: false)
+    }
+
+    /// The async start path: constructs this VM on the foreground, populates
+    /// notebooks, selects the first root, and binds the notes view to it.
     ///
     /// The Current / focus assignments are foreground-marshalled because this
     /// continuation runs off the UI thread after the repository awaits.
     public func constructAsync() async throws {
         try await performThrowingOnForeground(using: _dispatcher) { [weak self] in
             guard let self else { return }
-            try self._agg.construct()
-            try self._theme.construct()
-            try self._globalSearch.construct()
+            try self.construct()
         }
         try await _notebooks.populate()
         let first = await performOnForeground(using: _dispatcher) { [weak self] in
@@ -543,7 +553,7 @@ public final class WorkspaceVM {
             await _notesView.bindTo(notebookId: first.model.id)
             await _noteForm.refreshTagSuggestions()
             await performOnForeground(using: _dispatcher) { [weak self, first] in
-                guard let self, !self._disposed else { return }
+                guard let self, self.status != .disposed else { return }
                 self._notebooks.current = first
                 self._notesView.currentNotebookIsReadonly = first.model.isReadonly
                 self.trackFocus(first)
@@ -553,7 +563,7 @@ public final class WorkspaceVM {
             // No notebooks: still push the trigger so toolbar commands
             // re-evaluate CanExecute after construction.
             await performOnForeground(using: _dispatcher) { [weak self] in
-                guard let self, !self._disposed else { return }
+                guard let self, self.status != .disposed else { return }
                 self._commandTrigger.send(())
             }
         }
@@ -582,32 +592,6 @@ public final class WorkspaceVM {
         trackFocus(focused)
     }
 
-    /// Destructs the theme seam and the aggregate (cascades to all six children).
-    public func destruct() throws {
-        try _theme.destruct()
-        try _globalSearch.destruct()
-        try _agg.destruct()
-    }
-
-    /// Disposes wiring subscriptions, the command trigger, all commands, the
-    /// theme seam, and the aggregate (cascade per ADR-0034).
-    public func dispose() {
-        _disposed = true
-        _currentNoteSubscription?.cancel()
-        _currentNoteSubscription = nil
-        _notebookSubscription?.cancel()
-        _notebookSubscription = nil
-        _savedNoteSubscription?.cancel()
-        _savedNoteSubscription = nil
-        _commandTrigger.send(completion: .finished)
-        newNotebookCommand.dispose()
-        newNoteCommand.dispose()
-        exportCommand.dispose()
-        _theme.dispose()
-        _globalSearch.dispose()
-        _agg.dispose()
-    }
-
     // MARK: - Builder
 
     /// Returns a new empty builder.
@@ -622,7 +606,8 @@ public final class WorkspaceVM {
     /// (default `NullDialogService.INSTANCE`), `notificationHub(_:)` (default
     /// a fresh `NotificationHub`), `messageHub(_:)` (default a fresh
     /// `MessageHub`), `dispatcher(_:)` (default `ImmediateDispatcher.INSTANCE`),
-    /// `notificationScheduler(_:)` (default `DispatchQueue.main`).
+    /// `notificationScheduler(_:)` (default `DispatchQueue.main`),
+    /// `themeFactory(_:)` (default a fresh `ThemeVM`).
     public struct WorkspaceVMBuilder {
         private var _name: String = "workspace"
         private var _repo: (any NoteRepository)?
@@ -631,6 +616,7 @@ public final class WorkspaceVM {
         private var _hub: MessageHubProtocol?
         private var _dispatcher: Dispatcher?
         private var _notificationScheduler: (any NotificationScheduler)?
+        private var _themeFactory: ((MessageHubProtocol, Dispatcher) -> ThemeVM)?
 
         fileprivate init() {}
 
@@ -659,6 +645,13 @@ public final class WorkspaceVM {
         ) -> WorkspaceVMBuilder {
             var c = self; c._notificationScheduler = scheduler; return c
         }
+        /// Factory for the workspace-owned theme seam. It receives the shared
+        /// hub and dispatcher. The default builds a `ThemeVM` as the app does.
+        public func themeFactory(
+            _ factory: @escaping (MessageHubProtocol, Dispatcher) -> ThemeVM
+        ) -> WorkspaceVMBuilder {
+            var c = self; c._themeFactory = factory; return c
+        }
 
         /// Validates required fields and builds the `WorkspaceVM`.
         ///
@@ -674,6 +667,7 @@ public final class WorkspaceVM {
                 hub: _hub ?? MessageHub(),
                 dispatcher: _dispatcher ?? ImmediateDispatcher.INSTANCE,
                 notificationScheduler: _notificationScheduler ?? DispatchQueue.main,
+                themeFactory: _themeFactory,
                 name: _name
             )
         }
