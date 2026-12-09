@@ -38,7 +38,7 @@ def _build_vm_of(
 ) -> tuple[ComponentVMOf[object], MessageHub]:
     """Build a ComponentVMOf wired to a real hub + immediate dispatcher."""
     hub = _hub()
-    vm = ComponentVMOfBuilder().name(name).model(model).services(hub, _dispatcher()).build()
+    vm = ComponentVMOfBuilder[object]().name(name).model(model).services(hub, _dispatcher()).build()
     return vm, hub
 
 

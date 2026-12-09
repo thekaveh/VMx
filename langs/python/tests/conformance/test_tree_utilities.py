@@ -42,10 +42,18 @@ def test_UTIL_001_walk_yields_root_then_descendants_in_dfs_pre_order() -> None:
     b1 = _leaf("b1", h, d)
     b2 = _leaf("b2", h, d)
     b: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder().name("b").services(h, d).children(lambda: [b1, b2]).build()
+        CompositeVMBuilder[ComponentVM]()
+        .name("b")
+        .services(h, d)
+        .children(lambda: [b1, b2])
+        .build()
     )
-    root: CompositeVM[ComponentVM] = (  # type: ignore[type-arg]
-        CompositeVMBuilder().name("root").services(h, d).children(lambda: [a, b]).build()  # type: ignore[arg-type]
+    root: CompositeVM[_ComponentVMBase] = (
+        CompositeVMBuilder[_ComponentVMBase]()
+        .name("root")
+        .services(h, d)
+        .children(lambda: [a, b])
+        .build()
     )
     root.construct()
 
@@ -70,7 +78,7 @@ def test_UTIL_002_walk_skips_empty_aggregate_slots() -> None:
     b = _leaf("b", h, d)
     c = _leaf("c", h, d)
     agg: AggregateVM3[ComponentVM, ComponentVM, ComponentVM] = (
-        AggregateVM3Builder()
+        AggregateVM3Builder[ComponentVM, ComponentVM, ComponentVM]()
         .name("agg")
         .services(h, d)
         .component_1(lambda: a)
@@ -94,7 +102,9 @@ def test_UTIL_002_walk_visits_component_6_on_aggregate_vm6() -> None:
     agg: AggregateVM6[
         ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM
     ] = (
-        AggregateVM6Builder()
+        AggregateVM6Builder[
+            ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM
+        ]()
         .name("agg6")
         .services(h, d)
         .component_1(lambda: leaves[0])
@@ -151,10 +161,18 @@ def test_UTIL_003_find_returns_first_match_and_short_circuits() -> None:
     b1 = _leaf("b1", h, d)
     b2 = _leaf("b2", h, d)
     b: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder().name("b").services(h, d).children(lambda: [b1, b2]).build()
+        CompositeVMBuilder[ComponentVM]()
+        .name("b")
+        .services(h, d)
+        .children(lambda: [b1, b2])
+        .build()
     )
-    root: CompositeVM[ComponentVM] = (  # type: ignore[type-arg]
-        CompositeVMBuilder().name("root").services(h, d).children(lambda: [a, b]).build()  # type: ignore[arg-type]
+    root: CompositeVM[_ComponentVMBase] = (
+        CompositeVMBuilder[_ComponentVMBase]()
+        .name("root")
+        .services(h, d)
+        .children(lambda: [a, b])
+        .build()
     )
     root.construct()
 
@@ -162,7 +180,7 @@ def test_UTIL_003_find_returns_first_match_and_short_circuits() -> None:
 
     def predicate(vm: object) -> bool:
         visited.append(vm.name)  # type: ignore[attr-defined]
-        return vm.name == "b1"  # type: ignore[attr-defined,no-any-return]
+        return vm.name == "b1"  # type: ignore[attr-defined]
 
     result = find(root, predicate)
     assert result is b1
@@ -179,7 +197,7 @@ def test_walk_propagates_type_error_raised_while_advancing_iterator() -> None:
         def type(self) -> ViewModelType:
             return ViewModelType.COMPOSITE
 
-        def __iter__(self):  # type: ignore[no-untyped-def]
+        def __iter__(self):
             yield child
             raise TypeError("iterator body failed")
 
@@ -290,7 +308,7 @@ def test_walk_propagates_type_error_from_iter_instead_of_reading_components() ->
         def type(self) -> ViewModelType:
             return ViewModelType.AGGREGATE
 
-        def __iter__(self):  # type: ignore[no-untyped-def]
+        def __iter__(self):
             raise TypeError("iter rejected")
 
         def components(self) -> list[ComponentVMProto]:

@@ -19,6 +19,7 @@ from vmx import (
     AggregateChange,
     AggregateChangeReason,
     AggregateChangeStream,
+    ComponentVM,
     ComponentVMBuilder,
     CompositeVMBuilder,
     GroupVMBuilder,
@@ -134,7 +135,7 @@ class _TestSource:
         self.handlers: list[Callable[[], None]] = []
         self.snapshot_count = 0
         self.snapshot_override: Callable[[], tuple[Item | None, ...]] | None = None
-        self.callback_target: object | None = None
+        self.callback_target: AggregateChangeStream[Item] | None = None
         self.after_subscribe: Callable[[], None] | None = None
 
     def snapshot(self) -> tuple[Item | None, ...]:
@@ -173,8 +174,14 @@ class _TestSource:
         self.pulse()
 
 
-def aggregate(source: Any) -> AggregateChangeStream[Item]:
-    return AggregateChangeStream(source, lambda item: item.changes.observable)
+def _observe_changes(item: Item) -> Observable[object]:
+    return item.changes.observable
+
+
+def aggregate(
+    source: Any, observe_item: Callable[[Item], Observable[object]] = _observe_changes
+) -> AggregateChangeStream[Item]:
+    return AggregateChangeStream(source, observe_item)
 
 
 @pytest.mark.conformance("AGCH-001")
@@ -248,9 +255,8 @@ def test_AGCH_002_setup_race_reconciles_and_later_staging_follows_membership() -
         if run_blocked_race:
             run_blocked_race = False
             constructing = blocked_source.callback_target
-            blocked_subscription = constructing.observe().subscribe(  # type: ignore[union-attr]
-                blocked_observed.append
-            )
+            assert constructing is not None
+            blocked_subscription = constructing.observe().subscribe(blocked_observed.append)
             blocked_source.items.append(blocked_raced)
             pulse_thread = threading.Thread(target=blocked_source.pulse)
             pulse_thread.start()
@@ -266,7 +272,8 @@ def test_AGCH_002_setup_race_reconciles_and_later_staging_follows_membership() -
 
     blocked_source.snapshot_override = blocked_snapshot
     blocked_aggregate = aggregate(blocked_source)
-    assert pulse_thread is not None and join_thread(pulse_thread) is None
+    assert pulse_thread is not None
+    join_thread(pulse_thread)
     assert blocked_raced.changes.subscribe_count == 1
     assert blocked_observed == []
     assert blocked_subscription is not None
@@ -281,15 +288,15 @@ def test_AGCH_002_setup_race_reconciles_and_later_staging_follows_membership() -
     def subscribe_during_setup() -> None:
         nonlocal setup_subscription
         constructing = setup_source.callback_target
-        setup_subscription = constructing.observe().subscribe(  # type: ignore[union-attr]
-            setup_observed.append
-        )
+        assert constructing is not None
+        setup_subscription = constructing.observe().subscribe(setup_observed.append)
 
     setup_item.changes.before_background_emit = subscribe_during_setup
     setup_item.changes.emit_from_background_on_subscribe = True
     setup_aggregate = aggregate(setup_source)
     setup_thread = setup_item.changes.background_thread
-    assert setup_thread is not None and join_thread(setup_thread) is None
+    assert setup_thread is not None
+    join_thread(setup_thread)
     assert setup_observed == []
     assert setup_subscription is not None
     setup_subscription.dispose()
@@ -303,7 +310,8 @@ def test_AGCH_002_setup_race_reconciles_and_later_staging_follows_membership() -
     post_aggregate.observe().subscribe(post_observed.append)
     post_source.add(post_item)
     post_thread = post_item.changes.background_thread
-    assert post_thread is not None and join_thread(post_thread) is None
+    assert post_thread is not None
+    join_thread(post_thread)
     assert [change.reason for change in post_observed] == [
         AggregateChangeReason.MEMBERSHIP,
         AggregateChangeReason.ITEM,
@@ -459,7 +467,9 @@ def test_AGCH_007_nested_exceptional_batch_emits_once_and_preserves_body_error()
     assert observed[-1].reason is AggregateChangeReason.MEMBERSHIP
     with pytest.raises(DeliveryError):
         with sut.batch():
-            source.items[0].changes.emit()  # type: ignore[union-attr]
+            first_item = source.items[0]
+            assert first_item is not None
+            first_item.changes.emit()
     sut.dispose()
 
 
@@ -482,13 +492,19 @@ def test_AGCH_008_empty_batch_and_move_are_stable_and_all_sources_adapt() -> Non
     dispatcher = RxDispatcher.immediate()
     child = ComponentVMBuilder().name("child").services(hub, dispatcher).build()
     composite = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite")
         .services(hub, dispatcher)
         .children(lambda: ())
         .build()
     )
-    group = GroupVMBuilder().name("group").services(hub, dispatcher).children(lambda: ()).build()
+    group = (
+        GroupVMBuilder[ComponentVM]()
+        .name("group")
+        .services(hub, dispatcher)
+        .children(lambda: ())
+        .build()
+    )
     for container in (composite, group):
         pulses = 0
 
@@ -604,7 +620,7 @@ def test_AGCH_010_failures_disposal_ownership_and_observer_recovery_are_bounded(
     valid, bad = Item("valid"), Item("bad")
     construction_source = _TestSource(valid, bad)
     with pytest.raises(SelectorError):
-        AggregateChangeStream(
+        aggregate(
             construction_source,
             lambda item: (
                 (_ for _ in ()).throw(SelectorError()) if item is bad else item.changes.observable
@@ -617,9 +633,9 @@ def test_AGCH_010_failures_disposal_ownership_and_observer_recovery_are_bounded(
     subscription_source = _TestSource(staged, subscription_bad)
     subscription_error = SubscriptionError()
     with pytest.raises(SubscriptionError) as raised_subscription_error:
-        AggregateChangeStream(
+        aggregate(
             subscription_source,
-            lambda item: (
+            lambda item: (  # type: ignore[arg-type]
                 _FailingSelectedStream(  # type: ignore[return-value]
                     subscription_error
                 )
@@ -633,7 +649,7 @@ def test_AGCH_010_failures_disposal_ownership_and_observer_recovery_are_bounded(
 
     later_valid, later_bad = Item("later-valid"), Item("later-bad")
     later_source = _TestSource(later_valid)
-    later = AggregateChangeStream(
+    later = aggregate(
         later_source,
         lambda item: (
             (_ for _ in ()).throw(SelectorError()) if item is later_bad else item.changes.observable
@@ -689,7 +705,9 @@ def test_AGCH_010_failures_disposal_ownership_and_observer_recovery_are_bounded(
     recovery.observe().subscribe(safe.append)
     with pytest.raises(DeliveryError):
         recovery_item.changes.emit()
-    recovery_source.items[-1].changes.emit()  # type: ignore[union-attr]
+    latest_item = recovery_source.items[-1]
+    assert latest_item is not None
+    latest_item.changes.emit()
     assert any(change.reason is AggregateChangeReason.ITEM for change in safe)
     recovery.dispose()
 
@@ -931,7 +949,7 @@ def test_dispose_during_setup_releases_the_staged_and_structural_subscriptions()
         target.dispose()
         return item.changes.observable
 
-    staged_aggregate = AggregateChangeStream(staged_source, dispose_then_select)
+    staged_aggregate = aggregate(staged_source, dispose_then_select)
     assert staged.changes.subscribe_count == 1
     assert staged.changes.dispose_count == 1
     assert staged_source.handlers == []

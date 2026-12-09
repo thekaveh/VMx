@@ -12,7 +12,7 @@ import pytest
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder, CompositeVMOfBuilder
-from vmx.composites.composite_vm import CompositeVM
+from vmx.composites.composite_vm import CompositeVM, CompositeVMOf
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
@@ -30,7 +30,7 @@ def test_COMP_058_refused_projection_disposes_the_unowned_candidates() -> None:
     fresh = _leaf("fresh")
     borrowed = _leaf("borrowed")
     owner: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("owner")
         .services(HUB, DISPATCHER)
         .children(lambda: [borrowed])
@@ -38,7 +38,7 @@ def test_COMP_058_refused_projection_disposes_the_unowned_candidates() -> None:
     )
     owner.construct()
     children = {"fresh": fresh, "borrowed": borrowed}
-    projection: CompositeVM[ComponentVM] = (
+    projection: CompositeVMOf[str, ComponentVM] = (
         CompositeVMOfBuilder[str, ComponentVM]()
         .name("projection")
         .services(HUB, DISPATCHER)
@@ -71,7 +71,7 @@ def test_COMP_058_failed_projected_child_construct_disposes_nothing_and_stays_re
         ComponentVMBuilder().name("second").services(HUB, DISPATCHER).on_construct(boom).build()
     )
     children = {"first": first, "second": second}
-    projection: CompositeVM[ComponentVM] = (
+    projection: CompositeVMOf[str, ComponentVM] = (
         CompositeVMOfBuilder[str, ComponentVM]()
         .name("projection")
         .services(HUB, DISPATCHER)

@@ -195,19 +195,19 @@ async def test_NOTIF_010_make_confirm_helper() -> None:
     confirm = make_confirm(hub, "ok?")
 
     # Auto-approve any pending notification
-    sub = hub.pending.subscribe(
-        on_next=lambda snapshot: [
-            hub.resolve(n, NotificationReaction.APPROVE) for n in list(snapshot)
-        ]
-    )
+    def approve_all(snapshot: list[Notification]) -> None:
+        for n in list(snapshot):
+            hub.resolve(n, NotificationReaction.APPROVE)
+
+    def reject_all(snapshot: list[Notification]) -> None:
+        for n in list(snapshot):
+            hub.resolve(n, NotificationReaction.REJECT)
+
+    sub = hub.pending.subscribe(on_next=approve_all)
     assert await confirm() is True
     sub.dispose()
 
-    sub = hub.pending.subscribe(
-        on_next=lambda snapshot: [
-            hub.resolve(n, NotificationReaction.REJECT) for n in list(snapshot)
-        ]
-    )
+    sub = hub.pending.subscribe(on_next=reject_all)
     assert await confirm() is False
     sub.dispose()
 

@@ -9,6 +9,7 @@ See spec/11-threading.md and spec/12-conformance.md §Threading.
 from __future__ import annotations
 
 import threading
+from typing import cast
 
 import pytest
 import reactivex.operators as ops
@@ -51,7 +52,7 @@ def test_THR_001_property_changed_observed_on_foreground_scheduler() -> None:
     sub = hub.messages.pipe(
         ops.filter(lambda m: isinstance(m, PropertyChangedMessage) and m.property_name == "model"),
         ops.observe_on(dispatcher.foreground),
-    ).subscribe(seen.append)
+    ).subscribe(lambda m: seen.append(cast(PropertyChangedMessage[object], m)))
 
     # Act: change the model — message is sent synchronously to the hub,
     # but ObserveOn(foreground) defers delivery to the foreground scheduler.
@@ -168,15 +169,17 @@ def test_THR_002_real_asyncio_factory_runs_hook_off_loop_and_completion_on_loop(
             .on_construct(on_construct)
             .build()
         )
-        subscription = hub.messages.subscribe(
-            lambda message: (
-                (terminal_threads.append(threading.get_ident()), terminal.set())
-                if isinstance(message, ConstructionStatusChangedMessage)
+
+        def on_terminal(message: object) -> None:
+            if (
+                isinstance(message, ConstructionStatusChangedMessage)
                 and message.sender is vm
                 and message.status is ConstructionStatus.CONSTRUCTED
-                else None
-            )
-        )
+            ):
+                terminal_threads.append(threading.get_ident())
+                terminal.set()
+
+        subscription = hub.messages.subscribe(on_terminal)
         try:
             vm.construct()
             harness.assert_event(terminal, "THR-002 completion")

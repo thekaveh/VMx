@@ -14,7 +14,7 @@ import subprocess
 import sys
 import textwrap
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from threading import Barrier, BrokenBarrierError, Event, Thread
 from typing import Any
 
@@ -33,7 +33,7 @@ from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.messages.construction_status_changed import ConstructionStatusChangedMessage
 from vmx.messages.property_changed import PropertyChangedMessage
-from vmx.services.dispatcher import RxDispatcher
+from vmx.services.dispatcher import Dispatcher, RxDispatcher
 from vmx.services.message_hub import MessageHub
 
 # ---------------------------------------------------------------------------
@@ -64,7 +64,7 @@ def _build_composite(
     name: str = "comp",
     async_selection: bool = False,
     hub: MessageHub | None = None,
-    dispatcher: object | None = None,
+    dispatcher: Dispatcher | None = None,
 ) -> tuple[CompositeVM[ComponentVM], MessageHub]:
     h = hub if hub is not None else _hub()
     d = dispatcher if dispatcher is not None else _dispatcher()
@@ -82,7 +82,7 @@ def _build_composite(
 def _build_child(
     name: str = "child",
     hub: MessageHub | None = None,
-    dispatcher: object | None = None,
+    dispatcher: Dispatcher | None = None,
 ) -> ComponentVM:
     h = hub if hub is not None else _hub()
     d = dispatcher if dispatcher is not None else _dispatcher()
@@ -93,7 +93,7 @@ class _EqualByNameComponent(ComponentVM):
     def __eq__(self, other: object) -> bool:
         return isinstance(other, _EqualByNameComponent) and other.name == self.name
 
-    __hash__ = None
+    # Defining __eq__ without __hash__ makes instances unhashable (__hash__ is None).
 
 
 def _build_equal_child(name: str) -> _EqualByNameComponent:
@@ -237,7 +237,7 @@ def test_COMP_004_construct_waits_for_all_children() -> None:
     child_c = _build_child("c", hub=hub, dispatcher=disp)
 
     comp: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("comp")
         .services(hub, disp)
         .children(lambda: [child_a, child_b, child_c])
@@ -265,7 +265,7 @@ def test_COMP_005_destruct_waits_for_all_children() -> None:
     child_b = _build_child("b", hub=hub, dispatcher=disp)
 
     comp: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("comp")
         .services(hub, disp)
         .children(lambda: [child_a, child_b])
@@ -311,7 +311,7 @@ def test_COMP_006_is_current_change_dispatches_on_foreground() -> None:
     comp.current = child_a
 
     # Collect IsCurrent messages for vmA observed on the foreground scheduler.
-    is_current_msgs_on_fg: list[PropertyChangedMessage] = []
+    is_current_msgs_on_fg: list[object] = []
     hub.messages.pipe(
         ops.filter(
             lambda m: (
@@ -355,10 +355,10 @@ def test_COMP_007_modeled_composite_maps_models_to_children() -> None:
     m2 = _M(2)
 
     def _make_child(m: _M) -> ComponentVMOf[_M]:
-        return ComponentVMOfBuilder().name(f"c{m.id}").model(m).services(hub, disp).build()
+        return ComponentVMOfBuilder[_M]().name(f"c{m.id}").model(m).services(hub, disp).build()
 
     comp: CompositeVMOf[_M, ComponentVMOf[_M]] = (
-        CompositeVMOfBuilder()
+        CompositeVMOfBuilder[_M, ComponentVMOf[_M]]()
         .name("comp")
         .services(hub, disp)
         .children_models(lambda: [m1, m2])
@@ -539,14 +539,14 @@ def test_LIFE_013_dispose_cascades_depth_first() -> None:
 
     # Create child composites with pre-populated children.
     child_comp_a: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("child-a")
         .services(hub, disp)
         .children(lambda: [gc_a1, gc_a2])
         .build()
     )
     child_comp_b: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("child-b")
         .services(hub, disp)
         .children(lambda: [gc_b1, gc_b2])
@@ -554,11 +554,11 @@ def test_LIFE_013_dispose_cascades_depth_first() -> None:
     )
 
     # Create root composite.
-    root: CompositeVM[CompositeVM[ComponentVM]] = (  # type: ignore[type-arg]
-        CompositeVMBuilder()
+    root: CompositeVM[CompositeVM[ComponentVM]] = (
+        CompositeVMBuilder[CompositeVM[ComponentVM]]()
         .name("root")
         .services(hub, disp)
-        .children(lambda: [child_comp_a, child_comp_b])  # type: ignore[arg-type]
+        .children(lambda: [child_comp_a, child_comp_b])
         .build()
     )
 
@@ -618,7 +618,7 @@ def test_LIFE_013_failing_child_hooks_finish_siblings_and_parent_first(kind: str
     parent: object
     if kind == "composite":
         parent = (
-            CompositeVMBuilder()
+            CompositeVMBuilder[ComponentVM]()
             .name("parent")
             .services(hub, disp)
             .children(lambda: [first, second])
@@ -626,7 +626,7 @@ def test_LIFE_013_failing_child_hooks_finish_siblings_and_parent_first(kind: str
         )
     elif kind == "group":
         parent = (
-            GroupVMBuilder()
+            GroupVMBuilder[ComponentVM]()
             .name("parent")
             .services(hub, disp)
             .children(lambda: [first, second])
@@ -634,22 +634,22 @@ def test_LIFE_013_failing_child_hooks_finish_siblings_and_parent_first(kind: str
         )
     else:
         parent = (
-            AggregateVM2Builder()
+            AggregateVM2Builder[ComponentVM, ComponentVM]()
             .name("parent")
             .services(hub, disp)
             .component_1(lambda: first)
             .component_2(lambda: second)
             .build()
         )
-    parent.construct()  # type: ignore[attr-defined]
+    parent.construct()
 
     with pytest.raises(RuntimeError) as excinfo:
-        parent.dispose()  # type: ignore[attr-defined]
+        parent.dispose()
 
     assert str(excinfo.value) == "dispose failure first"
     assert first.status is ConstructionStatus.DISPOSED
     assert second.status is ConstructionStatus.DISPOSED
-    assert parent.status is ConstructionStatus.DISPOSED  # type: ignore[attr-defined]
+    assert parent.status is ConstructionStatus.DISPOSED
 
 
 @pytest.mark.conformance("LIFE-013")
@@ -698,9 +698,7 @@ def test_COMP_012_auto_construct_on_add() -> None:
     assert child.status == ConstructionStatus.DESTRUCTED
 
     seen: list[tuple[CollectionChangedEvent, ConstructionStatus]] = []
-    composite.on_collection_changed.subscribe(
-        lambda e: seen.append((e, child.status))  # type: ignore[arg-type]
-    )
+    composite.on_collection_changed.subscribe(lambda e: seen.append((e, child.status)))
 
     composite.append(child)
 
@@ -761,15 +759,15 @@ def test_COMP_025_current_selector_drives_initial_selection() -> None:
     seen_child_statuses: list[list[ConstructionStatus]] = []
     seen_composite_status: list[ConstructionStatus] = []
 
-    def selector(xs: object) -> ComponentVM:
+    def selector(xs: Iterable[ComponentVM]) -> ComponentVM:
         nonlocal selector_calls
         selector_calls += 1
         seen_child_statuses.append([child.status for child in children])
         seen_composite_status.append(composite.status)
-        return list(xs)[1]  # type: ignore[call-overload]
+        return list(xs)[1]
 
     composite: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite")
         .services(hub, disp)
         .children(lambda: children)
@@ -860,7 +858,7 @@ def test_COMP_026_on_current_changed_fires_after_each_change() -> None:
     hub.messages.subscribe(on_hub)
 
     composite: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite")
         .services(hub, disp)
         .children(lambda: children)
@@ -884,7 +882,7 @@ def test_COMP_026_on_current_changed_fires_after_each_change() -> None:
     children2 = [_build_child(name, hub=hub2, dispatcher=disp) for name in ("a", "b")]
     observed2: list[ComponentVM | None] = []
     composite2: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite2")
         .services(hub2, disp)
         .children(lambda: children2)
@@ -909,7 +907,7 @@ def test_COMP_026_on_current_changed_fires_after_each_change() -> None:
         reentrant.dispose()
 
     reentrant = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("reentrant-composite")
         .services(reentrant_hub, disp)
         .children(lambda: [reentrant_child])
@@ -994,7 +992,7 @@ def test_COMP_026_opposing_current_callbacks_do_not_deadlock() -> None:
         return callback
 
     composite_a = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("a")
         .services(hub_a, dispatcher)
         .children(lambda: [child_a])
@@ -1002,7 +1000,7 @@ def test_COMP_026_opposing_current_callbacks_do_not_deadlock() -> None:
         .build()
     )
     composite_b = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("b")
         .services(hub_b, dispatcher)
         .children(lambda: [child_b])
@@ -1125,7 +1123,7 @@ def test_current_callback_disposal_preserves_remove_and_reset_events() -> None:
                 holder[0].dispose()
 
         composite = (
-            CompositeVMBuilder()
+            CompositeVMBuilder[ComponentVM]()
             .name("composite")
             .services(_hub(), dispatcher)
             .children(lambda: [child])
@@ -1162,7 +1160,7 @@ def test_auto_construct_rollback_destructs_child_after_destination_disposal() ->
         .build()
     )
     destination = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("destination")
         .services(hub, dispatcher)
         .auto_construct_on_add(True)
@@ -1192,7 +1190,7 @@ def test_COMP_040_population_disposal_rolls_back_constructed_child() -> None:
         .build()
     )
     destination = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("destination")
         .services(hub, dispatcher)
         .children(lambda: (child,))
@@ -1474,7 +1472,7 @@ def test_COMP_040_failed_transfer_restores_parent_index_and_current() -> None:
     bulk_old.add(first)
     batch = [first, blocker]
     bulk_destination = (
-        GroupVMBuilder()
+        GroupVMBuilder[ComponentVM]()
         .name("bulk-destination")
         .services(hub, dispatcher)
         .children(lambda: tuple(batch))
@@ -1698,7 +1696,7 @@ def test_COMP_040_lifecycle_compensation_failure_is_surfaced() -> None:
         .build()
     )
     composite: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite")
         .services(hub, dispatcher)
         .children(lambda: [compensated, blocker])
@@ -1877,7 +1875,7 @@ def test_COMP_040_late_disposal_failure_does_not_retry_committed_population() ->
         return (moving,)
 
     destination: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("destination")
         .services(hub, dispatcher)
         .children(children)
@@ -1994,7 +1992,7 @@ def test_LIFE_015_dispose_during_admitted_hook_defers_cleanup_once() -> None:
         return [child]
 
     composite: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("comp")
         .services(hub, dispatcher)
         .on_construct(block_construct)
@@ -2058,7 +2056,7 @@ def test_LIFE_015_dispose_during_admitted_hook_defers_cleanup_once() -> None:
 def _superseded_container(
     kind: str,
     hub: MessageHub,
-    factory: Callable[[], list[object]],
+    factory: Callable[[], list[Any]],
     on_construct: Callable[[], None],
 ) -> object:
     """A container of *kind* with children factory *factory* and hook *on_construct*."""
@@ -2069,19 +2067,19 @@ def _superseded_container(
             .name("comp")
             .services(hub, dispatcher)
             .on_construct(on_construct)
-            .children(factory)  # type: ignore[arg-type]
+            .children(factory)
             .build()
         )
     if kind == "composite-of":
         return (
-            CompositeVMOfBuilder()
+            CompositeVMOfBuilder[object, ComponentVMOf[object]]()
             .name("comp")
             .services(hub, dispatcher)
             .on_construct(on_construct)
             .children_models(factory)
             .child_model_to_child_view_model(
                 lambda model: (
-                    ComponentVMOfBuilder()
+                    ComponentVMOfBuilder[object]()
                     .name("child")
                     .services(hub, dispatcher)
                     .model(model)
@@ -2095,7 +2093,7 @@ def _superseded_container(
         .name("group")
         .services(hub, dispatcher)
         .on_construct(on_construct)
-        .children(factory)  # type: ignore[arg-type]
+        .children(factory)
         .build()
     )
 
@@ -2111,7 +2109,7 @@ def test_LIFE_015_superseded_construct_calls_no_factory(kind: str, returns_child
     release_hook = Event()
     factory_calls = 0
 
-    def factory() -> list[object]:
+    def factory() -> list[Any]:
         nonlocal factory_calls
         factory_calls += 1
         if not returns_child:
@@ -2175,22 +2173,26 @@ def test_LIFE_015_opposing_hook_disposals_do_not_deadlock() -> None:
 
     for index in range(2):
         hub = _hub()
+
+        def run_hook(index: int = index) -> None:
+            hook(index)
+
+        def count_disposed(m: object, index: int = index) -> None:
+            if (
+                isinstance(m, ConstructionStatusChangedMessage)
+                and m.status is ConstructionStatus.DISPOSED
+            ):
+                disposed_counts[index] += 1
+
         composite: CompositeVM[ComponentVM] = (
             CompositeVMBuilder()
             .name(f"comp-{index}")
             .services(hub, _dispatcher())
-            .on_construct(lambda index=index: hook(index))
+            .on_construct(run_hook)
             .children(lambda: ())
             .build()
         )
-        hub.messages.subscribe(
-            lambda m, index=index: (
-                disposed_counts.__setitem__(index, disposed_counts[index] + 1)
-                if isinstance(m, ConstructionStatusChangedMessage)
-                and m.status is ConstructionStatus.DISPOSED
-                else None
-            )
-        )
+        hub.messages.subscribe(count_disposed)
         composites.append(composite)
 
     construct_errors: list[BaseException] = []
@@ -2229,7 +2231,7 @@ class _CleanupProbe(ComponentVM):
 def _record_constructed(hub: MessageHub, names: list[str]) -> None:
     hub.messages.subscribe(
         lambda m: (
-            names.append(m.sender.name)
+            names.append(m.sender_name)
             if isinstance(m, ConstructionStatusChangedMessage)
             and m.status is ConstructionStatus.CONSTRUCTED
             else None
@@ -2332,11 +2334,15 @@ def test_LIFE_015_opposing_composite_disposal_defers_child_cascade() -> None:
 
     for index in range(2):
         hub = _hub()
+
+        def run_hook(index: int = index) -> None:
+            hook(index)
+
         composite: CompositeVM[ComponentVM] = (
             CompositeVMBuilder()
             .name(f"comp-{index}")
             .services(hub, _dispatcher())
-            .on_construct(lambda index=index: hook(index))
+            .on_construct(run_hook)
             .children(lambda: ())
             .build()
         )
@@ -2396,7 +2402,7 @@ def test_LIFE_015_same_thread_composite_disposal_inside_hook_cascades_immediatel
         return ()
 
     composite: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("comp")
         .services(hub, _dispatcher())
         .on_construct(hook)
@@ -2450,7 +2456,7 @@ def test_LIFE_015_deferred_dispose_in_hook_refuses_population_attach() -> None:
             construct_errors.append(error)
 
     composite: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("comp")
         .services(_hub(), _dispatcher())
         .on_construct(hook)
@@ -2551,7 +2557,7 @@ def test_bulk_transfer_remove_callback_does_not_retain_ownership_coordinator() -
     old_parent.add(first)
     second_old_parent.add(second)
     destination = (
-        GroupVMBuilder()
+        GroupVMBuilder[ComponentVM]()
         .name("destination")
         .services(hub, dispatcher)
         .children(lambda: (first, second))
@@ -2562,7 +2568,7 @@ def test_bulk_transfer_remove_callback_does_not_retain_ownership_coordinator() -
     unrelated_old, _ = _build_composite("unrelated-old", hub=hub, dispatcher=dispatcher)
     unrelated_old.add(unrelated)
     unrelated_destination = (
-        GroupVMBuilder()
+        GroupVMBuilder[ComponentVM]()
         .name("unrelated-destination")
         .services(hub, dispatcher)
         .children(lambda: ())
@@ -2575,10 +2581,12 @@ def test_bulk_transfer_remove_callback_does_not_retain_ownership_coordinator() -
     def on_old_collection(event: CollectionChangedEvent) -> None:
         if event.action != "remove" or workers:
             return
-        worker = Thread(
-            target=lambda: (unrelated_destination.add(unrelated), worker_done.set()),
-            daemon=True,
-        )
+
+        def run_worker() -> None:
+            unrelated_destination.add(unrelated)
+            worker_done.set()
+
+        worker = Thread(target=run_worker, daemon=True)
         workers.append(worker)
         worker.start()
         callback_observed_progress.append(wait_event(worker_done))
@@ -2602,14 +2610,14 @@ def test_colliding_bulk_wait_does_not_block_unrelated_callback_transfer() -> Non
     old_parent, _ = _build_composite("old", hub=hub, dispatcher=dispatcher)
     old_parent.add(child)
     first_destination = (
-        GroupVMBuilder()
+        GroupVMBuilder[ComponentVM]()
         .name("first-destination")
         .services(hub, dispatcher)
         .children(lambda: ())
         .build()
     )
     bulk_destination = (
-        GroupVMBuilder()
+        GroupVMBuilder[ComponentVM]()
         .name("bulk-destination")
         .services(hub, dispatcher)
         .children(lambda: (child,))
@@ -2620,7 +2628,7 @@ def test_colliding_bulk_wait_does_not_block_unrelated_callback_transfer() -> Non
     unrelated_old, _ = _build_composite("unrelated-old", hub=hub, dispatcher=dispatcher)
     unrelated_old.add(unrelated)
     unrelated_destination = (
-        GroupVMBuilder()
+        GroupVMBuilder[ComponentVM]()
         .name("unrelated-destination")
         .services(hub, dispatcher)
         .children(lambda: ())
@@ -2677,10 +2685,11 @@ def test_colliding_bulk_wait_does_not_block_unrelated_callback_transfer() -> Non
                 continue
             break
 
-        worker = Thread(
-            target=lambda: (unrelated_destination.add(unrelated), unrelated_done.set()),
-            daemon=True,
-        )
+        def run_worker() -> None:
+            unrelated_destination.add(unrelated)
+            unrelated_done.set()
+
+        worker = Thread(target=run_worker, daemon=True)
         worker.start()
         callback_progress.append(wait_event(unrelated_done))
         join_thread(worker)

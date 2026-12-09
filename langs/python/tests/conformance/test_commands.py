@@ -106,7 +106,7 @@ def test_CMD_006_null_task_execute_is_noop() -> None:
     load("command-truthtable.json")["cases"],
     ids=lambda c: c["id"],
 )
-def test_CMD_007_truth_table(case: dict) -> None:  # type: ignore[type-arg]
+def test_CMD_007_truth_table(case: dict) -> None:
     """Table-driven: exercises every canonical configuration in the fixture.
 
     Columns: predicate, task, trigger_emits, can_execute, execute_invokes_task,
@@ -174,12 +174,12 @@ def test_CMD_014_imperative_raise_emits_once_without_evaluating_delegates() -> N
     predicate_calls: list[int] = []
     task_calls: list[int] = []
     fired: list[int] = []
-    cmd = (
-        RelayCommand.builder()
-        .predicate(lambda: not predicate_calls.append(1))
-        .task(lambda: task_calls.append(1))
-        .build()
-    )
+
+    def predicate() -> bool:
+        predicate_calls.append(1)
+        return True
+
+    cmd = RelayCommand.builder().predicate(predicate).task(lambda: task_calls.append(1)).build()
     cmd.can_execute_changed.subscribe(lambda _: fired.append(1))
 
     cmd.raise_can_execute_changed()

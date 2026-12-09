@@ -42,7 +42,8 @@ def test_disp_014_modeled_assignment_after_disposal_is_inert() -> None:
         return f"hint:{model.value}"
 
     component = (
-        ComponentVMOf.builder()
+        ComponentVMOf[CountingModel]
+        .builder()
         .name("component")
         .model(initial)
         .modeled_hinter(modeled_hinter)

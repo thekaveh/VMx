@@ -123,7 +123,7 @@ class _Box:
                 return _Child(f"c{self.factory_calls}", hub, dispatcher)
 
             self.vm = (
-                AggregateVM1Builder()
+                AggregateVM1Builder[_Child]()
                 .name("box")
                 .services(hub, dispatcher)
                 .component_1(factory)
@@ -316,10 +316,12 @@ def test_LIFE_021_reconstruct_disposed_after_its_destruct_phase_starts_no_constr
     _count_hooks(box, hook_calls)
     recorder = _Recorder(hub)
 
+    owner: Any = box
+
     def on_message(message: object) -> None:
         if (
             isinstance(message, ConstructionStatusChangedMessage)
-            and message.sender is box
+            and message.sender is owner
             and message.status is ConstructionStatus.DESTRUCTED
         ):
             box.dispose()
@@ -366,7 +368,7 @@ def _held_box(kind: str, hub: MessageHub[Any], c1: _Child) -> Any:
         return leaf
     if kind == "aggregate1":
         return (
-            AggregateVM1Builder()
+            AggregateVM1Builder[_Child]()
             .name("box")
             .services(hub, dispatcher)
             .component_1(lambda: c1)

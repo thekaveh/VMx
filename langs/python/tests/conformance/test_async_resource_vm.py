@@ -13,6 +13,7 @@ from vmx import (
     AsyncResourceError,
     AsyncResourceErrorWithValue,
     AsyncResourceLoadingWithValue,
+    AsyncResourceReady,
     AsyncResourceRetention,
     AsyncResourceStatus,
     AsyncResourceVM,
@@ -274,7 +275,7 @@ async def test_external_cancellation_preserves_cancel_and_cleans_late_success() 
     async def loader() -> int:
         started.set()
         try:
-            await asyncio.Future()
+            return await asyncio.Future()
         except asyncio.CancelledError:
             await asyncio.sleep(0)
             return 42
@@ -313,7 +314,7 @@ async def test_command_cancellation_with_rollback_failure_stays_nonthrowing() ->
     async def loader() -> int:
         started.set()
         try:
-            await asyncio.Future()
+            return await asyncio.Future()
         except asyncio.CancelledError:
             await asyncio.sleep(0)
             return 42
@@ -353,7 +354,7 @@ async def test_public_cancel_suppresses_rollback_observer_failure(entry: str) ->
     async def loader() -> int:
         started.set()
         try:
-            await asyncio.Future()
+            return await asyncio.Future()
         except asyncio.CancelledError:
             await asyncio.sleep(0)
             return 42
@@ -463,7 +464,7 @@ async def test_ares_005_cancel_initial_load_to_idle() -> None:
         nonlocal observed_cancel, started
         started = True
         try:
-            await asyncio.Future()
+            return await asyncio.Future()
         except asyncio.CancelledError:
             observed_cancel = True
             raise
@@ -491,7 +492,7 @@ async def test_ares_005_cancel_command_load_emits_no_command_error() -> None:
         nonlocal observed_cancel, started
         started = True
         try:
-            await asyncio.Future()
+            return await asyncio.Future()
         except asyncio.CancelledError:
             observed_cancel = True
             raise
@@ -533,6 +534,7 @@ async def test_ares_006_retain_previous_across_cancel_and_failure() -> None:
     reload_task = asyncio.create_task(vm.reload())
     await _wait_until(lambda: attempts == 2)
     assert vm.state.status is AsyncResourceStatus.LOADING
+    assert isinstance(vm.state, AsyncResourceLoadingWithValue)
     assert vm.state.value == 3
     vm.cancel()
     await asyncio.wait_for(reload_task, timeout=HANG_GUARD)
@@ -644,9 +646,11 @@ async def test_ares_008_latest_start_wins(older_first: bool, newer_fails: bool) 
         ("reload", vm.reload_command),
         ("cancel", vm.cancel_command),
     ):
-        command.can_execute_changed.subscribe(
-            lambda _, label=label: notifications.append(f"cmd:{label}")
-        )
+
+        def record_can_execute(_: None, label: str = label) -> None:
+            notifications.append(f"cmd:{label}")
+
+        command.can_execute_changed.subscribe(record_can_execute)
 
     older = asyncio.create_task(vm.load())
     await _wait_until(lambda: attempts == 1)
@@ -726,6 +730,7 @@ async def test_ares_009_stale_success_cleanup_without_notification(late_failure:
 
     assert cleaned == ([] if late_failure else [1])
     assert len(changes) == count
+    assert isinstance(vm.state, AsyncResourceReady)
     assert vm.state.value == 2
     await asyncio.wait_for(older, timeout=HANG_GUARD)
 

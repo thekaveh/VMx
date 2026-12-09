@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable
+from typing import Any, cast
+
 import pytest
 
 from vmx.dialogs import ModalVM, NullDialogService
@@ -12,7 +15,7 @@ async def test_DIA_009_present_returns_modal_result() -> None:
     modal = ModalVM("cancel")
 
     class HostDialogService(NullDialogService):
-        async def present(self, modal_vm: ModalVM[str]) -> str:
+        async def present(self, modal_vm: ModalVM[Any]) -> Any:
             modal_vm.dismiss("accepted")
             return await modal_vm.wait_result()
 
@@ -64,4 +67,4 @@ async def test_DIA_013_existing_dialog_methods_remain_source_compatible() -> Non
     assert await sut.pick_file_to_open() is None
     assert await sut.pick_file_to_save() is None
     assert await sut.confirm("Proceed?") is False
-    assert await sut.notify("Done") is None
+    assert await cast(Awaitable[object], sut.notify("Done")) is None

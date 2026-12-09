@@ -16,7 +16,7 @@ import pytest
 from vmx.collections.collection_changed import CollectionChangedEvent
 from vmx.collections.observable_list import ObservableList, ReadOnlyObservableList
 
-Operation = Callable[[ObservableList[int]], None]
+Operation = Callable[[ObservableList[int]], object]
 
 
 class SubscriberError(Exception):

@@ -181,21 +181,21 @@ def test_FWD_004_forwarding_component_transfers_one_underlying_owner() -> None:
     """Attaching a decorator moves its wrapped identity out of any old parent."""
     inner = ComponentVMOfBuilder[str]().name("inner").model("model").with_null_services().build()
     old_parent = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[Any]()
         .name("old")
         .services(inner.hub, RxDispatcher.immediate())
         .children(lambda: ())
         .build()
     )
     group = (
-        GroupVMBuilder()
+        GroupVMBuilder[Any]()
         .name("group")
         .services(inner.hub, RxDispatcher.immediate())
         .children(lambda: ())
         .build()
     )
     destination = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[Any]()
         .name("destination")
         .services(inner.hub, RxDispatcher.immediate())
         .children(lambda: ())
@@ -238,14 +238,14 @@ def test_FWD_004_forwarding_component_transfers_one_underlying_owner() -> None:
     assert destination.snapshot() == (nested,)
 
     duplicate_composite = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[Any]()
         .name("duplicate-composite")
         .services(inner.hub, RxDispatcher.immediate())
         .children(lambda: [ForwardingComponentVM(inner), ForwardingComponentVM(inner)])
         .build()
     )
     duplicate_group = (
-        GroupVMBuilder()
+        GroupVMBuilder[Any]()
         .name("duplicate-group")
         .services(inner.hub, RxDispatcher.immediate())
         .children(lambda: [ForwardingComponentVM(inner), ForwardingComponentVM(inner)])

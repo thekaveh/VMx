@@ -700,5 +700,5 @@ def test_form_disposal_leaves_caller_owned_hub_usable() -> None:
     sut: FormVM[_Model] = FormVM(_Model("Alice", 1), persister, hub=hub)
     sut.dispose()
 
-    hub.send("after-form-dispose")
+    hub.send("after-form-dispose")  # type: ignore[arg-type]
     assert received[-1] == "after-form-dispose"

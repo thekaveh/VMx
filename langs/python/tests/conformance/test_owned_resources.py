@@ -21,7 +21,7 @@ class ProbeVM(_ComponentVMBase):
         super().__init__(
             name="probe",
             hint="",
-            hub=hub,  # type: ignore[arg-type]
+            hub=hub,
             dispatcher=RxDispatcher.immediate(),
         )
         self._on_dispose_callback = on_dispose
@@ -30,8 +30,8 @@ class ProbeVM(_ComponentVMBase):
     def type(self) -> ViewModelType:
         return ViewModelType.COMPONENT
 
-    def register(self, resource: object) -> object:
-        return self._own(resource)  # type: ignore[arg-type, no-any-return]
+    def register(self, resource: Callable[[], None] | DisposableProbe) -> object:
+        return self._own(resource)
 
     def _on_dispose(self) -> None:
         if self._on_dispose_callback is not None:
@@ -130,6 +130,6 @@ def test_disp_013_vm_disposal_does_not_dispose_injected_hub() -> None:
     vm.dispose()
     baseline = len(received)
 
-    hub.send(object())
+    hub.send(object())  # type: ignore[arg-type]
 
     assert len(received) == baseline + 1

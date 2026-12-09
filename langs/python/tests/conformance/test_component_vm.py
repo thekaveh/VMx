@@ -19,6 +19,7 @@ from vmx.components.builders import (
     ComponentVMOfBuilder,
     ReadonlyComponentVMOfBuilder,
 )
+from vmx.components.component_vm import ComponentVM, ComponentVMOf
 from vmx.components.protocols import ViewModelType
 from vmx.composites.builders import CompositeVMBuilder
 from vmx.forwarding.component import ForwardingComponentVM
@@ -41,7 +42,7 @@ def _dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def _build_vm(name: str = "vm1") -> tuple[object, MessageHub]:
+def _build_vm(name: str = "vm1") -> tuple[ComponentVM, MessageHub]:
     """Return (ComponentVM, hub)."""
     hub = _hub()
     dispatcher = _dispatcher()
@@ -52,11 +53,11 @@ def _build_vm(name: str = "vm1") -> tuple[object, MessageHub]:
 def _build_vm_of(
     name: str = "vm1",
     model: object = "m1",
-) -> tuple[object, MessageHub]:
+) -> tuple[ComponentVMOf[object], MessageHub]:
     """Return (ComponentVMOf, hub)."""
     hub = _hub()
     dispatcher = _dispatcher()
-    vm = ComponentVMOfBuilder().name(name).model(model).services(hub, dispatcher).build()
+    vm = ComponentVMOfBuilder[object]().name(name).model(model).services(hub, dispatcher).build()
     return vm, hub
 
 
@@ -130,7 +131,13 @@ def test_CVM_003_readonly_has_no_model_setter() -> None:
     hub = _hub()
     dispatcher = _dispatcher()
 
-    vm = ReadonlyComponentVMOfBuilder().name("ro-vm").model("m1").services(hub, dispatcher).build()
+    vm = (
+        ReadonlyComponentVMOfBuilder[str]()
+        .name("ro-vm")
+        .model("m1")
+        .services(hub, dispatcher)
+        .build()
+    )
 
     # Verify value is correct.
     assert vm.model == "m1"
@@ -159,7 +166,7 @@ def test_CVM_004_modeled_hint_recomputes_on_model_change() -> None:
     m1 = _M(7)
     m2 = _M(8)
     vm = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[_M]()
         .name("v")
         .model(m1)
         .services(hub, dispatcher)
@@ -185,7 +192,14 @@ def test_CVM_005_name_and_hint_immutable() -> None:
     """CVM-005: name and hint have no public setter; values are stable."""
     hub = _hub()
     dispatcher = _dispatcher()
-    vm = ComponentVMOfBuilder().name("orig").hint("h").model("m").services(hub, dispatcher).build()
+    vm = (
+        ComponentVMOfBuilder[str]()
+        .name("orig")
+        .hint("h")
+        .model("m")
+        .services(hub, dispatcher)
+        .build()
+    )
 
     # Verify readable values.
     assert vm.name == "orig"
@@ -237,7 +251,7 @@ def test_CVM_006_select_command_predicate() -> None:
 
     vm, _ = _build_vm()
     parent = _FakeParent()
-    vm._parent = parent
+    vm._parent = parent  # type: ignore[assignment]  # duck-typed stub, not a _ParentCompositeVM
     vm.construct()
 
     # With parent set and no current: can_select should be True.
@@ -440,7 +454,7 @@ def test_CVM_010_modeled_components_explicitly_republish_retained_model() -> Non
 
     hub = _hub()
     vm = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[ReferenceModel]()
         .name("writable")
         .model(model)
         .modeled_hinter(hinter)
@@ -491,7 +505,7 @@ def test_CVM_010_modeled_components_explicitly_republish_retained_model() -> Non
 
     readonly_hub = _hub()
     readonly_vm = (
-        ReadonlyComponentVMOfBuilder()
+        ReadonlyComponentVMOfBuilder[ReferenceModel]()
         .name("readonly")
         .model(model)
         .services(readonly_hub, _dispatcher())
@@ -516,7 +530,7 @@ def test_CVM_010_modeled_components_explicitly_republish_retained_model() -> Non
 
     wrapped_hub = _hub()
     wrapped = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[ReferenceModel]()
         .name("wrapped")
         .model(model)
         .services(wrapped_hub, _dispatcher())
@@ -539,7 +553,13 @@ def test_CVM_010_modeled_components_explicitly_republish_retained_model() -> Non
     assert forwarded_senders == [wrapped]
     assert forwarded_local == ["model"]
 
-    null_vm = ComponentVMOfBuilder().name("null").model(model).with_null_services().build()
+    null_vm = (
+        ComponentVMOfBuilder[ReferenceModel]()
+        .name("null")
+        .model(model)
+        .with_null_services()
+        .build()
+    )
     null_local: list[str] = []
     null_vm.property_changed.subscribe(null_local.append)
 
@@ -549,7 +569,7 @@ def test_CVM_010_modeled_components_explicitly_republish_retained_model() -> Non
 
     disposed_hub = _hub()
     disposed_vm = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[ReferenceModel]()
         .name("disposed")
         .model(model)
         .services(disposed_hub, _dispatcher())
@@ -576,7 +596,7 @@ def test_CVM_010_modeled_components_explicitly_republish_retained_model() -> Non
 
     reentrant_hub = _hub()
     reentrant_vm = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[ReferenceModel]()
         .name("reentrant")
         .model(model)
         .services(reentrant_hub, _dispatcher())
@@ -635,7 +655,11 @@ def test_CVM_011_selection_commands_renotify_on_selection_inputs() -> None:
     a = ComponentVMBuilder().name("a").services(hub, dispatcher).build()
     b = ComponentVMBuilder().name("b").services(hub, dispatcher).build()
     parent = (
-        CompositeVMBuilder().name("p").services(hub, dispatcher).children(lambda: [a, b]).build()
+        CompositeVMBuilder[ComponentVM]()
+        .name("p")
+        .services(hub, dispatcher)
+        .children(lambda: [a, b])
+        .build()
     )
     parent.construct()
 

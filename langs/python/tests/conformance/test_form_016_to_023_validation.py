@@ -99,7 +99,7 @@ def test_FORM_021_errors_changed_fires_only_on_effective_changes() -> None:
 
 @pytest.mark.conformance("FORM-022")
 def test_FORM_022_builder_registers_validators_immutably() -> None:
-    base = FormVM.builder().initial(Model("", 1)).persister(persist)
+    base = FormVM[Model].builder().initial(Model("", 1)).persister(persist)
     with_validator = base.validator("name", lambda m: "required")
     assert base is not with_validator
     assert with_validator.build().field_error("name") == "required"
