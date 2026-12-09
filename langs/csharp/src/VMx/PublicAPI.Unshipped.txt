@@ -38,3 +38,8 @@ VMx.Forms.FormVMBuilder<TM>.BuildWithSnapshotter() -> VMx.Forms.FormVM<TM>!
 VMx.State.AsyncResourceVM<T>.EnsureLoadedAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 VMx.State.AsyncResourceVM<T>.RefreshAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 VMx.State.AsyncResourceVM<T>.Reset() -> void
+VMx.Collections.PagedComposition<TVM>.MoveToFirstPageCommand.get -> VMx.Commands.RelayCommand!
+VMx.Collections.PagedComposition<TVM>.MoveToLastPageCommand.get -> VMx.Commands.RelayCommand!
+VMx.Collections.PagedComposition<TVM>.MoveToNextPageCommand.get -> VMx.Commands.RelayCommand!
+VMx.Collections.PagedComposition<TVM>.MoveToPreviousPageCommand.get -> VMx.Commands.RelayCommand!
+VMx.Collections.PagedComposition<TVM>.Refresh() -> void
