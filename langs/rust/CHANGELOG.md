@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `NotificationVm::without_expiry(notification, hub, scheduler)` builds a notification that never auto-dismisses. It arms no lifespan timer and no decay tick, so `with_tick_interval` arms none either. Its `remaining_time_ms()` stays at the 60 000 ms lifespan and its `opacity()` at `1.0` until the notification is resolved or the VM is disposed. The `NOTIF-026` conformance test covers it (spec/16 §6, ADR-0320, #1640).
+
 - The `DIA-014` and `DIA-015` conformance tests cover the modal dismissal signal (ADR-0319, #1638). Rust adds no API: `ModalVm::completion().map` is its form, and it runs inside `dismiss`, once, after the result is stored.
 
 - `MessageHub::with_development_diagnostics(bool)` turns the development drain bound on or off per hub in any build; `MessageHub::new()` keeps the `debug_assertions` default (ADR-0317, #2502).
