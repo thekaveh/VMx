@@ -735,6 +735,22 @@ assignment, as in the other four flavors.
   cannot tell `string?` from `string`; admitting `null` for both would hand a
   fabricated default to a non-nullable delegate (VMX-063).
 
+### 2.42 Container child lookup (C# and Python only)
+
+C# and Python give every container one child lookup. TypeScript, Swift and
+Rust give their containers none.
+
+- **C#**: `CompositeVMBase` and `GroupVMBase` implement the `IList<T>` members
+  `IndexOf`, `Contains` and `CopyTo`.
+- **Python**: `CompositeVM`, `CompositeVMOf`, `GroupVM` and
+  `ForwardingCompositeVM` have `index` (raises `ValueError` on a miss),
+  `index_of` (returns `-1`), slice indexing and `copy_to` (#1856).
+- **TypeScript, Swift, Rust**: no member returns a child's index or copies the
+  children into a caller's array; callers read the children snapshot.
+- **Reason**: the members follow each host language's list protocol
+  (ADR-0006). No spec chapter names a lookup member, and the issue records no
+  consumer evidence for one in the other three flavors.
+
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.
