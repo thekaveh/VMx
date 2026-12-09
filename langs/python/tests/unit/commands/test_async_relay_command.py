@@ -252,20 +252,27 @@ def test_dispose_attempts_all_terminal_steps_and_preserves_first_failure() -> No
 
 
 @pytest.mark.parametrize(
-    ("subject_name", "emit", "value"),
+    ("subject_name", "emit", "value", "disposal_next"),
     [
         (
             "_can_execute_changed_subject",
             lambda command, _: command.raise_can_execute_changed(),
             None,
+            [None],
         ),
-        ("_errors", lambda command, error: command._emit_error(error), RuntimeError("boom")),
+        (
+            "_errors",
+            lambda command, error: command._emit_error(error),
+            RuntimeError("boom"),
+            [],
+        ),
     ],
 )
 def test_concurrent_dispose_returns_but_defers_terminal_for_active_subject_emission(
     subject_name: str,
     emit: Callable[[AsyncRelayCommand, object], None],
     value: object,
+    disposal_next: list[object],
 ) -> None:
     emission_started = Event()
     release_emission = Event()
@@ -315,25 +322,33 @@ def test_concurrent_dispose_returns_but_defers_terminal_for_active_subject_emiss
     assert not disposer.is_alive()
     assert disposed_during_emission
     assert emission_failures == []
-    assert observed == [value]
+    # The deferred disposal notification (CMD-025) follows the active emission.
+    assert observed == [value, *disposal_next]
     assert completions == [None]
 
 
 @pytest.mark.parametrize(
-    ("channel", "emit", "value"),
+    ("channel", "emit", "value", "disposal_next"),
     [
         (
             "can_execute_changed",
             lambda command, _: command.raise_can_execute_changed(),
             None,
+            [None],
         ),
-        ("errors", lambda command, error: command._emit_error(error), RuntimeError("boom")),
+        (
+            "errors",
+            lambda command, error: command._emit_error(error),
+            RuntimeError("boom"),
+            [],
+        ),
     ],
 )
 def test_observer_can_wait_for_foreign_disposer_without_deadlock(
     channel: str,
     emit: Callable[[AsyncRelayCommand, object], None],
     value: object,
+    disposal_next: list[object],
 ) -> None:
     command = AsyncRelayCommand.builder().build()
     observable = getattr(command, channel)
@@ -366,7 +381,11 @@ def test_observer_can_wait_for_foreign_disposer_without_deadlock(
         join_thread(disposer)
 
     assert all(not disposer.is_alive() for disposer in disposer_threads)
-    assert events == [("next", value), ("complete", None)]
+    assert events == [
+        ("next", value),
+        *(("next", item) for item in disposal_next),
+        ("complete", None),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -422,20 +441,27 @@ def test_observer_can_wait_for_other_channel_emission_without_deadlock(
 
 
 @pytest.mark.parametrize(
-    ("channel", "emit", "value"),
+    ("channel", "emit", "value", "disposal_next"),
     [
         (
             "can_execute_changed",
             lambda command, _: command.raise_can_execute_changed(),
             None,
+            [None],
         ),
-        ("errors", lambda command, error: command._emit_error(error), RuntimeError("boom")),
+        (
+            "errors",
+            lambda command, error: command._emit_error(error),
+            RuntimeError("boom"),
+            [],
+        ),
     ],
 )
 def test_reentrant_dispose_defers_terminal_until_active_delivery_finishes(
     channel: str,
     emit: Callable[[AsyncRelayCommand, object], None],
     value: object,
+    disposal_next: list[object],
 ) -> None:
     command = AsyncRelayCommand.builder().build()
     observable = getattr(command, channel)
@@ -453,9 +479,11 @@ def test_reentrant_dispose_defers_terminal_until_active_delivery_finishes(
 
     emit(command, value)
 
+    disposal = [(name, item) for item in disposal_next for name in ("first-next", "second-next")]
     assert events == [
         ("first-next", value),
         ("second-next", value),
+        *disposal,
         ("first-complete", None),
         ("second-complete", None),
     ]

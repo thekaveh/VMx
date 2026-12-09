@@ -461,10 +461,20 @@ class AsyncRelayCommand:
                 return
         self._tear_down()
 
+    def _send_final_can_execute_changed(self) -> None:
+        """Send the one disposal notification (spec/04 §10.2, ADR-0311).
+
+        Bypasses :meth:`_emit_subject`, which returns early once ``_disposed`` is
+        set. Runs after the command is inert and before the subjects complete.
+        """
+        with self._can_execute_changed_delivery_gate:
+            self._can_execute_changed_subject.on_next(None)
+
     def _tear_down(self) -> None:
         """Run every terminal step, preserving the first failure."""
         _run_disposal_steps(
             self.cancel,
+            self._send_final_can_execute_changed,
             *(sub.dispose for sub in self._subscriptions),
             self._can_execute_changed_subject.on_completed,
             self._can_execute_changed_subject.dispose,

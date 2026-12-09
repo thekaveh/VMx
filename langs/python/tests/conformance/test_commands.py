@@ -17,6 +17,7 @@ CMD-021  A failing can_execute_changed handler stops neither other handlers nor 
 CMD-022  An externally cancelled async execution stays in flight until its body ends
 CMD-023  A failing start observer does not cancel the run
 CMD-024  A raising predicate makes can_execute return False
+CMD-025  Disposing a live command sends one can_execute_changed after it is inert
 """
 
 from __future__ import annotations
@@ -611,3 +612,51 @@ async def test_CMD_023_failing_start_observer_does_not_cancel_the_run() -> None:
     assert calls == 1
     assert command.is_executing is False
     assert notifications == [True, False]
+
+
+# ---------------------------------------------------------------------------
+# CMD-025 — disposing a live concrete command notifies once (ADR-0311)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("CMD-025")
+@pytest.mark.parametrize("kind", ["relay", "relay_of", "async"])
+def test_CMD_025_disposing_an_idle_command_notifies_once_while_inert(kind: str) -> None:
+    command: RelayCommand | RelayCommandOf[int] | AsyncRelayCommand
+    if kind == "relay":
+        command = RelayCommand.builder().build()
+    elif kind == "relay_of":
+        command = RelayCommandOf.builder().build()
+    else:
+        command = AsyncRelayCommand.builder().build()
+    seen: list[bool] = []
+    command.can_execute_changed.subscribe(lambda _: seen.append(command.can_execute(None)))
+
+    command.dispose()
+    command.dispose()
+
+    assert seen == [False]
+
+
+@pytest.mark.conformance("CMD-025")
+async def test_CMD_025_disposing_an_in_flight_async_command_drops_the_completion() -> None:
+    started = asyncio.Event()
+
+    async def _task() -> None:
+        started.set()
+        await asyncio.sleep(HANG_GUARD)
+
+    command = AsyncRelayCommand.builder().task(_task).build()
+    seen: list[bool] = []
+    command.can_execute_changed.subscribe(lambda _: seen.append(command.can_execute()))
+
+    run = asyncio.create_task(command.execute_async())
+    await asyncio.wait_for(started.wait(), HANG_GUARD)
+    command.dispose()
+    command.dispose()
+    await run
+
+    # The execution-start notification, then one disposal notification. The
+    # cancelled run's completion is not sent.
+    assert seen == [False, False]
+    assert command.is_executing is False
