@@ -570,6 +570,21 @@ fn a_resolved_notification_entry_is_disposed() {
 }
 
 #[test]
+fn a_hub_resolved_notification_entry_is_disposed_at_once() {
+    let workspace = WorkspaceVm::seeded().unwrap();
+    let notifications = workspace.notifications();
+    let id = notifications.post(NotificationType::Notification, "saved");
+    let entry = notifications.visible()[0].clone();
+
+    notifications
+        .hub()
+        .resolve(id, NotificationReaction::Approve);
+
+    // No `visible()` or `post()` call runs between the resolution and this check.
+    assert!(is_disposed(&entry));
+}
+
+#[test]
 fn a_notification_dropped_over_the_cap_is_dismissed_and_disposed() {
     let workspace = WorkspaceVm::seeded().unwrap();
     let notifications = workspace.notifications();
