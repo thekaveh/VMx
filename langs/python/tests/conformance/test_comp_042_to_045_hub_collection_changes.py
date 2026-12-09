@@ -98,7 +98,8 @@ def _interleaved(hub: MessageHub[Any], *containers: Any) -> list[_Entry]:
         if not isinstance(message, CollectionChangedMessage):
             return
         for container in containers:
-            if message.sender is container:
+            owner: Any = container
+            if message.sender is owner:
                 log.append(
                     (
                         f"hub:{container.name}",
@@ -215,7 +216,7 @@ def test_COMP_042_modeled_composite_population_publishes_each_add() -> None:
         return _child(hub, model)
 
     parent: CompositeVMOf[str, _ComponentVMBase] = (
-        CompositeVMOfBuilder()
+        CompositeVMOfBuilder[str, _ComponentVMBase]()
         .name("modeled")
         .services(hub, _DISPATCHER)
         .children_models(lambda: ["x", "y"])

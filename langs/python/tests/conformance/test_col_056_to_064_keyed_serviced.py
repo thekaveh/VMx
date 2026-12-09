@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import cast
 
 import pytest
 
@@ -41,7 +42,9 @@ def _observed(
     local: list[CollectionChangedMessage[_Item]] = []
     external: list[CollectionChangedMessage[_Item]] = []
     sut.on_collection_changed.subscribe(local.append)
-    hub.messages.subscribe(external.append)  # type: ignore[arg-type]
+    hub.messages.subscribe(
+        lambda message: external.append(cast(CollectionChangedMessage[_Item], message))
+    )
     return sut, local, external
 
 
@@ -264,7 +267,9 @@ def test_COL_062_slice_move_clear_and_conveniences_preserve_invariants_and_owner
     local: list[CollectionChangedMessage[_LifecycleItem]] = []
     external: list[CollectionChangedMessage[_LifecycleItem]] = []
     sut.on_collection_changed.subscribe(local.append)
-    hub.messages.subscribe(external.append)  # type: ignore[arg-type]
+    hub.messages.subscribe(
+        lambda message: external.append(cast(CollectionChangedMessage[_LifecycleItem], message))
+    )
 
     sut[1:2] = [replacement]
     assert list(sut) == [a, replacement, c]
@@ -322,9 +327,14 @@ def test_COL_063_delivery_is_local_before_hub_and_respects_hub_transactions() ->
             ("local", message.action, [candidate.key for candidate in sut], sut.contains_key("a"))
         )
     )
-    hub.messages.subscribe(  # type: ignore[arg-type]
+    hub.messages.subscribe(
         lambda message: deliveries.append(
-            ("hub", message.action, [candidate.key for candidate in sut], sut.contains_key("a"))
+            (
+                "hub",
+                cast(CollectionChangedMessage[_Item], message).action,
+                [candidate.key for candidate in sut],
+                sut.contains_key("a"),
+            )
         )
     )
 
@@ -373,7 +383,9 @@ def test_COL_064_reentrant_mutation_preserves_consistency_and_partial_order() ->
         assert sut.get("nested") is not None
 
     sut.on_collection_changed.subscribe(record_local)
-    hub.messages.subscribe(record_hub)  # type: ignore[arg-type]
+    hub.messages.subscribe(
+        lambda message: record_hub(cast(CollectionChangedMessage[_Item], message))
+    )
     sut.append(_item("outer"))
 
     assert order.index("local:outer") < order.index("hub:outer")

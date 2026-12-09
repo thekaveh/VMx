@@ -29,7 +29,7 @@ def _leaf(name: str) -> ComponentVM:
 def _owned(name: str) -> tuple[ComponentVM, CompositeVM[ComponentVM]]:
     component = _leaf(name)
     owner: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("owner")
         .services(HUB, DISPATCHER)
         .children(lambda: [component])
@@ -52,7 +52,7 @@ def test_refused_construct_disposes_the_unowned_candidates() -> None:
     fresh = _leaf("fresh")
     borrowed, owner = _owned("borrowed")
     aggregate = (
-        AggregateVM2Builder()
+        AggregateVM2Builder[ComponentVM, ComponentVM]()
         .name("aggregate")
         .services(HUB, DISPATCHER)
         .component_1(lambda: fresh)
@@ -86,7 +86,7 @@ def test_refused_reconstruct_disposes_the_fresh_candidates_and_keeps_the_old_slo
         return second if calls[1] == 1 else borrowed
 
     aggregate = (
-        AggregateVM2Builder()
+        AggregateVM2Builder[ComponentVM, ComponentVM]()
         .name("aggregate")
         .services(HUB, DISPATCHER)
         .component_1(factory1)

@@ -702,12 +702,17 @@ async def test_form_034_disposal_during_flight_suppresses_settlement(
 ) -> None:
     persister = GatedPersister()
     resets: list[Model] = []
+
+    def reset_on_approved(model: Model) -> Model:
+        resets.append(model)
+        return Model("")
+
     form = FormVM(
         Model("initial"),
         persister,
         validators={"value": _required},
         # Would change the error map, so a leaked settlement would emit.
-        reset_on_approved=lambda model: (resets.append(model), Model(""))[1],
+        reset_on_approved=reset_on_approved,
     )
     form.set_model(Model("edited"))
     signals = Signals(form)

@@ -16,6 +16,7 @@ import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 import pytest
 
@@ -38,6 +39,7 @@ from vmx.aggregates.builders import (
 )
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
+from vmx.components.protocols import ComponentVMProto
 from vmx.composites.builders import CompositeVMBuilder
 from vmx.forwarding.component import ForwardingComponentVM
 from vmx.lifecycle.exceptions import StatusTransitionError
@@ -60,7 +62,7 @@ def _dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def _child(hub: MessageHub, dispatcher: RxDispatcher, name: str = "child") -> object:
+def _child(hub: MessageHub, dispatcher: RxDispatcher, name: str = "child") -> ComponentVM:
     return ComponentVMBuilder().name(name).services(hub, dispatcher).build()
 
 
@@ -161,16 +163,22 @@ def test_AGG_001_arity1_factory_invoked_on_construct() -> None:
     hub = _hub()
     dispatcher = _dispatcher()
     factory_call_count = 0
-    made: list[object] = []
+    made: list[ComponentVM] = []
 
-    def make_vm1() -> object:
+    def make_vm1() -> ComponentVM:
         nonlocal factory_call_count
         factory_call_count += 1
         child = _child(hub, dispatcher, "vm1")
         made.append(child)
         return child
 
-    agg = AggregateVM1Builder().name("agg1").services(hub, dispatcher).component_1(make_vm1).build()
+    agg = (
+        AggregateVM1Builder[ComponentVM]()
+        .name("agg1")
+        .services(hub, dispatcher)
+        .component_1(make_vm1)
+        .build()
+    )
 
     # Pre-construct: factory must NOT have been called yet (lazy semantics).
     assert agg.component_1 is None, "component_1 must be None before construct()"
@@ -181,7 +189,7 @@ def test_AGG_001_arity1_factory_invoked_on_construct() -> None:
     assert factory_call_count == 1, "Factory must be called exactly once"
     assert len(made) == 1
     assert agg.component_1 is made[0], "component_1 must hold the factory result itself"
-    assert agg.component_1.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
+    assert made[0].status == ConstructionStatus.CONSTRUCTED
 
 
 def test_concurrent_aggregate_reconstruction_reserves_shared_candidate() -> None:
@@ -210,7 +218,11 @@ def test_concurrent_aggregate_reconstruction_reserves_shared_candidate() -> None
             return candidate
 
         vm: AggregateVM1[ComponentVM] = (
-            AggregateVM1Builder().name(name).services(hub, dispatcher).component_1(factory).build()
+            AggregateVM1Builder[ComponentVM]()
+            .name(name)
+            .services(hub, dispatcher)
+            .component_1(factory)
+            .build()
         )
         vm.construct()
         return vm
@@ -251,7 +263,7 @@ def test_AGG_002_arity2_both_reach_constructed() -> None:
     dispatcher = _dispatcher()
 
     agg = (
-        AggregateVM2Builder()
+        AggregateVM2Builder[ComponentVM, ComponentVM]()
         .name("agg2")
         .services(hub, dispatcher)
         .component_1(lambda: _child(hub, dispatcher, "vm1"))
@@ -263,8 +275,8 @@ def test_AGG_002_arity2_both_reach_constructed() -> None:
 
     assert agg.component_1 is not None
     assert agg.component_2 is not None
-    assert agg.component_1.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-    assert agg.component_2.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
+    assert agg.component_1.status == ConstructionStatus.CONSTRUCTED
+    assert agg.component_2.status == ConstructionStatus.CONSTRUCTED
     assert agg.status == ConstructionStatus.CONSTRUCTED
 
 
@@ -290,7 +302,7 @@ def test_AGG_003_arity5_components_constructed_before_parent() -> None:
 
     # Build agg first so we can reference it in the subscription
     agg = (
-        AggregateVM5Builder()
+        AggregateVM5Builder[ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM]()
         .name("agg5")
         .services(hub, dispatcher)
         .component_1(lambda: _child(hub, dispatcher, "c1"))
@@ -319,7 +331,7 @@ def test_AGG_003_arity5_components_constructed_before_parent() -> None:
                 agg.component_5,
             ]:
                 if component is not None:
-                    child_statuses_at_agg_constructed.append(component.status)  # type: ignore[union-attr]
+                    child_statuses_at_agg_constructed.append(component.status)
 
     hub.messages.subscribe(on_message)
 
@@ -352,7 +364,7 @@ def test_AGG_004_component_property_changed_on_construct() -> None:
     dispatcher = _dispatcher()
 
     agg = (
-        AggregateVM3Builder()
+        AggregateVM3Builder[ComponentVM, ComponentVM, ComponentVM]()
         .name("agg3")
         .services(hub, dispatcher)
         .component_1(lambda: _child(hub, dispatcher, "c1"))
@@ -397,7 +409,7 @@ def test_AGG_005_arity2_destruct_waits_for_all_children() -> None:
     dispatcher = _dispatcher()
 
     agg = (
-        AggregateVM2Builder()
+        AggregateVM2Builder[ComponentVM, ComponentVM]()
         .name("agg2")
         .services(hub, dispatcher)
         .component_1(lambda: _child(hub, dispatcher, "vm1"))
@@ -412,8 +424,8 @@ def test_AGG_005_arity2_destruct_waits_for_all_children() -> None:
 
     assert agg.component_1 is not None
     assert agg.component_2 is not None
-    assert agg.component_1.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
-    assert agg.component_2.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
+    assert agg.component_1.status == ConstructionStatus.DESTRUCTED
+    assert agg.component_2.status == ConstructionStatus.DESTRUCTED
     assert agg.status == ConstructionStatus.DESTRUCTED
 
 
@@ -436,7 +448,9 @@ def test_AGG_006_arity6_construct_and_destruct_all_six() -> None:
     dispatcher = _dispatcher()
 
     agg = (
-        AggregateVM6Builder()
+        AggregateVM6Builder[
+            ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM
+        ]()
         .name("agg6")
         .services(hub, dispatcher)
         .component_1(lambda: _child(hub, dispatcher, "c1"))
@@ -456,22 +470,22 @@ def test_AGG_006_arity6_construct_and_destruct_all_six() -> None:
     assert agg.component_4 is not None
     assert agg.component_5 is not None
     assert agg.component_6 is not None
-    assert agg.component_1.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-    assert agg.component_2.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-    assert agg.component_3.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-    assert agg.component_4.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-    assert agg.component_5.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-    assert agg.component_6.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
+    assert agg.component_1.status == ConstructionStatus.CONSTRUCTED
+    assert agg.component_2.status == ConstructionStatus.CONSTRUCTED
+    assert agg.component_3.status == ConstructionStatus.CONSTRUCTED
+    assert agg.component_4.status == ConstructionStatus.CONSTRUCTED
+    assert agg.component_5.status == ConstructionStatus.CONSTRUCTED
+    assert agg.component_6.status == ConstructionStatus.CONSTRUCTED
     assert agg.status == ConstructionStatus.CONSTRUCTED
 
     agg.destruct()
 
-    assert agg.component_1.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
-    assert agg.component_2.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
-    assert agg.component_3.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
-    assert agg.component_4.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
-    assert agg.component_5.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
-    assert agg.component_6.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
+    assert agg.component_1.status == ConstructionStatus.DESTRUCTED
+    assert agg.component_2.status == ConstructionStatus.DESTRUCTED
+    assert agg.component_3.status == ConstructionStatus.DESTRUCTED
+    assert agg.component_4.status == ConstructionStatus.DESTRUCTED
+    assert agg.component_5.status == ConstructionStatus.DESTRUCTED
+    assert agg.component_6.status == ConstructionStatus.DESTRUCTED
     assert agg.status == ConstructionStatus.DESTRUCTED
 
 
@@ -480,7 +494,7 @@ def test_aggregate_rejects_owned_factory_result_without_mutation() -> None:
     dispatcher = _dispatcher()
     child = _child(hub, dispatcher)
     composite = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite")
         .services(hub, dispatcher)
         .children(lambda: [child])
@@ -488,7 +502,7 @@ def test_aggregate_rejects_owned_factory_result_without_mutation() -> None:
     )
     composite.construct()
     aggregate = (
-        AggregateVM1Builder()
+        AggregateVM1Builder[ComponentVM]()
         .name("aggregate")
         .services(hub, dispatcher)
         .component_1(lambda: child)
@@ -507,7 +521,7 @@ def test_aggregate_reconstruct_rejects_reentrant_attachment_of_reserved_candidat
     dispatcher = _dispatcher()
     candidate = ComponentVM(name="candidate", hint="", hub=hub, dispatcher=dispatcher)
     destination = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("destination")
         .services(hub, dispatcher)
         .children(lambda: ())
@@ -536,7 +550,7 @@ def test_aggregate_reconstruct_rejects_reentrant_attachment_of_reserved_candidat
         return candidate
 
     aggregate = (
-        AggregateVM1Builder()
+        AggregateVM1Builder[ComponentVM]()
         .name("aggregate")
         .services(hub, dispatcher)
         .component_1(factory)
@@ -590,7 +604,7 @@ def test_aggregate_reconstruct_aborts_when_previous_disposal_disposes_parent(
 
     if arity == 1:
         aggregate = (
-            AggregateVM1Builder()
+            AggregateVM1Builder[ComponentVM]()
             .name("aggregate")
             .services(hub, dispatcher)
             .component_1(first_factory)
@@ -598,7 +612,7 @@ def test_aggregate_reconstruct_aborts_when_previous_disposal_disposes_parent(
         )
     else:
         aggregate = (
-            AggregateVM2Builder()
+            AggregateVM2Builder[ComponentVM, ComponentVM]()
             .name("aggregate")
             .services(hub, dispatcher)
             .component_1(first_factory)
@@ -679,7 +693,7 @@ def test_aggregate_reconstruct_cleans_all_slots_and_candidates_after_disposal_fa
         return previous2 if calls[1] == 1 else candidate2
 
     aggregate = (
-        AggregateVM2Builder()
+        AggregateVM2Builder[ComponentVM, ComponentVM]()
         .name("aggregate")
         .services(hub, dispatcher)
         .component_1(factory1)
@@ -709,10 +723,10 @@ def test_aggregate_reconstruct_cleans_all_slots_and_candidates_after_disposal_fa
 
 def test_aggregate_rejects_forwarding_aliases_of_one_canonical_component() -> None:
     inner = ComponentVMBuilder().name("inner").with_null_services().build()
-    first = ForwardingComponentVM(inner)
-    second = ForwardingComponentVM(inner)
+    first: ForwardingComponentVM[Any] = ForwardingComponentVM(inner)  # type: ignore[arg-type]
+    second: ForwardingComponentVM[Any] = ForwardingComponentVM(inner)  # type: ignore[arg-type]
     aggregate = (
-        AggregateVM2Builder()
+        AggregateVM2Builder[ComponentVMProto, ComponentVMProto]()
         .name("aggregate")
         .services(inner.hub, RxDispatcher.immediate())
         .component_1(lambda: first)
@@ -733,7 +747,7 @@ def test_aggregate_reconstruct_rejects_current_slot_without_disposing_it() -> No
     dispatcher = _dispatcher()
     child = _child(hub, dispatcher)
     aggregate = (
-        AggregateVM1Builder()
+        AggregateVM1Builder[ComponentVM]()
         .name("aggregate")
         .services(hub, dispatcher)
         .component_1(lambda: child)
@@ -745,14 +759,14 @@ def test_aggregate_reconstruct_rejects_current_slot_without_disposing_it() -> No
         aggregate.reconstruct()
 
     assert aggregate.component_1 is child
-    assert child.status is ConstructionStatus.DESTRUCTED  # type: ignore[attr-defined]
-    assert child._ownership_parent is not None  # type: ignore[attr-defined]
+    assert child.status is ConstructionStatus.DESTRUCTED
+    assert child._ownership_parent is not None
 
 
 def test_aggregate_rejects_forwarding_alias_of_owned_component() -> None:
     inner = ComponentVMBuilder().name("inner").with_null_services().build()
     composite = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite")
         .services(inner.hub, RxDispatcher.immediate())
         .children(lambda: (inner,))
@@ -760,10 +774,10 @@ def test_aggregate_rejects_forwarding_alias_of_owned_component() -> None:
     )
     composite.construct()
     aggregate = (
-        AggregateVM1Builder()
+        AggregateVM1Builder[ComponentVMProto]()
         .name("aggregate")
         .services(inner.hub, RxDispatcher.immediate())
-        .component_1(lambda: ForwardingComponentVM(inner))
+        .component_1(lambda: ForwardingComponentVM(inner))  # type: ignore[arg-type]
         .build()
     )
 
@@ -779,7 +793,7 @@ def test_fixed_aggregate_slot_cannot_transfer_to_mutable_parent() -> None:
     dispatcher = _dispatcher()
     child = _child(hub, dispatcher)
     aggregate = (
-        AggregateVM1Builder()
+        AggregateVM1Builder[ComponentVM]()
         .name("aggregate")
         .services(hub, dispatcher)
         .component_1(lambda: child)
@@ -787,7 +801,7 @@ def test_fixed_aggregate_slot_cannot_transfer_to_mutable_parent() -> None:
     )
     aggregate.construct()
     composite = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite")
         .services(hub, dispatcher)
         .children(lambda: ())
@@ -818,7 +832,7 @@ _BUILDERS = {
 }
 
 
-def _build_aggregate(arity: int, hub: MessageHub, dispatcher: RxDispatcher) -> object:
+def _build_aggregate(arity: int, hub: MessageHub, dispatcher: RxDispatcher) -> Any:
     # AggregateVMBuilderN is immutable — every setter returns a new builder, so
     # the chained result must be reassigned each iteration.
     builder = _BUILDERS[arity]().name(f"agg{arity}").services(hub, dispatcher)
@@ -850,9 +864,9 @@ def test_LIFE_013_aggregate_dispose_children_before_parent(arity: int) -> None:
     )
 
     agg = _build_aggregate(arity, hub, dispatcher)
-    agg.construct()  # type: ignore[attr-defined]
+    agg.construct()
 
-    agg.dispose()  # type: ignore[attr-defined]
+    agg.dispose()
 
     for n in range(1, arity + 1):
         assert f"c{n}" in disposal_order, f"slot c{n} must reach Disposed"
@@ -1080,10 +1094,10 @@ def test_LIFE_015_construct_before_the_slot_cascade_starts_is_disposed_whole(
     release_cascade = threading.Event()
     start_cascade = aggregate._dispose_with_children_from
 
-    def paused(children: Callable[[], tuple[object, ...]]) -> None:
+    def paused(children: Callable[[], tuple[ComponentVM, ...]]) -> None:
         cascade_reached.set()
         assert wait_event(release_cascade)
-        start_cascade(children)  # type: ignore[arg-type]
+        start_cascade(children)
 
     monkeypatch.setattr(aggregate, "_dispose_with_children_from", paused)
     disposer = threading.Thread(target=aggregate.dispose, daemon=True)

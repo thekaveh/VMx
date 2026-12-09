@@ -46,7 +46,8 @@ def _hub_log(hub: MessageHub[Any], *containers: Any) -> list[tuple[str, str]]:
         if not isinstance(message, CollectionChangedMessage):
             return
         for container in containers:
-            if message.sender is container:
+            owner: Any = container
+            if message.sender is owner:
                 log.append((container.name, message.action))
 
     hub.messages.subscribe(record)

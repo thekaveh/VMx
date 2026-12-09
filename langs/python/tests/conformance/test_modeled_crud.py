@@ -6,6 +6,7 @@ Per spec/06-composite-vm.md §Modeled CRUD commands and ADR-0016.
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 import pytest
 
@@ -135,6 +136,7 @@ def test_COMP_024_delete_confirm_gate() -> None:
         delete_current=log.append,
         confirm_delete=_yes,
     )
+    assert isinstance(crud_yes.delete_current_command, ConfirmationDecoratorCommand)
     asyncio.run(crud_yes.delete_current_command.execute_async())
     assert log == [vm1]
 
@@ -153,10 +155,10 @@ async def test_COMP_056_selection_change_while_confirming_skips_the_action(opera
         asked.append(selection["current"])
         return await gate
 
-    confirm_kwargs = (
+    confirm_kwargs: dict[str, Any] = (
         {"confirm_update": confirm} if operation == "update" else {"confirm_delete": confirm}
     )
-    crud = ModeledCrudCommands(
+    crud: ModeledCrudCommands[object, object] = ModeledCrudCommands(
         current=lambda: selection["current"],
         create_new=lambda: None,
         update_current=acted.append,
@@ -164,6 +166,7 @@ async def test_COMP_056_selection_change_while_confirming_skips_the_action(opera
         **confirm_kwargs,
     )
     command = crud.update_current_command if operation == "update" else crud.delete_current_command
+    assert isinstance(command, ConfirmationDecoratorCommand)
 
     task = asyncio.create_task(command.execute_async())
     await asyncio.sleep(0)

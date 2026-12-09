@@ -203,12 +203,12 @@ def test_COL_021_composition_with_searchable_state() -> None:
 
     # Track the current filtered snapshot
     filtered_snapshot: list[str] = []
-    searchable.filtered.subscribe(
-        on_next=lambda snap: (
-            (filtered_snapshot.__class__ and filtered_snapshot.clear())
-            or filtered_snapshot.extend(snap)
-        )
-    )
+
+    def track_snapshot(snap: list[str]) -> None:
+        filtered_snapshot.clear()
+        filtered_snapshot.extend(snap)
+
+    searchable.filtered.subscribe(on_next=track_snapshot)
 
     # Force initial emission (debounce=0 with synchronous scheduler may need a trigger)
     searchable.search()

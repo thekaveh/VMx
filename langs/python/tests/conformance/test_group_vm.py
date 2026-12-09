@@ -39,7 +39,7 @@ def _dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def _make_child(name: str = "child") -> object:
+def _make_child(name: str = "child") -> ComponentVM:
     h = _hub()
     d = _dispatcher()
     return ComponentVMBuilder().name(name).services(h, d).build()
@@ -48,10 +48,12 @@ def _make_child(name: str = "child") -> object:
 def _make_group(
     name: str = "grp",
     hub: MessageHub | None = None,
-) -> tuple[GroupVM[object], MessageHub]:
+) -> tuple[GroupVM[ComponentVM], MessageHub]:
     h = hub if hub is not None else _hub()
     d = _dispatcher()
-    grp: GroupVM[object] = GroupVMBuilder().name(name).services(h, d).children(lambda: ()).build()
+    grp: GroupVM[ComponentVM] = (
+        GroupVMBuilder[ComponentVM]().name(name).services(h, d).children(lambda: ()).build()
+    )
     return grp, h
 
 
@@ -129,8 +131,8 @@ def test_GRP_011_group_children_are_not_selectable() -> None:
     h = _hub()
     d = _dispatcher()
     child = ComponentVMBuilder().name("child").services(h, d).build()
-    grp: GroupVM[object] = (
-        GroupVMBuilder().name("g").services(h, d).children(lambda: (child,)).build()
+    grp: GroupVM[ComponentVM] = (
+        GroupVMBuilder[ComponentVM]().name("g").services(h, d).children(lambda: (child,)).build()
     )
 
     grp.construct()
@@ -166,8 +168,8 @@ def test_GRP_003_construct_waits_for_all_children() -> None:
         f"Group status expected Constructed, got {grp.status}"
     )
     for i, child in enumerate(children):
-        assert child.status == ConstructionStatus.CONSTRUCTED, (  # type: ignore[union-attr]
-            f"Child {i} expected Constructed, got {child.status}"  # type: ignore[union-attr]
+        assert child.status == ConstructionStatus.CONSTRUCTED, (
+            f"Child {i} expected Constructed, got {child.status}"
         )
 
 
@@ -192,8 +194,8 @@ def test_GRP_004_destruct_waits_for_all_children() -> None:
         f"Group status expected Destructed, got {grp.status}"
     )
     for i, child in enumerate(children):
-        assert child.status == ConstructionStatus.DESTRUCTED, (  # type: ignore[union-attr]
-            f"Child {i} expected Destructed, got {child.status}"  # type: ignore[union-attr]
+        assert child.status == ConstructionStatus.DESTRUCTED, (
+            f"Child {i} expected Destructed, got {child.status}"
         )
 
 
@@ -207,8 +209,8 @@ def test_GRP_005_auto_construct_on_add() -> None:
     """GRP-005: child added after Constructed reaches Constructed before the event fires."""
     h = _hub()
     d = _dispatcher()
-    grp: GroupVM[object] = (
-        GroupVMBuilder()
+    grp: GroupVM[ComponentVM] = (
+        GroupVMBuilder[ComponentVM]()
         .name("grp")
         .services(h, d)
         .auto_construct_on_add(True)
@@ -218,16 +220,14 @@ def test_GRP_005_auto_construct_on_add() -> None:
     grp.construct()
 
     child = _make_child("late")
-    assert child.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
+    assert child.status == ConstructionStatus.DESTRUCTED
 
     seen: list[tuple[CollectionChangedEvent, ConstructionStatus]] = []
-    grp.on_collection_changed.subscribe(
-        lambda e: seen.append((e, child.status))  # type: ignore[arg-type, union-attr]
-    )
+    grp.on_collection_changed.subscribe(lambda e: seen.append((e, child.status)))
 
     grp.add(child)
 
-    assert child.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
+    assert child.status == ConstructionStatus.CONSTRUCTED
     assert len(seen) == 1
     evt, status_at_event = seen[0]
     assert evt.action == "add"
@@ -306,7 +306,7 @@ def test_LIFE_015_child_cascade_waits_for_admitted_group_hook() -> None:
     constructed: list[str] = []
     hub.messages.subscribe(
         lambda m: (
-            constructed.append(m.sender.name)
+            constructed.append(m.sender_name)
             if isinstance(m, ConstructionStatusChangedMessage)
             and m.status is ConstructionStatus.CONSTRUCTED
             else None
@@ -368,12 +368,12 @@ def test_LIFE_015_deferred_group_dispose_in_hook_refuses_population_attach() -> 
     factory_calls: list[str] = []
     notifications: list[CollectionChangedEvent] = []
     construct_errors: list[BaseException] = []
-    holder: list[GroupVM[object]] = []
+    holder: list[GroupVM[ComponentVM]] = []
 
     def hook() -> None:
         holder[0].dispose()
 
-    def children() -> tuple[object, ...]:
+    def children() -> tuple[ComponentVM, ...]:
         factory_calls.append("factory")
         return (_make_child("late"),)
 
@@ -387,8 +387,8 @@ def test_LIFE_015_deferred_group_dispose_in_hook_refuses_population_attach() -> 
         except BaseException as error:
             construct_errors.append(error)
 
-    grp: GroupVM[object] = (
-        GroupVMBuilder()
+    grp: GroupVM[ComponentVM] = (
+        GroupVMBuilder[ComponentVM]()
         .name("grp")
         .services(_hub(), _dispatcher())
         .on_construct(hook)

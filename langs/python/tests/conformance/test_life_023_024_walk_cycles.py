@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from vmx import ComponentVM, ConstructionStatus, GroupVM, MessageHub, RxDispatcher
+from vmx.components.base import _ComponentVMBase
 
 
 class _Walker(ComponentVM):
@@ -21,7 +22,7 @@ class _Walker(ComponentVM):
 
     def __init__(self, name: str, hub: MessageHub[Any], dispatcher: RxDispatcher) -> None:
         super().__init__(name=name, hub=hub, dispatcher=dispatcher)
-        self.walk_list: list[ComponentVM] = []
+        self.walk_list: list[_ComponentVMBase] = []
         self.hook_runs = 0
 
     def _on_construct(self) -> None:

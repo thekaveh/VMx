@@ -57,7 +57,7 @@ def test_COMP_050_disposing_the_current_child_clears_current() -> None:
     b = _child(hub, dispatcher, "b")
     changes: list[ComponentVM | None] = []
     p: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("p")
         .services(hub, dispatcher)
         .children(lambda: [a, b])
@@ -125,7 +125,7 @@ def test_COMP_051_selection_while_destructing_changes_nothing() -> None:
     b = _child(hub, dispatcher, "b", on_destruct=b_destruct)
     c = _child(hub, dispatcher, "c")
     p: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("p")
         .services(hub, dispatcher)
         .children(lambda: [a, b, c])
@@ -188,7 +188,7 @@ def test_COMP_052_refused_child_select_and_deselect_change_nothing() -> None:
     c = _child(hub, dispatcher, "c")
     d = _child(hub, dispatcher, "d", on_construct=lambda: _attempt(errors, a.select))
     p: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("p")
         .services(hub, dispatcher)
         .auto_construct_on_add(True)

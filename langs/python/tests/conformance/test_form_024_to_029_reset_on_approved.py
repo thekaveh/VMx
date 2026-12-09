@@ -30,13 +30,16 @@ async def test_form_024_reset_order_and_approved_payload() -> None:
     async def persist(model: Model) -> None:
         order.append(f"persist:{model.value}")
 
+    def reset(model: Model) -> Model:
+        order.append(f"reset:{model.value}")
+        return Model(f"reset:{model.value}")
+
     form = (
-        FormVM.builder()
+        FormVM[Model]
+        .builder()
         .initial(Model("initial"))
         .persister(persist)
-        .reset_on_approved(
-            lambda model: (order.append(f"reset:{model.value}"), Model(f"reset:{model.value}"))[1]
-        )
+        .reset_on_approved(reset)
         .build()
     )
 
@@ -63,7 +66,8 @@ async def test_form_025_snapshot_validation_and_strict_integration() -> None:
         return Model(model.value, list(model.nested or []))
 
     form = (
-        FormVM.builder()
+        FormVM[Model]
+        .builder()
         .initial(Model("initial"))
         .persister(_noop)
         .strict(True)
@@ -101,7 +105,8 @@ async def test_form_026_reset_failure_is_atomic_and_singly_observed() -> None:
         raise boom
 
     direct = (
-        FormVM.builder()
+        FormVM[Model]
+        .builder()
         .initial(Model("initial"))
         .persister(persist)
         .reset_on_approved(fail)
@@ -123,7 +128,12 @@ async def test_form_026_reset_failure_is_atomic_and_singly_observed() -> None:
 
     command_errors: list[BaseException] = []
     command = (
-        FormVM.builder().initial(Model("initial")).persister(_noop).reset_on_approved(fail).build()
+        FormVM[Model]
+        .builder()
+        .initial(Model("initial"))
+        .persister(_noop)
+        .reset_on_approved(fail)
+        .build()
     )
     command.set_model(Model("edited"))
     observed = asyncio.Event()
@@ -148,7 +158,8 @@ async def test_form_027_reset_skipped_without_successful_approval() -> None:
         return model
 
     invalid = (
-        FormVM.builder()
+        FormVM[Model]
+        .builder()
         .initial(Model(""))
         .persister(_noop)
         .validator("value", lambda model: "required" if not model.value else None)
@@ -161,7 +172,12 @@ async def test_form_027_reset_skipped_without_successful_approval() -> None:
         raise RuntimeError("persist failed")
 
     failed = (
-        FormVM.builder().initial(Model("initial")).persister(fail).reset_on_approved(reset).build()
+        FormVM[Model]
+        .builder()
+        .initial(Model("initial"))
+        .persister(fail)
+        .reset_on_approved(reset)
+        .build()
     )
     with pytest.raises(RuntimeError):
         await failed.approve_async()
@@ -170,7 +186,8 @@ async def test_form_027_reset_skipped_without_successful_approval() -> None:
         raise asyncio.CancelledError
 
     cancelled = (
-        FormVM.builder()
+        FormVM[Model]
+        .builder()
         .initial(Model("initial"))
         .persister(cancel)
         .reset_on_approved(reset)
@@ -180,7 +197,12 @@ async def test_form_027_reset_skipped_without_successful_approval() -> None:
         await cancelled.approve_async()
 
     denied = (
-        FormVM.builder().initial(Model("initial")).persister(_noop).reset_on_approved(reset).build()
+        FormVM[Model]
+        .builder()
+        .initial(Model("initial"))
+        .persister(_noop)
+        .reset_on_approved(reset)
+        .build()
     )
     denied.set_model(Model("edited"))
     denied.deny_command.execute()
@@ -197,11 +219,16 @@ async def test_form_028_disposal_during_persistence_suppresses_reset() -> None:
     async def persist(_: Model) -> None:
         await gate.wait()
 
+    def reset(model: Model) -> Model:
+        reset_inputs.append(model)
+        return model
+
     form = (
-        FormVM.builder()
+        FormVM[Model]
+        .builder()
         .initial(Model("initial"))
         .persister(persist)
-        .reset_on_approved(lambda model: (reset_inputs.append(model), model)[1])
+        .reset_on_approved(reset)
         .build()
     )
     form.set_model(Model("edited"))
@@ -230,13 +257,16 @@ async def test_form_029_reset_wins_racing_model_mutation() -> None:
         persisted.append(model)
         await gate.wait()
 
+    def reset(model: Model) -> Model:
+        reset_inputs.append(model)
+        return Model(f"reset:{model.value}")
+
     form = (
-        FormVM.builder()
+        FormVM[Model]
+        .builder()
         .initial(Model("initial"))
         .persister(persist)
-        .reset_on_approved(
-            lambda model: (reset_inputs.append(model), Model(f"reset:{model.value}"))[1]
-        )
+        .reset_on_approved(reset)
         .build()
     )
     form.on_approved.subscribe(approved.append)
