@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { IAsyncCommand } from "@thekaveh/vmx";
+import { ConstructionStatus, type IAsyncCommand } from "@thekaveh/vmx";
 import {
   type Notification,
   NotificationHub,
@@ -10,6 +10,7 @@ import { InMemoryNoteRepository } from "../../src/models/inMemoryRepository.js";
 import type { NoteModel } from "../../src/models/noteModel.js";
 import { buildSeed } from "../../src/models/seed.js";
 import { NullDialogService } from "../../src/viewmodels/dialogService.js";
+import { ThemeVM } from "../../src/viewmodels/themeVM.js";
 import { WorkspaceVM } from "../../src/viewmodels/workspaceVM.js";
 
 declare const process: {
@@ -728,6 +729,44 @@ describe("WorkspaceVM save order", () => {
     expect(row?.title).toBe("Older title");
     // The failed save keeps its unsaved edits in the editor.
     expect(form.draft.title).toBe("Newer title");
+    ws.dispose();
+  });
+});
+
+/** A theme seam whose construct hook fails, so the root's construct cascade fails. */
+class FailingThemeVM extends ThemeVM {
+  protected override _onConstruct(): void {
+    throw new Error("theme failed to construct");
+  }
+}
+
+describe("WorkspaceVM root lifecycle", () => {
+  it("the root status follows construct, destruct and dispose", () => {
+    const ws = makeWorkspace();
+    expect(ws.status).toBe(ConstructionStatus.Destructed);
+    ws.construct();
+    expect(ws.status).toBe(ConstructionStatus.Constructed);
+    ws.destruct();
+    expect(ws.status).toBe(ConstructionStatus.Destructed);
+    ws.dispose();
+    expect(ws.status).toBe(ConstructionStatus.Disposed);
+  });
+
+  it("a member that fails to construct leaves the root Destructed", () => {
+    const repo = new InMemoryNoteRepository(buildSeed(), {
+      loadAllDelayMs: 0,
+      loadNotesDelayMs: 0,
+    });
+    const ws = WorkspaceVM.builder()
+      .repository(repo)
+      .dialogService(NullDialogService.INSTANCE)
+      .themeFactory(
+        (hub, dispatcher) =>
+          new FailingThemeVM({ name: "theme", hint: "", hub, dispatcher }),
+      )
+      .build();
+    expect(() => ws.construct()).toThrow("theme failed to construct");
+    expect(ws.status).toBe(ConstructionStatus.Destructed);
     ws.dispose();
   });
 });
