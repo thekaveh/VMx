@@ -91,6 +91,15 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
         recompute()
     }
 
+    /// Runs the current predicate again over the current source children and
+    /// reconciles `current` by the cursor policy, as `setPredicate(_:)` does.
+    /// Use it when the predicate reads state outside the source, such as a
+    /// search term. It publishes one reset and one `changed`. A disposed
+    /// projection changes nothing (spec/06 §9, ADR-0307).
+    public func refresh() {
+        recompute()
+    }
+
     /// Sets the comparer that orders the visible items, or clears it with `nil`.
     /// Either change recomputes the projection once (spec/06 §9, ADR-0306).
     public func setOrder(_ areInIncreasingOrder: ((Child, Child) -> Bool)?) {
