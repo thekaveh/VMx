@@ -482,7 +482,8 @@ pager.refreshCommand.errors.subscribe(notify);
 An awaited `executeAsync()` rejects instead. A failed operation still
 supersedes an older load or refresh that is in progress. Unlike
 `AsyncResourceVM`, the composition has no Error state to show. In Rust the
-fetch function returns a page and cannot fail.
+fetch function returns `VmxResult`; an `Err` takes the same route, and `refresh()`
+and `load_next()` return it.
 
 ## 6.7.12. Change Set
 

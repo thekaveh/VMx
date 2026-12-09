@@ -1223,6 +1223,9 @@ then re-signal both commands' `CanExecuteChanged`. A refresh that replaces the a
 load that appends items, publishes one `Reset` before that same sequence. A
 fetch or equality hook that fails leaves `Items`, `CurrentToken`, and `HasMore`
 unchanged, publishes nothing, and surfaces the failure through the command.
+A Rust loader returns `VmxResult<(Vec<T>, Option<Token>)>`; `refresh()` and
+`load_next()` return the failure, and a loader panic resumes on their caller
+(ADR-0321).
 These notifications run where the fetch completes. The composition does not
 marshal them to the caller's thread (chapter 11 §3.1, ADR-0195).
 
@@ -1355,20 +1358,20 @@ Chapter 12 §24 holds the `COL` IDs, §31 the `AGCH` IDs, and §30 the `DISP` ID
 The table maps each ID to the rules of this chapter, and chapter 12 states the
 behavior of each ID.
 
-| IDs                                                                                    | Rules                                                                                                  |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `COL-001`..`COL-004`, `COL-048`..`COL-055`                                             | §2.1–§2.6 serviced observable collections (ADR-0024, ADR-0096, ADR-0097)                               |
-| `COL-056`..`COL-064`                                                                   | §2.7–§2.14 keyed serviced collection (ADR-0097, ADR-0214)                                              |
-| `COL-005`..`COL-009`, `COL-023`, `COL-040`..`COL-047`, `COL-093`                       | §3 `ObservableList<T>` (ADR-0026, ADR-0089)                                                            |
-| `COL-082`..`COL-083`                                                                   | §3 `ObservableList<T>` collection-changed stream and its failing-subscriber rule (ADR-0304)            |
-| `COL-010`..`COL-015`, `COL-022`, `COL-067`, `COL-068`, `COL-070`, `COL-071`            | §4 `ObservableDictionary` (ADR-0025, ADR-0177, ADR-0214)                                               |
-| `COL-016`..`COL-021`, `COL-031`, `COL-074`, `COL-076`, `COL-084`..`COL-087`            | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251, ADR-0271, ADR-0305, ADR-0308)                          |
-| `COL-024`..`COL-030`, `COL-065`, `COL-075`, `COL-077`, `COL-078`, `COL-079`..`COL-081` | §6 `TokenPagedComposition<TVM, TToken>` (ADR-0069, ADR-0202, ADR-0261, ADR-0273, ADR-0287, ADR-0301)   |
-| `COL-032`..`COL-039`                                                                   | chapter 01 §1.4 shared `Move` (ADR-0085)                                                               |
-| `COL-066`, `COL-069`, `COL-072`, `COL-073`                                             | §2, §3, §4 and §6.2 failing subscribers (ADR-0171, ADR-0191, ADR-0220, ADR-0239)                       |
-| `COL-088`..`COL-092`                                                                   | §10 `ChangeSet<TKey>` (ADR-0309)                                                                       |
-| `AGCH-001`..`AGCH-012`                                                                 | §9 dynamic aggregate change stream (ADR-0098, ADR-0192, ADR-0214)                                      |
-| `DISP-006`                                                                             | §2.6, §5.6 and §6 repeated disposal of the collection, paging, batch, aggregate and projection helpers |
+| IDs                                                                                               | Rules                                                                                                          |
+| ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `COL-001`..`COL-004`, `COL-048`..`COL-055`                                                        | §2.1–§2.6 serviced observable collections (ADR-0024, ADR-0096, ADR-0097)                                       |
+| `COL-056`..`COL-064`                                                                              | §2.7–§2.14 keyed serviced collection (ADR-0097, ADR-0214)                                                      |
+| `COL-005`..`COL-009`, `COL-023`, `COL-040`..`COL-047`, `COL-093`                                  | §3 `ObservableList<T>` (ADR-0026, ADR-0089)                                                                    |
+| `COL-082`..`COL-083`                                                                              | §3 `ObservableList<T>` collection-changed stream and its failing-subscriber rule (ADR-0304)                    |
+| `COL-010`..`COL-015`, `COL-022`, `COL-067`, `COL-068`, `COL-070`, `COL-071`                       | §4 `ObservableDictionary` (ADR-0025, ADR-0177, ADR-0214)                                                       |
+| `COL-016`..`COL-021`, `COL-031`, `COL-074`, `COL-076`, `COL-084`..`COL-087`                       | §5 `PagedComposition<TVM>` (ADR-0023, ADR-0251, ADR-0271, ADR-0305, ADR-0308)                                  |
+| `COL-024`..`COL-030`, `COL-065`, `COL-075`, `COL-077`, `COL-078`, `COL-079`..`COL-081`, `COL-094` | §6 `TokenPagedComposition<TVM, TToken>` (ADR-0069, ADR-0202, ADR-0261, ADR-0273, ADR-0287, ADR-0301, ADR-0321) |
+| `COL-032`..`COL-039`                                                                              | chapter 01 §1.4 shared `Move` (ADR-0085)                                                                       |
+| `COL-066`, `COL-069`, `COL-072`, `COL-073`                                                        | §2, §3, §4 and §6.2 failing subscribers (ADR-0171, ADR-0191, ADR-0220, ADR-0239)                               |
+| `COL-088`..`COL-092`                                                                              | §10 `ChangeSet<TKey>` (ADR-0309)                                                                               |
+| `AGCH-001`..`AGCH-012`                                                                            | §9 dynamic aggregate change stream (ADR-0098, ADR-0192, ADR-0214)                                              |
+| `DISP-006`                                                                                        | §2.6, §5.6 and §6 repeated disposal of the collection, paging, batch, aggregate and projection helpers         |
 
 ## 9. Dynamic aggregate change stream
 

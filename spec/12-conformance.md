@@ -4329,6 +4329,21 @@ failure
 
 > Spec: `21-collections.md` §6.2 and §8, ADR-0261.
 
+### COL-094 — a failed fetch changes nothing and reaches the caller
+
+**Given** a token pager with one loaded page and token `t1`
+**When** the next fetch fails, through the load command and through the refresh
+command
+**Then** `Items`, `CurrentToken` and `HasMore` are unchanged, and the pager
+publishes no message
+**And** the failure reaches the command's error route: C#, Python and
+TypeScript reject the awaited execute; Swift's throwing execute throws; Rust's
+`execute_async()` joins `Err`, `execute()` sends it once to `error_stream()`,
+and `refresh()` and `load_next()` return it
+**And** a later successful load commits normally
+
+> Spec: `21-collections.md` §6.2, ADR-0321.
+
 ### COL-077 — a token pager never disposes the items it holds or drops
 
 **Given** a `TokenPagedComposition` with auto-construct-on-add enabled that
