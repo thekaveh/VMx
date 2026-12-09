@@ -3,8 +3,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::time::{Duration, Instant};
 use vmx::{
-    AggregateVm2, ComponentVm, CompositeVm, ConstructionStatus, ConstructionStatusChangedMessage,
-    GroupVm, ManualDispatcher, Message, MessageHub, NullDispatcher, ParentHandle, VmNode, VmxError,
+    AggregateVm2, AsyncRelayCommand, ComponentVm, CompositeVm, ConstructionStatus,
+    ConstructionStatusChangedMessage, ExpandableState, GroupVm, ManualDispatcher, Message,
+    MessageHub, NullDispatcher, ParentHandle, VmNode, VmxError,
 };
 
 #[derive(serde::Deserialize)]
@@ -1541,4 +1542,76 @@ fn panicking_child_disposal_does_not_abort_container_cascades() {
     assert!(catch_unwind(AssertUnwindSafe(|| aggregate.dispose())).is_err());
     assert!(later.load(Ordering::SeqCst));
     assert_eq!(aggregate.status(), ConstructionStatus::Disposed);
+}
+
+/// Records the events one late subscriber to a disposed stream observes.
+#[derive(Clone, Default)]
+struct LateSubscriberLog(Arc<Mutex<Vec<&'static str>>>);
+
+impl LateSubscriberLog {
+    fn push(&self, event: &'static str) {
+        self.0.lock().unwrap().push(event);
+    }
+
+    fn events(&self) -> Vec<&'static str> {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn completion(&self) -> impl Fn() + Send + Sync + 'static {
+        let log = self.clone();
+        move || log.push("completed")
+    }
+
+    fn value_of<T>(&self) -> impl Fn(T) + Send + Sync + 'static {
+        let log = self.clone();
+        move |_| log.push("value")
+    }
+
+    fn message(&self) -> impl Fn(&Message) + Send + Sync + 'static {
+        let log = self.clone();
+        move |_| log.push("value")
+    }
+}
+
+/// DISP-015 — a subscription made after disposal receives completion only
+#[test]
+#[allow(deprecated)]
+fn disp_015_late_subscription_to_disposed_streams_receives_completion_only() {
+    let hub = MessageHub::new();
+    let expansion = ExpandableState::new();
+    let command = AsyncRelayCommand::new(|_| Ok(()));
+    hub.dispose();
+    expansion.dispose();
+    command.dispose();
+
+    let messages = LateSubscriberLog::default();
+    let _ = hub.subscribe_with_completion(messages.message(), messages.completion());
+
+    let expanded_changed = LateSubscriberLog::default();
+    let _ = expansion
+        .expanded_changed()
+        .subscribe_with_completion(expanded_changed.message(), expanded_changed.completion());
+
+    let expansion_changes = LateSubscriberLog::default();
+    let _ = expansion.expansion_changes().subscribe_with_completion(
+        expansion_changes.value_of::<bool>(),
+        expansion_changes.completion(),
+    );
+
+    let error_stream = LateSubscriberLog::default();
+    let _ = command.error_stream().subscribe_with_completion(
+        error_stream.value_of::<VmxError>(),
+        error_stream.completion(),
+    );
+
+    let errors = LateSubscriberLog::default();
+    let _ = command
+        .errors()
+        .subscribe_with_completion(errors.message(), errors.completion());
+
+    assert_eq!(messages.events(), ["completed"]);
+    assert_eq!(expanded_changed.events(), ["completed"]);
+    assert_eq!(expansion_changes.events(), ["completed"]);
+    assert_eq!(error_stream.events(), ["completed"]);
+    assert_eq!(errors.events(), ["completed"]);
 }
