@@ -1112,3 +1112,7 @@ and a positive `TickInterval` raises `RemainingTime` and `Opacity` at each decay
 tick; the default is no tick. Chapter 16 §6 states both. ADR-0009 §2.9 records
 the helper visibility of each flavor and the `IsResolved` value of a VM built
 after its notification resolved. The spec version stays at 3.30.0.
+
+v3.30.0 also gives the Rust, C# and Swift hubs a per-hub switch for the
+development drain bound, as Python and TypeScript have (ADR-0317, #2502,
+`HUB-015`). Defaults are unchanged.

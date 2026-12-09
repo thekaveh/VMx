@@ -399,7 +399,11 @@ enable the same guard explicitly with
 unbounded so a production bundle never drops a large finite transaction. In
 Python the bound is off by default. It turns on under `python -X dev`, or with
 `MessageHub(development_diagnostics=True)`. `development_diagnostics=False`
-turns it off even under `-X dev`.
+turns it off even under `-X dev`. C#, Swift and Rust bound a drain in a Debug
+build by default. `new MessageHub(developmentDiagnostics: false)`,
+`MessageHub(developmentDiagnostics: false)` and
+`MessageHub::with_development_diagnostics(false)` turn it off, and `true` turns
+it on in any build.
 
 ### 6.6.7.1. Composing With Collection Batches
 
