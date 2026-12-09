@@ -1,4 +1,3 @@
-using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Runtime.ExceptionServices;
 using VMx.Internal;
@@ -26,7 +25,7 @@ public sealed class DiscriminatorVM<TKey> : IDisposable
     public TKey ActiveKey { get; private set; }
 
     /// <summary>Observable of active-key changes.</summary>
-    public IObservable<TKey> ActiveChanged => _activeChanged.AsObservable();
+    public IObservable<TKey> ActiveChanged => _activeChanged.CompletesAfterDispose();
 
     /// <summary>Number of saved modal frames.</summary>
     public int ModalDepth => _modalStack.Count;

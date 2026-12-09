@@ -1,4 +1,3 @@
-using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Runtime.ExceptionServices;
 using System.Windows.Input;
@@ -310,7 +309,7 @@ public sealed class FormVM<TM> : IDisposable
     /// <summary>
     /// Observable that emits the persisted model value after each successful persist.
     /// </summary>
-    public IObservable<TM> OnApproved => _onApproved.AsObservable();
+    public IObservable<TM> OnApproved => _onApproved.CompletesAfterDispose();
 
     /// <summary>
     /// Observable that surfaces the persister exception when the approve
@@ -321,10 +320,10 @@ public sealed class FormVM<TM> : IDisposable
     /// awaitable <see cref="ApproveAsync"/> path keeps its throw behavior — await
     /// it directly to handle the error inline. Completes on <see cref="Dispose"/>.
     /// </summary>
-    public IObservable<Exception> ApproveErrors => _approveErrors.AsObservable();
+    public IObservable<Exception> ApproveErrors => _approveErrors.CompletesAfterDispose();
 
     /// <summary>Observable that emits when the effective validation error map changes.</summary>
-    public IObservable<IReadOnlyDictionary<string, string>> ErrorsChanged => _errorsChanged.AsObservable();
+    public IObservable<IReadOnlyDictionary<string, string>> ErrorsChanged => _errorsChanged.CompletesAfterDispose();
 
     /// <summary>Returns the current validation error for a field, if any.</summary>
     public string? FieldError(string field)

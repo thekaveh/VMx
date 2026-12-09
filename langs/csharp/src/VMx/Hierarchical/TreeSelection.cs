@@ -74,7 +74,7 @@ public sealed class TreeSelection<TModel, TVM> : IDisposable
         ThrowHelper.ThrowIfNull(root, nameof(root));
         _root = root;
         _currentChanged = new IsolatedObservable<TVM?>(
-            _changes, captureCompletionFailures: true, captureNextFailures: true);
+            _changes.CompletesAfterDispose(), captureCompletionFailures: true, captureNextFailures: true);
     }
 
     /// <summary>

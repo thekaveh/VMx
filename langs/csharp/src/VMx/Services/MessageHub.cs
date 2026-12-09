@@ -471,11 +471,11 @@ public sealed class MessageHub : ITransactionalMessageHub, IDisposable
             {
                 return subject.Subscribe(new IsolatingObserver(observer));
             }
-            catch (ObjectDisposedException error)
+            catch (ObjectDisposedException)
             {
-                // A late subscriber after Dispose gets OnError, as Rx
-                // Observable.Create delivered it, instead of a caller throw.
-                observer.OnError(error);
+                // A late subscriber after Dispose completes only, and the
+                // subscribe call does not raise (spec/01 §4, ADR-0310).
+                observer.OnCompleted();
                 return System.Reactive.Disposables.Disposable.Empty;
             }
         }

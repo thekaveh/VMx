@@ -49,7 +49,7 @@ public sealed class SearchableState<TItem> : ISearchable, IDisposable
         var actualScheduler = scheduler ?? DefaultScheduler.Instance;
 
         _filteredSubject = new BehaviorSubject<IReadOnlyList<TItem>>(ApplyFilter(""));
-        _filtered = new IsolatedObservable<IReadOnlyList<TItem>>(_filteredSubject, captureCompletionFailures: true);
+        _filtered = new IsolatedObservable<IReadOnlyList<TItem>>(_filteredSubject.CompletesAfterDispose(), captureCompletionFailures: true);
 
         // Skip the seeded "" so construction starts no debounce (ADR-0198).
         var termChanges = _termSubject.Skip(1);
