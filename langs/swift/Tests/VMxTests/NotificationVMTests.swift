@@ -1,8 +1,8 @@
 //
-// NotificationVMTests.swift — NOTIF-011..016, NOTIF-018, NOTIF-019, NOTIF-021 and NOTIF-025 conformance.
+// NotificationVMTests.swift — NOTIF-011..016, NOTIF-018, NOTIF-019, NOTIF-021, NOTIF-025 and NOTIF-026 conformance.
 //
 // Claimed IDs: NOTIF-011, NOTIF-012, NOTIF-013, NOTIF-014, NOTIF-015,
-//              NOTIF-016, NOTIF-018, NOTIF-019, NOTIF-021, NOTIF-025.
+//              NOTIF-016, NOTIF-018, NOTIF-019, NOTIF-021, NOTIF-025, NOTIF-026.
 //
 // See spec/16-notifications.md §6-7, ADR-0031, ADR-0197, ADR-0257.
 //
@@ -524,6 +524,54 @@ final class NotificationVMTests: XCTestCase {
         lateVM.dispose()
 
         sinks.removeAll()
+    }
+
+    // MARK: NOTIF-026
+
+    /// NOTIF-026 — a no-expiry NotificationVM never auto-dismisses and keeps full opacity.
+    func testNotif026NoExpiryNeverAutoDismissesAndKeepsFullOpacity() async {
+        // Dismissed: still pending at 120 s, then resolved with the lifespan kept.
+        let scheduler = VirtualTimeScheduler()
+        let hub = NotificationHub()
+        let n = Notif(type: .notification, message: "sticky")
+        let poster = await post(hub, n)
+        let sut = NotificationVM.withoutExpiry(notification: n, hub: hub, scheduler: scheduler)
+
+        scheduler.advance(toSeconds: 120)
+        XCTAssertNil(poster.reaction, "NOTIF-026: the notification is still pending at 120 s")
+        XCTAssertFalse(sut.isResolved, "NOTIF-026: not resolved at 120 s")
+        XCTAssertEqual(sut.remaining, 60, accuracy: 0.001,
+                       "NOTIF-026: remaining equals the 60 s lifespan at 120 s")
+        XCTAssertEqual(sut.opacity, 1.0, accuracy: 0.001,
+                       "NOTIF-026: opacity is 1.0 at 120 s")
+
+        sut.dismissCommand.execute()
+        await fulfillment(of: [poster.resolved], timeout: hangGuard)
+        XCTAssertEqual(poster.reaction, .approve,
+                       "NOTIF-026: the dismissal resolved the hub with .approve")
+        XCTAssertTrue(sut.isResolved, "NOTIF-026: resolved after DismissCommand")
+        XCTAssertEqual(sut.remaining, 60, accuracy: 0.001,
+                       "NOTIF-026: remaining keeps the lifespan after resolution")
+        XCTAssertEqual(sut.opacity, 1.0, accuracy: 0.001,
+                       "NOTIF-026: opacity keeps 1.0 after resolution")
+        sut.dispose()
+
+        // Disposed: pending at 120 s, and opacity stays 1.0 after disposal.
+        let disposedScheduler = VirtualTimeScheduler()
+        let disposedHub = NotificationHub()
+        let disposedNotification = Notif(type: .notification, message: "sticky disposed")
+        let disposedPoster = await post(disposedHub, disposedNotification)
+        let disposedVM = NotificationVM.withoutExpiry(
+            notification: disposedNotification, hub: disposedHub, scheduler: disposedScheduler)
+        disposedVM.dispose()
+        disposedScheduler.advance(toSeconds: 120)
+        XCTAssertNil(disposedPoster.reaction,
+                     "NOTIF-026: disposal leaves the notification pending")
+        XCTAssertEqual(disposedVM.remaining, 60, accuracy: 0.001,
+                       "NOTIF-026: remaining equals the lifespan after disposal")
+        XCTAssertEqual(disposedVM.opacity, 1.0, accuracy: 0.001,
+                       "NOTIF-026: opacity is 1.0 after disposal")
+        disposedHub.dispose()
     }
 
     /// An approved `ConfirmationVM` keeps the opacity it had at approval.

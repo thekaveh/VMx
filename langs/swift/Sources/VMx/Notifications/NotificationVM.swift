@@ -119,6 +119,22 @@ open class NotificationVM {
         if emitsDecayTicks { scheduleDecayTick() }
     }
 
+    /// Builds a notification VM that never auto-dismisses. It arms no lifespan
+    /// timer and no decay tick, its `lifespan` is the 60 s default, and its
+    /// `remaining` equals `lifespan`, so `opacity` is 1.0 at every read, also
+    /// after resolution or disposal. It stays pending until the user or the
+    /// application resolves it (spec/16 §6, NOTIF-026).
+    ///
+    /// - Parameter scheduler: The scheduler the VM is built on. It arms nothing
+    ///   on it, so a test can advance a virtual clock past the lifespan.
+    public static func withoutExpiry<S: NotificationScheduler>(
+        notification: Notification,
+        hub: NotificationHubProtocol,
+        scheduler: S
+    ) -> NotificationVM {
+        NoExpiryNotificationVM(notification: notification, hub: hub, scheduler: scheduler)
+    }
+
     // ── Public properties ───────────────────────────────────────────────────
 
     /// The notification datum consumed by this VM.
@@ -253,4 +269,12 @@ open class NotificationVM {
         raisePropertyChanged("remaining")
         raisePropertyChanged("opacity")
     }
+}
+
+/// The VM behind `NotificationVM.withoutExpiry`: no expiry timer, and a
+/// `remaining` that stays at the lifespan (spec/16 §6, NOTIF-026).
+private final class NoExpiryNotificationVM: NotificationVM {
+    override func armsExpiryTimer() -> Bool { false }
+
+    override public var remaining: TimeInterval { lifespan }
 }
