@@ -657,7 +657,7 @@ fn failing_dismissal_subscriber_does_not_stop_the_next_one() {
     let modal = ModalVm::new("cancel");
     let failing = modal
         .completion()
-        .map(|_: &'static str| -> () { panic!("dismissal subscriber fails") });
+        .map(|_: &'static str| panic!("dismissal subscriber fails"));
     let (deliveries, _signal) = dismissal_signal(&modal);
 
     modal.dismiss("accepted");
