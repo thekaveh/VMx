@@ -17,11 +17,11 @@ from threading import Condition, RLock, get_ident
 from typing import Any, Generic, TypeVar
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._asyncio_runner import ScheduledRun, submit_background
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
 from vmx.commands.relay_command import RelayCommand
@@ -362,7 +362,7 @@ class FormVM(Generic[TM]):
     @property
     def on_approved(self) -> rx.Observable[TM]:
         """Observable that emits the current model after each successful persist."""
-        return self._on_approved.pipe(ops.as_observable())
+        return completes_after_dispose(self._on_approved)
 
     @property
     def approve_errors(self) -> rx.Observable[BaseException]:
@@ -374,12 +374,12 @@ class FormVM(Generic[TM]):
         raising behavior — ``await`` it directly to handle the error inline.
         Completes on :meth:`dispose`.
         """
-        return self._approve_errors.pipe(ops.as_observable())
+        return completes_after_dispose(self._approve_errors)
 
     @property
     def errors_changed(self) -> rx.Observable[dict[str, str]]:
         """Observable that emits when the effective validation error map changes."""
-        return self._errors_changed.pipe(ops.as_observable())
+        return completes_after_dispose(self._errors_changed)
 
     def field_error(self, field: str) -> str | None:
         """Return the current validation error for ``field``, if any."""

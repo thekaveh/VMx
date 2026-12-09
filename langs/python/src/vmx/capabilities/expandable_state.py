@@ -12,6 +12,7 @@ from collections.abc import Callable
 from reactivex import Observable
 
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import FanOutSubject, isolated
 from vmx.capabilities.expansion import (
     ICollapsible,
@@ -44,7 +45,9 @@ class ExpandableState(IExpandable, ICollapsible, IExpansionTogglable):
 
     @property
     def is_expanded_changed(self) -> Observable[bool]:
-        return isolated(self._changes, _logger, "ExpandableState.is_expanded_changed")
+        return isolated(
+            completes_after_dispose(self._changes), _logger, "ExpandableState.is_expanded_changed"
+        )
 
     @property
     def expand_command(self) -> RelayCommand:

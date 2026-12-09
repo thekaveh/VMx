@@ -6,10 +6,10 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import Generic, TypeVar
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import FanOutSubject
 from vmx.collections.collection_changed import CollectionChangedEvent
 from vmx.commands.async_relay_command import AsyncRelayCommand
@@ -90,11 +90,11 @@ class TokenPagedComposition(Generic[TVM, TToken]):
 
     @property
     def on_collection_changed(self) -> rx.Observable[CollectionChangedEvent]:
-        return self._collection_changed.pipe(ops.as_observable())
+        return completes_after_dispose(self._collection_changed)
 
     @property
     def on_property_changed(self) -> rx.Observable[str]:
-        return self._property_changed.pipe(ops.as_observable())
+        return completes_after_dispose(self._property_changed)
 
     async def _load_more(self) -> None:
         # A refresh or another load can commit a terminal token after this

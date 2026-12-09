@@ -17,6 +17,7 @@ from reactivex.internal.exceptions import DisposedException
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx.commands.relay_command import RelayCommand
 from vmx.notifications.notification import Notification
@@ -154,7 +155,7 @@ class NotificationVM:
         and — when a tick interval is configured — ``remaining_time``/``opacity``
         as the notification fades).
         """
-        return self._property_changed_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._property_changed_subject)
 
     @property
     def notification(self) -> Notification:

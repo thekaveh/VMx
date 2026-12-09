@@ -9,11 +9,11 @@ from collections.abc import Callable, Iterator
 from typing import Generic, TypeVar
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
 from vmx._first_failure import first_failure
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import FanOutSubject
 from vmx.collections._delivery import deliver_then_publish, notify_then_raise
 from vmx.collections.observable_list import ObservableList, ReadOnlyObservableList
@@ -100,24 +100,24 @@ class ObservableDictionary(Generic[TKey1, TKey2, TValue]):
     @property
     def on_item_added(self) -> rx.Observable[tuple[TKey1, TKey2, TValue]]:
         """Hot observable: emits ``(key1, key2, value)`` on every insert."""
-        return self._added_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._added_subject)
 
     @property
     def on_item_removed(self) -> rx.Observable[tuple[TKey1, TKey2, TValue]]:
         """Hot observable: emits ``(key1, key2, value)`` on every remove."""
-        return self._removed_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._removed_subject)
 
     @property
     def on_item_replaced(
         self,
     ) -> rx.Observable[tuple[TKey1, TKey2, TValue, TValue]]:
         """Hot observable: emits ``(key1, key2, new_value, old_value)`` on replace."""
-        return self._replaced_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._replaced_subject)
 
     @property
     def on_reset(self) -> rx.Observable[None]:
         """Hot observable: emits ``None`` on :meth:`clear`."""
-        return self._reset_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._reset_subject)
 
     # ── Distinct-key views ────────────────────────────────────────────────────
 

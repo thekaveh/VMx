@@ -14,6 +14,7 @@ from reactivex import Observable
 from reactivex import operators as ops
 
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import FanOutSubject, isolated
 
 _logger = logging.getLogger(__name__)
@@ -59,7 +60,9 @@ class DerivedProperty(Generic[TValue]):
     def value_changed(self) -> Observable[TValue]:
         # A failing subscriber is logged and stays attached; the failure never
         # reaches the source publisher (spec/03 §3.6, ADR-0191).
-        return isolated(self._changes, _logger, "DerivedProperty.value_changed")
+        return isolated(
+            completes_after_dispose(self._changes), _logger, "DerivedProperty.value_changed"
+        )
 
     def can_set(self, value: TValue) -> bool:
         # A disposed property rejects writes (spec/15 §4).

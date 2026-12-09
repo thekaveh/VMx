@@ -14,10 +14,10 @@ from collections.abc import Callable, Iterator, MutableSequence
 from typing import Generic, TypeVar, overload
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.abc import DisposableBase
 from reactivex.subject import Subject
 
+from vmx._late_subscription import completes_after_dispose
 from vmx.collections._delivery import deliver_then_publish
 from vmx.messages.collection_changed import CollectionChangedMessage
 from vmx.services.message_hub import MessageHubProto
@@ -43,7 +43,7 @@ class _ServicedCollectionBase(MutableSequence[T], Generic[T]):
         subscribers can only subscribe — never ``on_next``/``dispose`` the
         internal stream.
         """
-        return self._subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._subject)
 
     def snapshot(self) -> tuple[T, ...]:
         """Return the current ordered membership snapshot."""

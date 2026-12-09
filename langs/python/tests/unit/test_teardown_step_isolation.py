@@ -19,7 +19,6 @@ from typing import Any, NamedTuple
 import pytest
 import reactivex as rx
 from reactivex.disposable import Disposable
-from reactivex.internal.exceptions import DisposedException
 from reactivex.subject import Subject
 from reactivex.testing import TestScheduler
 
@@ -241,6 +240,7 @@ class _Observed(NamedTuple):
     name: str
     build: Callable[[], Any]
     stream: Callable[[Any], rx.Observable[Any]]
+    subject: str  # the backing subject that dispose releases (ADR-0310)
 
 
 def _constructed(container: Any) -> Any:
@@ -284,13 +284,32 @@ def _composite_vm_of() -> Any:
 
 
 _OBSERVED: tuple[_Observed, ...] = (
-    _Observed("ExpandableState", ExpandableState, lambda sut: sut.is_expanded_changed),
-    _Observed("DiscriminatorVM", lambda: DiscriminatorVM("a"), lambda sut: sut.active_changed),
-    _Observed("PagedComposition", _paged_composition, lambda sut: sut.on_property_changed),
+    _Observed("ExpandableState", ExpandableState, lambda sut: sut.is_expanded_changed, "_changes"),
+    _Observed(
+        "DiscriminatorVM",
+        lambda: DiscriminatorVM("a"),
+        lambda sut: sut.active_changed,
+        "_active_changed",
+    ),
+    _Observed(
+        "PagedComposition", _paged_composition, lambda sut: sut.on_property_changed, "_prop_changed"
+    ),
     # #1072: the containers complete and dispose their collection-changed subject.
-    _Observed("CompositeVM", _composite_vm, lambda sut: sut.on_collection_changed),
-    _Observed("GroupVM", _group_vm, lambda sut: sut.on_collection_changed),
-    _Observed("CompositeVMOf", _composite_vm_of, lambda sut: sut.on_collection_changed),
+    _Observed(
+        "CompositeVM",
+        _composite_vm,
+        lambda sut: sut.on_collection_changed,
+        "_collection_changed_subject",
+    ),
+    _Observed(
+        "GroupVM", _group_vm, lambda sut: sut.on_collection_changed, "_collection_changed_subject"
+    ),
+    _Observed(
+        "CompositeVMOf",
+        _composite_vm_of,
+        lambda sut: sut.on_collection_changed,
+        "_collection_changed_subject",
+    ),
 )
 
 
@@ -311,8 +330,7 @@ def test_throwing_completion_observer_does_not_skip_the_subject_dispose(
         sut.dispose()
 
     assert raised.value is boom
-    with pytest.raises(DisposedException):
-        case.stream(sut).subscribe(on_completed=lambda: None)
+    assert getattr(sut, case.subject).is_disposed
     sut.dispose()  # a second dispose stays a no-op
 
 
@@ -354,6 +372,5 @@ def test_paged_composition_disposes_the_subject_when_a_source_subscription_raise
 
     assert raised.value is boom
     assert second_disposed == [True]
-    with pytest.raises(DisposedException):
-        sut.on_property_changed.subscribe(on_completed=lambda: None)
+    assert sut._prop_changed.is_disposed
     sut.dispose()  # a second dispose stays a no-op

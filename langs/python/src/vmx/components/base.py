@@ -22,10 +22,10 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Protocol, TypeVar
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.abc import SchedulerBase
 from reactivex.subject import Subject
 
+from vmx._late_subscription import completes_after_dispose
 from vmx._wait_for_graph import WAITS
 from vmx.commands.relay_command import RelayCommand
 from vmx.lifecycle.exceptions import StatusTransitionError
@@ -746,7 +746,7 @@ class _ComponentVMBase(ABC):
         ``as_observable`` so external subscribers cannot ``on_next``/``dispose``
         the internal stream and corrupt other subscribers.
         """
-        return self._property_changed_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._property_changed_subject)
 
     def _raise_property_changed(self, property_name: str) -> None:
         """Emit *property_name* only on the VM-local property_changed subject."""
