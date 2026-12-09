@@ -23,7 +23,7 @@ fn names(hub: &MessageHub, sender: usize) -> (Names, Subscription) {
     let subscription = hub.subscribe(move |message| {
         if let Message::PropertyChanged(change) = message {
             if change.sender_id == sender {
-                sink.lock().unwrap().push(change.property_name.clone());
+                sink.lock().unwrap().push(change.property_name.to_string());
             }
         }
     });
@@ -274,7 +274,7 @@ fn col_086_page_command_raises_can_execute_changed_only_for_index_or_count_chang
 
     caller.send(Message::Custom {
         sender_id: 0,
-        sender_name: "caller".to_string(),
+        sender_name: "caller".into(),
         name: "unrelated".to_string(),
     });
     assert_eq!(*raised.lock().unwrap(), 0, "the caller's hub never raises");

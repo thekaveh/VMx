@@ -70,7 +70,7 @@ impl Slot {
 fn drainer_message() -> Message {
     Message::Custom {
         sender_id: DRAINER_SENDER,
-        sender_name: "drainer".to_string(),
+        sender_name: "drainer".into(),
         name: "drain".to_string(),
     }
 }

@@ -235,9 +235,9 @@ fn container_collection_messages_carry_the_container_name() {
         .messages()
         .into_iter()
         .filter_map(|message| match message {
-            Message::CollectionChanged(change) => Some(change.sender_name),
+            Message::CollectionChanged(change) => Some(change.sender_name.to_string()),
             Message::PropertyChanged(change) if change.property_name == "Count" => {
-                Some(change.sender_name)
+                Some(change.sender_name.to_string())
             }
             _ => None,
         })

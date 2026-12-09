@@ -1577,7 +1577,7 @@ const CYCLE_BOUND: Duration = Duration::from_secs(3);
 fn cycle_ping() -> Message {
     Message::Custom {
         sender_id: 0,
-        sender_name: "NotificationCycle".to_string(),
+        sender_name: "NotificationCycle".into(),
         name: "ping".to_string(),
     }
 }

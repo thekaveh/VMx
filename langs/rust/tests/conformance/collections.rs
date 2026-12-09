@@ -64,8 +64,8 @@ fn serviced_collection_add_publishes_to_hub() {
         collection_messages(&external_recorder),
         vec![vmx::CollectionChangedMessage {
             sender_id: 1,
-            sender_name: "ServicedObservableCollection".to_string(),
-            property_name: "items".to_string(),
+            sender_name: "ServicedObservableCollection".into(),
+            property_name: "items".into(),
             action: CollectionChangeAction::Add,
             old_index: None,
             new_index: Some(0),
@@ -91,8 +91,8 @@ fn serviced_collection_types_send_their_own_sender_names() {
         collection_messages(&plain_recorder),
         vec![vmx::CollectionChangedMessage {
             sender_id: 3,
-            sender_name: "ServicedObservableCollection".to_string(),
-            property_name: "items".to_string(),
+            sender_name: "ServicedObservableCollection".into(),
+            property_name: "items".into(),
             action: CollectionChangeAction::Add,
             old_index: None,
             new_index: Some(0),
@@ -102,8 +102,8 @@ fn serviced_collection_types_send_their_own_sender_names() {
         collection_messages(&keyed_recorder),
         vec![vmx::CollectionChangedMessage {
             sender_id: 4,
-            sender_name: "KeyedServicedObservableCollection".to_string(),
-            property_name: "items".to_string(),
+            sender_name: "KeyedServicedObservableCollection".into(),
+            property_name: "items".into(),
             action: CollectionChangeAction::Add,
             old_index: None,
             new_index: Some(0),
@@ -126,24 +126,24 @@ fn serviced_collection_publishes_remove_and_replace() {
         vec![
             vmx::CollectionChangedMessage {
                 sender_id: 1,
-                sender_name: "ServicedObservableCollection".to_string(),
-                property_name: "items".to_string(),
+                sender_name: "ServicedObservableCollection".into(),
+                property_name: "items".into(),
                 action: CollectionChangeAction::Add,
                 old_index: None,
                 new_index: Some(0),
             },
             vmx::CollectionChangedMessage {
                 sender_id: 1,
-                sender_name: "ServicedObservableCollection".to_string(),
-                property_name: "items".to_string(),
+                sender_name: "ServicedObservableCollection".into(),
+                property_name: "items".into(),
                 action: CollectionChangeAction::Replace,
                 old_index: Some(0),
                 new_index: Some(0),
             },
             vmx::CollectionChangedMessage {
                 sender_id: 1,
-                sender_name: "ServicedObservableCollection".to_string(),
-                property_name: "items".to_string(),
+                sender_name: "ServicedObservableCollection".into(),
+                property_name: "items".into(),
                 action: CollectionChangeAction::Remove,
                 old_index: Some(0),
                 new_index: None,
@@ -609,7 +609,7 @@ fn serviced_collection_delivery_recovers_after_debug_hub_unwind() {
     let cycle = hub.subscribe(move |_| {
         cycling_hub.send(Message::Custom {
             sender_id: 20,
-            sender_name: "cycling".to_string(),
+            sender_name: "cycling".into(),
             name: "cycle".to_string(),
         });
     });

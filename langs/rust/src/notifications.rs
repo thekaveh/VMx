@@ -464,7 +464,7 @@ impl NotificationHub {
                 self.pending_stream.send(snapshot);
                 self.pending_changed.send(Message::Custom {
                     sender_id: 0,
-                    sender_name: "NotificationHub".to_string(),
+                    sender_name: "NotificationHub".into(),
                     name: "pending".to_string(),
                 });
             }

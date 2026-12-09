@@ -506,7 +506,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
             .hub
             .send(Message::TreeStructureChanged(TreeStructureChangedMessage {
                 sender_id: self.id(),
-                sender_name: self.name(),
+                sender_name: self.name().into(),
                 change: TreeStructureChange::Removed,
                 affected_id: removed.id(),
                 index: index as isize,
@@ -585,7 +585,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
             .hub
             .send(Message::TreeStructureChanged(TreeStructureChangedMessage {
                 sender_id: self.id(),
-                sender_name: self.name(),
+                sender_name: self.name().into(),
                 change: if reparented {
                     TreeStructureChange::Reparented
                 } else {
@@ -1236,8 +1236,8 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                 .hub
                 .send(Message::PropertyChanged(PropertyChangedMessage {
                     sender_id: self.id(),
-                    sender_name: self.name(),
-                    property_name: "children".to_string(),
+                    sender_name: self.name().into(),
+                    property_name: "children".into(),
                 }));
         }
     }
@@ -1512,8 +1512,8 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
             .hub
             .send(Message::PropertyChanged(PropertyChangedMessage {
                 sender_id: self.id(),
-                sender_name: self.name(),
-                property_name: "parent".to_string(),
+                sender_name: self.name().into(),
+                property_name: "parent".into(),
             }));
     }
 

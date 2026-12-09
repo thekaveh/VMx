@@ -8,7 +8,7 @@ use vmx::{Message, MessageHub, MessageRecorder, Subscription};
 fn make_msg(name: &str) -> Message {
     Message::Custom {
         sender_id: 1,
-        sender_name: "sender".to_string(),
+        sender_name: "sender".into(),
         name: name.to_string(),
     }
 }

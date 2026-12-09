@@ -628,7 +628,10 @@ macro_rules! define_fixed_aggregate {
             }
 
             /// Publishes one named aggregate property change.
-            pub fn notify_property_changed(&self, property_name: impl Into<String>) {
+            pub fn notify_property_changed(
+                &self,
+                property_name: impl Into<::std::borrow::Cow<'static, str>>,
+            ) {
                 self.core.notify_property_changed(property_name);
             }
 

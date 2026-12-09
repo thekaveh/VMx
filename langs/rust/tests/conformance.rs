@@ -88,6 +88,7 @@ mod conformance {
     mod lifecycle;
     mod localization;
     mod message_hub;
+    mod message_names;
     mod message_recorder;
     mod modeled_crud;
     // Every case here observes the wait-for graph through a test seam.

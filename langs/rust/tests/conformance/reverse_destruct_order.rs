@@ -25,7 +25,7 @@ fn senders(recorder: &MessageRecorder, status: ConstructionStatus) -> Vec<String
         .into_iter()
         .filter_map(|message| match message {
             Message::ConstructionStatusChanged(change) if change.status == status => {
-                Some(change.sender_name)
+                Some(change.sender_name.to_string())
             }
             _ => None,
         })

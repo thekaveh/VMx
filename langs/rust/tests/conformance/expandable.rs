@@ -143,7 +143,7 @@ fn expandable_state_dispose_is_idempotent_and_makes_changes_inert() {
     state.collapse();
     changes.send(Message::Custom {
         sender_id: 0,
-        sender_name: "test".to_string(),
+        sender_name: "test".into(),
         name: "after_dispose".to_string(),
     });
 

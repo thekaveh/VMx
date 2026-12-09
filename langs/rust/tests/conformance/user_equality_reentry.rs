@@ -949,7 +949,7 @@ fn auto_construct_token_paged_refresh_yields_to_an_operation_started_by_eq() {
 fn custom(name: &str) -> Message {
     Message::Custom {
         sender_id: 1,
-        sender_name: "sender".to_string(),
+        sender_name: "sender".into(),
         name: name.to_string(),
     }
 }

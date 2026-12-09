@@ -57,7 +57,7 @@ impl Slot {
 fn custom(sender_id: usize) -> Message {
     Message::Custom {
         sender_id,
-        sender_name: "materialization".to_string(),
+        sender_name: "materialization".into(),
         name: "drain".to_string(),
     }
 }

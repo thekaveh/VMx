@@ -70,7 +70,10 @@ macro_rules! impl_component_family {
             }
 
             /// Publishes a change for an application-defined property name.
-            pub fn notify_property_changed(&self, property_name: impl Into<String>) {
+            pub fn notify_property_changed(
+                &self,
+                property_name: impl Into<::std::borrow::Cow<'static, str>>,
+            ) {
                 self.node_core().notify_property_changed(property_name);
             }
         }

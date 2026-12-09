@@ -534,7 +534,7 @@ fn record_property_messages(hub: &MessageHub) -> (PropertyMessages, vmx::Subscri
         if let vmx::Message::PropertyChanged(change) = message {
             sink.lock()
                 .unwrap()
-                .push((change.sender_id, change.property_name.clone()));
+                .push((change.sender_id, change.property_name.to_string()));
         }
     });
     (messages, subscription)
