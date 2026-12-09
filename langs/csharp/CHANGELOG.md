@@ -350,6 +350,10 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
   completion only, instead of a disposed-object error or a raise at subscribe;
   subjects are still released (spec/01 §4, ADR-0310, `DISP-015`, #1839).
 
+- Disposing an `AsyncRelayCommand` now raises `CanExecuteChanged` once, after
+  the command is inert, so a bound control shows the disabled state (spec/04
+  §10.2, ADR-0311, `CMD-025`, #1849).
+
 ### Fixed
 
 - The lifecycle table loads through a source-generated context. Before, the

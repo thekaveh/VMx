@@ -331,6 +331,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `DISP-015` conformance tests (#1839).
 
+- Disposing an `AsyncRelayCommand` now sends one `canExecuteChanged`
+  notification once the command is inert, so a bound control shows the disabled
+  state (spec/04 §10.2, ADR-0311, `CMD-025`, #1849).
+
 ### Deprecated
 
 - The owning-parent members of `CompositeVMBase` (`owner`, `ownerParent`,

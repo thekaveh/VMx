@@ -276,6 +276,10 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
   completion only, instead of a disposed-object error or a raise at subscribe;
   subjects are still released (spec/01 §4, ADR-0310, `DISP-015`, #1839).
 
+- Disposing an `AsyncRelayCommand` now sends one `can_execute_changed`
+  notification once the command is inert, so a bound control shows the disabled
+  state (spec/04 §10.2, ADR-0311, `CMD-025`, #1849).
+
 ### Fixed
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
