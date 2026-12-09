@@ -1333,6 +1333,7 @@ declare class FilteredCompositeVM<VM extends ComponentVMBase> {
     [Symbol.iterator](): Iterator<VM>;
     setPredicate(predicate: (vm: VM) => boolean): void;
     setComparer(comparer: ((a: VM, b: VM) => number) | null): void;
+    refresh(): void;
     setCurrent(item: VM | null): void;
     moveToNextVisible(): void;
     moveToPreviousVisible(): void;

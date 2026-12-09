@@ -2994,6 +2994,17 @@ still the one named when the prompt opened.
 
 > Spec: `06-composite-vm.md` §9, ADR-0306.
 
+### COMP-061 — `Refresh()` reruns the predicate without a source change
+
+**Given** a `FilteredCompositeVM` with the `SnapToFirst` cursor policy over the source `[a, b, c]`, whose predicate accepts an item unless its name is in a `hidden` set that the test owns, with `hidden` empty, `Current` on `a`, and a `Changed` recorder
+**When** `"a"` is added to `hidden`, with no source change
+**Then** `Visible` is still `[a, b, c]`, and the recorder holds no `Changed`
+**When** `Refresh()` is called
+**Then** `Visible` is `[b, c]`, `Current` is `b` (the first visible item, by `SnapToFirst`), and `Changed` fired once
+**And** after `Dispose()`, with `"b"` added to `hidden`, `Refresh()` leaves `Visible` as `[b, c]` and fires nothing
+
+> Spec: `06-composite-vm.md` §9, ADR-0307.
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change

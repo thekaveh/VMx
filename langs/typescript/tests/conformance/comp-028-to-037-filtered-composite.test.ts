@@ -273,3 +273,91 @@ describe("COMP-060", () => {
     expect(sut.visible.map((vm) => vm.name)).toEqual(["a", "c", "b", "d"]);
   });
 });
+
+describe("COMP-061", () => {
+  it("refresh reruns a predicate that reads state outside the source", () => {
+    let term = "a";
+    const src = source("alpha", "bee", "gamma");
+    const sut = new FilteredCompositeVM(src, { predicate: (vm) => vm.name.includes(term) });
+    expect(sut.visible.map((vm) => vm.name)).toEqual(["alpha", "gamma"]);
+    sut.current = src.at(2);
+    let changes = 0;
+    let resets = 0;
+    sut.changed.subscribe(() => changes++);
+    sut.collectionChanged.subscribe(() => resets++);
+
+    // The flag changes with no source mutation, so only refresh picks it up.
+    term = "e";
+    sut.refresh();
+
+    expect(sut.visible.map((vm) => vm.name)).toEqual(["bee"]);
+    // Current was hidden, so the default SnapToFirst policy selects the first visible item.
+    expect(sut.current).toBe(src.at(1));
+    expect(changes).toBe(1);
+    expect(resets).toBe(1);
+  });
+
+  it("refresh applies the cursor policy to a hidden current", () => {
+    let term = "a";
+    const src = source("alpha", "gamma");
+    const sut = new FilteredCompositeVM(src, {
+      predicate: (vm) => vm.name.includes(term),
+      cursorPolicy: FilteredCursorPolicy.Clear,
+    });
+    sut.current = src.at(1);
+    term = "e";
+    sut.refresh();
+    expect(sut.visible).toEqual([]);
+    expect(sut.current).toBeNull();
+  });
+
+  it("a disposed view ignores refresh", () => {
+    let term = "a";
+    const src = source("alpha", "bee");
+    const sut = new FilteredCompositeVM(src, { predicate: (vm) => vm.name.includes(term) });
+    sut.dispose();
+    let changes = 0;
+    sut.changed.subscribe(() => changes++);
+
+    term = "e";
+    sut.refresh();
+
+    expect(changes).toBe(0);
+    expect(sut.visible.map((vm) => vm.name)).toEqual(["alpha"]);
+  });
+
+  it("a throwing predicate leaves Visible and Current in place and reaches the caller", () => {
+    let broken = false;
+    const src = source("alpha", "beta");
+    const sut = new FilteredCompositeVM(src, {
+      predicate: () => {
+        if (broken) throw new Error("boom");
+        return true;
+      },
+    });
+    const beta = src.at(1);
+    sut.current = beta;
+    const before = [...sut.visible];
+
+    broken = true;
+    expect(() => sut.refresh()).toThrow("boom");
+
+    expectOrder(sut.visible, before);
+    expect(sut.current).toBe(beta);
+    // The predicate is not replaced, so a later refresh runs it again.
+    broken = false;
+    sut.refresh();
+    expect(sut.visible.map((vm) => vm.name)).toEqual(["alpha", "beta"]);
+  });
+
+  it("on a scored view, refresh reorders by the current scores", () => {
+    const weights = new Map([["alpha", 1], ["bee", 2]]);
+    const sut = new ScoredFilteredCompositeVM(source("alpha", "bee"), {
+      scorer: (vm) => weights.get(vm.name) ?? null,
+    });
+    expect(sut.visible.map((vm) => vm.name)).toEqual(["bee", "alpha"]);
+    weights.set("alpha", 3);
+    sut.refresh();
+    expect(sut.visible.map((vm) => vm.name)).toEqual(["alpha", "bee"]);
+  });
+});

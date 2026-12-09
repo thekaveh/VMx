@@ -122,6 +122,17 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
     }
   }
 
+  /**
+   * Reruns the projection recompute with the current predicate and comparer,
+   * so a predicate that reads state outside the source is evaluated again.
+   * Publishes as a predicate change does: one reset, then one `changed`. A
+   * disposed view ignores it, and a throwing predicate leaves `visible` and
+   * `current` in place (spec 06 §9, `COMP-061`, ADR-0307).
+   */
+  refresh(): void {
+    this._recompute();
+  }
+
   setCurrent(item: VM | null): void {
     if (this.#disposed) return;
     if (item !== null && !this.#visible.includes(item)) {

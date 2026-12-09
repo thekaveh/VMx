@@ -1,5 +1,5 @@
 //
-// FilteredCompositeVMTests.swift — COMP-028..037 and COMP-059..060.
+// FilteredCompositeVMTests.swift — COMP-028..037, COMP-059..061.
 //
 import XCTest
 @testable import VMx
@@ -211,5 +211,35 @@ final class FilteredCompositeVMTests: XCTestCase {
 
         sut.setOrder { $0.name < $1.name }
         XCTAssertEqual(sut.visible.map(\.name), ["a", "c", "b", "d"])
+    }
+
+    /// COMP-061 — refresh reruns the predicate, reconciles Current by the
+    /// cursor policy and fires Changed once. A disposed view changes nothing.
+    func testCOMP061RefreshRerunsPredicateAndPublishesOnce() throws {
+        // The predicate reads `term`, which is outside the source, so changing
+        // it mutates nothing the view observes until refresh() runs.
+        var term = "a"
+        let src = try source("alpha", "bee", "gamma")
+        let sut = FilteredCompositeVM(src) { $0.name.contains(term) }
+        XCTAssertEqual(sut.visible.map(\.name), ["alpha", "gamma"])
+        sut.setCurrent(src.at(2))
+        var changes = 0
+        let subscription = sut.changed.sink { changes += 1 }
+
+        term = "be"
+        XCTAssertEqual(sut.visible.map(\.name), ["alpha", "gamma"])
+        XCTAssertEqual(changes, 0)
+
+        sut.refresh()
+        XCTAssertEqual(sut.visible.map(\.name), ["bee"])
+        XCTAssertTrue(sut.current === src.at(1), "a hidden Current snaps to the first visible item")
+        XCTAssertEqual(changes, 1)
+
+        sut.dispose()
+        term = "alpha"
+        sut.refresh()
+        XCTAssertEqual(sut.visible.map(\.name), ["bee"])
+        XCTAssertTrue(sut.current === src.at(1))
+        subscription.cancel()
     }
 }

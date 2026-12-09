@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `FilteredCompositeVm::refresh` has a `COMP-061` conformance test: a predicate that reads a flag outside the source sees the new flag only after `refresh`, which reruns the predicate, reconciles `current` by the cursor policy and sends one `changed()` notification. The method already existed; this adds the test (ADR-0307, spec 06 §9, #1631).
+
 - `FilteredCompositeVm` orders its visible items with an optional comparer that returns `std::cmp::Ordering`. `with_order(compare)` sets one at construction and returns the view, so no existing constructor changes; `set_order(compare)` replaces it and `clear_order()` removes it. Each setter reconciles `current`, which the ordering does not change, and sends one `changed()` notification. Items that compare equal keep source order. On a scored view the order is descending score, then the comparer, then source order (ADR-0306, spec 06 §9, `COMP-059`, `COMP-060`, #2564).
 
 - `FilteredCompositeVm` is an observed paging source. `visible_changed()` sends one `()` after each projection recompute, after `current` is reconciled and before `changed`; a cursor move alone sends nothing. `PagedComposition::from_filtered` and `from_filtered_with_hub` page the view's visible items and follow that stream, and the pager never reads or changes a `current` item. After the view is disposed, the pager keeps its last visible items (ADR-0305, spec 06 §9, spec 21 §5.5, `COL-084`, `COL-085`, #1629).

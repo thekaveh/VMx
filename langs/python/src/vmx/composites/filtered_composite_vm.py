@@ -109,6 +109,17 @@ class FilteredCompositeVM(Generic[VM]):
             raise
         self._recompute(visible)
 
+    def refresh(self) -> None:
+        """Reruns the current predicate over the source children (spec/06 §9).
+
+        Use it when the predicate reads state outside the source composite. It
+        reconciles ``Current`` by the cursor policy and publishes one ``reset``
+        and one ``on_changed``, as ``set_predicate`` does. A disposed view changes
+        nothing. A throwing predicate leaves ``Visible`` and ``Current`` unchanged
+        and propagates the error.
+        """
+        self._recompute()
+
     def set_key(self, key: Callable[[VM], Any] | None, *, reverse: bool = False) -> None:
         # A disposed projection stays frozen (disposal contract, DISP-006).
         if self._disposed:

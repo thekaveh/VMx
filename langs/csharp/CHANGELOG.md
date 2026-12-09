@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- `FilteredCompositeVM<VM>.Refresh()` reruns the current predicate over the source and reconciles `Current` by the cursor policy, as a predicate change does (spec/06 §9, ADR-0307, #1631). It is for a predicate that reads state outside the source. It raises one `Changed`, and a disposed view changes nothing. `ScoredFilteredCompositeVM<VM>.RefreshScores()` runs the same recompute and is unchanged. `COMP-061` conformance test covers it.
+
 - `FilteredCompositeVM<VM>` takes an optional `IComparer<VM>` that orders the visible items (ADR-0306, #2564). It is a new last parameter of the public constructor, set through `SetComparer(IComparer<VM>?)`, and read through a protected `Comparer` property. Equal items keep source order. A `ScoredFilteredCompositeVM<VM>` orders by descending score, then the comparer, then source order. Setting or clearing the comparer recomputes the projection and raises one `Reset` and one `Changed`, and changes nothing after `Dispose`. `COMP-059` and `COMP-060` conformance tests cover the ordering, the rollback of a throwing comparer, and the scored tie-break.
 
 - `FilteredCompositeVM<VM>` is an observed paging source (ADR-0305, #1629). The view enumerates as its `Visible` sequence, implements `IReadOnlyCollection<VM>` and `INotifyCollectionChanged`, and raises one `Reset` after each projection recompute, after `Current` is reconciled and before `Changed`. A change of `Current` alone raises none, and nothing is raised after `Dispose`. `PagedComposition<TVM>` accepts the view as its source with no change to the pager. `COL-084` and `COL-085` conformance tests cover the paging rules and the `Reset` rules.

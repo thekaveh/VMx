@@ -252,6 +252,12 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   publisher completes when the command is disposed. `execute()` still returns no
   error.
 
+- `FilteredCompositeVM.refresh()`, a public member that reruns the current predicate over the
+  source and reconciles `current` by the cursor policy, as `setPredicate(_:)` does. It publishes
+  one reset and one `changed`. A disposed projection changes nothing. Use it when a predicate
+  reads state outside the source, such as a search term, instead of setting an equivalent
+  predicate again (spec/06 §9, `COMP-061`, ADR-0307, #1631).
+
 ### Changed
 
 - **Breaking:** `NotificationHubProtocol` gains the requirement `postWithoutWaiting(_:)`; a

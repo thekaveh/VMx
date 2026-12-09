@@ -877,6 +877,7 @@ FilteredCompositeVM<VM>:
     CollectionChanged : Observable/Event (Reset only)
 
     SetPredicate(predicate)
+    Refresh()
     SetComparer(comparer?)
     SetCurrent(vm?)
     MoveToNextVisible()
@@ -907,6 +908,15 @@ predicate change, or a refresh), and once when `SetCurrent` or a visible move
 changes `Current`. A handler reads the new `Visible` and `Current`. `Dispose()`
 completes the stream where the flavor's stream completes, and later calls fire
 nothing (ADR-0207).
+
+`Refresh()` runs the current predicate again over the current source children
+and reconciles `Current` by the cursor policy, exactly as a predicate change
+does. It fires `Changed` once and publishes the collection `Reset` of that
+recompute. On a disposed view it changes nothing and fires nothing. On a scored
+view, `RefreshScores()` and `Refresh()` run the same recompute. In C#, Python and
+TypeScript, a predicate that throws during `Refresh()` leaves `Visible`,
+`Current` and `Changed` unchanged, and the error propagates (`COMP-061`,
+ADR-0307).
 
 A filtered view is also an observed paging source (chapter 21 §5.5). C#, Python
 and TypeScript enumerate it as `Visible`. After each projection recompute, after
@@ -969,6 +979,7 @@ the behavior of each ID.
 | `COMP-058`                                     | §6 refused projection cleanup (ADR-0224, ADR-0286)                                              |
 | `COMP-059`                                     | §9 comparer order with stable ties (ADR-0306)                                                   |
 | `COMP-060`                                     | §9 scored order: descending score, then the comparer, then source order (ADR-0306)              |
+| `COMP-061`                                     | §9 `Refresh()` recompute without a source change (ADR-0307)                                     |
 | `SRCH-001`..`SRCH-008`                         | §8, §8.1 and §8.2 source changes, timing and ownership (ADR-0198)                               |
 | `SRCH-009`                                     | §8.2 failing predicate or subscriber (ADR-0191)                                                 |
 | `SRCH-010`                                     | §8.2 failed post-subscribe reconcile releases the signal (ADR-0232)                             |
