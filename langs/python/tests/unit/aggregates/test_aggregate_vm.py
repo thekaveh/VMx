@@ -15,6 +15,8 @@ Tests verify:
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 
 from vmx.aggregates.aggregate_vm import AggregateVM3
@@ -27,6 +29,7 @@ from vmx.aggregates.builders import (
     AggregateVM6Builder,
 )
 from vmx.builders.exceptions import BuilderValidationError
+from vmx.components import ComponentVM
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.protocols import ViewModelType
 from vmx.lifecycle.status import ConstructionStatus
@@ -47,7 +50,7 @@ def _make_dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def _make_child(hub: MessageHub, dispatcher: RxDispatcher, name: str = "child") -> object:
+def _make_child(hub: MessageHub, dispatcher: RxDispatcher, name: str = "child") -> ComponentVM:
     return ComponentVMBuilder().name(name).services(hub, dispatcher).build()
 
 
@@ -61,7 +64,7 @@ class TestAggregateVM1Identity:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM1Builder()
+            AggregateVM1Builder[ComponentVM]()
             .name("agg-1")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher))
@@ -73,7 +76,7 @@ class TestAggregateVM1Identity:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM1Builder()
+            AggregateVM1Builder[ComponentVM]()
             .name("agg")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher))
@@ -85,7 +88,7 @@ class TestAggregateVM1Identity:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM1Builder()
+            AggregateVM1Builder[ComponentVM]()
             .name("agg")
             .hint("my hint")
             .services(hub, dispatcher)
@@ -98,7 +101,7 @@ class TestAggregateVM1Identity:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM1Builder()
+            AggregateVM1Builder[ComponentVM]()
             .name("agg")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher))
@@ -110,7 +113,7 @@ class TestAggregateVM1Identity:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM1Builder()
+            AggregateVM1Builder[ComponentVM]()
             .name("agg")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher))
@@ -122,7 +125,7 @@ class TestAggregateVM1Identity:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM1Builder()
+            AggregateVM1Builder[ComponentVM]()
             .name("agg")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher))
@@ -141,7 +144,7 @@ class TestAggregateVM1Lifecycle:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM1Builder()
+            AggregateVM1Builder[ComponentVM]()
             .name("agg")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher, "c1"))
@@ -149,13 +152,13 @@ class TestAggregateVM1Lifecycle:
         )
         agg.construct()
         assert agg.component_1 is not None
-        assert agg.component_1.name == "c1"  # type: ignore[union-attr]
+        assert agg.component_1.name == "c1"
 
     def test_construct_makes_agg_constructed(self) -> None:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM1Builder()
+            AggregateVM1Builder[ComponentVM]()
             .name("agg")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher))
@@ -169,7 +172,7 @@ class TestAggregateVM1Lifecycle:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM1Builder()
+            AggregateVM1Builder[ComponentVM]()
             .name("agg")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher))
@@ -177,13 +180,13 @@ class TestAggregateVM1Lifecycle:
         )
         agg.construct()
         assert agg.component_1 is not None
-        assert agg.component_1.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
+        assert agg.component_1.status == ConstructionStatus.CONSTRUCTED
 
     def test_construct_emits_property_changed_for_component_1(self) -> None:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM1Builder()
+            AggregateVM1Builder[ComponentVM]()
             .name("agg")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher))
@@ -192,7 +195,7 @@ class TestAggregateVM1Lifecycle:
         prop_msgs: list[PropertyChangedMessage[object]] = []
         hub.messages.subscribe(
             lambda m: (
-                prop_msgs.append(m)  # type: ignore[arg-type]
+                prop_msgs.append(m)
                 if isinstance(m, PropertyChangedMessage) and m.property_name == "component_1"
                 else None
             )
@@ -204,7 +207,7 @@ class TestAggregateVM1Lifecycle:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM1Builder()
+            AggregateVM1Builder[ComponentVM]()
             .name("agg")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher))
@@ -214,13 +217,13 @@ class TestAggregateVM1Lifecycle:
         agg.destruct()
         assert agg.status == ConstructionStatus.DESTRUCTED
         assert agg.component_1 is not None
-        assert agg.component_1.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
+        assert agg.component_1.status == ConstructionStatus.DESTRUCTED
 
     def test_dispose_cascades_to_child(self) -> None:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM1Builder()
+            AggregateVM1Builder[ComponentVM]()
             .name("agg")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher))
@@ -231,7 +234,7 @@ class TestAggregateVM1Lifecycle:
         agg.dispose()
         assert agg.status == ConstructionStatus.DISPOSED
         assert child is not None
-        assert child.status == ConstructionStatus.DISPOSED  # type: ignore[union-attr]
+        assert child.status == ConstructionStatus.DISPOSED
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +244,7 @@ class TestAggregateVM1Lifecycle:
 
 class TestAggregateVM1BuilderValidation:
     def test_setter_returns_new_instance(self) -> None:
-        b1 = AggregateVM1Builder()
+        b1 = AggregateVM1Builder[ComponentVM]()
         b2 = b1.name("agg")
         assert b1 is not b2
         assert b1._name is None
@@ -251,19 +254,20 @@ class TestAggregateVM1BuilderValidation:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         with pytest.raises(BuilderValidationError) as exc_info:
-            AggregateVM1Builder().services(hub, dispatcher).component_1(lambda: None).build()  # type: ignore[arg-type,return-value]
+            builder = AggregateVM1Builder[ComponentVM]().services(hub, dispatcher)
+            builder.component_1(lambda: None).build()  # type: ignore[arg-type,return-value]
         assert exc_info.value.missing_field == "name"
 
     def test_missing_hub_raises(self) -> None:
         with pytest.raises(BuilderValidationError) as exc_info:
-            AggregateVM1Builder().name("agg").component_1(lambda: None).build()  # type: ignore[arg-type,return-value]
+            AggregateVM1Builder[ComponentVM]().name("agg").component_1(lambda: None).build()  # type: ignore[arg-type,return-value]
         assert exc_info.value.missing_field == "hub"
 
     def test_missing_component_1_raises(self) -> None:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         with pytest.raises(BuilderValidationError) as exc_info:
-            AggregateVM1Builder().name("agg").services(hub, dispatcher).build()
+            AggregateVM1Builder[ComponentVM]().name("agg").services(hub, dispatcher).build()
         assert exc_info.value.missing_field == "component_1"
 
 
@@ -279,7 +283,7 @@ class TestAggregateVM2:
         dispatcher = _make_dispatcher()
         child = _make_child(hub, dispatcher, "c1")
         agg = (
-            AggregateVM2Builder()
+            AggregateVM2Builder[ComponentVM, ComponentVM]()
             .name("agg2")
             .services(hub, dispatcher)
             .component_1(lambda: child)
@@ -297,7 +301,7 @@ class TestAggregateVM2:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM2Builder()
+            AggregateVM2Builder[ComponentVM, ComponentVM]()
             .name("agg2")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher, "c1"))
@@ -307,14 +311,14 @@ class TestAggregateVM2:
         agg.construct()
         assert agg.component_1 is not None
         assert agg.component_2 is not None
-        assert agg.component_1.name == "c1"  # type: ignore[union-attr]
-        assert agg.component_2.name == "c2"  # type: ignore[union-attr]
+        assert agg.component_1.name == "c1"
+        assert agg.component_2.name == "c2"
 
     def test_both_children_constructed_after_agg_construct(self) -> None:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM2Builder()
+            AggregateVM2Builder[ComponentVM, ComponentVM]()
             .name("agg2")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher, "c1"))
@@ -322,15 +326,17 @@ class TestAggregateVM2:
             .build()
         )
         agg.construct()
-        assert agg.component_1.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-        assert agg.component_2.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
+        assert agg.component_1 is not None
+        assert agg.component_2 is not None
+        assert agg.component_1.status == ConstructionStatus.CONSTRUCTED
+        assert agg.component_2.status == ConstructionStatus.CONSTRUCTED
         assert agg.status == ConstructionStatus.CONSTRUCTED
 
     def test_both_children_destructed_after_agg_destruct(self) -> None:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM2Builder()
+            AggregateVM2Builder[ComponentVM, ComponentVM]()
             .name("agg2")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher, "c1"))
@@ -339,14 +345,16 @@ class TestAggregateVM2:
         )
         agg.construct()
         agg.destruct()
-        assert agg.component_1.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
-        assert agg.component_2.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
+        assert agg.component_1 is not None
+        assert agg.component_2 is not None
+        assert agg.component_1.status == ConstructionStatus.DESTRUCTED
+        assert agg.component_2.status == ConstructionStatus.DESTRUCTED
 
     def test_property_changed_emitted_for_each_component(self) -> None:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM2Builder()
+            AggregateVM2Builder[ComponentVM, ComponentVM]()
             .name("agg2")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher, "c1"))
@@ -356,7 +364,7 @@ class TestAggregateVM2:
         prop_names: list[str] = []
         hub.messages.subscribe(
             lambda m: (
-                prop_names.append(m.property_name)  # type: ignore[union-attr]
+                prop_names.append(m.property_name)
                 if isinstance(m, PropertyChangedMessage)
                 and m.property_name in ("component_1", "component_2")
                 and m.sender is agg
@@ -372,7 +380,7 @@ class TestAggregateVM2:
         dispatcher = _make_dispatcher()
         with pytest.raises(BuilderValidationError) as exc_info:
             (
-                AggregateVM2Builder()
+                AggregateVM2Builder[ComponentVM, ComponentVM]()
                 .name("agg2")
                 .services(hub, dispatcher)
                 .component_1(lambda: _make_child(hub, dispatcher))
@@ -387,11 +395,11 @@ class TestAggregateVM2:
 
 
 class TestAggregateVM3:
-    def _build_agg3(self) -> tuple[AggregateVM3[object, object, object], MessageHub]:
+    def _build_agg3(self) -> tuple[AggregateVM3[ComponentVM, ComponentVM, ComponentVM], MessageHub]:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM3Builder()
+            AggregateVM3Builder[ComponentVM, ComponentVM, ComponentVM]()
             .name("agg3")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher, "c1"))
@@ -399,7 +407,7 @@ class TestAggregateVM3:
             .component_3(lambda: _make_child(hub, dispatcher, "c3"))
             .build()
         )
-        return agg, hub  # type: ignore[return-value]
+        return agg, hub
 
     def test_all_three_components_populated(self) -> None:
         agg, _ = self._build_agg3()
@@ -411,16 +419,19 @@ class TestAggregateVM3:
     def test_all_three_children_constructed(self) -> None:
         agg, _ = self._build_agg3()
         agg.construct()
-        assert agg.component_1.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-        assert agg.component_2.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-        assert agg.component_3.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
+        assert agg.component_1 is not None
+        assert agg.component_2 is not None
+        assert agg.component_3 is not None
+        assert agg.component_1.status == ConstructionStatus.CONSTRUCTED
+        assert agg.component_2.status == ConstructionStatus.CONSTRUCTED
+        assert agg.component_3.status == ConstructionStatus.CONSTRUCTED
 
     def test_property_changed_for_all_three(self) -> None:
         agg, hub = self._build_agg3()
         prop_names: list[str] = []
         hub.messages.subscribe(
             lambda m: (
-                prop_names.append(m.property_name)  # type: ignore[union-attr]
+                prop_names.append(m.property_name)
                 if isinstance(m, PropertyChangedMessage)
                 and m.sender is agg
                 and m.property_name in ("component_1", "component_2", "component_3")
@@ -443,7 +454,7 @@ class TestAggregateVM4:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM4Builder()
+            AggregateVM4Builder[ComponentVM, ComponentVM, ComponentVM, ComponentVM]()
             .name("agg4")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher, "c1"))
@@ -453,10 +464,14 @@ class TestAggregateVM4:
             .build()
         )
         agg.construct()
-        assert agg.component_1.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-        assert agg.component_2.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-        assert agg.component_3.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-        assert agg.component_4.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
+        assert agg.component_1 is not None
+        assert agg.component_2 is not None
+        assert agg.component_3 is not None
+        assert agg.component_4 is not None
+        assert agg.component_1.status == ConstructionStatus.CONSTRUCTED
+        assert agg.component_2.status == ConstructionStatus.CONSTRUCTED
+        assert agg.component_3.status == ConstructionStatus.CONSTRUCTED
+        assert agg.component_4.status == ConstructionStatus.CONSTRUCTED
         assert agg.status == ConstructionStatus.CONSTRUCTED
 
 
@@ -465,7 +480,7 @@ class TestAggregateVM5:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM5Builder()
+            AggregateVM5Builder[ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM]()
             .name("agg5")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher, "c1"))
@@ -476,18 +491,23 @@ class TestAggregateVM5:
             .build()
         )
         agg.construct()
-        assert agg.component_1.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-        assert agg.component_2.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-        assert agg.component_3.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-        assert agg.component_4.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-        assert agg.component_5.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
+        assert agg.component_1 is not None
+        assert agg.component_2 is not None
+        assert agg.component_3 is not None
+        assert agg.component_4 is not None
+        assert agg.component_5 is not None
+        assert agg.component_1.status == ConstructionStatus.CONSTRUCTED
+        assert agg.component_2.status == ConstructionStatus.CONSTRUCTED
+        assert agg.component_3.status == ConstructionStatus.CONSTRUCTED
+        assert agg.component_4.status == ConstructionStatus.CONSTRUCTED
+        assert agg.component_5.status == ConstructionStatus.CONSTRUCTED
         assert agg.status == ConstructionStatus.CONSTRUCTED
 
     def test_all_five_children_destructed_after_agg_destruct(self) -> None:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM5Builder()
+            AggregateVM5Builder[ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM]()
             .name("agg5")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher, "c1"))
@@ -499,17 +519,22 @@ class TestAggregateVM5:
         )
         agg.construct()
         agg.destruct()
-        assert agg.component_1.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
-        assert agg.component_2.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
-        assert agg.component_3.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
-        assert agg.component_4.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
-        assert agg.component_5.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
+        assert agg.component_1 is not None
+        assert agg.component_2 is not None
+        assert agg.component_3 is not None
+        assert agg.component_4 is not None
+        assert agg.component_5 is not None
+        assert agg.component_1.status == ConstructionStatus.DESTRUCTED
+        assert agg.component_2.status == ConstructionStatus.DESTRUCTED
+        assert agg.component_3.status == ConstructionStatus.DESTRUCTED
+        assert agg.component_4.status == ConstructionStatus.DESTRUCTED
+        assert agg.component_5.status == ConstructionStatus.DESTRUCTED
 
     def test_dispose_cascades_to_all_five(self) -> None:
         hub = _make_hub()
         dispatcher = _make_dispatcher()
         agg = (
-            AggregateVM5Builder()
+            AggregateVM5Builder[ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM]()
             .name("agg5")
             .services(hub, dispatcher)
             .component_1(lambda: _make_child(hub, dispatcher, "c1"))
@@ -521,11 +546,16 @@ class TestAggregateVM5:
         )
         agg.construct()
         agg.dispose()
-        assert agg.component_1.status == ConstructionStatus.DISPOSED  # type: ignore[union-attr]
-        assert agg.component_2.status == ConstructionStatus.DISPOSED  # type: ignore[union-attr]
-        assert agg.component_3.status == ConstructionStatus.DISPOSED  # type: ignore[union-attr]
-        assert agg.component_4.status == ConstructionStatus.DISPOSED  # type: ignore[union-attr]
-        assert agg.component_5.status == ConstructionStatus.DISPOSED  # type: ignore[union-attr]
+        assert agg.component_1 is not None
+        assert agg.component_2 is not None
+        assert agg.component_3 is not None
+        assert agg.component_4 is not None
+        assert agg.component_5 is not None
+        assert agg.component_1.status == ConstructionStatus.DISPOSED
+        assert agg.component_2.status == ConstructionStatus.DISPOSED
+        assert agg.component_3.status == ConstructionStatus.DISPOSED
+        assert agg.component_4.status == ConstructionStatus.DISPOSED
+        assert agg.component_5.status == ConstructionStatus.DISPOSED
         assert agg.status == ConstructionStatus.DISPOSED
 
 
@@ -544,7 +574,7 @@ def test_aggregate_reconstruct_disposes_previous_slot() -> None:
     dispatcher = _make_dispatcher()
 
     agg = (
-        AggregateVM1Builder()
+        AggregateVM1Builder[ComponentVM]()
         .name("agg1")
         .services(hub, dispatcher)
         .component_1(lambda: _make_child(hub, dispatcher, "slot1"))
@@ -554,7 +584,7 @@ def test_aggregate_reconstruct_disposes_previous_slot() -> None:
     agg.construct()
     first = agg.component_1
     assert first is not None
-    assert first.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
+    assert first.status == ConstructionStatus.CONSTRUCTED
 
     # reconstruct() destructs then re-constructs; with the parity fix in
     # cdefcb1, the previous _component1 is disposed before the new
@@ -564,8 +594,8 @@ def test_aggregate_reconstruct_disposes_previous_slot() -> None:
     second = agg.component_1
     assert second is not None
     assert second is not first, "reconstruct must produce a fresh slot instance"
-    assert second.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
-    assert first.status == ConstructionStatus.DISPOSED, (  # type: ignore[union-attr]
+    assert second.status == ConstructionStatus.CONSTRUCTED
+    assert first.status == ConstructionStatus.DISPOSED, (
         "previous slot must be Disposed, not lingering in Destructed state"
     )
 
@@ -596,7 +626,7 @@ _BUILDERS = {
 }
 
 
-def _build_arity(arity: int, hub: MessageHub, dispatcher: RxDispatcher) -> object:
+def _build_arity(arity: int, hub: MessageHub, dispatcher: RxDispatcher) -> Any:
     """Construct a fully-configured aggregate VM of the given arity via its builder."""
     builder = _BUILDERS[arity]().name(f"agg{arity}").services(hub, dispatcher)
     for n in range(1, arity + 1):
@@ -605,7 +635,7 @@ def _build_arity(arity: int, hub: MessageHub, dispatcher: RxDispatcher) -> objec
     return builder.build()
 
 
-def _components(agg: object, arity: int) -> list[object]:
+def _components(agg: Any, arity: int) -> list[Any]:
     return [getattr(agg, f"component_{n}") for n in range(1, arity + 1)]
 
 
@@ -615,7 +645,7 @@ class TestAggregateVMArity:
     @pytest.mark.parametrize("arity", [1, 2, 3, 4, 5, 6])
     def test_type_is_aggregate(self, arity: int) -> None:
         agg = _build_arity(arity, _make_hub(), _make_dispatcher())
-        assert agg.type == ViewModelType.AGGREGATE  # type: ignore[attr-defined]
+        assert agg.type == ViewModelType.AGGREGATE
 
     @pytest.mark.parametrize("arity", [1, 2, 3, 4, 5, 6])
     def test_all_slots_none_before_construct(self, arity: int) -> None:
@@ -625,31 +655,31 @@ class TestAggregateVMArity:
     @pytest.mark.parametrize("arity", [1, 2, 3, 4, 5, 6])
     def test_construct_populates_all_slots(self, arity: int) -> None:
         agg = _build_arity(arity, _make_hub(), _make_dispatcher())
-        agg.construct()  # type: ignore[attr-defined]
+        agg.construct()
         children = _components(agg, arity)
         assert all(c is not None for c in children)
         for n, child in enumerate(children, start=1):
-            assert child.name == f"c{n}"  # type: ignore[union-attr]
-            assert child.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
+            assert child.name == f"c{n}"
+            assert child.status == ConstructionStatus.CONSTRUCTED
 
     @pytest.mark.parametrize("arity", [1, 2, 3, 4, 5, 6])
     def test_destruct_cascades_to_all_slots(self, arity: int) -> None:
         agg = _build_arity(arity, _make_hub(), _make_dispatcher())
-        agg.construct()  # type: ignore[attr-defined]
-        agg.destruct()  # type: ignore[attr-defined]
-        assert agg.status == ConstructionStatus.DESTRUCTED  # type: ignore[attr-defined]
+        agg.construct()
+        agg.destruct()
+        assert agg.status == ConstructionStatus.DESTRUCTED
         for child in _components(agg, arity):
-            assert child.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
+            assert child.status == ConstructionStatus.DESTRUCTED
 
     @pytest.mark.parametrize("arity", [1, 2, 3, 4, 5, 6])
     def test_dispose_cascades_to_all_slots(self, arity: int) -> None:
         agg = _build_arity(arity, _make_hub(), _make_dispatcher())
-        agg.construct()  # type: ignore[attr-defined]
+        agg.construct()
         captured = _components(agg, arity)
-        agg.dispose()  # type: ignore[attr-defined]
-        assert agg.status == ConstructionStatus.DISPOSED  # type: ignore[attr-defined]
+        agg.dispose()
+        assert agg.status == ConstructionStatus.DISPOSED
         for child in captured:
-            assert child.status == ConstructionStatus.DISPOSED  # type: ignore[union-attr]
+            assert child.status == ConstructionStatus.DISPOSED
 
     @pytest.mark.parametrize("arity", [1, 2, 3, 4, 5, 6])
     def test_property_changed_emitted_for_every_slot(self, arity: int) -> None:
@@ -660,14 +690,14 @@ class TestAggregateVMArity:
         emitted: list[str] = []
         hub.messages.subscribe(
             lambda m: (
-                emitted.append(m.property_name)  # type: ignore[union-attr]
+                emitted.append(m.property_name)
                 if isinstance(m, PropertyChangedMessage)
                 and m.sender is agg
                 and m.property_name.startswith("component_")
                 else None
             )
         )
-        agg.construct()  # type: ignore[attr-defined]
+        agg.construct()
 
         # All N slot-PropertyChangedMessages must have fired, in canonical 1..N order
         # (Hub.Send before RaisePropertyChanged per spec; the hub captures the Send).
@@ -692,14 +722,14 @@ class TestAggregateVMArity:
         # Use the hub subscription to record exact order.
         hub.messages.subscribe(
             lambda m: (
-                sequence.append(m.property_name)  # type: ignore[union-attr]
+                sequence.append(m.property_name)
                 if isinstance(m, PropertyChangedMessage)
                 and m.sender is agg
                 and m.property_name.startswith("component_")
                 else None
             )
         )
-        agg.construct()  # type: ignore[attr-defined]
+        agg.construct()
         assert sequence == [f"component_{n}" for n in range(1, arity + 1)]
 
     @pytest.mark.parametrize("arity", [1, 2, 3, 4, 5, 6])
@@ -707,18 +737,18 @@ class TestAggregateVMArity:
         """LIFE-013 regression: reconstruct must dispose every prior slot before
         replacing with fresh factory output (parallel to C# fix 560be45)."""
         agg = _build_arity(arity, _make_hub(), _make_dispatcher())
-        agg.construct()  # type: ignore[attr-defined]
+        agg.construct()
         firsts = _components(agg, arity)
 
-        agg.reconstruct()  # type: ignore[attr-defined]
+        agg.reconstruct()
         seconds = _components(agg, arity)
 
         for f, s in zip(firsts, seconds, strict=False):
             assert f is not s, "reconstruct must produce fresh slot instances"
-            assert f.status == ConstructionStatus.DISPOSED, (  # type: ignore[union-attr]
+            assert f.status == ConstructionStatus.DISPOSED, (
                 "previous slot must be Disposed, not lingering in Destructed state"
             )
-            assert s.status == ConstructionStatus.CONSTRUCTED  # type: ignore[union-attr]
+            assert s.status == ConstructionStatus.CONSTRUCTED
 
     @pytest.mark.parametrize("arity", [2, 3, 4, 5, 6])
     def test_builder_missing_each_factory_raises(self, arity: int) -> None:
@@ -754,7 +784,7 @@ class TestAggregateVMArity:
         builder = _BUILDERS[arity]().name("agg")
         for n in range(1, arity + 1):
             setter = getattr(builder, f"component_{n}")
-            builder = setter(lambda: None)  # type: ignore[arg-type,return-value]
+            builder = setter(lambda: None)
         with pytest.raises(BuilderValidationError) as exc_info:
             builder.build()
         assert exc_info.value.missing_field == "hub"
@@ -777,7 +807,7 @@ class TestAggregateVMArity:
         dispatcher = _make_dispatcher()
         # Default hint.
         agg_default = _build_arity(arity, hub, dispatcher)
-        assert agg_default.hint == ""  # type: ignore[attr-defined]
+        assert agg_default.hint == ""
 
         # Override hint.
         builder = _BUILDERS[arity]().name("agg").hint("custom").services(hub, dispatcher)

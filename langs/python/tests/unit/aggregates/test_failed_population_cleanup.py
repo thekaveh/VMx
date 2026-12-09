@@ -92,7 +92,7 @@ def test_owned_last_candidate_disposes_earlier_candidates_and_keeps_the_owned_on
     arity: int,
 ) -> None:
     owner = (
-        AggregateVM1Builder()
+        AggregateVM1Builder[ComponentVM]()
         .name("owner")
         .services(HUB, DISPATCHER)
         .component_1(lambda: _leaf("owned"))
@@ -166,7 +166,7 @@ def test_null_projected_child_disposes_earlier_children_and_leaves_the_composite
         .name("c")
         .services(HUB, DISPATCHER)
         .children_models(lambda: ["a", "b"])
-        .child_model_to_child_view_model(project)
+        .child_model_to_child_view_model(project)  # type: ignore[arg-type]
         .build()
     )
 
