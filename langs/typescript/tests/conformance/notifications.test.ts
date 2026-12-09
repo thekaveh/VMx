@@ -754,3 +754,78 @@ describe("NOTIF-024", () => {
     expect(lengths).toEqual([0, 1, 2]);
   });
 });
+
+describe("NOTIF-025", () => {
+  it("the change stream sends IsResolved, RemainingTime, Opacity on the first resolution and RemainingTime, Opacity per decay tick; no tick interval sends no tick change; a VM built after the hub resolved reports IsResolved false", async () => {
+    // First resolution: the names come in this order.
+    const resolveScheduler = new FakeScheduler();
+    const resolveHub = new NotificationHub();
+    const resolving = new Notification(NotificationType.Notification, "resolve");
+    const posted = resolveHub.post(resolving);
+    const resolveVm = new NotificationVM(resolving, resolveHub, resolveScheduler, 10_000);
+    const resolveNames: string[] = [];
+    resolveVm.propertyChanged.subscribe((name) => resolveNames.push(name));
+
+    resolveVm.dismissCommand.execute();
+
+    expect(resolveNames, "NOTIF-025: first resolution order").toEqual([
+      "isResolved",
+      "remainingMs",
+      "opacity",
+    ]);
+    await expect(posted).resolves.toBe(NotificationReaction.Approve);
+    resolveVm.dispose();
+
+    // Each decay tick: RemainingTime, then Opacity.
+    const tickScheduler = new FakeScheduler();
+    const tickHub = new NotificationHub();
+    const ticking = new Notification(NotificationType.Notification, "tick");
+    void tickHub.post(ticking);
+    const tickVm = new NotificationVM(ticking, tickHub, tickScheduler, 10_000, 1_000);
+    const tickNames: string[] = [];
+    tickVm.propertyChanged.subscribe((name) => tickNames.push(name));
+
+    tickScheduler.advanceBy(1_000);
+    expect(tickNames, "NOTIF-025: first decay tick").toEqual(["remainingMs", "opacity"]);
+    tickScheduler.advanceBy(2_000);
+    expect(tickNames, "NOTIF-025: each later decay tick").toEqual([
+      "remainingMs",
+      "opacity",
+      "remainingMs",
+      "opacity",
+      "remainingMs",
+      "opacity",
+    ]);
+    tickVm.dispose();
+
+    // No tick interval (the default): no change before the resolution.
+    const pollScheduler = new FakeScheduler();
+    const pollHub = new NotificationHub();
+    const polling = new Notification(NotificationType.Notification, "poll");
+    void pollHub.post(polling);
+    const pollVm = new NotificationVM(polling, pollHub, pollScheduler, 10_000);
+    const pollNames: string[] = [];
+    pollVm.propertyChanged.subscribe((name) => pollNames.push(name));
+
+    pollScheduler.advanceBy(3_000);
+    expect(pollNames, "NOTIF-025: no tick interval sends no tick change").toEqual([]);
+    pollVm.dispose();
+
+    // Late construction: the hub resolved the notification before the VM was built.
+    const lateScheduler = new FakeScheduler();
+    const lateHub = new NotificationHub();
+    const late = new Notification(NotificationType.Notification, "late");
+    const latePosted = lateHub.post(late);
+    lateHub.resolve(late, NotificationReaction.Approve);
+    await expect(latePosted).resolves.toBe(NotificationReaction.Approve);
+
+    const lateVm = new NotificationVM(late, lateHub, lateScheduler, 10_000);
+
+    expect(lateVm.isResolved, "NOTIF-025: late construction reports IsResolved false").toBe(
+      false,
+    );
+    lateScheduler.advanceBy(10_000);
+    expect(lateVm.isResolved, "NOTIF-025: the late VM resolves at expiry").toBe(true);
+    lateVm.dispose();
+  });
+});
