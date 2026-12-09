@@ -4,6 +4,7 @@ using VMx.Commands;
 using VMx.Dialogs;
 using VMx.Lifecycle;
 using VMx.Notifications;
+using VMx.Services;
 using Xunit;
 
 namespace NotesShowcase.Tests.ViewModels;
@@ -56,10 +57,10 @@ public sealed class WorkspaceVMTests
     }
 
     [Fact]
-    public async Task ConstructAsync_loads_notebooks_selects_first_and_populates_notes()
+    public async Task ConstructAndLoadAsync_loads_notebooks_selects_first_and_populates_notes()
     {
         var ws = BuildWorkspace();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             Assert.Equal(ConstructionStatus.Constructed, ws.Status);
@@ -79,7 +80,7 @@ public sealed class WorkspaceVMTests
     public async Task All_six_aggregate_children_are_constructed()
     {
         var ws = BuildWorkspace();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             Assert.True(ws.NotebooksRoot.IsConstructed);
@@ -99,7 +100,7 @@ public sealed class WorkspaceVMTests
     public async Task NewNoteCommand_adds_a_note_in_the_current_notebook()
     {
         var ws = BuildWorkspace();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var nbId = ws.NotebooksRoot.Current!.Model.Id;
@@ -119,7 +120,7 @@ public sealed class WorkspaceVMTests
     public async Task SetFocus_triggers_capability_actions_recompute()
     {
         var ws = BuildWorkspace();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             // Focus on a notebook: actions list includes "Expand".
@@ -142,7 +143,7 @@ public sealed class WorkspaceVMTests
     public async Task Selecting_a_note_updates_capability_focus()
     {
         var ws = BuildWorkspace();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var note = ws.NotesView.FilteredItems[0];
@@ -174,7 +175,7 @@ public sealed class WorkspaceVMTests
                 loadNotesDelay: TimeSpan.Zero,
                 addNotebookDelay: TimeSpan.FromMilliseconds(25)))
             .Build();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var before = ws.NotebooksRoot.All.Count;
@@ -206,11 +207,11 @@ public sealed class WorkspaceVMTests
             // ConfirmationDecorator must accept so the delete actually runs.
             .DialogService(new AlwaysAcceptDialogService())
             .Build();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             // Pick a note from the first notebook (seeded nb-work ships
-            // with two notes — ConstructAsync already binds to it).
+            // with two notes — ConstructAndLoadAsync already binds to it).
             var note = ws.NotesView.FilteredItems[0];
             ws.NotesView.Current = note;
             // Subscription is synchronous on the immediate-scheduler default
@@ -244,7 +245,7 @@ public sealed class WorkspaceVMTests
         // The tree's TwoWay SelectedItem binding only sets
         // NotebooksRoot.Current — the workspace subscription must do the rest.
         var ws = BuildWorkspace();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var firstId = ws.NotesView.BoundNotebookId;
@@ -290,7 +291,7 @@ public sealed class WorkspaceVMTests
         ws.NewNoteCommand.CanExecuteChanged += (_, _) => changes++;
         Assert.False(ws.NewNoteCommand.CanExecute(null));
 
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
 
         try
         {
@@ -319,7 +320,7 @@ public sealed class WorkspaceVMTests
         {
             new NotebookModel("nb-readonly", "Archive", ParentId: null, IsReadOnly: true),
         });
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             Assert.True(ws.NotesView.CurrentNotebookIsReadOnly);
@@ -338,7 +339,7 @@ public sealed class WorkspaceVMTests
         {
             new NotebookModel("nb-rw", "Drafts", ParentId: null),
         });
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             Assert.False(ws.NotesView.CurrentNotebookIsReadOnly);
@@ -357,7 +358,7 @@ public sealed class WorkspaceVMTests
         // XAML bindings (keyed on NoteFormVM) never observe — the stable
         // DenyCommand must re-emit this VM's own channels.
         var ws = BuildWorkspace();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var note = ws.NotesView.Inner[0];
@@ -384,7 +385,7 @@ public sealed class WorkspaceVMTests
     public async Task Save_refreshes_the_list_rows_title_and_star()
     {
         var ws = BuildWorkspace();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var note = ws.NotesView.Inner[0];
@@ -411,7 +412,7 @@ public sealed class WorkspaceVMTests
         // the newer save first.
         var repo = new WriteFirstRepository();
         var ws = WorkspaceVM.Builder().Repository(repo).Build();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var note = ws.NotesView.Inner[0];
@@ -468,7 +469,7 @@ public sealed class WorkspaceVMTests
         var repo = new WriteFirstRepository();
         repo.Failing.Add(1);
         var ws = WorkspaceVM.Builder().Repository(repo).Build();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var note = ws.NotesView.Inner[0];
@@ -606,7 +607,7 @@ public sealed class WorkspaceVMTests
             saveNoteDelay: TimeSpan.Zero,
             addNotebookDelay: TimeSpan.Zero));
         var ws = WorkspaceVM.Builder().Repository(spy).Build();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var note = ws.NotesView.Inner[0];
@@ -653,7 +654,7 @@ public sealed class WorkspaceVMTests
     {
         // ADR-0201 §2.2: a note switch discards the draft with no prompt.
         var (ws, repo) = BuildSpyWorkspace();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var a = ws.NotesView.Inner[0];
@@ -687,7 +688,7 @@ public sealed class WorkspaceVMTests
         // ADR-0201 §2.3: the action-bar Save on the note the editor holds is
         // the editor Save.
         var (ws, repo) = BuildSpyWorkspace();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var note = ws.NotesView.Inner[0];
@@ -715,7 +716,7 @@ public sealed class WorkspaceVMTests
         // ADR-0201 §2.3: an invalid ("" title) or clean (null: no edit) draft
         // persists nothing.
         var (ws, repo) = BuildSpyWorkspace();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var note = ws.NotesView.Inner[0];
@@ -740,7 +741,7 @@ public sealed class WorkspaceVMTests
         // ADR-0201 §2.3: when the editor holds another note, Save persists the
         // stored model of the focused note and leaves the editor draft alone.
         var (ws, repo) = BuildSpyWorkspace();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var edited = ws.NotesView.Inner[0];
@@ -803,7 +804,7 @@ public sealed class WorkspaceVMTests
                 addNotebookDelay: TimeSpan.Zero),
             failId: "nb-personal");
         var ws = WorkspaceVM.Builder().Repository(repo).Build();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             var personal = ws.NotebooksRoot.Roots.First(nb => nb.Model.Id == "nb-personal");
@@ -836,7 +837,7 @@ public sealed class WorkspaceVMTests
             saveNoteDelay: TimeSpan.Zero,
             addNotebookDelay: TimeSpan.Zero);
         var ws = WorkspaceVM.Builder().Repository(repo).Build();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             Assert.True(ws.NewNotebookCommand.CanExecute(null));
@@ -862,7 +863,7 @@ public sealed class WorkspaceVMTests
                 exportDelay: TimeSpan.Zero))
             .DialogService(new SaveDialogService(path))
             .Build();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             await Assert.IsType<AsyncRelayCommand>(ws.ExportCommand).ExecuteAsync();
@@ -893,7 +894,7 @@ public sealed class WorkspaceVMTests
             }
         });
         var ws = BuildExportWorkspace(new SaveDialogService(path), notificationHub);
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             await Assert.IsType<AsyncRelayCommand>(ws.ExportCommand).ExecuteAsync();
@@ -925,7 +926,7 @@ public sealed class WorkspaceVMTests
             .DialogService(new SaveDialogService(null))
             .NotificationHub(notificationHub)
             .Build();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         try
         {
             await Assert.IsType<AsyncRelayCommand>(ws.ExportCommand).ExecuteAsync();
@@ -1002,7 +1003,7 @@ public sealed class WorkspaceVMTests
     public async Task Destruct_cascades_to_all_six_children()
     {
         var ws = BuildWorkspace();
-        await ws.ConstructAsync();
+        await ws.ConstructAndLoadAsync();
         ws.Destruct();
         Assert.Equal(ConstructionStatus.Destructed, ws.NotebooksRoot.Status);
         Assert.Equal(ConstructionStatus.Destructed, ws.NotesView.Status);
@@ -1011,5 +1012,58 @@ public sealed class WorkspaceVMTests
         Assert.Equal(ConstructionStatus.Destructed, ws.Notifications.Status);
         Assert.Equal(ConstructionStatus.Destructed, ws.CapabilityActions.Status);
         ws.Dispose();
+    }
+
+    [Fact]
+    public async Task Root_status_follows_construct_destruct_and_dispose()
+    {
+        var ws = BuildWorkspace();
+        await ws.ConstructAndLoadAsync();
+        Assert.Equal(ConstructionStatus.Constructed, ws.Status);
+
+        ws.Destruct();
+        Assert.Equal(ConstructionStatus.Destructed, ws.Status);
+
+        ws.Dispose();
+        Assert.Equal(ConstructionStatus.Disposed, ws.Status);
+        Assert.Equal(ConstructionStatus.Disposed, ws.NotebooksRoot.Status);
+        Assert.Equal(ConstructionStatus.Disposed, ws.Theme.Status);
+        Assert.Equal(ConstructionStatus.Disposed, ws.GlobalSearch.Status);
+
+        // A further Dispose returns at once and leaves the root Disposed.
+        ws.Dispose();
+        Assert.Equal(ConstructionStatus.Disposed, ws.Status);
+    }
+
+    [Fact]
+    public async Task A_failed_theme_construct_fails_the_root_and_leaves_it_Destructed()
+    {
+        var repo = new InMemoryNoteRepository(
+            SeedData.Build(),
+            loadAllDelay: TimeSpan.Zero,
+            loadNotesDelay: TimeSpan.Zero,
+            saveNoteDelay: TimeSpan.Zero,
+            addNotebookDelay: TimeSpan.Zero);
+        var ws = WorkspaceVM.Builder()
+            .Repository(repo)
+            .ThemeFactory((hub, dispatcher) => new ConstructFailingThemeVM(hub, dispatcher))
+            .Build();
+
+        // Spec 02 §6.1: the root rolls back to its prior status; the siblings
+        // that already constructed are not undone, so only the root is asserted.
+        await Assert.ThrowsAnyAsync<Exception>(() => ws.ConstructAndLoadAsync());
+        Assert.Equal(ConstructionStatus.Destructed, ws.Status);
+        ws.Dispose();
+    }
+
+    /// <summary>A theme seam whose construct hook throws, so the root's construct fails.</summary>
+    private sealed class ConstructFailingThemeVM : ThemeVM
+    {
+        public ConstructFailingThemeVM(IMessageHub hub, IDispatcher dispatcher)
+            : base("theme", "", ThemeModel.DARK_PRESET, hub, dispatcher, systemThemeProvider: null)
+        {
+        }
+
+        protected override void OnConstruct() => throw new InvalidOperationException("theme construct failed");
     }
 }

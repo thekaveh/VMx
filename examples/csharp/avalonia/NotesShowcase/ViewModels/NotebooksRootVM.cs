@@ -201,7 +201,7 @@ public sealed class NotebooksRootVM
             Index: -1));
 
         // Roots is a computed snapshot: a TreeView bound before this populate
-        // completed (the App sets DataContext without awaiting ConstructAsync)
+        // completed (the App sets DataContext without awaiting ConstructAndLoadAsync)
         // only re-reads it on an explicit raise. Marshal to the foreground —
         // this continuation runs off the UI thread after ConfigureAwait(false).
         var roots = _all.Where(nb => nb.Model.ParentId is null).ToList();

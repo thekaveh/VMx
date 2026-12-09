@@ -42,7 +42,7 @@ namespace NotesShowcase.ViewModels;
 /// other flavors mirror this shape under their own idiomatic casing.
 /// </para>
 /// </summary>
-public sealed class ThemeVM : ComponentVMBase
+public class ThemeVM : ComponentVMBase
 {
     // ADR-0201 §2.5: an accent is #RGB or #RRGGBB, hex digits in either case.
     private static readonly Regex AccentPattern = new(
@@ -128,7 +128,7 @@ public sealed class ThemeVM : ComponentVMBase
     /// </summary>
     public ICommand FollowSystemCommand { get; }
 
-    private ThemeVM(
+    protected ThemeVM(
         string name,
         string hint,
         ThemeModel initialModel,

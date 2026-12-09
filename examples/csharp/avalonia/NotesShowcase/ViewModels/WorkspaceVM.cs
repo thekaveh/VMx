@@ -15,24 +15,23 @@ using NotesShowcase.Models;
 namespace NotesShowcase.ViewModels;
 
 /// <summary>
-/// Root VM for the Notes Workspace. Composes six children via
-/// <see cref="AggregateVM6{VM1,VM2,VM3,VM4,VM5,VM6}"/> (per ADR-0034):
-/// notebooks tree, notes view, note form, status bar, notifications, capability
-/// actions.
+/// Root VM for the Notes Workspace: a component view-model that owns six
+/// children through <see cref="AggregateVM6{VM1,VM2,VM3,VM4,VM5,VM6}"/>
+/// (per ADR-0034): notebooks tree, notes view, note form, status bar,
+/// notifications, capability actions. The aggregate is a member, not a base
+/// class: C# declares AggregateVM6 sealed, so it cannot be subclassed.
 ///
-/// VMx-API adaptation (plan §3.a.11): AggregateVM6 is itself sealed (the
-/// generic instantiation is sealed, not abstract), so we can't subclass it.
-/// Instead, <see cref="WorkspaceVM"/> wraps an AggregateVM6 instance and
-/// exposes its components directly. Lifecycle (Construct/Destruct/Dispose)
-/// delegates to the inner aggregate — the cascade rules of ADR-0034 still
-/// apply, just via composition rather than inheritance.
+/// The theme seam and the global search VM are further members. All three are
+/// registered with <c>OwnMember</c> (ADR-0162). The construct and destruct hooks
+/// transition them through <c>TransitionChildrenAsync</c> in the ADR-0034 order,
+/// and Dispose disposes them in registration order before the owned commands
+/// and subscriptions are released.
 /// </summary>
-public sealed class WorkspaceVM : IDisposable
+public sealed class WorkspaceVM : ComponentVMBase
 {
     private readonly INoteRepository _repo;
     private readonly IDialogService _dialogService;
     private readonly INotificationHub _notificationHub;
-    private readonly IMessageHub _hub;
     private readonly IDispatcher _dispatcher;
 
     private readonly AggregateVM6<
@@ -48,17 +47,6 @@ public sealed class WorkspaceVM : IDisposable
     private readonly ThemeVM _theme;
     private readonly GlobalSearchVM _globalSearch;
 
-    // current-selection rebinding: subscription that rebinds NoteForm whenever
-    // NotesView.Current changes (e.g. user clicks a different note in the
-    // list). Without this the right-pane editor stays empty in the running
-    // app — unit tests called BindTo directly, masking the gap.
-    private readonly IDisposable _currentNoteSubscription;
-    // live binding: tree selection (TwoWay SelectedItem →
-    // NotebooksRoot.Current) previously updated nothing — the centre pane
-    // stayed on the first notebook forever.
-    private readonly IDisposable _notebookSubscription;
-    // live binding: refresh the saved note's list row.
-    private readonly IDisposable _savedNoteSubscription;
     // Pushed whenever toolbar-command predicates may have flipped — without
     // a trigger CanExecuteChanged never fired and Avalonia cached
     // CanExecute()==false from before construction finished, leaving the
@@ -90,17 +78,8 @@ public sealed class WorkspaceVM : IDisposable
     /// <summary>Token-paged all-notes search VM.</summary>
     public GlobalSearchVM GlobalSearch => _globalSearch;
 
-    /// <summary>Public hub accessor.</summary>
-    public IMessageHub Hub => _hub;
-
-    /// <summary>Workspace name (proxied through the inner aggregate).</summary>
-    public string Name => _agg.Name;
-
-    /// <summary>Workspace lifecycle status.</summary>
-    public VMx.Lifecycle.ConstructionStatus Status => _agg.Status;
-
-    /// <summary>True once Construct has finished and all six children are Constructed.</summary>
-    public bool IsConstructed => _agg.IsConstructed;
+    /// <inheritdoc/>
+    public override ViewModelType Type => ViewModelType.Component;
 
     /// <summary>Top-level toolbar command: add a notebook.</summary>
     public ICommand NewNotebookCommand { get; }
@@ -112,7 +91,6 @@ public sealed class WorkspaceVM : IDisposable
     public ICommand ExportCommand { get; }
 
     private object? _focused;
-    private bool _disposed;
 
     private void TrackFocus(object? focused)
     {
@@ -129,13 +107,14 @@ public sealed class WorkspaceVM : IDisposable
         INotificationHub notificationHub,
         IMessageHub hub,
         IDispatcher dispatcher,
+        Func<IMessageHub, IDispatcher, ThemeVM> themeFactory,
         string name,
         string hint)
+        : base(name, hint, hub, dispatcher, onConstruct: null, onDestruct: null)
     {
         _repo = repo;
         _dialogService = dialogService;
         _notificationHub = notificationHub;
-        _hub = hub;
         _dispatcher = dispatcher;
 
         // Pre-build the children so the StatusBar / CapabilityActions can
@@ -195,11 +174,13 @@ public sealed class WorkspaceVM : IDisposable
             .Component6(() => capabilities)
             .Build();
 
-        // VMX-129: build the workspace-owned theme seam on the shared services.
-        _theme = ThemeVM.Builder()
-            .Name("theme").Services(hub, dispatcher)
-            .Build();
-        _globalSearch = globalSearch;
+        // VMX-129: the theme seam is built by the factory (the builder's default
+        // builds a ThemeVM on the shared services). Members dispose in
+        // registration order: theme, global search, then the aggregate (the order
+        // the hand-written dispose used before ADR-0162).
+        _theme = OwnMember(themeFactory(hub, dispatcher));
+        _globalSearch = OwnMember(globalSearch);
+        _ = OwnMember(_agg);
 
         // current-selection rebinding: when the user selects a note in the centre
         // pane, rebind the right-pane editor so it shows the selected note's
@@ -221,7 +202,7 @@ public sealed class WorkspaceVM : IDisposable
         // pattern the spec requires for PropertyChanged delivery (THR-001).
         // VMX-017: the typed `WhenPropertyChanged` hub helper replaces the
         // hand-rolled OfType/Where(ReferenceEquals + PropertyName) filter.
-        _currentNoteSubscription = notesView.Hub
+        Own(notesView.Hub
             .WhenPropertyChanged(notesView, nameof(NotesViewVM.Current))
             .ObserveOn(_dispatcher.Foreground)
             .Subscribe(_ =>
@@ -235,15 +216,17 @@ public sealed class WorkspaceVM : IDisposable
                 else
                 {
                     noteForm.Unbind();
-                    TrackFocus(notebooks.Current);
+                    // Teardown: the notes view clears its selection while it disposes,
+                    // which can run after the notebooks root is already Disposed.
+                    TrackFocus(notebooks.Status == VMx.Lifecycle.ConstructionStatus.Disposed ? null : notebooks.Current);
                 }
-            });
+            }));
 
-        // live binding: mirror the _currentNoteSubscription
+        // live binding: mirror the current-note subscription
         // pattern for notebook selection — the tree's TwoWay SelectedItem
         // binding sets NotebooksRoot.Current, and everything downstream
         // (focus, capability projection, notes rebind) flows from here.
-        _notebookSubscription = notebooks.Hub
+        Own(notebooks.Hub
             .WhenPropertyChanged(notebooks, nameof(NotebooksRootVM.Current))
             .ObserveOn(_dispatcher.Foreground)
             .Subscribe(msg =>
@@ -256,30 +239,45 @@ public sealed class WorkspaceVM : IDisposable
                 if (string.Equals(_requestedNotebookId, nb.Model.Id, StringComparison.Ordinal)) return;
                 _requestedNotebookId = nb.Model.Id;
                 _ = BindNotesObservedAsync(nb.Model.Id);
-            });
+            }));
 
         // live binding: row labels (Title proxy / star marker)
         // were construction-time snapshots and went stale after every save.
-        _savedNoteSubscription = noteForm.OnSaved
+        Own(noteForm.OnSaved
             .ObserveOn(_dispatcher.Foreground)
-            .Subscribe(notesView.RefreshNote);
+            .Subscribe(notesView.RefreshNote));
 
-        NewNotebookCommand = AsyncRelayCommand.Builder()
+        // The trigger is completed, then disposed, when the VM disposes.
+        Own(() =>
+        {
+            _commandTrigger.OnCompleted();
+            _commandTrigger.Dispose();
+        });
+
+        NewNotebookCommand = Own(AsyncRelayCommand.Builder()
             .Predicate(() => IsConstructed)
             .Task(_ => NotebooksRoot.AddNotebookAsync(parentId: null, name: "New Notebook"))
             .Triggers(_commandTrigger)
-            .Build();
-        NewNoteCommand = AsyncRelayCommand.Builder()
+            .Build());
+        NewNoteCommand = Own(AsyncRelayCommand.Builder()
             .Predicate(() => IsConstructed && NotebooksRoot.Current is not null && !NotesView.CurrentNotebookIsReadOnly)
             .Task(_ => AddNewNoteToCurrentAsync())
             .Triggers(_commandTrigger)
-            .Build();
-        ExportCommand = AsyncRelayCommand.Builder()
+            .Build());
+        ExportCommand = Own(AsyncRelayCommand.Builder()
             .Predicate(() => IsConstructed)
             .Task(_ => ExportInternalAsync())
             .Triggers(_commandTrigger)
-            .Build();
+            .Build());
     }
+
+    /// <inheritdoc/>
+    protected override void OnConstruct()
+        => CompleteLifecycleHookAfter(TransitionChildrenAsync([_agg, _theme, _globalSearch], construct: true));
+
+    /// <inheritdoc/>
+    protected override void OnDestruct()
+        => CompleteLifecycleHookAfter(TransitionChildrenAsync([_theme, _globalSearch, _agg], construct: false));
 
     private async Task BindNotesObservedAsync(string notebookId)
     {
@@ -350,23 +348,19 @@ public sealed class WorkspaceVM : IDisposable
             NotificationType.Notification, $"Exported to {path}"));
     }
 
-    /// <summary>Synchronous construct — synchronous OnConstruct cascade.</summary>
-    public void Construct()
-    {
-        _agg.Construct();
-        _theme.Construct();
-        _globalSearch.Construct();
-    }
-
     /// <summary>
-    /// Async construct: build the aggregate, populate notebooks, set the first
-    /// root as current, and bind the notes view to it.
+    /// Async start: runs the base construct, whose hook transitions the
+    /// aggregate, the theme seam and global search, then populates notebooks,
+    /// sets the first root as current, and binds the notes view to it.
     /// </summary>
-    public async Task ConstructAsync()
+    /// <remarks>
+    /// Named apart from the base <c>ComponentVMBase.ConstructAsync()</c>, which
+    /// only constructs. Calling the base method from a <see cref="WorkspaceVM"/>
+    /// loads no notebooks, so every caller uses this name.
+    /// </remarks>
+    public async Task ConstructAndLoadAsync()
     {
-        _agg.Construct();
-        _theme.Construct();
-        _globalSearch.Construct();
+        await base.ConstructAsync().ConfigureAwait(false);
         await NotebooksRoot.PopulateAsync().ConfigureAwait(false);
         // Read the first root from the flat list: Roots is the UI-bound
         // projection, refreshed on the foreground after PopulateAsync.
@@ -383,7 +377,8 @@ public sealed class WorkspaceVM : IDisposable
             await NoteForm.RefreshTagSuggestionsAsync().ConfigureAwait(false);
             _dispatcher.Foreground.Schedule(() =>
             {
-                if (_disposed) return; // queued tail may outlive the workspace
+                // A queued tail that runs after Dispose has returned has nothing to do.
+                if (IsDisposed()) return;
                 NotesView.CurrentNotebookIsReadOnly = first.Model.IsReadOnly;
                 NotebooksRoot.Current = first;
                 TrackFocus(first);
@@ -394,7 +389,7 @@ public sealed class WorkspaceVM : IDisposable
         {
             _dispatcher.Foreground.Schedule(() =>
             {
-                if (_disposed) return;
+                if (IsDisposed()) return;
                 _commandTrigger.OnNext(System.Reactive.Unit.Default);
             });
         }
@@ -402,31 +397,6 @@ public sealed class WorkspaceVM : IDisposable
 
     /// <summary>Set the currently-focused VM (for capability-action projection).</summary>
     public void SetFocus(object focused) => TrackFocus(focused);
-
-    /// <summary>Destructs the workspace, the theme seam, and all six children (cascade per ADR-0034).</summary>
-    public void Destruct()
-    {
-        _theme.Destruct();
-        _globalSearch.Destruct();
-        _agg.Destruct();
-    }
-
-    /// <inheritdoc/>
-    public void Dispose()
-    {
-        _disposed = true;
-        _currentNoteSubscription.Dispose();
-        _notebookSubscription.Dispose();
-        _savedNoteSubscription.Dispose();
-        _commandTrigger.OnCompleted();
-        _commandTrigger.Dispose();
-        (NewNotebookCommand as IDisposable)?.Dispose();
-        (NewNoteCommand as IDisposable)?.Dispose();
-        (ExportCommand as IDisposable)?.Dispose();
-        _theme.Dispose();
-        _globalSearch.Dispose();
-        _agg.Dispose();
-    }
 
     /// <summary>Returns a new empty builder.</summary>
     public static WorkspaceVMBuilder Builder() => WorkspaceVMBuilder.Empty;
@@ -441,6 +411,7 @@ public sealed class WorkspaceVM : IDisposable
         private readonly INotificationHub? _notificationHub;
         private readonly IMessageHub? _hub;
         private readonly IDispatcher? _dispatcher;
+        private readonly Func<IMessageHub, IDispatcher, ThemeVM>? _themeFactory;
 
         internal static readonly WorkspaceVMBuilder Empty = new();
         private WorkspaceVMBuilder()
@@ -452,39 +423,50 @@ public sealed class WorkspaceVM : IDisposable
             string name, string hint,
             INoteRepository? repo, IDialogService? dialogService,
             INotificationHub? notificationHub,
-            IMessageHub? hub, IDispatcher? dispatcher)
+            IMessageHub? hub, IDispatcher? dispatcher,
+            Func<IMessageHub, IDispatcher, ThemeVM>? themeFactory)
         {
             _name = name; _hint = hint;
             _repo = repo; _dialogService = dialogService;
             _notificationHub = notificationHub;
             _hub = hub; _dispatcher = dispatcher;
+            _themeFactory = themeFactory;
         }
 
         /// <summary>Sets the optional VM Name (default: "workspace").</summary>
-        public WorkspaceVMBuilder Name(string name) => new(name, _hint, _repo, _dialogService, _notificationHub, _hub, _dispatcher);
+        public WorkspaceVMBuilder Name(string name) => new(name, _hint, _repo, _dialogService, _notificationHub, _hub, _dispatcher, _themeFactory);
         /// <summary>Sets the optional Hint.</summary>
-        public WorkspaceVMBuilder Hint(string hint) => new(_name, hint, _repo, _dialogService, _notificationHub, _hub, _dispatcher);
+        public WorkspaceVMBuilder Hint(string hint) => new(_name, hint, _repo, _dialogService, _notificationHub, _hub, _dispatcher, _themeFactory);
         /// <summary>Sets the required Repository.</summary>
-        public WorkspaceVMBuilder Repository(INoteRepository repo) => new(_name, _hint, repo, _dialogService, _notificationHub, _hub, _dispatcher);
+        public WorkspaceVMBuilder Repository(INoteRepository repo) => new(_name, _hint, repo, _dialogService, _notificationHub, _hub, _dispatcher, _themeFactory);
         /// <summary>Sets the optional DialogService (default: <see cref="NullDialogService.Instance"/>).</summary>
-        public WorkspaceVMBuilder DialogService(IDialogService dialogService) => new(_name, _hint, _repo, dialogService, _notificationHub, _hub, _dispatcher);
+        public WorkspaceVMBuilder DialogService(IDialogService dialogService) => new(_name, _hint, _repo, dialogService, _notificationHub, _hub, _dispatcher, _themeFactory);
         /// <summary>Sets the optional NotificationHub (default: <see cref="NullNotificationHub.Instance"/>).</summary>
-        public WorkspaceVMBuilder NotificationHub(INotificationHub notificationHub) => new(_name, _hint, _repo, _dialogService, notificationHub, _hub, _dispatcher);
+        public WorkspaceVMBuilder NotificationHub(INotificationHub notificationHub) => new(_name, _hint, _repo, _dialogService, notificationHub, _hub, _dispatcher, _themeFactory);
         /// <summary>Sets the optional MessageHub (default: a fresh <see cref="MessageHub"/>).</summary>
-        public WorkspaceVMBuilder MessageHub(IMessageHub hub) => new(_name, _hint, _repo, _dialogService, _notificationHub, hub, _dispatcher);
+        public WorkspaceVMBuilder MessageHub(IMessageHub hub) => new(_name, _hint, _repo, _dialogService, _notificationHub, hub, _dispatcher, _themeFactory);
         /// <summary>Sets the optional Dispatcher (default: <see cref="RxDispatcher.Immediate"/>).</summary>
-        public WorkspaceVMBuilder Dispatcher(IDispatcher dispatcher) => new(_name, _hint, _repo, _dialogService, _notificationHub, _hub, dispatcher);
+        public WorkspaceVMBuilder Dispatcher(IDispatcher dispatcher) => new(_name, _hint, _repo, _dialogService, _notificationHub, _hub, dispatcher, _themeFactory);
+        /// <summary>
+        /// Sets the optional factory for the theme seam. It receives the root's
+        /// hub and dispatcher. The default builds a <see cref="ThemeVM"/> named
+        /// "theme" on them.
+        /// </summary>
+        public WorkspaceVMBuilder ThemeFactory(Func<IMessageHub, IDispatcher, ThemeVM> themeFactory) => new(_name, _hint, _repo, _dialogService, _notificationHub, _hub, _dispatcher, themeFactory);
 
         /// <summary>Builds the VM after validation. Composes sensible defaults for optional services.</summary>
         public WorkspaceVM Build()
         {
             BuilderValidationException.Require(_repo, "Repository");
+            var hub = _hub ?? new VMx.Services.MessageHub();
+            var dispatcher = _dispatcher ?? RxDispatcher.Immediate();
             return new WorkspaceVM(
                 _repo!,
                 _dialogService ?? NullDialogService.Instance,
                 _notificationHub ?? new NotificationHub(),
-                _hub ?? new VMx.Services.MessageHub(),
-                _dispatcher ?? RxDispatcher.Immediate(),
+                hub,
+                dispatcher,
+                _themeFactory ?? ((h, d) => ThemeVM.Builder().Name("theme").Services(h, d).Build()),
                 _name,
                 _hint);
         }
