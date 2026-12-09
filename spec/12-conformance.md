@@ -5073,6 +5073,9 @@ overload, or a host that disposes the awaiting context).
 **When** the confirm await is cancelled
 **Then** the awaitable completes with `false`
 **And** no cancellation exception is raised
+**When** a modal presentation is cancelled before the modal is dismissed
+**Then** the awaitable completes with the modal's cancellation result
+**And** no cancellation exception is raised
 
 ### DIA-008 — `ConfirmationDecoratorCommand` integration
 
