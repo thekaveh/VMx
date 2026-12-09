@@ -36,6 +36,7 @@ const NODE_DEVELOPMENT_DIAGNOSTICS = NODE_ENV === "development" || NODE_ENV === 
 
 export class MessageHub implements ITransactionalMessageHub {
   readonly #subject = new Subject<IMessage>();
+  readonly #messages: Observable<IMessage> = this.#subject.asObservable();
   readonly #pending: IMessage[] = [];
   readonly #developmentDiagnostics: boolean;
   #pendingHead = 0;
@@ -50,14 +51,7 @@ export class MessageHub implements ITransactionalMessageHub {
 
   get messages(): Observable<IMessage> {
     // Per HUB-007: each subscriber is isolated by rxjs observer boundaries.
-    return new Observable<IMessage>((subscriber) => {
-      const sub = this.#subject.subscribe({
-        next: (msg) => subscriber.next(msg),
-        error: (err: unknown) => subscriber.error(err),
-        complete: () => subscriber.complete(),
-      });
-      return () => sub.unsubscribe();
-    });
+    return this.#messages;
   }
 
   send(message: IMessage): void {

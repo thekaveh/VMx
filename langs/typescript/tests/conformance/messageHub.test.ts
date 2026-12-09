@@ -341,3 +341,10 @@ describe("MessageHub development diagnostics", () => {
     });
   });
 });
+
+describe("MessageHub messages observable", () => {
+  it("returns one cached messages observable on every read", () => {
+    const hub = new MessageHub();
+    expect(hub.messages).toBe(hub.messages);
+  });
+});
