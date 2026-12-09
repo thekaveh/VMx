@@ -1,4 +1,4 @@
-"""Conformance tests for the message hub — HUB-001 through HUB-014.
+"""Conformance tests for the message hub — HUB-001 through HUB-015.
 
 HUB-006 is fixture-driven from spec/fixtures/message-ordering.json.
 All other tests are implemented directly.
@@ -1176,3 +1176,20 @@ def test_HUB_014_development_drain_bound_reports_a_publish_cycle() -> None:
 
     with pytest.raises(RuntimeError, match="PropertyChangedMessage"):
         hub.send(_make_msg("cycle"))
+
+
+@pytest.mark.conformance("HUB-015")
+def test_HUB_015_disabled_diagnostics_deliver_a_long_finite_drain() -> None:
+    hub: MessageHub[PropertyChangedMessage[object]] = MessageHub(development_diagnostics=False)
+    delivered = 0
+
+    def count(_: object) -> None:
+        nonlocal delivered
+        delivered += 1
+
+    hub.messages.subscribe(count)
+    with hub.batch():
+        for index in range(10_001):
+            hub.send(_make_msg(str(index)))
+
+    assert delivered == 10_001
