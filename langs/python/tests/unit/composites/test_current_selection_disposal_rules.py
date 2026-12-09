@@ -47,7 +47,12 @@ def _composite(
     **options: Any,
 ) -> CompositeVM[ComponentVM]:
     items = list(children)
-    builder = CompositeVMBuilder().name("p").services(hub, dispatcher).children(lambda: items)
+    builder = (
+        CompositeVMBuilder[ComponentVM]()
+        .name("p")
+        .services(hub, dispatcher)
+        .children(lambda: items)
+    )
     if options.get("async_selection"):
         builder = builder.async_selection(True)
     if "on_current_changed" in options:
@@ -170,7 +175,7 @@ def test_disposing_a_forwarding_current_child_clears_current() -> None:
     hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     inner = ComponentVMBuilder().name("inner").services(hub, dispatcher).build()
-    decorator: Any = ForwardingComponentVM(inner)
+    decorator: Any = ForwardingComponentVM(inner)  # type: ignore[arg-type]
     other = ComponentVMBuilder().name("other").services(hub, dispatcher).build()
     changes: list[object] = []
     p = _composite(hub, dispatcher, [decorator, other], on_current_changed=changes.append)

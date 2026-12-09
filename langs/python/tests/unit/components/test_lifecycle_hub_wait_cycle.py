@@ -57,7 +57,7 @@ class _Worker:
 
 
 def _vm(name: str, hub: MessageHub) -> Any:
-    builder = ComponentVMOfBuilder().name(name).services(hub, RxDispatcher.immediate())
+    builder = ComponentVMOfBuilder[str]().name(name).services(hub, RxDispatcher.immediate())
     return builder.model(name).build()
 
 

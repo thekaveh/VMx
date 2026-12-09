@@ -19,7 +19,7 @@ class DeferThenRaiseVM(_ComponentVMBase):
         super().__init__(
             name="defer-then-raise",
             hint="",
-            hub=MessageHub(),  # type: ignore[arg-type]
+            hub=MessageHub(),
             dispatcher=RxDispatcher.immediate(),
         )
         self.mode = "defer-then-raise"

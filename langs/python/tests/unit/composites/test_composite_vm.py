@@ -11,6 +11,7 @@ Tests cover:
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from threading import Event, Thread
 
 import pytest
@@ -25,7 +26,7 @@ from vmx.composites.composite_vm import CollectionChangedEvent, CompositeVM
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.messages.construction_status_changed import ConstructionStatusChangedMessage
 from vmx.messages.property_changed import PropertyChangedMessage
-from vmx.services.dispatcher import RxDispatcher
+from vmx.services.dispatcher import Dispatcher, RxDispatcher
 from vmx.services.message_hub import MessageHub
 
 # ---------------------------------------------------------------------------
@@ -45,12 +46,12 @@ def _build_composite(
     name: str = "comp",
     async_selection: bool = False,
     hub: MessageHub | None = None,
-    dispatcher: object | None = None,
+    dispatcher: Dispatcher | None = None,
 ) -> tuple[CompositeVM[ComponentVM], MessageHub]:
     h = hub if hub is not None else _hub()
     disp = dispatcher if dispatcher is not None else _dispatcher()
     vm: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name(name)
         .services(h, disp)
         .async_selection(async_selection)
@@ -62,12 +63,12 @@ def _build_composite(
 
 def _build_child(
     name: str = "child",
-    hub: object | None = None,
-    dispatcher: object | None = None,
+    hub: MessageHub | None = None,
+    dispatcher: Dispatcher | None = None,
 ) -> ComponentVM:
     h = hub if hub is not None else _hub()
     d = dispatcher if dispatcher is not None else _dispatcher()
-    return ComponentVMBuilder().name(name).services(h, d).build()  # type: ignore[arg-type]
+    return ComponentVMBuilder().name(name).services(h, d).build()
 
 
 class _ThrowingDisposeChild(ComponentVM):
@@ -86,7 +87,11 @@ def test_factory_output_after_reentrant_disposal_is_rejected() -> None:
         return (late,)
 
     composite = (
-        CompositeVMBuilder().name("root").services(hub, dispatcher).children(children).build()
+        CompositeVMBuilder[ComponentVM]()
+        .name("root")
+        .services(hub, dispatcher)
+        .children(children)
+        .build()
     )
 
     with pytest.raises(RuntimeError, match="disposing"):
@@ -100,7 +105,7 @@ def test_factory_rejects_duplicate_child_identity_without_partial_membership() -
     dispatcher = _dispatcher()
     child = _build_child("duplicate", hub, dispatcher)
     composite = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("root")
         .services(hub, dispatcher)
         .children(lambda: (child, child))
@@ -558,7 +563,7 @@ def test_construct_constructs_all_children() -> None:
     child_b = _build_child("b", hub=hub, dispatcher=disp)
 
     comp: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("comp")
         .services(hub, disp)
         .children(lambda: [child_a, child_b])
@@ -592,7 +597,7 @@ def test_construct_remains_in_progress_until_background_child_is_constructed() -
         .build()
     )
     comp: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("comp")
         .services(hub, dispatcher)
         .children(lambda: [child])
@@ -626,7 +631,7 @@ def test_factory_children_emit_collection_changed_events() -> None:
     child_b = _build_child("b", hub=hub, dispatcher=disp)
 
     comp: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("comp")
         .services(hub, disp)
         .children(lambda: [child_a, child_b])
@@ -649,7 +654,7 @@ def test_failed_factory_population_rolls_back_and_retries() -> None:
     child_b = _build_child("b", hub=hub, dispatcher=disp)
     calls = 0
 
-    def children() -> object:
+    def children() -> Iterator[ComponentVM]:
         nonlocal calls
         calls += 1
         yield child_a
@@ -658,7 +663,11 @@ def test_failed_factory_population_rolls_back_and_retries() -> None:
         yield child_b
 
     comp: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder().name("comp").services(hub, disp).children(children).build()
+        CompositeVMBuilder[ComponentVM]()
+        .name("comp")
+        .services(hub, disp)
+        .children(children)
+        .build()
     )
 
     with pytest.raises(RuntimeError, match="transient factory failure"):
@@ -699,7 +708,7 @@ def test_factory_population_surfaces_lifecycle_compensation_failure() -> None:
         .build()
     )
     composite: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite")
         .services(hub, dispatcher)
         .children(lambda: [compensated, blocker])
@@ -720,7 +729,11 @@ def test_destruct_destructs_children_and_clears_current() -> None:
     child = _build_child("a", hub=hub, dispatcher=disp)
 
     comp: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder().name("comp").services(hub, disp).children(lambda: [child]).build()
+        CompositeVMBuilder[ComponentVM]()
+        .name("comp")
+        .services(hub, disp)
+        .children(lambda: [child])
+        .build()
     )
     comp.construct()
     comp.current = child
@@ -754,7 +767,7 @@ def test_destruct_remains_in_progress_until_background_child_is_destructed() -> 
         .build()
     )
     comp: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("comp")
         .services(hub, dispatcher)
         .children(lambda: [child])
@@ -822,7 +835,7 @@ def test_reconstruct_waits_for_background_child_destruct_then_construct() -> Non
         .build()
     )
     comp: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("comp")
         .services(hub, dispatcher)
         .children(lambda: [child])
@@ -868,7 +881,7 @@ def test_dispose_cascade() -> None:
     child_b = _build_child("b", hub=hub, dispatcher=disp)
 
     comp: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("comp")
         .services(hub, disp)
         .children(lambda: [child_a, child_b])
@@ -995,7 +1008,7 @@ def test_remove_clears_child_parent() -> None:
 
 
 def test_builder_name_returns_new_instance() -> None:
-    b1 = CompositeVMBuilder()
+    b1 = CompositeVMBuilder[ComponentVM]()
     b2 = b1.name("x")
     assert b1 is not b2
     assert b1._name is None
@@ -1008,14 +1021,14 @@ def test_builder_missing_name_raises() -> None:
     hub = _hub()
     disp = _dispatcher()
     with pytest.raises(BuilderValidationError):
-        CompositeVMBuilder().services(hub, disp).build()
+        CompositeVMBuilder[ComponentVM]().services(hub, disp).build()
 
 
 def test_builder_missing_hub_raises() -> None:
     from vmx.builders.exceptions import BuilderValidationError
 
     with pytest.raises(BuilderValidationError):
-        CompositeVMBuilder().name("x").build()
+        CompositeVMBuilder[ComponentVM]().name("x").build()
 
 
 def test_builder_missing_children_raises() -> None:
@@ -1028,7 +1041,7 @@ def test_builder_missing_children_raises() -> None:
     hub = _hub()
     disp = _dispatcher()
     with pytest.raises(BuilderValidationError) as exc_info:
-        CompositeVMBuilder().name("x").services(hub, disp).build()
+        CompositeVMBuilder[ComponentVM]().name("x").services(hub, disp).build()
     assert exc_info.value.missing_field == "children"
 
 
@@ -1045,7 +1058,7 @@ def test_current_selector_drives_initial_selection_after_construct() -> None:
     children = [_build_child(name, hub=hub, dispatcher=disp) for name in ("a", "b", "c")]
 
     composite: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite")
         .services(hub, disp)
         .children(lambda: children)
@@ -1064,7 +1077,7 @@ def test_current_selector_returning_none_leaves_current_none() -> None:
     children = [_build_child("a", hub=hub, dispatcher=disp)]
 
     composite: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite")
         .services(hub, disp)
         .children(lambda: children)
@@ -1090,7 +1103,7 @@ def test_on_current_changed_fires_after_each_change() -> None:
     observed: list[ComponentVM | None] = []
 
     composite: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite")
         .services(hub, disp)
         .children(lambda: children)
@@ -1112,7 +1125,7 @@ def test_on_current_changed_fires_once_for_initial_selector() -> None:
     observed: list[ComponentVM | None] = []
 
     composite: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite")
         .services(hub, disp)
         .children(lambda: children)
@@ -1134,7 +1147,7 @@ def test_on_current_changed_does_not_fire_when_selector_returns_none_or_out_of_s
 
     # Case 1: selector returns None.
     composite: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite-null")
         .services(hub, disp)
         .children(lambda: children)
@@ -1148,7 +1161,7 @@ def test_on_current_changed_does_not_fire_when_selector_returns_none_or_out_of_s
     # Case 2: selector returns an out-of-set VM.
     foreign = _build_child("foreign", hub=hub, dispatcher=disp)
     composite2: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite-foreign")
         .services(hub, disp)
         .children(lambda: children)
@@ -1189,7 +1202,7 @@ def test_failed_destruct_hook_keeps_the_destruct_clear() -> None:
             raise RuntimeError("destruct hook failed")
 
     composite: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("composite")
         .services(hub, disp)
         .children(lambda: children)

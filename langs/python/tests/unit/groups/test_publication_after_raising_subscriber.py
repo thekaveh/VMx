@@ -13,7 +13,6 @@ from typing import Any
 import pytest
 
 from vmx.collections import CollectionChangedEvent
-from vmx.components.base import _ComponentVMBase
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder, CompositeVMOfBuilder
@@ -34,13 +33,17 @@ def _child(hub: MessageHub[Any], name: str) -> ComponentVM:
     return ComponentVMBuilder().name(name).services(hub, _DISPATCHER).build()
 
 
-def _group(hub: MessageHub[Any], name: str, *children: ComponentVM) -> GroupVM[_ComponentVMBase]:
-    return GroupVMBuilder().name(name).services(hub, _DISPATCHER).children(lambda: children).build()
+def _group(hub: MessageHub[Any], name: str, *children: ComponentVM) -> GroupVM[ComponentVM]:
+    return (
+        GroupVMBuilder[ComponentVM]()
+        .name(name)
+        .services(hub, _DISPATCHER)
+        .children(lambda: children)
+        .build()
+    )
 
 
-def _record(
-    hub: MessageHub[Any], container: object, *, raising: bool
-) -> tuple[list[str], list[str]]:
+def _record(hub: MessageHub[Any], container: Any, *, raising: bool) -> tuple[list[str], list[str]]:
     local: list[str] = []
     remote: list[str] = []
 
@@ -53,7 +56,7 @@ def _record(
         if isinstance(message, CollectionChangedMessage) and message.sender is container:
             remote.append(message.action)
 
-    container.on_collection_changed.subscribe(on_local)  # type: ignore[attr-defined]
+    container.on_collection_changed.subscribe(on_local)
     hub.messages.subscribe(on_hub)
     return local, remote
 
@@ -77,19 +80,27 @@ _POPULATED: list[tuple[str, _Builder]] = [
     (
         "GroupVM",
         lambda hub, kids: (
-            GroupVMBuilder().name("p").services(hub, _DISPATCHER).children(lambda: kids).build()
+            GroupVMBuilder[ComponentVM]()
+            .name("p")
+            .services(hub, _DISPATCHER)
+            .children(lambda: kids)
+            .build()
         ),
     ),
     (
         "CompositeVM",
         lambda hub, kids: (
-            CompositeVMBuilder().name("p").services(hub, _DISPATCHER).children(lambda: kids).build()
+            CompositeVMBuilder[ComponentVM]()
+            .name("p")
+            .services(hub, _DISPATCHER)
+            .children(lambda: kids)
+            .build()
         ),
     ),
     (
         "CompositeVMOf",
         lambda hub, kids: (
-            CompositeVMOfBuilder()
+            CompositeVMOfBuilder[str, ComponentVM]()
             .name("p")
             .services(hub, _DISPATCHER)
             .children_models(lambda: [kid.name for kid in kids])
@@ -134,7 +145,7 @@ def test_transfer_commit_error_reraises_after_every_publication_step() -> None:
 
 def _composite(hub: MessageHub[Any], name: str, *children: ComponentVM) -> Any:
     return (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name(name)
         .services(hub, _DISPATCHER)
         .children(lambda: children)
