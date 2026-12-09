@@ -106,7 +106,7 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IDisposable
     /// inner reports it. The decorator passes no cancellation token of its own, and
     /// disposing it neither cancels nor disposes an inner operation already started.
     /// </remarks>
-    public Task ExecuteAsync(object? parameter) => RunAsync(parameter, awaitInner: true);
+    public Task ExecuteAsync(object? parameter = null) => RunAsync(parameter, awaitInner: true);
 
     private async Task RunAsync(object? parameter, bool awaitInner)
     {

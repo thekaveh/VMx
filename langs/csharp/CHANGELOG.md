@@ -354,6 +354,10 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
   the command is inert, so a bound control shows the disabled state (spec/04
   §10.2, ADR-0311, `CMD-025`, #1849).
 
+- `ConfirmationDecoratorCommand.ExecuteAsync` makes its parameter optional (#1841).
+
+- A cancelled `DialogServiceModalExtensions.Present` dismisses the modal with its cancellation result (ADR-0312, #1841).
+
 ### Fixed
 
 - The lifecycle table loads through a source-generated context. Before, the
@@ -1171,6 +1175,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
   settlement commits and opens its own scope.
   A `Dispose()` marks the form disposed and returns, and the publisher tears
   it down after its outermost scope ends.
+
+- `RelayCommand<T>` passes `null` to its delegates when `T` is a `Nullable<V>` type (ADR-0312, #1841).
 
 ## [VMx.Notifications 1.2.0] — unreleased source version
 

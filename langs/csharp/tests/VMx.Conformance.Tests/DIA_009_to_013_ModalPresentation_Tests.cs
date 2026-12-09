@@ -102,6 +102,53 @@ public class DIA_009_to_013_ModalPresentation_Tests
         await sut.Notify("Done");
     }
 
+    [Fact, Trait("Conformance", "DIA-007")]
+    public async Task DIA_007_Cancel_After_Present_Dismisses_With_Cancellation_Result()
+    {
+        using var cts = new CancellationTokenSource();
+        var modal = new ModalVM<string>("cancel");
+        var service = new PendingHostDialogService();
+        IDialogService dialogs = service;
+
+        var pending = dialogs.Present(modal, cts.Token);
+        pending.IsCompleted.Should().BeFalse("the modal is still open");
+
+        cts.Cancel();
+
+        (await pending).Should().Be("cancel");
+        service.Presented.Should().Be(1);
+    }
+
+    [Fact, Trait("Conformance", "DIA-007")]
+    public async Task DIA_007_Already_Cancelled_Token_Dismisses_Without_Presenting()
+    {
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var modal = new ModalVM<string>("cancel");
+        var service = new PendingHostDialogService();
+        IDialogService dialogs = service;
+
+        var result = await dialogs.Present(modal, cts.Token);
+
+        result.Should().Be("cancel");
+        service.Presented.Should().Be(0);
+    }
+
+    [Fact, Trait("Conformance", "DIA-007")]
+    public async Task DIA_007_Cancel_After_A_Choice_Keeps_The_First_Result()
+    {
+        using var cts = new CancellationTokenSource();
+        var modal = new ModalVM<string>("cancel");
+        var service = new PendingHostDialogService();
+        IDialogService dialogs = service;
+
+        var pending = dialogs.Present(modal, cts.Token);
+        modal.Dismiss("chosen");
+        cts.Cancel();
+
+        (await pending).Should().Be("chosen");
+    }
+
     /// <summary>An <see cref="IDialogService"/> without modal presentation.</summary>
     private sealed class PlainDialogService : IDialogService
     {
@@ -147,6 +194,36 @@ public class DIA_009_to_013_ModalPresentation_Tests
         public Task<T> Present<T>(IModalVM<T> modal, CancellationToken cancellationToken = default)
         {
             modal.Dismiss((T)(object)"accepted");
+            return modal.Completion;
+        }
+    }
+
+    /// <summary>A host that leaves the modal open until it is dismissed.</summary>
+    private sealed class PendingHostDialogService : IModalDialogService
+    {
+        public int Presented { get; private set; }
+
+        public Task<string?> PickFileToOpen(FileFilter? filter = null, string? title = null)
+            => Task.FromResult<string?>(null);
+
+        public Task<string?> PickFileToSave(
+            FileFilter? filter = null,
+            string? title = null,
+            string? suggestedName = null)
+            => Task.FromResult<string?>(null);
+
+        public Task<bool> Confirm(string message, string? title = null)
+            => Task.FromResult(false);
+
+        public Task Notify(
+            string message,
+            string? title = null,
+            NotificationSeverity severity = NotificationSeverity.Info)
+            => Task.CompletedTask;
+
+        public Task<T> Present<T>(IModalVM<T> modal, CancellationToken cancellationToken = default)
+        {
+            Presented++;
             return modal.Completion;
         }
     }

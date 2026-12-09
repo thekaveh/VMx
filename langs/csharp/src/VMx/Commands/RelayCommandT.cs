@@ -9,9 +9,13 @@ namespace VMx.Commands;
 /// receive a typed parameter.
 ///
 /// Spec: spec/04-commands.md (same rules as <see cref="RelayCommand"/>, parameterized by T).
-/// - Parameter not assignable to T (including a <see langword="null"/> for a value-type
-///   or non-nullable reference T) → CanExecute returns false and Execute is a no-op.
-///   The command never fabricates a <c>default(T)</c> to hand to the user's delegate.
+/// - Parameter that is not a T → CanExecute returns false and Execute is a no-op.
+///   A <see langword="null"/> is a T only when T is a <see cref="Nullable{T}"/> value
+///   type, such as <c>int?</c>; the delegates then receive <see langword="null"/>.
+///   For any other T, including a reference type written <c>string?</c>, a
+///   <see langword="null"/> is rejected, because a nullable reference annotation does
+///   not exist at run time (ADR-0312; ADR-0009 §2.41). The command never fabricates a
+///   <c>default(T)</c> to hand to the user's delegate.
 /// - Predicate null → CanExecute returns true for any T-typed parameter.
 /// - Task null → Execute is a no-op (no exception raised).
 /// - Execute is GATED on CanExecute: if CanExecute(parameter) returns false, Execute
@@ -28,6 +32,8 @@ namespace VMx.Commands;
 public sealed class RelayCommand<T> : ICommand, IDisposable
 {
     private readonly RelayCore<T> _core;
+    // A null is a real value of T only for a Nullable<V> type argument (ADR-0312).
+    private static readonly bool AcceptsNull = Nullable.GetUnderlyingType(typeof(T)) is not null;
 
     internal RelayCommand(Action<T>? task, Func<T, bool>? predicate, IReadOnlyList<IObservable<Unit>> triggers)
     {
@@ -55,7 +61,7 @@ public sealed class RelayCommand<T> : ICommand, IDisposable
     /// is configured, or the predicate result for the typed parameter. A predicate
     /// that throws is treated as false (defensive).
     /// </summary>
-    public bool CanExecute(object? parameter) => parameter is T typed && _core.CanExecute(typed);
+    public bool CanExecute(object? parameter) => TryGetParameter(parameter, out T typed) && _core.CanExecute(typed);
 
     /// <summary>
     /// Invokes the configured task with the typed parameter if (and only if) CanExecute
@@ -64,7 +70,19 @@ public sealed class RelayCommand<T> : ICommand, IDisposable
     /// </summary>
     public void Execute(object? parameter)
     {
-        if (parameter is T typed) _core.Execute(typed);
+        if (TryGetParameter(parameter, out T typed)) _core.Execute(typed);
+    }
+
+    // Returns true when parameter is a T. A null is a T only when AcceptsNull holds.
+    private static bool TryGetParameter(object? parameter, out T typed)
+    {
+        if (parameter is T value)
+        {
+            typed = value;
+            return true;
+        }
+        typed = default!;
+        return parameter is null && AcceptsNull;
     }
 
     /// <summary>Disposes all trigger subscriptions.</summary>

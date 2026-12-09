@@ -626,7 +626,7 @@ public sealed class NoteFormVM : ComponentVMBase, IReconstructable
             .Triggers(_canExecuteTrigger)
             .Build());
         AddTagCommand = addTagCommand;
-        var removeTagCommand = Own(RelayCommand<string?>.Builder()
+        var removeTagCommand = Own(RelayCommand<string>.Builder()
             .Predicate(t => HasBoundNote && !string.IsNullOrEmpty(t))
             .Task(RemoveTag)
             .Build());
