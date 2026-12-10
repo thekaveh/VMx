@@ -17,6 +17,9 @@ observable views. See spec/21-collections.md §4 and ADR-0025.
 
 :class:`ChangeSet` collects keyed ``added``, ``changed`` and ``removed`` marks that
 coalesce until the host takes them. See spec/21-collections.md §10 and ADR-0309.
+
+:class:`SelectionSet` holds the selected keys of a collection in selection order and
+emits the new keys once per effective operation. See spec/21-collections.md §11 and ADR-0324.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from vmx.collections.observable_list import ObservableList, ReadOnlyObservableLi
 from vmx.collections.observable_membership import ObservableMembershipSource
 from vmx.collections.paged_composition import PagedComposition
 from vmx.collections.protocols import SelectableVmCollectionProto, VmCollectionProto
+from vmx.collections.selection_set import SelectionSet
 from vmx.collections.serviced_observable_collection import ServicedObservableCollection
 from vmx.collections.token_paged_composition import TokenPagedComposition
 
@@ -55,6 +59,7 @@ __all__ = [
     "PagedComposition",
     "ReadOnlyObservableList",
     "SelectableVmCollectionProto",
+    "SelectionSet",
     "ServicedObservableCollection",
     "TokenPagedComposition",
     "VmCollectionProto",
