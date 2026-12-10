@@ -70,7 +70,7 @@ class TodoItemVM(ComponentVMOf[TodoItem]):
         super().__init__(
             name=item.title,
             hint="",
-            initial_model=item,
+            model=item,
             modeled_hinter=lambda t: f"[{'x' if t.done else ' '}] {t.title}",
             on_model_changed=None,
             hub=hub,

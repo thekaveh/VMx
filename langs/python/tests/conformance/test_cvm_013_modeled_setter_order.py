@@ -20,7 +20,7 @@ def _vm(
 ) -> ComponentVMOf[int]:
     return ComponentVMOf(
         name="count",
-        initial_model=model,
+        model=model,
         modeled_hinter=hinter or (lambda value: f"hint:{value}"),  # type: ignore[arg-type]
         on_model_changed=on_changed,  # type: ignore[arg-type]
         hub=MessageHub(),
