@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `SelectionSet<Key>`: a keyed multi-selection beside `Current`, with one change per operation (ADR-0324, spec/21 §11, `COL-095`..`COL-097`, #1643). `items` lists the selected keys in selection order. `add(_:)`, `remove(_:)` and `toggle(_:)` change one key, and `addRange(_:)`, `replace(_:)`, `retain(_:)` and `clear()` change many and emit once. `changed` is a hot publisher of the new `items` that emits only when the keys or their order change; a subscriber may change the set during delivery. `dispose()` empties the set without emitting and completes `changed`, and later operations do nothing. The helper never changes `Current` or `IsCurrent`.
+
 - `MessageHubProtocol.messages(from:)` returns the messages of one sender through a sender-keyed route (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `MessageHub` provides the route and the sender-scoped helpers use it; other conforming hubs keep the filter over `messages`. The protocol gains no requirement, and the messages and their order do not change.
 
 - `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves `items`, `currentToken` and `hasMore` unchanged, and publishes nothing (spec 21 §6.2, #1894).
