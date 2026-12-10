@@ -59,6 +59,8 @@ If a required field is missing, `Build()` raises a `BuilderValidationError`
 `InvalidOperationException`) / returns `Err(VmxError::BuilderValidation(..))`
 (Rust) whose message identifies the missing field.
 
+This table governs `Build()` and the options form of §7. Public constructors follow §7.1.
+
 ## 4. Default values
 
 Optional fields have these defaults if not set:
@@ -154,3 +156,26 @@ This is a public-surface addition only (ADR-0055 / VMX-020). No behaviour of the
 existing builders changes, and the equivalence above is pinned by the `BLD-006`
 conformance ID (added in ADR-0079; it was originally left to per-flavor
 construction-equivalence tests before Swift parity required an explicit catalog ID).
+
+### 7.1 Constructors
+
+Python, TypeScript and Swift expose public constructors (initializers) for
+`ComponentVM<M>`, `ReadonlyComponentVM<M>`, `CompositeVM<VM>`,
+`CompositeVM<M, VM>`, `GroupVM<VM>` and `AggregateVMN`, because subclasses call
+them. A constructor MUST name each option as the builder setter names it, in the
+flavor's idiom (ADR-0006): `model`, `children`, `current`,
+`childModelToChildViewModel` (`child_model_to_child_view_model` in Python), and
+`component1` to `component6` (`component_1` to `component_6` in Python). A
+flavor MAY keep an earlier constructor name as a deprecated alias until its next
+major version. A call that passes both a name and its alias fails. C#
+constructors of these types are not public, and Rust constructors are
+positional, so this rule does not apply to them.
+
+A constructor without a children source constructs a `CompositeVM<VM>` or
+`GroupVM<VM>` with no children. The builder (§3) and the options form (§7)
+still require `Children`.
+
+A field that a flavor's options type requires at compile time cannot be
+missing. The `BuilderValidationError` rule of §7 therefore applies to each
+required field that the flavor's options type lets a caller omit (ADR-0325
+records these fields per flavor).
