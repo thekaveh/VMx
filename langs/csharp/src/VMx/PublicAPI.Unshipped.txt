@@ -78,3 +78,4 @@ VMx.Dialogs.IDismissalNotifyingModalVM<T>
 VMx.Dialogs.IDismissalNotifyingModalVM<T>.Dismissed.get -> System.IObservable<T>!
 VMx.Dialogs.ModalVM<T>.Dismissed.get -> System.IObservable<T>!
 static VMx.Services.MessageHubExtensions.MessagesFrom(this VMx.Services.IMessageHub! hub, object! sender) -> System.IObservable<VMx.Messages.IMessage!>!
+static VMx.Properties.DerivedProperty.FromSources<TValue>(System.Collections.Generic.IReadOnlyList<System.IObservable<object?>!>! sources, System.Func<System.Collections.Generic.IReadOnlyList<object?>!, TValue>! transform, System.Func<TValue, bool>? canSet = null, System.Action<TValue>? setAction = null) -> VMx.Properties.DerivedProperty<TValue>!

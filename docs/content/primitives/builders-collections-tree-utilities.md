@@ -20,6 +20,8 @@ Four groups live here:
 These pieces are deliberately separate from the core hierarchy so you can opt
 into them only where they help.
 
+A subclass constructor takes the same option names as the builder and `create`: `model`, `children`, `current`, `childModelToChildViewModel` and `component1` to `component6` (Python: `child_model_to_child_view_model`, `component_1` to `component_6`). A constructor without `children` builds an empty `CompositeVM` or `GroupVM`; the builder and `create` require `children`. The older constructor names (`initialModel`, `childrenFactory`, `currentSelector`, `factory1`, ...) are deprecated aliases that each flavor removes in its next major version (ADR-0325).
+
 The core `CompositeVM` / `GroupVM` child surface is a different concern. Both
 implement the [VM Collection Contract](vm-collection-contract.md), including
 atomic identity-preserving move; selection is a composite-only extension.
