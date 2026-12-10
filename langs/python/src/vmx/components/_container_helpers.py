@@ -9,7 +9,7 @@ spec/02 §6, spec/06 §5.1, spec/07).
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from threading import Lock
 from typing import TYPE_CHECKING, Protocol, TypeVar
@@ -46,6 +46,7 @@ class ChildContainer(Protocol[VM]):
     _membership_transaction_active: bool
     _population_joined: list[VM] | None
     _children: list[VM]
+    _member_index: dict[int, VM]
     _late_starts: _LateChildStarts
 
     @property
@@ -285,6 +286,19 @@ def compensate_auto_construct(
     return None
 
 
+def is_indexed_member(member_index: Mapping[int, _ComponentVMBase], child: object) -> bool:
+    """Whether *child* is the member that *member_index* holds for its identity.
+
+    A container's identity index maps the ``id`` of each member's ownership
+    identity to that member (#2503). Identities are unique among members, so
+    one key lookup finds the only member that *child* can be, and the
+    reference comparison decides. The caller holds the membership gate.
+    """
+    if not isinstance(child, _ComponentVMBase):
+        return False
+    return member_index.get(id(child._ownership_identity)) is child
+
+
 def is_member(container: ChildContainer[VM], child: object) -> bool:
     """Whether *child* is a member now, read under the membership gate.
 
@@ -292,7 +306,7 @@ def is_member(container: ChildContainer[VM], child: object) -> bool:
     or joins a child, and again after the child settles (ADR-0186).
     """
     with container._membership_gate:
-        return any(member is child for member in container._children)
+        return is_indexed_member(container._member_index, child)
 
 
 def join_if_pending(container: ChildContainer[VM], child: VM) -> None:
