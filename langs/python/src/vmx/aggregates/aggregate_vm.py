@@ -10,8 +10,11 @@ from collections.abc import Callable
 from contextlib import ExitStack
 from functools import wraps
 from threading import RLock
-from typing import Generic, TypeVar
+from typing import Generic, TypeVar, overload
 
+from typing_extensions import deprecated
+
+from vmx._renamed_keywords import UNSET, _Unset, resolve_required
 from vmx.components._unowned_candidates import dispose_unowned_candidates
 from vmx.components.base import (
     _ComponentVMBase,
@@ -255,6 +258,19 @@ class AggregateVM1(Generic[V1], _AggregateVMBase):
     See spec/08-aggregate-vm.md and ADR-0007.
     """
 
+    @overload
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        component_1: Callable[[], V1],
+    ) -> None: ...
+
+    @overload
+    @deprecated("factory1 is deprecated; use component_1 (#1593).")
     def __init__(
         self,
         *,
@@ -263,14 +279,26 @@ class AggregateVM1(Generic[V1], _AggregateVMBase):
         hub: MessageHubProto[Message],
         dispatcher: Dispatcher,
         factory1: Callable[[], V1],
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        component_1: Callable[[], V1] | _Unset = UNSET,
+        factory1: Callable[[], V1] | _Unset = UNSET,
     ) -> None:
+        slot1 = resolve_required("AggregateVM1", "component_1", component_1, "factory1", factory1)
         super().__init__(
             name=name,
             hint=hint,
             hub=hub,
             dispatcher=dispatcher,
         )
-        self._factory1: Callable[[], V1] = factory1
+        self._factory1: Callable[[], V1] = slot1
         self._component1: V1 | None = None
 
     @property
@@ -329,6 +357,20 @@ class AggregateVM1(Generic[V1], _AggregateVMBase):
 class AggregateVM2(Generic[V1, V2], _AggregateVMBase):
     """Arity-2 aggregate viewmodel. A fixed tuple of two heterogeneous component VMs."""
 
+    @overload
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        component_1: Callable[[], V1],
+        component_2: Callable[[], V2],
+    ) -> None: ...
+
+    @overload
+    @deprecated("factory1 to factory2 are deprecated; use component_1 to component_2 (#1593).")
     def __init__(
         self,
         *,
@@ -338,15 +380,30 @@ class AggregateVM2(Generic[V1, V2], _AggregateVMBase):
         dispatcher: Dispatcher,
         factory1: Callable[[], V1],
         factory2: Callable[[], V2],
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        component_1: Callable[[], V1] | _Unset = UNSET,
+        component_2: Callable[[], V2] | _Unset = UNSET,
+        factory1: Callable[[], V1] | _Unset = UNSET,
+        factory2: Callable[[], V2] | _Unset = UNSET,
     ) -> None:
+        slot1 = resolve_required("AggregateVM2", "component_1", component_1, "factory1", factory1)
+        slot2 = resolve_required("AggregateVM2", "component_2", component_2, "factory2", factory2)
         super().__init__(
             name=name,
             hint=hint,
             hub=hub,
             dispatcher=dispatcher,
         )
-        self._factory1: Callable[[], V1] = factory1
-        self._factory2: Callable[[], V2] = factory2
+        self._factory1: Callable[[], V1] = slot1
+        self._factory2: Callable[[], V2] = slot2
         self._component1: V1 | None = None
         self._component2: V2 | None = None
 
@@ -410,6 +467,21 @@ class AggregateVM2(Generic[V1, V2], _AggregateVMBase):
 class AggregateVM3(Generic[V1, V2, V3], _AggregateVMBase):
     """Arity-3 aggregate viewmodel. A fixed tuple of three heterogeneous component VMs."""
 
+    @overload
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        component_1: Callable[[], V1],
+        component_2: Callable[[], V2],
+        component_3: Callable[[], V3],
+    ) -> None: ...
+
+    @overload
+    @deprecated("factory1 to factory3 are deprecated; use component_1 to component_3 (#1593).")
     def __init__(
         self,
         *,
@@ -420,16 +492,34 @@ class AggregateVM3(Generic[V1, V2, V3], _AggregateVMBase):
         factory1: Callable[[], V1],
         factory2: Callable[[], V2],
         factory3: Callable[[], V3],
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        component_1: Callable[[], V1] | _Unset = UNSET,
+        component_2: Callable[[], V2] | _Unset = UNSET,
+        component_3: Callable[[], V3] | _Unset = UNSET,
+        factory1: Callable[[], V1] | _Unset = UNSET,
+        factory2: Callable[[], V2] | _Unset = UNSET,
+        factory3: Callable[[], V3] | _Unset = UNSET,
     ) -> None:
+        slot1 = resolve_required("AggregateVM3", "component_1", component_1, "factory1", factory1)
+        slot2 = resolve_required("AggregateVM3", "component_2", component_2, "factory2", factory2)
+        slot3 = resolve_required("AggregateVM3", "component_3", component_3, "factory3", factory3)
         super().__init__(
             name=name,
             hint=hint,
             hub=hub,
             dispatcher=dispatcher,
         )
-        self._factory1: Callable[[], V1] = factory1
-        self._factory2: Callable[[], V2] = factory2
-        self._factory3: Callable[[], V3] = factory3
+        self._factory1: Callable[[], V1] = slot1
+        self._factory2: Callable[[], V2] = slot2
+        self._factory3: Callable[[], V3] = slot3
         self._component1: V1 | None = None
         self._component2: V2 | None = None
         self._component3: V3 | None = None
@@ -503,6 +593,22 @@ class AggregateVM3(Generic[V1, V2, V3], _AggregateVMBase):
 class AggregateVM4(Generic[V1, V2, V3, V4], _AggregateVMBase):
     """Arity-4 aggregate viewmodel. A fixed tuple of four heterogeneous component VMs."""
 
+    @overload
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        component_1: Callable[[], V1],
+        component_2: Callable[[], V2],
+        component_3: Callable[[], V3],
+        component_4: Callable[[], V4],
+    ) -> None: ...
+
+    @overload
+    @deprecated("factory1 to factory4 are deprecated; use component_1 to component_4 (#1593).")
     def __init__(
         self,
         *,
@@ -514,17 +620,38 @@ class AggregateVM4(Generic[V1, V2, V3, V4], _AggregateVMBase):
         factory2: Callable[[], V2],
         factory3: Callable[[], V3],
         factory4: Callable[[], V4],
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        component_1: Callable[[], V1] | _Unset = UNSET,
+        component_2: Callable[[], V2] | _Unset = UNSET,
+        component_3: Callable[[], V3] | _Unset = UNSET,
+        component_4: Callable[[], V4] | _Unset = UNSET,
+        factory1: Callable[[], V1] | _Unset = UNSET,
+        factory2: Callable[[], V2] | _Unset = UNSET,
+        factory3: Callable[[], V3] | _Unset = UNSET,
+        factory4: Callable[[], V4] | _Unset = UNSET,
     ) -> None:
+        slot1 = resolve_required("AggregateVM4", "component_1", component_1, "factory1", factory1)
+        slot2 = resolve_required("AggregateVM4", "component_2", component_2, "factory2", factory2)
+        slot3 = resolve_required("AggregateVM4", "component_3", component_3, "factory3", factory3)
+        slot4 = resolve_required("AggregateVM4", "component_4", component_4, "factory4", factory4)
         super().__init__(
             name=name,
             hint=hint,
             hub=hub,
             dispatcher=dispatcher,
         )
-        self._factory1: Callable[[], V1] = factory1
-        self._factory2: Callable[[], V2] = factory2
-        self._factory3: Callable[[], V3] = factory3
-        self._factory4: Callable[[], V4] = factory4
+        self._factory1: Callable[[], V1] = slot1
+        self._factory2: Callable[[], V2] = slot2
+        self._factory3: Callable[[], V3] = slot3
+        self._factory4: Callable[[], V4] = slot4
         self._component1: V1 | None = None
         self._component2: V2 | None = None
         self._component3: V3 | None = None
@@ -607,6 +734,23 @@ class AggregateVM4(Generic[V1, V2, V3, V4], _AggregateVMBase):
 class AggregateVM5(Generic[V1, V2, V3, V4, V5], _AggregateVMBase):
     """Arity-5 aggregate viewmodel. A fixed tuple of five heterogeneous component VMs."""
 
+    @overload
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        component_1: Callable[[], V1],
+        component_2: Callable[[], V2],
+        component_3: Callable[[], V3],
+        component_4: Callable[[], V4],
+        component_5: Callable[[], V5],
+    ) -> None: ...
+
+    @overload
+    @deprecated("factory1 to factory5 are deprecated; use component_1 to component_5 (#1593).")
     def __init__(
         self,
         *,
@@ -619,18 +763,42 @@ class AggregateVM5(Generic[V1, V2, V3, V4, V5], _AggregateVMBase):
         factory3: Callable[[], V3],
         factory4: Callable[[], V4],
         factory5: Callable[[], V5],
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        component_1: Callable[[], V1] | _Unset = UNSET,
+        component_2: Callable[[], V2] | _Unset = UNSET,
+        component_3: Callable[[], V3] | _Unset = UNSET,
+        component_4: Callable[[], V4] | _Unset = UNSET,
+        component_5: Callable[[], V5] | _Unset = UNSET,
+        factory1: Callable[[], V1] | _Unset = UNSET,
+        factory2: Callable[[], V2] | _Unset = UNSET,
+        factory3: Callable[[], V3] | _Unset = UNSET,
+        factory4: Callable[[], V4] | _Unset = UNSET,
+        factory5: Callable[[], V5] | _Unset = UNSET,
     ) -> None:
+        slot1 = resolve_required("AggregateVM5", "component_1", component_1, "factory1", factory1)
+        slot2 = resolve_required("AggregateVM5", "component_2", component_2, "factory2", factory2)
+        slot3 = resolve_required("AggregateVM5", "component_3", component_3, "factory3", factory3)
+        slot4 = resolve_required("AggregateVM5", "component_4", component_4, "factory4", factory4)
+        slot5 = resolve_required("AggregateVM5", "component_5", component_5, "factory5", factory5)
         super().__init__(
             name=name,
             hint=hint,
             hub=hub,
             dispatcher=dispatcher,
         )
-        self._factory1: Callable[[], V1] = factory1
-        self._factory2: Callable[[], V2] = factory2
-        self._factory3: Callable[[], V3] = factory3
-        self._factory4: Callable[[], V4] = factory4
-        self._factory5: Callable[[], V5] = factory5
+        self._factory1: Callable[[], V1] = slot1
+        self._factory2: Callable[[], V2] = slot2
+        self._factory3: Callable[[], V3] = slot3
+        self._factory4: Callable[[], V4] = slot4
+        self._factory5: Callable[[], V5] = slot5
         self._component1: V1 | None = None
         self._component2: V2 | None = None
         self._component3: V3 | None = None
@@ -732,6 +900,24 @@ class AggregateVM6(Generic[V1, V2, V3, V4, V5, V6], _AggregateVMBase):
     Added in spec 2.2.0 per ADR-0034.
     """
 
+    @overload
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        component_1: Callable[[], V1],
+        component_2: Callable[[], V2],
+        component_3: Callable[[], V3],
+        component_4: Callable[[], V4],
+        component_5: Callable[[], V5],
+        component_6: Callable[[], V6],
+    ) -> None: ...
+
+    @overload
+    @deprecated("factory1 to factory6 are deprecated; use component_1 to component_6 (#1593).")
     def __init__(
         self,
         *,
@@ -745,19 +931,46 @@ class AggregateVM6(Generic[V1, V2, V3, V4, V5, V6], _AggregateVMBase):
         factory4: Callable[[], V4],
         factory5: Callable[[], V5],
         factory6: Callable[[], V6],
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        component_1: Callable[[], V1] | _Unset = UNSET,
+        component_2: Callable[[], V2] | _Unset = UNSET,
+        component_3: Callable[[], V3] | _Unset = UNSET,
+        component_4: Callable[[], V4] | _Unset = UNSET,
+        component_5: Callable[[], V5] | _Unset = UNSET,
+        component_6: Callable[[], V6] | _Unset = UNSET,
+        factory1: Callable[[], V1] | _Unset = UNSET,
+        factory2: Callable[[], V2] | _Unset = UNSET,
+        factory3: Callable[[], V3] | _Unset = UNSET,
+        factory4: Callable[[], V4] | _Unset = UNSET,
+        factory5: Callable[[], V5] | _Unset = UNSET,
+        factory6: Callable[[], V6] | _Unset = UNSET,
     ) -> None:
+        slot1 = resolve_required("AggregateVM6", "component_1", component_1, "factory1", factory1)
+        slot2 = resolve_required("AggregateVM6", "component_2", component_2, "factory2", factory2)
+        slot3 = resolve_required("AggregateVM6", "component_3", component_3, "factory3", factory3)
+        slot4 = resolve_required("AggregateVM6", "component_4", component_4, "factory4", factory4)
+        slot5 = resolve_required("AggregateVM6", "component_5", component_5, "factory5", factory5)
+        slot6 = resolve_required("AggregateVM6", "component_6", component_6, "factory6", factory6)
         super().__init__(
             name=name,
             hint=hint,
             hub=hub,
             dispatcher=dispatcher,
         )
-        self._factory1: Callable[[], V1] = factory1
-        self._factory2: Callable[[], V2] = factory2
-        self._factory3: Callable[[], V3] = factory3
-        self._factory4: Callable[[], V4] = factory4
-        self._factory5: Callable[[], V5] = factory5
-        self._factory6: Callable[[], V6] = factory6
+        self._factory1: Callable[[], V1] = slot1
+        self._factory2: Callable[[], V2] = slot2
+        self._factory3: Callable[[], V3] = slot3
+        self._factory4: Callable[[], V4] = slot4
+        self._factory5: Callable[[], V5] = slot5
+        self._factory6: Callable[[], V6] = slot6
         self._component1: V1 | None = None
         self._component2: V2 | None = None
         self._component3: V3 | None = None

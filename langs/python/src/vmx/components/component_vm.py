@@ -6,8 +6,11 @@ See spec/05-component-vm.md §Variants.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Generic, TypeVar
+from typing import Generic, TypeVar, overload
 
+from typing_extensions import deprecated
+
+from vmx._renamed_keywords import UNSET, _Unset, resolve_required
 from vmx.components.base import _ComponentVMBase
 from vmx.components.protocols import ViewModelType
 from vmx.messages.protocols import Message
@@ -111,6 +114,25 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
     Type identifier: ``ViewModelType.COMPONENT``.
     """
 
+    @overload
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        model: M,
+        modeled_hinter: Callable[[M], str] | None = None,
+        on_model_changed: Callable[[M], None] | None = None,
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        on_construct: Callable[[], None] | None = None,
+        on_destruct: Callable[[], None] | None = None,
+        background: bool = False,
+        vm_type: ViewModelType = ViewModelType.COMPONENT,
+    ) -> None: ...
+
+    @overload
+    @deprecated("initial_model is deprecated; use model (#1593).")
     def __init__(
         self,
         *,
@@ -125,7 +147,25 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         on_destruct: Callable[[], None] | None = None,
         background: bool = False,
         vm_type: ViewModelType = ViewModelType.COMPONENT,
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        model: M | _Unset = UNSET,
+        initial_model: M | _Unset = UNSET,
+        modeled_hinter: Callable[[M], str] | None = None,
+        on_model_changed: Callable[[M], None] | None = None,
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        on_construct: Callable[[], None] | None = None,
+        on_destruct: Callable[[], None] | None = None,
+        background: bool = False,
+        vm_type: ViewModelType = ViewModelType.COMPONENT,
     ) -> None:
+        resolved = resolve_required("ComponentVMOf", "model", model, "initial_model", initial_model)
         super().__init__(
             name=name,
             hint=hint,
@@ -135,12 +175,12 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
             on_destruct=on_destruct,
             background=background,
         )
-        self._model: M = initial_model
+        self._model: M = resolved
         self._modeled_hinter: Callable[[M], str] = (
             modeled_hinter if modeled_hinter is not None else _empty_hint
         )
         self._on_model_changed_cb: Callable[[M], None] | None = on_model_changed
-        self._modeled_hint: str = self._modeled_hinter(initial_model)
+        self._modeled_hint: str = self._modeled_hinter(resolved)
         # Counts accepted assignments; a nested assignment makes an outer one stale (CVM-013).
         self._model_generation: int = 0
         self._vm_type: ViewModelType = vm_type

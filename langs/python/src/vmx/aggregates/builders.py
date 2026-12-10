@@ -77,7 +77,7 @@ class AggregateVM1Builder(Generic[V1]):
             hint=self._hint,
             hub=hub,
             dispatcher=dispatcher,
-            factory1=self._factory1,
+            component_1=self._factory1,
         )
 
 
@@ -128,8 +128,8 @@ class AggregateVM2Builder(Generic[V1, V2]):
             hint=self._hint,
             hub=hub,
             dispatcher=dispatcher,
-            factory1=self._factory1,
-            factory2=self._factory2,
+            component_1=self._factory1,
+            component_2=self._factory2,
         )
 
 
@@ -186,9 +186,9 @@ class AggregateVM3Builder(Generic[V1, V2, V3]):
             hint=self._hint,
             hub=hub,
             dispatcher=dispatcher,
-            factory1=self._factory1,
-            factory2=self._factory2,
-            factory3=self._factory3,
+            component_1=self._factory1,
+            component_2=self._factory2,
+            component_3=self._factory3,
         )
 
 
@@ -251,10 +251,10 @@ class AggregateVM4Builder(Generic[V1, V2, V3, V4]):
             hint=self._hint,
             hub=hub,
             dispatcher=dispatcher,
-            factory1=self._factory1,
-            factory2=self._factory2,
-            factory3=self._factory3,
-            factory4=self._factory4,
+            component_1=self._factory1,
+            component_2=self._factory2,
+            component_3=self._factory3,
+            component_4=self._factory4,
         )
 
 
@@ -323,11 +323,11 @@ class AggregateVM5Builder(Generic[V1, V2, V3, V4, V5]):
             hint=self._hint,
             hub=hub,
             dispatcher=dispatcher,
-            factory1=self._factory1,
-            factory2=self._factory2,
-            factory3=self._factory3,
-            factory4=self._factory4,
-            factory5=self._factory5,
+            component_1=self._factory1,
+            component_2=self._factory2,
+            component_3=self._factory3,
+            component_4=self._factory4,
+            component_5=self._factory5,
         )
 
 
@@ -405,12 +405,12 @@ class AggregateVM6Builder(Generic[V1, V2, V3, V4, V5, V6]):
             hint=self._hint,
             hub=hub,
             dispatcher=dispatcher,
-            factory1=self._factory1,
-            factory2=self._factory2,
-            factory3=self._factory3,
-            factory4=self._factory4,
-            factory5=self._factory5,
-            factory6=self._factory6,
+            component_1=self._factory1,
+            component_2=self._factory2,
+            component_3=self._factory3,
+            component_4=self._factory4,
+            component_5=self._factory5,
+            component_6=self._factory6,
         )
 
 

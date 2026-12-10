@@ -124,7 +124,7 @@ class _StatusReadBarrierAggregate(AggregateVM1[ComponentVM]):
             hint="",
             hub=hub,
             dispatcher=dispatcher,
-            factory1=factory,
+            component_1=factory,
         )
         self._pause_status_read = False
         self._status_read = status_read
@@ -950,7 +950,7 @@ def test_LIFE_015_aggregate_slot_cascade_waits_for_admitted_hook(arity: int, pha
             if blocking.is_set():
                 log.append("hook-returned")
 
-    factories = {f"factory{n}": factory(n) for n in range(1, arity + 1)}
+    factories = {f"component_{n}": factory(n) for n in range(1, arity + 1)}
     aggregate = _BlockingAggregate(
         name=f"agg{arity}", hint="", hub=hub, dispatcher=_dispatcher(), **factories
     )
@@ -1028,7 +1028,7 @@ def test_LIFE_015_no_aggregate_hook_is_admitted_during_its_slot_cascade(arity: i
 
         return make
 
-    factories = {f"factory{n}": factory(n) for n in range(1, arity + 1)}
+    factories = {f"component_{n}": factory(n) for n in range(1, arity + 1)}
     aggregate = _AGGREGATES[arity](
         name=f"agg{arity}", hint="", hub=hub, dispatcher=_dispatcher(), **factories
     )
@@ -1076,7 +1076,7 @@ def test_LIFE_015_construct_before_the_slot_cascade_starts_is_disposed_whole(
         return slot
 
     aggregate = AggregateVM1(
-        name="agg", hint="", hub=hub, dispatcher=_dispatcher(), factory1=factory
+        name="agg", hint="", hub=hub, dispatcher=_dispatcher(), component_1=factory
     )
     slot_at_constructed: list[ConstructionStatus | None] = []
 
@@ -1139,7 +1139,7 @@ def test_LIFE_015_opposing_aggregate_factories_dispose_each_other_without_deadlo
 
     for name, other in (("a", "b"), ("b", "a")):
         aggregates[name] = AggregateVM1(
-            name=name, hint="", hub=hub, dispatcher=_dispatcher(), factory1=factory(other)
+            name=name, hint="", hub=hub, dispatcher=_dispatcher(), component_1=factory(other)
         )
     errors: list[BaseException] = []
 

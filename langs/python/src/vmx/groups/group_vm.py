@@ -20,11 +20,13 @@ from typing import Generic, TypeVar, overload
 import reactivex as rx
 from reactivex.abc import DisposableBase
 from reactivex.subject import Subject
+from typing_extensions import deprecated
 
 from vmx._first_failure import run_every_step
 from vmx._indexes import _reject_bool_index
 from vmx._late_subscription import completes_after_dispose
 from vmx._refusals import child_is_none, container_disposing, transaction_in_progress
+from vmx._renamed_keywords import resolve_optional
 from vmx._subscriber_failures import FanOutSubject
 from vmx._wait_for_graph import WAITS
 from vmx.collections import BatchUpdateHandle, CollectionChangedEvent
@@ -101,6 +103,23 @@ class GroupVM(Generic[VM], _ComponentVMBase):
     Type identifier: ``ViewModelType.GROUP``.
     """
 
+    @overload
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        auto_construct_on_add: bool = False,
+        children: Callable[[], Iterable[VM]] | None = None,
+        on_construct: Callable[[], None] | None = None,
+        on_destruct: Callable[[], None] | None = None,
+        destruct_order: ChildOrder = ChildOrder.INSERTION,
+    ) -> None: ...
+
+    @overload
+    @deprecated("children_factory is deprecated; use children (#1593).")
     def __init__(
         self,
         *,
@@ -113,7 +132,25 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         on_construct: Callable[[], None] | None = None,
         on_destruct: Callable[[], None] | None = None,
         destruct_order: ChildOrder = ChildOrder.INSERTION,
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        auto_construct_on_add: bool = False,
+        children: Callable[[], Iterable[VM]] | None = None,
+        children_factory: Callable[[], Iterable[VM]] | None = None,
+        on_construct: Callable[[], None] | None = None,
+        on_destruct: Callable[[], None] | None = None,
+        destruct_order: ChildOrder = ChildOrder.INSERTION,
     ) -> None:
+        resolved_children = resolve_optional(
+            "GroupVM", "children", children, "children_factory", children_factory
+        )
         # Checked before any state exists: an unknown order is a caller error.
         _require_child_order(destruct_order)
         super().__init__(
@@ -132,7 +169,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         # of its ownership identity. Every write to _children updates it under
         # the membership gate (_index_add, _index_remove, _index_clear).
         self._member_index: dict[int, VM] = {}
-        self._children_factory: Callable[[], Iterable[VM]] | None = children_factory
+        self._children_factory: Callable[[], Iterable[VM]] | None = resolved_children
         self._populated: bool = False
         # Collects the children population started constructing (see _on_construct).
         self._population_joined: list[VM] | None = None
