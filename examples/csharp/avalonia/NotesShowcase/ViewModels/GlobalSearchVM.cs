@@ -120,11 +120,11 @@ public sealed class GlobalSearchVM : ComponentVMBase
         var page = await _repo.SearchNotesAsync(term, cursor?.Offset, _pageSize).ConfigureAwait(false);
         var items = page.Items
             .Select(model => RecordTerm(
-                NoteVM.Builder()
-                    .Name($"global-{model.Id}")
-                    .Services(Hub, Dispatcher)
-                    .Model(model)
-                    .Build(),
+                new NoteVM(
+                    name: $"global-{model.Id}",
+                    model: model,
+                    hub: Hub,
+                    dispatcher: Dispatcher),
                 term))
             .ToList();
         var next = page.NextToken is null ? null : new SearchCursor(term, page.NextToken);

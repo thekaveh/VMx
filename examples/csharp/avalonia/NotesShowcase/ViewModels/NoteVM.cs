@@ -122,19 +122,27 @@ public sealed class NoteVM
     /// <summary>Convenience command wrapper for <see cref="Delete"/>.</summary>
     public ICommand DeleteCommand { get; }
 
-    private NoteVM(
+    /// <summary>
+    /// Creates a note view-model. Name, model, hub and dispatcher are required;
+    /// a null one throws <see cref="BuilderValidationException"/> (ADR-0326).
+    /// </summary>
+    public NoteVM(
         string name,
-        string hint,
         NoteModel model,
         IMessageHub hub,
         IDispatcher dispatcher,
-        Action<NoteVM>? onClose,
-        Func<NoteVM, Task>? onDelete,
-        Func<NoteVM, Task>? onSave,
-        Func<NoteVM, Task<bool>>? confirmDelete,
-        INotificationHub? notificationHub)
+        string hint = "",
+        Action<NoteVM>? onClose = null,
+        Func<NoteVM, Task>? onDelete = null,
+        Func<NoteVM, Task>? onSave = null,
+        Func<NoteVM, Task<bool>>? confirmDelete = null,
+        INotificationHub? notificationHub = null)
         : base(name, hint, hub, dispatcher, onConstruct: null, onDestruct: null)
     {
+        BuilderValidationException.Require(name, "Name");
+        BuilderValidationException.Require(model, "Model");
+        BuilderValidationException.Require(hub, "Hub");
+        BuilderValidationException.Require(dispatcher, "Dispatcher");
         _model = model;
         _onClose = onClose;
         _onDelete = onDelete;
@@ -187,85 +195,5 @@ public sealed class NoteVM
         if (!CanSave(item)) return;
         if (_onSave is not null)
             await _onSave(item).ConfigureAwait(false);
-    }
-
-    /// <summary>Returns a new empty builder for <see cref="NoteVM"/>.</summary>
-    public static NoteVMBuilder Builder() => NoteVMBuilder.Empty;
-
-    /// <summary>Immutable fluent builder (spec ch. 10).</summary>
-    public sealed class NoteVMBuilder
-    {
-        private readonly string? _name;
-        private readonly string _hint;
-        private readonly NoteModel? _model;
-        private readonly IMessageHub? _hub;
-        private readonly IDispatcher? _dispatcher;
-        private readonly Action<NoteVM>? _onClose;
-        private readonly Func<NoteVM, Task>? _onDelete;
-        private readonly Func<NoteVM, Task>? _onSave;
-        private readonly Func<NoteVM, Task<bool>>? _confirmDelete;
-        private readonly INotificationHub? _notificationHub;
-
-        internal static readonly NoteVMBuilder Empty = new();
-
-        private NoteVMBuilder() { _hint = ""; }
-
-        private NoteVMBuilder(
-            string? name, string hint, NoteModel? model,
-            IMessageHub? hub, IDispatcher? dispatcher,
-            Action<NoteVM>? onClose, Func<NoteVM, Task>? onDelete, Func<NoteVM, Task>? onSave,
-            Func<NoteVM, Task<bool>>? confirmDelete, INotificationHub? notificationHub)
-        {
-            _name = name; _hint = hint; _model = model;
-            _hub = hub; _dispatcher = dispatcher;
-            _onClose = onClose; _onDelete = onDelete; _onSave = onSave;
-            _confirmDelete = confirmDelete; _notificationHub = notificationHub;
-        }
-
-        /// <summary>Sets the required Name.</summary>
-        public NoteVMBuilder Name(string name) => new(name, _hint, _model, _hub, _dispatcher, _onClose, _onDelete, _onSave, _confirmDelete, _notificationHub);
-        /// <summary>Sets the optional Hint.</summary>
-        public NoteVMBuilder Hint(string hint) => new(_name, hint, _model, _hub, _dispatcher, _onClose, _onDelete, _onSave, _confirmDelete, _notificationHub);
-        /// <summary>Sets the required note model.</summary>
-        public NoteVMBuilder Model(NoteModel model) => new(_name, _hint, model, _hub, _dispatcher, _onClose, _onDelete, _onSave, _confirmDelete, _notificationHub);
-        /// <summary>Sets the required Services.</summary>
-        public NoteVMBuilder Services(IMessageHub hub, IDispatcher dispatcher) => new(_name, _hint, _model, hub, dispatcher, _onClose, _onDelete, _onSave, _confirmDelete, _notificationHub);
-        /// <summary>Sets the optional close callback (NotesViewVM.Current = null).</summary>
-        public NoteVMBuilder OnClose(Action<NoteVM> handler) => new(_name, _hint, _model, _hub, _dispatcher, handler, _onDelete, _onSave, _confirmDelete, _notificationHub);
-        /// <summary>Sets a synchronous delete callback.</summary>
-        public NoteVMBuilder OnDelete(Action<NoteVM> handler) =>
-            OnDelete(vm => { handler(vm); return Task.CompletedTask; });
-        /// <summary>Sets an asynchronous delete callback (route to repo).</summary>
-        public NoteVMBuilder OnDelete(Func<NoteVM, Task> handler) => new(_name, _hint, _model, _hub, _dispatcher, _onClose, handler, _onSave, _confirmDelete, _notificationHub);
-        /// <summary>Sets a synchronous save callback.</summary>
-        public NoteVMBuilder OnSave(Action<NoteVM> handler) =>
-            OnSave(vm => { handler(vm); return Task.CompletedTask; });
-        /// <summary>Sets an asynchronous save callback (route to repo).</summary>
-        public NoteVMBuilder OnSave(Func<NoteVM, Task> handler) => new(_name, _hint, _model, _hub, _dispatcher, _onClose, _onDelete, handler, _confirmDelete, _notificationHub);
-        /// <summary>
-        /// Sets the optional confirm-delete delegate (spec §5.2.8 / §6.2).
-        /// When set, <see cref="DeleteCommand"/> is wrapped in a
-        /// <see cref="ConfirmationDecoratorCommand"/> that awaits this delegate
-        /// before invoking the inner delete. Typically wires to
-        /// <c>IDialogService.Confirm($"Delete “{n.Title}”?")</c> — matches the
-        /// curly-quote emission used by NotesViewVM (and the Py/TS flavors).
-        /// </summary>
-        public NoteVMBuilder ConfirmDelete(Func<NoteVM, Task<bool>> confirm) => new(_name, _hint, _model, _hub, _dispatcher, _onClose, _onDelete, _onSave, confirm, _notificationHub);
-        /// <summary>
-        /// Sets the optional notification hub. When set, a successful delete
-        /// (i.e. one that survived the confirm gate, if any) publishes a
-        /// "Note deleted" notification.
-        /// </summary>
-        public NoteVMBuilder NotificationHub(INotificationHub hub) => new(_name, _hint, _model, _hub, _dispatcher, _onClose, _onDelete, _onSave, _confirmDelete, hub);
-
-        /// <summary>Builds the VM after validating required fields.</summary>
-        public NoteVM Build()
-        {
-            BuilderValidationException.Require(_name, "Name");
-            BuilderValidationException.Require(_model, "Model");
-            BuilderValidationException.Require(_hub, "Hub");
-            BuilderValidationException.Require(_dispatcher, "Dispatcher");
-            return new NoteVM(_name!, _hint, _model!, _hub!, _dispatcher!, _onClose, _onDelete, _onSave, _confirmDelete, _notificationHub);
-        }
     }
 }
