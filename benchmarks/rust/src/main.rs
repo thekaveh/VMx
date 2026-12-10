@@ -18,7 +18,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use vmx::{
     ComponentVm, CompositeVm, DerivedProperty, HierarchicalVm, Message, MessageHub,
-    MissingParentPolicy, NullDispatcher, ObservableList, PropertyChangedMessage, ValueStream,
+    MissingParentPolicy, NullDispatcher, ObservableList, PropertyChangedMessage,
+    SubscribeValueOptions, ValueStream,
 };
 
 /// Counts live heap bytes so the lifecycle probe can measure retained memory
@@ -239,6 +240,45 @@ fn batch_case(batch_size: u64, messages: u64) -> Case {
                         spin(spin_iterations);
                     }
                 });
+            }
+            hub.dispose();
+        }),
+        samples: Vec::new(),
+    }
+}
+
+/// One property change from one of `senders` senders, each with one `value`
+/// subscription made by `subscribe_value`. The sender-keyed route hands each send
+/// to its sender's subscriber alone (spec/03 §3.7); the filter path runs every
+/// subscriber's predicate.
+fn filtered_case(senders: usize, messages: u64) -> Case {
+    Case {
+        id: format!("hub.filtered/senders={senders}"),
+        params: vec![
+            ("senders", senders.to_string()),
+            ("messages", messages.to_string()),
+        ],
+        ops: messages,
+        work: whole(move |spin_iterations| {
+            let hub = MessageHub::new();
+            let _subscriptions: Vec<_> = (1..=senders)
+                .map(|sender_id| {
+                    hub.subscribe_value(
+                        sender_id,
+                        || 0u64,
+                        |_, _| {},
+                        SubscribeValueOptions::default(),
+                    )
+                })
+                .collect();
+            let message = Message::PropertyChanged(PropertyChangedMessage {
+                sender_id: senders / 2 + 1,
+                sender_name: "bench".into(),
+                property_name: "value".into(),
+            });
+            for _ in 0..messages {
+                hub.send(message.clone());
+                spin(spin_iterations);
             }
             hub.dispose();
         }),
@@ -1254,6 +1294,7 @@ fn main() {
         observer_case("recorder", size(150_000)),
         batch_case(100, size(100_000)),
         batch_case(1000, size(100_000)),
+        filtered_case(1000, size(15_000)),
         property_case(size(100_000), options.seed),
         property_idle_case(size(100_000), options.seed),
         collection_case("push", 1_000, size(100_000)),

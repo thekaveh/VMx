@@ -1,7 +1,10 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::time::Duration;
-use vmx::{Message, MessageHub, Subscription};
+use vmx::{
+    Message, MessageHub, NullMessageHub, PropertyChangedMessage, SubscribeValueOptions,
+    Subscription,
+};
 
 #[derive(serde::Deserialize)]
 struct MessageFixture {
@@ -1080,4 +1083,228 @@ fn a_hub_with_development_diagnostics_on_bounds_a_cycle_in_any_build() {
         .unwrap_or_default();
 
     assert!(text.contains("CustomMessage"), "diagnostic was: {text}");
+}
+
+/// HUB-016 — A keyed subscriber gets only its sender's messages, once each
+#[test]
+fn a_keyed_subscriber_gets_only_its_senders_messages_once() {
+    let hub = MessageHub::new();
+    let from_a = Arc::new(Mutex::new(Vec::new()));
+    let from_b = Arc::new(Mutex::new(Vec::new()));
+    let everything = Arc::new(Mutex::new(Vec::new()));
+    let a_seen = from_a.clone();
+    let b_seen = from_b.clone();
+    let all_seen = everything.clone();
+    let _a = hub.subscribe_sender(1, move |message| {
+        a_seen
+            .lock()
+            .unwrap()
+            .push(custom_name(message).to_string());
+    });
+    let _b = hub.subscribe_sender(2, move |message| {
+        b_seen
+            .lock()
+            .unwrap()
+            .push(custom_name(message).to_string());
+    });
+    let _all = hub.subscribe(move |message| {
+        all_seen
+            .lock()
+            .unwrap()
+            .push(custom_name(message).to_string());
+    });
+
+    hub.send(make_msg("from-a"));
+    hub.send(Message::Custom {
+        sender_id: 2,
+        sender_name: "other".into(),
+        name: "from-b".into(),
+    });
+
+    assert_eq!(*from_a.lock().unwrap(), vec!["from-a"]);
+    assert_eq!(*from_b.lock().unwrap(), vec!["from-b"]);
+    assert_eq!(*everything.lock().unwrap(), vec!["from-a", "from-b"]);
+}
+
+/// HUB-016 — A keyed subscriber that raises does not stop its sender's other subscriber
+#[test]
+fn a_raising_keyed_subscriber_does_not_stop_its_sender_siblings() {
+    let hub = MessageHub::new();
+    let bad_runs = Arc::new(AtomicUsize::new(0));
+    let bad_runs_clone = bad_runs.clone();
+    let _bad = hub.subscribe_sender(1, move |_| {
+        bad_runs_clone.fetch_add(1, Ordering::SeqCst);
+        panic!("keyed subscriber failed");
+    });
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let received_clone = received.clone();
+    let _good = hub.subscribe_sender(1, move |message| {
+        received_clone
+            .lock()
+            .unwrap()
+            .push(custom_name(message).to_string());
+    });
+
+    hub.send(make_msg("msg1"));
+    hub.send(make_msg("msg2"));
+
+    assert_eq!(*received.lock().unwrap(), vec!["msg1", "msg2"]);
+    assert_eq!(bad_runs.load(Ordering::SeqCst), 2);
+}
+
+/// HUB-016 — A keyed subscriber added by a keyed subscriber during a delivery
+/// does not get the message being delivered, and gets the next one (rule 4).
+#[test]
+fn a_keyed_subscriber_added_during_a_keyed_delivery_misses_that_message() {
+    let hub = MessageHub::new();
+    let late_received = Arc::new(Mutex::new(Vec::new()));
+    let late_subscription = Arc::new(Mutex::new(None::<Subscription>));
+    let subscribing_hub = hub.clone();
+    let subscribed_late_received = late_received.clone();
+    let subscribed_late_subscription = late_subscription.clone();
+    let _first = hub.subscribe_sender(1, move |message| {
+        if custom_name(message) == "1" {
+            let late_received = subscribed_late_received.clone();
+            *subscribed_late_subscription.lock().unwrap() =
+                Some(subscribing_hub.subscribe_sender(1, move |message| {
+                    late_received
+                        .lock()
+                        .unwrap()
+                        .push(custom_name(message).to_string());
+                }));
+        }
+    });
+
+    hub.send(make_msg("1"));
+    hub.send(make_msg("2"));
+
+    assert_eq!(*late_received.lock().unwrap(), vec!["2"]);
+    assert!(late_subscription.lock().unwrap().is_some());
+}
+
+/// HUB-016 — A subscriber that adds a keyed subscriber during a delivery does
+/// not add it to that message, so the keyed subscriber gets the next one (rule 4).
+#[test]
+fn a_keyed_subscriber_added_by_a_subscriber_misses_the_current_message() {
+    let hub = MessageHub::new();
+    let late_received = Arc::new(Mutex::new(Vec::new()));
+    let late_subscription = Arc::new(Mutex::new(None::<Subscription>));
+    let subscribing_hub = hub.clone();
+    let subscribed_late_received = late_received.clone();
+    let subscribed_late_subscription = late_subscription.clone();
+    let _first = hub.subscribe(move |message| {
+        if custom_name(message) == "1" {
+            let late_received = subscribed_late_received.clone();
+            *subscribed_late_subscription.lock().unwrap() =
+                Some(subscribing_hub.subscribe_sender(1, move |message| {
+                    late_received
+                        .lock()
+                        .unwrap()
+                        .push(custom_name(message).to_string());
+                }));
+        }
+    });
+
+    hub.send(make_msg("1"));
+    hub.send(make_msg("2"));
+
+    assert_eq!(*late_received.lock().unwrap(), vec!["2"]);
+    assert!(late_subscription.lock().unwrap().is_some());
+}
+
+/// HUB-016 — A keyed subscription on a null hub emits nothing
+#[test]
+fn a_keyed_subscription_on_a_null_hub_emits_nothing() {
+    let hub = NullMessageHub::hub();
+    let runs = Arc::new(AtomicUsize::new(0));
+    let runs_clone = runs.clone();
+    let _subscription = hub.subscribe_sender(1, move |_| {
+        runs_clone.fetch_add(1, Ordering::SeqCst);
+    });
+
+    hub.send(make_msg("ignored"));
+
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+}
+
+/// HUB-016 — A thousand sender-scoped helpers each run for their own sender only
+#[cfg(feature = "test-seams")]
+#[test]
+fn a_thousand_sender_helpers_each_run_for_their_own_sender_only() {
+    let hub = MessageHub::new();
+    let values: Vec<Arc<AtomicUsize>> = (0..=1000).map(|_| Arc::new(AtomicUsize::new(0))).collect();
+    let hits: Vec<Arc<AtomicUsize>> = (0..=1000).map(|_| Arc::new(AtomicUsize::new(0))).collect();
+    let helpers: Vec<Subscription> = (1..=1000)
+        .map(|sender_id| {
+            let value = Arc::clone(&values[sender_id]);
+            let hit = Arc::clone(&hits[sender_id]);
+            hub.subscribe_value(
+                sender_id,
+                move || value.load(Ordering::SeqCst),
+                move |_, _| {
+                    hit.fetch_add(1, Ordering::SeqCst);
+                },
+                SubscribeValueOptions::default(),
+            )
+        })
+        .collect();
+    assert_eq!(hub.keyed_sender_count_for_testing(), 1000);
+
+    values[7].store(1, Ordering::SeqCst);
+    hub.send(Message::PropertyChanged(PropertyChangedMessage {
+        sender_id: 7,
+        sender_name: "vm".into(),
+        property_name: "value".into(),
+    }));
+
+    for (sender_id, hit) in hits.iter().enumerate().skip(1) {
+        let expected = usize::from(sender_id == 7);
+        assert_eq!(hit.load(Ordering::SeqCst), expected, "sender {sender_id}");
+    }
+    drop(helpers);
+    assert_eq!(hub.keyed_sender_count_for_testing(), 0);
+}
+
+/// HUB-017 — Disposing a keyed subscription, or the hub, releases its handler
+#[test]
+fn disposing_keyed_subscriptions_and_the_hub_releases_their_handlers() {
+    let hub = MessageHub::new();
+    let sentinel = Arc::new(());
+    let held_by_a = Arc::clone(&sentinel);
+    let a = hub.subscribe_sender(1, move |_| {
+        let _held = &held_by_a;
+    });
+    let held_by_b = Arc::clone(&sentinel);
+    let _b = hub.subscribe_sender(2, move |_| {
+        let _held = &held_by_b;
+    });
+    assert_eq!(Arc::strong_count(&sentinel), 3);
+
+    a.dispose();
+    assert_eq!(Arc::strong_count(&sentinel), 2);
+    hub.dispose();
+    assert_eq!(Arc::strong_count(&sentinel), 1);
+}
+
+/// HUB-017 — A sender's entry leaves the keyed route with its last subscription
+#[cfg(feature = "test-seams")]
+#[test]
+fn a_sender_entry_leaves_the_keyed_route_with_its_last_subscription() {
+    let hub = MessageHub::new();
+    let first = hub.subscribe_sender(1, |_| {});
+    let second = hub.subscribe_sender(1, |_| {});
+    let other = hub.subscribe_sender(2, |_| {});
+    assert_eq!(hub.keyed_sender_count_for_testing(), 2);
+
+    first.dispose();
+    assert_eq!(hub.keyed_sender_count_for_testing(), 2);
+    second.dispose();
+    assert_eq!(hub.keyed_sender_count_for_testing(), 1);
+    other.dispose();
+    assert_eq!(hub.keyed_sender_count_for_testing(), 0);
+
+    let _third = hub.subscribe_sender(3, |_| {});
+    assert_eq!(hub.keyed_sender_count_for_testing(), 1);
+    hub.dispose();
+    assert_eq!(hub.keyed_sender_count_for_testing(), 0);
 }
