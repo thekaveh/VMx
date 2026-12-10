@@ -42,6 +42,16 @@ instead. See
 and
 [Children Of A Leaf View-Model](viewmodel-families/component-family.md#6237-children-of-a-leaf-view-model).
 
+A view-model subclass that adds its own options or commands is constructed with
+its own constructor, not with a builder. The constructor takes the library
+option names (`name`, `hint`, `model`, `hub`, `dispatcher`) and its own options,
+and passes the library options to the base constructor. Its parameter types make
+the required options required, so the compiler or type checker reports a missing
+one. In C#, where a null reference compiles, the constructor also calls
+`BuilderValidationException.Require`. The notes-showcase `NoteVM` follows this
+pattern. VMx has no builder base class and no factory setter on the library
+builders (ADR-0326).
+
 ## 6.7.3. Lifecycle And Messaging
 
 The main operational rules:
@@ -531,6 +541,9 @@ are practical references for observable-list and paging composition.
 
 - Mutating a builder and expecting in-place changes. Builder setters return new
   instances.
+- Calling the inherited `builder()` or `create()` on a view-model subclass. They
+  build the base class, not the subclass. Construct the subclass with its
+  constructor.
 - Assuming `ObservableList` batch scopes also suppress `CompositeVM` or
   `GroupVM` collection events. They do not.
 - Expecting a serviced collection to batch, emit a `Count` channel, implement
