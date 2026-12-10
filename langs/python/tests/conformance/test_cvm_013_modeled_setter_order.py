@@ -18,11 +18,11 @@ def _vm(
     hinter: object = None,
     on_changed: object = None,
 ) -> ComponentVMOf[int]:
-    return ComponentVMOf(
+    return ComponentVMOf(  # type: ignore[call-overload]
         name="count",
         model=model,
-        modeled_hinter=hinter or (lambda value: f"hint:{value}"),  # type: ignore[arg-type]
-        on_model_changed=on_changed,  # type: ignore[arg-type]
+        modeled_hinter=hinter or (lambda value: f"hint:{value}"),
+        on_model_changed=on_changed,
         hub=MessageHub(),
         dispatcher=RxDispatcher.immediate(),
     )
