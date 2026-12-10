@@ -215,6 +215,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
   now hides the new one and gets warning CS0108, which fails a build that
   treats warnings as errors (`FWD-005`, ADR-0151, spec 3.30.0) (#650).
 
+- `DerivedProperty.FromSources`, the N-source factory name that Python, TypeScript, Swift and Rust use (ADR-0327, #1586).
+
 ### Changed
 
 - Container membership checks use an identity index (#2503).
@@ -371,6 +373,12 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 - `ConfirmationDecoratorCommand.ExecuteAsync` makes its parameter optional (#1841).
 
 - A cancelled `DialogServiceModalExtensions.Present` dismisses the modal with its cancellation result (ADR-0312, #1841).
+
+### Deprecated
+
+- `DerivedProperty.FromMany`: use `FromSources` (ADR-0327, #1586).
+
+- The public parameterless constructors of `RelayCommandBuilder`, `RelayCommandBuilder<T>` and `AsyncRelayCommandBuilder`: use `RelayCommand.Builder()`, `RelayCommand<T>.Builder()` and `AsyncRelayCommand.Builder()` (ADR-0327, #1586). The next C# major removes them.
 
 ### Fixed
 
