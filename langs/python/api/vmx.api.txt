@@ -1409,7 +1409,7 @@ module vmx
   def from_four(source1: 'Observable[T1]', source2: 'Observable[T2]', source3: 'Observable[T3]', source4: 'Observable[T4]', transform: 'Callable[[T1, T2, T3, T4], TValue]', *, can_set: 'Callable[[TValue], bool] | None' = None, set_action: 'Callable[[TValue], None] | None' = None) -> 'DerivedProperty[TValue]'
   def from_many(*sources: 'Observable[object]', transform: 'Callable[..., TValue]', can_set: 'Callable[[TValue], bool] | None' = None, set_action: 'Callable[[TValue], None] | None' = None) -> 'DerivedProperty[TValue]'
   def from_one(source: 'Observable[T1]', transform: 'Callable[[T1], TValue]', *, can_set: 'Callable[[TValue], bool] | None' = None, set_action: 'Callable[[TValue], None] | None' = None) -> 'DerivedProperty[TValue]'
-  from_sources = vmx.from_many
+  def from_sources(*sources: 'Observable[object]', transform: 'Callable[..., TValue]', can_set: 'Callable[[TValue], bool] | None' = None, set_action: 'Callable[[TValue], None] | None' = None) -> 'DerivedProperty[TValue]'
   def from_three(source1: 'Observable[T1]', source2: 'Observable[T2]', source3: 'Observable[T3]', transform: 'Callable[[T1, T2, T3], TValue]', *, can_set: 'Callable[[TValue], bool] | None' = None, set_action: 'Callable[[TValue], None] | None' = None) -> 'DerivedProperty[TValue]'
   def from_two(source1: 'Observable[T1]', source2: 'Observable[T2]', transform: 'Callable[[T1, T2], TValue]', *, can_set: 'Callable[[TValue], bool] | None' = None, set_action: 'Callable[[TValue], None] | None' = None) -> 'DerivedProperty[TValue]'
   def precede_with(command: 'Command', other: 'Command') -> 'CompositeCommand'
@@ -1696,7 +1696,7 @@ module vmx.properties
   from_four = vmx.from_four
   from_many = vmx.from_many
   from_one = vmx.from_one
-  from_sources = vmx.from_many
+  from_sources = vmx.from_sources
   from_three = vmx.from_three
   from_two = vmx.from_two
 

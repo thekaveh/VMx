@@ -300,6 +300,10 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - A property-change notification no longer allocates a closure and two lambdas per change: `_notify_property_changed` runs the hub send and the local `property_changed` notification in inline `try` blocks. The hub message, the order of the two halves, and the rethrow of the first error are unchanged (#2501).
 
+### Deprecated
+
+- `from_many` is deprecated; use `from_sources` (ADR-0327, #1586). It warns with `DeprecationWarning` and is removed in the major release after the one that ships this marker.
+
 ### Fixed
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).

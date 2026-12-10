@@ -12,6 +12,7 @@ from typing import Generic, TypeVar, cast
 import reactivex as rx
 from reactivex import Observable
 from reactivex import operators as ops
+from typing_extensions import deprecated
 
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
@@ -99,8 +100,8 @@ def from_sources(
 
     For 1-5 sources, prefer the typed-arity factories below (``from_one``,
     ``from_two``, ..., ``from_five``) which give mypy / IDEs precise per-source
-    types for the transform's parameters. Use ``from_sources`` (or the
-    equivalent ``from_many``) when the source count is dynamic or above 5.
+    types for the transform's parameters. Use ``from_sources`` when the
+    source count is dynamic or above 5.
     """
     if not sources:
         raise ValueError("At least one source is required")
@@ -234,5 +235,12 @@ def from_five(
     return DerivedProperty(stream, can_set=can_set, set_action=set_action)
 
 
-# Alias for parity with C# `FromMany` / TS `fromMany`.
-from_many = from_sources
+@deprecated("from_many is deprecated; use from_sources (#1586).")
+def from_many(
+    *sources: Observable[object],
+    transform: Callable[..., TValue],
+    can_set: Callable[[TValue], bool] | None = None,
+    set_action: Callable[[TValue], None] | None = None,
+) -> DerivedProperty[TValue]:
+    """Deprecated alias of :func:`from_sources`."""
+    return from_sources(*sources, transform=transform, can_set=can_set, set_action=set_action)
