@@ -15,6 +15,7 @@ import { filter, map, Observable } from "rxjs";
 import type { IMessageHub } from "../services/messageHub.js";
 import { canonicalSender } from "./canonicalSender.js";
 import { PropertyChangedMessage } from "./propertyChanged.js";
+import { senderMessages } from "./senderMessages.js";
 
 /**
  * Returns an observable that emits the current value of `propertyName` on `source`
@@ -32,7 +33,7 @@ export function propertyValueChangedMessagesFor<TSource extends object>(
   propertyName: keyof TSource & string,
 ): Observable<unknown> {
   const identity = canonicalSender(source);
-  return hub.messages.pipe(
+  return senderMessages(hub, source).pipe(
     filter(
       (msg): msg is PropertyChangedMessage<TSource> =>
         msg instanceof PropertyChangedMessage &&

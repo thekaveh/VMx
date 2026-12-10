@@ -1,9 +1,18 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { MessageHub } from "../../src/index.js";
+import {
+  MessageHub,
+  NullMessageHub,
+  PropertyChangedMessage,
+  whenPropertyChanged,
+} from "../../src/index.js";
 import type { IMessage } from "../../src/index.js";
+import {
+  isRouteAttachedForTesting,
+  keyedSenderCountForTesting,
+} from "../../src/services/messageHub.js";
 import { allowRxUnhandledErrors } from "../setup.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -346,5 +355,236 @@ describe("MessageHub messages observable", () => {
   it("returns one cached messages observable on every read", () => {
     const hub = new MessageHub();
     expect(hub.messages).toBe(hub.messages);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// HUB-016 — sender-keyed route: delivery (spec 03 §3.7 rules 1, 4, 7, 8)
+// ---------------------------------------------------------------------------
+
+describe("HUB-016", () => {
+  it("delivers a sender's message once to its keyed and Messages subscribers only", () => {
+    const hub = new MessageHub();
+    const a = {};
+    const b = {};
+    const keyedA: string[] = [];
+    const keyedA2: string[] = [];
+    const keyedB: string[] = [];
+    const all: string[] = [];
+    hub.messagesFrom(a).subscribe((m) => keyedA.push(m.senderName));
+    hub.messagesFrom(a).subscribe((m) => keyedA2.push(m.senderName));
+    hub.messagesFrom(b).subscribe((m) => keyedB.push(m.senderName));
+    hub.messages.subscribe((m) => all.push(m.senderName));
+
+    hub.send({ senderName: "A", sender: a });
+
+    expect(keyedA).toEqual(["A"]);
+    expect(keyedA2).toEqual(["A"]);
+    expect(keyedB).toEqual([]);
+    expect(all).toEqual(["A"]);
+  });
+
+  it("gives a keyed subscriber the messages of its sender in hub order", () => {
+    const hub = new MessageHub();
+    const a = {};
+    const b = {};
+    const received: string[] = [];
+    hub.messagesFrom(a).subscribe((m) => received.push(m.senderName));
+
+    hub.send({ senderName: "a1", sender: a });
+    hub.send({ senderName: "b1", sender: b });
+    hub.send({ senderName: "a2", sender: a });
+
+    expect(received).toEqual(["a1", "a2"]);
+  });
+
+  it("does not stop a second subscriber of the same sender when one throws", () => {
+    allowRxUnhandledErrors();
+    const hub = new MessageHub();
+    const a = {};
+    hub.messagesFrom(a).subscribe(() => {
+      throw new Error("keyed subscriber failed");
+    });
+    const received: string[] = [];
+    hub.messagesFrom(a).subscribe((m) => received.push(m.senderName));
+
+    expect(() => hub.send({ senderName: "a1", sender: a })).not.toThrow();
+    hub.send({ senderName: "a2", sender: a });
+
+    expect(received).toEqual(["a1", "a2"]);
+  });
+
+  it("does not deliver the current message to a subscriber that a Messages subscriber adds", () => {
+    const hub = new MessageHub();
+    const a = {};
+    const late: string[] = [];
+    let added = false;
+    hub.messages.subscribe(() => {
+      if (added) return;
+      added = true;
+      hub.messagesFrom(a).subscribe((m) => late.push(m.senderName));
+    });
+
+    hub.send({ senderName: "first", sender: a });
+    hub.send({ senderName: "second", sender: a });
+
+    expect(late).toEqual(["second"]);
+  });
+
+  it("does not deliver the current message to a subscriber that a keyed subscriber adds", () => {
+    const hub = new MessageHub();
+    const a = {};
+    const late: string[] = [];
+    let added = false;
+    hub.messagesFrom(a).subscribe(() => {
+      if (added) return;
+      added = true;
+      hub.messagesFrom(a).subscribe((m) => late.push(m.senderName));
+    });
+
+    hub.send({ senderName: "first", sender: a });
+    hub.send({ senderName: "second", sender: a });
+
+    expect(late).toEqual(["second"]);
+  });
+
+  it("emits nothing from the null hub's keyed stream", () => {
+    const sender = {};
+    let emitted = 0;
+    let completed = false;
+    NullMessageHub.INSTANCE.messagesFrom(sender).subscribe({
+      next: () => {
+        emitted += 1;
+      },
+      complete: () => {
+        completed = true;
+      },
+    });
+
+    NullMessageHub.INSTANCE.send({ senderName: "x", sender });
+
+    expect(emitted).toBe(0);
+    expect(completed).toBe(true);
+  });
+
+  it("gives a helper subscription only its own sender's messages across 1,000 senders", () => {
+    const hub = new MessageHub();
+    const senders = Array.from({ length: 1_000 }, () => ({}));
+    const hits = new Array<number>(senders.length).fill(0);
+    senders.forEach((sender, index) => {
+      whenPropertyChanged(hub, sender, "value").subscribe(() => {
+        hits[index] = (hits[index] ?? 0) + 1;
+      });
+    });
+
+    expect(keyedSenderCountForTesting(hub)).toBe(1_000);
+    expect(isRouteAttachedForTesting(hub)).toBe(true);
+
+    hub.send(PropertyChangedMessage.create(senders[7], "sender-7", "value"));
+
+    expect(hits[7]).toBe(1);
+    expect(hits.reduce((total, count) => total + count, 0)).toBe(1);
+  });
+
+  it("subscribes a helper through messagesFrom when the hub offers it", () => {
+    const hub = new MessageHub();
+    const sender = {};
+    const spy = vi.spyOn(hub, "messagesFrom");
+
+    whenPropertyChanged(hub, sender, "value").subscribe();
+
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(spy).toHaveBeenCalledWith(sender);
+  });
+
+  it("filters the messages stream for a custom hub without messagesFrom", () => {
+    const hub = new MessageHub();
+    const custom = { messages: hub.messages, send: (message: IMessage) => hub.send(message) };
+    const sender = {};
+    const received: string[] = [];
+    whenPropertyChanged(custom, sender, "value").subscribe((m) => received.push(m.propertyName));
+
+    custom.send(PropertyChangedMessage.create(sender, "sender", "value"));
+    custom.send(PropertyChangedMessage.create({}, "other", "value"));
+
+    expect(received).toEqual(["value"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// HUB-017 — sender-keyed route: release and completion (spec 03 §3.7 rules 5, 6)
+// ---------------------------------------------------------------------------
+
+describe("HUB-017", () => {
+  it("removes a sender's entry when its last keyed subscription is disposed", () => {
+    const hub = new MessageHub();
+    const a = {};
+    const b = {};
+    const firstA = hub.messagesFrom(a).subscribe();
+    const secondA = hub.messagesFrom(a).subscribe();
+    const onB = hub.messagesFrom(b).subscribe();
+    expect(keyedSenderCountForTesting(hub)).toBe(2);
+
+    firstA.unsubscribe();
+    expect(keyedSenderCountForTesting(hub)).toBe(2);
+
+    secondA.unsubscribe();
+    expect(keyedSenderCountForTesting(hub)).toBe(1);
+
+    onB.unsubscribe();
+    expect(keyedSenderCountForTesting(hub)).toBe(0);
+  });
+
+  it("detaches the route when no entry remains, and attaches it again on the next call", () => {
+    const hub = new MessageHub();
+    const a = {};
+    const subscription = hub.messagesFrom(a).subscribe();
+    expect(isRouteAttachedForTesting(hub)).toBe(true);
+
+    subscription.unsubscribe();
+    expect(keyedSenderCountForTesting(hub)).toBe(0);
+    expect(isRouteAttachedForTesting(hub)).toBe(false);
+
+    const received: string[] = [];
+    hub.messagesFrom(a).subscribe((m) => received.push(m.senderName));
+    expect(isRouteAttachedForTesting(hub)).toBe(true);
+    hub.send({ senderName: "again", sender: a });
+    expect(received).toEqual(["again"]);
+  });
+
+  it("completes every keyed subscriber when the hub is disposed, as Messages subscribers complete", () => {
+    const hub = new MessageHub();
+    const a = {};
+    const b = {};
+    const completed: string[] = [];
+    hub.messagesFrom(a).subscribe({ complete: () => completed.push("keyed-a") });
+    hub.messagesFrom(b).subscribe({ complete: () => completed.push("keyed-b") });
+    hub.messages.subscribe({ complete: () => completed.push("messages") });
+
+    hub.dispose();
+
+    expect(completed.sort()).toEqual(["keyed-a", "keyed-b", "messages"]);
+    expect(keyedSenderCountForTesting(hub)).toBe(0);
+  });
+
+  it("completes a keyed subscription made on a disposed hub at once, as messages does", () => {
+    const hub = new MessageHub();
+    hub.dispose();
+    let emitted = false;
+    let completed = false;
+    hub.messagesFrom({}).subscribe({
+      next: () => {
+        emitted = true;
+      },
+      complete: () => {
+        completed = true;
+      },
+    });
+
+    hub.send({ senderName: "late", sender: {} });
+
+    expect(completed).toBe(true);
+    expect(emitted).toBe(false);
+    expect(isRouteAttachedForTesting(hub)).toBe(false);
   });
 });

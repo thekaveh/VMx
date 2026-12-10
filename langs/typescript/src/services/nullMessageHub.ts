@@ -16,6 +16,11 @@ export class NullMessageHub implements ITransactionalMessageHub {
   /** Empty observable — completes immediately upon subscribe. */
   readonly messages: Observable<IMessage> = EMPTY;
 
+  /** Empty sender-keyed route (spec/03-messages.md §3.7 rule 7). */
+  messagesFrom(_sender: object): Observable<IMessage> {
+    return EMPTY;
+  }
+
   /** No-op. */
   send(_message: IMessage): void {
     // intentional no-op per ADR-0017
