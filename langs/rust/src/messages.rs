@@ -384,6 +384,7 @@ impl MessageHubInner {
     }
 
     /// The number of live subscribers, keyed ones included.
+    #[cfg(any(test, feature = "test-seams"))]
     fn subscriber_total(&self) -> usize {
         self.subscribers.len() + self.keyed.values().map(BTreeMap::len).sum::<usize>()
     }

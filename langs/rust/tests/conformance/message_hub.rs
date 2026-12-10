@@ -1,10 +1,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Barrier, Mutex};
 use std::time::Duration;
-use vmx::{
-    Message, MessageHub, NullMessageHub, PropertyChangedMessage, SubscribeValueOptions,
-    Subscription,
-};
+use vmx::{Message, MessageHub, NullMessageHub, Subscription};
+#[cfg(feature = "test-seams")]
+use vmx::{PropertyChangedMessage, SubscribeValueOptions};
 
 #[derive(serde::Deserialize)]
 struct MessageFixture {
