@@ -1,7 +1,7 @@
 # 12. Performance Methodology
 
-VMx keeps a small benchmark suite for the TypeScript, Python, and Rust flavors
-under `benchmarks/`, committed baselines under `benchmarks/baselines/`, and a
+VMx keeps a small benchmark suite for the TypeScript, Python, Rust, and C#
+flavors under `benchmarks/`, committed baselines under `benchmarks/baselines/`, and a
 comparison tool at `tools/compare-benchmarks.py`. The suite gives each change a
 review signal: a person compares a run against the baseline and looks at any
 case outside its noise band. It is not a CI gate: CI runs each harness with
@@ -30,9 +30,13 @@ uv run --project langs/python python benchmarks/python/run.py --out py.json
 
 # Rust
 cargo run --release --locked --manifest-path benchmarks/rust/Cargo.toml -- --out rust.json
+
+# C#: the harness targets net8.0. With only a newer .NET runtime installed,
+# set DOTNET_ROLL_FORWARD=Major.
+dotnet run -c Release --project benchmarks/csharp/VMx.Benchmarks.csproj -- --out cs.json
 ```
 
-All three harnesses accept the same options:
+All harnesses accept the same options:
 
 | Option          | Effect                                                                 |
 | --------------- | ---------------------------------------------------------------------- |
@@ -72,7 +76,7 @@ a baseline.
   the clock starts and times the one `attach_many` call.
 - **Cleanup.** After each round the case unsubscribes, disposes its
   view-models, observers, and hub outside the timed region. TypeScript (with
-  `--expose-gc`) and Python collect garbage before each round; Rust frees
+  `--expose-gc`), Python, and C# collect garbage before each round; Rust frees
   memory deterministically.
 - **Seeds.** `property.set` assigns values from a seeded generator, so every
   run assigns the same sequence and every assignment changes the model.
@@ -122,32 +126,34 @@ comparison tool compares each case only with itself.
 
 Every full run also runs the `lifecycle.memory` probe. It builds, constructs,
 and disposes a component view-model over six batches on one hub with one
-subscriber: 20,000 cycles per batch in TypeScript and Rust, 5,000 in Python.
-After each batch it sends one message and records how many sent messages were
-still undelivered (the queue depth). It then measures retained memory: V8
-`heapUsed` after a forced collection in TypeScript, `tracemalloc` traced bytes
-in Python, and live bytes from a counting global allocator in Rust. The first
+subscriber: 20,000 cycles per batch in TypeScript, Rust, and C#, 5,000 in
+Python. After each batch it sends one message and records how many sent
+messages were still undelivered (the queue depth). It then measures retained
+memory: V8 `heapUsed` after a forced collection in TypeScript, `tracemalloc`
+traced bytes in Python, live bytes from a counting global allocator in Rust,
+and in C# `GC.GetTotalMemory(true)`, which forces a full collection first. The first
 batch is warm-up, so growth runs from the end of the first batch to the end of
 the last.
 
 The probe reports `bounded: true` only when growth stays under its limit and
-the queue depth stays zero. The growth limit is 4 MiB in TypeScript, 2 MiB in
-Python, and 1 MiB in Rust. A harness exits 1 when its probe is not bounded.
+the queue depth stays zero. The growth limit is 4 MiB in TypeScript and C#,
+2 MiB in Python, and 1 MiB in Rust. A harness exits 1 when its probe is not
+bounded.
 
 ## 12.5. Report Format
 
 Every harness writes a `vmx-bench/1` JSON report:
 
-| Field             | Contents                                                                                    |
-| ----------------- | ------------------------------------------------------------------------------------------- |
-| `flavor`          | `typescript`, `python`, or `rust`.                                                          |
-| `commit`, `dirty` | `git rev-parse HEAD` and whether `git status --porcelain` was non-empty.                    |
-| `package_version` | The flavor's package version from its manifest.                                             |
-| `runtime`         | Runtime name and version: Node and V8, CPython and implementation, or rustc.                |
-| `hardware`        | CPU model, logical cores, architecture, and platform; Node and Python add the OS release.   |
-| `workload`        | Seed, warm-up and measured rounds, order, `quick`, garbage collection, and any slowdown.    |
-| `cases`           | Per case: id, unit, parameters, operation count, median, MAD, `rel_mad`, min, max, samples. |
-| `probes`          | The `lifecycle.memory` result described above.                                              |
+| Field             | Contents                                                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `flavor`          | `typescript`, `python`, `rust`, or `csharp`.                                                                                         |
+| `commit`, `dirty` | `git rev-parse HEAD` and whether `git status --porcelain` was non-empty.                                                             |
+| `package_version` | The flavor's package version from its manifest.                                                                                      |
+| `runtime`         | Runtime name and version: Node and V8, CPython and implementation, rustc, or .NET with its target framework and build configuration. |
+| `hardware`        | CPU model, logical cores, architecture, and platform; Node and Python add the OS release, and C# the OS description.                 |
+| `workload`        | Seed, warm-up and measured rounds, order, `quick`, garbage collection, and any slowdown.                                             |
+| `cases`           | Per case: id, unit, parameters, operation count, median, MAD, `rel_mad`, min, max, samples.                                          |
+| `probes`          | The `lifecycle.memory` result described above.                                                                                       |
 
 ## 12.6. Review Thresholds
 
@@ -196,8 +202,9 @@ baseline's recorded `commit` and `package_version`. The committed baselines
 were recorded on 2026-12-02 and record TypeScript 3.31.0, Python 3.30.0, and
 Rust 0.37.0. All three record commit `31e3d85f`, the harness commit they were
 recorded from. If a merge does not keep that commit on `develop`, fetch it from
-its pull request with `git fetch origin refs/pull/<number>/head`. Compare a
-change against the baseline of its flavor:
+its pull request with `git fetch origin refs/pull/<number>/head`. C# has no
+committed baseline yet; record one from the base branch as described below.
+Compare a change against the baseline of its flavor:
 
 ```bash
 node --expose-gc benchmarks/typescript/run.mjs --out ts.json
@@ -219,9 +226,7 @@ request why the old one no longer represents the code.
   an Apple M2 Ultra with 24 logical cores, Node v26.12.1, CPython 3.10.12 and
   rustc 1.99.1. Their bands may be wider than a dedicated machine's would be.
   The method is the same on any machine; only the numbers change.
-- C# and Swift have no harness. Their runtimes need their own tooling
-  (BenchmarkDotNet-style harnesses for .NET, XCTest `measure` blocks or a
-  release-mode executable for Swift) and would be compared only with
-  themselves.
+- Swift has no harness. Its runtime needs its own tooling (XCTest `measure`
+  blocks or a release-mode executable) and would be compared only with itself.
 - The numbers describe the recording machine and these workloads. Applications
   should measure their own message shapes, subscribers, and observers.
