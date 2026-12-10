@@ -336,21 +336,35 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
     private func buildNoteVM(note: NoteModel) -> NoteVM {
         let box = WeakBox<NoteVM>()
 
-        var b = NoteVM.builder()
-            .name("note:\(note.id)")
-            .services(hub: hub, dispatcher: dispatcher)
-            .model(note)
-            .onDelete({ [weak self] vm in
-                guard let self else { return }
-                try await self.deleteNote(vm)
-            })
-            .onClose({ [weak self, box] in
+        var confirmDelete: (() async throws -> Bool)?
+        if let dialogService = _dialogService {
+            // Read the title when the prompt opens: the note may have been
+            // renamed since this VM was built.
+            confirmDelete = { [box, fallbackTitle = note.title] in
+                let title = box.value?.title ?? fallbackTitle
+                return await dialogService.confirm(
+                    "Delete \u{201C}\(title)\u{201D}?",
+                    title: "Delete note"
+                )
+            }
+        }
+
+        let vm = NoteVM(
+            name: "note:\(note.id)",
+            model: note,
+            hub: hub,
+            dispatcher: dispatcher,
+            onClose: { [weak self, box] in
                 guard let self else { return }
                 if let vm = box.value, self.current === vm {
                     self.current = nil
                 }
-            })
-            .onSave({ [weak self] vm in
+            },
+            onDelete: { [weak self] vm in
+                guard let self else { return }
+                try await self.deleteNote(vm)
+            },
+            onSave: { [weak self] vm in
                 guard let self else { return }
                 // ADR-0201 §2.3: the host decides how a note saves.
                 if let saveNote = self._saveNote {
@@ -362,25 +376,10 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
                 }
                 guard let model else { return }
                 try await self._repo.saveNote(model)
-            })
-
-        if let dialogService = _dialogService {
-            // Read the title when the prompt opens: the note may have been
-            // renamed since this VM was built.
-            b = b.confirmDelete({ [box, fallbackTitle = note.title] in
-                let title = box.value?.title ?? fallbackTitle
-                return await dialogService.confirm(
-                    "Delete \u{201C}\(title)\u{201D}?",
-                    title: "Delete note"
-                )
-            })
-        }
-        if let notificationHub = _notificationHub {
-            b = b.notificationHub(notificationHub)
-        }
-
-        // Safe: all required fields are set; build() only throws on missing fields.
-        let vm = try! b.build()
+            },
+            confirmDelete: confirmDelete,
+            notificationHub: _notificationHub
+        )
         box.value = vm
         return vm
     }
