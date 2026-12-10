@@ -58,6 +58,20 @@ VMx.Collections.ChangeSetDiff<TKey>
 VMx.Collections.ChangeSetDiff<TKey>.Added.get -> System.Collections.Generic.IReadOnlyList<TKey>!
 VMx.Collections.ChangeSetDiff<TKey>.Changed.get -> System.Collections.Generic.IReadOnlyList<TKey>!
 VMx.Collections.ChangeSetDiff<TKey>.Removed.get -> System.Collections.Generic.IReadOnlyList<TKey>!
+VMx.Collections.SelectionSet<TKey>
+VMx.Collections.SelectionSet<TKey>.Add(TKey key) -> bool
+VMx.Collections.SelectionSet<TKey>.AddRange(System.Collections.Generic.IEnumerable<TKey>! keys) -> void
+VMx.Collections.SelectionSet<TKey>.Changed.get -> System.IObservable<System.Collections.Generic.IReadOnlyList<TKey>!>!
+VMx.Collections.SelectionSet<TKey>.Clear() -> void
+VMx.Collections.SelectionSet<TKey>.Contains(TKey key) -> bool
+VMx.Collections.SelectionSet<TKey>.Count.get -> int
+VMx.Collections.SelectionSet<TKey>.Dispose() -> void
+VMx.Collections.SelectionSet<TKey>.Items.get -> System.Collections.Generic.IReadOnlyList<TKey>!
+VMx.Collections.SelectionSet<TKey>.Remove(TKey key) -> bool
+VMx.Collections.SelectionSet<TKey>.Replace(System.Collections.Generic.IEnumerable<TKey>! keys) -> void
+VMx.Collections.SelectionSet<TKey>.Retain(System.Func<TKey, bool>! keep) -> void
+VMx.Collections.SelectionSet<TKey>.SelectionSet() -> void
+VMx.Collections.SelectionSet<TKey>.Toggle(TKey key) -> bool
 VMx.Commands.ConfirmationDecoratorCommand.ExecuteAsync(object? parameter = null) -> System.Threading.Tasks.Task!
 VMx.Services.MessageHub.MessageHub(bool developmentDiagnostics) -> void
 VMx.Dialogs.IDismissalNotifyingModalVM<T>
