@@ -61,6 +61,11 @@ open class CompositeVM<Child: ComponentVMBase>:
     ComponentVMBase, ParentVM, TransactionalOwnershipParentVM, ChildDisposalObserver, _Batchable,
     SelectableVMCollection, ObservableMembershipSource {
     private var children: [Child] = []
+    /// Identity index of `children`: each member's ownership identity maps to
+    /// that member. It changes under `membershipGate` with `children` (see
+    /// `indexAdd`, `indexRemove`, `indexClear`), so a membership check is a
+    /// key lookup (#2503). The values also keep the members alive.
+    private var memberIndex: [ObjectIdentifier: Child] = [:]
     private var _current: Child?
     private let childrenFactory: (() -> [Child])?
     private let currentSelector: (([Child]) -> Child?)?
@@ -183,7 +188,7 @@ open class CompositeVM<Child: ComponentVMBase>:
         // in every flavor (spec/05 §6, ADR-0188). The commit checks
         // Constructed again under its locks (#1220).
         guard vm.status == .constructed,
-              let child = membershipGate.withLock({ children.first(where: { $0 === vm }) })
+              let child = membershipGate.withLock({ memberLocked(identicalTo: vm) })
         else { return }
         _ = _requestSelection(.selection(child, requireConstructed: true))
     }
@@ -227,10 +232,8 @@ open class CompositeVM<Child: ComponentVMBase>:
     var ownershipOwnerParent: OwnershipParentVM? { _transferOwnershipParent }
 
     func containsIdentity(_ vm: ComponentVMBase) -> Bool {
-        let identity = vm._ownershipIdentity
-        return membershipGate.withLock {
-            children.contains(where: { $0._ownershipIdentity === identity })
-        }
+        let key = ObjectIdentifier(vm._ownershipIdentity)
+        return membershipGate.withLock { memberIndex[key] != nil }
     }
 
     func detachForTransfer(_ vm: ComponentVMBase) throws -> ParentTransfer {
@@ -252,6 +255,7 @@ open class CompositeVM<Child: ComponentVMBase>:
                     throw ContainerOwnershipError.inconsistentParent
                 }
                 let child = children.remove(at: index)
+                indexRemove(child)
                 // Uncommitted until the commit or rollback runs (spec/06 §4.3
                 // rule 4).
                 pendingTransferDetaches += 1
@@ -281,6 +285,7 @@ open class CompositeVM<Child: ComponentVMBase>:
                         return
                     }
                     self.children.insert(child, at: Swift.min(index, self.children.count))
+                    self.indexAdd(child)
                     child._linkParent(self)
                 }
             }
@@ -445,6 +450,7 @@ open class CompositeVM<Child: ComponentVMBase>:
             return .failure(.attachmentFailed(error))
         }
         children.append(child)
+        indexAdd(child)
         child._linkParent(self)
         pendingAdmissions.insert(ObjectIdentifier(child))
         lateStart = registerLateStartLocked(child)
@@ -459,7 +465,7 @@ open class CompositeVM<Child: ComponentVMBase>:
                 lateStarts.remove(child, lateStart)
                 pendingAdmissions.remove(ObjectIdentifier(child))
                 if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
+                    indexRemove(children.remove(at: attached))
                 }
                 child._unlinkParent(ifOwnedBy: self)
             }
@@ -474,7 +480,7 @@ open class CompositeVM<Child: ComponentVMBase>:
             membershipGate.withLock {
                 pendingAdmissions.remove(ObjectIdentifier(child))
                 if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
+                    indexRemove(children.remove(at: attached))
                 }
                 child._unlinkParent(ifOwnedBy: self)
             }
@@ -548,6 +554,7 @@ open class CompositeVM<Child: ComponentVMBase>:
             return .failure(.attachmentFailed(error))
         }
         children.insert(child, at: index)
+        indexAdd(child)
         child._linkParent(self)
         pendingAdmissions.insert(ObjectIdentifier(child))
         lateStart = registerLateStartLocked(child)
@@ -557,7 +564,7 @@ open class CompositeVM<Child: ComponentVMBase>:
                 lateStarts.remove(child, lateStart)
                 pendingAdmissions.remove(ObjectIdentifier(child))
                 if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
+                    indexRemove(children.remove(at: attached))
                 }
                 child._unlinkParent(ifOwnedBy: self)
             }
@@ -572,7 +579,7 @@ open class CompositeVM<Child: ComponentVMBase>:
             membershipGate.withLock {
                 pendingAdmissions.remove(ObjectIdentifier(child))
                 if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
+                    indexRemove(children.remove(at: attached))
                 }
                 child._unlinkParent(ifOwnedBy: self)
             }
@@ -604,6 +611,7 @@ open class CompositeVM<Child: ComponentVMBase>:
         let removed = _detachClearingCurrent { () -> ((Child, Int), Child?)? in
             guard let index = children.firstIndex(where: { $0 === child }) else { return nil }
             let item = children.remove(at: index)
+            indexRemove(item)
             item._unlinkParent(ifOwnedBy: self)
             return ((item, index), item)
         }
@@ -638,6 +646,7 @@ open class CompositeVM<Child: ComponentVMBase>:
         }
         let removal = _detachClearingCurrent { () -> (Child, Child?)? in
             let removed = children.remove(at: index)
+            indexRemove(removed)
             removed._unlinkParent(ifOwnedBy: self)
             return (removed, removed)
         }
@@ -695,6 +704,8 @@ open class CompositeVM<Child: ComponentVMBase>:
         // (COMP-006), and a rollback can always put it back (#1219).
         let old = children[index]
         children[index] = child
+        indexRemove(old)
+        indexAdd(child)
         child._linkParent(self)
         pendingAdmissions.insert(ObjectIdentifier(child))
         lateStart = registerLateStartLocked(child)
@@ -704,7 +715,9 @@ open class CompositeVM<Child: ComponentVMBase>:
                 lateStarts.remove(child, lateStart)
                 pendingAdmissions.remove(ObjectIdentifier(child))
                 if let attached = children.firstIndex(where: { $0 === child }) {
+                    indexRemove(children[attached])
                     children[attached] = old
+                    indexAdd(old)
                 }
                 child._unlinkParent(ifOwnedBy: self)
             }
@@ -719,7 +732,9 @@ open class CompositeVM<Child: ComponentVMBase>:
             membershipGate.withLock {
                 pendingAdmissions.remove(ObjectIdentifier(child))
                 if let attached = children.firstIndex(where: { $0 === child }) {
+                    indexRemove(children[attached])
                     children[attached] = old
+                    indexAdd(old)
                 }
                 child._unlinkParent(ifOwnedBy: self)
             }
@@ -762,6 +777,7 @@ open class CompositeVM<Child: ComponentVMBase>:
                 child._unlinkParent(ifOwnedBy: self)
             }
             children.removeAll()
+            indexClear()
             return (removedAny, previous)
         }
         guard let (removedAny, clear) = cleared else { return }
@@ -780,6 +796,7 @@ open class CompositeVM<Child: ComponentVMBase>:
             try validateMoveIndex(fromIndex)
             try validateMoveIndex(toIndex)
             guard fromIndex != toIndex else { return nil }
+            // A move keeps the member set, so `memberIndex` does not change.
             let item = children.remove(at: fromIndex)
             children.insert(item, at: toIndex)
             return item
@@ -950,7 +967,7 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// Whether `child` is in `children` now; the construct walk counts
     /// members only (spec/06 §5.1, ADR-0186).
     private func isMember(_ child: ComponentVMBase) -> Bool {
-        membershipGate.withLock { children.contains { $0 === child } }
+        membershipGate.withLock { memberLocked(identicalTo: child) != nil }
     }
 
     /// Attaches a factory population. A CompositeVMOf refusal before the first
@@ -1004,6 +1021,7 @@ open class CompositeVM<Child: ComponentVMBase>:
                 try requireTransactionCanContinueLocked()
                 for child in candidates {
                     children.append(child)
+                    indexAdd(child)
                     child._linkParent(self)
                     // Staged: not a member for selection until admitted
                     // (spec/06 §4.3 rule 2).
@@ -1031,7 +1049,7 @@ open class CompositeVM<Child: ComponentVMBase>:
                 membershipGate.withLock {
                     pendingAdmissions.remove(ObjectIdentifier(child))
                     if let attached = children.firstIndex(where: { $0 === child }) {
-                        children.remove(at: attached)
+                        indexRemove(children.remove(at: attached))
                     }
                 }
                 // Detached first: a deferred compensation destructs only a
@@ -1502,8 +1520,37 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// A member that its add, insert, replacement or population has admitted
     /// (spec/06 §4.3 rule 2). Call under `membershipGate`.
     private func isAdmittedMemberLocked(_ value: Child) -> Bool {
-        children.contains(where: { $0 === value })
+        memberLocked(identicalTo: value) != nil
             && !pendingAdmissions.contains(ObjectIdentifier(value))
+    }
+
+    // ── Identity index (#2503) ──────────────────────────────────────────
+
+    /// Call under `membershipGate`, with each write that adds a member to
+    /// `children`.
+    private func indexAdd(_ child: Child) {
+        memberIndex[ObjectIdentifier(child._ownershipIdentity)] = child
+    }
+
+    /// Call under `membershipGate`, with each write that removes a member from
+    /// `children`. It removes the entry only while the entry is `child`.
+    private func indexRemove(_ child: Child) {
+        let key = ObjectIdentifier(child._ownershipIdentity)
+        if let entry = memberIndex[key], entry === child {
+            memberIndex[key] = nil
+        }
+    }
+
+    /// Call under `membershipGate`, with `children.removeAll()`.
+    private func indexClear() {
+        memberIndex.removeAll()
+    }
+
+    /// The member that is `vm` itself, or `nil`. Call under `membershipGate`.
+    private func memberLocked(identicalTo vm: ComponentVMBase) -> Child? {
+        let key = ObjectIdentifier(vm._ownershipIdentity)
+        if let entry = memberIndex[key], entry === vm { return entry }
+        return nil
     }
 
     /// True while `caller` owns this composite's membership transaction and

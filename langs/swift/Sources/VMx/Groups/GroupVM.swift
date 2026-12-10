@@ -81,6 +81,11 @@ private final class GroupParent<Child: ComponentVMBase>: ParentVM, Transactional
 open class GroupVM<Child: ComponentVMBase>:
     ComponentVMBase, _Batchable, VMCollection, ObservableMembershipSource {
     private var children: [Child] = []
+    /// Identity index of `children`: each member's ownership identity maps to
+    /// that member. It changes under `membershipGate` with `children` (see
+    /// `indexAdd`, `indexRemove`, `indexClear`), so a membership check is a
+    /// key lookup (#2503). The values also keep the members alive.
+    private var memberIndex: [ObjectIdentifier: Child] = [:]
     private let childrenFactory: (() -> [Child])?
     private var populated = false
     /// Collects the children population started constructing (see `_onConstruct`).
@@ -182,10 +187,8 @@ open class GroupVM<Child: ComponentVMBase>:
     }
 
     fileprivate func containsIdentity(_ vm: ComponentVMBase) -> Bool {
-        let identity = vm._ownershipIdentity
-        return membershipGate.withLock {
-            children.contains(where: { $0._ownershipIdentity === identity })
-        }
+        let key = ObjectIdentifier(vm._ownershipIdentity)
+        return membershipGate.withLock { memberIndex[key] != nil }
     }
 
     fileprivate func detachForTransfer(_ vm: ComponentVMBase) throws -> ParentTransfer {
@@ -206,7 +209,9 @@ open class GroupVM<Child: ComponentVMBase>:
                 }) else {
                     throw ContainerOwnershipError.inconsistentParent
                 }
-                return (index, children.remove(at: index))
+                let removed = children.remove(at: index)
+                indexRemove(removed)
+                return (index, removed)
             }
         } catch {
             endMembershipTransaction()
@@ -227,6 +232,7 @@ open class GroupVM<Child: ComponentVMBase>:
                         return
                     }
                     self.children.insert(child, at: Swift.min(index, self.children.count))
+                    self.indexAdd(child)
                     child._linkParent(self.groupParent)
                 }
             }
@@ -270,6 +276,7 @@ open class GroupVM<Child: ComponentVMBase>:
             return .failure(.attachmentFailed(error))
         }
         children.append(child)
+        indexAdd(child)
         child._linkParent(groupParent)
         lateStart = registerLateStartLocked(child)
         membershipGate.unlock()
@@ -282,7 +289,7 @@ open class GroupVM<Child: ComponentVMBase>:
             membershipGate.withLock {
                 lateStarts.remove(child, lateStart)
                 if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
+                    indexRemove(children.remove(at: attached))
                 }
                 child._unlinkParent(ifOwnedBy: groupParent)
             }
@@ -294,7 +301,7 @@ open class GroupVM<Child: ComponentVMBase>:
         } catch {
             membershipGate.withLock {
                 if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
+                    indexRemove(children.remove(at: attached))
                 }
                 child._unlinkParent(ifOwnedBy: groupParent)
             }
@@ -361,6 +368,7 @@ open class GroupVM<Child: ComponentVMBase>:
             return .failure(.attachmentFailed(error))
         }
         children.insert(child, at: index)
+        indexAdd(child)
         child._linkParent(groupParent)
         lateStart = registerLateStartLocked(child)
         membershipGate.unlock()
@@ -368,7 +376,7 @@ open class GroupVM<Child: ComponentVMBase>:
             membershipGate.withLock {
                 lateStarts.remove(child, lateStart)
                 if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
+                    indexRemove(children.remove(at: attached))
                 }
                 child._unlinkParent(ifOwnedBy: groupParent)
             }
@@ -380,7 +388,7 @@ open class GroupVM<Child: ComponentVMBase>:
         } catch {
             membershipGate.withLock {
                 if let attached = children.firstIndex(where: { $0 === child }) {
-                    children.remove(at: attached)
+                    indexRemove(children.remove(at: attached))
                 }
                 child._unlinkParent(ifOwnedBy: groupParent)
             }
@@ -408,6 +416,7 @@ open class GroupVM<Child: ComponentVMBase>:
         let removed: (Child, Int)? = membershipGate.withLock {
             guard let index = children.firstIndex(where: { $0 === child }) else { return nil }
             let item = children.remove(at: index)
+            indexRemove(item)
             item._unlinkParent(ifOwnedBy: groupParent)
             return (item, index)
         }
@@ -442,6 +451,7 @@ open class GroupVM<Child: ComponentVMBase>:
         }
         let child: Child = membershipGate.withLock {
             let removed = children.remove(at: index)
+            indexRemove(removed)
             removed._unlinkParent(ifOwnedBy: groupParent)
             return removed
         }
@@ -492,6 +502,8 @@ open class GroupVM<Child: ComponentVMBase>:
         }
         let old = children[index]
         children[index] = child
+        indexRemove(old)
+        indexAdd(child)
         old._unlinkParent()
         child._linkParent(groupParent)
         lateStart = registerLateStartLocked(child)
@@ -500,7 +512,9 @@ open class GroupVM<Child: ComponentVMBase>:
             membershipGate.withLock {
                 lateStarts.remove(child, lateStart)
                 if let attached = children.firstIndex(where: { $0 === child }) {
+                    indexRemove(children[attached])
                     children[attached] = old
+                    indexAdd(old)
                     old._linkParent(groupParent)
                 }
                 child._unlinkParent(ifOwnedBy: groupParent)
@@ -513,7 +527,9 @@ open class GroupVM<Child: ComponentVMBase>:
         } catch {
             membershipGate.withLock {
                 if let attached = children.firstIndex(where: { $0 === child }) {
+                    indexRemove(children[attached])
                     children[attached] = old
+                    indexAdd(old)
                     old._linkParent(groupParent)
                 }
                 child._unlinkParent(ifOwnedBy: groupParent)
@@ -544,6 +560,7 @@ open class GroupVM<Child: ComponentVMBase>:
                 child._unlinkParent(ifOwnedBy: groupParent)
             }
             children.removeAll()
+            indexClear()
             return removedAny
         }
         guard removedAny else { return }
@@ -561,6 +578,7 @@ open class GroupVM<Child: ComponentVMBase>:
             try validateMoveIndex(fromIndex)
             try validateMoveIndex(toIndex)
             guard fromIndex != toIndex else { return nil }
+            // A move keeps the member set, so `memberIndex` does not change.
             let item = children.remove(at: fromIndex)
             children.insert(item, at: toIndex)
             return item
@@ -718,7 +736,36 @@ open class GroupVM<Child: ComponentVMBase>:
     /// Whether `child` is in `children` now; the construct walk counts
     /// members only (spec/06 §5.1, ADR-0186).
     private func isMember(_ child: ComponentVMBase) -> Bool {
-        membershipGate.withLock { children.contains { $0 === child } }
+        membershipGate.withLock { memberLocked(identicalTo: child) != nil }
+    }
+
+    // ── Identity index (#2503) ──────────────────────────────────────────
+
+    /// Call under `membershipGate`, with each write that adds a member to
+    /// `children`.
+    private func indexAdd(_ child: Child) {
+        memberIndex[ObjectIdentifier(child._ownershipIdentity)] = child
+    }
+
+    /// Call under `membershipGate`, with each write that removes a member from
+    /// `children`. It removes the entry only while the entry is `child`.
+    private func indexRemove(_ child: Child) {
+        let key = ObjectIdentifier(child._ownershipIdentity)
+        if let entry = memberIndex[key], entry === child {
+            memberIndex[key] = nil
+        }
+    }
+
+    /// Call under `membershipGate`, with `children.removeAll()`.
+    private func indexClear() {
+        memberIndex.removeAll()
+    }
+
+    /// The member that is `vm` itself, or `nil`. Call under `membershipGate`.
+    private func memberLocked(identicalTo vm: ComponentVMBase) -> Child? {
+        let key = ObjectIdentifier(vm._ownershipIdentity)
+        if let entry = memberIndex[key], entry === vm { return entry }
+        return nil
     }
 
     private func attachPopulation(
@@ -759,6 +806,7 @@ open class GroupVM<Child: ComponentVMBase>:
                 try requireTransactionCanContinueLocked()
                 for child in candidates {
                     children.append(child)
+                    indexAdd(child)
                     child._linkParent(groupParent)
                 }
             }
@@ -780,7 +828,7 @@ open class GroupVM<Child: ComponentVMBase>:
                 guard offset < originalStatuses.count else { continue }
                 membershipGate.withLock {
                     if let attached = children.firstIndex(where: { $0 === child }) {
-                        children.remove(at: attached)
+                        indexRemove(children.remove(at: attached))
                     }
                 }
                 // Detached first: a deferred compensation destructs only a
