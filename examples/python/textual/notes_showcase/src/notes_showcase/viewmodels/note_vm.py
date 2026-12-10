@@ -61,7 +61,7 @@ class NoteVM(
         super().__init__(
             name=name,
             hint=hint,
-            initial_model=model,
+            model=model,
             modeled_hinter=lambda m: m.title,
             on_model_changed=None,
             hub=hub,

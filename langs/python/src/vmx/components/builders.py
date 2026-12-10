@@ -230,7 +230,7 @@ class ComponentVMOfBuilder(Generic[M]):
             # `self._model` is typed `object | None` to allow the _SENTINEL sentinel
             # value; the `_model_set` guard above proves it's the real `M` at this
             # point, but mypy cannot narrow the dataclass field.
-            initial_model=self._model,  # type: ignore[arg-type]
+            model=self._model,  # type: ignore[arg-type]
             modeled_hinter=hinter,
             on_model_changed=self._on_model_changed,
             hub=hub,

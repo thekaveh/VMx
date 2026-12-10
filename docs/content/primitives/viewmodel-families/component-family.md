@@ -274,9 +274,9 @@ ADR-0161).
 ## 6.2.3.8. Callbacks And Construction Order
 
 - VMx calls some callbacks only after construction: an `AsyncResourceVM` loader,
-  the children-models factory and mapper of a modeled composite, a
-  `currentSelector`, and the `onCurrentChanged` callback of a composite (after
-  each change of `current`). A `HierarchicalVM` children factory runs on the
+  the children-models factory and mapper of a modeled composite, a `current`
+  selector, and the `onCurrentChanged` callback of a composite (after each
+  change of `current`). A `HierarchicalVM` children factory runs on the
   first read or structural change of `children`, or at `construct()` when
   `eagerChildren` is true. It receives the parent node, so it often needs no
   capture. Unless the subclass constructor itself calls `construct()` or
@@ -287,8 +287,8 @@ ADR-0161).
   only the model it receives. In TypeScript, a `this` capture in a hinter passed
   to `super()` compiles, but it throws a `ReferenceError`, because the hinter
   runs before `super()` returns.
-- `currentSelector` receives the composite in C#, Python, and TypeScript, an
-  array of children in Swift, and a `Vec` of children in Rust.
+- The `current` selector receives the composite in C#, Python, and
+  TypeScript, an array of children in Swift, and a `Vec` of children in Rust.
 
 The TypeScript example below reads a `#private` field from a `HierarchicalVM`
 children factory passed to `super()`. No holder is needed:
@@ -425,7 +425,7 @@ class QueryVM extends ComponentVMOf<string> {
   constructor(index: SearchIndex, hub: IMessageHub, dispatcher: IDispatcher) {
     super({
       name: "query",
-      initialModel: "",
+      model: "",
       hub,
       dispatcher,
       // Runs after each accepted assignment, with the new query only. It runs

@@ -18,7 +18,7 @@ module vmx
     static def for_components(source: 'ObservableMembershipSource[TComponent]') -> 'AggregateChangeStream[TComponent]'
     def observe(self, emit_initial: 'bool' = False) -> 'Observable[AggregateChange[T]]'
   class AggregateVM1(typing.Generic[~V1], _AggregateVMBase)
-    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', factory1: 'Callable[[], V1]') -> 'None'
+    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
     def can_destruct(self) -> 'bool'
@@ -53,7 +53,7 @@ module vmx
     def name(self, value: 'str') -> 'AggregateVM1Builder[V1]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM1Builder[V1]'
   class AggregateVM2(typing.Generic[~V1, ~V2], _AggregateVMBase)
-    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', factory1: 'Callable[[], V1]', factory2: 'Callable[[], V2]') -> 'None'
+    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
     def can_destruct(self) -> 'bool'
@@ -90,7 +90,7 @@ module vmx
     def name(self, value: 'str') -> 'AggregateVM2Builder[V1, V2]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM2Builder[V1, V2]'
   class AggregateVM3(typing.Generic[~V1, ~V2, ~V3], _AggregateVMBase)
-    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', factory1: 'Callable[[], V1]', factory2: 'Callable[[], V2]', factory3: 'Callable[[], V3]') -> 'None'
+    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, component_3: 'Callable[[], V3] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET, factory3: 'Callable[[], V3] | _Unset' = UNSET) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
     def can_destruct(self) -> 'bool'
@@ -129,7 +129,7 @@ module vmx
     def name(self, value: 'str') -> 'AggregateVM3Builder[V1, V2, V3]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM3Builder[V1, V2, V3]'
   class AggregateVM4(typing.Generic[~V1, ~V2, ~V3, ~V4], _AggregateVMBase)
-    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', factory1: 'Callable[[], V1]', factory2: 'Callable[[], V2]', factory3: 'Callable[[], V3]', factory4: 'Callable[[], V4]') -> 'None'
+    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, component_3: 'Callable[[], V3] | _Unset' = UNSET, component_4: 'Callable[[], V4] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET, factory3: 'Callable[[], V3] | _Unset' = UNSET, factory4: 'Callable[[], V4] | _Unset' = UNSET) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
     def can_destruct(self) -> 'bool'
@@ -170,7 +170,7 @@ module vmx
     def name(self, value: 'str') -> 'AggregateVM4Builder[V1, V2, V3, V4]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM4Builder[V1, V2, V3, V4]'
   class AggregateVM5(typing.Generic[~V1, ~V2, ~V3, ~V4, ~V5], _AggregateVMBase)
-    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', factory1: 'Callable[[], V1]', factory2: 'Callable[[], V2]', factory3: 'Callable[[], V3]', factory4: 'Callable[[], V4]', factory5: 'Callable[[], V5]') -> 'None'
+    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, component_3: 'Callable[[], V3] | _Unset' = UNSET, component_4: 'Callable[[], V4] | _Unset' = UNSET, component_5: 'Callable[[], V5] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET, factory3: 'Callable[[], V3] | _Unset' = UNSET, factory4: 'Callable[[], V4] | _Unset' = UNSET, factory5: 'Callable[[], V5] | _Unset' = UNSET) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
     def can_destruct(self) -> 'bool'
@@ -213,7 +213,7 @@ module vmx
     def name(self, value: 'str') -> 'AggregateVM5Builder[V1, V2, V3, V4, V5]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM5Builder[V1, V2, V3, V4, V5]'
   class AggregateVM6(typing.Generic[~V1, ~V2, ~V3, ~V4, ~V5, ~V6], _AggregateVMBase)
-    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', factory1: 'Callable[[], V1]', factory2: 'Callable[[], V2]', factory3: 'Callable[[], V3]', factory4: 'Callable[[], V4]', factory5: 'Callable[[], V5]', factory6: 'Callable[[], V6]') -> 'None'
+    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, component_3: 'Callable[[], V3] | _Unset' = UNSET, component_4: 'Callable[[], V4] | _Unset' = UNSET, component_5: 'Callable[[], V5] | _Unset' = UNSET, component_6: 'Callable[[], V6] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET, factory3: 'Callable[[], V3] | _Unset' = UNSET, factory4: 'Callable[[], V4] | _Unset' = UNSET, factory5: 'Callable[[], V5] | _Unset' = UNSET, factory6: 'Callable[[], V6] | _Unset' = UNSET) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
     def can_destruct(self) -> 'bool'
@@ -455,7 +455,7 @@ module vmx
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'ComponentVMBuilder'
     def with_null_services(self) -> 'ComponentVMBuilder'
   class ComponentVMOf(typing.Generic[~M], _ComponentVMBase)
-    def __init__(self, *, name: 'str', hint: 'str' = '', initial_model: 'M', modeled_hinter: 'Callable[[M], str] | None' = None, on_model_changed: 'Callable[[M], None] | None' = None, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False, vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>) -> 'None'
+    def __init__(self, *, name: 'str', hint: 'str' = '', model: 'M | _Unset' = UNSET, initial_model: 'M | _Unset' = UNSET, modeled_hinter: 'Callable[[M], str] | None' = None, on_model_changed: 'Callable[[M], None] | None' = None, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False, vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>) -> 'None'
     static def builder() -> 'ComponentVMOfBuilder[M]'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
@@ -509,7 +509,7 @@ module vmx
     def __contains__(self, item: 'object') -> 'bool'
     def __delitem__(self, index: 'int') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'VM | list[VM]'
-    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', async_selection: 'bool' = False, auto_construct_on_add: 'bool' = False, children_factory: 'Callable[[], Iterable[VM]] | None' = None, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, current_selector: 'Callable[[Iterable[VM]], VM | None] | None' = None, on_current_changed: 'Callable[[VM | None], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'None'
+    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', async_selection: 'bool' = False, auto_construct_on_add: 'bool' = False, children: 'Callable[[], Iterable[VM]] | None' = None, children_factory: 'Callable[[], Iterable[VM]] | None' = None, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, current: 'Callable[[Iterable[VM]], VM | None] | None' = None, current_selector: 'Callable[[Iterable[VM]], VM | None] | None' = None, on_current_changed: 'Callable[[VM | None], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'None'
     def __iter__(self) -> 'Iterator[VM]'
     def __len__(self) -> 'int'
     def __setitem__(self, index: 'int', value: 'VM') -> 'None'
@@ -584,7 +584,7 @@ module vmx
     def __contains__(self, item: 'object') -> 'bool'
     def __delitem__(self, index: 'int') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'VM | list[VM]'
-    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', async_selection: 'bool' = False, auto_construct_on_add: 'bool' = False, children_models: 'Callable[[], Iterable[M]]', child_model_to_child_vm: 'Callable[[M], VM]', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, current_selector: 'Callable[[Iterable[VM]], VM | None] | None' = None, on_current_changed: 'Callable[[VM | None], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'None'
+    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', async_selection: 'bool' = False, auto_construct_on_add: 'bool' = False, children_models: 'Callable[[], Iterable[M]]', child_model_to_child_view_model: 'Callable[[M], VM] | _Unset' = UNSET, child_model_to_child_vm: 'Callable[[M], VM] | _Unset' = UNSET, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, current: 'Callable[[Iterable[VM]], VM | None] | None' = None, current_selector: 'Callable[[Iterable[VM]], VM | None] | None' = None, on_current_changed: 'Callable[[VM | None], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'None'
     def __iter__(self) -> 'Iterator[VM]'
     def __len__(self) -> 'int'
     def __setitem__(self, index: 'int', value: 'VM') -> 'None'
@@ -876,7 +876,7 @@ module vmx
     def __contains__(self, item: 'object') -> 'bool'
     def __delitem__(self, index: 'int') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'VM | list[VM]'
-    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', auto_construct_on_add: 'bool' = False, children_factory: 'Callable[[], Iterable[VM]] | None' = None, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'None'
+    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', auto_construct_on_add: 'bool' = False, children: 'Callable[[], Iterable[VM]] | None' = None, children_factory: 'Callable[[], Iterable[VM]] | None' = None, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'None'
     def __iter__(self) -> 'Iterator[VM]'
     def __len__(self) -> 'int'
     def __setitem__(self, index: 'int', value: 'VM') -> 'None'
@@ -1322,6 +1322,20 @@ module vmx
     property current [get/set] -> VM_co | None
     def deselect_component(self, vm: 'Any') -> 'None'
     def select_component(self, vm: 'Any') -> 'None'
+  class SelectionSet(typing.Generic[~K])
+    def __init__(self) -> 'None'
+    def add(self, key: 'K') -> 'bool'
+    def add_range(self, keys: 'Iterable[K]') -> 'None'
+    property changed [get] -> Observable[tuple[K, ...]]
+    def clear(self) -> 'None'
+    def contains(self, key: 'K') -> 'bool'
+    property count [get] -> int
+    def dispose(self) -> 'None'
+    property items [get] -> tuple[K, ...]
+    def remove(self, key: 'K') -> 'bool'
+    def replace(self, keys: 'Iterable[K]') -> 'None'
+    def retain(self, keep: 'Callable[[K], bool]') -> 'None'
+    def toggle(self, key: 'K') -> 'bool'
   class ServicedObservableCollection(vmx.collections._serviced_base._ServicedCollectionBase[~T])
     def __delitem__(self, index: 'int | slice') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'T | list[T]'
@@ -1487,6 +1501,7 @@ module vmx.collections
   PagedComposition = vmx.PagedComposition
   ReadOnlyObservableList = vmx.ReadOnlyObservableList
   SelectableVmCollectionProto = vmx.SelectableVmCollectionProto
+  SelectionSet = vmx.SelectionSet
   ServicedObservableCollection = vmx.ServicedObservableCollection
   TokenPagedComposition = vmx.TokenPagedComposition
   VmCollectionProto = vmx.VmCollectionProto

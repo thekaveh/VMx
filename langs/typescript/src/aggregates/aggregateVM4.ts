@@ -14,6 +14,7 @@ import {
   AggregateParent,
   buildAggregateCandidate,
   replaceAggregateSlots,
+  type AggregateVMInit,
 } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
 
@@ -33,14 +34,30 @@ export class AggregateVM4<
   #component3: VM3 | null = null;
   #component4: VM4 | null = null;
 
-  constructor(opts: {
-    name: string; hint?: string; hub: IMessageHub; dispatcher: IDispatcher;
+  /**
+   * @deprecated `factory1` to `factory4` are renamed `component1` to
+   * `component4`, the builder names. 4.0.0 removes this signature (#1593).
+   */
+  constructor(opts: AggregateVMInit & {
     factory1: () => VM1; factory2: () => VM2; factory3: () => VM3; factory4: () => VM4;
-  }) {
+  });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: AggregateVMInit & {
+    component1: () => VM1; component2: () => VM2; component3: () => VM3; component4: () => VM4;
+  });
+  constructor(opts: AggregateVMInit & (
+    | { factory1: () => VM1; factory2: () => VM2; factory3: () => VM3; factory4: () => VM4 }
+    | { component1: () => VM1; component2: () => VM2; component3: () => VM3; component4: () => VM4 }
+  )) {
     super(opts);
     this.#aggregateParent = new AggregateParent(this, () => this.components());
-    this.#factory1 = opts.factory1; this.#factory2 = opts.factory2;
-    this.#factory3 = opts.factory3; this.#factory4 = opts.factory4;
+    if ("component1" in opts) {
+      this.#factory1 = opts.component1; this.#factory2 = opts.component2;
+      this.#factory3 = opts.component3; this.#factory4 = opts.component4;
+    } else {
+      this.#factory1 = opts.factory1; this.#factory2 = opts.factory2;
+      this.#factory3 = opts.factory3; this.#factory4 = opts.factory4;
+    }
   }
 
   get type(): ViewModelType { return ViewModelType.Aggregate; }
@@ -182,7 +199,7 @@ export class AggregateVM4Builder<
     const factory4 = s.factory4;
     return new AggregateVM4<VM1, VM2, VM3, VM4>({
       name: s.name, hint: s.hint, hub: s.hub, dispatcher: s.dispatcher,
-      factory1, factory2, factory3, factory4,
+      component1: factory1, component2: factory2, component3: factory3, component4: factory4,
     });
   }
 }

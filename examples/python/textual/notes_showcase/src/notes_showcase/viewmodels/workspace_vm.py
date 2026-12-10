@@ -205,12 +205,12 @@ class WorkspaceVM(ComponentVM):
                 hint=hint,
                 hub=hub,
                 dispatcher=dispatcher,
-                factory1=lambda: notebooks,
-                factory2=lambda: notes_view,
-                factory3=lambda: note_form,
-                factory4=lambda: status_bar,
-                factory5=lambda: notifications,
-                factory6=lambda: capability_actions,
+                component_1=lambda: notebooks,
+                component_2=lambda: notes_view,
+                component_3=lambda: note_form,
+                component_4=lambda: status_bar,
+                component_5=lambda: notifications,
+                component_6=lambda: capability_actions,
             )
         )
 

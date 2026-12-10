@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `SelectionSet<TKey>` holds a keyed multi-selection beside `Current` (spec 21 §11, ADR-0324, `COL-095`..`COL-097`, #1643). `add`, `remove` and `toggle` act on one key, and `contains` tests one. `addRange` selects each key given, `replace` makes the given keys the whole selection in their order (a repeated key counts once), `retain(keep)` keeps the keys for which `keep` returns true, and `clear()` deselects all. `items` is in selection order, with a newly selected key last. `changed` is a hot stream that emits the new `items` once per effective operation, and nothing when the set is unchanged. A change made during delivery reaches every subscriber after the value in progress. `dispose()` empties the set without emitting, completes `changed`, and makes later operations do nothing. The helper never changes `Current` or `IsCurrent`, and it is exported from the root and from the collections module.
+
 - `IMessageHub.messagesFrom?(sender)` is an optional member. `MessageHub` implements the sender-keyed route, and `NullMessageHub` returns `EMPTY` (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `whenPropertyChanged`, `propertyValueChangedMessagesFor` and `subscribeValue` use it when the hub has it, and filter `messages` otherwise. A custom hub without the member is unaffected, and the messages and their order do not change.
 
 - `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves `items`, `currentToken` and `hasMore` unchanged, and publishes nothing (spec 21 §6.2, #1894).
@@ -365,6 +367,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `_commitIsCurrent` and `_publishIsCurrent`, and they stop a child transition
   through `_beginDisposeCascade`. No public replacement exists, and removal is
   tracked with #690 (#1891).
+- View-model constructors take the builder's option names: `model`,
+  `children`, `current` and `component1` to `component6` (ADR-0325, #1593). The
+  old keys `initialModel`, `childrenFactory`, `currentSelector` and `factory1`
+  to `factory6` stay as `@deprecated` constructor overloads, which 4.0.0
+  removes. The option types `ComponentVMOfInit`, `CompositeVMInit`,
+  `CompositeVMOfInit`, `GroupVMInit` and `AggregateVMInit` are exported (#2559).
 
 ### Fixed
 
