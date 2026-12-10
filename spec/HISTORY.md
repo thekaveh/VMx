@@ -1127,3 +1127,5 @@ ADR-0319 extends ADR-0072 with a dismissal signal that fires inside `Dismiss` on
 ADR-0321 makes the Rust token pager loaders return `VmxResult`, so a failed fetch fails through the load and refresh commands (`COL-094`, #1894). `refresh()`, `load_next()` and `load_more()` return the failure instead of discarding it, and a loader panic resumes on the caller of `refresh()` and `load_next()`. The other flavors do not change, and the spec version stays at 3.30.0.
 
 v3.30.0 also records that Rust messages share the sender name as `Arc<str>` and carry a property name as `Cow<'static, str>` (ADR-0322, #2501). No conformance ID is added.
+
+v3.30.0 also adds a sender-keyed route to the library message hubs, which the sender-scoped helpers use (chapter 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`).

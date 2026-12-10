@@ -296,6 +296,60 @@ These rules do not fix the order among the subscribers of one delivery. Only
 They do not cover `AggregateChangeStream` subscriber failures (chapter 21
 §9.5), or a failing `DerivedProperty` transform or source.
 
+### 3.7 Sender-keyed route (spec v3.30)
+
+A library hub also offers a sender-keyed route (ADR-0323). For each message it
+delivers the message only to the keyed subscribers of the message's sender, once,
+with the same no-replay and failure rules as `Messages`. A subscription made through
+the route is a *keyed subscription* of its sender, and its subscriber is a *keyed
+subscriber*. A keyed subscriber added during a delivery does not receive that
+message, as with `Messages`. An implementation may use one internal router on
+`Messages`, in which case rule 5's attach and detach refer to it, or a per-sender lookup in
+the hub's delivery, in which case rule 5's detach is the removal of the entry. Both give
+the same observable behavior.
+The route adds an entry point beside `Messages`; it changes neither the content
+nor the order of `Messages`.
+
+The entry point of each flavor is:
+
+| Flavor     | Entry point                                                                                |
+| ---------- | ------------------------------------------------------------------------------------------ |
+| C#         | `MessagesFrom(this IMessageHub hub, object sender)`, an extension method                   |
+| Python     | `MessageHub.messages_from(sender)`; `NullMessageHub.messages_from` returns an empty stream |
+| TypeScript | optional `messagesFrom(sender)` on `IMessageHub`; `NullMessageHub` returns an empty stream |
+| Swift      | `messages(from:)`, an extension method on `MessageHubProtocol`                             |
+| Rust       | `subscribe_sender(sender_id, handler)` on `MessageHub`                                     |
+
+A hub without the entry point keeps its contract. When a helper of §7 finds no
+route on the hub, it filters `Messages` by the same sender rule. No hub interface
+gains a required member.
+
+1. **Delivery.** A keyed subscriber MUST receive each message whose sender is the
+   identity it was keyed by, once, in the hub's order (§3.2). A message from
+   another sender MUST run none of the subscriber's code.
+1. **Identity.** The entry point MUST resolve the canonical ownership identity
+   (chapter 09 §1, ADR-0233) once, when it is called. The router compares that
+   identity with the sender of each message: `SenderObject` (C#), `sender_object`
+   (Python), `sender` (TypeScript), `senderObject` (Swift) or `sender_id` (Rust).
+   The Rust `sender_id` is already canonical.
+1. **Order.** The order between keyed and unkeyed subscribers of one delivery is
+   not fixed, as §3.6 already states for all subscribers.
+1. **Hot and failure rules.** The route does not replay (§3.1): a subscriber added
+   during a delivery does not receive that message. The route is a library channel
+   of §3.6, and its failures take the stream-fed route of §3.6: a failing keyed
+   subscriber stays attached and does not stop the others.
+1. **Release.** When the last keyed subscription of a sender is disposed, the entry
+   of that sender is removed. When no entry remains, the router detaches from the
+   hub. A later keyed subscription attaches the router again.
+1. **Completion.** When the hub is disposed, each keyed subscriber completes, as a
+   `Messages` subscriber does. An entry-point call on a disposed hub behaves as a
+   `Messages` subscription does on a disposed hub (in Rust, as `subscribe` does).
+1. **Null hub.** A `NullMessageHub` route emits nothing.
+1. **Helpers.** The helpers of §7.1, §7.2 and §7.4 subscribe through the route:
+   `PropertyValueChangedMessagesFor`, each form of `whenPropertyChanged`, and
+   `subscribeValue` (Rust `subscribe_value`). They keep their message-type and
+   property-name filters. `Messages` and its order are unchanged.
+
 ## 4. Threading
 
 `Send` runs on the calling thread. Subscribers wishing to observe on a specific
@@ -476,7 +530,8 @@ subscription pattern — observing one property of one *specific* sender. Both a
 underlying `Messages` stream (§3) is the conformance-tested contract (ADR-0032). The
 one exception is the sender rule of §7.1 and §7.2, which `FWD-007` tests (ADR-0233).
 They differ only in what they emit — the property *value* versus the matching
-*message*.
+*message*. The helpers of §7.1, §7.2 and §7.4 subscribe through the sender-keyed
+route of §3.7 (ADR-0323).
 
 Sections 7.1–7.3 are informative convenience APIs, apart from the sender rule that
 §7.1 and §7.2 state. Section 7.4 defines the normative cross-flavor `subscribeValue`
@@ -700,6 +755,7 @@ chapter 12 states the behavior of each ID.
 | `HUB-008`..`HUB-013`            | §3.3 hub transactions and re-entrant delivery |
 | `HUB-014`                       | §3.3 development drain bound (ADR-0268)       |
 | `HUB-015`                       | §3.3 per-hub development drain bound switch   |
+| `HUB-016`, `HUB-017`            | §3.7 sender-keyed route (ADR-0323)            |
 | `PROP-001`..`PROP-004`          | §2.1 `PropertyChangedMessage<TSender>`        |
 | `SUBV-001`..`SUBV-004`          | §7.4 `subscribeValue`                         |
 | `FWD-007`                       | §7.1, §7.2 sender rule and §7.4 (ADR-0233)    |

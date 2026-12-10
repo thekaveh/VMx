@@ -92,6 +92,7 @@ line up the same workload across reports without comparing their numbers.
 | Case                                            | Workload                                                                                                    |
 | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `hub.send/subscribers=0`, `1`, `100`            | Send one property-change message to a hub with no, one, or 100 subscribers.                                 |
+| `hub.filtered/senders=1000`                     | One property-change message from one of 1,000 senders, each with one `value` helper subscription.           |
 | `hub.observer/plain`                            | The same send with nothing observing the hub.                                                               |
 | `hub.observer/disconnected` (TS)                | `connectReduxDevtools(hub, { extension: null })` attached: disabled observing.                              |
 | `hub.observer/active` (TS, Python)              | An observer that reads each message: `observeHub` in TypeScript.                                            |
