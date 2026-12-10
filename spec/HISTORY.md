@@ -1129,3 +1129,5 @@ ADR-0321 makes the Rust token pager loaders return `VmxResult`, so a failed fetc
 v3.30.0 also records that Rust messages share the sender name as `Arc<str>` and carry a property name as `Cow<'static, str>` (ADR-0322, #2501). No conformance ID is added.
 
 v3.30.0 also adds a sender-keyed route to the library message hubs, which the sender-scoped helpers use (chapter 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`).
+
+v3.30.0 also adds `SelectionSet<TKey>`, a keyed multi-selection with one change per operation (ADR-0324, #1643, `COL-095`..`COL-097`).
