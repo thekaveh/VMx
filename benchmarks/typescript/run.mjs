@@ -5,6 +5,7 @@
 //   node --expose-gc benchmarks/typescript/run.mjs --out report.json
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -14,7 +15,18 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const DIST = path.join(ROOT, "langs/typescript/dist");
 const core = await import(pathToFileURL(path.join(DIST, "index.js")).href);
 const devtools = await import(pathToFileURL(path.join(DIST, "devtools.js")).href);
-const { ComponentVMOf, MessageHub, NullDispatcher, ObservableList, PropertyChangedMessage } = core;
+const {
+  ComponentVMOf,
+  CompositeVM,
+  MessageHub,
+  NullDispatcher,
+  ObservableList,
+  PropertyChangedMessage,
+  fromOne,
+  fromTwo,
+} = core;
+// The rxjs copy that dist/ loads, so the diamond's source is the same library.
+const { BehaviorSubject, startWith } = createRequire(path.join(ROOT, "langs/typescript/package.json"))("rxjs");
 
 function parseArgs(argv) {
   const options = { out: null, rounds: 9, warmup: 2, quick: false, seed: 1, only: null };
@@ -154,11 +166,17 @@ function batchCase(batchSize, messages) {
   };
 }
 
-function propertyCase(assignments, seed) {
-  const id = "property.set";
+// With `idleComponents`, setup also creates that many view-models on the same
+// hub, never constructed, so the case shows what idle view-models cost a send.
+function propertyCase(assignments, seed, idleComponents = 0) {
+  const id = idleComponents === 0 ? "property.set" : `property.set/idle_components=${idleComponents}`;
   return {
     id,
-    params: { assignments, subscribers: 1 },
+    params: {
+      assignments,
+      subscribers: 1,
+      ...(idleComponents === 0 ? {} : { idle_components: idleComponents }),
+    },
     ops: assignments,
     setup() {
       const hub = new MessageHub();
@@ -168,9 +186,17 @@ function propertyCase(assignments, seed) {
         dispatcher: NullDispatcher.INSTANCE,
         model: 0,
       });
+      const idle = Array.from({ length: idleComponents }, (_, index) =>
+        ComponentVMOf.create({
+          name: `idle${index}`,
+          hub,
+          dispatcher: NullDispatcher.INSTANCE,
+          model: 0,
+        }),
+      );
       const next = lcg(seed);
       const values = Array.from({ length: assignments }, (_, index) => index * 2 + (next() % 2) + 1);
-      return { hub, vm, values, subscriptions: subscribe(hub, 1), spin: spinner(id) };
+      return { hub, vm, idle, values, subscriptions: subscribe(hub, 1), spin: spinner(id) };
     },
     run({ vm, values, spin }) {
       for (const value of values) {
@@ -178,9 +204,10 @@ function propertyCase(assignments, seed) {
         spin();
       }
     },
-    teardown({ hub, vm, subscriptions }) {
+    teardown({ hub, vm, idle, subscriptions }) {
       subscriptions.forEach((subscription) => subscription.unsubscribe());
       vm.dispose();
+      idle.forEach((entry) => entry.dispose());
       hub.dispose();
     },
   };
@@ -460,6 +487,349 @@ function hierarchicalAttachManyCase(order, nodes, chains) {
   };
 }
 
+// A constructed composite "army" on a hub with one subscriber, and `children`
+// constructed view-models with model i, each on its own hub. The composite
+// cases time adding them in order, or making a seeded pick current.
+function compositeSetup(children, withMembers) {
+  const hub = new MessageHub();
+  const subscriptions = subscribe(hub, 1);
+  const army = CompositeVM.create({
+    name: "army",
+    hub,
+    dispatcher: NullDispatcher.INSTANCE,
+    children: () => [],
+  });
+  army.construct();
+  const hubs = Array.from({ length: children }, () => new MessageHub());
+  const members = hubs.map((childHub, index) => {
+    const child = ComponentVMOf.create({
+      name: `child${index}`,
+      hub: childHub,
+      dispatcher: NullDispatcher.INSTANCE,
+      model: index,
+    });
+    child.construct();
+    return child;
+  });
+  if (withMembers) members.forEach((child) => army.add(child));
+  return { hub, subscriptions, army, hubs, members };
+}
+
+function compositeTeardown({ hub, subscriptions, army, hubs, members }) {
+  army.dispose();
+  members.forEach((child) => child.dispose());
+  hubs.forEach((childHub) => childHub.dispose());
+  subscriptions.forEach((subscription) => subscription.unsubscribe());
+  hub.dispose();
+}
+
+function compositeAddCase(children) {
+  const id = `composite.add/children=${children}`;
+  return {
+    id,
+    params: { children, subscribers: 1 },
+    ops: children,
+    setup() {
+      return { ...compositeSetup(children, false), spin: spinner(id) };
+    },
+    run({ army, members, spin }) {
+      for (const child of members) {
+        army.add(child);
+        spin();
+      }
+    },
+    teardown: compositeTeardown,
+  };
+}
+
+function compositeSetCurrentCase(children, selections, seed) {
+  const id = `composite.set_current/children=${children}`;
+  return {
+    id,
+    params: { children, selections, subscribers: 1 },
+    ops: selections,
+    setup() {
+      const state = compositeSetup(children, true);
+      const next = lcg(seed);
+      const picks = Array.from({ length: selections }, () => state.members[next() % children]);
+      return { ...state, picks, spin: spinner(id) };
+    },
+    run({ army, picks, spin }) {
+      for (const pick of picks) {
+        army.current = pick;
+        spin();
+      }
+    },
+    teardown: compositeTeardown,
+  };
+}
+
+// A diamond: B and C derive from A, and D from B and C. Each write to A
+// reaches D through both B and C.
+function diamond(combine = (b, c) => b + c) {
+  const a = new BehaviorSubject(0);
+  const b = fromOne(a, (x) => x * 2);
+  const c = fromOne(a, (x) => x + 1);
+  const d = fromTwo(
+    b.valueChanged.pipe(startWith(b.value)),
+    c.valueChanged.pipe(startWith(c.value)),
+    combine,
+  );
+  return { a, b, c, d };
+}
+
+function disposeDiamond({ b, c, d }) {
+  d.dispose();
+  b.dispose();
+  c.dispose();
+}
+
+function derivedDiamondCase(updates) {
+  const id = "derived.diamond";
+  return {
+    id,
+    params: { updates },
+    ops: updates,
+    setup() {
+      return { ...diamond(), spin: spinner(id) };
+    },
+    run({ a, spin }) {
+      for (let value = 1; value <= updates; value += 1) {
+        a.next(value);
+        spin();
+      }
+    },
+    teardown: disposeDiamond,
+  };
+}
+
+// How often D is evaluated per write to A: 1 when the diamond is glitch-free.
+function diamondEvaluationsPerUpdate(updates) {
+  let evaluations = 0;
+  const graph = diamond((b, c) => {
+    evaluations += 1;
+    return b + c;
+  });
+  evaluations = 0;
+  for (let value = 1; value <= updates; value += 1) graph.a.next(value);
+  const perUpdate = evaluations / updates;
+  disposeDiamond(graph);
+  return perUpdate;
+}
+
+// The RTS world. Rows are frozen in spirit: a changed row is a new object and
+// an unchanged row keeps its identity, because ComponentVMOf compares models
+// with ===.
+const RTS_STRUCTURES = 60;
+const RTS_PRODUCING = 10;
+
+function rtsWorld(units) {
+  return {
+    units: Array.from({ length: units }, (_, index) => ({
+      x: (index % 128) * 32,
+      y: Math.floor(index / 128) * 32,
+      facing: 0,
+      hp: 500,
+    })),
+    structures: Array.from({ length: RTS_STRUCTURES }, (_, index) => ({
+      x: index * 64,
+      y: 0,
+      hp: 1000,
+      progress: 0,
+    })),
+    player: { credits: 5000, power: 100 },
+  };
+}
+
+function rtsStepUnit(unit, index, tick) {
+  const delta = (index + tick) % 2 === 0 ? 1 : -1;
+  return {
+    x: unit.x + delta,
+    y: unit.y - delta,
+    facing: (unit.facing + 1) & 31,
+    hp: (index + tick) % 10 === 0 ? unit.hp - 1 : unit.hp,
+  };
+}
+
+function rtsStepStructure(structure) {
+  return { x: structure.x, y: structure.y, hp: structure.hp, progress: structure.progress + 1 };
+}
+
+function rtsStepPlayer(player) {
+  return { credits: player.credits + 7, power: player.power };
+}
+
+// One simulation tick: every unit moves and turns, one in ten loses a hit
+// point, structures 0 to 9 advance, and the player earns 7 credits.
+function rtsStep(world, tick) {
+  const { units, structures } = world;
+  for (let index = 0; index < units.length; index += 1) {
+    units[index] = rtsStepUnit(units[index], index, tick);
+  }
+  for (let index = 0; index < RTS_PRODUCING; index += 1) {
+    structures[index] = rtsStepStructure(structures[index]);
+  }
+  world.player = rtsStepPlayer(world.player);
+}
+
+// The renderer's sprite list: unit rows, structure rows and the credits.
+function rtsView(world) {
+  return { units: [...world.units], structures: [...world.structures], credits: world.player.credits };
+}
+
+// Control without VMx: step, then copy the changed rows into the view buffer.
+function rtsPlainCopyCase(units, ticks) {
+  const id = `rts.plain_copy/units=${units}`;
+  return {
+    id,
+    params: { units, structures: RTS_STRUCTURES, ticks },
+    ops: ticks,
+    setup() {
+      const world = rtsWorld(units);
+      return { world, view: rtsView(world), spin: spinner(id) };
+    },
+    run({ world, view, spin }) {
+      for (let tick = 1; tick <= ticks; tick += 1) {
+        rtsStep(world, tick);
+        for (let index = 0; index < units; index += 1) view.units[index] = world.units[index];
+        for (let index = 0; index < RTS_PRODUCING; index += 1) {
+          view.structures[index] = world.structures[index];
+        }
+        view.credits = world.player.credits;
+        spin();
+      }
+    },
+    teardown() {},
+  };
+}
+
+// One ComponentVMOf per visible row on one hub. A hub subscriber copies each
+// changed model into the view buffer; equal rows publish nothing. With every
+// row visible this is design (a), with the first rows only design (b).
+function rtsViewModelCase(family, units, ticks, visibleUnits, visibleStructures) {
+  const id = `rts.${family}/units=${units}`;
+  const unitViewModels = Math.min(units, visibleUnits);
+  return {
+    id,
+    params: {
+      units,
+      structures: RTS_STRUCTURES,
+      ticks,
+      view_models: unitViewModels + visibleStructures + 1,
+    },
+    ops: ticks,
+    setup() {
+      const world = rtsWorld(units);
+      const view = rtsView(world);
+      const hub = new MessageHub();
+      const make = (name, model) =>
+        ComponentVMOf.create({ name, hub, dispatcher: NullDispatcher.INSTANCE, model });
+      const unitVms = Array.from({ length: unitViewModels }, (_, index) =>
+        make(`unit${index}`, world.units[index]),
+      );
+      const structureVms = Array.from({ length: visibleStructures }, (_, index) =>
+        make(`structure${index}`, world.structures[index]),
+      );
+      const playerVm = make("player", world.player);
+      const rows = new Map();
+      unitVms.forEach((vm, index) => rows.set(vm, { kind: "unit", index }));
+      structureVms.forEach((vm, index) => rows.set(vm, { kind: "structure", index }));
+      rows.set(playerVm, { kind: "player", index: 0 });
+      const vms = [...unitVms, ...structureVms, playerVm];
+      vms.forEach((vm) => vm.construct());
+      const subscription = hub.messages.subscribe({
+        next: (message) => {
+          if (!(message instanceof PropertyChangedMessage) || message.propertyName !== "model") return;
+          const row = rows.get(message.sender);
+          if (row === undefined) return;
+          if (row.kind === "unit") view.units[row.index] = message.sender.model;
+          else if (row.kind === "structure") view.structures[row.index] = message.sender.model;
+          else view.credits = message.sender.model.credits;
+        },
+      });
+      return { world, hub, unitVms, structureVms, playerVm, vms, subscription, spin: spinner(id) };
+    },
+    run({ world, unitVms, structureVms, playerVm, spin }) {
+      for (let tick = 1; tick <= ticks; tick += 1) {
+        rtsStep(world, tick);
+        for (let index = 0; index < unitVms.length; index += 1) unitVms[index].model = world.units[index];
+        for (let index = 0; index < structureVms.length; index += 1) {
+          structureVms[index].model = world.structures[index];
+        }
+        playerVm.model = world.player;
+        spin();
+      }
+    },
+    teardown({ hub, vms, subscription }) {
+      subscription.unsubscribe();
+      vms.forEach((vm) => vm.dispose());
+      hub.dispose();
+    },
+  };
+}
+
+// Design (c): one pass steps the world and records the changed rows in a
+// plain change set, one hub message tells the subscriber to apply it, and only
+// the credits have a view-model, on its own hub.
+function rtsStoreChangeSetCase(units, ticks) {
+  const id = `rts.store_change_set/units=${units}`;
+  const tickMessage = PropertyChangedMessage.create({ name: "world" }, "world", "tick");
+  return {
+    id,
+    params: { units, structures: RTS_STRUCTURES, ticks },
+    ops: ticks,
+    setup() {
+      const world = rtsWorld(units);
+      const view = rtsView(world);
+      const changes = { units: [], structures: [] };
+      const hub = new MessageHub();
+      const subscription = hub.messages.subscribe({
+        next: (message) => {
+          if (!(message instanceof PropertyChangedMessage) || message.propertyName !== "tick") return;
+          for (const [index, row] of changes.units) view.units[index] = row;
+          for (const [index, row] of changes.structures) view.structures[index] = row;
+        },
+      });
+      const creditsHub = new MessageHub();
+      const credits = ComponentVMOf.create({
+        name: "credits",
+        hub: creditsHub,
+        dispatcher: NullDispatcher.INSTANCE,
+        model: world.player,
+      });
+      credits.construct();
+      return { world, changes, hub, subscription, creditsHub, credits, spin: spinner(id) };
+    },
+    run({ world, changes, hub, credits, spin }) {
+      const { units: unitRows, structures } = world;
+      for (let tick = 1; tick <= ticks; tick += 1) {
+        changes.units.length = 0;
+        changes.structures.length = 0;
+        for (let index = 0; index < unitRows.length; index += 1) {
+          const row = rtsStepUnit(unitRows[index], index, tick);
+          unitRows[index] = row;
+          changes.units.push([index, row]);
+        }
+        for (let index = 0; index < RTS_PRODUCING; index += 1) {
+          const row = rtsStepStructure(structures[index]);
+          structures[index] = row;
+          changes.structures.push([index, row]);
+        }
+        world.player = rtsStepPlayer(world.player);
+        hub.send(tickMessage);
+        credits.model = world.player;
+        spin();
+      }
+    },
+    teardown({ hub, subscription, creditsHub, credits }) {
+      subscription.unsubscribe();
+      credits.dispose();
+      creditsHub.dispose();
+      hub.dispose();
+    },
+  };
+}
+
 const allCases = [
   sendCase(0, size(150_000)),
   sendCase(1, size(150_000)),
@@ -470,6 +840,7 @@ const allCases = [
   batchCase(100, size(100_000)),
   batchCase(1000, size(100_000)),
   propertyCase(size(100_000), options.seed),
+  propertyCase(size(100_000), options.seed, 1_000),
   collectionCase("push", 1_000, size(100_000)),
   collectionCase("push", 10_000, size(100_000)),
   collectionCase("push", 100_000, size(100_000)),
@@ -485,6 +856,19 @@ const allCases = [
   hierarchicalBuildCase(10_000, 100),
   hierarchicalAttachManyCase("parents_first", 10_000, 100),
   hierarchicalAttachManyCase("children_first", 10_000, 100),
+  compositeAddCase(1_000),
+  compositeAddCase(5_000),
+  compositeSetCurrentCase(1_000, size(500), options.seed),
+  compositeSetCurrentCase(5_000, size(500), options.seed),
+  derivedDiamondCase(size(100_000)),
+  rtsPlainCopyCase(2_000, size(100)),
+  rtsPlainCopyCase(10_000, size(100)),
+  rtsViewModelCase("vm_per_entity", 2_000, size(3), 2_000, RTS_STRUCTURES),
+  rtsViewModelCase("vm_per_entity", 10_000, size(3), 10_000, RTS_STRUCTURES),
+  rtsViewModelCase("visible_vms", 2_000, size(100), 200, 20),
+  rtsViewModelCase("visible_vms", 10_000, size(100), 200, 20),
+  rtsStoreChangeSetCase(2_000, size(100)),
+  rtsStoreChangeSetCase(10_000, size(100)),
 ];
 const unknownSlowdown = [...slowdown.keys()].filter(
   (id) => !allCases.some((entry) => entry.id === id),
@@ -670,6 +1054,11 @@ if (linearity.length === 2) {
   const [small, large] = linearity;
   process.stderr.write(
     `${large.id} / ${small.id} median ratio ${(large.median / small.median).toFixed(2)} (linear is about 2)\n`,
+  );
+}
+if (report.cases.some((entry) => entry.id === "derived.diamond")) {
+  process.stderr.write(
+    `derived.diamond: ${diamondEvaluationsPerUpdate(100).toFixed(2)} evaluations of D per update (glitch-free is 1)\n`,
   );
 }
 const probe = report.probes["lifecycle.memory"];
