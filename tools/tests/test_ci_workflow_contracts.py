@@ -528,6 +528,7 @@ def test_csharp_example_projects_are_format_checked_in_ci_and_pre_commit() -> No
             "examples/csharp/avalonia/NotesShowcase.Tests/NotesShowcase.Tests.csproj",
             "examples/csharp/console/HelloVMx/HelloVMx.csproj",
             "examples/csharp/console/AotHostCheck/AotHostCheck.csproj",
+            "benchmarks/csharp/VMx.Benchmarks.csproj",
         ),
         "wpf-example": (
             "examples/csharp/wpf/TodoApp/WpfTodoApp.csproj",
@@ -542,7 +543,7 @@ def test_csharp_example_projects_are_format_checked_in_ci_and_pre_commit() -> No
             assert project in commands[:check], (name, project)
             assert commands.index("dotnet restore") < check
     hook = (REPO_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8")
-    assert r"files: ^(langs|examples)/csharp/.*\.(cs|csproj|props)$" in hook
+    assert r"files: ^(langs|examples|benchmarks)/csharp/.*\.(cs|csproj|props)$" in hook
     assert 'dotnet format "$project" --verify-no-changes --no-restore --include "$f"' in hook
 
 
