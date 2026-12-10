@@ -8,11 +8,11 @@ lookup with ``if let`` or ``guard let`` before reading the member instead
 (#1462, CONTRIBUTING.md).
 
 The check is textual: it reports every ``]?.`` in a ``.swift`` file under
-``langs/swift``, ``examples/swift`` and ``starters/swift-package``, and in the
-root ``Package.swift``, comments and strings included. Whitespace and line
-breaks between ``]?`` and ``.`` do not hide the pattern, so a chain split over
-two lines is reported at the line of the ``]?``. Build directories
-(``.build``) are skipped.
+``langs/swift``, ``examples/swift``, ``starters/swift-package`` and
+``benchmarks/swift``, and in the root ``Package.swift``, comments and strings
+included. Whitespace and line breaks between ``]?`` and ``.`` do not hide the
+pattern, so a chain split over two lines is reported at the line of the
+``]?``. Build directories (``.build``) are skipped.
 
 Exit codes: 0 when no file contains the pattern, 1 when one does.
 """
@@ -28,7 +28,7 @@ from pathlib import Path
 PATTERN = "]?."
 # ``]?`` then optional whitespace (line breaks included) then the member dot.
 _CHAIN = re.compile(r"\]\?\s*\.")
-SWIFT_DIRS = ("langs/swift", "examples/swift", "starters/swift-package")
+SWIFT_DIRS = ("langs/swift", "examples/swift", "starters/swift-package", "benchmarks/swift")
 ROOT_FILES = ("Package.swift",)
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 

@@ -10,6 +10,7 @@ on:
       - "Package.swift"
       - "langs/swift/**"
       - "examples/swift/**"
+      - "benchmarks/swift/**"
       - "examples/notes-showcase-scenario.json"
       - "examples/notes-showcase-theme-scenario.json"
       - "spec/**"
@@ -289,6 +290,8 @@ jobs:
         run: >-
           python3 ../../../tools/swift-test-watchdog.py --per-test-timeout 120
           -- swift test --parallel
+      - name: Smoke benchmark harness
+        run: swift run -c release --package-path benchmarks/swift/VMxBenchmarks VMxBenchmarks --quick --out "$RUNNER_TEMP/bench-swift.json"
 
   public-api:
     name: public API (diagnose-api-breaking-changes)
