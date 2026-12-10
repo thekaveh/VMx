@@ -62,11 +62,12 @@ export class GlobalSearchVM extends ComponentVMBase {
         const page = await this.#repo.searchNotes(term, cursor?.offset ?? null, this.#pageSize);
         return {
           items: page.items.map((model) => {
-            const result = NoteVM.builder()
-              .name(`global-${model.id}`)
-              .services(this._hub, this._dispatcher)
-              .model(model)
-              .build();
+            const result = new NoteVM({
+              name: `global-${model.id}`,
+              model: model,
+              hub: this._hub,
+              dispatcher: this._dispatcher,
+            });
             this.#resultTerms.set(result, term);
             return result;
           }),
