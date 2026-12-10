@@ -11,7 +11,26 @@ from __future__ import annotations
 
 from typing import Any
 
+from reactivex import Observable
+
 from vmx.components.base import _ComponentVMBase
+
+
+def sender_messages(hub: Any, sender: Any) -> Observable[Any]:
+    """Return the hub stream that a sender-scoped helper filters (spec/03 §7).
+
+    A hub with a sender-keyed route (spec/03 §3.7) serves *sender*'s messages from
+    the route, so a send does not run the helper's filter once per subscription.
+    Any other hub gives its full ``messages`` stream. The hub's type decides, not
+    its instance: a mock synthesizes every attribute, as :func:`canonical_sender`
+    notes, so an instance lookup would find a route the hub does not have.
+    """
+    source: Observable[Any]
+    if getattr(type(hub), "messages_from", None) is None:
+        source = hub.messages
+    else:
+        source = hub.messages_from(sender)
+    return source
 
 
 def canonical_sender(sender: Any) -> Any:

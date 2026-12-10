@@ -1,4 +1,4 @@
-"""Conformance tests for the message hub — HUB-001 through HUB-015.
+"""Conformance tests for the message hub — HUB-001 through HUB-017.
 
 HUB-006 is fixture-driven from spec/fixtures/message-ordering.json.
 All other tests are implemented directly.
@@ -17,7 +17,9 @@ from tests.liveness import HANG_GUARD, join_thread, wait_event
 from tests.wait_graph_seams import WaitDecisions, wait_until_waiting
 from vmx.messages.property_changed import PropertyChangedMessage
 from vmx.messages.protocols import Message
+from vmx.messages.when_property_changed import when_property_changed
 from vmx.services.message_hub import MessageHub
+from vmx.services.null_message_hub import NullMessageHub
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1193,3 +1195,294 @@ def test_HUB_015_disabled_diagnostics_deliver_a_long_finite_drain() -> None:
             hub.send(_make_msg(str(index)))
 
     assert delivered == 10_001
+
+
+# ---------------------------------------------------------------------------
+# Sender-keyed route (spec/03 §3.7): HUB-016 delivery, HUB-017 release and completion
+# ---------------------------------------------------------------------------
+
+
+def _sent_by(sender: object, tag: str) -> PropertyChangedMessage[object]:
+    return PropertyChangedMessage.create(sender, "hub-test", tag)
+
+
+class _PlainHub:
+    """A hub from before the route: it has ``messages`` and ``send``, and no ``messages_from``."""
+
+    def __init__(self, inner: MessageHub[Message]) -> None:
+        self._inner = inner
+
+    @property
+    def messages(self) -> Any:
+        return self._inner.messages
+
+    def send(self, message: Message) -> None:
+        self._inner.send(message)
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_sender_subscribers_get_only_their_senders_messages_once() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    a, b = object(), object()
+    all_seen: list[str] = []
+    a_first: list[str] = []
+    a_second: list[str] = []
+    b_seen: list[str] = []
+    hub.messages.subscribe(lambda m: all_seen.append(_property_name(m)))
+    hub.messages_from(a).subscribe(lambda m: a_first.append(_property_name(m)))
+    hub.messages_from(a).subscribe(lambda m: a_second.append(_property_name(m)))
+    hub.messages_from(b).subscribe(lambda m: b_seen.append(_property_name(m)))
+
+    hub.send(_sent_by(a, "a1"))
+    hub.send(_sent_by(b, "b1"))
+
+    assert all_seen == ["a1", "b1"]
+    assert a_first == ["a1"]
+    assert a_second == ["a1"]
+    assert b_seen == ["b1"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_raising_sender_subscriber_does_not_stop_the_others() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    raised: list[str] = []
+    received: list[str] = []
+
+    def raising(message: Message) -> None:
+        raised.append(_property_name(message))
+        raise ValueError("subscriber explodes")
+
+    hub.messages_from(sender).subscribe(raising)
+    hub.messages_from(sender).subscribe(lambda m: received.append(_property_name(m)))
+
+    hub.send(_sent_by(sender, "m1"))
+    hub.send(_sent_by(sender, "m2"))
+
+    assert received == ["m1", "m2"]
+    # As HUB-007 requires for the messages channel, the raising subscriber stays attached.
+    assert raised == ["m1", "m2"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_null_hub_sender_stream_emits_nothing() -> None:
+    received: list[object] = []
+    hub = NullMessageHub()
+    hub.messages_from(object()).subscribe(received.append)
+
+    hub.send(_sent_by(object(), "ignored"))
+
+    assert received == []
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_subscriber_added_during_a_delivery_misses_that_message() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    joined: list[str] = []
+    added: list[bool] = []
+
+    def join_on_first(_: Message) -> None:
+        if not added:
+            added.append(True)
+            hub.messages_from(sender).subscribe(lambda m: joined.append(_property_name(m)))
+
+    # Subscribed first, so it runs before the route in the hub's order.
+    hub.messages.subscribe(join_on_first)
+    hub.messages_from(object()).subscribe(lambda _: None)
+
+    hub.send(_sent_by(sender, "first"))
+    assert joined == []
+    hub.send(_sent_by(sender, "second"))
+    assert joined == ["second"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_sender_subscriber_gets_no_replay() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    hub.send(_sent_by(sender, "early"))
+    late: list[str] = []
+
+    hub.messages_from(sender).subscribe(lambda m: late.append(_property_name(m)))
+    hub.send(_sent_by(sender, "late"))
+
+    assert late == ["late"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_message_without_a_sender_reaches_only_the_messages_subscribers() -> None:
+    hub: MessageHub[Any] = MessageHub()
+    keyed: list[object] = []
+    everything: list[object] = []
+    hub.messages_from(object()).subscribe(keyed.append)
+    hub.messages.subscribe(everything.append)
+    sentinel = object()
+
+    hub.send(sentinel)
+
+    assert everything == [sentinel]
+    assert keyed == []
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_thousand_senders_send_reaches_only_the_sender_helper() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    senders = [object() for _ in range(1_000)]
+    calls = [0] * len(senders)
+
+    def counter(index: int) -> Callable[[object], None]:
+        def count(_: object) -> None:
+            calls[index] += 1
+
+        return count
+
+    subscriptions = [
+        when_property_changed(hub, sender, "value").subscribe(counter(index))
+        for index, sender in enumerate(senders)
+    ]
+
+    hub.send(_sent_by(senders[7], "value"))
+
+    assert calls[7] == 1
+    assert sum(calls) == 1
+    for subscription in subscriptions:
+        subscription.dispose()
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_hub_without_a_route_still_serves_the_sender_helpers() -> None:
+    inner: MessageHub[Message] = MessageHub()
+    hub = _PlainHub(inner)
+    sender = object()
+    seen: list[str] = []
+
+    when_property_changed(hub, sender, "value").subscribe(lambda m: seen.append(m.property_name))
+    inner.send(_sent_by(sender, "value"))
+    inner.send(_sent_by(object(), "value"))
+
+    assert seen == ["value"]
+    inner.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_disposing_the_last_keyed_subscription_removes_the_entry_and_detaches() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    subscription = hub.messages_from(object()).subscribe(lambda _: None)
+    assert hub._keyed_sender_count_for_testing() == 1
+    assert hub._is_route_attached_for_testing()
+
+    subscription.dispose()
+
+    assert hub._keyed_sender_count_for_testing() == 0
+    assert not hub._is_route_attached_for_testing()
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_disposing_one_of_two_keyed_subscriptions_keeps_the_entry() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    first = hub.messages_from(sender).subscribe(lambda _: None)
+    received: list[str] = []
+    hub.messages_from(sender).subscribe(lambda m: received.append(_property_name(m)))
+
+    first.dispose()
+
+    assert hub._keyed_sender_count_for_testing() == 1
+    assert hub._is_route_attached_for_testing()
+    hub.send(_sent_by(sender, "still"))
+    assert received == ["still"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_router_stays_attached_while_another_sender_has_a_subscription() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    a_subscription = hub.messages_from(object()).subscribe(lambda _: None)
+    b_subscription = hub.messages_from(object()).subscribe(lambda _: None)
+
+    a_subscription.dispose()
+
+    assert hub._keyed_sender_count_for_testing() == 1
+    assert hub._is_route_attached_for_testing()
+    b_subscription.dispose()
+    assert hub._keyed_sender_count_for_testing() == 0
+    assert not hub._is_route_attached_for_testing()
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_a_later_keyed_subscription_attaches_the_router_again() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    hub.messages_from(sender).subscribe(lambda _: None).dispose()
+    assert not hub._is_route_attached_for_testing()
+    received: list[str] = []
+
+    hub.messages_from(sender).subscribe(lambda m: received.append(_property_name(m)))
+
+    assert hub._is_route_attached_for_testing()
+    hub.send(_sent_by(sender, "again"))
+    assert received == ["again"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_keyed_subscriber_disposed_during_a_delivery_gets_nothing_more() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    later: list[object] = []
+    later_subscription: list[Any] = []
+
+    def dispose_later(_: Message) -> None:
+        for subscription in later_subscription:
+            subscription.dispose()
+
+    hub.messages_from(sender).subscribe(dispose_later)
+    later_subscription.append(hub.messages_from(sender).subscribe(lambda m: later.append(m)))
+
+    hub.send(_sent_by(sender, "m1"))
+    hub.send(_sent_by(sender, "m2"))
+
+    assert later == []
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_disposing_the_hub_completes_every_keyed_subscriber() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    completed: list[str] = []
+    a, b = object(), object()
+    hub.messages.subscribe(on_completed=lambda: completed.append("messages"))
+    keyed_a = hub.messages_from(a).subscribe(on_completed=lambda: completed.append("a"))
+    hub.messages_from(b).subscribe(on_completed=lambda: completed.append("b"))
+
+    hub.dispose()
+
+    assert sorted(completed) == ["a", "b", "messages"]
+    assert hub._keyed_sender_count_for_testing() == 0
+    assert not hub._is_route_attached_for_testing()
+    keyed_a.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_keyed_subscription_on_a_disposed_hub_completes_at_once() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    hub.dispose()
+    received: list[object] = []
+    completed: list[bool] = []
+
+    hub.messages_from(object()).subscribe(
+        on_next=received.append, on_completed=lambda: completed.append(True)
+    )
+
+    assert completed == [True]
+    assert received == []
+    assert not hub._is_route_attached_for_testing()

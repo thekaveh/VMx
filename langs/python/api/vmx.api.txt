@@ -1081,6 +1081,7 @@ module vmx
     def batch(self) -> 'Iterator[None]'
     def dispose(self) -> 'None'
     property messages [get] -> rx.Observable[Message]
+    def messages_from(self, sender: 'object') -> 'rx.Observable[Message]'
     def send(self, message: '_THubMessage') -> 'None'
   class MessageHubProto(typing.Protocol[-TMessage])
     property messages [get] -> rx.Observable[Message]
@@ -1126,6 +1127,7 @@ module vmx
     def __init__(self) -> 'None'
     def batch(self) -> 'Iterator[None]'
     property messages [get] -> Observable[Message]
+    def messages_from(self, sender: 'object') -> 'Observable[Message]'
     def send(self, message: 'TMessage') -> 'None'
   class ObservableDictionary(typing.Generic[~TKey1, ~TKey2, ~TValue])
     def __contains__(self, key: 'object') -> 'bool'

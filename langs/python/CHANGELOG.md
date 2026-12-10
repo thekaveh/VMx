@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `MessageHub.messages_from(sender)` returns the messages of one sender through a sender-keyed route, and `NullMessageHub.messages_from` returns an empty stream (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `when_property_changed`, `property_value_changed_messages_for` and `subscribe_value` use the route when the hub has `messages_from`, and filter `messages` otherwise. The messages and their order do not change.
+
 - `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves `items`, `current_token` and `has_more` unchanged, and publishes nothing (spec 21 §6.2, #1894).
 
 - `NotificationVM.without_expiry(notification, hub, scheduler)` builds a notification VM that never auto-dismisses and keeps full opacity (spec chapter 16 §6, ADR-0320, `NOTIF-026`, #1640). It arms no lifespan timer and no decay tick. `lifespan` is the 60 s default, `remaining_time` equals it and `opacity` is 1.0 at every read, also after resolution or disposal. The VM stays pending until `dismiss_command` or the hub resolves it. The constructor is unchanged.
