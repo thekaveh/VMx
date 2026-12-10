@@ -89,26 +89,38 @@ a baseline.
 Case ids are the same in every flavor where the workload exists, so a reader can
 line up the same workload across reports without comparing their numbers.
 
-| Case                                            | Workload                                                                                                    |
-| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `hub.send/subscribers=0`, `1`, `100`            | Send one property-change message to a hub with no, one, or 100 subscribers.                                 |
-| `hub.observer/plain`                            | The same send with nothing observing the hub.                                                               |
-| `hub.observer/disconnected` (TS)                | `connectReduxDevtools(hub, { extension: null })` attached: disabled observing.                              |
-| `hub.observer/active` (TS, Python)              | An observer that reads each message: `observeHub` in TypeScript.                                            |
-| `hub.observer/recorder` (Rust)                  | A `MessageRecorder` of capacity 1,024 attached (ADR-0141).                                                  |
-| `hub.batch/size=100`, `1000`                    | Bursts of 100 or 1,000 sends inside one `batch` transaction, one subscriber.                                |
-| `property.set`                                  | Assign a new model to a component view-model whose hub has one subscriber.                                  |
-| `property.set/idle_components=1000` (Rust)      | The `property.set` workload with 1,000 idle component view-models on the same hub.                          |
-| `collection.push/size=…`                        | Fill an observable list to 1,000, 10,000, or 100,000 items by appending.                                    |
-| `collection.insert0/size=…`                     | Fill a list to 1,000 or 10,000 items by inserting at the front.                                             |
-| `lifecycle.construct_dispose`                   | Build, construct, and dispose a component view-model on a shared hub.                                       |
-| `tree.walk-chain/depth=…`                       | One full walk of a materialized 5,000- or 10,000-level chain (Python, TS).                                  |
-| `tree.build-walk-chain/depth=…`                 | Python: build the chain top-down with `add_child`, then one walk and `depth`.                               |
-| `tree.build-walk-depth/depth=…`                 | TypeScript: build the chain through `childrenFactory`, then one walk and `depth`.                           |
-| `vm.batch_set/subscribers=1`, `100`             | Ten `hub.batch` transactions, each assigning a new model to 1,000 view-models.                              |
-| `hierarchical.build/nodes=10000`                | Build 10,000 nodes in 100 chains of 100 with `addChild`, then construct each, then dispose each in reverse. |
-| `hierarchical.attach_many/order=parents_first`  | One batch attach of the same 10,000 nodes, each parent listed before its children.                          |
-| `hierarchical.attach_many/order=children_first` | The same batch attach with the list reversed, each child before its parent.                                 |
+| Case                                                             | Workload                                                                                                    |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `hub.send/subscribers=0`, `1`, `100`                             | Send one property-change message to a hub with no, one, or 100 subscribers.                                 |
+| `hub.observer/plain`                                             | The same send with nothing observing the hub.                                                               |
+| `hub.observer/disconnected` (TS)                                 | `connectReduxDevtools(hub, { extension: null })` attached: disabled observing.                              |
+| `hub.observer/active` (TS, Python)                               | An observer that reads each message: `observeHub` in TypeScript.                                            |
+| `hub.observer/recorder` (Rust)                                   | A `MessageRecorder` of capacity 1,024 attached (ADR-0141).                                                  |
+| `hub.batch/size=100`, `1000`                                     | Bursts of 100 or 1,000 sends inside one `batch` transaction, one subscriber.                                |
+| `property.set`                                                   | Assign a new model to a component view-model whose hub has one subscriber.                                  |
+| `property.set/idle_components=1000` (TS, Python, Rust)           | The `property.set` workload with 1,000 idle component view-models on the same hub.                          |
+| `collection.push/size=…`                                         | Fill an observable list to 1,000, 10,000, or 100,000 items by appending.                                    |
+| `collection.insert0/size=…`                                      | Fill a list to 1,000 or 10,000 items by inserting at the front.                                             |
+| `lifecycle.construct_dispose`                                    | Build, construct, and dispose a component view-model on a shared hub.                                       |
+| `tree.walk-chain/depth=…`                                        | One full walk of a materialized 5,000- or 10,000-level chain (Python, TS).                                  |
+| `tree.build-walk-chain/depth=…`                                  | Python: build the chain top-down with `add_child`, then one walk and `depth`.                               |
+| `tree.build-walk-depth/depth=…`                                  | TypeScript: build the chain through `childrenFactory`, then one walk and `depth`.                           |
+| `vm.batch_set/subscribers=1`, `100`                              | Ten `hub.batch` transactions, each assigning a new model to 1,000 view-models.                              |
+| `hierarchical.build/nodes=10000`                                 | Build 10,000 nodes in 100 chains of 100 with `addChild`, then construct each, then dispose each in reverse. |
+| `hierarchical.attach_many/order=parents_first`                   | One batch attach of the same 10,000 nodes, each parent listed before its children.                          |
+| `hierarchical.attach_many/order=children_first`                  | The same batch attach with the list reversed, each child before its parent.                                 |
+| `composite.add/children=1000`, `5000` (TS, Python, Rust)         | Add 1,000 or 5,000 constructed component view-models, in order, to a constructed composite.                 |
+| `composite.set_current/children=1000`, `5000` (TS, Python, Rust) | Make a seeded pick of those children the composite's current item, 500 times.                               |
+| `derived.diamond` (TS, Python, Rust)                             | Write to source A of a diamond: B and C derive from A, and D from the change streams of B and C.            |
+| `rts.plain_copy/units=2000`, `10000` (TS, Python, Rust)          | One tick of a 2,000- or 10,000-unit world, copied into the view buffer without VMx (the control).           |
+| `rts.vm_per_entity/units=2000`, `10000` (TS, Python, Rust)       | One tick through a component view-model per unit, per structure, and for the player, all on one hub.        |
+| `rts.visible_vms/units=2000`, `10000` (TS, Python, Rust)         | The same tick with view-models only for units 0 to 199, structures 0 to 19, and the player.                 |
+| `rts.store_change_set/units=2000`, `10000` (TS, Python, Rust)    | One tick delivered as one change set in one hub message, then a player view-model.                          |
+
+One `rts.*` tick moves every unit, damages one in ten, advances 10 of 60
+structures and adds credits; the four `rts.*` families deliver that change to a
+view buffer in four ways. `derived.diamond` prints how often D is evaluated per
+update.
 
 The cases cover disabled observer overhead (`disconnected` against `plain`),
 large subscriber counts (`subscribers=100`), transaction bursts (`hub.batch`),
