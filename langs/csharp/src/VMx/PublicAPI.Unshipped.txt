@@ -63,3 +63,4 @@ VMx.Services.MessageHub.MessageHub(bool developmentDiagnostics) -> void
 VMx.Dialogs.IDismissalNotifyingModalVM<T>
 VMx.Dialogs.IDismissalNotifyingModalVM<T>.Dismissed.get -> System.IObservable<T>!
 VMx.Dialogs.ModalVM<T>.Dismissed.get -> System.IObservable<T>!
+static VMx.Services.MessageHubExtensions.MessagesFrom(this VMx.Services.IMessageHub! hub, object! sender) -> System.IObservable<VMx.Messages.IMessage!>!

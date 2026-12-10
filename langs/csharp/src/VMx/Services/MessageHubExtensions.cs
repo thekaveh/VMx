@@ -36,11 +36,9 @@ public static class MessageHubExtensions
         ThrowHelper.ThrowIfNull(sender, nameof(sender));
         ThrowHelper.ThrowIfNull(propertyName, nameof(propertyName));
 
-        var identity = SenderIdentity.Of(sender);
-        return new IsolatedObservable<IPropertyChangedMessage<object>>(hub.Messages
+        return new IsolatedObservable<IPropertyChangedMessage<object>>(hub.MessagesFrom(sender)
             .OfType<IPropertyChangedMessage<object>>()
-            .Where(m => ReferenceEquals(m.SenderObject, identity)
-                && string.Equals(m.PropertyName, propertyName, StringComparison.Ordinal)));
+            .Where(m => string.Equals(m.PropertyName, propertyName, StringComparison.Ordinal)));
     }
 
     /// <summary>
@@ -50,7 +48,7 @@ public static class MessageHubExtensions
     /// ADR-0160).
     ///
     /// <para>
-    /// Each subscription makes one subscription to <see cref="IMessageHub.Messages"/>.
+    /// Each subscription observes the sender's route on the hub (see <see cref="MessagesFrom"/>).
     /// Each matching message is emitted once, in hub order, even when its name
     /// appears more than once in <paramref name="propertyNames"/>. The names are
     /// matched by ordinal comparison and copied when the method is called, so a
@@ -89,9 +87,34 @@ public static class MessageHubExtensions
             names.Add(name);
         }
 
-        var identity = SenderIdentity.Of(sender);
-        return new IsolatedObservable<IPropertyChangedMessage<object>>(hub.Messages
+        return new IsolatedObservable<IPropertyChangedMessage<object>>(hub.MessagesFrom(sender)
             .OfType<IPropertyChangedMessage<object>>()
-            .Where(m => ReferenceEquals(m.SenderObject, identity) && names.Contains(m.PropertyName)));
+            .Where(m => names.Contains(m.PropertyName)));
+    }
+
+    /// <summary>
+    /// Returns the stream of messages published to <paramref name="hub"/> by
+    /// <paramref name="sender"/>, matched by the sender's canonical ownership identity
+    /// (spec/03 §3.7, ADR-0233). A forwarding decorator matches the view-model it wraps.
+    ///
+    /// <para>
+    /// A <see cref="MessageHub"/> routes each message to the subscribers keyed by its
+    /// sender through one hub subscription, so a send costs one lookup however many
+    /// senders are subscribed. Any other <see cref="IMessageHub"/> is filtered through
+    /// <see cref="IMessageHub.Messages"/>. Either way each matching message is emitted
+    /// once, in hub order, and a message from another sender runs no subscriber's code.
+    /// </para>
+    /// </summary>
+    /// <param name="hub">The hub whose messages to observe.</param>
+    /// <param name="sender">The sender instance, matched by its canonical identity (by reference).</param>
+    /// <exception cref="ArgumentNullException"><paramref name="hub"/> or <paramref name="sender"/> is null.</exception>
+    public static IObservable<IMessage> MessagesFrom(this IMessageHub hub, object sender)
+    {
+        ThrowHelper.ThrowIfNull(hub, nameof(hub));
+        ThrowHelper.ThrowIfNull(sender, nameof(sender));
+
+        var identity = SenderIdentity.Of(sender);
+        if (hub is ISenderRoutedMessageHub routed) return routed.MessagesFrom(identity);
+        return hub.Messages.Where(m => ReferenceEquals(m.SenderObject, identity));
     }
 }
