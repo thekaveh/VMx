@@ -594,7 +594,7 @@ def test_walk_ignores_a_staged_population_candidate() -> None:
         name="repop",
         hub=hub,
         dispatcher=dispatcher,
-        current_selector=selector,
+        current=selector,
         on_current_changed=lambda value: changes.append(None if value is None else value.name),
     )
     root.add(first)

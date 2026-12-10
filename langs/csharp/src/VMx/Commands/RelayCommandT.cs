@@ -89,7 +89,7 @@ public sealed class RelayCommand<T> : ICommand, IDisposable
     public void Dispose() => _core.Dispose();
 
     /// <summary>Returns a new immutable builder for <see cref="RelayCommand{T}"/>.</summary>
-    public static RelayCommandBuilder<T> Builder() => new();
+    public static RelayCommandBuilder<T> Builder() => RelayCommandBuilder<T>.CreateEmpty();
 
     internal bool IsDisposed => _core.IsDisposed;
 }

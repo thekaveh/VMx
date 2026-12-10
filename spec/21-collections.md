@@ -1370,6 +1370,7 @@ behavior of each ID.
 | `COL-032`..`COL-039`                                                                              | chapter 01 §1.4 shared `Move` (ADR-0085)                                                                       |
 | `COL-066`, `COL-069`, `COL-072`, `COL-073`                                                        | §2, §3, §4 and §6.2 failing subscribers (ADR-0171, ADR-0191, ADR-0220, ADR-0239)                               |
 | `COL-088`..`COL-092`                                                                              | §10 `ChangeSet<TKey>` (ADR-0309)                                                                               |
+| `COL-095`..`COL-097`                                                                              | §11 `SelectionSet<TKey>` (ADR-0324)                                                                            |
 | `AGCH-001`..`AGCH-012`                                                                            | §9 dynamic aggregate change stream (ADR-0098, ADR-0192, ADR-0214)                                              |
 | `DISP-006`                                                                                        | §2.6, §5.6 and §6 repeated disposal of the collection, paging, batch, aggregate and projection helpers         |
 
@@ -1702,3 +1703,47 @@ three empty lists, and `Dispose` does nothing.
   is a recipe, not a hub change.
 - `MarkAdded` and `MarkRemoved` carry membership. The set observes no
   membership source and is independent of `AggregateChangeStream` (§9).
+
+## 11. Selection set
+
+Per ADR-0324, `SelectionSet<TKey>` holds a set of selected keys beside any
+`Current` item. It is a standalone helper: it has no source, publishes nothing
+on a message hub, and never changes `Current` or `IsCurrent` (chapter 01 §1.2).
+It names keys, not view-models, so a recycled or disposed view-model carries no
+stale selection.
+
+### 11.1 Members
+
+`Items` is the selected keys in selection order: a newly selected key goes to
+the end. `Count` is their number and `Contains(key)` tests one. `Add(key)` and
+`Remove(key)` return true when the set changed; `Toggle(key)` returns the key's
+new state. `AddRange(keys)` selects each key. `Replace(keys)` makes `keys` the
+whole selection in their order, a repeated key counting once. `Retain(keep)`
+keeps the keys for which `keep` returns true. `Clear()` deselects every key.
+Keys use the flavor's dictionary-key equality.
+
+### 11.2 Change notification
+
+`Changed` is a hot stream without replay. Each operation that changes the keys
+or their order emits the new `Items` once; an operation that changes nothing
+emits nothing. Every subscriber receives the changes in the order they
+happened, and the last value it receives is the final `Items`. A subscriber may
+change the set while it receives a value; the helper finishes delivering that
+value to every subscriber before it delivers the new one.
+
+### 11.3 Membership
+
+The host maps a view-model to its key. When items leave its source, or a rule
+makes them unselectable, the host calls `Retain` with its own rule. A filter
+that hides an item does not deselect it: a command that acts on visible items
+intersects `Items` with the visible keys. The set has no anchor, range or
+capacity: a range is keys the host passes to `AddRange` or `Replace`, and a
+capacity is a `Count` check in the command gate. Trees keep `TreeSelection`
+(chapter 18 §10).
+
+### 11.4 Threading and disposal
+
+The Rust helper is `Send + Sync`. In the other flavors the helper is used from
+one thread. `Dispose()` empties the set without emitting and completes
+`Changed`. After disposal, operations do nothing, `Add`, `Remove` and `Toggle`
+return false, and a second `Dispose()` does nothing.

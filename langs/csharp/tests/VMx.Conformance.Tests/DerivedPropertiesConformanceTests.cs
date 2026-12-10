@@ -244,7 +244,7 @@ public class DerivedPropertiesConformanceTests
 
             try
             {
-                using var dp = DerivedProperty.FromMany<object?>(
+                using var dp = DerivedProperty.FromSources<object?>(
                     subjects.Select(s => (IObservable<object?>)s).ToList(),
                     transform);
 

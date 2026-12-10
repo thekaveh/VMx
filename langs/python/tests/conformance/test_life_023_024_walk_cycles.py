@@ -75,7 +75,7 @@ def test_LIFE_024_two_walks_that_list_each_other_both_settle() -> None:
 def test_LIFE_024_leaf_walking_its_own_group_fails_the_group_and_rolls_it_back() -> None:
     hub, dispatcher = _env()
     leaf = _Walker("leaf", hub, dispatcher)
-    group = GroupVM(name="group", hub=hub, dispatcher=dispatcher, children_factory=lambda: [leaf])
+    group = GroupVM(name="group", hub=hub, dispatcher=dispatcher, children=lambda: [leaf])
     leaf.walk_list = [group]
 
     with pytest.raises(RuntimeError):

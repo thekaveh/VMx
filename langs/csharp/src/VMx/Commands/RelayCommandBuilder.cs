@@ -14,10 +14,14 @@ public sealed class RelayCommandBuilder : ICommandBuilder
     private readonly IReadOnlyList<IObservable<Unit>> _triggers;
 
     /// <summary>Creates an empty builder.</summary>
+    [Obsolete("Use RelayCommand.Builder(). The public constructor is removed in the next major version (#1586).")]
     public RelayCommandBuilder()
         : this(null, null, Array.Empty<IObservable<Unit>>())
     {
     }
+
+    // The static Builder() entry point uses this, not the obsolete public constructor.
+    internal static RelayCommandBuilder CreateEmpty() => new(null, null, Array.Empty<IObservable<Unit>>());
 
     private RelayCommandBuilder(
         Action? task,
