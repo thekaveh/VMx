@@ -1,6 +1,6 @@
 # ADR 0035 — Builder pattern audit follow-through
 
-**Status:** Accepted (2026-05-31)
+**Status:** Accepted (2026-05-31; DP2 from_many alias amended by ADR-0327)
 **Spec version:** introduced in 2.3.0
 **Related:** `docs/superpowers/specs/2026-05-31-builder-pattern-audit.md` (local research artifact; not tracked)
 
