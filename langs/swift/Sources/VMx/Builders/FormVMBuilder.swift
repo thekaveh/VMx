@@ -108,6 +108,7 @@ public struct FormVMBuilder<Model> {
 
     /// Pre-wire the hub to `NullMessageHub.INSTANCE`.
     /// Equivalent to `.hub(NullMessageHub.INSTANCE)`.
+    @available(*, deprecated, message: "build() already uses NullMessageHub.INSTANCE; omit this call or use .hub(NullMessageHub.INSTANCE). Removed in 5.0.0 (#1586).")
     public func withDefaultServices() -> FormVMBuilder<Model> {
         hub(NullMessageHub.INSTANCE)
     }
