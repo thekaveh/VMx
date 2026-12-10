@@ -9,6 +9,7 @@ on:
     paths:
       - "langs/csharp/**"
       - "examples/csharp/**"
+      - "benchmarks/csharp/**"
       - "examples/notes-showcase-scenario.json"
       - "examples/notes-showcase-theme-scenario.json"
       - "spec/**"
@@ -337,6 +338,9 @@ jobs:
       - name: Restore console example
         run: dotnet restore examples/csharp/console/HelloVMx/HelloVMx.csproj
 
+      - name: Restore benchmark harness
+        run: dotnet restore benchmarks/csharp/VMx.Benchmarks.csproj
+
       - name: Install the NativeAOT toolchain
         run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
 
@@ -351,7 +355,8 @@ jobs:
             examples/csharp/avalonia/NotesShowcase/NotesShowcase.csproj \
             examples/csharp/avalonia/NotesShowcase.Tests/NotesShowcase.Tests.csproj \
             examples/csharp/console/HelloVMx/HelloVMx.csproj \
-            examples/csharp/console/AotHostCheck/AotHostCheck.csproj; do
+            examples/csharp/console/AotHostCheck/AotHostCheck.csproj \
+            benchmarks/csharp/VMx.Benchmarks.csproj; do
             echo "dotnet format $project"
             dotnet format "$project" --verify-no-changes --no-restore
           done
@@ -382,6 +387,9 @@ jobs:
           fi
           grep -q "error IL2026" "$RUNNER_TEMP/aot-negative.log"
           grep -q "error IL3050" "$RUNNER_TEMP/aot-negative.log"
+
+      - name: Smoke benchmark harness
+        run: dotnet run -c Release --project benchmarks/csharp/VMx.Benchmarks.csproj -- --quick --out "$RUNNER_TEMP/bench-csharp.json"
 
 
   wpf-example:

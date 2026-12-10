@@ -84,7 +84,8 @@ repos:
         # Library files: one VMx.sln run, with --include args built via an
         # array so paths with spaces survive intact. Example files: each file's
         # own project, the nearest directory above it with a .csproj (#1384).
-        # Both use --no-restore, so restore the solution or project first.
+        # Benchmark files: the harness project (#2574). All use --no-restore,
+        # so restore the solution or project first.
         entry: |
           bash -c '
             status=0;
@@ -101,6 +102,7 @@ repos:
                     [ -f "$project" ] || continue;
                     dotnet format "$project" --verify-no-changes --no-restore --include "$f" || status=1;
                   done ;;
+                benchmarks/csharp/*) dotnet format benchmarks/csharp/VMx.Benchmarks.csproj --verify-no-changes --no-restore --include "$f" || status=1 ;;
               esac;
             done;
             if [ ${#lib[@]} -gt 0 ]; then
@@ -109,7 +111,7 @@ repos:
             exit $status
           ' --
         language: system
-        files: ^(langs|examples)/csharp/.*\.(cs|csproj|props)$
+        files: ^(langs|examples|benchmarks)/csharp/.*\.(cs|csproj|props)$
         pass_filenames: true
 
       - id: eslint-typescript
