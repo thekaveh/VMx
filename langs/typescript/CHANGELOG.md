@@ -365,6 +365,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `_commitIsCurrent` and `_publishIsCurrent`, and they stop a child transition
   through `_beginDisposeCascade`. No public replacement exists, and removal is
   tracked with #690 (#1891).
+- View-model constructors take the builder's option names: `model`,
+  `children`, `current` and `component1` to `component6` (ADR-0325, #1593). The
+  old keys `initialModel`, `childrenFactory`, `currentSelector` and `factory1`
+  to `factory6` stay as `@deprecated` constructor overloads, which 4.0.0
+  removes. The option types `ComponentVMOfInit`, `CompositeVMInit`,
+  `CompositeVMOfInit`, `GroupVMInit` and `AggregateVMInit` are exported (#2559).
 
 ### Fixed
 

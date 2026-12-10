@@ -10,7 +10,7 @@ import type { IDispatcher } from "../services/dispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
 import { NOT_SET, patchState } from "../builders/builderState.js";
-import { AggregateParent, replaceAggregateSlots } from "./ownership.js";
+import { AggregateParent, replaceAggregateSlots, type AggregateVMInit } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
 
 export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
@@ -18,17 +18,21 @@ export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
   readonly #factory1: () => VM1;
   #component1: VM1 | null = null;
 
-  constructor(opts: {
-    name: string;
-    /** Defaults to `""`. */
-    hint?: string;
-    hub: IMessageHub;
-    dispatcher: IDispatcher;
-    factory1: () => VM1;
-  }) {
+  /**
+   * @deprecated `factory1` is renamed `component1`, the builder name. 4.0.0
+   * removes this signature (#1593).
+   */
+  constructor(opts: AggregateVMInit & { factory1: () => VM1 });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: AggregateVMInit & { component1: () => VM1 });
+  constructor(opts: AggregateVMInit & ({ factory1: () => VM1 } | { component1: () => VM1 })) {
     super(opts);
     this.#aggregateParent = new AggregateParent(this, () => this.components());
-    this.#factory1 = opts.factory1;
+    if ("component1" in opts) {
+      this.#factory1 = opts.component1;
+    } else {
+      this.#factory1 = opts.factory1;
+    }
   }
 
   get type(): ViewModelType {
@@ -129,7 +133,7 @@ export class AggregateVM1Builder<VM1 extends ComponentVMBase> {
     const factory1 = s.factory1;
     return new AggregateVM1<VM1>({
       name: s.name, hint: s.hint, hub: s.hub, dispatcher: s.dispatcher,
-      factory1,
+      component1: factory1,
     });
   }
 }

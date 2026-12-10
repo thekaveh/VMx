@@ -16,26 +16,55 @@ import { requireChildOrder } from "../components/vmContainer.js";
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
 
+/** Constructor options that do not change with the option vocabulary (#1593). */
+export interface CompositeVMInit<VM extends ComponentVMBase> {
+  name: string;
+  /** Defaults to `""`. */
+  hint?: string;
+  hub: IMessageHub;
+  dispatcher: IDispatcher;
+  asyncSelection?: boolean;
+  autoConstructOnAdd?: boolean;
+  destructOrder?: ChildOrder;
+  onConstruct?: (() => void) | null;
+  onDestruct?: (() => void) | null;
+  onCurrentChanged?: ((vm: VM | null) => void) | null;
+}
+
 export class CompositeVM<VM extends ComponentVMBase> extends CompositeVMBase<VM> {
   readonly #childrenFactory: (() => Iterable<VM>) | null;
 
-  constructor(opts: {
-    name: string;
-    /** Defaults to `""`. */
-    hint?: string;
-    hub: IMessageHub;
-    dispatcher: IDispatcher;
-    asyncSelection?: boolean;
-    autoConstructOnAdd?: boolean;
-    destructOrder?: ChildOrder;
-    childrenFactory?: (() => Iterable<VM>) | null;
-    onConstruct?: (() => void) | null;
-    onDestruct?: (() => void) | null;
+  /**
+   * @deprecated `childrenFactory` and `currentSelector` are renamed `children`
+   * and `current`, the builder and `create()` names. 4.0.0 removes this
+   * signature (#1593).
+   */
+  constructor(opts: CompositeVMInit<VM> & {
+    childrenFactory: (() => Iterable<VM>) | null;
     currentSelector?: ((xs: Iterable<VM>) => VM | null) | null;
-    onCurrentChanged?: ((vm: VM | null) => void) | null;
+  });
+  /**
+   * @deprecated `currentSelector` is renamed `current`, the builder and
+   * `create()` name. 4.0.0 removes this signature (#1593).
+   */
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- each old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: CompositeVMInit<VM> & {
+    currentSelector: ((xs: Iterable<VM>) => VM | null) | null;
+  });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signatures keep their own @deprecated tags until 4.0.0 (#1593)
+  constructor(opts: CompositeVMInit<VM> & {
+    /** Without `children`, the composite constructs with no children. */
+    children?: (() => Iterable<VM>) | null;
+    current?: ((xs: Iterable<VM>) => VM | null) | null;
+  });
+  constructor(opts: CompositeVMInit<VM> & {
+    children?: (() => Iterable<VM>) | null;
+    current?: ((xs: Iterable<VM>) => VM | null) | null;
+    childrenFactory?: (() => Iterable<VM>) | null;
+    currentSelector?: ((xs: Iterable<VM>) => VM | null) | null;
   }) {
-    super(opts);
-    this.#childrenFactory = opts.childrenFactory ?? null;
+    super({ ...opts, currentSelector: opts.current ?? opts.currentSelector ?? null });
+    this.#childrenFactory = opts.children ?? opts.childrenFactory ?? null;
   }
 
   protected override _populateChildren(): void {
@@ -249,10 +278,10 @@ export class CompositeVMBuilder<VM extends ComponentVMBase> {
       asyncSelection: s.asyncSelection,
       autoConstructOnAdd: s.autoConstructOnAdd,
       destructOrder: s.destructOrder,
-      childrenFactory: s.childrenFactory,
+      children: s.childrenFactory,
       onConstruct: s.onConstruct,
       onDestruct: s.onDestruct,
-      currentSelector: s.currentSelector,
+      current: s.currentSelector,
       onCurrentChanged: s.onCurrentChanged,
     });
   }
