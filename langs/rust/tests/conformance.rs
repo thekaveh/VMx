@@ -120,6 +120,7 @@ mod conformance {
     mod reconstruct_settle;
     mod reverse_destruct_order;
     mod search_filter;
+    mod selection_set;
     mod selection_transactions;
     // Every case here observes the wait-for graph through a test seam.
     #[cfg(feature = "test-seams")]

@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- `SelectionSet<TKey>` holds a keyed multi-selection in selection order, beside `Current` (spec/21 §11, ADR-0324, #1643). `Add`, `Remove` and `Toggle` report whether the set changed or the key's new state, `AddRange` selects each key, `Replace` makes the keys the whole selection, and `Retain(keep)` and `Clear()` deselect. `Changed` is a hot stream that emits the new `Items` once per operation that changes the set, never when nothing changed, and delivers a change made during delivery in order to every subscriber. `Dispose()` empties the set without emitting and completes `Changed`. `COL-095` to `COL-097` conformance tests cover them.
+
 - `MessagesFrom(this IMessageHub hub, object sender)` returns the messages of one sender through a sender-keyed route that `MessageHub` provides (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `WhenPropertyChanged`, `PropertyValueChangedMessagesFor` and `SubscribeValue` subscribe through the route, so a `Send` no longer runs one filter per sender-scoped subscription. A custom `IMessageHub` keeps the filter over `Messages`. The messages and their order do not change.
 
 - `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves Items, CurrentToken and HasMore unchanged, and publishes nothing (spec 21 §6.2, #1894).
