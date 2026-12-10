@@ -61,6 +61,7 @@ internal static class Program
             SendCase(0, Size(150_000)),
             SendCase(1, Size(150_000)),
             SendCase(100, Size(15_000)),
+            FilteredCase(1_000, Size(15_000)),
             ObserverCase("plain", Size(150_000)),
             BatchCase(100, Size(100_000)),
             BatchCase(1000, Size(100_000)),
@@ -325,6 +326,37 @@ internal static class Program
                     for (var index = 0; index < messages; index++)
                     {
                         hub.Send(Message);
+                        Spin(spin);
+                    }
+                },
+                () => Release(subscriptions, hub));
+        });
+
+    // One property change from one of `senders` senders, each with a `value` helper
+    // subscription. The sender-keyed route hands each send to its sender's subscriber
+    // alone (spec/03 §3.7).
+    private static Case FilteredCase(int senders, int messages) => new(
+        $"hub.filtered/senders={senders}",
+        new JsonObject { ["senders"] = senders, ["messages"] = messages },
+        messages,
+        spin =>
+        {
+            var hub = new MessageHub();
+            var sources = new object[senders];
+            var subscriptions = new IDisposable[senders];
+            for (var index = 0; index < senders; index++)
+            {
+                sources[index] = new object();
+                subscriptions[index] = hub.WhenPropertyChanged(sources[index], "value").Subscribe(static _ => { });
+            }
+
+            var message = PropertyChangedMessage<object>.Create(sources[senders / 2], "bench", "value");
+            return new Round(
+                () =>
+                {
+                    for (var index = 0; index < messages; index++)
+                    {
+                        hub.Send(message);
                         Spin(spin);
                     }
                 },

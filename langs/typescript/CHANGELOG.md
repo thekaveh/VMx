@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `IMessageHub.messagesFrom?(sender)` is an optional member. `MessageHub` implements the sender-keyed route, and `NullMessageHub` returns `EMPTY` (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `whenPropertyChanged`, `propertyValueChangedMessagesFor` and `subscribeValue` use it when the hub has it, and filter `messages` otherwise. A custom hub without the member is unaffected, and the messages and their order do not change.
+
 - `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves `items`, `currentToken` and `hasMore` unchanged, and publishes nothing (spec 21 §6.2, #1894).
 
 - `NotificationVM.withoutExpiry(notification, hub, scheduler)` builds a notification VM that never auto-dismisses and keeps full opacity (spec chapter 16 §6, ADR-0320, `NOTIF-026`, #1640). It arms no lifespan timer and no decay tick. `lifespanMs` is the 60 000 ms default, `remainingMs` equals it and `opacity` is 1.0 at every read, also after resolution or disposal. The VM stays pending until `dismissCommand` or the hub resolves it. The constructor is unchanged.

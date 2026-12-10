@@ -529,6 +529,34 @@ Per spec/03-messages.md §3.3 and ADR-0317.
 **When** one batch sends 10,001 messages
 **Then** the subscriber receives all 10,001 messages, in any build configuration
 
+### HUB-016 — A sender-keyed route delivers each message to its sender's keyed subscribers only
+
+Per spec/03-messages.md §3.7 and ADR-0323.
+
+**Given** a library hub with keyed subscribers for senders A and B and one
+`Messages` subscriber
+**And** a `NullMessageHub` with a keyed subscriber for A
+**When** A sends a message to the library hub
+**Then** each keyed subscriber for A and the `Messages` subscriber receive the
+message once
+**And** the keyed subscribers for B receive nothing
+**And** a keyed subscriber for A that throws does not stop a second keyed
+subscriber for A
+**And** the keyed subscriber of the `NullMessageHub` receives nothing
+
+### HUB-017 — Keyed subscriptions release their entries and complete with the hub
+
+Per spec/03-messages.md §3.7 and ADR-0323.
+
+**Given** a library hub with keyed subscriptions for senders A and B
+**When** the last keyed subscription of A is disposed
+**Then** the route removes the entry of A
+**And** the router stays attached, because B still has a keyed subscription
+**When** the last keyed subscription of B is disposed
+**Then** no entry remains, and the router detaches from the hub
+**When** the hub is disposed while a keyed subscription is active
+**Then** each keyed subscriber completes, as a `Messages` subscriber does
+
 ______________________________________________________________________
 
 ## 5. Property change and selected-state subscription (`PROP-NNN`, `SUBV-NNN`)

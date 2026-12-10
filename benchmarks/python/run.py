@@ -38,6 +38,7 @@ from vmx import (
     PropertyChangedMessage,
     from_one,
     from_two,
+    when_property_changed,
 )
 from vmx.tree import walk
 
@@ -128,6 +129,34 @@ def send_case(subscribers: int, messages: int) -> Case:
     return Case(
         case_id, {"subscribers": subscribers, "messages": messages}, messages, setup, run, release
     )
+
+
+def filtered_case(senders: int, messages: int) -> Case:
+    """Send to one of *senders* sender-scoped helper subscriptions (spec/03 §7.2)."""
+    case_id = f"hub.filtered/senders={senders}"
+
+    def setup() -> dict[str, Any]:
+        hub: MessageHub[Any] = MessageHub()
+        owners = [object() for _ in range(senders)]
+        subscriptions = [
+            when_property_changed(hub, owner, "value").subscribe(lambda _message: None)
+            for owner in owners
+        ]
+        message = PropertyChangedMessage(owners[senders // 2], "bench", "value")
+        return {
+            "hub": hub,
+            "subscriptions": subscriptions,
+            "message": message,
+            "spin": spinner(case_id),
+        }
+
+    def run(state: dict[str, Any]) -> None:
+        send, message, spin = state["hub"].send, state["message"], state["spin"]
+        for _ in range(messages):
+            send(message)
+            spin()
+
+    return Case(case_id, {"senders": senders, "messages": messages}, messages, setup, run, release)
 
 
 def observer_case(mode: str, messages: int) -> Case:
@@ -981,6 +1010,7 @@ def main() -> int:
         send_case(0, size(30_000)),
         send_case(1, size(30_000)),
         send_case(100, size(3_000)),
+        filtered_case(1_000, size(3_000)),
         observer_case("plain", size(30_000)),
         observer_case("active", size(30_000)),
         batch_case(100, size(20_000)),

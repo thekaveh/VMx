@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- `MessagesFrom(this IMessageHub hub, object sender)` returns the messages of one sender through a sender-keyed route that `MessageHub` provides (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `WhenPropertyChanged`, `PropertyValueChangedMessagesFor` and `SubscribeValue` subscribe through the route, so a `Send` no longer runs one filter per sender-scoped subscription. A custom `IMessageHub` keeps the filter over `Messages`. The messages and their order do not change.
+
 - `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves Items, CurrentToken and HasMore unchanged, and publishes nothing (spec 21 §6.2, #1894).
 
 - `ModalVM<T>` implements `IDismissalNotifyingModalVM<T>`, whose `Dismissed` stream emits the result once inside `Dismiss`, after `Result` and `IsDismissed` are set, then completes. A subscriber that joins after the dismissal receives the stored result at once. The interface is an extension, so existing `IModalVM<T>` implementers stay source-compatible. `DIA-014` and `DIA-015` conformance tests cover it (spec/19 §3, ADR-0319, #1638).

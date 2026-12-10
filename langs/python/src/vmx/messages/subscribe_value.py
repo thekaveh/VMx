@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 from reactivex.abc import DisposableBase
 
-from vmx.messages._sender import canonical_sender
+from vmx.messages._sender import canonical_sender, sender_messages
 from vmx.messages.property_changed import PropertyChangedMessage
 
 if TYPE_CHECKING:
@@ -44,4 +44,4 @@ def subscribe_value(
         current = next_value
         callback(next_value, previous)
 
-    return source.hub.messages.subscribe(on_message)
+    return sender_messages(source.hub, source).subscribe(on_message)

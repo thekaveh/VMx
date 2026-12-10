@@ -158,6 +158,7 @@ enum Harness {
             sendCase(subscribers: 0, messages: size(150_000)),
             sendCase(subscribers: 1, messages: size(150_000)),
             sendCase(subscribers: 100, messages: size(15_000)),
+            filteredSendCase(senders: 1_000, messages: size(15_000)),
             observerCase(mode: "plain", messages: size(150_000)),
             batchCase(batchSize: 100, messages: size(100_000)),
             batchCase(batchSize: 1000, messages: size(100_000)),

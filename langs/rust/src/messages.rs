@@ -5,8 +5,8 @@
 use std::borrow::Cow;
 
 use super::{
-    catch_unwind, thread, Arc, AssertUnwindSafe, AtomicBool, BTreeMap, Condvar, HashSet, Mutex,
-    MutexGuard, Ordering, ThreadId, VecDeque, Weak,
+    catch_unwind, thread, Arc, AssertUnwindSafe, AtomicBool, BTreeMap, Condvar, HashMap, HashSet,
+    Mutex, MutexGuard, Ordering, ThreadId, VecDeque, Weak,
 };
 use crate::lifecycle::ConstructionStatus;
 #[cfg(test)]
@@ -231,6 +231,10 @@ where
 
 type Subscriber = Arc<dyn HubSubscriber + 'static>;
 
+/// The keyed subscribers of each sender identity, by subscription id (spec/03
+/// §3.7). A keyed subscriber is in this map and in no other.
+type KeyedSubscribers = HashMap<usize, BTreeMap<usize, Subscriber>>;
+
 fn subscriber<F>(handler: F) -> Subscriber
 where
     F: Fn(&Message) + Send + Sync + 'static,
@@ -248,6 +252,28 @@ fn inert_subscriber() -> Subscriber {
         active: AtomicBool::new(false),
         handler: |_: &Message| {},
     })
+}
+
+/// Delivers `message` to one snapshot of subscribers, in order, inside the
+/// delivery guard of the message's sender. A subscriber that raises stays
+/// attached, and the rest still run. A subscriber detached during its own turn
+/// is skipped by `deliver`, and its slot is replaced with an inert subscriber
+/// when the snapshot is not shared, so its handler drops after that turn (#766).
+/// A shared snapshot keeps the handler until the snapshot drops.
+fn deliver_snapshot(hub_id: usize, mut subscribers: Arc<[Subscriber]>, message: &Message) {
+    let sender_id = message.sender_id();
+    let mut delivery = Some(MessageHubDeliveryGuard::enter(hub_id, sender_id));
+    for index in 0..subscribers.len() {
+        let _ = catch_unwind(AssertUnwindSafe(|| subscribers[index].deliver(message)));
+        if !subscribers[index].is_active() {
+            drop(delivery.take());
+            if let Some(slots) = Arc::get_mut(&mut subscribers) {
+                slots[index] = inert_subscriber();
+            }
+            delivery = Some(MessageHubDeliveryGuard::enter(hub_id, sender_id));
+        }
+    }
+    drop(delivery);
 }
 
 type MessageHubCompletion = Arc<dyn Fn() + Send + Sync + 'static>;
@@ -284,7 +310,11 @@ impl Default for MessageHubShared {
 #[derive(Default)]
 struct HubTeardown {
     completions: Vec<MessageHubCompletion>,
-    released: Option<(BTreeMap<usize, Subscriber>, VecDeque<Message>)>,
+    released: Option<(
+        BTreeMap<usize, Subscriber>,
+        KeyedSubscribers,
+        VecDeque<Message>,
+    )>,
     /// The drain snapshot taken out with the subscribers; released with them.
     snapshot: Option<Arc<[Subscriber]>>,
 }
@@ -293,6 +323,10 @@ struct HubTeardown {
 struct MessageHubInner {
     next_subscription_id: usize,
     subscribers: BTreeMap<usize, Subscriber>,
+    /// The keyed subscribers, which `subscribers` does not hold (spec/03 §3.7).
+    /// An entry is removed with its last subscriber, and disposal releases the
+    /// map with `subscribers`.
+    keyed: KeyedSubscribers,
     /// The subscribers in `subscribers` order, shared by drains. It is rebuilt
     /// on the next drain after any change to `subscribers`, and every path that
     /// changes `subscribers` takes it out under the lock. The taken value is
@@ -326,6 +360,33 @@ impl MessageHubInner {
             .snapshot
             .get_or_insert_with(|| subscribers.values().map(Arc::clone).collect());
         Some(Arc::clone(snapshot))
+    }
+
+    /// Copies the keyed subscribers of `sender_id` for one delivery, or returns
+    /// `None` when the sender has none (spec/03 §3.7). The copy is taken under
+    /// the lock, so a delivery reaches only the subscribers attached when its
+    /// message left the queue.
+    fn keyed_snapshot(&self, sender_id: usize) -> Option<Arc<[Subscriber]>> {
+        self.keyed
+            .get(&sender_id)
+            .map(|subscribers| subscribers.values().map(Arc::clone).collect())
+    }
+
+    /// Removes keyed subscriber `id` of `sender_id`. The sender's entry goes
+    /// with its last subscriber (spec/03 §3.7 rule 5).
+    fn remove_keyed(&mut self, sender_id: usize, id: usize) -> Option<Subscriber> {
+        let subscribers = self.keyed.get_mut(&sender_id)?;
+        let removed = subscribers.remove(&id);
+        if subscribers.is_empty() {
+            self.keyed.remove(&sender_id);
+        }
+        removed
+    }
+
+    /// The number of live subscribers, keyed ones included.
+    #[cfg(any(test, feature = "test-seams"))]
+    fn subscriber_total(&self) -> usize {
+        self.subscribers.len() + self.keyed.values().map(BTreeMap::len).sum::<usize>()
     }
 
     fn is_borrower(&self, thread: ThreadId) -> bool {
@@ -551,21 +612,33 @@ impl MessageHub {
         MESSAGE_HUB_DELIVERY_SENDERS.with(|senders| senders.borrow().contains(&(hub_id, sender_id)))
     }
 
-    /// Returns the number of live subscribers. Unit-test instrumentation only.
+    /// Returns the number of live subscribers, keyed ones included. Unit-test
+    /// instrumentation only.
     #[cfg(test)]
     pub(crate) fn subscriber_count(&self) -> usize {
-        lock(&self.inner.state).subscribers.len()
+        lock(&self.inner.state).subscriber_total()
     }
 
-    /// Returns the number of live hub subscribers, so a test can check that a
-    /// view-model adds no hub subscriber (#1608).
+    /// Returns the number of live hub subscribers, keyed ones included, so a
+    /// test can check that a view-model adds no hub subscriber (#1608).
     ///
     /// Production code never calls it. Only the non-default `test-seams`
     /// feature exports it.
     #[cfg(feature = "test-seams")]
     #[doc(hidden)]
     pub fn subscriber_count_for_testing(&self) -> usize {
-        lock(&self.inner.state).subscribers.len()
+        lock(&self.inner.state).subscriber_total()
+    }
+
+    /// Returns the number of senders with at least one live keyed subscriber
+    /// (spec/03 §3.7), so a test can check the sender-keyed route.
+    ///
+    /// Production code never calls it. Only the non-default `test-seams`
+    /// feature exports it.
+    #[cfg(feature = "test-seams")]
+    #[doc(hidden)]
+    pub fn keyed_sender_count_for_testing(&self) -> usize {
+        lock(&self.inner.state).keyed.len()
     }
 
     /// Subscribes to messages published after this call.
@@ -586,6 +659,35 @@ impl MessageHub {
         Subscription {
             id,
             hub: Arc::downgrade(&self.inner),
+            sender_key: None,
+        }
+    }
+
+    /// Subscribes to the messages of one sender, identified by `sender_id`,
+    /// published after this call (spec/03 §3.7). The handler runs once for each
+    /// message whose sender is `sender_id`, in the hub's delivery order, and for
+    /// no other sender's message. A subscription to a disposed hub is inert, as
+    /// [`subscribe`](Self::subscribe) is.
+    pub fn subscribe_sender<F>(&self, sender_id: usize, handler: F) -> Subscription
+    where
+        F: Fn(&Message) + Send + Sync + 'static,
+    {
+        let mut inner = lock(&self.inner.state);
+        if inner.disposed || inner.dispose_requested {
+            return Subscription::noop();
+        }
+        inner.next_subscription_id += 1;
+        let id = inner.next_subscription_id;
+        inner
+            .keyed
+            .entry(sender_id)
+            .or_default()
+            .insert(id, subscriber(handler));
+        drop(inner);
+        Subscription {
+            id,
+            hub: Arc::downgrade(&self.inner),
+            sender_key: Some(sender_id),
         }
     }
 
@@ -615,6 +717,7 @@ impl MessageHub {
         Subscription {
             id,
             hub: Arc::downgrade(&self.inner),
+            sender_key: None,
         }
     }
 
@@ -638,9 +741,8 @@ impl MessageHub {
 
         let current = Arc::new(Mutex::new(initial));
         let equality = options.equality;
-        self.subscribe(move |message| {
-            if !matches!(message, Message::PropertyChanged(change) if change.sender_id == sender_id)
-            {
+        self.subscribe_sender(sender_id, move |message| {
+            if !matches!(message, Message::PropertyChanged(_)) {
                 return;
             }
 
@@ -880,6 +982,10 @@ impl MessageHub {
         for subscriber in subscribers.values() {
             subscriber.deactivate();
         }
+        let keyed = std::mem::take(&mut inner.keyed);
+        for subscriber in keyed.values().flat_map(|entries| entries.values()) {
+            subscriber.deactivate();
+        }
         let snapshot = inner.snapshot.take();
         let pending = std::mem::take(&mut inner.pending);
         for recorder in std::mem::take(&mut inner.recorders).into_values() {
@@ -893,7 +999,7 @@ impl MessageHub {
             completions: std::mem::take(&mut inner.completion_subscribers)
                 .into_values()
                 .collect(),
-            released: Some((subscribers, pending)),
+            released: Some((subscribers, keyed, pending)),
             snapshot,
         }
     }
@@ -964,36 +1070,23 @@ impl MessageHub {
             debug_assert_eq!(inner.draining_owner, Some(current));
             let message = inner.pending.pop_front().expect("queue checked non-empty");
             let subscribers = inner.subscriber_snapshot();
+            // The sender's keyed subscribers, copied with the snapshot, so a
+            // subscriber added during this delivery does not get the message.
+            let keyed = inner.keyed_snapshot(message.sender_id());
             drop(inner);
             Self::notify_completions(completions);
 
             if bounded {
                 message_types.insert(message.type_name());
             }
-            // A subscriber detached by an earlier handler of this same message
-            // is skipped inside `deliver`; a handler that detaches itself
-            // still finishes the message it is handling. Only handlers run
-            // inside the delivery guard. The drain's snapshot is the only
-            // reference left to a detached handler, so once that handler's
-            // turn is over, its slot is replaced with an inert subscriber and
-            // the guard is re-entered: the handler drops after its own turn,
-            // as before (#766). When the snapshot is shared, the slot keeps
-            // the handler until the snapshot drops.
-            if let Some(mut subscribers) = subscribers {
-                let hub_id = Arc::as_ptr(&self.inner) as usize;
-                let sender_id = message.sender_id();
-                let mut delivery = Some(MessageHubDeliveryGuard::enter(hub_id, sender_id));
-                for index in 0..subscribers.len() {
-                    let _ = catch_unwind(AssertUnwindSafe(|| subscribers[index].deliver(&message)));
-                    if !subscribers[index].is_active() {
-                        drop(delivery.take());
-                        if let Some(slots) = Arc::get_mut(&mut subscribers) {
-                            slots[index] = inert_subscriber();
-                        }
-                        delivery = Some(MessageHubDeliveryGuard::enter(hub_id, sender_id));
-                    }
-                }
-                drop(delivery);
+            // The unkeyed subscribers, then the sender's keyed ones. The order
+            // between the two is not fixed (spec/03 §3.6, §3.7 rule 3).
+            let hub_id = Arc::as_ptr(&self.inner) as usize;
+            if let Some(subscribers) = subscribers {
+                deliver_snapshot(hub_id, subscribers, &message);
+            }
+            if let Some(keyed) = keyed {
+                deliver_snapshot(hub_id, keyed, &message);
             }
 
             if bounded {
@@ -1197,6 +1290,9 @@ impl std::fmt::Debug for MessageRecorder {
 pub struct Subscription {
     id: usize,
     hub: Weak<MessageHubShared>,
+    /// The sender of a keyed subscription (spec/03 §3.7). `None` for a
+    /// subscription that `subscribe` or `subscribe_with_completion` made.
+    sender_key: Option<usize>,
 }
 
 impl Subscription {
@@ -1204,6 +1300,7 @@ impl Subscription {
         Self {
             id: 0,
             hub: Weak::new(),
+            sender_key: None,
         }
     }
 
@@ -1214,13 +1311,21 @@ impl Subscription {
             // drop them only after the hub's lock is released.
             let removed = {
                 let mut state = lock(&hub.state);
-                let subscriber = state.subscribers.remove(&self.id);
-                // Only a removal changes the subscriber list, so only then is
-                // the snapshot taken out; it is released after the lock.
-                let stale = if subscriber.is_some() {
-                    state.snapshot.take()
-                } else {
-                    None
+                let (subscriber, stale) = match self.sender_key {
+                    None => {
+                        let subscriber = state.subscribers.remove(&self.id);
+                        // Only a removal changes the subscriber list, so only
+                        // then is the snapshot taken out; it is released after
+                        // the lock.
+                        let stale = if subscriber.is_some() {
+                            state.snapshot.take()
+                        } else {
+                            None
+                        };
+                        (subscriber, stale)
+                    }
+                    // A keyed removal does not change the unkeyed list.
+                    Some(sender_id) => (state.remove_keyed(sender_id, self.id), None),
                 };
                 if let Some(subscriber) = &subscriber {
                     subscriber.deactivate();

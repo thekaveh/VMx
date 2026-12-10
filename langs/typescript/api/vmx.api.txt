@@ -882,6 +882,7 @@ declare class NullMessageHub implements ITransactionalMessageHub {
     static readonly INSTANCE: NullMessageHub;
     private constructor();
     readonly messages: Observable<IMessage>;
+    messagesFrom(_sender: object): Observable<IMessage>;
     send(_message: IMessage): void;
     batch(transaction: () => void): void;
 }
@@ -2064,6 +2065,7 @@ interface ITypedMessage<TSender> extends IMessage {
 
 interface IMessageHub {
     readonly messages: Observable<IMessage>;
+    messagesFrom?(sender: object): Observable<IMessage>;
     send(message: IMessage): void;
 }
 interface ITransactionalMessageHub extends IMessageHub {
@@ -2076,6 +2078,7 @@ declare class MessageHub implements ITransactionalMessageHub {
     #private;
     constructor(options?: MessageHubOptions);
     get messages(): Observable<IMessage>;
+    messagesFrom(sender: object): Observable<IMessage>;
     send(message: IMessage): void;
     batch(transaction: () => void): void;
     dispose(): void;

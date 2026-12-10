@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `MessageHub::subscribe_sender(sender_id, handler)` subscribes to one sender's messages through a sender-keyed route, so a send runs only that sender's keyed handlers. `subscribe_value` subscribes through it, so its handler no longer runs for other senders' messages. Keyed and unkeyed subscribers of one delivery run in no fixed order (spec/03 §3.6), and `subscribe` is unchanged. The `HUB-016` and `HUB-017` conformance tests cover the route (spec/03 §3.7, ADR-0323, #1635).
+
 - `COL-094` conformance tests: a failed token-page fetch through each command, through `load_more`, `load_next` and `refresh`, changes nothing and publishes nothing; a panicking loader resumes on the blocking caller; a failed fetch supersedes an operation in flight (ADR-0321, #1894).
 
 - `NotificationVm::without_expiry(notification, hub, scheduler)` builds a notification that never auto-dismisses. It arms no lifespan timer and no decay tick, so `with_tick_interval` arms none either. Its `remaining_time_ms()` stays at the 60 000 ms lifespan and its `opacity()` at `1.0` until the notification is resolved or the VM is disposed. The `NOTIF-026` conformance test covers it (spec/16 §6, ADR-0320, #1640).

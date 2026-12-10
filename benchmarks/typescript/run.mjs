@@ -24,6 +24,7 @@ const {
   PropertyChangedMessage,
   fromOne,
   fromTwo,
+  whenPropertyChanged,
 } = core;
 // The rxjs copy that dist/ loads, so the diamond's source is the same library.
 const { BehaviorSubject, startWith } = createRequire(path.join(ROOT, "langs/typescript/package.json"))("rxjs");
@@ -100,6 +101,36 @@ function sendCase(subscribers, messages) {
       return { hub, subscriptions: subscribe(hub, subscribers), spin: spinner(id) };
     },
     run({ hub, spin }) {
+      for (let index = 0; index < messages; index += 1) {
+        hub.send(message);
+        spin();
+      }
+    },
+    teardown({ hub, subscriptions }) {
+      subscriptions.forEach((subscription) => subscription.unsubscribe());
+      hub.dispose();
+    },
+  };
+}
+
+// hub.filtered: one sender-scoped helper subscription per sender, on one hub. Each
+// send is a property change of one fixed sender, so the sender-keyed route hands
+// it to that sender's subscriber alone. Setup and teardown stay outside the timer.
+function senderFilteredCase(senders, messages) {
+  const id = `hub.filtered/senders=${senders}`;
+  const target = 7;
+  return {
+    id,
+    params: { senders, messages },
+    ops: messages,
+    setup() {
+      const hub = new MessageHub();
+      const keys = Array.from({ length: senders }, (_, index) => ({ name: `sender-${index}` }));
+      const subscriptions = keys.map((key) => whenPropertyChanged(hub, key, "value").subscribe(() => {}));
+      const message = PropertyChangedMessage.create(keys[target], "bench", "value");
+      return { hub, message, subscriptions, spin: spinner(id) };
+    },
+    run({ hub, message, spin }) {
       for (let index = 0; index < messages; index += 1) {
         hub.send(message);
         spin();
@@ -834,6 +865,7 @@ const allCases = [
   sendCase(0, size(150_000)),
   sendCase(1, size(150_000)),
   sendCase(100, size(15_000)),
+  senderFilteredCase(1_000, size(15_000)),
   observerCase("plain", size(150_000)),
   observerCase("disconnected", size(150_000)),
   observerCase("active", size(150_000)),

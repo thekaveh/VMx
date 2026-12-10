@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using System.Reactive.Linq;
 using VMx.Internal;
+using VMx.Services;
 
 namespace VMx.Messages;
 
@@ -34,7 +35,8 @@ public static class PropertyValueChangedExtensions
     ///   <c>vm => vm.IsValid</c>.  The expression is compiled once per call;
     ///   all subscriptions to the returned observable share that compilation.
     /// </param>
-    /// <returns>Cold observable; each subscription attaches a new filter to <c>hub.Messages</c>.
+    /// <returns>Cold observable; each subscription observes the sender's route on <paramref name="hub"/>
+    /// (see <see cref="VMx.Services.MessageHubExtensions.MessagesFrom"/>).
     /// A subscriber that throws stays attached, and its failure is discarded
     /// (spec/03 §3.4 and §3.6, ADR-0191).</returns>
     public static IObservable<TProperty> PropertyValueChangedMessagesFor<TSource, TProperty>(
@@ -46,14 +48,12 @@ public static class PropertyValueChangedExtensions
         var propertyName = ExtractPropertyName(propertyExpression);
         var getter = propertyExpression.Compile();
 
-        // Match by reference-equal canonical sender identity (spec/03 §7.1 step 1,
-        // ADR-0233), not by the message's generic sender type: real VMs publish
+        // The sender route matches the canonical sender identity (spec/03 §7.1 step 1,
+        // ADR-0233), not the message's generic sender type: real VMs publish
         // PropertyChangedMessage<IComponentVM>, which is not an
         // IPropertyChangedMessage<TSource> for a concrete TSource.
-        var identity = SenderIdentity.Of(source);
-        return new IsolatedObservable<TProperty>(hub.Messages
+        return new IsolatedObservable<TProperty>(hub.MessagesFrom(source)
             .Where(m => m is IPropertyChangedMessage<object> propertyChanged
-                && ReferenceEquals(propertyChanged.SenderObject, identity)
                 && propertyChanged.PropertyName == propertyName)
             .Select(_ => getter(source)));
     }
