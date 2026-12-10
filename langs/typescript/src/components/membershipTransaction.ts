@@ -185,20 +185,6 @@ export interface AttachSteps<VM extends ComponentVMBase> {
   admit?(): void;
 }
 
-/**
- * Removes an inserted child from `children` by identity and clears its parent
- * link when it is `parent`: the reverse of an insert or push `place`.
- */
-export function removeAttached<VM extends ComponentVMBase>(
-  children: VM[],
-  child: VM,
-  parent: IOwningParentVM,
-): void {
-  const actual = children.lastIndexOf(child);
-  if (actual >= 0) children.splice(actual, 1);
-  if (child._parent === parent) child._parent = null;
-}
-
 /** The steps of a factory population: the attach steps and the population join. */
 export interface PopulationSteps<VM extends ComponentVMBase> extends AttachSteps<VM> {
   /** Joins a child that the population started to the construct walk. */
