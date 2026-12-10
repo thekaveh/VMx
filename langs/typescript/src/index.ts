@@ -22,6 +22,11 @@ export {
 // Messages
 export type { IMessage, ITypedMessage } from "./messages/types.js";
 export { PropertyChangedMessage } from "./messages/propertyChanged.js";
+export type { AggregateVMInit } from "./aggregates/ownership.js";
+export type { ComponentVMOfInit } from "./components/componentVMOf.js";
+export type { CompositeVMInit } from "./composites/compositeVM.js";
+export type { CompositeVMOfInit } from "./composites/compositeVMOf.js";
+export type { GroupVMInit } from "./groups/groupVM.js";
 export { propertyValueChangedMessagesFor } from "./messages/propertyValueChanged.js";
 export { whenPropertyChanged } from "./messages/whenPropertyChanged.js";
 export {

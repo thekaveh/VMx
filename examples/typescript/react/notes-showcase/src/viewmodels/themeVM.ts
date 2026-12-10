@@ -93,7 +93,7 @@ export class ThemeVM extends ComponentVMOf<ThemeModel> {
       hint: opts.hint,
       hub: opts.hub,
       dispatcher: opts.dispatcher,
-      initialModel: initial,
+      model: initial,
       modeledHinter: (m): string => m.name,
     });
 

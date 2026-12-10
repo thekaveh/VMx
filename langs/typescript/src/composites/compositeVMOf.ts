@@ -15,27 +15,43 @@ import { patchState } from "../builders/builderState.js";
 import type { ChildOrder } from "../components/types.js";
 import { requireChildOrder } from "../components/vmContainer.js";
 
+/** Constructor options that do not change with the option vocabulary (#1593). */
+export interface CompositeVMOfInit<M, VM extends ComponentVMBase> {
+  name: string;
+  /** Defaults to `""`. */
+  hint?: string;
+  hub: IMessageHub;
+  dispatcher: IDispatcher;
+  asyncSelection?: boolean;
+  autoConstructOnAdd?: boolean;
+  destructOrder?: ChildOrder;
+  childrenModels: () => Iterable<M>;
+  childModelToChildViewModel: (m: M) => VM;
+  onConstruct?: (() => void) | null;
+  onDestruct?: (() => void) | null;
+  onCurrentChanged?: ((vm: VM | null) => void) | null;
+}
+
 export class CompositeVMOf<M, VM extends ComponentVMBase> extends CompositeVMBase<VM> {
   readonly #childrenModels: () => Iterable<M>;
   readonly #childModelToChildVM: (m: M) => VM;
 
-  constructor(opts: {
-    name: string;
-    /** Defaults to `""`. */
-    hint?: string;
-    hub: IMessageHub;
-    dispatcher: IDispatcher;
-    asyncSelection?: boolean;
-    autoConstructOnAdd?: boolean;
-    destructOrder?: ChildOrder;
-    childrenModels: () => Iterable<M>;
-    childModelToChildViewModel: (m: M) => VM;
-    onConstruct?: (() => void) | null;
-    onDestruct?: (() => void) | null;
+  /**
+   * @deprecated `currentSelector` is renamed `current`, the builder and
+   * `create()` name. 4.0.0 removes this signature (#1593).
+   */
+  constructor(opts: CompositeVMOfInit<M, VM> & {
+    currentSelector: ((xs: Iterable<VM>) => VM | null) | null;
+  });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: CompositeVMOfInit<M, VM> & {
+    current?: ((xs: Iterable<VM>) => VM | null) | null;
+  });
+  constructor(opts: CompositeVMOfInit<M, VM> & {
+    current?: ((xs: Iterable<VM>) => VM | null) | null;
     currentSelector?: ((xs: Iterable<VM>) => VM | null) | null;
-    onCurrentChanged?: ((vm: VM | null) => void) | null;
   }) {
-    super(opts);
+    super({ ...opts, currentSelector: opts.current ?? opts.currentSelector ?? null });
     this.#childrenModels = opts.childrenModels;
     this.#childModelToChildVM = opts.childModelToChildViewModel;
   }
@@ -208,7 +224,7 @@ export class CompositeVMOfBuilder<M, VM extends ComponentVMBase> {
       childModelToChildViewModel: s.childModelToChildViewModel,
       onConstruct: s.onConstruct,
       onDestruct: s.onDestruct,
-      currentSelector: s.currentSelector,
+      current: s.currentSelector,
       onCurrentChanged: s.onCurrentChanged,
     });
   }

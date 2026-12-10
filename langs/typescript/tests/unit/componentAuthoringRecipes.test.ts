@@ -119,7 +119,7 @@ class QueryVM extends ComponentVMOf<string> {
   constructor(index: SearchIndex, hub: IMessageHub, dispatcher: IDispatcher) {
     super({
       name: "query",
-      initialModel: "",
+      model: "",
       hub,
       dispatcher,
       // Runs after each accepted assignment, with the new query only. It runs
