@@ -222,8 +222,12 @@ public sealed class WorkspaceVMTests
             // Invoke the in-list delete pathway. With the always-accept
             // dialog the ConfirmationDecorator forwards to the inner Task,
             // and NotesViewVM.DeleteNoteAsyncInternal clears Current.
-            note.DeleteCommand.Execute(null);
-            await TestWait.WaitUntilAsync(() => ws.NotesView.Current is null);
+            // Await the whole delete (spec/04 §8.3.1). The synchronous Execute
+            // runs it on a thread-pool thread, where Current turns null before
+            // the "Current" publication reaches the form and before the removal
+            // releases the composite, so a wait for Current alone races both
+            // the Unbind and the Dispose below.
+            await Assert.IsType<ConfirmationDecoratorCommand>(note.DeleteCommand).ExecuteAsync(null);
 
             Assert.Null(ws.NotesView.Current);
             // The form must have been unbound — no ghost data left over.
