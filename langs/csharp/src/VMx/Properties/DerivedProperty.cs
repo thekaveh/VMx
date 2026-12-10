@@ -155,7 +155,7 @@ public static class DerivedProperty
     }
 
     /// <summary>Build from N sources (N may exceed 5; the per-source type is erased).</summary>
-    public static DerivedProperty<TValue> FromMany<TValue>(
+    public static DerivedProperty<TValue> FromSources<TValue>(
         IReadOnlyList<IObservable<object?>> sources,
         Func<IReadOnlyList<object?>, TValue> transform,
         Func<TValue, bool>? canSet = null,
@@ -167,4 +167,13 @@ public static class DerivedProperty
             .Select(values => transform((IReadOnlyList<object?>)values));
         return new DerivedProperty<TValue>(stream, canSet, setAction);
     }
+
+    /// <summary>Deprecated alias of <see cref="FromSources{TValue}"/>.</summary>
+    [Obsolete("Use DerivedProperty.FromSources. FromMany is removed in the next major version (#1586).")]
+    public static DerivedProperty<TValue> FromMany<TValue>(
+        IReadOnlyList<IObservable<object?>> sources,
+        Func<IReadOnlyList<object?>, TValue> transform,
+        Func<TValue, bool>? canSet = null,
+        Action<TValue>? setAction = null)
+        => FromSources(sources, transform, canSet, setAction);
 }

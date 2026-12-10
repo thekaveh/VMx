@@ -4533,6 +4533,37 @@ stream, and appends `"b"` to the list
 
 > Spec: `21-collections.md` §3.7 and §8, ADR-0313.
 
+### COL-095 — each selection-set operation emits once, and nothing when unchanged
+
+**Given** an empty `SelectionSet` with a `Changed` subscriber
+**When** these run in order: add a, add a, toggle b, toggle a, add range
+[c, b, d], add range [c], replace [d, c, d], replace [d, c], retain keys other
+than c, retain all keys, clear, clear
+**Then** the subscriber received exactly [a], [a, b], [b], [b, c, d], [d, c],
+[d] and []
+**And** the two adds returned true and false, the toggles true and false, and
+`Items`, `Count` and `Contains` show an empty set at the end
+
+> Spec: `21-collections.md` §11.1, §11.2 and §8, ADR-0324.
+
+### COL-096 — a change made during delivery reaches every subscriber in order
+
+**Given** two `Changed` subscribers, the first of which adds key 2 when it
+receives [1]
+**When** key 1 is added
+**Then** each subscriber received [1] and then [1, 2]
+
+> Spec: `21-collections.md` §11.2 and §8, ADR-0324.
+
+### COL-097 — disposal empties the set and completes `Changed`
+
+**Given** a `SelectionSet` with a `Changed` subscriber, after key 1 is added
+**When** `Dispose()` runs twice and key 2 is then added
+**Then** `Changed` completed once and emitted nothing after [1], `Add`
+returned false, and `Items` is empty and `Count` is 0
+
+> Spec: `21-collections.md` §11.4 and §8, ADR-0324.
+
 ## 25. HIER — HierarchicalVM (chapter 18) — spec v2.1
 
 ### COL-078 — a token-paged load of an empty page publishes no Reset
