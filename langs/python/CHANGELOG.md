@@ -300,6 +300,10 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - A property-change notification no longer allocates a closure and two lambdas per change: `_notify_property_changed` runs the hub send and the local `property_changed` notification in inline `try` blocks. The hub message, the order of the two halves, and the rethrow of the first error are unchanged (#2501).
 
+### Deprecated
+
+- View-model constructors take the builder's option names: `model`, `children`, `current`, `child_model_to_child_view_model` and `component_1` to `component_6` (ADR-0325, #1593). The old keywords `initial_model`, `children_factory`, `current_selector`, `child_model_to_child_vm` and `factory1` to `factory6` still work and raise `DeprecationWarning`; the major release after the one that ships this warning removes them.
+
 ### Fixed
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
