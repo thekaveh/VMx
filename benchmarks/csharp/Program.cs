@@ -7,6 +7,8 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -16,8 +18,10 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using VMx.Collections;
 using VMx.Components;
+using VMx.Composites;
 using VMx.Hierarchical;
 using VMx.Messages;
+using VMx.Properties;
 using VMx.Services;
 
 namespace VMx.Benchmarks;
@@ -61,6 +65,7 @@ internal static class Program
             BatchCase(100, Size(100_000)),
             BatchCase(1000, Size(100_000)),
             PropertyCase(Size(100_000), options.Seed),
+            PropertyCase(Size(100_000), options.Seed, 1_000),
             CollectionCase("push", 1_000, Size(100_000)),
             CollectionCase("push", 10_000, Size(100_000)),
             CollectionCase("push", 100_000, Size(100_000)),
@@ -72,6 +77,19 @@ internal static class Program
             HierarchicalBuildCase(10_000, 100),
             HierarchicalAttachManyCase("parents_first", 10_000, 100),
             HierarchicalAttachManyCase("children_first", 10_000, 100),
+            CompositeAddCase(1_000),
+            CompositeAddCase(5_000),
+            CompositeSetCurrentCase(1_000, Size(500), options.Seed),
+            CompositeSetCurrentCase(5_000, Size(500), options.Seed),
+            DerivedDiamondCase(Size(100_000)),
+            RtsPlainCopyCase(2_000, Size(100)),
+            RtsPlainCopyCase(10_000, Size(100)),
+            RtsViewModelCase("vm_per_entity", 2_000, Size(3), 2_000, RtsStructures),
+            RtsViewModelCase("vm_per_entity", 10_000, Size(3), 10_000, RtsStructures),
+            RtsViewModelCase("visible_vms", 2_000, Size(100), 200, 20),
+            RtsViewModelCase("visible_vms", 10_000, Size(100), 200, 20),
+            RtsStoreChangeSetCase(2_000, Size(100)),
+            RtsStoreChangeSetCase(10_000, Size(100)),
         };
         var unknownSlowdown = slowdown.Keys.Where(id => allCases.All(entry => entry.Id != id)).ToList();
         if (unknownSlowdown.Count > 0)
@@ -153,6 +171,12 @@ internal static class Program
             Console.Error.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
                 $"{entry.Id,-36} {median,10:F1} ns/op  ±{relMad * 100:F1}%"));
+        }
+        if (cases.Any(entry => entry.Id == "derived.diamond"))
+        {
+            Console.Error.WriteLine(string.Create(
+                CultureInfo.InvariantCulture,
+                $"derived.diamond: {DiamondEvaluationsPerUpdate(100):F2} evaluations of D per update (glitch-free is 1)"));
         }
         if (!bounded)
         {
@@ -284,8 +308,8 @@ internal static class Program
         hub.Dispose();
     }
 
-    private static ComponentVM<int> Component(string name, MessageHub hub, int model) =>
-        ComponentVM<int>.Builder().Name(name).Services(hub, NullDispatcher.Instance).Model(model).Build();
+    private static ComponentVM<M> Component<M>(string name, MessageHub hub, M model) =>
+        ComponentVM<M>.Builder().Name(name).Services(hub, NullDispatcher.Instance).Model(model).Build();
 
     private static Case SendCase(int subscribers, int messages) => new(
         $"hub.send/subscribers={subscribers}",
@@ -357,35 +381,45 @@ internal static class Program
     }
 
     // Assignments come from a seeded generator, so every run assigns the same
-    // sequence and every assignment changes the model.
-    private static Case PropertyCase(int assignments, long seed) => new(
-        "property.set",
-        new JsonObject { ["assignments"] = assignments, ["subscribers"] = 1 },
-        assignments,
-        spin =>
-        {
-            var hub = new MessageHub();
-            var vm = Component("bench", hub, 0);
-            var next = Lcg(seed);
-            var values = new int[assignments];
-            for (var index = 0; index < assignments; index++) values[index] = index * 2 + (int)(next() % 2) + 1;
-            var subscriptions = Subscribe(hub, 1);
-            return new Round(
-                () =>
-                {
-                    foreach (var value in values)
+    // sequence and every assignment changes the model. With `idleComponents`,
+    // setup also creates that many view-models on the same hub, never
+    // constructed, so the case shows what idle view-models cost a send.
+    private static Case PropertyCase(int assignments, long seed, int idleComponents = 0)
+    {
+        var parameters = new JsonObject { ["assignments"] = assignments, ["subscribers"] = 1 };
+        if (idleComponents != 0) parameters["idle_components"] = idleComponents;
+        return new Case(
+            idleComponents == 0 ? "property.set" : $"property.set/idle_components={idleComponents}",
+            parameters,
+            assignments,
+            spin =>
+            {
+                var hub = new MessageHub();
+                var vm = Component("bench", hub, 0);
+                var idle = new ComponentVM<int>[idleComponents];
+                for (var index = 0; index < idleComponents; index++) idle[index] = Component($"idle{index}", hub, 0);
+                var next = Lcg(seed);
+                var values = new int[assignments];
+                for (var index = 0; index < assignments; index++) values[index] = index * 2 + (int)(next() % 2) + 1;
+                var subscriptions = Subscribe(hub, 1);
+                return new Round(
+                    () =>
                     {
-                        vm.Model = value;
-                        Spin(spin);
-                    }
-                },
-                () =>
-                {
-                    foreach (var subscription in subscriptions) subscription.Dispose();
-                    vm.Dispose();
-                    hub.Dispose();
-                });
-        });
+                        foreach (var value in values)
+                        {
+                            vm.Model = value;
+                            Spin(spin);
+                        }
+                    },
+                    () =>
+                    {
+                        foreach (var subscription in subscriptions) subscription.Dispose();
+                        vm.Dispose();
+                        foreach (var entry in idle) entry.Dispose();
+                        hub.Dispose();
+                    });
+            });
+    }
 
     // Creating and filling the list is the workload, so the list is created
     // inside the timed region.
@@ -568,6 +602,411 @@ internal static class Program
                     });
             });
     }
+
+    // ── Composite, derived and RTS cases ─────────────────────────────────────
+
+    /// <summary>
+    /// A constructed composite "army" on a hub with one subscriber, and
+    /// `children` constructed view-models with model i, each on its own hub.
+    /// The composite cases time adding them in order, or making a seeded pick
+    /// current.
+    /// </summary>
+    private sealed class Army
+    {
+        public Army(int children, bool addAll)
+        {
+            Hub = new MessageHub();
+            Subscriptions = Subscribe(Hub, 1);
+            Composite = CompositeVM<ComponentVM<int>>.Builder()
+                .Name("army")
+                .Services(Hub, NullDispatcher.Instance)
+                .Children(static () => [])
+                .Build();
+            Composite.Construct();
+            ChildHubs = new MessageHub[children];
+            Members = new ComponentVM<int>[children];
+            for (var index = 0; index < children; index++)
+            {
+                ChildHubs[index] = new MessageHub();
+                Members[index] = Component($"child{index}", ChildHubs[index], index);
+                Members[index].Construct();
+            }
+            if (addAll)
+            {
+                foreach (var child in Members) Composite.Add(child);
+            }
+        }
+
+        public MessageHub Hub { get; }
+        public IDisposable[] Subscriptions { get; }
+        public CompositeVM<ComponentVM<int>> Composite { get; }
+        public MessageHub[] ChildHubs { get; }
+        public ComponentVM<int>[] Members { get; }
+
+        // Disposes the composite, then the children (a second dispose is a
+        // no-op), their hubs, the subscription and the hub.
+        public void Teardown()
+        {
+            Composite.Dispose();
+            foreach (var child in Members) child.Dispose();
+            foreach (var childHub in ChildHubs) childHub.Dispose();
+            Release(Subscriptions, Hub);
+        }
+    }
+
+    // Adds `children` constructed view-models, in order, to a constructed
+    // composite. The size is not scaled by --quick.
+    private static Case CompositeAddCase(int children) => new(
+        $"composite.add/children={children}",
+        new JsonObject { ["children"] = children, ["subscribers"] = 1 },
+        children,
+        spin =>
+        {
+            var army = new Army(children, addAll: false);
+            return new Round(
+                () =>
+                {
+                    foreach (var child in army.Members)
+                    {
+                        army.Composite.Add(child);
+                        Spin(spin);
+                    }
+                },
+                army.Teardown);
+        });
+
+    // Makes `selections` seeded picks of the composite's members current.
+    private static Case CompositeSetCurrentCase(int children, int selections, long seed) => new(
+        $"composite.set_current/children={children}",
+        new JsonObject { ["children"] = children, ["selections"] = selections, ["subscribers"] = 1 },
+        selections,
+        spin =>
+        {
+            var army = new Army(children, addAll: true);
+            var next = Lcg(seed);
+            var picks = new ComponentVM<int>[selections];
+            for (var index = 0; index < selections; index++)
+            {
+                picks[index] = army.Members[(int)(next() % (uint)children)];
+            }
+            return new Round(
+                () =>
+                {
+                    foreach (var pick in picks)
+                    {
+                        army.Composite.Current = pick;
+                        Spin(spin);
+                    }
+                },
+                army.Teardown);
+        });
+
+    /// <summary>
+    /// A diamond: B and C derive from A, and D from B and C. Each write to A
+    /// reaches D through both B and C.
+    /// </summary>
+    private sealed class Diamond : IDisposable
+    {
+        public Diamond(Func<long, long, long> combine)
+        {
+            A = new BehaviorSubject<long>(0);
+            B = DerivedProperty.From(A, static x => x * 2);
+            C = DerivedProperty.From(A, static x => x + 1);
+            D = DerivedProperty.From(B.ValueChanged.StartWith(B.Value), C.ValueChanged.StartWith(C.Value), combine);
+        }
+
+        public BehaviorSubject<long> A { get; }
+        public DerivedProperty<long> B { get; }
+        public DerivedProperty<long> C { get; }
+        public DerivedProperty<long> D { get; }
+
+        public void Dispose()
+        {
+            D.Dispose();
+            B.Dispose();
+            C.Dispose();
+        }
+    }
+
+    // Writes 1 … updates to the diamond's source A.
+    private static Case DerivedDiamondCase(int updates) => new(
+        "derived.diamond",
+        new JsonObject { ["updates"] = updates },
+        updates,
+        spin =>
+        {
+            var diamond = new Diamond(static (b, c) => b + c);
+            return new Round(
+                () =>
+                {
+                    for (var value = 1L; value <= updates; value++)
+                    {
+                        diamond.A.OnNext(value);
+                        Spin(spin);
+                    }
+                },
+                diamond.Dispose);
+        });
+
+    // How often D is evaluated per write to A: 1 when the diamond is glitch-free.
+    // The harness reports it and never gates on it.
+    private static double DiamondEvaluationsPerUpdate(int updates)
+    {
+        var evaluations = 0;
+        var diamond = new Diamond((b, c) =>
+        {
+            evaluations++;
+            return b + c;
+        });
+        evaluations = 0;
+        for (var value = 1L; value <= updates; value++) diamond.A.OnNext(value);
+        var perUpdate = (double)evaluations / updates;
+        diamond.Dispose();
+        return perUpdate;
+    }
+
+    // The RTS world. Rows are value records, so a view-model compares an
+    // assigned row by value and an unchanged row publishes nothing.
+    private const int RtsStructures = 60;
+    private const int RtsProducing = 10;
+
+    private readonly record struct Unit(int X, int Y, byte Facing, ushort Hp);
+
+    private readonly record struct Structure(int X, int Y, ushort Hp, ushort Progress);
+
+    private readonly record struct Player(int Credits, int Power);
+
+    private sealed class RtsWorld
+    {
+        public RtsWorld(int units)
+        {
+            Units = new Unit[units];
+            for (var index = 0; index < units; index++)
+            {
+                Units[index] = new Unit(index % 128 * 32, index / 128 * 32, 0, 500);
+            }
+            Structures = new Structure[RtsStructures];
+            for (var index = 0; index < RtsStructures; index++) Structures[index] = new Structure(index * 64, 0, 1000, 0);
+            Player = new Player(5000, 100);
+        }
+
+        public Unit[] Units { get; }
+        public Structure[] Structures { get; }
+        public Player Player { get; set; }
+    }
+
+    private static Unit RtsStepUnit(Unit unit, int index, int tick)
+    {
+        var delta = (index + tick) % 2 == 0 ? 1 : -1;
+        return new Unit(
+            unit.X + delta,
+            unit.Y - delta,
+            (byte)((unit.Facing + 1) & 31),
+            (index + tick) % 10 == 0 ? (ushort)(unit.Hp - 1) : unit.Hp);
+    }
+
+    private static Structure RtsStepStructure(Structure structure) =>
+        structure with { Progress = (ushort)(structure.Progress + 1) };
+
+    private static Player RtsStepPlayer(Player player) => player with { Credits = player.Credits + 7 };
+
+    // One simulation tick: every unit moves and turns, one in ten loses a hit
+    // point, structures 0 to 9 advance, and the player earns 7 credits.
+    private static void RtsStep(RtsWorld world, int tick)
+    {
+        var units = world.Units;
+        for (var index = 0; index < units.Length; index++) units[index] = RtsStepUnit(units[index], index, tick);
+        var structures = world.Structures;
+        for (var index = 0; index < RtsProducing; index++) structures[index] = RtsStepStructure(structures[index]);
+        world.Player = RtsStepPlayer(world.Player);
+    }
+
+    /// <summary>The renderer's sprite list: unit rows, structure rows and the credits.</summary>
+    private sealed class RtsView(RtsWorld world)
+    {
+        public Unit[] Units { get; } = (Unit[])world.Units.Clone();
+        public Structure[] Structures { get; } = (Structure[])world.Structures.Clone();
+        public int Credits { get; set; } = world.Player.Credits;
+    }
+
+    private static JsonObject RtsParams(int units, int ticks) =>
+        new() { ["units"] = units, ["structures"] = RtsStructures, ["ticks"] = ticks };
+
+    // Control without VMx: step, then copy the changed rows into the view buffer.
+    private static Case RtsPlainCopyCase(int units, int ticks) => new(
+        $"rts.plain_copy/units={units}",
+        RtsParams(units, ticks),
+        ticks,
+        spin =>
+        {
+            var world = new RtsWorld(units);
+            var view = new RtsView(world);
+            return new Round(
+                () =>
+                {
+                    for (var tick = 1; tick <= ticks; tick++)
+                    {
+                        RtsStep(world, tick);
+                        world.Units.AsSpan().CopyTo(view.Units);
+                        world.Structures.AsSpan(0, RtsProducing).CopyTo(view.Structures);
+                        view.Credits = world.Player.Credits;
+                        Spin(spin);
+                    }
+                },
+                static () => { });
+        });
+
+    private enum RowKind
+    {
+        Unit,
+        Structure,
+        Player,
+    }
+
+    /// <summary>Which view buffer row a view-model's model goes to.</summary>
+    private readonly record struct Row(RowKind Kind, int Index);
+
+    // One ComponentVM per visible row on one hub. A hub subscriber copies each
+    // changed model into the view buffer; equal rows publish nothing. With every
+    // row visible this is design (a), with the first rows only design (b). Each
+    // tick steps the whole world.
+    private static Case RtsViewModelCase(
+        string family, int units, int ticks, int visibleUnits, int visibleStructures)
+    {
+        var unitViewModels = Math.Min(units, visibleUnits);
+        var parameters = RtsParams(units, ticks);
+        parameters["view_models"] = unitViewModels + visibleStructures + 1;
+        return new Case(
+            $"rts.{family}/units={units}",
+            parameters,
+            ticks,
+            spin =>
+            {
+                var world = new RtsWorld(units);
+                var view = new RtsView(world);
+                var hub = new MessageHub();
+                var unitVms = new ComponentVM<Unit>[unitViewModels];
+                for (var index = 0; index < unitViewModels; index++)
+                {
+                    unitVms[index] = Component($"unit{index}", hub, world.Units[index]);
+                }
+                var structureVms = new ComponentVM<Structure>[visibleStructures];
+                for (var index = 0; index < visibleStructures; index++)
+                {
+                    structureVms[index] = Component($"structure{index}", hub, world.Structures[index]);
+                }
+                var playerVm = Component("player", hub, world.Player);
+                var rows = new Dictionary<object, Row>(ReferenceEqualityComparer.Instance);
+                for (var index = 0; index < unitVms.Length; index++) rows[unitVms[index]] = new Row(RowKind.Unit, index);
+                for (var index = 0; index < structureVms.Length; index++)
+                {
+                    rows[structureVms[index]] = new Row(RowKind.Structure, index);
+                }
+                rows[playerVm] = new Row(RowKind.Player, 0);
+                foreach (var vm in unitVms) vm.Construct();
+                foreach (var vm in structureVms) vm.Construct();
+                playerVm.Construct();
+                var subscription = hub.Messages.Subscribe(message =>
+                {
+                    if (message is not IPropertyChangedMessage<object> { PropertyName: "Model" } changed) return;
+                    if (!rows.TryGetValue(changed.SenderObject, out var row)) return;
+                    switch (row.Kind)
+                    {
+                        case RowKind.Unit: view.Units[row.Index] = unitVms[row.Index].Model; break;
+                        case RowKind.Structure: view.Structures[row.Index] = structureVms[row.Index].Model; break;
+                        default: view.Credits = playerVm.Model.Credits; break;
+                    }
+                });
+                return new Round(
+                    () =>
+                    {
+                        for (var tick = 1; tick <= ticks; tick++)
+                        {
+                            RtsStep(world, tick);
+                            for (var index = 0; index < unitVms.Length; index++)
+                            {
+                                unitVms[index].Model = world.Units[index];
+                            }
+                            for (var index = 0; index < structureVms.Length; index++)
+                            {
+                                structureVms[index].Model = world.Structures[index];
+                            }
+                            playerVm.Model = world.Player;
+                            Spin(spin);
+                        }
+                    },
+                    () =>
+                    {
+                        subscription.Dispose();
+                        foreach (var vm in unitVms) vm.Dispose();
+                        foreach (var vm in structureVms) vm.Dispose();
+                        playerVm.Dispose();
+                        hub.Dispose();
+                    });
+            });
+    }
+
+    private static readonly PropertyChangedMessage<object> TickMessage =
+        PropertyChangedMessage<object>.Create(new object(), "world", "tick");
+
+    // Design (c): one pass steps the world and records the changed rows in a
+    // plain change set, one hub message tells the subscriber to apply it, and
+    // only the credits have a view-model, on its own hub.
+    private static Case RtsStoreChangeSetCase(int units, int ticks) => new(
+        $"rts.store_change_set/units={units}",
+        RtsParams(units, ticks),
+        ticks,
+        spin =>
+        {
+            var world = new RtsWorld(units);
+            var view = new RtsView(world);
+            var unitChanges = new List<(int Index, Unit Row)>(units);
+            var structureChanges = new List<(int Index, Structure Row)>(RtsProducing);
+            var hub = new MessageHub();
+            var subscription = hub.Messages.Subscribe(message =>
+            {
+                if (message is not IPropertyChangedMessage<object> { PropertyName: "tick" }) return;
+                foreach (var (index, row) in unitChanges) view.Units[index] = row;
+                foreach (var (index, row) in structureChanges) view.Structures[index] = row;
+            });
+            var creditsHub = new MessageHub();
+            var credits = Component("credits", creditsHub, world.Player);
+            credits.Construct();
+            return new Round(
+                () =>
+                {
+                    var unitRows = world.Units;
+                    var structures = world.Structures;
+                    for (var tick = 1; tick <= ticks; tick++)
+                    {
+                        unitChanges.Clear();
+                        structureChanges.Clear();
+                        for (var index = 0; index < unitRows.Length; index++)
+                        {
+                            var row = RtsStepUnit(unitRows[index], index, tick);
+                            unitRows[index] = row;
+                            unitChanges.Add((index, row));
+                        }
+                        for (var index = 0; index < RtsProducing; index++)
+                        {
+                            var row = RtsStepStructure(structures[index]);
+                            structures[index] = row;
+                            structureChanges.Add((index, row));
+                        }
+                        world.Player = RtsStepPlayer(world.Player);
+                        hub.Send(TickMessage);
+                        credits.Model = world.Player;
+                        Spin(spin);
+                    }
+                },
+                () =>
+                {
+                    subscription.Dispose();
+                    credits.Dispose();
+                    creditsHub.Dispose();
+                    hub.Dispose();
+                });
+        });
 
     // ── Method ───────────────────────────────────────────────────────────────
 
