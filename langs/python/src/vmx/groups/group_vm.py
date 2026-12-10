@@ -39,6 +39,7 @@ from vmx.components._container_helpers import (
     enter_batch,
     exit_batch,
     finish_add_start,
+    is_indexed_member,
     is_member,
     join_if_pending,
     maybe_auto_construct,
@@ -127,6 +128,10 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         # Fixed at build time: the destruct walk and dispose cascade order (ADR-0161).
         self._destruct_order: ChildOrder = destruct_order
         self._children: list[VM] = []
+        # The identity index of _children (#2503): each member, keyed by the id
+        # of its ownership identity. Every write to _children updates it under
+        # the membership gate (_index_add, _index_remove, _index_clear).
+        self._member_index: dict[int, VM] = {}
         self._children_factory: Callable[[], Iterable[VM]] | None = children_factory
         self._populated: bool = False
         # Collects the children population started constructing (see _on_construct).
@@ -193,7 +198,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
 
     def __contains__(self, item: object) -> bool:
         with self._membership_gate:
-            return any(child is item for child in self._children)
+            return is_indexed_member(self._member_index, item)
 
     @overload
     def __getitem__(self, index: int) -> VM: ...
@@ -226,6 +231,8 @@ class GroupVM(Generic[VM], _ComponentVMBase):
                 resolved_index = index + len(self._children) if index < 0 else index
                 old = self._children[index]
                 self._children[index] = value
+                self._index_remove(old)
+                self._index_add(value)
                 old._set_parent(None)
                 value._set_parent(parent)
                 record = self._attach_late_start_locked(value)
@@ -235,11 +242,13 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         except BaseException as original_error:
             compensation_error: BaseException | None = None
             with self._membership_gate:
-                if old is not None and any(child is value for child in self._children):
+                if old is not None and is_indexed_member(self._member_index, value):
                     actual_index = next(
                         i for i, child in enumerate(self._children) if child is value
                     )
                     self._children[actual_index] = old
+                    self._index_remove(value)
+                    self._index_add(old)
                     old._set_parent(parent)
                     value._set_parent(None)
                 self._late_starts.remove(value, record)
@@ -338,6 +347,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
                 elif index > len(self._children):
                     index = len(self._children)
                 self._children.insert(index, item)
+                self._index_add(item)
                 item._set_parent(parent)
                 attached = True
                 record = self._attach_late_start_locked(item)
@@ -347,8 +357,8 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         except BaseException as original_error:
             compensation_error: BaseException | None = None
             with self._membership_gate:
-                if attached and any(child is item for child in self._children):
-                    self._children.remove(item)
+                if attached and is_indexed_member(self._member_index, item):
+                    self._remove_member_locked(item)
                     item._set_parent(None)
                 self._late_starts.remove(item, record)
             compensation_error = compensate_auto_construct(item, original_status)
@@ -399,6 +409,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
                 self._require_transaction_can_continue_locked()
                 idx = len(self._children)
                 self._children.append(item)
+                self._index_add(item)
                 item._set_parent(parent)
                 attached = True
                 record = self._attach_late_start_locked(item)
@@ -408,8 +419,8 @@ class GroupVM(Generic[VM], _ComponentVMBase):
         except BaseException as original_error:
             compensation_error: BaseException | None = None
             with self._membership_gate:
-                if attached and any(child is item for child in self._children):
-                    self._children.remove(item)
+                if attached and is_indexed_member(self._member_index, item):
+                    self._remove_member_locked(item)
                     item._set_parent(None)
                 self._late_starts.remove(item, record)
             compensation_error = compensate_auto_construct(item, original_status)
@@ -500,6 +511,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
                     if child._parent is self._as_parent():
                         child._set_parent(None)
                 self._children.clear()
+                self._index_clear()
             if removed_any:
                 self._emit_collection_changed(CollectionChangedEvent(action="reset"))
             succeeded = True
@@ -522,7 +534,9 @@ class GroupVM(Generic[VM], _ComponentVMBase):
                     succeeded = True
                     return
                 item = self._children.pop(from_index)
+                self._index_remove(item)
                 self._children.insert(to_index, item)
+                self._index_add(item)
             self._emit_collection_changed(
                 CollectionChangedEvent(
                     action="move",
@@ -539,9 +553,30 @@ class GroupVM(Generic[VM], _ComponentVMBase):
     def _remove_at_locked(self, index: int) -> VM:
         item = self._children[index]
         del self._children[index]
+        self._index_remove(item)
         if item._parent is self._as_parent():
             item._set_parent(None)
         return item
+
+    # The identity index of _children (#2503). Callers hold the membership gate
+    # and call these right after the write to _children that each one mirrors.
+
+    def _index_add(self, child: VM) -> None:
+        self._member_index[id(child._ownership_identity)] = child
+
+    def _index_remove(self, child: VM) -> None:
+        key = id(child._ownership_identity)
+        if self._member_index.get(key) is child:
+            del self._member_index[key]
+
+    def _index_clear(self) -> None:
+        self._member_index.clear()
+
+    def _remove_member_locked(self, child: VM) -> None:
+        """Remove *child* by identity (``list.remove`` compares with ``==``)."""
+        position = next(i for i, member in enumerate(self._children) if member is child)
+        del self._children[position]
+        self._index_remove(child)
 
     # ── Batch + auto-construct (spec/07-group-vm.md §4, §5) ──
 
@@ -798,6 +833,7 @@ class GroupVM(Generic[VM], _ComponentVMBase):
                 self._require_transaction_can_continue_locked()
                 for child in children:
                     self._children.append(child)
+                    self._index_add(child)
                     child._set_parent(parent)
 
             # Make the entire factory snapshot visible before any child hook,
@@ -820,8 +856,8 @@ class GroupVM(Generic[VM], _ComponentVMBase):
                 list(zip(children, original_statuses, strict=False))
             ):
                 with self._membership_gate:
-                    if any(candidate is child for candidate in self._children):
-                        self._children.remove(child)
+                    if is_indexed_member(self._member_index, child):
+                        self._remove_member_locked(child)
                 # Detached first: a deferred compensation destructs only a
                 # child with no parent (ADR-0218 rule 7).
                 if child._parent is parent:
@@ -849,7 +885,10 @@ class GroupVM(Generic[VM], _ComponentVMBase):
                     raise population_error
 
             def publish_add(child: VM) -> None:
-                index = next(i for i, candidate in enumerate(self.snapshot()) if candidate is child)
+                with self._membership_gate:
+                    index = next(
+                        i for i, candidate in enumerate(self._children) if candidate is child
+                    )
                 self._emit_collection_changed(
                     CollectionChangedEvent(action="add", new_items=(child,), new_index=index)
                 )
@@ -966,8 +1005,7 @@ class _GroupParent(_ParentCompositeVM, Generic[VM]):
 
     def contains_child(self, vm: _ComponentVMBase) -> bool:
         with self._group._membership_gate:
-            identity = vm._ownership_identity
-            return any(child._ownership_identity is identity for child in self._group._children)
+            return id(vm._ownership_identity) in self._group._member_index
 
     def detach_for_transfer(self, vm: _ComponentVMBase) -> _ParentTransfer:
         with self._group._membership_gate:
@@ -979,6 +1017,7 @@ class _GroupParent(_ParentCompositeVM, Generic[VM]):
                 _leave_selection_scope()
                 raise RuntimeError("recorded parent does not contain child identity")
             child = self._group._children.pop(index)
+            self._group._index_remove(child)
 
         def commit() -> None:
             succeeded = False
@@ -997,6 +1036,7 @@ class _GroupParent(_ParentCompositeVM, Generic[VM]):
                         child._set_parent(None)
                         return
                     self._group._children.insert(min(index, len(self._group._children)), child)
+                    self._group._index_add(child)
                     child._set_parent(self)
             finally:
                 self._group._end_membership_transaction(propagate_dispose_failure=False)

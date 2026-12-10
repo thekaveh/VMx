@@ -12,7 +12,6 @@ import {
   attachChild,
   attachPopulation,
   MembershipTransaction,
-  removeAttached,
 } from "../components/membershipTransaction.js";
 import { disposeBestEffort } from "../components/disposal.js";
 import { emittedIndex } from "../collections/emittedIndex.js";
@@ -72,7 +71,16 @@ export class GroupVM<VM extends ComponentVMBase>
   readonly #autoConstructOnAdd: boolean;
   readonly #destructOrder: ChildOrder;
   readonly #childrenFactory: (() => Iterable<VM>) | null;
+  /**
+   * The ordered children. Write it only through the container's methods; a
+   * direct write skips the membership index (#2503).
+   */
   protected _children: VM[] = [];
+  /**
+   * Each member's ownership identity mapped to the member (#2503). It changes
+   * only with `_children`, under the same gate, so membership checks are O(1).
+   */
+  readonly #memberIndex = new Map<ComponentVMBase, VM>();
   #populated = false;
   /** Collects the children population started constructing (see `_onConstruct`). */
   #populationJoined: Set<ComponentVMBase> | null = null;
@@ -174,6 +182,7 @@ export class GroupVM<VM extends ComponentVMBase>
     }
     index = emittedIndex(index);
     this._children.splice(index, 1);
+    this.#indexRemove(item);
     if (item._parent === this.#groupParent) item._parent = null;
     this.#membership.publishAndEnd(() => {
       this._emitCollectionChanged(
@@ -197,12 +206,18 @@ export class GroupVM<VM extends ComponentVMBase>
       parent: this.#groupParent,
       place: (child) => {
         this._children[slot] = child;
+        this.#indexRemove(old);
+        this.#indexAdd(child);
         old._parent = null;
         child._parent = this.#groupParent;
       },
       unplace: (child) => {
         const actual = this._children.indexOf(child);
-        if (actual >= 0) this._children[actual] = old;
+        if (actual >= 0) {
+          this._children[actual] = old;
+          this.#indexRemove(child);
+          this.#indexAdd(old);
+        }
         old._parent = this.#groupParent;
         if (child._parent === this.#groupParent) child._parent = null;
       },
@@ -225,6 +240,7 @@ export class GroupVM<VM extends ComponentVMBase>
       if (child._parent === this.#groupParent) child._parent = null;
     }
     this._children = [];
+    this.#indexClear();
     this.#membership.publishAndEnd(() => {
       if (removedAny) {
         this._emitCollectionChanged(makeCollectionChangedEvent("reset"));
@@ -286,8 +302,7 @@ export class GroupVM<VM extends ComponentVMBase>
 
   /** @internal */
   _containsIdentity(vm: ComponentVMBase): boolean {
-    const identity = vm._ownershipIdentity;
-    return this._children.some((child) => child._ownershipIdentity === identity);
+    return this.#memberIndex.has(vm._ownershipIdentity);
   }
 
   /** @internal */
@@ -300,6 +315,7 @@ export class GroupVM<VM extends ComponentVMBase>
     }
     const child = this._children[index] as VM;
     this._children.splice(index, 1);
+    this.#indexRemove(child);
     return new ParentTransfer(
       () => {
         this.#membership.publishAndEnd(() => {
@@ -311,6 +327,7 @@ export class GroupVM<VM extends ComponentVMBase>
       () => {
         try {
           this._children.splice(Math.min(index, this._children.length), 0, child);
+          this.#indexAdd(child);
           child._parent = this.#groupParent;
         } finally {
           this.#membership.end(false);
@@ -326,9 +343,10 @@ export class GroupVM<VM extends ComponentVMBase>
       parent: this.#groupParent,
       place: (child) => {
         this._children.splice(index, 0, child);
+        this.#indexAdd(child);
         child._parent = this.#groupParent;
       },
-      unplace: (child) => removeAttached(this._children, child, this.#groupParent),
+      unplace: (child) => this.#unplace(child),
       autoConstruct: (child) => this._maybeAutoConstruct(child),
     });
     this.#membership.publishAndEnd(() => {
@@ -336,6 +354,34 @@ export class GroupVM<VM extends ComponentVMBase>
         makeCollectionChangedEvent("add", { newItems: [item], newIndex: index }),
       );
     }, commitError);
+  }
+
+  /** True when `vm` itself is a member, not a forwarding alias of one (#2503). */
+  #isMember(vm: ComponentVMBase): boolean {
+    return this.#memberIndex.get(vm._ownershipIdentity) === vm;
+  }
+
+  /** Index writes, made with each `_children` write (#2503). */
+  #indexAdd(child: VM): void {
+    this.#memberIndex.set(child._ownershipIdentity, child);
+  }
+
+  #indexRemove(child: VM): void {
+    this.#memberIndex.delete(child._ownershipIdentity);
+  }
+
+  #indexClear(): void {
+    this.#memberIndex.clear();
+  }
+
+  /** Reverses a `place` for an attached child: it leaves the list and the index. */
+  #unplace(child: VM): void {
+    const actual = this._children.lastIndexOf(child);
+    if (actual >= 0) {
+      this._children.splice(actual, 1);
+      this.#indexRemove(child);
+    }
+    if (child._parent === this.#groupParent) child._parent = null;
   }
 
   private _maybeAutoConstruct(child: VM): void {
@@ -377,7 +423,7 @@ export class GroupVM<VM extends ComponentVMBase>
       true,
       undefined,
       joined,
-      (child) => this._children.includes(child as VM),
+      (child) => this.#isMember(child),
     );
   }
 
@@ -433,9 +479,10 @@ export class GroupVM<VM extends ComponentVMBase>
       parent: this.#groupParent,
       place: (child) => {
         this._children.push(child);
+        this.#indexAdd(child);
         child._parent = this.#groupParent;
       },
-      unplace: (child) => removeAttached(this._children, child, this.#groupParent),
+      unplace: (child) => this.#unplace(child),
       autoConstruct: (child) => this._maybeAutoConstruct(child),
       join: (child) => this.#joinIfPending(child),
     });

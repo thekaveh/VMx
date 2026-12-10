@@ -33,6 +33,7 @@ mod conformance {
     mod container_disposal_wait_cycle;
     mod container_hook_disposal;
     mod container_members;
+    mod container_membership_index;
     mod cross_thread_membership;
     mod current_selector_live_membership;
     mod delayed_task;

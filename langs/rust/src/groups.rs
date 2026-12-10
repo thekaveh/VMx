@@ -12,7 +12,7 @@ use super::{
     ParentRegistration, ParentTransfer, RelayCommand, StartAttempt, ViewModelType, VmCollection,
     VmNode, VmxError, VmxResult,
 };
-use crate::collections::into_item;
+use crate::collections::{into_item, MemberList};
 use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
 use crate::selection_inputs::membership_section;
 use crate::{TreeNode, TreeNodeRef};
@@ -39,7 +39,7 @@ type ChildrenFactory<T> = Arc<dyn Fn() -> Vec<T> + Send + Sync>;
 pub struct GroupVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     core: ComponentCore<D>,
     commands: Arc<LazyCommands>,
-    items: ObservableList<T>,
+    items: MemberList<T>,
     ownership: ParentRegistration,
     auto_construct_on_add: Arc<Mutex<bool>>,
     /// The fixed order of the destruct and dispose walks (ADR-0161).
@@ -60,15 +60,17 @@ pub struct GroupVm<T: VmNode, D: Dispatcher = NullDispatcher> {
 /// construct need not hold the whole group (#750).
 fn construct_group<T: VmNode, D: Dispatcher>(
     core: &ComponentCore<D>,
-    items: &ObservableList<T>,
+    items: &MemberList<T>,
     late: &LateStarts,
     populate: impl FnOnce() -> VmxResult<()>,
 ) -> VmxResult<()> {
     core.transition_with(LifecycleOperation::Construct, || {
         populate()?;
         let members = items.clone();
+        let member_index = items.clone();
         core.construct_children(
             Arc::new(move || members.to_vec()),
+            Arc::new(move |child_id: usize| member_index.contains_id(child_id)),
             late.clone(),
             Box::new(|_| Ok(())),
         )
@@ -145,7 +147,8 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
         destruct_order: ChildOrder,
     ) -> Self {
         let core = ComponentCore::new(name, hub.clone(), dispatcher);
-        let items: ObservableList<T> = ObservableList::with_owner_name(core.id(), core.name(), hub);
+        let items: MemberList<T> =
+            MemberList::new(ObservableList::with_owner_name(core.id(), core.name(), hub));
         let dispose_requested = Arc::new(AtomicBool::new(false));
         let membership_gate = Arc::new(Mutex::new(()));
         let membership_transaction_active = Arc::new(AtomicBool::new(false));
@@ -158,7 +161,7 @@ impl<T: VmNode, D: Dispatcher> GroupVm<T, D> {
             },
             {
                 let items = items.clone();
-                move |child_id| items.position_where(|item| item.id() == child_id).is_some()
+                move |child_id| items.contains_id(child_id)
             },
             {
                 let items = items.clone();

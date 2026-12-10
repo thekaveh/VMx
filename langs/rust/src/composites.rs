@@ -14,7 +14,7 @@ use super::{
     ViewModelType, VmNode, VmxError, VmxResult,
 };
 use crate::aggregates::{dispose_unowned_candidates, PopulationCandidate};
-use crate::collections::into_item;
+use crate::collections::{into_item, MemberList};
 use crate::components::{BuilderLifecycleHook, ComponentCommands, LazyCommands};
 use crate::selection_inputs::membership_section;
 use crate::{Message, Subscription, ValueStream};
@@ -136,7 +136,7 @@ struct CurrentCommit<T: VmNode> {
 /// it holds the current-publication lease. It holds no core, so a construct
 /// walk that keeps it cannot keep the composite alive (#750).
 struct CompositeSelection<T: VmNode> {
-    items: ObservableList<T>,
+    items: MemberList<T>,
     current: Arc<Mutex<Option<T>>>,
     on_current_changed: Arc<Mutex<Option<CurrentChangedCallback<T>>>>,
     async_selection: Arc<Mutex<bool>>,
@@ -184,9 +184,7 @@ impl<T: VmNode> CompositeSelection<T> {
     /// Committed membership (spec/06 §4.3 rule 2). A `Disposed` child is
     /// not a member for selection (ADR-0189). Call under the gate.
     fn is_selectable_member_locked(&self, item: &T) -> bool {
-        self.items
-            .position_where(|candidate| same_node(candidate, item))
-            .is_some()
+        self.items.contains_id(item.id())
             && !lock(&self.uncommitted).staged.contains(&item.id())
             && item.status() != ConstructionStatus::Disposed
     }
@@ -468,9 +466,11 @@ impl<T: VmNode> CompositeConstruct<T> {
         core.transition_with(LifecycleOperation::Construct, || {
             populate()?;
             let members = self.selection.items.clone();
+            let member_index = members.clone();
             let late = self.late.clone();
             core.construct_children(
                 Arc::new(move || members.to_vec()),
+                Arc::new(move |child_id: usize| member_index.contains_id(child_id)),
                 late,
                 Box::new(move |core| {
                     // Clone in a `let` so the guard drops before the
@@ -568,7 +568,7 @@ pub trait SelectableVmCollection<T: VmNode>: VmCollection<T> {
 pub struct CompositeVm<T: VmNode, D: Dispatcher = NullDispatcher> {
     core: ComponentCore<D>,
     commands: Arc<LazyCommands>,
-    items: ObservableList<T>,
+    items: MemberList<T>,
     ownership: ParentRegistration,
     current: Arc<Mutex<Option<T>>>,
     auto_construct_on_add: Arc<Mutex<bool>>,
@@ -676,7 +676,8 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
         destruct_order: ChildOrder,
     ) -> Self {
         let core = ComponentCore::new(name, hub.clone(), dispatcher);
-        let items: ObservableList<T> = ObservableList::with_owner_name(core.id(), core.name(), hub);
+        let items: MemberList<T> =
+            MemberList::new(ObservableList::with_owner_name(core.id(), core.name(), hub));
         let current = Arc::new(Mutex::new(None));
         let async_selection = Arc::new(Mutex::new(false));
         let current_selector: Arc<Mutex<Option<CurrentSelector<T>>>> = Arc::new(Mutex::new(None));
@@ -704,7 +705,7 @@ impl<T: VmNode, D: Dispatcher> CompositeVm<T, D> {
             },
             {
                 let items = items.clone();
-                move |child_id| items.position_where(|item| item.id() == child_id).is_some()
+                move |child_id| items.contains_id(child_id)
             },
             {
                 let core = core.clone();

@@ -201,6 +201,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Changed
 
+- Container membership checks use an identity index (#2503).
+
 - The hub keeps one subscriber tuple that subscribe and unsubscribe replace, and a message's delivery reads it without a copy. `MessageHub.messages` is one cached observable, not a new one per read (#2499). Delivery order, detachment and the completion of late subscriptions (ADR-0310) are unchanged.
 
 - Internal: `RelayCommand` and `RelayCommandOf` share one private core for the trigger, notification, predicate and disposal code, and `AsyncRelayCommand` reuses the ADR-0191 trigger-log helper. No public member or log record changes (#1932).

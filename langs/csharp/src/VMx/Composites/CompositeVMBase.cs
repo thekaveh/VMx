@@ -31,6 +31,10 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
 
     // ── Children backing store ────────────────────────────────────────────────
     private readonly List<VM> _children = new();
+    // Membership index (#2503): one entry per child, keyed by its ownership
+    // identity. Written only with _children, under _membershipGate.
+    private readonly Dictionary<IComponentVM, VM> _memberIndex =
+        new(ComponentVMBase.ChildReferenceComparer.Instance);
 
     // ── Current selection ─────────────────────────────────────────────────────
     private VM? _current;
@@ -146,6 +150,8 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 // current here (COMP-006), and a rollback can always put
                 // it back (#1219).
                 old = _children[index];
+                IndexAdd(value);
+                IndexRemove(old);
                 _children[index] = value;
                 value.SetParent(this);
                 StageAdmissionLocked(value);
@@ -174,10 +180,12 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
             var rollbackFailures = new List<Exception>();
             lock (_membershipGate)
             {
-                if (old is not null && _children.Any(child => ReferenceEquals(child, value)))
+                if (old is not null && IsIndexedMemberLocked(value))
                 {
                     var actualIndex = _children.FindIndex(
                         child => ReferenceEquals(child, value));
+                    IndexAdd(old);
+                    IndexRemove(value);
                     _children[actualIndex] = old;
                     value.SetParent(null);
                 }
@@ -334,8 +342,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     {
         var identity = vm.GetOwnershipIdentity();
         lock (_membershipGate)
-            return _children.Any(child =>
-                ReferenceEquals(child.GetOwnershipIdentity(), identity));
+            return HasIdentityLocked(identity);
     }
 
     ParentTransferToken IParentCompositeVM.DetachForTransfer(IComponentVM vm)
@@ -360,6 +367,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
             child = typed;
             wasCurrent = ReferenceEquals(_current, child);
             _children.RemoveAt(index);
+            IndexRemove(child);
             // The detach is staged until the transfer commits or rolls back
             // (spec/06 §4.3 rule 4).
             _transactionStaged = true;
@@ -394,6 +402,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                             child.SetParent(null);
                             return;
                         }
+                        IndexAdd(child);
                         _children.Insert(Math.Min(index, _children.Count), child);
                         child.SetParent(this);
                     }
@@ -484,6 +493,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
             lock (_membershipGate)
             {
                 EnsureTransactionCanContinueLocked();
+                IndexAdd(item);
                 _children.Add(item);
                 item.SetParent(this);
                 idx = _children.Count - 1;
@@ -505,6 +515,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 if (attachedIndex >= 0)
                 {
                     _children.RemoveAt(attachedIndex);
+                    IndexRemove(item);
                     item.SetParent(null);
                 }
                 _pendingAdmission = null;
@@ -605,6 +616,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 EnsureTransactionCanContinueLocked();
                 if (index < 0 || index > _children.Count)
                     throw new ArgumentOutOfRangeException(nameof(index));
+                IndexAdd(item);
                 _children.Insert(index, item);
                 item.SetParent(this);
                 attached = true;
@@ -625,6 +637,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 if (attachedIndex >= 0)
                 {
                     _children.RemoveAt(attachedIndex);
+                    IndexRemove(item);
                     item.SetParent(null);
                 }
                 _pendingAdmission = null;
@@ -754,6 +767,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                         if (ReferenceEquals(child.GetParent(), this))
                             child.SetParent(null);
                     _children.Clear();
+                    IndexClear();
                 }
                 if (previous is not null)
                     previousFlagChanged = previous.CommitIsCurrent(false);
@@ -869,7 +883,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     // ── IList<VM>: query ──────────────────────────────────────────────────────
 
     /// <inheritdoc/>
-    public bool Contains(VM item) => IndexOfIdentity(item) >= 0;
+    public bool Contains(VM item) => IsMember(item);
 
     /// <inheritdoc/>
     public int IndexOf(VM item) => IndexOfIdentity(item);
@@ -944,7 +958,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// <summary>Whether <paramref name="child"/> is a member now (the construct walk's check).</summary>
     private bool IsMember(IComponentVM child)
     {
-        lock (_membershipGate) return _children.Exists(candidate => ReferenceEquals(candidate, child));
+        lock (_membershipGate) return IsIndexedMemberLocked(child);
     }
 
     /// <summary>Constructs all current children sequentially.</summary>
@@ -1014,6 +1028,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 EnsureTransactionCanContinueLocked();
                 foreach (var child in candidates)
                 {
+                    IndexAdd(child);
                     _children.Add(child);
                     child.SetParent(this);
                 }
@@ -1049,7 +1064,11 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 lock (_membershipGate)
                 {
                     var attached = _children.FindIndex(item => ReferenceEquals(item, child));
-                    if (attached >= 0) _children.RemoveAt(attached);
+                    if (attached >= 0)
+                    {
+                        _children.RemoveAt(attached);
+                        IndexRemove(child);
+                    }
                 }
                 var originalStatus = originalStatuses[candidateIndex];
                 // Detached first: a deferred compensation destructs only a
@@ -1084,8 +1103,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 onCommitted?.Invoke();
                 foreach (var child in candidates)
                 {
-                    var index = Snapshot().ToList().FindIndex(
-                        candidate => ReferenceEquals(candidate, child));
+                    var index = IndexOfIdentity(child);
                     if (index >= 0)
                         RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
                             NotifyCollectionChangedAction.Add, child, index));
@@ -1342,7 +1360,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
         => value.Status != ConstructionStatus.Disposed &&
             !ReferenceEquals(value, _pendingAdmission) &&
             (_stagedPopulation is not { } staged || !Array.Exists(staged, child => ReferenceEquals(child, value))) &&
-            _children.Any(child => ReferenceEquals(child, value));
+            IsIndexedMemberLocked(value);
 
     /// <summary>The caller owns this composite's uncommitted transaction (rule 4).</summary>
     private bool CallerOwnsUncommittedTransactionLocked()
@@ -1570,10 +1588,41 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
             return _children.FindIndex(candidate => ReferenceEquals(candidate, item));
     }
 
+    // ── Membership index (#2503) ──────────────────────────────────────────────
+    // Every write to _children calls one of these under _membershipGate, in the
+    // same locked section. An add indexes the child before the list changes, so
+    // a refused duplicate key leaves the list unchanged.
+
+    private void IndexAdd(VM child) => _memberIndex.Add(child.GetOwnershipIdentity(), child);
+
+    // Removes only this child's own entry, never another member's.
+    private void IndexRemove(VM child)
+    {
+        var identity = child.GetOwnershipIdentity();
+        if (_memberIndex.TryGetValue(identity, out var stored) && ReferenceEquals(stored, child))
+            _memberIndex.Remove(identity);
+    }
+
+    private void IndexClear() => _memberIndex.Clear();
+
+    // Whether a member has this ownership identity.
+    private bool HasIdentityLocked(IComponentVM? identity)
+        => identity is not null && _memberIndex.ContainsKey(identity);
+
+    // Whether this exact VM is a member: its identity finds the entry, and the
+    // entry is this VM (the reference check of the list scan it replaces).
+    private bool IsIndexedMemberLocked(IComponentVM? child)
+    {
+        if (child is null) return false;
+        var identity = child.GetOwnershipIdentity();
+        return _memberIndex.TryGetValue(identity, out var stored) && ReferenceEquals(stored, child);
+    }
+
     private (VM Item, bool WasCurrent) RemoveAtLocked(int index)
     {
         var item = _children[index];
         _children.RemoveAt(index);
+        IndexRemove(item);
         if (ReferenceEquals(item.GetParent(), this)) item.SetParent(null);
         var wasCurrent = ReferenceEquals(_current, item);
         if (wasCurrent) _current = null;

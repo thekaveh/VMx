@@ -32,6 +32,7 @@ from vmx.components._container_helpers import (
     enter_batch,
     exit_batch,
     finish_add_start,
+    is_indexed_member,
     is_member,
     join_if_pending,
     maybe_auto_construct,
@@ -129,6 +130,10 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         # Fixed at build time: the destruct walk and dispose cascade order (ADR-0161).
         self._destruct_order: ChildOrder = destruct_order
         self._children: list[VM] = []
+        # The identity index of _children (#2503): each member, keyed by the id
+        # of its ownership identity. Every write to _children updates it under
+        # the membership gate (_index_add, _index_remove, _index_clear).
+        self._member_index: dict[int, VM] = {}
         self._current: VM | None = None
         self._collection_changed_subject: Subject[CollectionChangedEvent] = FanOutSubject()
         self._populated: bool = False
@@ -242,8 +247,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def contains_child(self, vm: _ComponentVMBase) -> bool:
         with self._membership_gate:
-            identity = vm._ownership_identity
-            return any(child._ownership_identity is identity for child in self._children)
+            return id(vm._ownership_identity) in self._member_index
 
     def detach_for_transfer(self, vm: _ComponentVMBase) -> _ParentTransfer:
         with self._membership_gate:
@@ -255,6 +259,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 _leave_selection_scope()
                 raise RuntimeError("recorded parent does not contain child identity")
             child = self._children.pop(index)
+            self._index_remove(child)
             was_current = self._current is child
             # The detach is staged until the transfer commits or rolls back
             # (spec/06 §4.3 rule 4).
@@ -291,6 +296,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                         child._set_parent(None)
                         return
                     self._children.insert(min(index, len(self._children)), child)
+                    self._index_add(child)
                     child._set_parent(self)
             finally:
                 self._end_membership_transaction(propagate_dispose_failure=False)
@@ -414,7 +420,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def __contains__(self, item: object) -> bool:
         with self._membership_gate:
-            return any(child is item for child in self._children)
+            return is_indexed_member(self._member_index, item)
 
     @overload
     def __getitem__(self, index: int) -> VM: ...
@@ -450,6 +456,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 # (COMP-006), and a rollback can always put it back (#1219).
                 old = self._children[index]
                 self._children[index] = value
+                self._index_remove(old)
+                self._index_add(value)
                 value._set_parent(self)
                 self._stage_admission_locked(value)
                 record = self._attach_late_start_locked(value)
@@ -459,11 +467,13 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         except BaseException as original_error:
             compensation_error: BaseException | None = None
             with self._membership_gate:
-                if old is not None and any(child is value for child in self._children):
+                if old is not None and is_indexed_member(self._member_index, value):
                     actual_index = next(
                         i for i, child in enumerate(self._children) if child is value
                     )
                     self._children[actual_index] = old
+                    self._index_remove(value)
+                    self._index_add(old)
                     value._set_parent(None)
                 self._pending_admission = None
                 self._late_starts.remove(value, record)
@@ -553,6 +563,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 elif index > len(self._children):
                     index = len(self._children)
                 self._children.insert(index, item)
+                self._index_add(item)
                 item._set_parent(self)
                 attached = True
                 self._stage_admission_locked(item)
@@ -563,8 +574,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         except BaseException as original_error:
             compensation_error: BaseException | None = None
             with self._membership_gate:
-                if attached and any(child is item for child in self._children):
-                    self._children.remove(item)
+                if attached and is_indexed_member(self._member_index, item):
+                    self._remove_member_locked(item)
                     item._set_parent(None)
                 self._pending_admission = None
                 self._late_starts.remove(item, record)
@@ -616,6 +627,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             with self._membership_gate:
                 self._require_transaction_can_continue_locked()
                 self._children.append(item)
+                self._index_add(item)
                 item._set_parent(self)
                 idx = len(self._children) - 1
                 attached = True
@@ -627,8 +639,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         except BaseException as original_error:
             compensation_error: BaseException | None = None
             with self._membership_gate:
-                if attached and any(child is item for child in self._children):
-                    self._children.remove(item)
+                if attached and is_indexed_member(self._member_index, item):
+                    self._remove_member_locked(item)
                     item._set_parent(None)
                 self._pending_admission = None
                 self._late_starts.remove(item, record)
@@ -723,6 +735,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                         if child._parent is self:
                             child._set_parent(None)
                     self._children.clear()
+                    self._index_clear()
                 if previous is not None:
                     previous_flag_changed = previous._commit_is_current(False)
 
@@ -762,7 +775,9 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                     succeeded = True
                     return
                 item = self._children.pop(from_index)
+                self._index_remove(item)
                 self._children.insert(to_index, item)
+                self._index_add(item)
             self._emit_collection_changed(
                 CollectionChangedEvent(
                     action="move",
@@ -828,12 +843,33 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
     def _remove_at_locked(self, index: int) -> tuple[VM, bool]:
         item = self._children[index]
         del self._children[index]
+        self._index_remove(item)
         if item._parent is self:
             item._set_parent(None)
         was_current = self._current is item
         if was_current:
             self._current = None
         return item, was_current
+
+    # The identity index of _children (#2503). Callers hold the membership gate
+    # and call these right after the write to _children that each one mirrors.
+
+    def _index_add(self, child: VM) -> None:
+        self._member_index[id(child._ownership_identity)] = child
+
+    def _index_remove(self, child: VM) -> None:
+        key = id(child._ownership_identity)
+        if self._member_index.get(key) is child:
+            del self._member_index[key]
+
+    def _index_clear(self) -> None:
+        self._member_index.clear()
+
+    def _remove_member_locked(self, child: VM) -> None:
+        """Remove *child* by identity (``list.remove`` compares with ``==``)."""
+        position = next(i for i, member in enumerate(self._children) if member is child)
+        del self._children[position]
+        self._index_remove(child)
 
     # ── Batch + auto-construct (spec/06-composite-vm.md §4.1, §5.1) ──
 
@@ -1170,6 +1206,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 self._require_transaction_can_continue_locked()
                 for child in candidates:
                     self._children.append(child)
+                    self._index_add(child)
                     child._set_parent(parent)
                 self._staged_population = tuple(candidates)
                 self._transaction_staged = True
@@ -1195,8 +1232,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 list(zip(candidates, original_statuses, strict=False))
             ):
                 with self._membership_gate:
-                    if any(candidate is child for candidate in self._children):
-                        self._children.remove(child)
+                    if is_indexed_member(self._member_index, child):
+                        self._remove_member_locked(child)
                 # Detached first: a deferred compensation destructs only a
                 # child with no parent (ADR-0218 rule 7).
                 if child._parent is parent:
@@ -1229,10 +1266,11 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                     raise population_error
 
             def publish_add(child: VM) -> None:
-                index = next(
-                    (i for i, candidate in enumerate(self.snapshot()) if candidate is child),
-                    -1,
-                )
+                with self._membership_gate:
+                    index = next(
+                        (i for i, candidate in enumerate(self._children) if candidate is child),
+                        -1,
+                    )
                 if index >= 0:
                     self._emit_collection_changed(
                         CollectionChangedEvent(
@@ -1291,7 +1329,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         return (
             value is not self._pending_admission
             and (staged is None or not any(child is value for child in staged))
-            and any(child is value for child in self._children)
+            and is_indexed_member(self._member_index, value)
         )
 
     def _caller_owns_uncommitted_transaction_locked(self) -> bool:
