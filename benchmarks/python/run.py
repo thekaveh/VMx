@@ -24,14 +24,20 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from reactivex import operators as ops
+from reactivex.subject import BehaviorSubject
+
 import vmx
 from vmx import (
     ComponentVMOf,
+    CompositeVM,
     HierarchicalVM,
     MessageHub,
     NullDispatcher,
     ObservableList,
     PropertyChangedMessage,
+    from_one,
+    from_two,
 )
 from vmx.tree import walk
 
@@ -170,17 +176,31 @@ def batch_case(batch_size: int, messages: int) -> Case:
     return Case(case_id, params, batches * batch_size, setup, run, release)
 
 
-def property_case(assignments: int, seed: int) -> Case:
-    case_id = "property.set"
+def property_case(assignments: int, seed: int, idle_components: int = 0) -> Case:
+    """Assign ``assignments`` seeded models to one view-model.
+
+    With ``idle_components``, setup also creates that many view-models on the same
+    hub, never constructed, so the case shows what idle view-models cost a send.
+    """
+    case_id = (
+        "property.set"
+        if idle_components == 0
+        else f"property.set/idle_components={idle_components}"
+    )
 
     def setup() -> dict[str, Any]:
         hub: MessageHub[Any] = MessageHub()
         vm = ComponentVMOf.create(name="bench", model=0, hub=hub, dispatcher=NullDispatcher())
+        idle = [
+            ComponentVMOf.create(name=f"idle{index}", model=0, hub=hub, dispatcher=NullDispatcher())
+            for index in range(idle_components)
+        ]
         next_value = lcg(seed)
         values = [index * 2 + next_value() % 2 + 1 for index in range(assignments)]
         return {
             "hub": hub,
             "vm": vm,
+            "idle": idle,
             "values": values,
             "subscriptions": subscribe(hub, 1),
             "spin": spinner(case_id),
@@ -192,9 +212,15 @@ def property_case(assignments: int, seed: int) -> Case:
             vm.model = value
             spin()
 
-    return Case(
-        case_id, {"assignments": assignments, "subscribers": 1}, assignments, setup, run, release
-    )
+    def teardown(state: dict[str, Any]) -> None:
+        for vm in state["idle"]:
+            vm.dispose()
+        release(state)
+
+    params: dict[str, Any] = {"assignments": assignments, "subscribers": 1}
+    if idle_components:
+        params["idle_components"] = idle_components
+    return Case(case_id, params, assignments, setup, run, teardown)
 
 
 def collection_case(operation: str, length: int, total_ops: int) -> Case:
@@ -453,6 +479,395 @@ def hierarchical_attach_many_case(order: str, nodes: int, chains: int) -> Case:
     return Case(case_id, params, nodes, setup, run, teardown)
 
 
+def composite_setup(case_id: str, children: int, with_members: bool) -> dict[str, Any]:
+    """A constructed composite ``army`` on a hub with one subscriber, and ``children``
+    constructed view-models with model ``i``, each on its own hub.
+    """
+    hub: MessageHub[Any] = MessageHub()
+    subscriptions = subscribe(hub, 1)
+    army: CompositeVM[Any] = CompositeVM.create(
+        name="army", hub=hub, dispatcher=NullDispatcher(), children=lambda: ()
+    )
+    army.construct()
+    hubs: list[MessageHub[Any]] = [MessageHub() for _ in range(children)]
+    members = []
+    for index, child_hub in enumerate(hubs):
+        child = ComponentVMOf.create(
+            name=f"child{index}", model=index, hub=child_hub, dispatcher=NullDispatcher()
+        )
+        child.construct()
+        members.append(child)
+    if with_members:
+        for child in members:
+            army.add(child)
+    return {
+        "hub": hub,
+        "subscriptions": subscriptions,
+        "army": army,
+        "hubs": hubs,
+        "members": members,
+        "spin": spinner(case_id),
+    }
+
+
+def composite_teardown(state: dict[str, Any]) -> None:
+    """Dispose the composite, the children (a second dispose is a no-op), their hubs,
+    the subscription and the hub.
+    """
+    state["army"].dispose()
+    for child in state["members"]:
+        child.dispose()
+    for child_hub in state["hubs"]:
+        child_hub.dispose()
+    release(state)
+
+
+def composite_add_case(children: int) -> Case:
+    """Add ``children`` constructed view-models to a constructed composite, in order."""
+    case_id = f"composite.add/children={children}"
+
+    def run(state: dict[str, Any]) -> None:
+        army, spin = state["army"], state["spin"]
+        for child in state["members"]:
+            army.add(child)
+            spin()
+
+    return Case(
+        case_id,
+        {"children": children, "subscribers": 1},
+        children,
+        lambda: composite_setup(case_id, children, False),
+        run,
+        composite_teardown,
+    )
+
+
+def composite_set_current_case(children: int, selections: int, seed: int) -> Case:
+    """Make ``selections`` seeded picks current on a composite of ``children`` members."""
+    case_id = f"composite.set_current/children={children}"
+
+    def setup() -> dict[str, Any]:
+        state = composite_setup(case_id, children, True)
+        next_value = lcg(seed)
+        members = state["members"]
+        state["picks"] = [members[next_value() % children] for _ in range(selections)]
+        return state
+
+    def run(state: dict[str, Any]) -> None:
+        army, spin = state["army"], state["spin"]
+        for pick in state["picks"]:
+            army.current = pick
+            spin()
+
+    params = {"children": children, "selections": selections, "subscribers": 1}
+    return Case(case_id, params, selections, setup, run, composite_teardown)
+
+
+def diamond(combine: Callable[[int, int], int] = lambda b, c: b + c) -> dict[str, Any]:
+    """B and C derive from A, and D from B and C: each write to A reaches D twice."""
+    a: BehaviorSubject[int] = BehaviorSubject(0)
+    b = from_one(a, lambda x: x * 2)
+    c = from_one(a, lambda x: x + 1)
+    d = from_two(
+        b.value_changed.pipe(ops.start_with(b.value)),
+        c.value_changed.pipe(ops.start_with(c.value)),
+        combine,
+    )
+    return {"a": a, "b": b, "c": c, "d": d}
+
+
+def dispose_diamond(state: dict[str, Any]) -> None:
+    state["d"].dispose()
+    state["b"].dispose()
+    state["c"].dispose()
+
+
+def derived_diamond_case(updates: int) -> Case:
+    """Write ``1 … updates`` to the diamond's source A."""
+    case_id = "derived.diamond"
+
+    def setup() -> dict[str, Any]:
+        return {**diamond(), "spin": spinner(case_id)}
+
+    def run(state: dict[str, Any]) -> None:
+        on_next, spin = state["a"].on_next, state["spin"]
+        for value in range(1, updates + 1):
+            on_next(value)
+            spin()
+
+    return Case(case_id, {"updates": updates}, updates, setup, run, dispose_diamond)
+
+
+def diamond_evaluations_per_update(updates: int) -> float:
+    """How often D is evaluated per write to A: 1 when the diamond is glitch-free."""
+    evaluations = 0
+
+    def combine(b: int, c: int) -> int:
+        nonlocal evaluations
+        evaluations += 1
+        return b + c
+
+    graph = diamond(combine)
+    evaluations = 0
+    for value in range(1, updates + 1):
+        graph["a"].on_next(value)
+    per_update = evaluations / updates
+    dispose_diamond(graph)
+    return per_update
+
+
+# The RTS world. A unit row is (x, y, facing, hp), a structure (x, y, hp, progress),
+# the player (credits, power). Rows are tuples, replaced when they change.
+RTS_STRUCTURES = 60
+RTS_PRODUCING = 10
+Row = tuple[int, int, int, int]
+
+
+class RtsWorld:
+    __slots__ = ("player", "structures", "units")
+
+    def __init__(self, units: int) -> None:
+        self.units: list[Row] = [
+            ((index % 128) * 32, (index // 128) * 32, 0, 500) for index in range(units)
+        ]
+        self.structures: list[Row] = [(index * 64, 0, 1000, 0) for index in range(RTS_STRUCTURES)]
+        self.player: tuple[int, int] = (5000, 100)
+
+
+class RtsView:
+    """The renderer's sprite list: unit rows, structure rows and the credits."""
+
+    __slots__ = ("credits", "structures", "units")
+
+    def __init__(self, world: RtsWorld) -> None:
+        self.units = list(world.units)
+        self.structures = list(world.structures)
+        self.credits = world.player[0]
+
+
+def rts_step(world: RtsWorld, tick: int) -> None:
+    """One simulation tick: every unit moves and turns, one in ten loses a hit point,
+    structures 0 to 9 advance, and the player earns 7 credits.
+    """
+    units = world.units
+    for index, (x, y, facing, hp) in enumerate(units):
+        delta = 1 if (index + tick) % 2 == 0 else -1
+        units[index] = (
+            x + delta,
+            y - delta,
+            (facing + 1) & 31,
+            hp - 1 if (index + tick) % 10 == 0 else hp,
+        )
+    structures = world.structures
+    for index in range(RTS_PRODUCING):
+        x, y, hp, progress = structures[index]
+        structures[index] = (x, y, hp, progress + 1)
+    credits, power = world.player
+    world.player = (credits + 7, power)
+
+
+def rts_plain_copy_case(units: int, ticks: int) -> Case:
+    """Control without VMx: step, then copy the changed rows into the view buffer."""
+    case_id = f"rts.plain_copy/units={units}"
+
+    def setup() -> dict[str, Any]:
+        world = RtsWorld(units)
+        return {"world": world, "view": RtsView(world), "spin": spinner(case_id)}
+
+    def run(state: dict[str, Any]) -> None:
+        world, view, spin = state["world"], state["view"], state["spin"]
+        for tick in range(1, ticks + 1):
+            rts_step(world, tick)
+            view.units[:] = world.units
+            view.structures[:RTS_PRODUCING] = world.structures[:RTS_PRODUCING]
+            view.credits = world.player[0]
+            spin()
+
+    params = {"units": units, "structures": RTS_STRUCTURES, "ticks": ticks}
+    return Case(case_id, params, ticks, setup, run)
+
+
+UNIT, STRUCTURE, PLAYER = 0, 1, 2
+
+
+def rts_view_model_case(
+    family: str, units: int, ticks: int, visible_units: int, visible_structures: int
+) -> Case:
+    """One ComponentVMOf per visible row on one hub. A hub subscriber copies each changed
+    model into the view buffer; equal rows publish nothing. With every row visible this
+    is design (a), with the first rows only design (b). The tick steps the whole world.
+    """
+    case_id = f"rts.{family}/units={units}"
+    unit_view_models = min(units, visible_units)
+
+    def setup() -> dict[str, Any]:
+        world = RtsWorld(units)
+        view = RtsView(world)
+        hub: MessageHub[Any] = MessageHub()
+        dispatcher = NullDispatcher()
+
+        def make(name: str, model: Any) -> ComponentVMOf[Any]:
+            return ComponentVMOf.create(name=name, model=model, hub=hub, dispatcher=dispatcher)
+
+        unit_vms = [make(f"unit{index}", world.units[index]) for index in range(unit_view_models)]
+        structure_vms = [
+            make(f"structure{index}", world.structures[index])
+            for index in range(visible_structures)
+        ]
+        player_vm = make("player", world.player)
+        rows: dict[int, tuple[int, int]] = {}
+        for index, vm in enumerate(unit_vms):
+            rows[id(vm)] = (UNIT, index)
+        for index, vm in enumerate(structure_vms):
+            rows[id(vm)] = (STRUCTURE, index)
+        rows[id(player_vm)] = (PLAYER, 0)
+        vms = [*unit_vms, *structure_vms, player_vm]
+        for vm in vms:
+            vm.construct()
+
+        def on_message(message: Any) -> None:
+            if not isinstance(message, PropertyChangedMessage) or message.property_name != "model":
+                return
+            row = rows.get(id(message.sender))
+            if row is None:
+                return
+            kind, index = row
+            if kind == UNIT:
+                view.units[index] = message.sender.model
+            elif kind == STRUCTURE:
+                view.structures[index] = message.sender.model
+            else:
+                view.credits = message.sender.model[0]
+
+        return {
+            "world": world,
+            "view": view,
+            "hub": hub,
+            "unit_vms": unit_vms,
+            "structure_vms": structure_vms,
+            "player_vm": player_vm,
+            "vms": vms,
+            "subscriptions": [hub.messages.subscribe(on_message)],
+            "spin": spinner(case_id),
+        }
+
+    def run(state: dict[str, Any]) -> None:
+        world, spin = state["world"], state["spin"]
+        unit_vms, structure_vms, player_vm = (
+            state["unit_vms"],
+            state["structure_vms"],
+            state["player_vm"],
+        )
+        for tick in range(1, ticks + 1):
+            rts_step(world, tick)
+            unit_rows = world.units
+            for index, vm in enumerate(unit_vms):
+                vm.model = unit_rows[index]
+            structure_rows = world.structures
+            for index, vm in enumerate(structure_vms):
+                vm.model = structure_rows[index]
+            player_vm.model = world.player
+            spin()
+
+    def teardown(state: dict[str, Any]) -> None:
+        for subscription in state["subscriptions"]:
+            subscription.dispose()
+        for vm in state["vms"]:
+            vm.dispose()
+        state["hub"].dispose()
+
+    params = {
+        "units": units,
+        "structures": RTS_STRUCTURES,
+        "ticks": ticks,
+        "view_models": unit_view_models + visible_structures + 1,
+    }
+    return Case(case_id, params, ticks, setup, run, teardown)
+
+
+TICK = PropertyChangedMessage(SENDER, "world", "tick")
+
+
+def rts_store_change_set_case(units: int, ticks: int) -> Case:
+    """Design (c): one pass steps the world and records the changed rows in a plain
+    change set, one hub message tells the subscriber to apply it, and only the credits
+    have a view-model, on its own hub.
+    """
+    case_id = f"rts.store_change_set/units={units}"
+
+    def setup() -> dict[str, Any]:
+        world = RtsWorld(units)
+        view = RtsView(world)
+        unit_changes: list[tuple[int, Row]] = []
+        structure_changes: list[tuple[int, Row]] = []
+        hub: MessageHub[Any] = MessageHub()
+
+        def on_message(message: Any) -> None:
+            if not isinstance(message, PropertyChangedMessage) or message.property_name != "tick":
+                return
+            unit_rows, structure_rows = view.units, view.structures
+            for index, row in unit_changes:
+                unit_rows[index] = row
+            for index, row in structure_changes:
+                structure_rows[index] = row
+
+        subscription = hub.messages.subscribe(on_message)
+        credits_hub: MessageHub[Any] = MessageHub()
+        credits = ComponentVMOf.create(
+            name="credits", model=world.player, hub=credits_hub, dispatcher=NullDispatcher()
+        )
+        credits.construct()
+        return {
+            "world": world,
+            "view": view,
+            "unit_changes": unit_changes,
+            "structure_changes": structure_changes,
+            "hub": hub,
+            "subscriptions": [subscription],
+            "credits_hub": credits_hub,
+            "credits": credits,
+            "spin": spinner(case_id),
+        }
+
+    def run(state: dict[str, Any]) -> None:
+        world, hub, credits, spin = state["world"], state["hub"], state["credits"], state["spin"]
+        unit_changes, structure_changes = state["unit_changes"], state["structure_changes"]
+        unit_rows, structure_rows = world.units, world.structures
+        for tick in range(1, ticks + 1):
+            unit_changes.clear()
+            structure_changes.clear()
+            for index, (x, y, facing, hp) in enumerate(unit_rows):
+                delta = 1 if (index + tick) % 2 == 0 else -1
+                row = (
+                    x + delta,
+                    y - delta,
+                    (facing + 1) & 31,
+                    hp - 1 if (index + tick) % 10 == 0 else hp,
+                )
+                unit_rows[index] = row
+                unit_changes.append((index, row))
+            for index in range(RTS_PRODUCING):
+                x, y, hp, progress = structure_rows[index]
+                row = (x, y, hp, progress + 1)
+                structure_rows[index] = row
+                structure_changes.append((index, row))
+            player_credits, power = world.player
+            world.player = (player_credits + 7, power)
+            hub.send(TICK)
+            credits.model = world.player
+            spin()
+
+    def teardown(state: dict[str, Any]) -> None:
+        for subscription in state["subscriptions"]:
+            subscription.dispose()
+        state["credits"].dispose()
+        state["credits_hub"].dispose()
+        state["hub"].dispose()
+
+    params = {"units": units, "structures": RTS_STRUCTURES, "ticks": ticks}
+    return Case(case_id, params, ticks, setup, run, teardown)
+
+
 def measure(case: Case) -> float:
     state = case.setup()
     gc.collect()
@@ -571,6 +986,7 @@ def main() -> int:
         batch_case(100, size(20_000)),
         batch_case(1000, size(20_000)),
         property_case(size(20_000), options.seed),
+        property_case(size(20_000), options.seed, 1_000),
         collection_case("push", 1_000, size(100_000)),
         collection_case("push", 10_000, size(100_000)),
         collection_case("push", 100_000, size(100_000)),
@@ -586,6 +1002,19 @@ def main() -> int:
         hierarchical_build_case(10_000, 100),
         hierarchical_attach_many_case("parents_first", 10_000, 100),
         hierarchical_attach_many_case("children_first", 10_000, 100),
+        composite_add_case(1_000),
+        composite_add_case(5_000),
+        composite_set_current_case(1_000, size(500), options.seed),
+        composite_set_current_case(5_000, size(500), options.seed),
+        derived_diamond_case(size(20_000)),
+        rts_plain_copy_case(2_000, size(100)),
+        rts_plain_copy_case(10_000, size(100)),
+        rts_view_model_case("vm_per_entity", 2_000, size(3), 2_000, RTS_STRUCTURES),
+        rts_view_model_case("vm_per_entity", 10_000, size(3), 10_000, RTS_STRUCTURES),
+        rts_view_model_case("visible_vms", 2_000, size(100), 200, 20),
+        rts_view_model_case("visible_vms", 10_000, size(100), 200, 20),
+        rts_store_change_set_case(2_000, size(100)),
+        rts_store_change_set_case(10_000, size(100)),
     ]
     unknown = sorted(set(SLOWDOWN) - {case.id for case in cases})
     if unknown:
@@ -654,6 +1083,12 @@ def main() -> int:
     for entry in report["cases"]:
         print(
             f"{entry['id']:<36} {entry['median']:>10.1f} ns/op  ±{entry['rel_mad'] * 100:.1f}%",
+            file=sys.stderr,
+        )
+    if any(case.id == "derived.diamond" for case in cases):
+        print(
+            f"derived.diamond: {diamond_evaluations_per_update(100):.2f}"
+            " evaluations of D per update (glitch-free is 1)",
             file=sys.stderr,
         )
     if probe.get("bounded") is False:
