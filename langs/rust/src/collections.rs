@@ -4,9 +4,9 @@
 
 use super::{
     catch_unwind, lock, resume_unwind, thread, Arc, AssertUnwindSafe, AtomicBool, BTreeMap,
-    CollectionChangeAction, CollectionChangedMessage, Condvar, Hash, HashMap, Message, MessageHub,
-    Mutex, Ordering, PropertyChangedMessage, PropertyChangedStream, ThreadId, VecDeque, VmxError,
-    VmxResult,
+    CollectionChangeAction, CollectionChangedMessage, Condvar, Hash, HashMap, HashSet, Message,
+    MessageHub, Mutex, Ordering, PropertyChangedMessage, PropertyChangedStream, ThreadId, VecDeque,
+    VmNode, VmxError, VmxResult,
 };
 use crate::clone_locked;
 use crate::sync_support::wait_for_owner;
@@ -2196,6 +2196,150 @@ impl<T: Clone + Send + 'static> IntoIterator for &ObservableList<T> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.to_vec().into_iter()
+    }
+}
+
+/// The children of a container with their identity index (#2503). `list`
+/// holds the children in order. `ids` holds the `id()` of each child in
+/// `list`, so a membership check is a key lookup instead of a scan.
+///
+/// A write changes `ids` right after it changes `list`. The container makes
+/// that write under its membership gate, so every check made under the gate
+/// sees the list and the index agree. `ids` is a leaf lock: nothing is called
+/// while it is held. The duplicate check of an add runs before the gate, under
+/// the child's ownership claim, so it reads the index without the gate. The
+/// claim keeps two adds of one child apart until the add commits or rolls back.
+#[derive(Clone)]
+pub(crate) struct MemberList<T: VmNode> {
+    list: ObservableList<T>,
+    ids: Arc<Mutex<HashSet<usize>>>,
+}
+
+impl<T: VmNode> MemberList<T> {
+    /// Wraps `list`, indexing the children it already holds.
+    pub(crate) fn new(list: ObservableList<T>) -> Self {
+        let ids: HashSet<usize> = list.handles().iter().map(|item| item.id()).collect();
+        Self {
+            list,
+            ids: Arc::new(Mutex::new(ids)),
+        }
+    }
+
+    /// Reports whether a child with `id` is in the list, as a key lookup.
+    pub(crate) fn contains_id(&self, id: usize) -> bool {
+        lock(&self.ids).contains(&id)
+    }
+
+    /// Inserts `item` at `index` and indexes it (see
+    /// [`ObservableList::insert_silent`]).
+    pub(crate) fn insert_silent(&self, index: usize, item: T) -> VmxResult<()> {
+        let id = item.id();
+        self.list.insert_silent(index, item)?;
+        lock(&self.ids).insert(id);
+        Ok(())
+    }
+
+    /// Removes the child at `index`, unindexes it, and returns its handle.
+    pub(crate) fn remove_at_handle(&self, index: usize) -> Option<Arc<T>> {
+        let removed = self.list.remove_at_handle(index)?;
+        let id = removed.id();
+        lock(&self.ids).remove(&id);
+        Some(removed)
+    }
+
+    /// Replaces the child at `index`, swaps its index entry, and returns the
+    /// old handle.
+    pub(crate) fn replace_handle(&self, index: usize, item: T) -> VmxResult<Arc<T>> {
+        let new_id = item.id();
+        let old = self.list.replace_handle(index, item)?;
+        let old_id = old.id();
+        let mut ids = lock(&self.ids);
+        ids.remove(&old_id);
+        ids.insert(new_id);
+        Ok(old)
+    }
+
+    /// Empties the list, clears the index, and returns the removed children.
+    pub(crate) fn take_silent(&self) -> Items<T> {
+        let taken = self.list.take_silent();
+        lock(&self.ids).clear();
+        taken
+    }
+
+    pub(crate) fn to_vec(&self) -> Vec<T> {
+        self.list.to_vec()
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<T> {
+        self.list.get(index)
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    pub(crate) fn position_where(&self, predicate: impl FnMut(&T) -> bool) -> Option<usize> {
+        self.list.position_where(predicate)
+    }
+
+    pub(crate) fn find_where(&self, predicate: impl FnMut(&T) -> bool) -> Option<T> {
+        self.list.find_where(predicate)
+    }
+
+    pub(crate) fn handles(&self) -> Vec<Arc<T>> {
+        self.list.handles()
+    }
+
+    pub(crate) fn reader(&self) -> impl Fn() -> Vec<T> + Send + Sync + 'static {
+        self.list.reader()
+    }
+
+    pub(crate) fn local_changes(&self) -> MessageHub {
+        self.list.local_changes()
+    }
+
+    pub(crate) fn close_publication(&self) {
+        self.list.close_publication();
+    }
+
+    pub(crate) fn close_hub_publication(&self) {
+        self.list.close_hub_publication();
+    }
+
+    pub(crate) fn move_item_silent(&self, from_index: usize, to_index: usize) -> VmxResult<bool> {
+        self.list.move_item_silent(from_index, to_index)
+    }
+
+    pub(crate) fn publish_add(&self, index: usize) {
+        self.list.publish_add(index);
+    }
+
+    pub(crate) fn publish_remove(&self, index: usize) {
+        self.list.publish_remove(index);
+    }
+
+    pub(crate) fn publish_replace(&self, index: usize) {
+        self.list.publish_replace(index);
+    }
+
+    pub(crate) fn publish_move(&self, from_index: usize, to_index: usize) {
+        self.list.publish_move(from_index, to_index);
+    }
+
+    pub(crate) fn publish_reset(&self) {
+        self.list.publish_reset();
+    }
+
+    pub(crate) fn batch_update_publishing<F, P>(&self, action: F, publish_reset: P)
+    where
+        F: FnOnce(),
+        P: FnOnce(BatchReset<T>),
+    {
+        self.list.batch_update_publishing(action, publish_reset);
     }
 }
 

@@ -1566,10 +1566,14 @@ impl<D: Dispatcher> ComponentCore<D> {
     /// A failed add undoes its attach before its attempt ends. The walk
     /// counts members only (ADR-0186): it skips a child that is no longer a
     /// member when its turn comes, and ignores the settle result of a child
-    /// that stopped being a member while the walk waited on it.
+    /// that stopped being a member while the walk waited on it. `is_member`
+    /// answers each membership check from the container's identity index
+    /// (#2503), so a check copies no child list. `members` copies the list for
+    /// the snapshot and for each late scan, not once per child.
     pub(crate) fn construct_children<N: VmNode>(
         &self,
         members: Arc<dyn Fn() -> Vec<N> + Send + Sync>,
+        is_member: MemberCheck,
         late: LateStarts,
         then: WalkThen<D>,
     ) -> VmxResult<()> {
@@ -1579,10 +1583,9 @@ impl<D: Dispatcher> ComponentCore<D> {
         let walk = Arc::new(late.begin_walk(generation));
         let member: MemberCheck = {
             let gate = Arc::clone(&late.gate);
-            let members = Arc::clone(&members);
             Arc::new(move |child_id| {
                 let _gate = lock(&gate);
-                members().iter().any(|child| child.id() == child_id)
+                is_member(child_id)
             })
         };
         let snapshot = members();
