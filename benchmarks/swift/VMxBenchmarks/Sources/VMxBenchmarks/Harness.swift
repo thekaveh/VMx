@@ -162,6 +162,7 @@ enum Harness {
             batchCase(batchSize: 100, messages: size(100_000)),
             batchCase(batchSize: 1000, messages: size(100_000)),
             propertyCase(assignments: size(100_000), seed: options.seed),
+            propertyCase(assignments: size(100_000), seed: options.seed, idleComponents: 1_000),
             collectionCase(operation: "push", length: 1_000, totalOps: size(100_000)),
             collectionCase(operation: "push", length: 10_000, totalOps: size(100_000)),
             collectionCase(operation: "push", length: 100_000, totalOps: size(100_000)),
@@ -173,6 +174,25 @@ enum Harness {
             hierarchicalBuildCase(nodes: 10_000, chains: 100),
             hierarchicalAttachManyCase(order: "parents_first", nodes: 10_000, chains: 100),
             hierarchicalAttachManyCase(order: "children_first", nodes: 10_000, chains: 100),
+            compositeAddCase(children: 1_000),
+            compositeAddCase(children: 5_000),
+            compositeSetCurrentCase(children: 1_000, selections: size(500), seed: options.seed),
+            compositeSetCurrentCase(children: 5_000, selections: size(500), seed: options.seed),
+            derivedDiamondCase(updates: size(100_000)),
+            rtsPlainCopyCase(units: 2_000, ticks: size(100)),
+            rtsPlainCopyCase(units: 10_000, ticks: size(100)),
+            rtsViewModelCase(
+                family: "vm_per_entity", units: 2_000, ticks: size(3),
+                visibleUnits: 2_000, visibleStructures: rtsStructures),
+            rtsViewModelCase(
+                family: "vm_per_entity", units: 10_000, ticks: size(3),
+                visibleUnits: 10_000, visibleStructures: rtsStructures),
+            rtsViewModelCase(
+                family: "visible_vms", units: 2_000, ticks: size(100), visibleUnits: 200, visibleStructures: 20),
+            rtsViewModelCase(
+                family: "visible_vms", units: 10_000, ticks: size(100), visibleUnits: 200, visibleStructures: 20),
+            rtsStoreChangeSetCase(units: 2_000, ticks: size(100)),
+            rtsStoreChangeSetCase(units: 10_000, ticks: size(100)),
         ]
         let unknownSlowdown = slowdown.keys.filter { id in !allCases.contains { $0.id == id } }.sorted()
         if !unknownSlowdown.isEmpty {
@@ -185,6 +205,7 @@ enum Harness {
         }
 
         let probe: [(String, JSON)]
+        let diamondRatio: Double?
         do {
             // Round r starts at case r mod n and continues through the list.
             for round in 0..<(options.warmup + options.rounds) {
@@ -197,6 +218,8 @@ enum Harness {
             probe = options.only == nil
                 ? try lifecycleMemoryProbe(batches: 6, cyclesPerBatch: options.quick ? 1_000 : 20_000)
                 : [("skipped", .string("--only"))]
+            // Printed after the case lines; the value never changes the exit status.
+            diamondRatio = cases.contains { $0.id == "derived.diamond" } ? try diamondEvaluationsPerUpdate(100) : nil
         } catch {
             printError("error: \(error)")
             return 1
@@ -221,6 +244,10 @@ enum Harness {
             let stats = Stats(entry.samples)
             let padded = entry.id.padding(toLength: Swift.max(36, entry.id.count), withPad: " ", startingAt: 0)
             printError(String(format: "%@ %10.1f ns/op  ±%.1f%%", padded, stats.median, stats.relMad * 100))
+        }
+        if let diamondRatio {
+            printError(String(
+                format: "derived.diamond: %.2f evaluations of D per update (glitch-free is 1)", diamondRatio))
         }
         if !bounded {
             printError("lifecycle.memory probe exceeded its bound")
