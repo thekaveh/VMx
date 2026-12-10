@@ -118,8 +118,8 @@ fn select_component_sets_current_and_child_current_flag() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert!(changes.contains(&(composite.id(), "current".to_string())));
-    assert!(changes.contains(&(item.id(), "is_current".to_string())));
+    assert!(changes.contains(&(composite.id(), "current".into())));
+    assert!(changes.contains(&(item.id(), "is_current".into())));
 }
 
 /// COMP-004 — Construct waits until all children reach Constructed

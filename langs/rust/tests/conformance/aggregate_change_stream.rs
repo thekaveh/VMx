@@ -191,7 +191,7 @@ impl TestSource {
     fn pulse(&self) {
         self.membership.send(Message::Custom {
             sender_id: 0,
-            sender_name: "TestSource".to_string(),
+            sender_name: "TestSource".into(),
             name: "membership".to_string(),
         });
     }
@@ -994,8 +994,8 @@ fn aggregate_disposal_ownership_and_normal_adapters_are_bounded() {
     assert_eq!(*locked(&group_pulses), 1);
     shared_hub.send(Message::CollectionChanged(vmx::CollectionChangedMessage {
         sender_id: usize::MAX,
-        sender_name: "unrelated".to_string(),
-        property_name: "items".to_string(),
+        sender_name: "unrelated".into(),
+        property_name: "items".into(),
         action: vmx::CollectionChangeAction::Reset,
         old_index: None,
         new_index: None,
@@ -1239,7 +1239,7 @@ impl LockingSource {
     fn pulse(&self) {
         self.membership.send(Message::Custom {
             sender_id: 0,
-            sender_name: "LockingSource".to_string(),
+            sender_name: "LockingSource".into(),
             name: "membership".to_string(),
         });
     }

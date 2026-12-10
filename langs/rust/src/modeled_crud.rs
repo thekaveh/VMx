@@ -415,7 +415,7 @@ mod tests {
         let after_dispose = update_changes.messages().len();
         trigger.send(Message::Custom {
             sender_id: 0,
-            sender_name: "selection".to_string(),
+            sender_name: "selection".into(),
             name: "current_changed".to_string(),
         });
         assert_eq!(
@@ -459,7 +459,7 @@ mod tests {
         for sent in 1..=2 {
             trigger.send(Message::Custom {
                 sender_id: 0,
-                sender_name: "selection".to_string(),
+                sender_name: "selection".into(),
                 name: "current_changed".to_string(),
             });
             assert_eq!(changed(&update_changes), sent);

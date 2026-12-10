@@ -18,7 +18,7 @@ const DEFAULT_DEBOUNCE: Duration = Duration::from_secs(1);
 fn filtered_message() -> Message {
     Message::Custom {
         sender_id: 0,
-        sender_name: "SearchableState".to_string(),
+        sender_name: "SearchableState".into(),
         name: "filtered".to_string(),
     }
 }

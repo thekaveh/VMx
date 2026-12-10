@@ -96,7 +96,7 @@ fn composite_command_propagates_inner_can_execute_changed() {
     assert_eq!(fired.load(Ordering::SeqCst), 0);
     trigger.send(Message::Custom {
         sender_id: 0,
-        sender_name: "trigger".to_string(),
+        sender_name: "trigger".into(),
         name: "fire".to_string(),
     });
 
@@ -432,7 +432,7 @@ fn confirmation_decorator_disposal_stops_in_flight_and_late_emissions() {
     execution.join().unwrap();
     errors.send(vmx::Message::Custom {
         sender_id: 0,
-        sender_name: "test".to_string(),
+        sender_name: "test".into(),
         name: "late".to_string(),
     });
     confirming.execute();
@@ -1052,7 +1052,7 @@ fn trait_eligibility_matches_inherent_before_during_and_after_execution() {
     });
     AsyncRelayCommand::can_execute_changed(command).send(Message::Custom {
         sender_id: 0,
-        sender_name: "test".to_string(),
+        sender_name: "test".into(),
         name: "identity-probe".to_string(),
     });
     probe.recv_timeout(SIGNAL_TIMEOUT).unwrap();

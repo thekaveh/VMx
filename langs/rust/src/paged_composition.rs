@@ -99,8 +99,8 @@ impl<T> PagerCore<T> {
             }
             let change = PropertyChangedMessage {
                 sender_id: self.id,
-                sender_name: "PagedComposition".to_string(),
-                property_name: (*name).to_string(),
+                sender_name: "PagedComposition".into(),
+                property_name: (*name).to_string().into(),
             };
             let feeds_commands = *name == CURRENT_PAGE_INDEX || *name == PAGE_COUNT;
             self.hub.send(Message::PropertyChanged(change.clone()));

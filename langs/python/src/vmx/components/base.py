@@ -760,21 +760,18 @@ class _ComponentVMBase(ABC):
                 return
             self._active_property_notifications += 1
         first_error: BaseException | None = None
-
-        def attempt(action: Callable[[], None]) -> None:
-            nonlocal first_error
-            try:
-                action()
-            except BaseException as error:
-                if first_error is None:
-                    first_error = error
-
-        attempt(
-            lambda: self._hub.send(PropertyChangedMessage.create(self, self._name, property_name))
-        )
+        try:
+            self._hub.send(PropertyChangedMessage.create(self, self._name, property_name))
+        except BaseException as error:
+            if first_error is None:
+                first_error = error
         # This call was admitted before disposal. Its local half must still run
         # if a hub observer disposes the VM re-entrantly.
-        attempt(lambda: self._property_changed_subject.on_next(property_name))
+        try:
+            self._property_changed_subject.on_next(property_name)
+        except BaseException as error:
+            if first_error is None:
+                first_error = error
         with self._lifecycle_lock:
             self._active_property_notifications -= 1
             if (
@@ -782,8 +779,15 @@ class _ComponentVMBase(ABC):
                 and self._property_notification_teardown_pending
             ):
                 self._property_notification_teardown_pending = False
-                attempt(self._property_changed_subject.on_completed)
-                attempt(self._property_changed_subject.dispose)
+                for step in (
+                    self._property_changed_subject.on_completed,
+                    self._property_changed_subject.dispose,
+                ):
+                    try:
+                        step()
+                    except BaseException as error:
+                        if first_error is None:
+                            first_error = error
         if first_error is not None:
             raise first_error
 

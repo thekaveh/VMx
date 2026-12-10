@@ -28,7 +28,7 @@ fn disposed_order(recorder: &MessageRecorder) -> Vec<String> {
             Message::ConstructionStatusChanged(change)
                 if change.status == ConstructionStatus::Disposed =>
             {
-                Some(change.sender_name)
+                Some(change.sender_name.to_string())
             }
             _ => None,
         })

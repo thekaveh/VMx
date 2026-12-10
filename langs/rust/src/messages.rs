@@ -2,6 +2,8 @@
 //!
 //! Spec: `spec/03-messages.md`.
 
+use std::borrow::Cow;
+
 use super::{
     catch_unwind, thread, Arc, AssertUnwindSafe, AtomicBool, BTreeMap, Condvar, HashSet, Mutex,
     MutexGuard, Ordering, ThreadId, VecDeque, Weak,
@@ -58,9 +60,9 @@ pub struct CollectionChangedMessage {
     /// Human-readable identity of the publishing owner. A `CompositeVm` or
     /// `GroupVm` message carries the container's `name()`. A plain collection
     /// or dictionary message carries its type name (ADR-0194).
-    pub sender_name: String,
+    pub sender_name: Arc<str>,
     /// Logical collection property name.
-    pub property_name: String,
+    pub property_name: Cow<'static, str>,
     /// Kind of mutation.
     pub action: CollectionChangeAction,
     /// Previous index when relevant to the mutation.
@@ -75,9 +77,9 @@ pub struct PropertyChangedMessage {
     /// Identity of the publishing owner.
     pub sender_id: usize,
     /// Human-readable identity of the publishing owner.
-    pub sender_name: String,
+    pub sender_name: Arc<str>,
     /// Flavor-idiomatic property name.
-    pub property_name: String,
+    pub property_name: Cow<'static, str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,7 +88,7 @@ pub struct ConstructionStatusChangedMessage {
     /// Identity of the publishing view model.
     pub sender_id: usize,
     /// Human-readable identity of the publishing view model.
-    pub sender_name: String,
+    pub sender_name: Arc<str>,
     /// Newly observable lifecycle status.
     pub status: ConstructionStatus,
 }
@@ -108,7 +110,7 @@ pub struct TreeStructureChangedMessage {
     /// Identity of the publishing tree node.
     pub sender_id: usize,
     /// Human-readable identity of the publishing tree node.
-    pub sender_name: String,
+    pub sender_name: Arc<str>,
     /// Kind of structural mutation.
     pub change: TreeStructureChange,
     /// Identity of the child that was added, removed, or reparented.
@@ -123,7 +125,7 @@ pub struct FormRevertedMessage {
     /// Identity of the publishing form.
     pub sender_id: usize,
     /// Human-readable identity of the publishing form.
-    pub sender_name: String,
+    pub sender_name: Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,7 +146,7 @@ pub enum Message {
         /// Identity of the publishing owner.
         sender_id: usize,
         /// Human-readable identity of the publishing owner.
-        sender_name: String,
+        sender_name: Arc<str>,
         /// Application-defined message name.
         name: String,
     },

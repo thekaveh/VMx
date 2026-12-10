@@ -217,8 +217,8 @@ fn publish_pager_changes(hub: &MessageHub, id: usize, reset: bool, commit: &Toke
     if reset {
         hub.send(Message::CollectionChanged(CollectionChangedMessage {
             sender_id: id,
-            sender_name: "TokenPagedComposition".to_string(),
-            property_name: "items".to_string(),
+            sender_name: "TokenPagedComposition".into(),
+            property_name: "items".into(),
             action: CollectionChangeAction::Reset,
             old_index: None,
             new_index: None,
@@ -230,8 +230,8 @@ fn publish_pager_changes(hub: &MessageHub, id: usize, reset: bool, commit: &Toke
     for property_name in ["items", "current_token", "has_more"] {
         hub.send(Message::PropertyChanged(PropertyChangedMessage {
             sender_id: id,
-            sender_name: "TokenPagedComposition".to_string(),
-            property_name: property_name.to_string(),
+            sender_name: "TokenPagedComposition".into(),
+            property_name: property_name.into(),
         }));
         if !commit.is_allowed() {
             return;

@@ -113,12 +113,12 @@ fn relay_command_trigger_setter_is_additive() {
 
     trigger_a.send(Message::Custom {
         sender_id: 0,
-        sender_name: "trigger_a".to_string(),
+        sender_name: "trigger_a".into(),
         name: "a".to_string(),
     });
     trigger_b.send(Message::Custom {
         sender_id: 0,
-        sender_name: "trigger_b".to_string(),
+        sender_name: "trigger_b".into(),
         name: "b".to_string(),
     });
 
@@ -315,7 +315,7 @@ fn destruct_walk(hub: &MessageHub, destruct: impl FnOnce()) -> Vec<String> {
             Message::ConstructionStatusChanged(change)
                 if change.status == vmx::ConstructionStatus::Destructed =>
             {
-                Some(change.sender_name)
+                Some(change.sender_name.to_string())
             }
             _ => None,
         })

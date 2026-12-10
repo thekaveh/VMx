@@ -182,7 +182,7 @@ fn revert_publishes_form_reverted_and_model_changed() {
         unexpected => panic!("expected a model PropertyChanged, got {unexpected:?}"),
     };
     assert_eq!(reverted_sender, changed_sender);
-    assert_eq!(reverted_name, "form");
+    assert_eq!(&*reverted_name, "form");
     assert_eq!(changed_name, reverted_name);
     assert_ne!(reverted_sender, other_sender);
 }
@@ -207,12 +207,12 @@ fn builder_form_revert_names_both_messages_form_vm() {
     let messages = &recorder.messages()[start..];
     assert_eq!(messages.len(), 2);
     match &messages[0] {
-        Message::FormReverted(reverted) => assert_eq!(reverted.sender_name, "FormVm"),
+        Message::FormReverted(reverted) => assert_eq!(&*reverted.sender_name, "FormVm"),
         unexpected => panic!("expected FormReverted, got {unexpected:?}"),
     }
     match &messages[1] {
         Message::PropertyChanged(change) if change.property_name == "model" => {
-            assert_eq!(change.sender_name, "FormVm");
+            assert_eq!(&*change.sender_name, "FormVm");
         }
         unexpected => panic!("expected a model PropertyChanged, got {unexpected:?}"),
     }
@@ -362,7 +362,7 @@ fn builder_defaults_are_applied() {
     form.set_model(2);
     hub.send(Message::Custom {
         sender_id: 0,
-        sender_name: "probe".to_string(),
+        sender_name: "probe".into(),
         name: "probe".to_string(),
     });
     assert_eq!(received.load(Ordering::SeqCst), 0);
@@ -454,7 +454,7 @@ fn form_dispose_closes_commands_and_owned_channels() {
     for hub in [approve_changed, deny_changed] {
         hub.send(Message::Custom {
             sender_id: 0,
-            sender_name: "command".to_string(),
+            sender_name: "command".into(),
             name: "late-command-change".to_string(),
         });
     }

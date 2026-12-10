@@ -114,7 +114,7 @@ fn sender_names(hub: &MessageHub, sender: usize) -> (Arc<Mutex<Vec<String>>>, Su
     let subscription = hub.subscribe(move |message| {
         if let Message::CollectionChanged(change) = message {
             if change.sender_id == sender {
-                sink.lock().unwrap().push(change.sender_name.clone());
+                sink.lock().unwrap().push(change.sender_name.to_string());
             }
         }
     });

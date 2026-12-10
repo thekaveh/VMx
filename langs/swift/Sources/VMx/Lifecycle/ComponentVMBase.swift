@@ -348,16 +348,16 @@ final class VMxConcurrentSubject<Output, Failure: Error>: Subject {
 
     public func send(_ value: Output) {
         lock.lock()
-        let snapshot = entries.map(\.entry)
+        let snapshot = entries
         let isFinished = finished
         lock.unlock()
         if isFinished { return }
-        for entry in snapshot where claimDemand(entry) {
+        for item in snapshot where claimDemand(item.entry) {
             // No lock is held while the subscriber runs.
-            let more = entry.receiveValue(value)
+            let more = item.entry.receiveValue(value)
             if more > .none {
                 lock.lock()
-                if !entry.cancelled { entry.demand += more }
+                if !item.entry.cancelled { item.entry.demand += more }
                 lock.unlock()
             }
         }

@@ -533,8 +533,8 @@ where
     ) {
         admission.enqueue(Message::CollectionChanged(CollectionChangedMessage {
             sender_id: self.owner_id,
-            sender_name: "ServicedObservableCollection".to_string(),
-            property_name: "items".to_string(),
+            sender_name: "ServicedObservableCollection".into(),
+            property_name: "items".into(),
             action,
             old_index,
             new_index,
@@ -1142,8 +1142,8 @@ where
     ) {
         admission.enqueue(Message::CollectionChanged(CollectionChangedMessage {
             sender_id: self.owner_id,
-            sender_name: "KeyedServicedObservableCollection".to_string(),
-            property_name: "items".to_string(),
+            sender_name: "KeyedServicedObservableCollection".into(),
+            property_name: "items".into(),
             action,
             old_index,
             new_index,
@@ -2150,8 +2150,8 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     ) {
         let message = Message::CollectionChanged(CollectionChangedMessage {
             sender_id: self.owner_id,
-            sender_name: self.owner_name.to_string(),
-            property_name: "items".to_string(),
+            sender_name: self.owner_name.clone(),
+            property_name: "items".into(),
             action,
             old_index,
             new_index,
@@ -2175,8 +2175,8 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             if let Some(hub) = &self.hub {
                 hub.send(Message::PropertyChanged(PropertyChangedMessage {
                     sender_id: self.owner_id,
-                    sender_name: self.owner_name.to_string(),
-                    property_name: "Count".to_string(),
+                    sender_name: self.owner_name.clone(),
+                    property_name: "Count".into(),
                 }));
             }
         }
@@ -2614,8 +2614,8 @@ where
         self.hub
             .send(Message::CollectionChanged(CollectionChangedMessage {
                 sender_id: self.owner_id,
-                sender_name: "ObservableDictionary".to_string(),
-                property_name: "items".to_string(),
+                sender_name: "ObservableDictionary".into(),
+                property_name: "items".into(),
                 action,
                 old_index,
                 new_index,
@@ -3040,8 +3040,8 @@ where
             };
             Message::CollectionChanged(CollectionChangedMessage {
                 sender_id: self.owner_id,
-                sender_name: "ObservableMultiDictionary".to_string(),
-                property_name: "items".to_string(),
+                sender_name: "ObservableMultiDictionary".into(),
+                property_name: "items".into(),
                 action: change.action.clone(),
                 old_index,
                 new_index,

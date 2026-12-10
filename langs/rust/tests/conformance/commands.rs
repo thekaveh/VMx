@@ -88,7 +88,7 @@ fn relay_command_trigger_can_execute_changed_fires() {
 
     trigger.send(Message::Custom {
         sender_id: 0,
-        sender_name: "trigger".to_string(),
+        sender_name: "trigger".into(),
         name: "unit".to_string(),
     });
 
@@ -141,7 +141,7 @@ fn relay_command_of_trigger_raises_once() {
 
     trigger.send(Message::Custom {
         sender_id: 0,
-        sender_name: "test".to_string(),
+        sender_name: "test".into(),
         name: "changed".to_string(),
     });
 
@@ -163,7 +163,7 @@ fn relay_command_of_keeps_every_trigger() {
     });
     let changed = || Message::Custom {
         sender_id: 0,
-        sender_name: "test".to_string(),
+        sender_name: "test".into(),
         name: "changed".to_string(),
     };
 
@@ -231,7 +231,7 @@ fn relay_command_matches_truth_table_fixture() {
         if case.trigger_emits {
             trigger.send(Message::Custom {
                 sender_id: 0,
-                sender_name: "fixture".to_string(),
+                sender_name: "fixture".into(),
                 name: "trigger".to_string(),
             });
         }
@@ -294,7 +294,7 @@ fn repeated_imperative_and_trigger_notifications_are_additive() {
     command.raise_can_execute_changed();
     trigger.send(Message::Custom {
         sender_id: 0,
-        sender_name: "trigger".to_string(),
+        sender_name: "trigger".into(),
         name: "trigger".to_string(),
     });
 
@@ -731,7 +731,7 @@ fn async_relay_command_builder_owns_predicate_and_additive_triggers() {
     assert!(!command.can_execute());
     trigger.send(Message::Custom {
         sender_id: 1,
-        sender_name: "trigger".to_string(),
+        sender_name: "trigger".into(),
         name: "predicate_changed".to_string(),
     });
     assert_eq!(notifications.load(Ordering::SeqCst), 1);
@@ -1300,7 +1300,7 @@ fn a_can_execute_changed_handler_may_execute_the_running_command() {
                         if through_trigger {
                             trigger.send(Message::Custom {
                                 sender_id: 0,
-                                sender_name: "test".to_string(),
+                                sender_name: "test".into(),
                                 name: "changed".to_string(),
                             });
                         } else {
@@ -1554,7 +1554,7 @@ fn a_dropped_async_command_with_a_trigger_is_released() {
     drop(command);
     trigger.send(Message::Custom {
         sender_id: 0,
-        sender_name: "test".to_string(),
+        sender_name: "test".into(),
         name: "changed".to_string(),
     });
 
@@ -1576,7 +1576,7 @@ fn a_dropped_relay_command_of_with_a_trigger_is_released() {
     drop(command);
     trigger.send(Message::Custom {
         sender_id: 0,
-        sender_name: "test".to_string(),
+        sender_name: "test".into(),
         name: "changed".to_string(),
     });
 
@@ -1586,7 +1586,7 @@ fn a_dropped_relay_command_of_with_a_trigger_is_released() {
 fn custom(name: &str) -> Message {
     Message::Custom {
         sender_id: 0,
-        sender_name: "test".to_string(),
+        sender_name: "test".into(),
         name: name.to_string(),
     }
 }
@@ -1790,7 +1790,7 @@ fn assert_failing_handler_isolated(
     let pulse = || {
         trigger.send(Message::Custom {
             sender_id: 0,
-            sender_name: "trigger".to_string(),
+            sender_name: "trigger".into(),
             name: "trigger".to_string(),
         });
     };

@@ -1330,7 +1330,7 @@ impl AsyncRelayCommand {
                         error_stream.publish(error.clone());
                         errors.send(Message::Custom {
                             sender_id: 0,
-                            sender_name: "AsyncRelayCommand".to_string(),
+                            sender_name: "AsyncRelayCommand".into(),
                             name: "error".to_string(),
                         });
                     }
@@ -1779,7 +1779,7 @@ impl RelayedChangeHub {
 pub(crate) fn can_execute_changed_message(sender_id: usize, sender_name: &str) -> Message {
     Message::Custom {
         sender_id,
-        sender_name: sender_name.to_string(),
+        sender_name: sender_name.into(),
         name: "can_execute_changed".to_string(),
     }
 }
@@ -2131,7 +2131,7 @@ impl<C: Command + Clone + 'static> ConfirmationDecoratorCommand<C> {
         self.error_stream.publish(error);
         self.errors.send(Message::Custom {
             sender_id: 0,
-            sender_name: "ConfirmationDecoratorCommand".to_string(),
+            sender_name: "ConfirmationDecoratorCommand".into(),
             name: "error".to_string(),
         });
     }
@@ -2587,7 +2587,7 @@ mod relay_core_tests {
 
         trigger.send(Message::Custom {
             sender_id: 0,
-            sender_name: "Trigger".to_string(),
+            sender_name: "Trigger".into(),
             name: "changed".to_string(),
         });
         command.raise_can_execute_changed();

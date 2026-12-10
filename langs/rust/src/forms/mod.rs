@@ -722,7 +722,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
                         if !(nested && *lock(&self.disposed)) {
                             self.hub.send(Message::FormReverted(FormRevertedMessage {
                                 sender_id: self.component.id(),
-                                sender_name: self.component.name(),
+                                sender_name: self.component.name().into(),
                             }));
                         }
                     }
@@ -1803,7 +1803,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         };
         self.approve_errors.send(Message::Custom {
             sender_id: self.component.id(),
-            sender_name: self.component.name(),
+            sender_name: self.component.name().into(),
             name: error.to_string(),
         });
         self.approve_error_stream.publish(error.clone());
@@ -2147,7 +2147,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         // break the FORM-008 reverted-then-model pair.
         self.errors_changed.send(Message::Custom {
             sender_id: self.component.id(),
-            sender_name: self.component.name(),
+            sender_name: self.component.name().into(),
             name: "errors_changed".to_string(),
         });
         self.error_map_changes.send(errors);

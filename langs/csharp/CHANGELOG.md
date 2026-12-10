@@ -215,6 +215,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Changed
 
+- Internal: `NotifyPropertyChanged` no longer allocates a closure and two delegates per property change. It passes its state to the `FirstFailure.Capture` state overload through `static` lambdas. The hub message and local event keep their order, payloads and first-error rethrow (#2501).
+
 - `TokenPagedComposition` constructor gains an optional `cleanupItem` parameter after
   `pagesEqual` (ADR-0301, #1627). Existing source calls compile unchanged; recompile
   binary consumers.

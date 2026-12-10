@@ -336,7 +336,7 @@ impl ExpansionCore {
             });
             self.expanded_changed.send(Message::Custom {
                 sender_id: 0,
-                sender_name: "ExpandableState".to_string(),
+                sender_name: "ExpandableState".into(),
                 name: expanded.to_string(),
             });
         }

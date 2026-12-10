@@ -74,7 +74,7 @@ fn disposals(recorder: &MessageRecorder, name: &str) -> usize {
         .iter()
         .filter(|message| {
             matches!(message, Message::ConstructionStatusChanged(changed)
-                if changed.sender_name == name && changed.status == ConstructionStatus::Disposed)
+                if &*changed.sender_name == name && changed.status == ConstructionStatus::Disposed)
         })
         .count()
 }

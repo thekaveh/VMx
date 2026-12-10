@@ -2,6 +2,8 @@
 //!
 //! Spec: `spec/02-lifecycle.md` §2.4.
 
+use std::borrow::Cow;
+
 use super::{
     catch_unwind, resume_unwind, thread, Arc, AssertUnwindSafe, Condvar, HashSet, Mutex, Ordering,
     ThreadId, VecDeque, Weak,
@@ -92,7 +94,9 @@ impl<D: Dispatcher> WeakComponentCore<D> {
 
 struct ComponentCoreInner<D: Dispatcher> {
     id: usize,
-    name: String,
+    /// Shared with every message the component sends, so a notification
+    /// clones the `Arc` instead of copying the name (#2501).
+    name: Arc<str>,
     hint: String,
     status: ConstructionStatus,
     transitioning: bool,
@@ -197,10 +201,11 @@ impl<D: Dispatcher> Drop for ReleaseSettleWaiters<'_, D> {
 
 impl<D: Dispatcher> ComponentCore<D> {
     pub(crate) fn new(name: impl Into<String>, hub: MessageHub, dispatcher: D) -> Self {
+        let name: String = name.into();
         Self {
             inner: Arc::new(Mutex::new(ComponentCoreInner {
                 id: next_id(),
-                name: name.into(),
+                name: Arc::from(name),
                 hint: String::new(),
                 status: ConstructionStatus::Destructed,
                 transitioning: false,
@@ -285,7 +290,7 @@ impl<D: Dispatcher> ComponentCore<D> {
     }
 
     pub(crate) fn name(&self) -> String {
-        lock(&self.inner).name.clone()
+        (*lock(&self.inner).name).to_owned()
     }
 
     pub(crate) fn hint(&self) -> String {
@@ -481,7 +486,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                 Some(Message::ConstructionStatusChanged(
                     ConstructionStatusChangedMessage {
                         sender_id,
-                        sender_name: sender_name.to_string(),
+                        sender_name: sender_name.into(),
                         status,
                     },
                 )),
@@ -903,7 +908,7 @@ impl<D: Dispatcher> ComponentCore<D> {
                 Some(Message::ConstructionStatusChanged(
                     ConstructionStatusChangedMessage {
                         sender_id,
-                        sender_name: sender_name.to_string(),
+                        sender_name: sender_name.into(),
                         status: rollback,
                     },
                 )),
@@ -2635,7 +2640,7 @@ impl<D: Dispatcher> ComponentCore<D> {
         lock(&self.inner).status_trigger.clone()
     }
 
-    pub(crate) fn notify_property_changed(&self, property_name: impl Into<String>) {
+    pub(crate) fn notify_property_changed(&self, property_name: impl Into<Cow<'static, str>>) {
         let property_name = property_name.into();
         let (sender_id, sender_name, hub, local) = {
             let inner = lock(&self.inner);

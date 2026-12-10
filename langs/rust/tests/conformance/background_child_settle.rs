@@ -948,7 +948,7 @@ fn dropped_composite_settling_a_failing_child_leaves_the_hub_usable() {
     std::thread::spawn(move || {
         probe_hub.send(Message::Custom {
             sender_id: 0,
-            sender_name: "probe".to_string(),
+            sender_name: "probe".into(),
             name: "probe".to_string(),
         });
         let _ = sent.send(());
