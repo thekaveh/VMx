@@ -85,6 +85,33 @@ func sendCase(subscribers: Int, messages: Int) -> Case {
     }
 }
 
+/// Sends from one of `senders` senders, each with one `whenPropertyChanged`
+/// subscription on `value`. Each send reaches only its sender's keyed entry.
+func filteredSendCase(senders: Int, messages: Int) -> Case {
+    Case(
+        id: "hub.filtered/senders=\(senders)",
+        params: [("senders", .int(senders)), ("messages", .int(messages))],
+        ops: messages
+    ) { iterations in
+        let hub = MessageHub()
+        let owners = (0..<senders).map { _ in BenchSender() }
+        let subscriptions = owners.map { owner in
+            hub.whenPropertyChanged(owner, "value").sink { _ in }
+        }
+        let message: any Message = PropertyChangedMessage(
+            sender: owners[0], senderName: "bench", propertyName: "value")
+        return Round(
+            run: {
+                for _ in 0..<messages {
+                    hub.send(message)
+                    spin(iterations)
+                }
+            },
+            teardown: { release(subscriptions, hub) }
+        )
+    }
+}
+
 /// The same send with nothing observing the hub.
 func observerCase(mode: String, messages: Int) -> Case {
     Case(

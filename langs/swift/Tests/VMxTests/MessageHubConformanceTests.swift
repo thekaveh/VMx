@@ -44,6 +44,22 @@ private final class BoolBox {
 
 private final class SentinelError: Error {}
 
+/// A keyed subscription whose handler may throw. A Combine sink cannot throw,
+/// so this isolates the handler the way `subscribe(_:)` does (HUB-007): the
+/// error stays with this subscription.
+private func isolatedSubscription(
+    _ publisher: AnyPublisher<any Message, Never>,
+    _ handler: @escaping (any Message) throws -> Void
+) -> AnyCancellable {
+    publisher.sink { message in
+        do {
+            try handler(message)
+        } catch {
+            // HUB-007: the failure stays with this subscription.
+        }
+    }
+}
+
 // MARK: - Fixture model (HUB-006)
 
 private struct OrderingScenario: Decodable {
@@ -442,5 +458,258 @@ final class MessageHubConformanceTests: XCTestCase {
 
         XCTAssertEqual(recorder.entries.count, 10_001, "HUB-015: every batched message delivered")
         cancellable.cancel()
+    }
+
+    /// HUB-016 — A sender-keyed subscriber receives each message of its sender
+    /// once, in hub order, and no message of another sender. A `messages`
+    /// subscriber still receives every message.
+    func testSenderKeyedSubscribersReceiveOnlyTheirSenderOnce() {
+        let hub = MessageHub()
+        let alpha = NSObject()
+        let beta = NSObject()
+        let everyone = Recorder()
+        let alphaFirst = Recorder()
+        let alphaSecond = Recorder()
+        let betaOnly = Recorder()
+        let plain = hub.messages.sink { message in
+            guard let pc = message as? PropertyChangedMessage else { return }
+            everyone.entries.append(pc.propertyName)
+        }
+        let first = hub.messages(from: alpha).sink { message in
+            guard let pc = message as? PropertyChangedMessage else { return }
+            alphaFirst.entries.append(pc.propertyName)
+        }
+        let second = hub.messages(from: alpha).sink { message in
+            guard let pc = message as? PropertyChangedMessage else { return }
+            alphaSecond.entries.append(pc.propertyName)
+        }
+        let other = hub.messages(from: beta).sink { message in
+            guard let pc = message as? PropertyChangedMessage else { return }
+            betaOnly.entries.append(pc.propertyName)
+        }
+
+        hub.send(PropertyChangedMessage(sender: alpha, senderName: "alpha", propertyName: "a1"))
+        hub.send(PropertyChangedMessage(sender: beta, senderName: "beta", propertyName: "b1"))
+        hub.send(PropertyChangedMessage(sender: alpha, senderName: "alpha", propertyName: "a2"))
+
+        XCTAssertEqual(everyone.entries, ["a1", "b1", "a2"])
+        XCTAssertEqual(alphaFirst.entries, ["a1", "a2"])
+        XCTAssertEqual(alphaSecond.entries, ["a1", "a2"])
+        XCTAssertEqual(betaOnly.entries, ["b1"])
+        plain.cancel()
+        first.cancel()
+        second.cancel()
+        other.cancel()
+    }
+
+    /// HUB-016 — A throwing sender-keyed subscriber does not stop a second
+    /// subscriber of the same sender, and the throwing one stays attached.
+    func testThrowingSenderKeyedSubscriberDoesNotStopTheSecond() {
+        let hub = MessageHub()
+        let sender = NSObject()
+        let attempts = Recorder()
+        let seen = Recorder()
+        let thrower = isolatedSubscription(hub.messages(from: sender)) { _ in
+            attempts.entries.append("try")
+            throw SentinelError()
+        }
+        let healthy = hub.messages(from: sender).sink { message in
+            if let pc = message as? PropertyChangedMessage { seen.entries.append(pc.propertyName) }
+        }
+
+        hub.send(PropertyChangedMessage(sender: sender, senderName: "s", propertyName: "x"))
+        hub.send(PropertyChangedMessage(sender: sender, senderName: "s", propertyName: "y"))
+
+        XCTAssertEqual(attempts.entries, ["try", "try"])
+        XCTAssertEqual(seen.entries, ["x", "y"])
+        thrower.cancel()
+        healthy.cancel()
+    }
+
+    /// HUB-016 — A sender-keyed subscriber added by a keyed subscriber during a
+    /// delivery does not get the message being delivered, and gets the next one
+    /// (spec/03 §3.7 rule 4).
+    func testKeyedSubscriberAddedDuringKeyedDeliveryMissesThatMessage() {
+        let hub = MessageHub()
+        let alpha = NSObject()
+        let late = Recorder()
+        var lateSubscription: AnyCancellable?
+        let first = hub.messages(from: alpha).sink { message in
+            guard let pc = message as? PropertyChangedMessage, pc.propertyName == "a1" else { return }
+            lateSubscription = hub.messages(from: alpha).sink { message in
+                guard let pc = message as? PropertyChangedMessage else { return }
+                late.entries.append(pc.propertyName)
+            }
+        }
+
+        hub.send(PropertyChangedMessage(sender: alpha, senderName: "alpha", propertyName: "a1"))
+        hub.send(PropertyChangedMessage(sender: alpha, senderName: "alpha", propertyName: "a2"))
+
+        XCTAssertEqual(late.entries, ["a2"])
+        XCTAssertNotNil(lateSubscription)
+        first.cancel()
+        lateSubscription?.cancel()
+    }
+
+    /// HUB-016 — A `messages` subscriber that adds a sender-keyed subscriber during
+    /// a delivery does not add it to that message (spec/03 §3.7 rule 4).
+    func testKeyedSubscriberAddedByMessagesSubscriberMissesTheCurrentMessage() {
+        let hub = MessageHub()
+        let alpha = NSObject()
+        let late = Recorder()
+        var lateSubscription: AnyCancellable?
+        let plain = hub.messages.sink { message in
+            guard let pc = message as? PropertyChangedMessage, pc.propertyName == "a1" else { return }
+            lateSubscription = hub.messages(from: alpha).sink { message in
+                guard let pc = message as? PropertyChangedMessage else { return }
+                late.entries.append(pc.propertyName)
+            }
+        }
+
+        hub.send(PropertyChangedMessage(sender: alpha, senderName: "alpha", propertyName: "a1"))
+        hub.send(PropertyChangedMessage(sender: alpha, senderName: "alpha", propertyName: "a2"))
+
+        XCTAssertEqual(late.entries, ["a2"])
+        XCTAssertNotNil(lateSubscription)
+        plain.cancel()
+        lateSubscription?.cancel()
+    }
+
+    /// HUB-016 — The null hub's sender-keyed stream emits nothing and completes.
+    func testNullHubSenderKeyedStreamEmitsNothing() {
+        let sender = NSObject()
+        let emitted = Recorder()
+        let completed = BoolBox()
+        let cancellable = NullMessageHub.INSTANCE.messages(from: sender).sink(
+            receiveCompletion: { _ in completed.value = true },
+            receiveValue: { _ in emitted.entries.append("value") }
+        )
+
+        NullMessageHub.INSTANCE.send(
+            PropertyChangedMessage(sender: sender, senderName: "s", propertyName: "p"))
+
+        XCTAssertEqual(emitted.entries, [])
+        XCTAssertTrue(completed.value)
+        cancellable.cancel()
+    }
+
+    /// HUB-016 — `subscribeValue` joins its source's keyed route while it is
+    /// subscribed, and cancelling it releases the entry.
+    func testSubscribeValueJoinsTheSourceRoute() throws {
+        let hub = MessageHub()
+        let source = try ComponentVM.builder()
+            .name("source")
+            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE)
+            .build()
+
+        let subscription = try subscribeValue(source, selector: { _ in 1 }, callback: { _, _ in })
+
+        XCTAssertEqual(hub.keyedSenderCountForTesting, 1)
+        XCTAssertTrue(hub.isRouteAttachedForTesting)
+        subscription.cancel()
+        XCTAssertEqual(hub.keyedSenderCountForTesting, 0)
+        XCTAssertFalse(hub.isRouteAttachedForTesting)
+    }
+
+    /// HUB-017 — Cancelling a sender's last keyed subscription removes its
+    /// entry, and the route detaches with the last entry. The next call attaches
+    /// it again.
+    func testCancellingTheLastKeyedSubscriptionRemovesTheEntryAndDetaches() {
+        let hub = MessageHub()
+        let alpha = NSObject()
+        let beta = NSObject()
+        XCTAssertEqual(hub.keyedSenderCountForTesting, 0)
+        XCTAssertFalse(hub.isRouteAttachedForTesting)
+
+        let alphaOne = hub.messages(from: alpha).sink { _ in }
+        let alphaTwo = hub.messages(from: alpha).sink { _ in }
+        let betaOne = hub.messages(from: beta).sink { _ in }
+        XCTAssertEqual(hub.keyedSenderCountForTesting, 2)
+        XCTAssertTrue(hub.isRouteAttachedForTesting)
+
+        alphaOne.cancel()
+        XCTAssertEqual(hub.keyedSenderCountForTesting, 2,
+                       "alpha keeps its entry while one of its subscriptions remains")
+        alphaTwo.cancel()
+        XCTAssertEqual(hub.keyedSenderCountForTesting, 1)
+        XCTAssertTrue(hub.isRouteAttachedForTesting)
+
+        betaOne.cancel()
+        XCTAssertEqual(hub.keyedSenderCountForTesting, 0)
+        XCTAssertFalse(hub.isRouteAttachedForTesting)
+
+        let again = hub.messages(from: alpha).sink { _ in }
+        XCTAssertEqual(hub.keyedSenderCountForTesting, 1)
+        XCTAssertTrue(hub.isRouteAttachedForTesting)
+        again.cancel()
+    }
+
+    /// HUB-017 — Disposing the hub completes every keyed subscriber, as it
+    /// completes the `messages` subscribers. The route then holds no entry and is
+    /// detached, and a call on the disposed hub completes at once.
+    func testDisposingTheHubCompletesKeyedSubscribersAndDetachesTheRoute() {
+        let hub = MessageHub()
+        let sender = NSObject()
+        let log = Recorder()
+        let keyed = hub.messages(from: sender).sink(
+            receiveCompletion: { _ in log.entries.append("keyed") },
+            receiveValue: { _ in }
+        )
+        let otherKeyed = hub.messages(from: NSObject()).sink(
+            receiveCompletion: { _ in log.entries.append("other") },
+            receiveValue: { _ in }
+        )
+        let plain = hub.messages.sink(
+            receiveCompletion: { _ in log.entries.append("messages") },
+            receiveValue: { _ in }
+        )
+
+        hub.dispose()
+
+        XCTAssertEqual(Set(log.entries), ["keyed", "other", "messages"])
+        XCTAssertEqual(log.entries.count, 3, "each subscriber completes once")
+        XCTAssertEqual(hub.keyedSenderCountForTesting, 0)
+        XCTAssertFalse(hub.isRouteAttachedForTesting)
+
+        let late = BoolBox()
+        let lateKeyed = hub.messages(from: sender).sink(
+            receiveCompletion: { _ in late.value = true },
+            receiveValue: { _ in XCTFail("a disposed hub delivers nothing") }
+        )
+        XCTAssertTrue(late.value)
+        XCTAssertEqual(hub.keyedSenderCountForTesting, 0)
+        XCTAssertFalse(hub.isRouteAttachedForTesting)
+
+        keyed.cancel()
+        otherKeyed.cancel()
+        plain.cancel()
+        lateKeyed.cancel()
+    }
+
+    /// HUB-017 — 1,000 `whenPropertyChanged` subscriptions on 1,000 senders share
+    /// one route: a keyed count of 1,000 and an attached route. A send from sender
+    /// 7 calls only sender 7's callback. Disposing them all gives a keyed count of
+    /// 0 and a detached route.
+    func testThousandSenderHelpersShareOneRoute() {
+        let hub = MessageHub()
+        let senders = (0..<1_000).map { _ in NSObject() }
+        let calls = Recorder()
+        let subscriptions = senders.indices.map { index in
+            hub.whenPropertyChanged(senders[index], "value").sink { _ in
+                calls.entries.append(String(index))
+            }
+        }
+        XCTAssertEqual(hub.keyedSenderCountForTesting, 1_000)
+        XCTAssertTrue(hub.isRouteAttachedForTesting)
+
+        hub.send(PropertyChangedMessage(
+            sender: senders[7], senderName: "seven", propertyName: "value"))
+        XCTAssertEqual(calls.entries, ["7"])
+
+        for subscription in subscriptions {
+            subscription.cancel()
+        }
+        XCTAssertEqual(hub.keyedSenderCountForTesting, 0)
+        XCTAssertFalse(hub.isRouteAttachedForTesting)
     }
 }

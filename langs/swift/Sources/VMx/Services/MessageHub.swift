@@ -41,6 +41,15 @@ public protocol TransactionalMessageHubProtocol: MessageHubProtocol {
     func batch(_ transaction: () throws -> Void) throws
 }
 
+/// A hub that routes one sender's messages through a sender-keyed route
+/// (spec/03 §3.7) instead of filtering the whole stream. Only `MessageHub`
+/// conforms, so `MessageHubProtocol` gains no requirement and custom hubs keep
+/// the filtering fallback of `messages(from:)`.
+internal protocol SenderRoutedMessageHub: AnyObject {
+    /// The messages whose sender is `identity`, already canonical (ADR-0233).
+    func routedMessages(from identity: AnyObject) -> AnyPublisher<any Message, Never>
+}
+
 /// Development-only overflow diagnostic for a suspected publish cycle.
 public struct MessageHubOverflowError: Error, CustomStringConvertible {
     public let limit: Int
@@ -54,6 +63,24 @@ public struct MessageHubOverflowError: Error, CustomStringConvertible {
 
 extension MessageHubOverflowError: LocalizedError {
     public var errorDescription: String? { description }
+}
+
+/// One sender's entry in the sender-keyed route. `identity` keeps the sender
+/// alive while the entry exists, so its `ObjectIdentifier` key cannot be reused.
+private final class SenderRoute {
+    let identity: AnyObject
+    let subject = PassthroughSubject<any Message, Never>()
+    var subscriptions = 0
+
+    init(identity: AnyObject) {
+        self.identity = identity
+    }
+}
+
+/// One keyed subscription's claim on its sender's entry. The first of
+/// completion and cancellation releases the claim; the other does nothing.
+private final class SenderRouteLease {
+    var isHeld = true
 }
 
 extension MessageHubProtocol {
@@ -82,11 +109,29 @@ extension MessageHubProtocol {
             }
         }
     }
+
+    /// The messages that `sender` publishes on this hub, in hub order. Each
+    /// subscriber receives each of them once (spec/03 §7, §3.7). The sender is
+    /// resolved to its canonical ownership identity (ADR-0233) once, when this
+    /// is called.
+    ///
+    /// A `MessageHub` routes the messages through its sender-keyed route, so a
+    /// send does not run one filter per subscribed sender. Any other hub filters
+    /// `messages`. Subscribing does not replay earlier messages.
+    public func messages(from sender: AnyObject) -> AnyPublisher<any Message, Never> {
+        let identity = canonicalSenderIdentity(sender)
+        if let routed = self as? SenderRoutedMessageHub {
+            return routed.routedMessages(from: identity)
+        }
+        return messages
+            .filter { $0.senderObject === identity }
+            .eraseToAnyPublisher()
+    }
 }
 
 /// Default Combine-backed `MessageHubProtocol`. Uses a
 /// `PassthroughSubject` for hot, multicast delivery.
-public final class MessageHub: TransactionalMessageHubProtocol {
+public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMessageHub {
     private static let developmentDrainLimit = 10_000
     /// The default for `developmentDiagnostics`: on in a DEBUG build only.
 #if DEBUG
@@ -95,6 +140,14 @@ public final class MessageHub: TransactionalMessageHubProtocol {
     private static let defaultDevelopmentDiagnostics = false
 #endif
     private let subject = PassthroughSubject<any Message, Never>()
+    // Sender-keyed route (spec/03 §3.7). `routeLock` guards these four fields.
+    // No subscriber callback runs under it, and no removed entry is released
+    // under it: a deinit may send on this hub. `subject` is subscribed under it
+    // only while `routesEnded` is false, so `subject` is not completing then.
+    private let routeLock = NSLock()
+    private var routes: [ObjectIdentifier: SenderRoute] = [:]
+    private var routeCancellable: AnyCancellable?
+    private var routesEnded = false
     private let gate = NSCondition()
     private let diagnosticHandler: ((MessageHubOverflowError) -> Void)?
     /// Whether a drain applies the development drain bound (spec/03 §3.3).
@@ -398,7 +451,112 @@ public final class MessageHub: TransactionalMessageHubProtocol {
     }
 
     private func completeSubject() {
+        let keyed = endSenderRoutes()
         subject.send(completion: .finished)
+        for route in keyed {
+            route.subject.send(completion: .finished)
+        }
+    }
+
+    /// Test-only seam: the number of senders with at least one keyed subscription.
+    internal var keyedSenderCountForTesting: Int {
+        routeLock.lock()
+        defer { routeLock.unlock() }
+        return routes.count
+    }
+
+    /// Test-only seam: whether the route is attached to `subject`.
+    internal var isRouteAttachedForTesting: Bool {
+        routeLock.lock()
+        defer { routeLock.unlock() }
+        return routeCancellable != nil
+    }
+
+    func routedMessages(from identity: AnyObject) -> AnyPublisher<any Message, Never> {
+        // Deferred: each subscription joins the route when it subscribes and
+        // leaves it when it completes or is cancelled (spec/03 §3.7, rule 5).
+        Deferred { [weak self] () -> AnyPublisher<any Message, Never> in
+            guard let self else {
+                return Empty<any Message, Never>(completeImmediately: true).eraseToAnyPublisher()
+            }
+            return self.joinSenderRoute(identity)
+        }
+        .eraseToAnyPublisher()
+    }
+
+    /// Adds one keyed subscription for `identity` and returns its stream. The
+    /// router attaches to `subject` when the route is detached.
+    private func joinSenderRoute(_ identity: AnyObject) -> AnyPublisher<any Message, Never> {
+        let key = ObjectIdentifier(identity)
+        let lease = SenderRouteLease()
+        routeLock.lock()
+        guard !routesEnded else {
+            routeLock.unlock()
+            return Empty<any Message, Never>(completeImmediately: true).eraseToAnyPublisher()
+        }
+        let route = routes[key] ?? SenderRoute(identity: identity)
+        routes[key] = route
+        route.subscriptions += 1
+        if routeCancellable == nil {
+            // `routesEnded` is false, so `completeSubject` has not begun to
+            // complete `subject`: the router receives no completion here.
+            routeCancellable = subject.sink { [weak self] message in
+                self?.deliverToSenderRoute(message)
+            }
+        }
+        routeLock.unlock()
+        return route.subject.handleEvents(
+            receiveCompletion: { [weak self] _ in self?.leaveSenderRoute(key, lease) },
+            receiveCancel: { [weak self] in self?.leaveSenderRoute(key, lease) }
+        ).eraseToAnyPublisher()
+    }
+
+    /// Releases one keyed subscription. Its sender's entry goes with the
+    /// sender's last subscription, and the router detaches with the route's last
+    /// entry. The removed entry and the router are released after `routeLock`
+    /// unlocks, because releasing the sender may run its `deinit`.
+    private func leaveSenderRoute(_ key: ObjectIdentifier, _ lease: SenderRouteLease) {
+        var removed: SenderRoute?
+        var detached: AnyCancellable?
+        routeLock.lock()
+        if lease.isHeld, let route = routes[key] {
+            lease.isHeld = false
+            route.subscriptions -= 1
+            if route.subscriptions == 0 {
+                removed = routes.removeValue(forKey: key)
+            }
+            if routes.isEmpty {
+                detached = routeCancellable
+                routeCancellable = nil
+            }
+        }
+        routeLock.unlock()
+        detached?.cancel()
+        withExtendedLifetime(removed) {}
+    }
+
+    /// Hands `message` to the keyed subscribers of its sender. It runs inside
+    /// the delivery of `message` on `subject`; `routeLock` covers only the lookup.
+    private func deliverToSenderRoute(_ message: any Message) {
+        let key = ObjectIdentifier(message.senderObject)
+        routeLock.lock()
+        let route = routes[key]
+        routeLock.unlock()
+        route?.subject.send(message)
+    }
+
+    /// Ends the route before `subject` completes. Returns the entries whose
+    /// keyed subscribers still have to complete.
+    private func endSenderRoutes() -> [SenderRoute] {
+        routeLock.lock()
+        routesEnded = true
+        let ended = Array(routes.values)
+        routes.removeAll()
+        let detached = routeCancellable
+        routeCancellable = nil
+        routeLock.unlock()
+        detached?.cancel()
+        return ended
     }
 
     /// Complete the underlying subject and stop accepting new sends.

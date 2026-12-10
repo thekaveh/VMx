@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `MessageHubProtocol.messages(from:)` returns the messages of one sender through a sender-keyed route (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `MessageHub` provides the route and the sender-scoped helpers use it; other conforming hubs keep the filter over `messages`. The protocol gains no requirement, and the messages and their order do not change.
+
 - `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves `items`, `currentToken` and `hasMore` unchanged, and publishes nothing (spec 21 §6.2, #1894).
 
 - `NotificationVM.withoutExpiry(notification:hub:scheduler:)` builds a notification that never auto-dismisses. It arms no lifespan timer and no decay tick, and its `remaining` stays at the 60 s lifespan and its `opacity` at 1.0 until the notification is resolved or the VM is disposed. The `NOTIF-026` conformance test covers it (spec/16 §6, ADR-0320, #1640).
