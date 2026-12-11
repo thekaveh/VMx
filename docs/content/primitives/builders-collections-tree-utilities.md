@@ -42,6 +42,16 @@ instead. See
 and
 [Children Of A Leaf View-Model](viewmodel-families/component-family.md#6237-children-of-a-leaf-view-model).
 
+A view-model subclass that adds its own options or commands is constructed with
+its own constructor, not with a builder. The constructor takes the library
+option names (`name`, `hint`, `model`, `hub`, `dispatcher`) and its own options,
+and passes the library options to the base constructor. Its parameter types make
+the required options required, so the compiler or type checker reports a missing
+one. In C#, where a null reference compiles, the constructor also calls
+`BuilderValidationException.Require`. The notes-showcase `NoteVM` follows this
+pattern. VMx has no builder base class and no factory setter on the library
+builders (ADR-0326).
+
 ## 6.7.3. Lifecycle And Messaging
 
 The main operational rules:
@@ -243,6 +253,7 @@ contained values are children rather than caller-owned data.
 | `PagedComposition<TVM>` / `TokenPagedComposition<TVM, TToken>` | paging helpers                                   |
 | `AggregateChangeStream<T>`                                     | membership plus member-stream fan-in             |
 | `ChangeSet<TKey>`                                              | keyed change marks taken once per flush          |
+| `SelectionSet<TKey>`                                           | keyed multi-selection beside `Current`           |
 | `walk`, `find`, `walk_expanded`                                | tree traversal helpers                           |
 
 Paging sizes and indexes are integer state. TypeScript rejects `NaN`, infinities,
@@ -508,7 +519,41 @@ A `none` result removes the key from the set. For a user interface, schedule one
 flush per emission of `pending` with `DelayedTask` on the scheduler
 ([spec/11 §6.3](../../../spec/11-threading.md#63-delayedtask)).
 
-## 6.7.13. Example
+## 6.7.13. Selection Set
+
+`SelectionSet<TKey>` holds the keys a user has selected, in selection order,
+beside a `Current` item ([ADR-0324](../../../spec/ADRs/0324-selection-set.md),
+[spec/21 §11](../../../spec/21-collections.md#11-selection-set)). It is a
+standalone helper. It has no source, publishes nothing on a message hub, and
+never changes `Current` or `IsCurrent`. It holds keys, not view-models, so a
+recycled or disposed view-model carries no stale selection.
+
+`Items` lists the keys in selection order, and `Count` and `Contains` read the
+set. `Add` and `Remove` return true when the set changed, and `Toggle` returns
+the key's new state. `AddRange` selects each key it is given, `Replace` makes
+its keys the whole selection, and `Clear` deselects every key. `Retain` keeps
+the keys for which a predicate returns true, so the host applies its own rule
+when items leave its source.
+
+`Changed` is a hot stream without replay. It emits the new `Items` once for each
+operation that changes the keys or their order, and nothing for an operation
+that changes nothing. A subscriber may change the set while it receives a value;
+the helper finishes that value for every subscriber before it delivers the next
+one.
+
+A filter that hides an item does not deselect it, so a command that acts on
+visible items intersects `Items` with the visible keys. The set has no anchor,
+range or capacity. A range is the keys the host passes to `AddRange` or
+`Replace`, and a capacity is a `Count` check in the command gate. Trees keep
+`TreeSelection` ([ADR-0164](../../../spec/ADRs/0164-tree-selection-helper.md)).
+
+To re-evaluate a command when the selection changes, connect the command to
+`Changed`. In C#, pass `set.Changed.Select(_ => Unit.Default)` to the command
+builder's `Triggers`. In Rust, call the command's `trigger_can_execute_changed()`
+from a `changed()` subscriber. Control groups are a dictionary from group number
+to `SelectionSet`, kept by the host.
+
+## 6.7.14. Example
 
 Representative traversal contract:
 
@@ -527,10 +572,13 @@ Representative traversal contract:
 On the collection side, the Notes Workspace note lists and notifications layers
 are practical references for observable-list and paging composition.
 
-## 6.7.14. Common Pitfalls
+## 6.7.15. Common Pitfalls
 
 - Mutating a builder and expecting in-place changes. Builder setters return new
   instances.
+- Calling the inherited `builder()` or `create()` on a view-model subclass. They
+  build the base class, not the subclass. Construct the subclass with its
+  constructor.
 - Assuming `ObservableList` batch scopes also suppress `CompositeVM` or
   `GroupVM` collection events. They do not.
 - Expecting a serviced collection to batch, emit a `Count` channel, implement
@@ -547,7 +595,7 @@ are practical references for observable-list and paging composition.
 - Rewriting custom tree walkers when the built-in helpers already express the
   intended traversal semantics.
 
-## 6.7.15. Related Primitives
+## 6.7.16. Related Primitives
 
 - [Composite Family](viewmodel-families/composite-family.md)
 - [Hierarchical Family](viewmodel-families/hierarchical-family.md)

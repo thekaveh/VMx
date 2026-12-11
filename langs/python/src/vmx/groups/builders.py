@@ -125,7 +125,7 @@ class GroupVMBuilder(Generic[VM]):
             hub=hub,
             dispatcher=dispatcher,
             auto_construct_on_add=self._auto_construct_on_add,
-            children_factory=children_factory,
+            children=children_factory,
             on_construct=self._on_construct,
             on_destruct=self._on_destruct,
             destruct_order=self._destruct_order,

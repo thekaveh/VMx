@@ -158,7 +158,10 @@ jobs:
           python-version: "3.12"
       - run: uv export --project . --locked --no-dev --no-emit-project --no-emit-local --output-file /tmp/runtime.txt
         working-directory: ${{ matrix.project }}
-      - run: uvx --from pip-audit==2.10.1 python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --tool-context -- -m pip_audit --requirement /tmp/runtime.txt
+      # Owner-approved audit exception (2026-12-10): orjson 3.13.0 has no patched release on PyPI yet,
+      # and PYSEC-2026-4403 to -4406 cover it. Only the NiceGUI example's audit ignores these IDs.
+      # Remove this exception when orjson publishes a release that fixes all four advisories.
+      - run: uvx --from pip-audit==2.10.1 python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --tool-context -- -m pip_audit --requirement /tmp/runtime.txt ${{ matrix.project == 'examples/python/nicegui/notes_showcase' && '--ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406' || '' }}
         working-directory: ${{ matrix.project }}
 
   docs:

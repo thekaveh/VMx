@@ -195,11 +195,12 @@ final class NoteVMTests: XCTestCase {
     ) throws -> (NoteVM, MessageHub) {
         let hub = MessageHub()
         let dispatcher = ImmediateDispatcher.INSTANCE
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: hub, dispatcher: dispatcher)
-            .model(makeModel(title: title, starred: starred))
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: makeModel(title: title, starred: starred),
+            hub: hub,
+            dispatcher: dispatcher
+        )
         return (vm, hub)
     }
 
@@ -274,12 +275,13 @@ final class NoteVMTests: XCTestCase {
         let hub = MessageHub()
         let dispatcher = ImmediateDispatcher.INSTANCE
         var closedCount = 0
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: hub, dispatcher: dispatcher)
-            .model(makeModel())
-            .onClose({ closedCount += 1 })
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: makeModel(),
+            hub: hub,
+            dispatcher: dispatcher,
+            onClose: { closedCount += 1 }
+        )
         try vm.construct()
 
         vm.closeCommand.execute()
@@ -293,12 +295,13 @@ final class NoteVMTests: XCTestCase {
         let hub = MessageHub()
         let dispatcher = ImmediateDispatcher.INSTANCE
         let recorder = NoteVMCallbackRecorder()
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: hub, dispatcher: dispatcher)
-            .model(makeModel())
-            .onSave({ [weak recorder] item in recorder?.savedItems.append(item) })
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: makeModel(),
+            hub: hub,
+            dispatcher: dispatcher,
+            onSave: { [weak recorder] item in recorder?.savedItems.append(item) }
+        )
         try vm.construct()
 
         try await vm.saveCommand.executeAsync()
@@ -313,12 +316,13 @@ final class NoteVMTests: XCTestCase {
         let hub = MessageHub()
         let dispatcher = ImmediateDispatcher.INSTANCE
         let recorder = NoteVMCallbackRecorder()
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: hub, dispatcher: dispatcher)
-            .model(makeModel())
-            .onDelete({ [weak recorder] item in recorder?.deletedItems.append(item) })
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: makeModel(),
+            hub: hub,
+            dispatcher: dispatcher,
+            onDelete: { [weak recorder] item in recorder?.deletedItems.append(item) }
+        )
         try vm.construct()
 
         let command = try XCTUnwrap(vm.deleteCommand as? AsyncRelayCommand)
@@ -334,13 +338,14 @@ final class NoteVMTests: XCTestCase {
         let hub = MessageHub()
         let dispatcher = ImmediateDispatcher.INSTANCE
         let recorder = NoteVMCallbackRecorder()
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: hub, dispatcher: dispatcher)
-            .model(makeModel())
-            .onDelete({ [weak recorder] item in recorder?.deletedItems.append(item) })
-            .confirmDelete({ false })   // user clicks "No"
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: makeModel(),
+            hub: hub,
+            dispatcher: dispatcher,
+            onDelete: { [weak recorder] item in recorder?.deletedItems.append(item) },
+            confirmDelete: { false }   // user clicks "No"
+        )
         try vm.construct()
 
         let dc = try XCTUnwrap(vm.deleteCommand as? ConfirmationDecoratorCommand,
@@ -358,13 +363,14 @@ final class NoteVMTests: XCTestCase {
         let hub = MessageHub()
         let dispatcher = ImmediateDispatcher.INSTANCE
         let recorder = NoteVMCallbackRecorder()
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: hub, dispatcher: dispatcher)
-            .model(makeModel())
-            .onDelete({ [weak recorder] item in recorder?.deletedItems.append(item) })
-            .confirmDelete({ true })    // user clicks "Yes"
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: makeModel(),
+            hub: hub,
+            dispatcher: dispatcher,
+            onDelete: { [weak recorder] item in recorder?.deletedItems.append(item) },
+            confirmDelete: { true }    // user clicks "Yes"
+        )
         try vm.construct()
 
         let dc = try XCTUnwrap(vm.deleteCommand as? ConfirmationDecoratorCommand,
@@ -380,13 +386,14 @@ final class NoteVMTests: XCTestCase {
     func testDisposingTheVMWhileADeleteConfirmationIsPending_deletesNothing() async throws {
         let recorder = NoteVMCallbackRecorder()
         let decision = PendingDecision(expectation(description: "delete confirmation open"))
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
-            .model(makeModel())
-            .onDelete({ [weak recorder] item in recorder?.deletedItems.append(item) })
-            .confirmDelete({ await decision.wait() })
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: makeModel(),
+            hub: MessageHub(),
+            dispatcher: ImmediateDispatcher.INSTANCE,
+            onDelete: { [weak recorder] item in recorder?.deletedItems.append(item) },
+            confirmDelete: { await decision.wait() }
+        )
         try vm.construct()
         let dc = try XCTUnwrap(vm.deleteCommand as? ConfirmationDecoratorCommand,
                                "Expected ConfirmationDecoratorCommand")
@@ -410,13 +417,14 @@ final class NoteVMTests: XCTestCase {
         let deleteStarted = expectation(description: "repository delete parked")
         let repo = PendingDeleteRepository(deleteStarted: deleteStarted)
         let note = makeModel()
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
-            .model(note)
-            .onDelete({ _ in try await repo.deleteNote(id: note.id) })
-            .confirmDelete({ true })    // user clicks "Yes"
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: note,
+            hub: MessageHub(),
+            dispatcher: ImmediateDispatcher.INSTANCE,
+            onDelete: { _ in try await repo.deleteNote(id: note.id) },
+            confirmDelete: { true }    // user clicks "Yes"
+        )
         try vm.construct()
         let dc = try XCTUnwrap(vm.deleteCommand as? ConfirmationDecoratorCommand,
                                "Expected ConfirmationDecoratorCommand")
@@ -471,14 +479,15 @@ final class NoteVMTests: XCTestCase {
             .sink { [weak recorder] snapshot in recorder?.record(snapshot) }
             .store(in: &recorder.cancellables)
 
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: hub, dispatcher: dispatcher)
-            .model(makeModel(title: "Important"))
-            .onDelete({ _ in })
-            .confirmDelete({ true })
-            .notificationHub(notificationHub)
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: makeModel(title: "Important"),
+            hub: hub,
+            dispatcher: dispatcher,
+            onDelete: { _ in },
+            confirmDelete: { true },
+            notificationHub: notificationHub
+        )
         try vm.construct()
 
         let dc = try XCTUnwrap(vm.deleteCommand as? ConfirmationDecoratorCommand)
@@ -502,14 +511,15 @@ final class NoteVMTests: XCTestCase {
             .sink { [weak recorder] snapshot in recorder?.record(snapshot) }
             .store(in: &recorder.cancellables)
 
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: hub, dispatcher: dispatcher)
-            .model(makeModel())
-            .onDelete({ _ in })
-            .confirmDelete({ false })
-            .notificationHub(notificationHub)
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: makeModel(),
+            hub: hub,
+            dispatcher: dispatcher,
+            onDelete: { _ in },
+            confirmDelete: { false },
+            notificationHub: notificationHub
+        )
         try vm.construct()
 
         let dc = try XCTUnwrap(vm.deleteCommand as? ConfirmationDecoratorCommand)
@@ -523,15 +533,16 @@ final class NoteVMTests: XCTestCase {
     }
 
     func testSaveCommand_awaitsAsyncCallbackAndPropagatesFailure() async throws {
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
-            .model(makeModel())
-            .onSave({ _ in
+        let vm = NoteVM(
+            name: "note",
+            model: makeModel(),
+            hub: MessageHub(),
+            dispatcher: ImmediateDispatcher.INSTANCE,
+            onSave: { _ in
                 await Task.yield()
                 throw PersistenceFailure.diskFull
-            })
-            .build()
+            }
+        )
         try vm.construct()
 
         do {
@@ -548,14 +559,15 @@ final class NoteVMTests: XCTestCase {
         notificationHub.pending
             .sink { [weak recorder] snapshot in recorder?.record(snapshot) }
             .store(in: &recorder.cancellables)
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
-            .model(makeModel(title: "Important"))
-            .onDelete({ _ in try await Task.sleep(nanoseconds: 100_000_000) })
-            .confirmDelete({ true })
-            .notificationHub(notificationHub)
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: makeModel(title: "Important"),
+            hub: MessageHub(),
+            dispatcher: ImmediateDispatcher.INSTANCE,
+            onDelete: { _ in try await Task.sleep(nanoseconds: 100_000_000) },
+            confirmDelete: { true },
+            notificationHub: notificationHub
+        )
         try vm.construct()
 
         let dc = try XCTUnwrap(vm.deleteCommand as? ConfirmationDecoratorCommand)
@@ -581,13 +593,14 @@ final class NoteVMTests: XCTestCase {
         notificationHub.pending
             .sink { [weak recorder] snapshot in recorder?.record(snapshot) }
             .store(in: &recorder.cancellables)
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
-            .model(makeModel())
-            .onDelete({ _ in throw PersistenceFailure.diskFull })
-            .notificationHub(notificationHub)
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: makeModel(),
+            hub: MessageHub(),
+            dispatcher: ImmediateDispatcher.INSTANCE,
+            onDelete: { _ in throw PersistenceFailure.diskFull },
+            notificationHub: notificationHub
+        )
         try vm.construct()
         let command = try XCTUnwrap(vm.deleteCommand as? AsyncRelayCommand)
 
@@ -599,5 +612,17 @@ final class NoteVMTests: XCTestCase {
         }
 
         XCTAssertFalse(recorder.anyMessage { $0.contains("Note deleted") })
+    }
+
+    /// The initializer path: required fields are non-optional parameters,
+    /// and `hint` defaults to "" (ADR-0326).
+    func testInitializerDefaultsHintToEmpty() throws {
+        let vm = NoteVM(
+            name: "note",
+            model: makeModel(),
+            hub: MessageHub(),
+            dispatcher: ImmediateDispatcher.INSTANCE
+        )
+        XCTAssertEqual(vm.hint, "")
     }
 }

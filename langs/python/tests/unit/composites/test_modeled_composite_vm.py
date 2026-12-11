@@ -53,7 +53,7 @@ def _make_child_vm(model: _Model, hub: MessageHub, dispatcher: Dispatcher) -> Co
 
 
 def test_modeled_composite_populates_children_from_models() -> None:
-    """Children come from model factory mapped via child_model_to_child_vm."""
+    """Children come from model factory mapped via child_model_to_child_view_model."""
     hub = _hub()
     disp = _dispatcher()
     m1 = _Model(1)

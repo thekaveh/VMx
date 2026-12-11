@@ -320,7 +320,7 @@ public sealed class AsyncRelayCommand : IAsyncCommand, IDisposable
     }
 
     /// <summary>Returns a new immutable builder for <see cref="AsyncRelayCommand"/>.</summary>
-    public static AsyncRelayCommandBuilder Builder() => new();
+    public static AsyncRelayCommandBuilder Builder() => AsyncRelayCommandBuilder.CreateEmpty();
 }
 
 /// <summary>
@@ -335,10 +335,14 @@ public sealed class AsyncRelayCommandBuilder
     private readonly IReadOnlyList<IObservable<Unit>> _triggers;
 
     /// <summary>Creates an empty builder (no task, predicate, or triggers).</summary>
+    [Obsolete("Use AsyncRelayCommand.Builder(). The public constructor is removed in the next major version (#1586).")]
     public AsyncRelayCommandBuilder()
         : this(null, null, false, Array.Empty<IObservable<Unit>>())
     {
     }
+
+    // The static Builder() entry point uses this, not the obsolete public constructor.
+    internal static AsyncRelayCommandBuilder CreateEmpty() => new(null, null, false, Array.Empty<IObservable<Unit>>());
 
     private AsyncRelayCommandBuilder(
         Func<CancellationToken, Task>? task,

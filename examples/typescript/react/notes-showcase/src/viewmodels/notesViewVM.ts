@@ -384,32 +384,29 @@ export class NotesViewVM extends ComponentVMBase {
   #swapNotes(notes: readonly NoteModel[]): void {
     this.#clearNotes();
     for (const m of notes) {
-      let builder = NoteVM.builder()
-        .name(`note:${m.id}`)
-        .model(m)
-        .services(this._hub, this._dispatcher)
-        .onDelete((vm) => this.#deleteNoteAsync(vm))
+      const dialog = this.#dialogService;
+      const vm = new NoteVM({
+        name: `note:${m.id}`,
+        model: m,
+        hub: this._hub,
+        dispatcher: this._dispatcher,
+        onDelete: (vm) => this.#deleteNoteAsync(vm),
         // Live-binding invariant: the capability bar projects
         // note.saveCommand/closeCommand, but nothing wired the handlers —
         // both actions were silent no-ops.
-        .onClose((vm) => {
+        onClose: (vm) => {
           if (this.current === vm) this.current = null;
-        })
+        },
         // ADR-0201 §2.3: the host's save handler when set (WorkspaceVM makes
         // it the editor Save for the edited note), else the stored model.
-        .onSave((vm) =>
+        onSave: (vm) =>
           this.#saveNote !== null ? this.#saveNote(vm) : this.#repo.saveNote(vm.model),
-        );
-      if (this.#dialogService !== null) {
-        const dialog = this.#dialogService;
-        builder = builder.confirmDelete((vm) =>
-          dialog.confirm(`Delete “${vm.title}”?`, "Delete note"),
-        );
-      }
-      if (this.#notificationHub !== null) {
-        builder = builder.notificationHub(this.#notificationHub);
-      }
-      const vm = builder.build();
+        confirmDelete:
+          dialog === null
+            ? null
+            : (vm) => dialog.confirm(`Delete “${vm.title}”?`, "Delete note"),
+        notificationHub: this.#notificationHub,
+      });
       // The store constructs a note it adds while this VM is constructed.
       this.#inner.add(vm);
     }

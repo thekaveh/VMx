@@ -17,6 +17,22 @@ import { ConstructionStatus } from "../lifecycle/status.js";
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
 
+/** Constructor options that do not change with the option vocabulary (#1593). */
+export interface ComponentVMOfInit<M> {
+  name: string;
+  /** Defaults to `""`. */
+  hint?: string;
+  /** Defaults to a hinter that returns `""`. */
+  modeledHinter?: (m: M) => string;
+  onModelChanged?: ((m: M) => void) | null;
+  hub: IMessageHub;
+  dispatcher: IDispatcher;
+  onConstruct?: (() => void) | null;
+  onDestruct?: (() => void) | null;
+  background?: boolean;
+  vmType?: ViewModelType;
+}
+
 export class ComponentVMOf<M> extends ComponentVMBase {
   #model: M;
   readonly #modeledHinter: (m: M) => string;
@@ -26,26 +42,20 @@ export class ComponentVMOf<M> extends ComponentVMBase {
   #modelGeneration = 0;
   readonly #vmType: ViewModelType;
 
-  constructor(opts: {
-    name: string;
-    /** Defaults to `""`. */
-    hint?: string;
-    initialModel: M;
-    /** Defaults to a hinter that returns `""`. */
-    modeledHinter?: (m: M) => string;
-    onModelChanged?: ((m: M) => void) | null;
-    hub: IMessageHub;
-    dispatcher: IDispatcher;
-    onConstruct?: (() => void) | null;
-    onDestruct?: (() => void) | null;
-    background?: boolean;
-    vmType?: ViewModelType;
-  }) {
+  /**
+   * @deprecated `initialModel` is renamed `model`, the builder and `create()` name.
+   * 4.0.0 removes this signature (#1593).
+   */
+  constructor(opts: ComponentVMOfInit<M> & { initialModel: M });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: ComponentVMOfInit<M> & { model: M });
+  constructor(opts: ComponentVMOfInit<M> & ({ model: M } | { initialModel: M })) {
     super(opts);
-    this.#model = opts.initialModel;
+    const model = "model" in opts ? opts.model : opts.initialModel;
+    this.#model = model;
     this.#modeledHinter = opts.modeledHinter ?? (() => "");
     this.#onModelChangedCb = opts.onModelChanged ?? null;
-    this.#modeledHint = this.#modeledHinter(opts.initialModel);
+    this.#modeledHint = this.#modeledHinter(model);
     this.#vmType = opts.vmType ?? ViewModelType.Component;
   }
 
@@ -270,11 +280,11 @@ export class ComponentVMOfBuilder<M> {
       throw new BuilderValidationError("services");
 
     const hinter = s.modeledHinter ?? ((): string => "");
-    const initialModel = s.model;
+    const model = s.model;
     return new ComponentVMOf<M>({
       name: s.name,
       hint: s.hint,
-      initialModel,
+      model,
       modeledHinter: hinter,
       onModelChanged: s.onModelChanged,
       hub: s.hub,

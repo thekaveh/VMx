@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `SelectionSet[K]` holds a keyed multi-selection beside `Current`, in selection order, with `items`, `count`, `contains`, `add`, `remove`, `toggle`, `add_range`, `replace`, `retain` and `clear`. Its `changed` stream emits the new `items` once per effective operation and never when nothing changed (ADR-0324, #1643, `COL-095`..`COL-097`, spec chapter 21 §11). A change that a subscriber makes during delivery reaches every subscriber in order. `dispose()` empties the set without emitting and completes `changed`, and later operations do nothing. The helper publishes nothing on a message hub and never changes `Current` or `IsCurrent`.
+
 - `MessageHub.messages_from(sender)` returns the messages of one sender through a sender-keyed route, and `NullMessageHub.messages_from` returns an empty stream (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `when_property_changed`, `property_value_changed_messages_for` and `subscribe_value` use the route when the hub has `messages_from`, and filter `messages` otherwise. The messages and their order do not change.
 
 - `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves `items`, `current_token` and `has_more` unchanged, and publishes nothing (spec 21 §6.2, #1894).
@@ -303,6 +305,7 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 ### Deprecated
 
 - `from_many` is deprecated; use `from_sources` (ADR-0327, #1586). It warns with `DeprecationWarning` and is removed in the major release after the one that ships this marker.
+- View-model constructors take the builder's option names: `model`, `children`, `current`, `child_model_to_child_view_model` and `component_1` to `component_6` (ADR-0325, #1593). The old keywords `initial_model`, `children_factory`, `current_selector`, `child_model_to_child_vm` and `factory1` to `factory6` still work and raise `DeprecationWarning`; the major release after the one that ships this warning removes them.
 
 ### Fixed
 

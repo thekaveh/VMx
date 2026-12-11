@@ -32,14 +32,13 @@ function makeVM(overrides: {
   onDelete?: (vm: NoteVM) => void | Promise<void>;
 } = {}): { vm: NoteVM; hub: MessageHub } {
   const hub = new MessageHub();
-  let builder = NoteVM.builder()
-    .name("note:01")
-    .model(model())
-    .services(hub, RxDispatcher.immediate());
-  if (overrides.onClose) builder = builder.onClose(overrides.onClose);
-  if (overrides.onSave) builder = builder.onSave(overrides.onSave);
-  if (overrides.onDelete) builder = builder.onDelete(overrides.onDelete);
-  const vm = builder.build();
+  const vm = new NoteVM({
+    name: "note:01",
+    model: model(),
+    hub,
+    dispatcher: RxDispatcher.immediate(),
+    ...overrides,
+  });
   vm.construct();
   return { vm, hub };
 }
@@ -70,11 +69,12 @@ describe("NoteVM", () => {
   it("save invokes the host callback only for self-target", () => {
     const onSave = vi.fn();
     const { vm } = makeVM({ onSave });
-    const other = NoteVM.builder()
-      .name("note:other")
-      .model(model({ id: "other" }))
-      .services(new MessageHub(), RxDispatcher.immediate())
-      .build();
+    const other = new NoteVM({
+      name: "note:other",
+      model: model({ id: "other" }),
+      hub: new MessageHub(),
+      dispatcher: RxDispatcher.immediate(),
+    });
     expect(vm.canSave(vm)).toBe(true);
     expect(vm.canSave(other)).toBe(false);
     vm.save(vm);
@@ -138,21 +138,37 @@ describe("NoteVM", () => {
     expect(vm.tags).toEqual([]);
   });
 
-  it("builder validates required fields", () => {
-    expect(() => NoteVM.builder().build()).toThrow();
+  it("the constructor requires name, model, hub and dispatcher (checked by tsc)", () => {
+    const dispatcher = RxDispatcher.immediate();
+    // @ts-expect-error -- `hub` is a required constructor option.
+    const withoutHub = () => new NoteVM({ name: "n", model: model(), dispatcher });
+    // @ts-expect-error -- `model` is a required constructor option.
+    const withoutModel = () => new NoteVM({ name: "n", hub: new MessageHub(), dispatcher });
+    expect([typeof withoutHub, typeof withoutModel]).toEqual(["function", "function"]);
+  });
+
+  it("the constructor defaults hint to an empty string", () => {
+    const vm = new NoteVM({
+      name: "n",
+      model: model(),
+      hub: new MessageHub(),
+      dispatcher: RxDispatcher.immediate(),
+    });
+    expect(vm.hint).toBe("");
   });
 
   // ── confirmation-decorator parity: ConfirmationDecoratorCommand parity (mirrors C# trio) ──
 
   it("deleteCommand with confirm returning false does NOT invoke onDelete", async () => {
     const onDelete = vi.fn();
-    const vm = NoteVM.builder()
-      .name("note")
-      .model(model())
-      .services(new MessageHub(), RxDispatcher.immediate())
-      .onDelete(onDelete)
-      .confirmDelete(async () => false) // user clicks "No"
-      .build();
+    const vm = new NoteVM({
+      name: "note",
+      model: model(),
+      hub: new MessageHub(),
+      dispatcher: RxDispatcher.immediate(),
+      onDelete: onDelete,
+      confirmDelete: async () => false, // user clicks "No"
+    });
     vm.construct();
 
     expect(vm.deleteCommand).toBeInstanceOf(ConfirmationDecoratorCommand);
@@ -164,13 +180,14 @@ describe("NoteVM", () => {
   it("disposing the VM while a delete confirmation is pending deletes nothing", async () => {
     const onDelete = vi.fn();
     let confirm!: (value: boolean) => void;
-    const vm = NoteVM.builder()
-      .name("note")
-      .model(model())
-      .services(new MessageHub(), RxDispatcher.immediate())
-      .onDelete(onDelete)
-      .confirmDelete(() => new Promise<boolean>((resolve) => (confirm = resolve)))
-      .build();
+    const vm = new NoteVM({
+      name: "note",
+      model: model(),
+      hub: new MessageHub(),
+      dispatcher: RxDispatcher.immediate(),
+      onDelete: onDelete,
+      confirmDelete: () => new Promise<boolean>((resolve) => (confirm = resolve)),
+    });
     vm.construct();
     const pending = (vm.deleteCommand as ConfirmationDecoratorCommand).executeAsync();
 
@@ -184,13 +201,14 @@ describe("NoteVM", () => {
 
   it("deleteCommand with confirm returning true invokes onDelete", async () => {
     const onDelete = vi.fn();
-    const vm = NoteVM.builder()
-      .name("note")
-      .model(model())
-      .services(new MessageHub(), RxDispatcher.immediate())
-      .onDelete(onDelete)
-      .confirmDelete(async () => true) // user clicks "Yes"
-      .build();
+    const vm = new NoteVM({
+      name: "note",
+      model: model(),
+      hub: new MessageHub(),
+      dispatcher: RxDispatcher.immediate(),
+      onDelete: onDelete,
+      confirmDelete: async () => true, // user clicks "Yes"
+    });
     vm.construct();
 
     expect(vm.deleteCommand).toBeInstanceOf(ConfirmationDecoratorCommand);
@@ -206,14 +224,15 @@ describe("NoteVM", () => {
     notifs.pending.subscribe((snapshot) => {
       for (const n of snapshot) if (!observed.includes(n.message)) observed.push(n.message);
     });
-    const vm = NoteVM.builder()
-      .name("note")
-      .model(model({ title: "Important" }))
-      .services(new MessageHub(), RxDispatcher.immediate())
-      .onDelete(() => {})
-      .confirmDelete(async () => true)
-      .notificationHub(notifs)
-      .build();
+    const vm = new NoteVM({
+      name: "note",
+      model: model({ title: "Important" }),
+      hub: new MessageHub(),
+      dispatcher: RxDispatcher.immediate(),
+      onDelete: () => {},
+      confirmDelete: async () => true,
+      notificationHub: notifs,
+    });
     vm.construct();
 
     await (vm.deleteCommand as ConfirmationDecoratorCommand).executeAsync();
@@ -251,14 +270,15 @@ describe("NoteVM", () => {
     notifs.pending.subscribe((snapshot) => {
       observed.push(...snapshot.map((notification) => notification.message));
     });
-    const vm = NoteVM.builder()
-      .name("note")
-      .model(model({ title: "Important" }))
-      .services(new MessageHub(), RxDispatcher.immediate())
-      .onDelete(async () => { await gate; })
-      .confirmDelete(async () => true)
-      .notificationHub(notifs)
-      .build();
+    const vm = new NoteVM({
+      name: "note",
+      model: model({ title: "Important" }),
+      hub: new MessageHub(),
+      dispatcher: RxDispatcher.immediate(),
+      onDelete: async () => { await gate; },
+      confirmDelete: async () => true,
+      notificationHub: notifs,
+    });
     vm.construct();
 
     // ADR-0145: the awaited confirmation awaits the async inner delete.
@@ -284,13 +304,14 @@ describe("NoteVM", () => {
       observed.push(...snapshot.map((notification) => notification.message));
     });
     const { vm } = makeVM({ onDelete: async () => { throw new Error("disk full"); } });
-    const failed = NoteVM.builder()
-      .name("note")
-      .model(vm.model)
-      .services(new MessageHub(), RxDispatcher.immediate())
-      .onDelete(async () => { throw new Error("disk full"); })
-      .notificationHub(notifs)
-      .build();
+    const failed = new NoteVM({
+      name: "note",
+      model: vm.model,
+      hub: new MessageHub(),
+      dispatcher: RxDispatcher.immediate(),
+      onDelete: async () => { throw new Error("disk full"); },
+      notificationHub: notifs,
+    });
     failed.construct();
     expect(failed.deleteCommand).toBeInstanceOf(AsyncRelayCommand);
 

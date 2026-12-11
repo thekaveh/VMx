@@ -1130,6 +1130,13 @@ v3.30.0 also records that Rust messages share the sender name as `Arc<str>` and 
 
 v3.30.0 also adds a sender-keyed route to the library message hubs, which the sender-scoped helpers use (chapter 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`).
 
+v3.30.0 also adds `SelectionSet<TKey>`, a keyed multi-selection with one change per operation (ADR-0324, #1643, `COL-095`..`COL-097`).
+
 v3.30.0 also gives view-model constructors the builder's option names (chapter 10 §7.1, ADR-0325, #1593). Python, TypeScript and Swift keep the old constructor names as deprecated aliases until their next major versions. A constructor without children builds an empty container; the builder and the options form still require `Children`.
 
 v3.30.0 also records a disposition for seven parallel construction paths (ADR-0327, #1586). Python `from_many`, TypeScript `fromMany`, C# `FromMany`, the C# public command-builder constructors and Swift `FormVMBuilder.withDefaultServices()` are deprecated; no chapter text changes.
+
+v3.30.0 also records how a consumer view-model is constructed (ADR-0326, #1583).
+A subclass with its own options uses its own constructor. VMx adds no factory
+setter on the library builders and no builder base class, and ADR-0035 deferred
+item MT1 is closed as not adopted. No chapter text or conformance ID changes.

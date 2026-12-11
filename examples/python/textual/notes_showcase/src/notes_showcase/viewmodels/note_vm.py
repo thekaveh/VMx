@@ -11,7 +11,6 @@ wires it to ``NotesViewVM.current = None`` so the form clears).
 
 from __future__ import annotations
 
-import dataclasses
 from collections.abc import Awaitable, Callable
 
 from vmx import (
@@ -23,10 +22,8 @@ from vmx import (
     IReconstructable,
     ISavable,
     ISelectable,
-    MessageHub,
     MessageHubProto,
     RelayCommand,
-    RxDispatcher,
 )
 from vmx.commands import ConfirmationDecoratorCommand
 from vmx.commands.protocols import Command
@@ -51,7 +48,7 @@ class NoteVM(
         self,
         *,
         name: str,
-        hint: str,
+        hint: str = "",
         model: NoteModel,
         hub: MessageHubProto[Message],
         dispatcher: Dispatcher,
@@ -64,7 +61,7 @@ class NoteVM(
         super().__init__(
             name=name,
             hint=hint,
-            initial_model=model,
+            model=model,
             modeled_hinter=lambda m: m.title,
             on_model_changed=None,
             hub=hub,
@@ -216,12 +213,6 @@ class NoteVM(
         if old_starred != value.starred:
             self._notify_property_changed("starred")
 
-    # ── Builder entry-point ────────────────────────────────────────────────
-    @staticmethod
-    def builder() -> NoteVMBuilder:  # type: ignore[override]
-        # Narrows ComponentVMOf.builder() to the showcase NoteVMBuilder.
-        return NoteVMBuilder()
-
 
 # Generic capability ABCs (IDeletable[T], ISavable[T]) cannot be subclassed
 # alongside ComponentVMOf[M] without an MRO conflict (multiple Generic bases).
@@ -230,75 +221,3 @@ class NoteVM(
 # discovery via interface checks).
 IDeletable.register(NoteVM)
 ISavable.register(NoteVM)
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class NoteVMBuilder:
-    """Immutable fluent builder for :class:`NoteVM` (spec ch. 10)."""
-
-    _name: str | None = None
-    _hint: str = ""
-    _model: NoteModel | None = None
-    _hub: MessageHubProto[Message] | None = None
-    _dispatcher: Dispatcher | None = None
-    _on_close: Callable[[NoteVM], None] | None = None
-    _on_delete: NoteHandler | None = None
-    _on_save: NoteHandler | None = None
-    _confirm_delete: Callable[[NoteVM], Awaitable[bool]] | None = None
-    _notification_hub: INotificationHub | None = None
-
-    def name(self, value: str) -> NoteVMBuilder:
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> NoteVMBuilder:
-        return dataclasses.replace(self, _hint=value)
-
-    def model(self, value: NoteModel) -> NoteVMBuilder:
-        return dataclasses.replace(self, _model=value)
-
-    def services(self, hub: MessageHubProto[Message], dispatcher: Dispatcher) -> NoteVMBuilder:
-        return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
-
-    def on_close(self, callback: Callable[[NoteVM], None]) -> NoteVMBuilder:
-        return dataclasses.replace(self, _on_close=callback)
-
-    def on_delete(self, callback: NoteHandler) -> NoteVMBuilder:
-        return dataclasses.replace(self, _on_delete=callback)
-
-    def on_save(self, callback: NoteHandler) -> NoteVMBuilder:
-        return dataclasses.replace(self, _on_save=callback)
-
-    def confirm_delete(self, callback: Callable[[NoteVM], Awaitable[bool]]) -> NoteVMBuilder:
-        """When set, :attr:`NoteVM.delete_command` is wrapped in a
-        :class:`ConfirmationDecoratorCommand` calling this delegate. Typically
-        wires to ``IDialogService.confirm(f"Delete “{note.title}”?")`` —
-        matches the curly-quote emission used by NotesViewVM (and the
-        C#/TS flavors).
-        """
-        return dataclasses.replace(self, _confirm_delete=callback)
-
-    def notification_hub(self, nh: INotificationHub) -> NoteVMBuilder:
-        """When set, a successful delete (post-confirm if any) publishes
-        a "Note deleted" notification.
-        """
-        return dataclasses.replace(self, _notification_hub=nh)
-
-    def build(self) -> NoteVM:
-        if self._name is None:
-            raise ValueError("name is required")
-        if self._model is None:
-            raise ValueError("model is required")
-        hub = self._hub if self._hub is not None else MessageHub[Message]()
-        dispatcher = self._dispatcher if self._dispatcher is not None else RxDispatcher.immediate()
-        return NoteVM(
-            name=self._name,
-            hint=self._hint,
-            model=self._model,
-            hub=hub,
-            dispatcher=dispatcher,
-            on_close=self._on_close,
-            on_delete=self._on_delete,
-            on_save=self._on_save,
-            confirm_delete=self._confirm_delete,
-            notification_hub=self._notification_hub,
-        )
