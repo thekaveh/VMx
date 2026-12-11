@@ -120,6 +120,23 @@ console.log(userVM.isConstructed); // true
 > Dispatching](../primitives/services-messages-dispatching.md) for the
 > `PropertyChangedMessage` schema.
 
+Pass the model to the entry, as in `ComponentVMOf.builder(alice)`, and the compiler infers `M` from it, so `aliceVM.model` keeps its type without a type argument.
+
+<!-- checked-snippet: langs/typescript/tests/unit/builderInference.test.ts#builder-inference -->
+
+```ts
+interface UserModel {
+  name: string;
+  email: string;
+}
+
+const alice: UserModel = { name: "Alice", email: "alice@example.com" };
+const aliceVM = ComponentVMOf.builder(alice)
+  .name("alice-card")
+  .services(hub, dispatcher)
+  .build();
+```
+
 ______________________________________________________________________
 
 ## 3.4.4. Build A `RelayCommand`
