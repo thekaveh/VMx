@@ -10,6 +10,8 @@
 //   balanced when preExecute disposes the decorator (spec/04-commands.md §8.4).
 // - execute() is a complete no-op (pre/inner/post all skipped) when
 //   canExecute() is false.
+// - blockedReason() is the inner command's blockedReason() (ReasonedCommand,
+//   ADR-0331, CMDD-021); nil once disposed.
 // - canExecuteChanged forwards the inner command's emissions through the
 //   decorator's own stream.
 // - dispose() makes the decorator inert and is idempotent (spec §8.4,
@@ -19,7 +21,7 @@
 import Foundation
 import Combine
 
-public final class DecoratorCommand: Command {
+public final class DecoratorCommand: Command, ReasonedCommand {
     private let inner: Command
     private let preExecute: (() -> Void)?
     private let postExecute: (() -> Void)?
@@ -56,6 +58,15 @@ public final class DecoratorCommand: Command {
         // keep the admitted pre/post pair balanced (spec §8.4, ADR-0134).
         guard !disposal.isDisposed else { return }
         inner.execute()
+    }
+
+    /// The inner command's blocked reason (spec §8.2, ADR-0331, CMDD-021): a decorator is blocked
+    /// whenever its inner command is. Nil once disposed, before the inner command is read.
+    public func blockedReason() -> String? {
+        guard !disposal.isDisposed else { return nil }
+        let reason = (inner as? ReasonedCommand)?.blockedReason()
+        // The inner reason function may dispose the decorator, which then reports nothing.
+        return disposal.isDisposed ? nil : reason
     }
 
     /// Forwards the inner command's emissions until disposal, which notifies
