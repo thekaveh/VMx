@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `RelayCommand`, `RelayCommandOf` and `AsyncRelayCommand` take an optional reason function, set with the `blocked_reason(fn)` builder step or the optional `blocked_reason` constructor argument. A non-null reason makes `can_execute` false and blocks execution. `blocked_reason(parameter=None)` returns the reason, or `None` when the command is disposed or in flight, when the function returns `None`, or when it raises. The runtime-checkable protocol `ReasonedCommand` is exported from `vmx` and `vmx.commands`. Subclass conflict: these classes are open to subclassing, so a subclass that already declares `blocked_reason` now shadows the new method. Rename that member before upgrading (spec chapter 04 §5.1, ADR-0330, #616, `CMD-027` and `CMD-028`).
+
 - `with_parameter(command, parameter)` turns a parameterized command into a relay command that every wrapper accepts. The relay command reads `parameter()` at each `can_execute` and `execute`, and disposing it leaves `command` alone (spec chapter 04 §9.5, ADR-0329, #1842, `CMD-026`).
 
 - `SelectionSet[K]` holds a keyed multi-selection beside `Current`, in selection order, with `items`, `count`, `contains`, `add`, `remove`, `toggle`, `add_range`, `replace`, `retain` and `clear`. Its `changed` stream emits the new `items` once per effective operation and never when nothing changed (ADR-0324, #1643, `COL-095`..`COL-097`, spec chapter 21 §11). A change that a subscriber makes during delivery reaches every subscriber in order. `dispose()` empties the set without emitting and completes `changed`, and later operations do nothing. The helper publishes nothing on a message hub and never changes `Current` or `IsCurrent`.
