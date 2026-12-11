@@ -107,8 +107,13 @@ export class ComponentVMOf<M> extends ComponentVMBase {
     }
   }
 
-  static builder<M>(): ComponentVMOfBuilder<M> {
-    return new ComponentVMOfBuilder<M>();
+  /**
+   * Starts an empty builder. A `model` argument sets the model, as `.model()`
+   * does, so `M` is inferred from it (ADR-0328).
+   */
+  static builder<M>(model?: M): ComponentVMOfBuilder<M> {
+    const b = new ComponentVMOfBuilder<M>();
+    return arguments.length === 0 ? b : b.model(model as M);
   }
 
   /**

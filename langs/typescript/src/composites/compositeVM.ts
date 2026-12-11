@@ -72,8 +72,15 @@ export class CompositeVM<VM extends ComponentVMBase> extends CompositeVMBase<VM>
     this._attachPopulation(this.#childrenFactory());
   }
 
-  static builder<VM extends ComponentVMBase>(): CompositeVMBuilder<VM> {
-    return new CompositeVMBuilder<VM>();
+  /**
+   * Starts an empty builder. A `children` argument sets the factory, as
+   * `.children()` does, so `VM` is inferred from it (ADR-0328).
+   */
+  static builder<VM extends ComponentVMBase>(
+    children?: () => Iterable<VM>,
+  ): CompositeVMBuilder<VM> {
+    const b = new CompositeVMBuilder<VM>();
+    return arguments.length === 0 ? b : b.children(children as () => Iterable<VM>);
   }
 
   /**

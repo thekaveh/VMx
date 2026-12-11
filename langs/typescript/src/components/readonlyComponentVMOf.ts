@@ -53,8 +53,13 @@ export class ReadonlyComponentVMOf<M> extends ComponentVMBase {
     this._notifyPropertyChanged("model");
   }
 
-  static builder<M>(): ReadonlyComponentVMOfBuilder<M> {
-    return new ReadonlyComponentVMOfBuilder<M>();
+  /**
+   * Starts an empty builder. A `model` argument sets the model, as `.model()`
+   * does, so `M` is inferred from it (ADR-0328).
+   */
+  static builder<M>(model?: M): ReadonlyComponentVMOfBuilder<M> {
+    const b = new ReadonlyComponentVMOfBuilder<M>();
+    return arguments.length === 0 ? b : b.model(model as M);
   }
 }
 

@@ -342,7 +342,7 @@ declare class FormVM<TM> {
     #private;
     readonly denyCommand: RelayCommand;
     readonly approveCommand: RelayCommand;
-    static builder<TM>(): FormVMBuilder<TM>;
+    static builder<TM>(initial?: TM): FormVMBuilder<TM>;
     constructor(options: FormVMOptions<TM>);
     get model(): TM;
     get snapshot(): TM;
@@ -582,7 +582,7 @@ declare class ComponentVMOf<M> extends ComponentVMBase {
     get modeledHint(): string;
     republishModel(): void;
     protected _setModel(value: M): void;
-    static builder<M>(): ComponentVMOfBuilder<M>;
+    static builder<M>(model?: M): ComponentVMOfBuilder<M>;
     static create<M>(options: ComponentVMOfOptions<M>): ComponentVMOf<M>;
 }
 interface ComponentVMOfOptions<M> {
@@ -982,7 +982,7 @@ declare class CompositeVM<VM extends ComponentVMBase> extends CompositeVMBase<VM
         current?: ((xs: Iterable<VM>) => VM | null) | null;
     });
     protected _populateChildren(): void;
-    static builder<VM extends ComponentVMBase>(): CompositeVMBuilder<VM>;
+    static builder<VM extends ComponentVMBase>(children?: () => Iterable<VM>): CompositeVMBuilder<VM>;
     static create<VM extends ComponentVMBase>(options: CompositeVMOptions<VM>): CompositeVM<VM>;
 }
 interface CompositeVMOptions<VM extends ComponentVMBase> {
@@ -1042,7 +1042,7 @@ declare class CompositeVMOf<M, VM extends ComponentVMBase> extends CompositeVMBa
         current?: ((xs: Iterable<VM>) => VM | null) | null;
     });
     protected _populateChildren(): void;
-    static builder<M, VM extends ComponentVMBase>(): CompositeVMOfBuilder<M, VM>;
+    static builder<M, VM extends ComponentVMBase>(childrenModels?: () => Iterable<M>, childModelToChildViewModel?: (m: M) => VM): CompositeVMOfBuilder<M, VM>;
 }
 declare class CompositeVMOfBuilder<M, VM extends ComponentVMBase> {
     #private;
@@ -1110,7 +1110,7 @@ declare class GroupVM<VM extends ComponentVMBase> extends ComponentVMBase implem
     dispose(): void;
     protected _onDispose(): void;
     private _populateChildren;
-    static builder<VM extends ComponentVMBase>(): GroupVMBuilder<VM>;
+    static builder<VM extends ComponentVMBase>(children?: () => Iterable<VM>): GroupVMBuilder<VM>;
     static create<VM extends ComponentVMBase>(options: GroupVMOptions<VM>): GroupVM<VM>;
 }
 interface GroupVMOptions<VM extends ComponentVMBase> {
@@ -1435,7 +1435,7 @@ declare class ReadonlyComponentVMOf<M> extends ComponentVMBase {
     get model(): M;
     get modeledHint(): string;
     republishModel(): void;
-    static builder<M>(): ReadonlyComponentVMOfBuilder<M>;
+    static builder<M>(model?: M): ReadonlyComponentVMOfBuilder<M>;
 }
 declare class ReadonlyComponentVMOfBuilder<M> {
     #private;
@@ -1513,7 +1513,7 @@ declare class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase 
     protected _onConstruct(): void;
     protected _onDestruct(): void;
     dispose(): void;
-    static builder<VM1 extends ComponentVMBase>(): AggregateVM1Builder<VM1>;
+    static builder<VM1 extends ComponentVMBase>(component1?: () => VM1): AggregateVM1Builder<VM1>;
 }
 declare class AggregateVM1Builder<VM1 extends ComponentVMBase> {
     #private;
@@ -1543,7 +1543,7 @@ declare class AggregateVM2<VM1 extends ComponentVMBase, VM2 extends ComponentVMB
     protected _onConstruct(): void;
     protected _onDestruct(): void;
     dispose(): void;
-    static builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase>(): AggregateVM2Builder<VM1, VM2>;
+    static builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase>(component1?: () => VM1, component2?: () => VM2): AggregateVM2Builder<VM1, VM2>;
 }
 declare class AggregateVM2Builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase> {
     #private;
@@ -1577,7 +1577,7 @@ declare class AggregateVM3<VM1 extends ComponentVMBase, VM2 extends ComponentVMB
     protected _onConstruct(): void;
     protected _onDestruct(): void;
     dispose(): void;
-    static builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase>(): AggregateVM3Builder<VM1, VM2, VM3>;
+    static builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase>(component1?: () => VM1, component2?: () => VM2, component3?: () => VM3): AggregateVM3Builder<VM1, VM2, VM3>;
 }
 declare class AggregateVM3Builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase> {
     #private;
@@ -1615,7 +1615,7 @@ declare class AggregateVM4<VM1 extends ComponentVMBase, VM2 extends ComponentVMB
     protected _onConstruct(): void;
     protected _onDestruct(): void;
     dispose(): void;
-    static builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase>(): AggregateVM4Builder<VM1, VM2, VM3, VM4>;
+    static builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase>(component1?: () => VM1, component2?: () => VM2, component3?: () => VM3, component4?: () => VM4): AggregateVM4Builder<VM1, VM2, VM3, VM4>;
 }
 declare class AggregateVM4Builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase> {
     #private;
@@ -1657,7 +1657,7 @@ declare class AggregateVM5<VM1 extends ComponentVMBase, VM2 extends ComponentVMB
     protected _onConstruct(): void;
     protected _onDestruct(): void;
     dispose(): void;
-    static builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase, VM5 extends ComponentVMBase>(): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>;
+    static builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase, VM5 extends ComponentVMBase>(component1?: () => VM1, component2?: () => VM2, component3?: () => VM3, component4?: () => VM4, component5?: () => VM5): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>;
 }
 declare class AggregateVM5Builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase, VM5 extends ComponentVMBase> {
     #private;
@@ -1703,7 +1703,7 @@ declare class AggregateVM6<VM1 extends ComponentVMBase, VM2 extends ComponentVMB
     protected _onConstruct(): void;
     protected _onDestruct(): void;
     dispose(): void;
-    static builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase, VM5 extends ComponentVMBase, VM6 extends ComponentVMBase>(): AggregateVM6Builder<VM1, VM2, VM3, VM4, VM5, VM6>;
+    static builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase, VM5 extends ComponentVMBase, VM6 extends ComponentVMBase>(component1?: () => VM1, component2?: () => VM2, component3?: () => VM3, component4?: () => VM4, component5?: () => VM5, component6?: () => VM6): AggregateVM6Builder<VM1, VM2, VM3, VM4, VM5, VM6>;
 }
 declare class AggregateVM6Builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase, VM4 extends ComponentVMBase, VM5 extends ComponentVMBase, VM6 extends ComponentVMBase> {
     #private;
@@ -2266,7 +2266,7 @@ declare class RelayCommandOf<T> implements ICommandOf<T> {
     get canExecuteChanged(): Observable<void>;
     raiseCanExecuteChanged(): void;
     dispose(): void;
-    static builder<T>(): RelayCommandOfBuilder<T>;
+    static builder<T>(task?: (p: T) => void): RelayCommandOfBuilder<T>;
 }
 declare class RelayCommandOfBuilder<T> {
     #private;

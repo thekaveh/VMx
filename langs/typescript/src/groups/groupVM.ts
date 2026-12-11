@@ -514,8 +514,15 @@ export class GroupVM<VM extends ComponentVMBase>
     }, commitError);
   }
 
-  static builder<VM extends ComponentVMBase>(): GroupVMBuilder<VM> {
-    return new GroupVMBuilder<VM>();
+  /**
+   * Starts an empty builder. A `children` argument sets the factory, as
+   * `.children()` does, so `VM` is inferred from it (ADR-0328).
+   */
+  static builder<VM extends ComponentVMBase>(
+    children?: () => Iterable<VM>,
+  ): GroupVMBuilder<VM> {
+    const b = new GroupVMBuilder<VM>();
+    return arguments.length === 0 ? b : b.children(children as () => Iterable<VM>);
   }
 
   /**

@@ -84,8 +84,15 @@ export class AggregateVM1<VM1 extends ComponentVMBase> extends ComponentVMBase {
     ]);
   }
 
-  static builder<VM1 extends ComponentVMBase>(): AggregateVM1Builder<VM1> {
-    return new AggregateVM1Builder<VM1>();
+  /**
+   * Starts an empty builder. A `component1` argument sets the factory, as
+   * `.component1()` does, so `VM1` is inferred from it (ADR-0328).
+   */
+  static builder<VM1 extends ComponentVMBase>(
+    component1?: () => VM1,
+  ): AggregateVM1Builder<VM1> {
+    const b = new AggregateVM1Builder<VM1>();
+    return arguments.length === 0 ? b : b.component1(component1 as () => VM1);
   }
 }
 

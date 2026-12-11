@@ -198,10 +198,13 @@ export class FormVM<TM> {
   /**
    * Entry point for the immutable fluent builder. Mirrors the
    * `.builder()` convention used by the other VM family members
-   * (`ComponentVM`, `CompositeVM`, …). See ADR-0035 §2 FV1 / FV2.
+   * (`ComponentVM`, `CompositeVM`, …). See ADR-0035 §2 FV1 / FV2. An `initial`
+   * argument sets the domain model, as `.initial()` does, so `TM` is inferred
+   * from it (ADR-0328).
    */
-  static builder<TM>(): FormVMBuilder<TM> {
-    return new FormVMBuilder<TM>();
+  static builder<TM>(initial?: TM): FormVMBuilder<TM> {
+    const b = new FormVMBuilder<TM>();
+    return arguments.length === 0 ? b : b.initial(initial as TM);
   }
 
   constructor(options: FormVMOptions<TM>) {
