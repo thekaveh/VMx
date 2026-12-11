@@ -1,6 +1,6 @@
 # ADR 0027 — Fluent command extension methods
 
-**Status:** Accepted (2026-05-28)
+**Status:** Accepted (2026-05-28; extended by ADR-0329)
 **Spec version:** introduced in 2.1.0
 
 ## 1. Context

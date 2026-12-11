@@ -881,6 +881,24 @@ notification after its start notification, and none when the cancelled run ends
 
 > Spec: `04-commands.md` §5 and §10.2, ADR-0311.
 
+### CMD-026 — `WithParameter` reads its source at call time
+
+**Given** a parameterized relay command `remove` whose predicate rejects
+`"locked"` and whose task records its parameter
+**And** `bound`, made by `WithParameter` on `remove` with a source that returns
+a variable `selected`
+**When** `selected` is `"locked"`
+**Then** `bound.CanExecute()` is false
+**When** `bound` executes with `selected` = `"beta"`, and a `Confirm` over
+`bound` whose confirmation returns true runs with `selected` = `"gamma"`
+**Then** the task records `"beta"`, then `"gamma"`
+**When** `remove` raises `CanExecuteChanged`
+**Then** a subscriber of `bound` observes one notification
+**When** `bound` is disposed
+**Then** `bound.CanExecute()` is false and `remove` still executes
+
+> Spec: `04-commands.md` §9.5, ADR-0329.
+
 ______________________________________________________________________
 
 ## 7. ComponentVM (`CVM-NNN`)
