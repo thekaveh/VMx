@@ -403,6 +403,10 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 - Container membership checks use an identity index (#2503).
 
+### Deprecated
+
+- `FormVMBuilder.withDefaultServices()` is deprecated; `build()` already defaults the hub to `NullMessageHub.INSTANCE` (ADR-0327, #1586). 5.0.0 removes it.
+
 ### Fixed
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).

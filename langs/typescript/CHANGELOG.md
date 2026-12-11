@@ -367,6 +367,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `_commitIsCurrent` and `_publishIsCurrent`, and they stop a child transition
   through `_beginDisposeCascade`. No public replacement exists, and removal is
   tracked with #690 (#1891).
+- `fromMany` is deprecated; use `fromSources` (ADR-0327, #1586). 4.0.0 removes it.
 - View-model constructors take the builder's option names: `model`,
   `children`, `current` and `component1` to `component6` (ADR-0325, #1593). The
   old keys `initialModel`, `childrenFactory`, `currentSelector` and `factory1`

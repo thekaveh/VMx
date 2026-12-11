@@ -343,15 +343,12 @@ def test_from_five_typed_arity() -> None:
     dp.dispose()
 
 
-def test_from_many_alias_matches_from_sources() -> None:
-    """``from_many`` is an alias for ``from_sources`` (parity with C# ``FromMany`` /
-    TS ``fromMany``).
-    """
-    assert from_many is from_sources
-
+def test_from_many_is_a_deprecated_alias_of_from_sources() -> None:
+    """``from_many`` warns with ``DeprecationWarning`` and returns a ``from_sources`` result."""
     s1: BehaviorSubject[int] = BehaviorSubject(1)
     s2: BehaviorSubject[int] = BehaviorSubject(2)
-    dp: DerivedProperty[int] = from_many(s1, s2, transform=lambda a, b: a + b)
+    with pytest.warns(DeprecationWarning, match="use from_sources"):
+        dp: DerivedProperty[int] = from_many(s1, s2, transform=lambda a, b: a + b)
     assert dp.value == 3
     dp.dispose()
 
