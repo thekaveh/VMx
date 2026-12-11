@@ -1140,3 +1140,5 @@ v3.30.0 also records how a consumer view-model is constructed (ADR-0326, #1583).
 A subclass with its own options uses its own constructor. VMx adds no factory
 setter on the library builders and no builder base class, and ADR-0035 deferred
 item MT1 is closed as not adopted. No chapter text or conformance ID changes.
+
+v3.30.0 also lets the TypeScript generic builder entries take the type-carrying setter values as optional arguments, so the compiler infers the type arguments (ADR-0328, #1584).

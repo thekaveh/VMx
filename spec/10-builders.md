@@ -39,6 +39,8 @@ the prior value (e.g., calling `.Name("a").Name("b")` results in `Name == "b"`).
 The one exception is additive setters like `Triggers` on `RelayCommand` — see
 `04-commands.md`.
 
+A flavor whose type system cannot infer a generic builder's type arguments from later setters may accept the carrying setter values as optional arguments of the builder entry, for example TypeScript `ComponentVMOf.builder(model)` (ADR-0328). The result equals calling those setters on the empty builder.
+
 ## 3. Validation
 
 `Build()` MUST validate required fields:
