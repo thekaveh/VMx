@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `blockedReason(_:)` on the relay and async command builders and on `RelayCommandOf`, with the `ReasonedCommand` capability protocol (ADR-0330, spec/04 §5.1, `CMD-027`, `CMD-028`, #616). While the reason function returns text, `canExecute()` is false and `blockedReason()` returns that text; a nil result does not block. `blockedReason()` is nil while the command is disposed or in flight, and the function is re-read on each call. The application raises `canExecuteChanged` when its reason inputs change. `Command` gains no requirement, so existing conformers are unchanged.
+
 - `withParameter(_:_:)` turns a parameterized command into a relay command that every wrapper accepts (ADR-0329, #1842, `CMD-026`).
 
 - `SelectionSet<Key>`: a keyed multi-selection beside `Current`, with one change per operation (ADR-0324, spec/21 §11, `COL-095`..`COL-097`, #1643). `items` lists the selected keys in selection order. `add(_:)`, `remove(_:)` and `toggle(_:)` change one key, and `addRange(_:)`, `replace(_:)`, `retain(_:)` and `clear()` change many and emit once. `changed` is a hot publisher of the new `items` that emits only when the keys or their order change; a subscriber may change the set during delivery. `dispose()` empties the set without emitting and completes `changed`, and later operations do nothing. The helper never changes `Current` or `IsCurrent`.

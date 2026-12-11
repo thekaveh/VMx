@@ -5,6 +5,8 @@
 //
 // Behavior contract (mirrors the other flavors and RelayCommand):
 // - Predicate nil → `canExecute(_:)` returns true unconditionally.
+// - A reason function (builder `blockedReason(_:)`, spec/04 §5.1) makes `canExecute(_:)` false while
+//   it returns text, and `blockedReason(_:)` reports that text.
 // - Task nil → `execute(_:)` is a no-op (no error raised).
 // - `execute(_:)` is gated on `canExecute(_:)`: if false, returns immediately.
 // - Trigger emissions fire `canExecuteChanged`.
@@ -34,8 +36,30 @@ public final class RelayCommandOf<T> {
         )
     }
 
+    /// Builder entry: the public initializer's command, with a reason function (spec/04 §5.1).
+    init(
+        task: ((T) -> Void)?,
+        predicate: ((T) -> Bool)?,
+        triggers: [AnyPublisher<Void, Never>],
+        blockedReason: ((T) -> String?)?
+    ) {
+        core = RelayCore(
+            task: task,
+            predicate: predicate,
+            triggers: triggers,
+            concurrentDelivery: false,
+            blockedReason: blockedReason
+        )
+    }
+
     public func canExecute(_ parameter: T) -> Bool {
         core.canExecute(parameter)
+    }
+
+    /// Application text that explains why `canExecute(_:)` is false for `parameter`, or nil
+    /// (spec/04 §5.1). The reason function receives the same parameter as the predicate.
+    public func blockedReason(_ parameter: T) -> String? {
+        core.blockedReason(parameter)
     }
 
     public func execute(_ parameter: T) {

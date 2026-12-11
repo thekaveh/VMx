@@ -22,6 +22,9 @@
 //   on the fire-and-forget `execute()` path they route to `errors`.
 // - `canExecuteChanged` fires when in-flight state flips (start and finish).
 // - `dispose()` is idempotent.
+// - A reason function (builder `blockedReason(_:)`, spec/04 §5.1) makes `canExecute()` and the
+//   admission of an execution refuse while it returns text; `blockedReason()` reports that text
+//   while the command is idle, and reports nil while it is disposed or in flight.
 //
 import Foundation
 import Combine
@@ -47,7 +50,7 @@ public protocol AsyncCommand: Command {
 // MARK: - AsyncRelayCommand
 
 /// Cancellable async command. Build via `AsyncRelayCommand.builder()`.
-public final class AsyncRelayCommand: AsyncCommand {
+public final class AsyncRelayCommand: AsyncCommand, ReasonedCommand {
     private enum CancellationOrigin {
         case command
         case external
@@ -57,6 +60,7 @@ public final class AsyncRelayCommand: AsyncCommand {
 
     private let body: (() async throws -> Void)?
     private let predicate: (() -> Bool)?
+    private let blockedReasonFn: (() -> String?)?
     private let throwOnCancelFlag: Bool
     private let canExecuteChangedSubject = PassthroughSubject<Void, Never>()
     private let errorsSubject = PassthroughSubject<Error, Never>()
@@ -81,8 +85,28 @@ public final class AsyncRelayCommand: AsyncCommand {
     ) {
         self.body = body
         self.predicate = predicate
+        self.blockedReasonFn = nil
         self.throwOnCancelFlag = throwOnCancel
+        subscribeTriggers(triggers)
+    }
 
+    /// Builder entry: the public initializer's command, with a reason function (spec/04 §5.1).
+    init(
+        body: (() async throws -> Void)?,
+        predicate: (() -> Bool)?,
+        triggers: [AnyPublisher<Void, Never>],
+        throwOnCancel: Bool,
+        blockedReason: (() -> String?)?
+    ) {
+        self.body = body
+        self.predicate = predicate
+        self.blockedReasonFn = blockedReason
+        self.throwOnCancelFlag = throwOnCancel
+        subscribeTriggers(triggers)
+    }
+
+    /// Each trigger sends one re-evaluation notification through `canExecuteChanged`.
+    private func subscribeTriggers(_ triggers: [AnyPublisher<Void, Never>]) {
         let subject = canExecuteChangedSubject
         for trigger in triggers {
             trigger
@@ -121,7 +145,8 @@ public final class AsyncRelayCommand: AsyncCommand {
             return true
         }
         guard mayEvaluate else { return false }
-        let allowed = predicate?() ?? true
+        // The predicate runs first; the reason function runs only when the predicate allows (spec/04 §5.1).
+        let allowed = (predicate?() ?? true) && blockedReasonFn?() == nil
 
         let began = stateQueue.sync { () -> Bool in
             isAdmitting = false
@@ -236,9 +261,21 @@ public final class AsyncRelayCommand: AsyncCommand {
         if stateQueue.sync(execute: { disposed || isAdmitting || _isExecuting }) {
             return false
         }
-        guard let predicate else { return true }
-        let allowed = predicate()
+        guard predicate != nil || blockedReasonFn != nil else { return true }
+        // The predicate runs first; the reason function runs only when the predicate allows (spec/04 §5.1).
+        let allowed = (predicate?() ?? true) && blockedReasonFn?() == nil
         return stateQueue.sync { allowed && !disposed && !isAdmitting && !_isExecuting }
+    }
+
+    /// Application text that explains why `canExecute()` is false, or nil (spec/04 §5.1). It is nil
+    /// while the command is disposed or in flight, and the function is not called then.
+    public func blockedReason() -> String? {
+        let inactive = stateQueue.sync { disposed || isAdmitting || _isExecuting }
+        guard !inactive, let blockedReasonFn else { return nil }
+        let reason = blockedReasonFn()
+        // A dispose or a new admission during the call wins, as it does for `canExecute()`.
+        let stillInactive = stateQueue.sync { disposed || isAdmitting || _isExecuting }
+        return stillInactive ? nil : reason
     }
 
     /// Publisher that fires whenever `canExecute()` may have changed.

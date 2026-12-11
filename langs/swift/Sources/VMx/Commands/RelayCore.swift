@@ -14,6 +14,7 @@ import Combine
 final class RelayCore<Parameter> {
     private let task: ((Parameter) -> Void)?
     private let predicate: ((Parameter) -> Bool)?
+    private let blockedReasonFn: ((Parameter) -> String?)?
     private let sendCanExecuteChanged: () -> Void
     private let finishCanExecuteChanged: () -> Void
     let canExecuteChanged: AnyPublisher<Void, Never>
@@ -28,10 +29,12 @@ final class RelayCore<Parameter> {
         task: ((Parameter) -> Void)?,
         predicate: ((Parameter) -> Bool)?,
         triggers: [AnyPublisher<Void, Never>],
-        concurrentDelivery: Bool
+        concurrentDelivery: Bool,
+        blockedReason: ((Parameter) -> String?)? = nil
     ) {
         self.task = task
         self.predicate = predicate
+        self.blockedReasonFn = blockedReason
         if concurrentDelivery {
             let subject = VMxConcurrentSubject<Void, Never>()
             sendCanExecuteChanged = { subject.send(()) }
@@ -59,11 +62,22 @@ final class RelayCore<Parameter> {
 
     func canExecute(_ parameter: Parameter) -> Bool {
         guard !isDisposed else { return false }
-        guard let predicate else { return true }
+        guard predicate != nil || blockedReasonFn != nil else { return true }
         // Swift closures can't "throw and be treated as false" without an
         // explicit `throws` signature; this matches the other flavors'
         // behavior at the level of "predicate returned false".
-        return predicate(parameter) && !isDisposed
+        // The predicate runs first. The reason function runs only when the predicate
+        // allows, and a non-nil reason blocks (spec/04 §5.1, rule 2).
+        let allowed = (predicate?(parameter) ?? true) && blockedReasonFn?(parameter) == nil
+        return allowed && !isDisposed
+    }
+
+    /// The reason the command is blocked, or nil (spec/04 §5.1, rules 3 and 5). It is nil
+    /// while disposed, and the function is not called then. A dispose during the call wins.
+    func blockedReason(_ parameter: Parameter) -> String? {
+        guard !isDisposed, let blockedReasonFn else { return nil }
+        let reason = blockedReasonFn(parameter)
+        return isDisposed ? nil : reason
     }
 
     func execute(_ parameter: Parameter) {

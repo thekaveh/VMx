@@ -1,7 +1,7 @@
 //
 // RelayCommand conformance tests.
 //
-// Claimed IDs: CMD-001..004, CMD-006, CMD-014..016, CMD-021, CMD-024, CMD-025, plus BLD-005 (additive triggers on
+// Claimed IDs: CMD-001..004, CMD-006, CMD-014..016, CMD-021, CMD-024, CMD-025, CMD-027, CMD-028, plus BLD-005 (additive triggers on
 // the command builder). CMD-005 (parameterized RelayCommandOf) and CMD-007
 // (truth-table fixture) are covered by RelayCommandOfTests /
 // RelayCommandTruthTableTests (Phase 3 Inc 4).
@@ -288,5 +288,98 @@ final class RelayCommandTests: XCTestCase {
         XCTAssertEqual(seen, ["relay:false", "of:false"])
         cancelRelay.cancel()
         cancelOf.cancel()
+    }
+
+    /// CMD-027 — a reason function gates `canExecute` and reports the reason. While it returns text,
+    /// `canExecute` is false, `blockedReason` is that text, and `execute` runs no task. Once it returns
+    /// nil and `raiseCanExecuteChanged()` runs, a subscriber is notified once and the command is enabled.
+    func testCmd027BlockedReasonGatesCanExecuteAndReportsReason() {
+        var reason: String? = "busy"
+        var taskRuns = 0
+        let cmd = RelayCommand.builder()
+            .task { taskRuns += 1 }
+            .blockedReason { reason }
+            .build()
+
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertEqual(cmd.blockedReason(), "busy")
+        cmd.execute()
+        XCTAssertEqual(taskRuns, 0, "a non-nil reason must stop execute")
+
+        reason = nil
+        var fires = 0
+        let cancel = cmd.canExecuteChanged.sink { fires += 1 }
+        cmd.raiseCanExecuteChanged()
+
+        XCTAssertEqual(fires, 1)
+        XCTAssertTrue(cmd.canExecute())
+        XCTAssertNil(cmd.blockedReason())
+        cmd.execute()
+        XCTAssertEqual(taskRuns, 1)
+        cancel.cancel()
+    }
+
+    /// CMD-027 — a command whose predicate returns false and whose reason function returns nil is
+    /// blocked by the predicate alone: `canExecute` is false and `blockedReason` is nil.
+    func testCmd027PredicateFalseWithNilReasonIsBlockedWithoutReason() {
+        let cmd = RelayCommand.builder()
+            .task {}
+            .predicate { false }
+            .blockedReason { nil }
+            .build()
+
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertNil(cmd.blockedReason())
+    }
+
+    /// The predicate runs first: when it returns false, the reason function is not evaluated for
+    /// `canExecute`, but it still runs for `blockedReason` (spec/04 §5.1, rule 2; no dedicated ID).
+    func testBlockedReasonIsNotEvaluatedForCanExecuteWhenPredicateFalse() {
+        var reasonCalls = 0
+        let cmd = RelayCommand.builder()
+            .task {}
+            .predicate { false }
+            .blockedReason {
+                reasonCalls += 1
+                return "gated"
+            }
+            .build()
+
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertEqual(reasonCalls, 0)
+        XCTAssertEqual(cmd.blockedReason(), "gated")
+        XCTAssertEqual(reasonCalls, 1)
+    }
+
+    /// CMD-028 — a disposed relay command reports no reason and does not call its reason function.
+    func testCmd028DisposedRelayCommandReportsNoReasonAndDoesNotCallFunction() {
+        var reasonCalls = 0
+        let cmd = RelayCommand.builder()
+            .task {}
+            .blockedReason {
+                reasonCalls += 1
+                return "busy"
+            }
+            .build()
+
+        cmd.dispose()
+
+        XCTAssertNil(cmd.blockedReason())
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertEqual(reasonCalls, 0)
+    }
+
+    /// Rule 4 (no dedicated ID): a Swift reason function is `() -> String?` and cannot throw, so a
+    /// failing reason function is treated like a failing predicate (CMD-024) and nothing propagates.
+    /// The reads below take no `try`.
+    func testBlockedReasonFunctionCannotThrow() {
+        let reason: () -> String? = { "busy" }
+        let cmd = RelayCommand.builder()
+            .task {}
+            .blockedReason(reason)
+            .build()
+
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertEqual(cmd.blockedReason(), "busy")
     }
 }

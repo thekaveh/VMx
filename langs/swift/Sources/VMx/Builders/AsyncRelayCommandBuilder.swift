@@ -13,6 +13,7 @@ public struct AsyncRelayCommandBuilder {
     private let predicateClosure: (() -> Bool)?
     private let triggers: [AnyPublisher<Void, Never>]
     private let throwOnCancelOption: Bool
+    private let blockedReasonClosure: (() -> String?)?
 
     /// Public memberwise init (zero-argument entry-point used by
     /// `AsyncRelayCommand.builder()`).
@@ -21,18 +22,21 @@ public struct AsyncRelayCommandBuilder {
         self.predicateClosure = nil
         self.triggers = []
         self.throwOnCancelOption = false
+        self.blockedReasonClosure = nil
     }
 
     private init(
         task: (() async throws -> Void)?,
         predicate: (() -> Bool)?,
         triggers: [AnyPublisher<Void, Never>],
-        throwOnCancel: Bool
+        throwOnCancel: Bool,
+        blockedReason: (() -> String?)?
     ) {
         self.taskClosure = task
         self.predicateClosure = predicate
         self.triggers = triggers
         self.throwOnCancelOption = throwOnCancel
+        self.blockedReasonClosure = blockedReason
     }
 
     /// Sets the async task body. The closure cooperatively checks
@@ -42,7 +46,8 @@ public struct AsyncRelayCommandBuilder {
             task: fn,
             predicate: predicateClosure,
             triggers: triggers,
-            throwOnCancel: throwOnCancelOption
+            throwOnCancel: throwOnCancelOption,
+            blockedReason: blockedReasonClosure
         )
     }
 
@@ -52,7 +57,21 @@ public struct AsyncRelayCommandBuilder {
             task: taskClosure,
             predicate: fn,
             triggers: triggers,
-            throwOnCancel: throwOnCancelOption
+            throwOnCancel: throwOnCancelOption,
+            blockedReason: blockedReasonClosure
+        )
+    }
+
+    /// Sets the reason function (spec/04 §5.1). While it returns text, `canExecute()` is false and
+    /// `blockedReason()` reports the text. A nil result does not block, and `blockedReason()` is nil
+    /// while the command is in flight.
+    public func blockedReason(_ fn: @escaping () -> String?) -> AsyncRelayCommandBuilder {
+        AsyncRelayCommandBuilder(
+            task: taskClosure,
+            predicate: predicateClosure,
+            triggers: triggers,
+            throwOnCancel: throwOnCancelOption,
+            blockedReason: fn
         )
     }
 
@@ -62,7 +81,8 @@ public struct AsyncRelayCommandBuilder {
             task: taskClosure,
             predicate: predicateClosure,
             triggers: triggers + [publisher],
-            throwOnCancel: throwOnCancelOption
+            throwOnCancel: throwOnCancelOption,
+            blockedReason: blockedReasonClosure
         )
     }
 
@@ -73,7 +93,8 @@ public struct AsyncRelayCommandBuilder {
             task: taskClosure,
             predicate: predicateClosure,
             triggers: triggers,
-            throwOnCancel: value
+            throwOnCancel: value,
+            blockedReason: blockedReasonClosure
         )
     }
 
@@ -85,7 +106,8 @@ public struct AsyncRelayCommandBuilder {
             body: taskClosure,
             predicate: predicateClosure,
             triggers: triggers,
-            throwOnCancel: throwOnCancelOption
+            throwOnCancel: throwOnCancelOption,
+            blockedReason: blockedReasonClosure
         )
     }
 }

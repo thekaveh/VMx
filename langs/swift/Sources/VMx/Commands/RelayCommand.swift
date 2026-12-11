@@ -5,6 +5,8 @@
 //
 // Behavior contract (mirrors the other flavors):
 // - Predicate nil → `canExecute()` returns true unconditionally.
+// - A reason function (builder `blockedReason(_:)`, spec/04 §5.1) makes `canExecute()` false while
+//   it returns text, and `blockedReason()` reports that text (`ReasonedCommand`).
 // - Task nil → `execute()` is a no-op (no error raised).
 // - `execute()` is gated on `canExecute()`: if false, returns immediately.
 // - The task and predicate closures are non-throwing (`() -> Void`, `() -> Bool`).
@@ -23,7 +25,7 @@
 import Foundation
 import Combine
 
-public final class RelayCommand: Command {
+public final class RelayCommand: Command, ReasonedCommand {
     private let core: RelayCore<Void>
     private let errorsSubject = PassthroughSubject<Error, Never>()
 
@@ -42,7 +44,8 @@ public final class RelayCommand: Command {
         task: (() -> Void)?,
         predicate: (() -> Bool)?,
         triggers: [AnyPublisher<Void, Never>],
-        concurrentDelivery: Bool
+        concurrentDelivery: Bool,
+        blockedReason: (() -> String?)? = nil
     ) {
         let coreTask: ((()) -> Void)?
         if let body = task {
@@ -56,16 +59,29 @@ public final class RelayCommand: Command {
         } else {
             corePredicate = nil
         }
+        let coreReason: ((()) -> String?)?
+        if let reason = blockedReason {
+            coreReason = { (_: ()) in reason() }
+        } else {
+            coreReason = nil
+        }
         core = RelayCore(
             task: coreTask,
             predicate: corePredicate,
             triggers: triggers,
-            concurrentDelivery: concurrentDelivery
+            concurrentDelivery: concurrentDelivery,
+            blockedReason: coreReason
         )
     }
 
     public func canExecute() -> Bool {
         core.canExecute(())
+    }
+
+    /// Application text that explains why `canExecute()` is false, or nil (spec/04 §5.1).
+    /// Nil when no reason function was set. Re-read on each call.
+    public func blockedReason() -> String? {
+        core.blockedReason(())
     }
 
     public func execute() {
