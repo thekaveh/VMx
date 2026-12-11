@@ -38,8 +38,7 @@ public sealed class CapabilityActionsVMTests
         var dispatcher = new RxDispatcher(ImmediateScheduler.Instance, ImmediateScheduler.Instance);
         var model = new NoteModel("n-1", "nb-1", "T", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note").Services(hub, dispatcher).Model(model).Build();
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher);
         vm.Construct();
         return vm;
     }
@@ -149,12 +148,14 @@ public sealed class CapabilityActionsVMTests
         var dispatcher = new RxDispatcher(ImmediateScheduler.Instance, ImmediateScheduler.Instance);
         var model = new NoteModel("n-cap", "nb-cap", "T", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var builder = NoteVM.Builder()
-            .Name("note:cap").Services(hub, dispatcher).Model(model)
-            .OnDelete(onDelete ?? (_ => { }))
-            .ConfirmDelete(_ => Task.FromResult(confirmResult));
-        if (nh is not null) builder = builder.NotificationHub(nh);
-        var vm = builder.Build();
+        var vm = new NoteVM(
+            name: "note:cap",
+            model: model,
+            hub: hub,
+            dispatcher: dispatcher,
+            onDelete: note => { onDelete?.Invoke(note); return Task.CompletedTask; },
+            confirmDelete: _ => Task.FromResult(confirmResult),
+            notificationHub: nh);
         vm.Construct();
         return vm;
     }

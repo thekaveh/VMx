@@ -151,13 +151,14 @@ public final class GlobalSearchVM: ComponentVMBase {
                         fetch: fetch, term: term, ids: page.items.map(\.id)
                     )
                 }
-                let items = try page.items.map { model in
+                let items = page.items.map { model in
                     resultOwner.track(
-                        try NoteVM.builder()
-                            .name("global-\(model.id)")
-                            .services(hub: hubRef, dispatcher: dispatcherRef)
-                            .model(model)
-                            .build(),
+                        NoteVM(
+                            name: "global-\(model.id)",
+                            model: model,
+                            hub: hubRef,
+                            dispatcher: dispatcherRef
+                        ),
                         term: term
                     )
                 }

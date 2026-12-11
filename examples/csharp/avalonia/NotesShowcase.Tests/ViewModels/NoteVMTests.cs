@@ -2,6 +2,7 @@ using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 using NotesShowcase.Models;
 using NotesShowcase.ViewModels;
+using VMx.Builders;
 using VMx.Capabilities;
 using VMx.Components;
 using VMx.Commands;
@@ -27,11 +28,7 @@ public sealed class NoteVMTests
             Starred: starred,
             CreatedAt: DateTimeOffset.UtcNow,
             UpdatedAt: DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note")
-            .Services(hub, dispatcher)
-            .Model(model)
-            .Build();
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher);
         return (vm, hub);
     }
 
@@ -89,10 +86,8 @@ public sealed class NoteVMTests
         NoteVM? closed = null;
         var model = new NoteModel("n", "nb", "T", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note").Services(hub, dispatcher).Model(model)
-            .OnClose(n => closed = n)
-            .Build();
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher,
+            onClose: n => closed = n);
         vm.Construct();
 
         vm.CloseCommand.Execute(null);
@@ -108,10 +103,8 @@ public sealed class NoteVMTests
         NoteVM? saved = null;
         var model = new NoteModel("n", "nb", "T", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note").Services(hub, dispatcher).Model(model)
-            .OnSave(n => saved = n)
-            .Build();
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher,
+            onSave: n => { saved = n; return Task.CompletedTask; });
         vm.Construct();
 
         vm.SaveCommand.Execute(null);
@@ -127,14 +120,12 @@ public sealed class NoteVMTests
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var model = new NoteModel("n", "nb", "T", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note").Services(hub, dispatcher).Model(model)
-            .OnSave(async _ =>
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher,
+            onSave: async _ =>
             {
                 await release.Task;
                 throw new IOException("disk full");
-            })
-            .Build();
+            });
         vm.Construct();
 
         var command = Assert.IsType<AsyncRelayCommand>(vm.SaveCommand);
@@ -155,10 +146,8 @@ public sealed class NoteVMTests
         NoteVM? deleted = null;
         var model = new NoteModel("n", "nb", "T", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note").Services(hub, dispatcher).Model(model)
-            .OnDelete(n => deleted = n)
-            .Build();
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher,
+            onDelete: n => { deleted = n; return Task.CompletedTask; });
         vm.Construct();
 
         vm.DeleteCommand.Execute(null);
@@ -186,11 +175,9 @@ public sealed class NoteVMTests
         NoteVM? deleted = null;
         var model = new NoteModel("n", "nb", "T", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note").Services(hub, dispatcher).Model(model)
-            .OnDelete(n => deleted = n)
-            .ConfirmDelete(_ => Task.FromResult(false))   // user clicks "No"
-            .Build();
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher,
+            onDelete: n => { deleted = n; return Task.CompletedTask; },
+            confirmDelete: _ => Task.FromResult(false));   // user clicks "No"
         vm.Construct();
 
         Assert.IsType<ConfirmationDecoratorCommand>(vm.DeleteCommand);
@@ -207,11 +194,9 @@ public sealed class NoteVMTests
         NoteVM? deleted = null;
         var model = new NoteModel("n", "nb", "T", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note").Services(hub, dispatcher).Model(model)
-            .OnDelete(n => deleted = n)
-            .ConfirmDelete(_ => Task.FromResult(true))    // user clicks "Yes"
-            .Build();
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher,
+            onDelete: n => { deleted = n; return Task.CompletedTask; },
+            confirmDelete: _ => Task.FromResult(true));    // user clicks "Yes"
         vm.Construct();
 
         Assert.IsType<ConfirmationDecoratorCommand>(vm.DeleteCommand);
@@ -229,11 +214,9 @@ public sealed class NoteVMTests
         var decision = new TaskCompletionSource<bool>();
         var model = new NoteModel("n", "nb", "T", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note").Services(hub, dispatcher).Model(model)
-            .OnDelete(n => deleted = n)
-            .ConfirmDelete(_ => decision.Task)            // dialog still open
-            .Build();
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher,
+            onDelete: n => { deleted = n; return Task.CompletedTask; },
+            confirmDelete: _ => decision.Task);            // dialog still open
         vm.Construct();
         var pending = ((ConfirmationDecoratorCommand)vm.DeleteCommand).ExecuteAsync(null);
 
@@ -260,12 +243,10 @@ public sealed class NoteVMTests
         });
         var model = new NoteModel("n", "nb", "Important", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note").Services(hub, dispatcher).Model(model)
-            .OnDelete(_ => { })
-            .ConfirmDelete(_ => Task.FromResult(true))
-            .NotificationHub(notificationHub)
-            .Build();
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher,
+            onDelete: _ => Task.CompletedTask,
+            confirmDelete: _ => Task.FromResult(true),
+            notificationHub: notificationHub);
         vm.Construct();
 
         await ((ConfirmationDecoratorCommand)vm.DeleteCommand).ExecuteAsync(null);
@@ -287,12 +268,10 @@ public sealed class NoteVMTests
         });
         var model = new NoteModel("n", "nb", "Important", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note").Services(hub, dispatcher).Model(model)
-            .OnDelete(async _ => await release.Task)
-            .ConfirmDelete(_ => Task.FromResult(true))
-            .NotificationHub(notificationHub)
-            .Build();
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher,
+            onDelete: async _ => await release.Task,
+            confirmDelete: _ => Task.FromResult(true),
+            notificationHub: notificationHub);
         vm.Construct();
 
         // The awaited confirmed delete waits for the async inner delete (spec
@@ -316,11 +295,9 @@ public sealed class NoteVMTests
         using var sub = notificationHub.Pending.Subscribe(snapshot => observed.AddRange(snapshot));
         var model = new NoteModel("n", "nb", "Important", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note").Services(hub, dispatcher).Model(model)
-            .OnDelete(_ => Task.FromException(new IOException("disk full")))
-            .NotificationHub(notificationHub)
-            .Build();
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher,
+            onDelete: _ => Task.FromException(new IOException("disk full")),
+            notificationHub: notificationHub);
         vm.Construct();
 
         var command = Assert.IsType<AsyncRelayCommand>(vm.DeleteCommand);
@@ -343,16 +320,34 @@ public sealed class NoteVMTests
         });
         var model = new NoteModel("n", "nb", "T", Array.Empty<string>(), "", false,
             DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note").Services(hub, dispatcher).Model(model)
-            .OnDelete(_ => { })
-            .ConfirmDelete(_ => Task.FromResult(false))
-            .NotificationHub(notificationHub)
-            .Build();
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher,
+            onDelete: _ => Task.CompletedTask,
+            confirmDelete: _ => Task.FromResult(false),
+            notificationHub: notificationHub);
         vm.Construct();
 
         await ((ConfirmationDecoratorCommand)vm.DeleteCommand).ExecuteAsync(null);
 
         Assert.DoesNotContain(observed, n => n.Message.Contains("Note deleted"));
+    }
+
+    [Fact]
+    public void Constructor_with_a_null_hub_throws_BuilderValidationException()
+    {
+        var model = new NoteModel("n", "nb", "T", Array.Empty<string>(), "", false,
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
+        var dispatcher = new RxDispatcher(ImmediateScheduler.Instance, ImmediateScheduler.Instance);
+
+        var error = Assert.Throws<BuilderValidationException>(
+            () => new NoteVM(name: "note", model: model, hub: null!, dispatcher: dispatcher));
+
+        Assert.Equal("Hub", error.MissingField);
+    }
+
+    [Fact]
+    public void Constructor_defaults_hint_to_empty()
+    {
+        var (vm, _) = Build();
+        Assert.Equal("", vm.Hint);
     }
 }

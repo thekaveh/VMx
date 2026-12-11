@@ -85,11 +85,12 @@ final class CapabilityActionsVMTests: XCTestCase {
             tags: [], body: "", starred: false,
             createdAt: Date(), updatedAt: Date()
         )
-        let vm = try NoteVM.builder()
-            .name("note")
-            .services(hub: hub, dispatcher: dispatcher)
-            .model(model)
-            .build()
+        let vm = NoteVM(
+            name: "note",
+            model: model,
+            hub: hub,
+            dispatcher: dispatcher
+        )
         try vm.construct()
         return vm
     }
@@ -108,16 +109,15 @@ final class CapabilityActionsVMTests: XCTestCase {
             tags: [], body: "", starred: false,
             createdAt: Date(), updatedAt: Date()
         )
-        var b = NoteVM.builder()
-            .name("note:cap")
-            .services(hub: hub, dispatcher: dispatcher)
-            .model(model)
-            .onDelete(onDelete ?? { _ in })
-            .confirmDelete({ confirmResult })
-        if let nh = notificationHub {
-            b = b.notificationHub(nh)
-        }
-        let vm = try b.build()
+        let vm = NoteVM(
+            name: "note:cap",
+            model: model,
+            hub: hub,
+            dispatcher: dispatcher,
+            onDelete: onDelete ?? { _ in },
+            confirmDelete: { confirmResult },
+            notificationHub: notificationHub
+        )
         try vm.construct()
         return vm
     }

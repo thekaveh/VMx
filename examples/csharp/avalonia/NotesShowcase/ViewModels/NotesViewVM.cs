@@ -306,33 +306,28 @@ public sealed class NotesViewVM
         {
             foreach (var note in notes)
             {
-                var builder = NoteVM.Builder()
-                    .Name($"note:{note.Id}")
-                    .Services(_hub, Dispatcher)
-                    .Model(note)
-                    .OnDelete(DeleteNoteAsyncInternal)
+                _inner.Add(new NoteVM(
+                    name: $"note:{note.Id}",
+                    model: note,
+                    hub: _hub,
+                    dispatcher: Dispatcher,
+                    onDelete: DeleteNoteAsyncInternal,
                     // Live-binding invariant: the capability bar projects
                     // NoteVM.SaveCommand/CloseCommand, but nothing wired the
                     // handlers — both actions were silent no-ops.
-                    .OnClose(vm =>
+                    onClose: vm =>
                     {
                         if (ReferenceEquals(Current, vm)) Current = null;
-                    })
+                    },
                     // ADR-0201 §2.3: the host's save-note hook decides what a note
                     // save persists; without one, the stored model is saved.
-                    .OnSave(vm => _saveNote is not null ? _saveNote(vm) : _repo.SaveNoteAsync(vm.Model));
-                if (_dialogService is not null)
-                {
-                    builder = builder.ConfirmDelete(n =>
-                        _dialogService.Confirm(
+                    onSave: vm => _saveNote is not null ? _saveNote(vm) : _repo.SaveNoteAsync(vm.Model),
+                    confirmDelete: _dialogService is null
+                        ? null
+                        : n => _dialogService.Confirm(
                             $"Delete “{n.Title}”?",
-                            title: "Delete note"));
-                }
-                if (_notificationHub is not null)
-                {
-                    builder = builder.NotificationHub(_notificationHub);
-                }
-                _inner.Add(builder.Build());
+                            title: "Delete note"),
+                    notificationHub: _notificationHub));
             }
         }
         _paged.MoveToFirstPage();
