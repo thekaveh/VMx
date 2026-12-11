@@ -1280,3 +1280,41 @@ fn inner_async_disposal_completes_the_decorator_change_hub_once() {
     assert_completes_once(&confirming, &|| inner.dispose());
     confirming.dispose();
 }
+
+/// CMDD-021 — A decorator reports its inner command's blocked reason
+#[test]
+fn decorator_reports_its_inner_blocked_reason() {
+    let locked = || RelayCommand::noop().with_blocked_reason(|| Some("locked".to_string()));
+
+    let decorated =
+        DecoratorCommand::new(locked(), None::<fn() -> bool>, None::<fn()>, None::<fn()>);
+    assert_eq!(decorated.blocked_reason().as_deref(), Some("locked"));
+    decorated.dispose();
+    assert_eq!(decorated.blocked_reason(), None);
+
+    let confirming = ConfirmationDecoratorCommand::new(locked(), || AsyncValue::ready(true));
+    assert_eq!(confirming.blocked_reason().as_deref(), Some("locked"));
+    confirming.dispose();
+    assert_eq!(confirming.blocked_reason(), None);
+}
+
+/// CMDD-022 — A composite reports a blocked reason only when every child is blocked
+#[test]
+fn composite_reports_a_reason_only_when_every_child_is_blocked() {
+    let second_reason = Arc::new(Mutex::new(Some("b".to_string())));
+    let first = RelayCommand::noop().with_blocked_reason(|| Some("a".to_string()));
+    let second = RelayCommand::noop().with_blocked_reason({
+        let second_reason = Arc::clone(&second_reason);
+        move || second_reason.lock().unwrap().clone()
+    });
+    let composite = CompositeCommand::from_commands(vec![first, second.clone()]);
+
+    assert!(!composite.can_execute());
+    assert_eq!(composite.blocked_reason().as_deref(), Some("a"));
+
+    *second_reason.lock().unwrap() = None;
+    second.raise_can_execute_changed();
+
+    assert!(composite.can_execute());
+    assert_eq!(composite.blocked_reason(), None);
+}
