@@ -1,10 +1,10 @@
 //
 // FluentCommands — free-function composition helpers for Command.
 //
-// See spec/04-commands.md §9 and ADR-0027.
+// See spec/04-commands.md §9, §9.5 and ADR-0027, ADR-0329.
 //
-// These functions are thin aliases over the explicit decorator/composite
-// constructors and add no new behaviour (CMD-008..CMD-011).
+// These functions are thin aliases over the explicit decorator, composite and
+// relay constructors and add no new behaviour (CMD-008..CMD-011, CMD-026).
 //
 import Foundation
 
@@ -82,5 +82,28 @@ public func wrapWith(
         preExecute: pre,
         postExecute: post,
         extraPredicate: predicate
+    )
+}
+
+// MARK: - CMD-026
+
+/// Returns a `RelayCommand` that runs `command` with the value `parameter`
+/// returns at call time.
+///
+/// The result's predicate is `command.canExecute(parameter())`, its task is
+/// `command.execute(parameter())`, and `command.canExecuteChanged` triggers its
+/// re-evaluation. The source is read on each `canExecute()` and `execute()`; a
+/// change of its value is not observed, so raise on `command` instead. Disposing
+/// the result does not dispose `command` (spec/04 §9.5, ADR-0329).
+///
+/// CMD-026 — `withParameter(_:_:)` composes a parameterized command with the wrappers
+public func withParameter<T>(
+    _ command: RelayCommandOf<T>,
+    _ parameter: @escaping () -> T
+) -> RelayCommand {
+    RelayCommand(
+        task: { command.execute(parameter()) },
+        predicate: { command.canExecute(parameter()) },
+        triggers: [command.canExecuteChanged]
     )
 }
