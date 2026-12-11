@@ -102,8 +102,18 @@ export class AggregateVM2<VM1 extends ComponentVMBase, VM2 extends ComponentVMBa
     ]);
   }
 
-  static builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase>(): AggregateVM2Builder<VM1, VM2> {
-    return new AggregateVM2Builder<VM1, VM2>();
+  /**
+   * Starts an empty builder. Each argument sets its factory, as the matching
+   * `.componentN()` setter does, so the type arguments are inferred (ADR-0328).
+   */
+  static builder<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase>(
+    component1?: () => VM1,
+    component2?: () => VM2,
+  ): AggregateVM2Builder<VM1, VM2> {
+    let b = new AggregateVM2Builder<VM1, VM2>();
+    if (arguments.length > 0) b = b.component1(component1 as () => VM1);
+    if (arguments.length > 1) b = b.component2(component2 as () => VM2);
+    return b;
   }
 }
 

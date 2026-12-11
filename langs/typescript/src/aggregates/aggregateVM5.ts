@@ -145,12 +145,28 @@ export class AggregateVM5<
     ]);
   }
 
+  /**
+   * Starts an empty builder. Each argument sets its factory, as the matching
+   * `.componentN()` setter does, so the type arguments are inferred (ADR-0328).
+   */
   static builder<
     VM1 extends ComponentVMBase, VM2 extends ComponentVMBase,
     VM3 extends ComponentVMBase, VM4 extends ComponentVMBase,
     VM5 extends ComponentVMBase,
-  >(): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> {
-    return new AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>();
+  >(
+    component1?: () => VM1,
+    component2?: () => VM2,
+    component3?: () => VM3,
+    component4?: () => VM4,
+    component5?: () => VM5,
+  ): AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5> {
+    let b = new AggregateVM5Builder<VM1, VM2, VM3, VM4, VM5>();
+    if (arguments.length > 0) b = b.component1(component1 as () => VM1);
+    if (arguments.length > 1) b = b.component2(component2 as () => VM2);
+    if (arguments.length > 2) b = b.component3(component3 as () => VM3);
+    if (arguments.length > 3) b = b.component4(component4 as () => VM4);
+    if (arguments.length > 4) b = b.component5(component5 as () => VM5);
+    return b;
   }
 }
 

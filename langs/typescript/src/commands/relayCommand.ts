@@ -220,8 +220,13 @@ export class RelayCommandOf<T> implements ICommandOf<T> {
     this.#core.dispose();
   }
 
-  static builder<T>(): RelayCommandOfBuilder<T> {
-    return new RelayCommandOfBuilder<T>(null, null, []);
+  /**
+   * Starts an empty builder. A `task` argument sets the task, as `.task()` does,
+   * so `T` is inferred from it (ADR-0328).
+   */
+  static builder<T>(task?: (p: T) => void): RelayCommandOfBuilder<T> {
+    const b = new RelayCommandOfBuilder<T>(null, null, []);
+    return arguments.length === 0 ? b : b.task(task as (p: T) => void);
   }
 }
 

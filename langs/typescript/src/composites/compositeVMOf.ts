@@ -71,8 +71,21 @@ export class CompositeVMOf<M, VM extends ComponentVMBase> extends CompositeVMBas
     this._attachPopulation(children, true);
   }
 
-  static builder<M, VM extends ComponentVMBase>(): CompositeVMOfBuilder<M, VM> {
-    return new CompositeVMOfBuilder<M, VM>();
+  /**
+   * Starts an empty builder. Each argument sets its setter's value, as
+   * `.childrenModels()` and `.childModelToChildViewModel()` do, so `M` and `VM`
+   * are inferred from them (ADR-0328).
+   */
+  static builder<M, VM extends ComponentVMBase>(
+    childrenModels?: () => Iterable<M>,
+    childModelToChildViewModel?: (m: M) => VM,
+  ): CompositeVMOfBuilder<M, VM> {
+    let b = new CompositeVMOfBuilder<M, VM>();
+    if (arguments.length > 0) b = b.childrenModels(childrenModels as () => Iterable<M>);
+    if (arguments.length > 1) {
+      b = b.childModelToChildViewModel(childModelToChildViewModel as (m: M) => VM);
+    }
+    return b;
   }
 }
 
