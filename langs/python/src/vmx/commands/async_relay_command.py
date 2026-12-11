@@ -18,6 +18,8 @@ Behavior contract:
   caller to propagate to — it is routed to the :attr:`errors` channel instead of
   being swallowed (mirrors ``ConfirmationDecoratorCommand``, ADR-0049).
 - Builder is IMMUTABLE (BLD-001): every setter returns a NEW builder instance.
+- A reason function that returns non-null makes ``can_execute`` False and blocks admission.
+  ``blocked_reason()`` returns None while in flight or disposed (spec/04 §5.1, §10.2).
 """
 
 from __future__ import annotations
@@ -103,9 +105,11 @@ class AsyncRelayCommand:
         triggers: list[rx.Observable[object]],
         *,
         throw_on_cancel: bool = False,
+        blocked_reason: Callable[[], str | None] | None = None,
     ) -> None:
         self._task = task
         self._predicate = predicate
+        self._blocked_reason = blocked_reason
         self._throw_on_cancel = throw_on_cancel
         self._gate = RLock()
         self._can_execute_changed_delivery_gate = RLock()
@@ -135,8 +139,17 @@ class AsyncRelayCommand:
     def can_execute(self, parameter: object = None) -> bool:
         """Return False while in flight; otherwise the predicate result (or True).
 
-        A predicate that raises is treated as False (defensive).
+        A predicate that raises is treated as False (defensive). The reason function
+        runs only once the predicate allows the run. A non-null reason, or a reason
+        function that raises, makes the result False (spec/04 §5.1, rules 2 and 4).
         """
+        allowed = self._can_execute_without_reason()
+        if self._blocked_reason is None or not allowed:
+            return allowed
+        return self._reason_is_clear()
+
+    def _can_execute_without_reason(self) -> bool:
+        """Return the in-flight, disposal and predicate gate, without the reason."""
         with self._gate:
             if self._disposed or self._is_executing:
                 return False
@@ -148,6 +161,41 @@ class AsyncRelayCommand:
             return False
         with self._gate:
             return allowed and not self._disposed and not self._is_executing
+
+    def _reason_is_clear(self) -> bool:
+        """Return True when the reason function reports no reason (spec/04 §5.1).
+
+        A reason function that raises counts as a failing predicate (rule 4). The
+        command must still be idle and not disposed when the function returns.
+        """
+        reason = self._blocked_reason
+        if reason is None:
+            return True
+        try:
+            if reason() is not None:
+                return False
+        except Exception:
+            return False
+        with self._gate:
+            return not self._disposed and not self._is_executing
+
+    def blocked_reason(self, parameter: object = None) -> str | None:
+        """Return the reason the command cannot run, or ``None`` (spec/04 §5.1).
+
+        ``None`` while an execution is in flight or the command is disposed (the
+        function is not called), when no reason function is set, and when the
+        function returns ``None`` or raises. The function is evaluated on each call.
+        """
+        with self._gate:
+            if self._disposed or self._is_executing:
+                return None
+        reason = self._blocked_reason
+        if reason is None:
+            return None
+        try:
+            return reason()
+        except Exception:
+            return None
 
     async def execute_async(self, parameter: object = None) -> None:
         """Run the async task once, observing cancellation.
@@ -163,7 +211,7 @@ class AsyncRelayCommand:
         await self._run_admitted(task_factory)
 
     def _admit(self) -> Callable[[], Awaitable[None]] | None:
-        """Admit one run: evaluate the predicate and mark the command executing.
+        """Admit one run: evaluate the predicate and reason, then mark the command executing.
 
         Returns the task factory when admitted, or ``None`` when gated out. Runs
         synchronously, so ``execute()`` admits before it returns (spec/04 §10.2).
@@ -181,6 +229,8 @@ class AsyncRelayCommand:
                 allowed = self._predicate()
             except Exception:
                 allowed = False
+        if allowed and self._blocked_reason is not None:
+            allowed = self._reason_is_clear()
         with self._gate:
             if (
                 not allowed
@@ -504,6 +554,7 @@ class AsyncRelayCommandBuilder:
     _predicate: Callable[[], bool] | None = dataclasses.field(default=None)
     _triggers: tuple[rx.Observable[object], ...] = dataclasses.field(default_factory=tuple)
     _throw_on_cancel: bool = dataclasses.field(default=False)
+    _blocked_reason: Callable[[], str | None] | None = dataclasses.field(default=None)
 
     def task(self, callable_: Callable[[], Awaitable[None]]) -> AsyncRelayCommandBuilder:
         """Set the cancellable async task. Returns a new builder."""
@@ -512,6 +563,10 @@ class AsyncRelayCommandBuilder:
     def predicate(self, callable_: Callable[[], bool]) -> AsyncRelayCommandBuilder:
         """Set the predicate that gates can_execute. Returns a new builder."""
         return dataclasses.replace(self, _predicate=callable_)
+
+    def blocked_reason(self, callable_: Callable[[], str | None]) -> AsyncRelayCommandBuilder:
+        """Set the reason function that gates can_execute. Returns a new builder."""
+        return dataclasses.replace(self, _blocked_reason=callable_)
 
     def triggers(self, observable: rx.Observable[object]) -> AsyncRelayCommandBuilder:
         """Add a trigger observable (additive). Returns a new builder."""
@@ -528,4 +583,5 @@ class AsyncRelayCommandBuilder:
             self._predicate,
             list(self._triggers),
             throw_on_cancel=self._throw_on_cancel,
+            blocked_reason=self._blocked_reason,
         )

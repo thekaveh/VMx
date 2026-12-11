@@ -21,6 +21,9 @@ namespace VMx.Commands;
 /// - Execute is GATED on CanExecute: if CanExecute(parameter) returns false, Execute
 ///   returns immediately without invoking the task.
 /// - Predicate that throws → treated as false (exception does NOT propagate).
+/// - Reason function (spec/04 §5.1, ADR-0330) receives the same typed parameter as the predicate.
+///   A non-null reason makes CanExecute false; a reason function that throws is treated as a
+///   throwing predicate.
 /// - Task that throws → exception propagates to the caller of Execute.
 /// - Trigger emissions fire CanExecuteChanged.
 /// - RaiseCanExecuteChanged emits one imperative re-evaluation notification.
@@ -29,17 +32,22 @@ namespace VMx.Commands;
 /// - Triggers are additive: multiple .Triggers(...) calls combine into the trigger set.
 /// </summary>
 /// <typeparam name="T">The parameter type threaded through Execute and CanExecute.</typeparam>
-public sealed class RelayCommand<T> : ICommand, IDisposable
+public sealed class RelayCommand<T> : ICommand, IReasonedCommand<T>, IDisposable
 {
     private readonly RelayCore<T> _core;
     // A null is a real value of T only for a Nullable<V> type argument (ADR-0312).
     private static readonly bool AcceptsNull = Nullable.GetUnderlyingType(typeof(T)) is not null;
 
-    internal RelayCommand(Action<T>? task, Func<T, bool>? predicate, IReadOnlyList<IObservable<Unit>> triggers)
+    internal RelayCommand(
+        Action<T>? task,
+        Func<T, bool>? predicate,
+        Func<T, string?>? blockedReason,
+        IReadOnlyList<IObservable<Unit>> triggers)
     {
         _core = new RelayCore<T>(
             task,
             predicate,
+            blockedReason,
             triggers,
             () => FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty)));
     }
@@ -57,11 +65,25 @@ public sealed class RelayCommand<T> : ICommand, IDisposable
 
     /// <summary>
     /// Returns false when <paramref name="parameter"/> is not a T (a non-T command
-    /// cannot act on a foreign parameter). Otherwise returns true when no predicate
-    /// is configured, or the predicate result for the typed parameter. A predicate
-    /// that throws is treated as false (defensive).
+    /// cannot act on a foreign parameter). Otherwise returns true when no predicate or reason
+    /// function is configured, or when the predicate holds for the typed parameter and the
+    /// reason function returns null. A predicate or reason function that throws is treated as
+    /// false (defensive).
     /// </summary>
     public bool CanExecute(object? parameter) => TryGetParameter(parameter, out T typed) && _core.CanExecute(typed);
+
+    /// <summary>
+    /// Returns the application text that explains why the command is blocked for
+    /// <paramref name="parameter"/>, or null when no reason applies. A non-null reason makes
+    /// <see cref="CanExecute"/> false. Returns null when no reason function is configured, when
+    /// the command is disposed (the function is not called), or when the function throws.
+    /// </summary>
+    /// <param name="parameter">The parameter that the reason function receives.</param>
+    public string? BlockedReason(T parameter) => _core.BlockedReason(parameter);
+
+    // A parameter that is not a T has no reason; CanExecute is already false for it.
+    string? IReasonedCommand.BlockedReason(object? parameter) =>
+        TryGetParameter(parameter, out T typed) ? _core.BlockedReason(typed) : null;
 
     /// <summary>
     /// Invokes the configured task with the typed parameter if (and only if) CanExecute

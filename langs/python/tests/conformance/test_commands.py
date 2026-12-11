@@ -18,6 +18,8 @@ CMD-022  An externally cancelled async execution stays in flight until its body 
 CMD-023  A failing start observer does not cancel the run
 CMD-024  A raising predicate makes can_execute return False
 CMD-025  Disposing a live command sends one can_execute_changed after it is inert
+CMD-027  A reason function gates CanExecute and reports the reason
+CMD-028  Disposed and in-flight commands report no reason
 """
 
 from __future__ import annotations
@@ -660,3 +662,115 @@ async def test_CMD_025_disposing_an_in_flight_async_command_drops_the_completion
     # cancelled run's completion is not sent.
     assert seen == [False, False]
     assert command.is_executing is False
+
+
+# ---------------------------------------------------------------------------
+# CMD-027 — a reason function gates CanExecute and reports the reason
+# (spec/04-commands.md §5.1, ADR-0330)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("CMD-027")
+def test_CMD_027_reason_function_gates_can_execute_and_reports_the_reason() -> None:
+    reason: str | None = "busy"
+    task_runs: list[int] = []
+    notifications: list[None] = []
+    cmd = (
+        RelayCommand.builder()
+        .task(lambda: task_runs.append(1))
+        .blocked_reason(lambda: reason)
+        .build()
+    )
+    cmd.can_execute_changed.subscribe(notifications.append)
+
+    assert cmd.can_execute() is False
+    assert cmd.blocked_reason() == "busy"
+    cmd.execute()
+    assert task_runs == [], "a non-null reason must stop execute() before the task runs"
+
+    reason = None
+    cmd.raise_can_execute_changed()
+    assert len(notifications) == 1
+    assert cmd.can_execute() is True
+    assert cmd.blocked_reason() is None
+    cmd.execute()
+    assert task_runs == [1]
+
+
+@pytest.mark.conformance("CMD-027")
+def test_CMD_027_false_predicate_with_null_reason_reports_no_reason() -> None:
+    cmd = RelayCommand.builder().predicate(lambda: False).blocked_reason(lambda: None).build()
+    assert cmd.can_execute() is False
+    assert cmd.blocked_reason() is None
+
+
+@pytest.mark.conformance("CMD-027")
+def test_CMD_027_parameterized_reason_function_receives_the_parameter() -> None:
+    seen: list[str | None] = []
+
+    def reason(parameter: str | None) -> str | None:
+        seen.append(parameter)
+        return "locked" if parameter == "x" else None
+
+    cmd = RelayCommandOf[str].builder().blocked_reason(reason).build()
+    assert cmd.can_execute("x") is False
+    assert cmd.blocked_reason("x") == "locked"
+    assert cmd.can_execute("y") is True
+    assert seen == ["x", "x", "y"]
+
+
+# ---------------------------------------------------------------------------
+# CMD-028 — disposed and in-flight commands report no reason
+# (spec/04-commands.md §5.1, §10.2, ADR-0330)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("CMD-028")
+@pytest.mark.parametrize("kind", ["relay", "relay_of", "async_relay"])
+def test_CMD_028_disposed_command_reports_no_reason_and_skips_the_function(kind: str) -> None:
+    calls: list[int] = []
+
+    def reason(_: object = None) -> str | None:
+        calls.append(1)
+        return "busy"
+
+    cmd: RelayCommand | RelayCommandOf[int] | AsyncRelayCommand
+    if kind == "relay":
+        cmd = RelayCommand.builder().blocked_reason(reason).build()
+    elif kind == "relay_of":
+        cmd = RelayCommandOf[int].builder().blocked_reason(reason).build()
+    else:
+        cmd = AsyncRelayCommand.builder().blocked_reason(reason).build()
+    assert cmd.blocked_reason() == "busy"
+    assert calls == [1]
+
+    cmd.dispose()
+    assert cmd.blocked_reason() is None
+    assert calls == [1], "a disposed command must not call the reason function"
+
+
+@pytest.mark.conformance("CMD-028")
+@pytest.mark.asyncio
+async def test_CMD_028_in_flight_async_command_hides_a_reason_until_the_run_ends() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    reason: str | None = None
+
+    def report() -> str | None:
+        return reason
+
+    async def _task() -> None:
+        started.set()
+        await release.wait()
+
+    # The reason is null at admission, so the run starts. A non-null reason at
+    # admission would refuse the run, so the reason becomes "busy" once it is running.
+    command = AsyncRelayCommand.builder().task(_task).blocked_reason(report).build()
+    run = asyncio.create_task(command.execute_async())
+    await asyncio.wait_for(started.wait(), HANG_GUARD)
+    reason = "busy"
+    assert report() == "busy", "the reason function itself reports text"
+    assert command.blocked_reason() is None, "an in-flight command reports no reason"
+    release.set()
+    await asyncio.wait_for(run, HANG_GUARD)
+    assert command.blocked_reason() == "busy"

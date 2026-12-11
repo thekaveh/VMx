@@ -1,5 +1,5 @@
 //
-// AsyncRelayCommandTests — CMD-012, CMD-016, CMD-018, CMD-019, CMD-020, CMD-025.
+// AsyncRelayCommandTests — CMD-012, CMD-016, CMD-018, CMD-019, CMD-020, CMD-025, CMD-027, CMD-028.
 //
 // See spec/04-commands.md §10, ADR-0056, and ADR-0195.
 //
@@ -737,6 +737,82 @@ final class AsyncRelayCommandTests: XCTestCase {
         cmd.dispose()
     }
 
+    /// CMD-027 — a reason function gates an async command: while it returns text, `canExecute` is
+    /// false, `blockedReason` is that text, and neither `execute()` nor `executeAsync()` runs the body.
+    /// Once it returns nil, the command runs.
+    func testCmd027BlockedReasonGatesAsyncExecution() async throws {
+        var reason: String? = "busy"
+        let probe = InFlightProbe()
+        let cmd = AsyncRelayCommand.builder()
+            .task { probe.recordRun() }
+            .blockedReason { reason }
+            .build()
+
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertEqual(cmd.blockedReason(), "busy")
+        cmd.execute()
+        try await cmd.executeAsync()
+        XCTAssertEqual(probe.runs, 0, "a non-nil reason must refuse both entry points")
+        XCTAssertFalse(cmd.isExecuting)
+
+        reason = nil
+        XCTAssertTrue(cmd.canExecute())
+        XCTAssertNil(cmd.blockedReason())
+        try await cmd.executeAsync()
+        XCTAssertEqual(probe.runs, 1)
+        cmd.dispose()
+    }
+
+    /// CMD-028 — an async command reports no reason while it is in flight, even though its reason
+    /// function returns text, and reports that text again once the execution completes. A non-nil
+    /// reason refuses admission, so the function returns nil until the body has started.
+    func testCmd028InFlightAsyncCommandReportsNoReason() async throws {
+        let startedExp = expectation(description: "CMD-028: body is running")
+        let probe = InFlightProbe()
+        let cmd = AsyncRelayCommand.builder()
+            .task {
+                probe.recordRun()
+                startedExp.fulfill()
+                while !probe.isReleased {
+                    try? await Task.sleep(nanoseconds: 1_000_000)
+                }
+            }
+            .blockedReason { probe.runs > 0 ? "busy" : nil }
+            .build()
+
+        XCTAssertNil(cmd.blockedReason(), "an idle command whose reason is nil reports no reason")
+        let run = Task<Void, Error> {
+            try await cmd.executeAsync()
+        }
+        await fulfillment(of: [startedExp], timeout: hangGuard)
+
+        XCTAssertNil(cmd.blockedReason(), "an in-flight command reports no reason")
+        XCTAssertFalse(cmd.canExecute())
+
+        probe.release()
+        try await run.value
+        XCTAssertFalse(cmd.isExecuting)
+        XCTAssertEqual(cmd.blockedReason(), "busy", "a completed command reports its reason again")
+        XCTAssertFalse(cmd.canExecute(), "the reason still blocks the completed command")
+    }
+
+    /// CMD-028 — a disposed async command reports no reason, and its reason function is not called.
+    func testCmd028DisposedAsyncCommandReportsNoReasonAndDoesNotCallFunction() {
+        var reasonCalls = 0
+        let cmd = AsyncRelayCommand.builder()
+            .task {}
+            .blockedReason {
+                reasonCalls += 1
+                return "busy"
+            }
+            .build()
+
+        cmd.dispose()
+
+        XCTAssertNil(cmd.blockedReason())
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertEqual(reasonCalls, 0)
+    }
 }
 
 /// Counts body runs and carries the release signal for CMD-022 (thread-safe).

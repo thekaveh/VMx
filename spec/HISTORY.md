@@ -1144,3 +1144,5 @@ item MT1 is closed as not adopted. No chapter text or conformance ID changes.
 v3.30.0 also lets the TypeScript generic builder entries take the type-carrying setter values as optional arguments, so the compiler infers the type arguments (ADR-0328, #1584).
 
 v3.30.0 also adds the fluent helper `WithParameter` (ADR-0329, #1842, `CMD-026`): a parameterless relay command over a parameterized command and a parameter source, which every wrapper accepts.
+
+v3.30.0 also adds a blocked reason beside `CanExecute` for relay and async commands (ADR-0330, #616, `CMD-027`..`CMD-028`).

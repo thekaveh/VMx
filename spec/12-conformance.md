@@ -899,6 +899,38 @@ a variable `selected`
 
 > Spec: `04-commands.md` §9.5, ADR-0329.
 
+### CMD-027 — A reason function gates `CanExecute` and reports the reason
+
+**Given** a `RelayCommand` with no predicate and a reason function that returns
+`"busy"`
+**When** `CanExecute()` and `BlockedReason()` are read, and `Execute()` is called
+**Then** `CanExecute()` is `false`, `BlockedReason()` is `"busy"`, and the task
+does not run
+**When** the reason function returns null and `RaiseCanExecuteChanged()` is called
+**Then** a subscriber observes exactly one notification
+**And** `CanExecute()` is `true` and `BlockedReason()` is null
+**Given** a `RelayCommand` whose predicate returns false and whose reason function
+returns null
+**Then** `CanExecute()` is `false` and `BlockedReason()` is null
+**And** a parameterized relay command passes its parameter to the reason function
+
+> Spec: `04-commands.md §5.1`, ADR-0330.
+
+### CMD-028 — Disposed and in-flight commands report no reason
+
+**Given** a `RelayCommand` whose reason function returns `"busy"` and counts its calls
+**When** the command is disposed, and then `BlockedReason()` is read
+**Then** `BlockedReason()` is null
+**And** the reason function is not called after disposal
+**Given** an `AsyncRelayCommand` whose reason function returns null until its task
+has started, and then returns `"busy"`, and whose task waits for a release
+**When** `BlockedReason()` is read while the execution is in flight
+**Then** `BlockedReason()` is null
+**When** the execution completes, and `BlockedReason()` is read again
+**Then** `BlockedReason()` is `"busy"`
+
+> Spec: `04-commands.md §5.1` and §10.2, ADR-0330.
+
 ______________________________________________________________________
 
 ## 7. ComponentVM (`CVM-NNN`)

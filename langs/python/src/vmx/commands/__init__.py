@@ -22,7 +22,7 @@ from vmx.commands.fluent import (
     wrap_with,
 )
 from vmx.commands.modeled_crud_commands import ModeledCrudCommands
-from vmx.commands.protocols import Command, ParameterizedCommand
+from vmx.commands.protocols import Command, ParameterizedCommand, ReasonedCommand
 from vmx.commands.relay_command import (
     RelayCommand,
     RelayCommandBuilder,
@@ -39,6 +39,7 @@ __all__ = [
     "DecoratorCommand",
     "ModeledCrudCommands",
     "ParameterizedCommand",
+    "ReasonedCommand",
     "RelayCommand",
     "RelayCommandBuilder",
     "RelayCommandOf",

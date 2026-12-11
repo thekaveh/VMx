@@ -258,7 +258,8 @@ module vmx
     def name(self, value: 'str') -> 'AggregateVM6Builder[V1, V2, V3, V4, V5, V6]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM6Builder[V1, V2, V3, V4, V5, V6]'
   class AsyncRelayCommand(object)
-    def __init__(self, task: 'Callable[[], Awaitable[None]] | None', predicate: 'Callable[[], bool] | None', triggers: 'list[rx.Observable[object]]', *, throw_on_cancel: 'bool' = False) -> 'None'
+    def __init__(self, task: 'Callable[[], Awaitable[None]] | None', predicate: 'Callable[[], bool] | None', triggers: 'list[rx.Observable[object]]', *, throw_on_cancel: 'bool' = False, blocked_reason: 'Callable[[], str | None] | None' = None) -> 'None'
+    def blocked_reason(self, parameter: 'object' = None) -> 'str | None'
     static def builder() -> 'AsyncRelayCommandBuilder'
     def can_execute(self, parameter: 'object' = None) -> 'bool'
     property can_execute_changed [get] -> rx.Observable[None]
@@ -270,7 +271,8 @@ module vmx
     property is_executing [get] -> bool
     def raise_can_execute_changed(self) -> 'None'
   class AsyncRelayCommandBuilder(object)
-    def __init__(self, _task: 'Callable[[], Awaitable[None]] | None' = None, _predicate: 'Callable[[], bool] | None' = None, _triggers: 'tuple[rx.Observable[object], ...]' = <factory>, _throw_on_cancel: 'bool' = False) -> None
+    def __init__(self, _task: 'Callable[[], Awaitable[None]] | None' = None, _predicate: 'Callable[[], bool] | None' = None, _triggers: 'tuple[rx.Observable[object], ...]' = <factory>, _throw_on_cancel: 'bool' = False, _blocked_reason: 'Callable[[], str | None] | None' = None) -> None
+    def blocked_reason(self, callable_: 'Callable[[], str | None]') -> 'AsyncRelayCommandBuilder'
     def build(self) -> 'AsyncRelayCommand'
     def predicate(self, callable_: 'Callable[[], bool]') -> 'AsyncRelayCommandBuilder'
     def task(self, callable_: 'Callable[[], Awaitable[None]]') -> 'AsyncRelayCommandBuilder'
@@ -1272,8 +1274,11 @@ module vmx
     def on_destruct(self, callback: 'Callable[[], None]') -> 'ReadonlyComponentVMOfBuilder[M]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'ReadonlyComponentVMOfBuilder[M]'
     def with_null_services(self) -> 'ReadonlyComponentVMOfBuilder[M]'
+  class ReasonedCommand(Protocol)
+    def blocked_reason(self, parameter: 'Any' = None) -> 'str | None'
   class RelayCommand(object)
-    def __init__(self, task: 'Callable[[], None] | None', predicate: 'Callable[[], bool] | None', triggers: 'list[rx.Observable[object]]') -> 'None'
+    def __init__(self, task: 'Callable[[], None] | None', predicate: 'Callable[[], bool] | None', triggers: 'list[rx.Observable[object]]', blocked_reason: 'Callable[[], str | None] | None' = None) -> 'None'
+    def blocked_reason(self, parameter: 'object' = None) -> 'str | None'
     static def builder() -> 'RelayCommandBuilder'
     def can_execute(self, parameter: 'object' = None) -> 'bool'
     property can_execute_changed [get] -> rx.Observable[None]
@@ -1281,13 +1286,15 @@ module vmx
     def execute(self, parameter: 'object' = None) -> 'None'
     def raise_can_execute_changed(self) -> 'None'
   class RelayCommandBuilder(object)
-    def __init__(self, _task: 'Callable[[], None] | None' = None, _predicate: 'Callable[[], bool] | None' = None, _triggers: 'tuple[rx.Observable[object], ...]' = <factory>) -> None
+    def __init__(self, _task: 'Callable[[], None] | None' = None, _predicate: 'Callable[[], bool] | None' = None, _triggers: 'tuple[rx.Observable[object], ...]' = <factory>, _blocked_reason: 'Callable[[], str | None] | None' = None) -> None
+    def blocked_reason(self, callable_: 'Callable[[], str | None]') -> 'RelayCommandBuilder'
     def build(self) -> 'RelayCommand'
     def predicate(self, callable_: 'Callable[[], bool]') -> 'RelayCommandBuilder'
     def task(self, callable_: 'Callable[[], None]') -> 'RelayCommandBuilder'
     def triggers(self, observable: 'rx.Observable[object]') -> 'RelayCommandBuilder'
   class RelayCommandOf(typing.Generic[~T])
-    def __init__(self, task: 'Callable[[T | None], None] | None', predicate: 'Callable[[T | None], bool] | None', triggers: 'list[rx.Observable[object]]') -> 'None'
+    def __init__(self, task: 'Callable[[T | None], None] | None', predicate: 'Callable[[T | None], bool] | None', triggers: 'list[rx.Observable[object]]', blocked_reason: 'Callable[[T | None], str | None] | None' = None) -> 'None'
+    def blocked_reason(self, parameter: 'T | None' = None) -> 'str | None'
     static def builder() -> 'RelayCommandOfBuilder[T]'
     def can_execute(self, parameter: 'T | None' = None) -> 'bool'
     property can_execute_changed [get] -> rx.Observable[None]
@@ -1295,7 +1302,8 @@ module vmx
     def execute(self, parameter: 'T | None' = None) -> 'None'
     def raise_can_execute_changed(self) -> 'None'
   class RelayCommandOfBuilder(typing.Generic[~T])
-    def __init__(self, _task: 'Callable[[T | None], None] | None' = None, _predicate: 'Callable[[T | None], bool] | None' = None, _triggers: 'tuple[rx.Observable[object], ...]' = <factory>) -> None
+    def __init__(self, _task: 'Callable[[T | None], None] | None' = None, _predicate: 'Callable[[T | None], bool] | None' = None, _triggers: 'tuple[rx.Observable[object], ...]' = <factory>, _blocked_reason: 'Callable[[T | None], str | None] | None' = None) -> None
+    def blocked_reason(self, callable_: 'Callable[[T | None], str | None]') -> 'RelayCommandOfBuilder[T]'
     def build(self) -> 'RelayCommandOf[T]'
     def predicate(self, callable_: 'Callable[[T | None], bool]') -> 'RelayCommandOfBuilder[T]'
     def task(self, callable_: 'Callable[[T | None], None]') -> 'RelayCommandOfBuilder[T]'
@@ -1516,6 +1524,7 @@ module vmx.commands
   DecoratorCommand = vmx.DecoratorCommand
   ModeledCrudCommands = vmx.ModeledCrudCommands
   ParameterizedCommand = vmx.ParameterizedCommand
+  ReasonedCommand = vmx.ReasonedCommand
   RelayCommand = vmx.RelayCommand
   RelayCommandBuilder = vmx.RelayCommandBuilder
   RelayCommandOf = vmx.RelayCommandOf

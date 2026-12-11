@@ -851,12 +851,13 @@ declare class PagedComposition<TVM> implements IPageable {
 type AsyncTask = (signal: AbortSignal) => Promise<void>;
 declare class AsyncRelayCommand implements IAsyncCommand {
     #private;
-    constructor(task: AsyncTask | null, predicate: (() => boolean) | null, triggers: Observable<unknown>[], throwOnCancel: boolean);
+    constructor(task: AsyncTask | null, predicate: (() => boolean) | null, triggers: Observable<unknown>[], throwOnCancel: boolean, reason?: (() => string | null) | null);
     get isExecuting(): boolean;
     get canExecuteChanged(): Observable<void>;
     raiseCanExecuteChanged(): void;
     get errors(): Observable<unknown>;
     canExecute(): boolean;
+    blockedReason(): string | null;
     execute(): void;
     executeAsync(externalSignal?: AbortSignal): Promise<void>;
     cancel(): void;
@@ -865,9 +866,10 @@ declare class AsyncRelayCommand implements IAsyncCommand {
 }
 declare class AsyncRelayCommandBuilder {
     #private;
-    constructor(task: AsyncTask | null, predicate: (() => boolean) | null, triggers: readonly Observable<unknown>[], throwOnCancel: boolean);
+    constructor(task: AsyncTask | null, predicate: (() => boolean) | null, triggers: readonly Observable<unknown>[], throwOnCancel: boolean, reason?: (() => string | null) | null);
     task(fn: AsyncTask): AsyncRelayCommandBuilder;
     predicate(fn: () => boolean): AsyncRelayCommandBuilder;
+    blockedReason(fn: () => string | null): AsyncRelayCommandBuilder;
     triggers(obs: Observable<unknown>): AsyncRelayCommandBuilder;
     throwOnCancel(value?: boolean): AsyncRelayCommandBuilder;
     build(): AsyncRelayCommand;
@@ -2229,11 +2231,13 @@ interface ICommand {
     canExecute(): boolean;
     execute(): void;
     readonly canExecuteChanged: Observable<void>;
+    blockedReason?(): string | null;
 }
 interface ICommandOf<T> {
     canExecute(parameter: T): boolean;
     execute(parameter: T): void;
     readonly canExecuteChanged: Observable<void>;
+    blockedReason?(parameter: T): string | null;
 }
 interface IAsyncCommand extends ICommand {
     readonly isExecuting: boolean;
@@ -2243,8 +2247,9 @@ interface IAsyncCommand extends ICommand {
 
 declare class RelayCommand implements ICommand {
     #private;
-    constructor(task: (() => void) | null, predicate: (() => boolean) | null, triggers: Observable<unknown>[]);
+    constructor(task: (() => void) | null, predicate: (() => boolean) | null, triggers: Observable<unknown>[], reason?: (() => string | null) | null);
     canExecute(): boolean;
+    blockedReason(): string | null;
     execute(): void;
     get canExecuteChanged(): Observable<void>;
     raiseCanExecuteChanged(): void;
@@ -2253,16 +2258,18 @@ declare class RelayCommand implements ICommand {
 }
 declare class RelayCommandBuilder {
     #private;
-    constructor(task: (() => void) | null, predicate: (() => boolean) | null, triggers: readonly Observable<unknown>[]);
+    constructor(task: (() => void) | null, predicate: (() => boolean) | null, triggers: readonly Observable<unknown>[], reason?: (() => string | null) | null);
     task(fn: () => void): RelayCommandBuilder;
     predicate(fn: () => boolean): RelayCommandBuilder;
+    blockedReason(fn: () => string | null): RelayCommandBuilder;
     triggers(obs: Observable<unknown>): RelayCommandBuilder;
     build(): RelayCommand;
 }
 declare class RelayCommandOf<T> implements ICommandOf<T> {
     #private;
-    constructor(task: ((p: T) => void) | null, predicate: ((p: T) => boolean) | null, triggers: Observable<unknown>[]);
+    constructor(task: ((p: T) => void) | null, predicate: ((p: T) => boolean) | null, triggers: Observable<unknown>[], reason?: ((p: T) => string | null) | null);
     canExecute(parameter: T): boolean;
+    blockedReason(parameter: T): string | null;
     execute(parameter: T): void;
     get canExecuteChanged(): Observable<void>;
     raiseCanExecuteChanged(): void;
@@ -2271,9 +2278,10 @@ declare class RelayCommandOf<T> implements ICommandOf<T> {
 }
 declare class RelayCommandOfBuilder<T> {
     #private;
-    constructor(task: ((p: T) => void) | null, predicate: ((p: T) => boolean) | null, triggers: readonly Observable<unknown>[]);
+    constructor(task: ((p: T) => void) | null, predicate: ((p: T) => boolean) | null, triggers: readonly Observable<unknown>[], reason?: ((p: T) => string | null) | null);
     task(fn: (p: T) => void): RelayCommandOfBuilder<T>;
     predicate(fn: (p: T) => boolean): RelayCommandOfBuilder<T>;
+    blockedReason(fn: (p: T) => string | null): RelayCommandOfBuilder<T>;
     triggers(obs: Observable<unknown>): RelayCommandOfBuilder<T>;
     build(): RelayCommandOf<T>;
 }

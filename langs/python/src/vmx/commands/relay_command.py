@@ -21,6 +21,9 @@ Behavior contract:
 - Disposed commands are inert: can_execute returns False and execute is a no-op.
 - Builder is IMMUTABLE (BLD-001): every setter returns a NEW builder instance.
 - Triggers are additive: multiple .triggers(obs) calls combine into the trigger set.
+- A reason function that returns non-null makes can_execute False. blocked_reason returns
+  its text, or None when disposed, when the function returns None, or when it raises
+  (spec/04 §5.1, ADR-0330).
 """
 
 from __future__ import annotations
@@ -74,9 +77,11 @@ class _RelayCore(Generic[T]):
         task: Callable[[T], None] | None,
         predicate: Callable[[T], bool] | None,
         triggers: list[rx.Observable[object]],
+        blocked_reason: Callable[[T], str | None] | None = None,
     ) -> None:
         self._task = task
         self._predicate = predicate
+        self._blocked_reason = blocked_reason
         self._can_execute_changed_subject: Subject[None] = FanOutSubject()
         self._disposed = False
         self._subscriptions = [t.subscribe(lambda _: self.raise_from_trigger()) for t in triggers]
@@ -93,16 +98,40 @@ class _RelayCore(Generic[T]):
         """Return True if the predicate is absent or returns True for *parameter*.
 
         If the predicate raises, returns False (defensive — exception does not
-        propagate).
+        propagate). The reason function runs only once the predicate allows the run
+        (spec/04 §5.1 rule 2). A non-null reason, or a reason function that raises,
+        returns False (rule 4).
         """
         if self._disposed:
             return False
-        if self._predicate is None:
-            return True
+        allowed = True
+        if self._predicate is not None:
+            try:
+                allowed = self._predicate(parameter) and not self._disposed
+            except Exception:
+                return False
+        reason = self._blocked_reason
+        if reason is None or not allowed:
+            return allowed
         try:
-            return self._predicate(parameter) and not self._disposed
+            return reason(parameter) is None and not self._disposed
         except Exception:
             return False
+
+    def blocked_reason(self, parameter: T) -> str | None:
+        """Return the reason function's text, or None (spec/04 §5.1 rules 3 and 4).
+
+        None when the command is disposed (the function is not called), when no
+        reason function is set, and when the function raises. The function is
+        evaluated on each call (rule 5).
+        """
+        reason = self._blocked_reason
+        if self._disposed or reason is None:
+            return None
+        try:
+            return reason(parameter)
+        except Exception:
+            return None
 
     def execute(self, parameter: T) -> None:
         """Invoke the task with *parameter* if and only if ``can_execute()`` is True."""
@@ -157,11 +186,13 @@ class RelayCommand:
         task: Callable[[], None] | None,
         predicate: Callable[[], bool] | None,
         triggers: list[rx.Observable[object]],
+        blocked_reason: Callable[[], str | None] | None = None,
     ) -> None:
         self._core: _RelayCore[object] = _RelayCore(
             None if task is None else (lambda _: task()),
             None if predicate is None else (lambda _: predicate()),
             triggers,
+            None if blocked_reason is None else (lambda _: blocked_reason()),
         )
 
     # ------------------------------------------------------------------
@@ -183,6 +214,14 @@ class RelayCommand:
         If the task raises, the exception propagates to the caller.
         """
         self._core.execute(parameter)
+
+    def blocked_reason(self, parameter: object = None) -> str | None:
+        """Return the reason the command cannot run, or ``None`` (spec/04 §5.1).
+
+        The reason function is evaluated on each call. ``None`` when no reason
+        function is set, when it returns ``None`` or raises, and after :meth:`dispose`.
+        """
+        return self._core.blocked_reason(parameter)
 
     @property
     def can_execute_changed(self) -> rx.Observable[None]:
@@ -237,6 +276,7 @@ class RelayCommandBuilder:
     _task: Callable[[], None] | None = dataclasses.field(default=None)
     _predicate: Callable[[], bool] | None = dataclasses.field(default=None)
     _triggers: tuple[rx.Observable[object], ...] = dataclasses.field(default_factory=tuple)
+    _blocked_reason: Callable[[], str | None] | None = dataclasses.field(default=None)
 
     def task(self, callable_: Callable[[], None]) -> RelayCommandBuilder:
         """Set the task to invoke on execute. Returns a new builder."""
@@ -245,6 +285,10 @@ class RelayCommandBuilder:
     def predicate(self, callable_: Callable[[], bool]) -> RelayCommandBuilder:
         """Set the predicate that gates can_execute. Returns a new builder."""
         return dataclasses.replace(self, _predicate=callable_)
+
+    def blocked_reason(self, callable_: Callable[[], str | None]) -> RelayCommandBuilder:
+        """Set the reason function that gates can_execute. Returns a new builder."""
+        return dataclasses.replace(self, _blocked_reason=callable_)
 
     def triggers(self, observable: rx.Observable[object]) -> RelayCommandBuilder:
         """Add a trigger observable (additive). Returns a new builder."""
@@ -255,7 +299,12 @@ class RelayCommandBuilder:
 
         Succeeds even with no task, predicate, or triggers.
         """
-        return RelayCommand(self._task, self._predicate, list(self._triggers))
+        return RelayCommand(
+            self._task,
+            self._predicate,
+            list(self._triggers),
+            blocked_reason=self._blocked_reason,
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -274,8 +323,9 @@ class RelayCommandOf(Generic[T]):
         task: Callable[[T | None], None] | None,
         predicate: Callable[[T | None], bool] | None,
         triggers: list[rx.Observable[object]],
+        blocked_reason: Callable[[T | None], str | None] | None = None,
     ) -> None:
-        self._core: _RelayCore[T | None] = _RelayCore(task, predicate, triggers)
+        self._core: _RelayCore[T | None] = _RelayCore(task, predicate, triggers, blocked_reason)
 
     # ------------------------------------------------------------------
     # Command protocol implementation
@@ -295,6 +345,15 @@ class RelayCommandOf(Generic[T]):
         If the task raises, the exception propagates to the caller.
         """
         self._core.execute(parameter)
+
+    def blocked_reason(self, parameter: T | None = None) -> str | None:
+        """Return the reason the command cannot run for *parameter*, or ``None``.
+
+        The same *parameter* reaches the reason function as reaches the predicate
+        (spec/04 §5.1 rule 7). ``None`` when no reason function is set, when it
+        returns ``None`` or raises, and after :meth:`dispose`.
+        """
+        return self._core.blocked_reason(parameter)
 
     @property
     def can_execute_changed(self) -> rx.Observable[None]:
@@ -349,6 +408,7 @@ class RelayCommandOfBuilder(Generic[T]):
     _task: Callable[[T | None], None] | None = dataclasses.field(default=None)
     _predicate: Callable[[T | None], bool] | None = dataclasses.field(default=None)
     _triggers: tuple[rx.Observable[object], ...] = dataclasses.field(default_factory=tuple)
+    _blocked_reason: Callable[[T | None], str | None] | None = dataclasses.field(default=None)
 
     def task(self, callable_: Callable[[T | None], None]) -> RelayCommandOfBuilder[T]:
         """Set the parameterized task. Returns a new builder."""
@@ -357,6 +417,12 @@ class RelayCommandOfBuilder(Generic[T]):
     def predicate(self, callable_: Callable[[T | None], bool]) -> RelayCommandOfBuilder[T]:
         """Set the parameterized predicate. Returns a new builder."""
         return dataclasses.replace(self, _predicate=callable_)
+
+    def blocked_reason(
+        self, callable_: Callable[[T | None], str | None]
+    ) -> RelayCommandOfBuilder[T]:
+        """Set the parameterized reason function that gates can_execute. Returns a new builder."""
+        return dataclasses.replace(self, _blocked_reason=callable_)
 
     def triggers(self, observable: rx.Observable[object]) -> RelayCommandOfBuilder[T]:
         """Add a trigger observable (additive). Returns a new builder."""
@@ -367,4 +433,9 @@ class RelayCommandOfBuilder(Generic[T]):
 
         Succeeds even with no task, predicate, or triggers.
         """
-        return RelayCommandOf(self._task, self._predicate, list(self._triggers))
+        return RelayCommandOf(
+            self._task,
+            self._predicate,
+            list(self._triggers),
+            self._blocked_reason,
+        )

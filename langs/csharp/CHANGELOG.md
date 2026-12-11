@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- `BlockedReason(() => ...)` on `RelayCommandBuilder`, `RelayCommandBuilder<T>` and `AsyncRelayCommandBuilder` adds a reason function beside the predicate. A non-null reason makes `CanExecute` false, and `BlockedReason()` returns it; the parameterized `BlockedReason(parameter)` passes the parameter to the function. `BlockedReason()` returns null while the command is disposed or in flight, and a reason function that throws blocks the command without a reason. `IReasonedCommand` and `IReasonedCommand<T>` declare the query, which `RelayCommand`, `RelayCommand<T>` and `AsyncRelayCommand` implement (spec/04 §5.1, ADR-0330, #616). `CMD-027` and `CMD-028` conformance tests cover them.
+
 - `WithParameter(source)`, a `RelayCommand<T>` extension, turns a parameterized command and a parameter source into a relay command that every wrapper accepts. The source is read at each call, and disposing the result leaves the parameterized command (spec/04 §9.5, ADR-0329, #1842). `CMD-026` conformance test covers it.
 
 - `SelectionSet<TKey>` holds a keyed multi-selection in selection order, beside `Current` (spec/21 §11, ADR-0324, #1643). `Add`, `Remove` and `Toggle` report whether the set changed or the key's new state, `AddRange` selects each key, `Replace` makes the keys the whole selection, and `Retain(keep)` and `Clear()` deselect. `Changed` is a hot stream that emits the new `Items` once per operation that changes the set, never when nothing changed, and delivers a change made during delivery in order to every subscriber. `Dispose()` empties the set without emitting and completes `Changed`. `COL-095` to `COL-097` conformance tests cover them.
