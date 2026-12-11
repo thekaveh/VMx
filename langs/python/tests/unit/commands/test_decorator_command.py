@@ -4,9 +4,18 @@ conformance catalog (e.g., exception handling semantics on inner.execute).
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
-from vmx.commands import Command, DecoratorCommand, RelayCommandBuilder
+from vmx.commands import (
+    Command,
+    CompositeCommand,
+    ConfirmationDecoratorCommand,
+    DecoratorCommand,
+    RelayCommandBuilder,
+    RelayCommandOf,
+)
 
 
 def _build_throwing() -> Command:
@@ -48,3 +57,18 @@ def test_confirmation_decorator_dispose_is_idempotent() -> None:
     deco = ConfirmationDecoratorCommand(inner, _yes)
     deco.dispose()
     deco.dispose()
+
+
+def test_wrappers_forward_the_received_parameter() -> None:
+    """C# and Python only (ADR-0009): a wrapper passes its parameter on."""
+    received: list[str | None] = []
+    remove = RelayCommandOf[str].builder().task(received.append).build()
+
+    async def yes() -> bool:
+        return True
+
+    DecoratorCommand(remove).execute("alpha")  # type: ignore[arg-type]
+    CompositeCommand(remove).execute("beta")  # type: ignore[arg-type]
+    confirmed = ConfirmationDecoratorCommand(remove, yes)  # type: ignore[arg-type]
+    asyncio.run(confirmed.execute_async("gamma"))
+    assert received == ["alpha", "beta", "gamma"]

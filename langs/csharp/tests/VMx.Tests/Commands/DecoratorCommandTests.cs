@@ -50,4 +50,21 @@ public class DecoratorCommandTests
         var act = () => new CompositeCommand(a, null!);
         act.Should().Throw<ArgumentException>();
     }
+
+    [Fact]
+    public async Task Wrappers_Forward_The_Received_Parameter()
+    {
+        // C# and Python only (ADR-0009): a wrapper passes its parameter on.
+        var received = new List<string>();
+        using var remove = RelayCommand<string>.Builder().Task(received.Add).Build();
+        using var decorator = new DecoratorCommand(remove);
+        using var composite = new CompositeCommand(remove);
+        using var confirmed = new ConfirmationDecoratorCommand(remove, () => Task.FromResult(true));
+
+        decorator.Execute("alpha");
+        composite.Execute("beta");
+        await confirmed.ExecuteAsync("gamma");
+
+        received.Should().Equal("alpha", "beta", "gamma");
+    }
 }

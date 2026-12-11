@@ -93,6 +93,7 @@ Representative naming differences:
 | Imperative raise      | `RaiseCanExecuteChanged()`                 | `raise_can_execute_changed()`      | `raiseCanExecuteChanged()`      | `raiseCanExecuteChanged()`      | `raise_can_execute_changed()`     |
 | Confirm helper        | extension `Confirm(...)`                   | `confirm(...)` helper              | `confirm(...)` helper           | `confirm(...)` helper           | `confirm(...)`                    |
 | Dialog confirm helper | extension `Confirm(dialogService, prompt)` | `confirm_with_dialog_service(...)` | `confirmWithDialogService(...)` | `confirmWithDialogService(...)` | Rust has no dialog-service helper |
+| Fix a parameter       | extension `WithParameter(...)`             | `with_parameter(...)` helper       | `withParameter(...)` helper     | `withParameter(...)` helper     | `with_parameter(...)` method      |
 
 ### 6.3.4.1. Rust Notes
 
@@ -101,6 +102,9 @@ In Rust, the fluent helpers come from the `CommandExt` trait
 `RelayCommand`, `CompositeCommand`, `DecoratorCommand` and
 `ConfirmationDecoratorCommand` also have `can_execute` and `execute` inherently,
 so their calls need no import.
+
+`RelayCommandOf::with_parameter` is an inherent method. It returns a
+`RelayCommand`, so the result takes every `CommandExt` helper.
 
 A command that is not `Clone`, or an `Arc<dyn Command>`, uses the helpers
 through an `Arc`. Pass `NO_PREDICATE` or `NO_HOOK` for an absent `wrap_with`
@@ -219,6 +223,22 @@ concrete examples.
 
 To bind a form's approval, bind `form.approveCommand` directly. Its
 `CanExecute` turns false while a save is in flight (ADR-0143).
+
+To wrap a parameterized command, fix its parameter first. `withParameter`
+returns a parameterless relay command that reads the parameter each time it
+runs, so this confirmation removes the tag that is selected when the user
+confirms:
+
+```ts
+const removeSelected = confirm(
+  withParameter(removeTag, () => selectedTag),
+  () => dialogService.confirm("Remove the tag?"),
+);
+```
+
+Disposing `removeSelected` does not dispose `removeTag`. The C# and Python
+wrappers also pass the parameter they receive to each inner command
+(ADR-0009).
 
 ## 6.3.7. Common Pitfalls
 
