@@ -13,7 +13,8 @@ import {
   type ConfirmDelegate,
 } from "./confirmationDecoratorCommand.js";
 import { DecoratorCommand } from "./decoratorCommand.js";
-import type { ICommand } from "./types.js";
+import { RelayCommand } from "./relayCommand.js";
+import type { ICommand, ICommandOf } from "./types.js";
 import type { IDialogService } from "../dialogs/dialogService.js";
 
 /**
@@ -81,4 +82,24 @@ export function wrapWith(
     ...(pre != null ? { preExecute: pre } : {}),
     ...(post != null ? { postExecute: post } : {}),
   });
+}
+
+/**
+ * Returns a {@link RelayCommand} that runs `command` with the value `parameter`
+ * returns at call time (spec/04 §9.5).
+ *
+ * The predicate is `command.canExecute(parameter())` and the task is
+ * `command.execute(parameter())`; `command.canExecuteChanged` re-evaluates the
+ * result. A `parameter` that throws makes the predicate false. Disposing the
+ * result does not dispose `command`.
+ */
+export function withParameter<T>(
+  command: ICommandOf<T>,
+  parameter: () => T,
+): RelayCommand {
+  return RelayCommand.builder()
+    .predicate(() => command.canExecute(parameter()))
+    .task(() => command.execute(parameter()))
+    .triggers(command.canExecuteChanged)
+    .build();
 }

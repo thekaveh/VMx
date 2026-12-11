@@ -214,6 +214,10 @@ Three decorator commands wrap one or more inner commands, layering additional
 behavior on top. All three implement `ICommand` and may themselves be composed
 arbitrarily.
 
+A wrapper composes parameterless commands. To wrap a parameterized command,
+first fix its parameter with `WithParameter` (§9.5). The C# and Python wrappers
+also pass the parameter they receive to each inner command (ADR-0329).
+
 ### 8.1 `CompositeCommand`
 
 Aggregates N inner commands. The composite's behavior:
@@ -422,15 +426,18 @@ completes at disposal is flavor-defined (`CMDD-019`).
 
 ## 9. Fluent composition (spec v2.1)
 
-Four fluent helper methods provide ergonomic shortcuts over the decorator
-constructors introduced in §8. Per ADR-0027, these are normative API in every
-active flavor. All four are pure convenience — they produce exactly the same
-object graph as the equivalent explicit constructor call.
+Five fluent helper methods provide ergonomic shortcuts over the decorator
+constructors introduced in §8 and the relay-command builder of §5. Per ADR-0027,
+these are normative API in every active flavor. All five are pure convenience —
+they produce exactly the same object graph as the equivalent explicit constructor
+call.
 
 Per-flavor surface (ADR-0006): C# exposes them as static extension methods on
 `ICommand`; Python as module-level functions; TypeScript as named exports;
 Swift as free functions that take the command first; Rust as methods of the
-`CommandExt` trait, implemented for every cloneable `Command` (ADR-0146).
+`CommandExt` trait, implemented for every cloneable `Command` (ADR-0146). The
+exception is `WithParameter` (§9.5), which takes a parameterized command, so its
+receiver is the flavor's parameterized command type (ADR-0329).
 
 ### 9.1 `Confirm(confirm)`
 
@@ -496,6 +503,23 @@ argument positions.
 
 All three arguments are optional/nullable. Passing all defaults is valid and
 yields a semantically transparent decorator (no extra gate, no pre/post hooks).
+
+### 9.5 `WithParameter(source)` (spec v3.30, ADR-0329)
+
+```
+cmd.WithParameter(source)
+  ≡ RelayCommand.Builder()
+        .Predicate(() => cmd.CanExecute(source()))
+        .Task(() => cmd.Execute(source()))
+        .Triggers(cmd.CanExecuteChanged)
+        .Build()
+```
+
+`cmd` is a parameterized command and `source` a delegate of shape `() -> T`.
+The result is a parameterless relay command (§5) that reads `source()` on each
+`CanExecute` and `Execute`; a failing `source` is a failing predicate (§2). A
+change of the source's value is not observed: raise on `cmd` (§4.3). Disposing
+the result does not dispose `cmd` (ADR-0084).
 
 ## 10. Async command cancellation (spec v3, ADR-0056)
 
@@ -630,6 +654,7 @@ behavior of each ID.
 | `CMD-023`                          | §10.2 a failing start observer does not cancel the run (ADR-0276)     |
 | `CMD-024`                          | §2 raising predicate (ADR-0293)                                       |
 | `CMD-025`                          | §5 and §10.2 disposal notification (ADR-0311)                         |
+| `CMD-026`                          | §9.5 `WithParameter` (ADR-0329)                                       |
 | `CMDD-001`..`CMDD-003`, `CMDD-020` | §8.1 `CompositeCommand` (ADR-0269)                                    |
 | `CMDD-004`..`CMDD-006`             | §8.2 `DecoratorCommand`                                               |
 | `CMDD-007`..`CMDD-009`             | §8.3 `ConfirmationDecoratorCommand`                                   |

@@ -23,6 +23,7 @@ mod conformance {
     mod command_decorators;
     mod command_ext;
     mod command_status_trigger;
+    mod command_with_parameter;
     mod commands;
     mod component_vm;
     mod composite_selection_disposal;

@@ -18,6 +18,7 @@ from vmx.commands.fluent import (
     confirm_with_dialog_service,
     precede_with,
     succeed_with,
+    with_parameter,
     wrap_with,
 )
 from vmx.commands.modeled_crud_commands import ModeledCrudCommands
@@ -46,5 +47,6 @@ __all__ = [
     "confirm_with_dialog_service",
     "precede_with",
     "succeed_with",
+    "with_parameter",
     "wrap_with",
 ]
