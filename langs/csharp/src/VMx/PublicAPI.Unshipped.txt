@@ -80,3 +80,13 @@ VMx.Dialogs.ModalVM<T>.Dismissed.get -> System.IObservable<T>!
 static VMx.Services.MessageHubExtensions.MessagesFrom(this VMx.Services.IMessageHub! hub, object! sender) -> System.IObservable<VMx.Messages.IMessage!>!
 static VMx.Properties.DerivedProperty.FromSources<TValue>(System.Collections.Generic.IReadOnlyList<System.IObservable<object?>!>! sources, System.Func<System.Collections.Generic.IReadOnlyList<object?>!, TValue>! transform, System.Func<TValue, bool>? canSet = null, System.Action<TValue>? setAction = null) -> VMx.Properties.DerivedProperty<TValue>!
 static VMx.Commands.FluentCommandExtensions.WithParameter<T>(this VMx.Commands.RelayCommand<T>! command, System.Func<T>! parameter, System.Collections.Generic.ICollection<System.IDisposable!>? track = null) -> System.Windows.Input.ICommand!
+VMx.Commands.AsyncRelayCommand.BlockedReason() -> string?
+VMx.Commands.AsyncRelayCommandBuilder.BlockedReason(System.Func<string?>! blockedReason) -> VMx.Commands.AsyncRelayCommandBuilder!
+VMx.Commands.IReasonedCommand
+VMx.Commands.IReasonedCommand.BlockedReason(object? parameter) -> string?
+VMx.Commands.IReasonedCommand<T>
+VMx.Commands.IReasonedCommand<T>.BlockedReason(T parameter) -> string?
+VMx.Commands.RelayCommand.BlockedReason() -> string?
+VMx.Commands.RelayCommand<T>.BlockedReason(T parameter) -> string?
+VMx.Commands.RelayCommandBuilder.BlockedReason(System.Func<string?>! blockedReason) -> VMx.Commands.RelayCommandBuilder!
+VMx.Commands.RelayCommandBuilder<T>.BlockedReason(System.Func<T, string?>! blockedReason) -> VMx.Commands.RelayCommandBuilder<T>!

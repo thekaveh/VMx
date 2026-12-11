@@ -378,4 +378,24 @@ public class AsyncRelayCommandTests
         firstNotifications.Should().Be(1, "the earlier builder step never gained the second trigger");
         bothNotifications.Should().Be(2);
     }
+
+    [Fact]
+    public async Task BlockedReason_That_Throws_Blocks_Admission_And_Reports_No_Reason()
+    {
+        var ran = false;
+        var command = AsyncRelayCommand.Builder()
+            .Task(_ =>
+            {
+                ran = true;
+                return Task.CompletedTask;
+            })
+            .BlockedReason(() => throw new InvalidOperationException("reason failed"))
+            .Build();
+
+        command.CanExecute(null).Should().BeFalse("a throwing reason function is treated like a throwing predicate");
+        command.BlockedReason().Should().BeNull("a throwing reason function reports no reason");
+        await command.ExecuteAsync();
+        command.IsExecuting.Should().BeFalse("admission is refused when the reason function throws");
+        ran.Should().BeFalse("the task must not run when the reason function throws");
+    }
 }

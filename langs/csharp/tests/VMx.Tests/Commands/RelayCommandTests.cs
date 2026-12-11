@@ -303,4 +303,36 @@ public class RelayCommandTests
         cmd.Execute(null);
         executed.Should().BeFalse("Execute must not run the task for a null reference parameter");
     }
+
+    [Fact]
+    public void BlockedReason_That_Throws_Blocks_CanExecute_Reports_No_Reason_And_Does_Not_Propagate()
+    {
+        var invoked = false;
+        var cmd = RelayCommand.Builder()
+            .Task(() => invoked = true)
+            .BlockedReason(() => throw new InvalidOperationException("reason failed"))
+            .Build();
+
+        cmd.CanExecute(null).Should().BeFalse("a throwing reason function is treated like a throwing predicate");
+        cmd.BlockedReason().Should().BeNull("a throwing reason function reports no reason");
+        var act = () => cmd.Execute(null);
+        act.Should().NotThrow();
+        invoked.Should().BeFalse("Execute must not run the task while CanExecute is false");
+    }
+
+    [Fact]
+    public void Parameterized_BlockedReason_That_Throws_Blocks_CanExecute_Reports_No_Reason_And_Does_Not_Propagate()
+    {
+        var invoked = false;
+        var cmd = RelayCommand<int>.Builder()
+            .Task(_ => invoked = true)
+            .BlockedReason(_ => throw new InvalidOperationException("reason failed"))
+            .Build();
+
+        cmd.CanExecute(1).Should().BeFalse("a throwing reason function is treated like a throwing predicate");
+        cmd.BlockedReason(1).Should().BeNull("a throwing reason function reports no reason");
+        var act = () => cmd.Execute(1);
+        act.Should().NotThrow();
+        invoked.Should().BeFalse("Execute must not run the task while CanExecute is false");
+    }
 }
