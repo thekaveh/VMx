@@ -30,11 +30,12 @@ function model(over: Partial<NoteModel> = {}): NoteModel {
 
 function makeNoteVM(initial = "Original"): NoteVM {
   const hub = new MessageHub();
-  const vm = NoteVM.builder()
-    .name("note:01")
-    .model(model({ title: initial }))
-    .services(hub, RxDispatcher.immediate())
-    .build();
+  const vm = new NoteVM({
+    name: "note:01",
+    model: model({ title: initial }),
+    hub,
+    dispatcher: RxDispatcher.immediate(),
+  });
   vm.construct();
   return vm;
 }
@@ -71,16 +72,18 @@ describe("useVm", () => {
     // must not re-render (snapshot must not change identity for an unrelated event).
     const hub = new MessageHub();
     const dispatcher = RxDispatcher.immediate();
-    const vmA = NoteVM.builder()
-      .name("note:A")
-      .model(model({ id: "note-A", title: "A-orig" }))
-      .services(hub, dispatcher)
-      .build();
-    const vmB = NoteVM.builder()
-      .name("note:B")
-      .model(model({ id: "note-B", title: "B-orig" }))
-      .services(hub, dispatcher)
-      .build();
+    const vmA = new NoteVM({
+      name: "note:A",
+      model: model({ id: "note-A", title: "A-orig" }),
+      hub,
+      dispatcher,
+    });
+    const vmB = new NoteVM({
+      name: "note:B",
+      model: model({ id: "note-B", title: "B-orig" }),
+      hub,
+      dispatcher,
+    });
     vmA.construct();
     vmB.construct();
 

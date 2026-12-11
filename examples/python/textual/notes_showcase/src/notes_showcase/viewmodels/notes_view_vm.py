@@ -387,16 +387,6 @@ class NotesViewVM(
         with self._inner.batch_update():
             self._inner.clear()
             for n in notes:
-                builder = (
-                    NoteVM.builder()
-                    .name(f"note:{n.id}")
-                    .services(self.hub, self._dispatcher)
-                    .model(n)
-                    .on_close(self._close_note)
-                    .on_delete(self._delete_note)
-                    .on_save(self._save_note)
-                )
-
                 # Read the dialog service at confirm time, not at NoteVM
                 # build time: the composition root late-binds the real
                 # TextualDialogService after the App exists, and a
@@ -414,10 +404,17 @@ class NotesViewVM(
                         title="Delete note",
                     )
 
-                builder = builder.confirm_delete(_confirm)
-                if self._notification_hub is not None:
-                    builder = builder.notification_hub(self._notification_hub)
-                vm = builder.build()
+                vm = NoteVM(
+                    name=f"note:{n.id}",
+                    hub=self.hub,
+                    dispatcher=self._dispatcher,
+                    model=n,
+                    on_close=self._close_note,
+                    on_delete=self._delete_note,
+                    on_save=self._save_note,
+                    confirm_delete=_confirm,
+                    notification_hub=self._notification_hub,
+                )
                 self._inner.append(vm)
         for prev in previous:
             prev.dispose()

@@ -163,11 +163,12 @@ class GlobalSearchVM(ComponentVM):
         return (
             [
                 self._own_result(
-                    NoteVM.builder()
-                    .name(f"global-{note.id}")
-                    .services(self._hub, self._dispatcher)
-                    .model(note)
-                    .build(),
+                    NoteVM(
+                        name=f"global-{note.id}",
+                        hub=self._hub,
+                        dispatcher=self._dispatcher,
+                        model=note,
+                    ),
                     term,
                 )
                 for note in page
