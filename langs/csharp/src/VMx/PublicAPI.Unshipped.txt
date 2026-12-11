@@ -90,3 +90,6 @@ VMx.Commands.RelayCommand.BlockedReason() -> string?
 VMx.Commands.RelayCommand<T>.BlockedReason(T parameter) -> string?
 VMx.Commands.RelayCommandBuilder.BlockedReason(System.Func<string?>! blockedReason) -> VMx.Commands.RelayCommandBuilder!
 VMx.Commands.RelayCommandBuilder<T>.BlockedReason(System.Func<T, string?>! blockedReason) -> VMx.Commands.RelayCommandBuilder<T>!
+VMx.Commands.CompositeCommand.BlockedReason(object? parameter) -> string?
+VMx.Commands.ConfirmationDecoratorCommand.BlockedReason(object? parameter) -> string?
+VMx.Commands.DecoratorCommand.BlockedReason(object? parameter) -> string?

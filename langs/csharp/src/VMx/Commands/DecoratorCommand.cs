@@ -8,7 +8,7 @@ namespace VMx.Commands;
 /// an optional extra can-execute predicate. See spec/04-commands.md §Decorators
 /// and ADR-0012.
 /// </summary>
-public sealed class DecoratorCommand : ICommand, IDisposable
+public sealed class DecoratorCommand : ICommand, IReasonedCommand, IDisposable
 {
     private readonly ICommand _inner;
     private readonly Action? _preExecute;
@@ -48,6 +48,20 @@ public sealed class DecoratorCommand : ICommand, IDisposable
         catch { return false; }
         // The extra predicate may dispose the decorator.
         return allowed && !IsDisposed;
+    }
+
+    /// <summary>
+    /// Returns the inner command's blocked reason for <paramref name="parameter"/>, or null when
+    /// the decorator is disposed (it reads no inner command then) or the inner command reports
+    /// none. The extra predicate gives no reason (spec/04 §8.2, ADR-0331).
+    /// </summary>
+    /// <param name="parameter">The parameter that the inner command's reason receives.</param>
+    public string? BlockedReason(object? parameter)
+    {
+        if (IsDisposed) return null;
+        var reason = (_inner as IReasonedCommand)?.BlockedReason(parameter);
+        // The inner reason function may dispose the decorator.
+        return IsDisposed ? null : reason;
     }
 
     /// <inheritdoc/>

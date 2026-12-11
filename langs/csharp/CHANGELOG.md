@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- `DecoratorCommand`, `ConfirmationDecoratorCommand` and `CompositeCommand` implement `IReasonedCommand`, so `BlockedReason(parameter)` reports the blocked reason of their inner commands (spec/04 §8.1 to §8.3, ADR-0331, #2552). A decorator returns its inner command's reason, and a composite returns the first non-null child reason in child order while every child is blocked. Each returns null when disposed, and forwards the parameter as `CanExecute` does. `CMDD-021` and `CMDD-022` conformance tests cover them.
+
 - `BlockedReason(() => ...)` on `RelayCommandBuilder`, `RelayCommandBuilder<T>` and `AsyncRelayCommandBuilder` adds a reason function beside the predicate. A non-null reason makes `CanExecute` false, and `BlockedReason()` returns it; the parameterized `BlockedReason(parameter)` passes the parameter to the function. `BlockedReason()` returns null while the command is disposed or in flight, and a reason function that throws blocks the command without a reason. `IReasonedCommand` and `IReasonedCommand<T>` declare the query, which `RelayCommand`, `RelayCommand<T>` and `AsyncRelayCommand` implement (spec/04 §5.1, ADR-0330, #616). `CMD-027` and `CMD-028` conformance tests cover them.
 
 - `WithParameter(source)`, a `RelayCommand<T>` extension, turns a parameterized command and a parameter source into a relay command that every wrapper accepts. The source is read at each call, and disposing the result leaves the parameterized command (spec/04 §9.5, ADR-0329, #1842). `CMD-026` conformance test covers it.
