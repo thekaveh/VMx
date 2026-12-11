@@ -94,7 +94,7 @@ is permanently destroyed.
 ```tsx
 const vm = useVm(noteVm);                         // whole-VM invalidation
 const title = useVm(noteVm, current => current.model.title);
-const save = useCommand(noteVm.saveCommand);      // canExecute + stable execute
+const save = useCommand(noteVm.saveCommand);      // canExecute + blockedReason + stable execute
 const del = useParameterizedCommand(deleteNoteCommand, note);
 const kids = useVmChildren(folderNode);           // HierarchicalVM children snapshot
 const rows = useVmCollection(notes);              // IVmCollection snapshot
@@ -112,7 +112,8 @@ polling render to refresh buttons. An `AsyncRelayCommand` sends a rejected task
 to its `errors` channel, because `execute()` returns before the task settles.
 Pass `useCommand(command, { onError })` to receive each failure while the
 component is mounted. The hook unsubscribes on unmount. It also accepts a
-command without `errors`, such as `RelayCommand`.
+command without `errors`, such as `RelayCommand`. `blockedReason` is the
+command's reason text or `null`; show it as a tooltip on a disabled control.
 
 `useParameterizedCommand(command, parameter, options?)` binds an
 `ICommandOf<T>`. `canExecute` re-reads `canExecute(parameter)` on

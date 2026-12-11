@@ -27,6 +27,7 @@ declare function useVm<TVm extends object & HubBackedValue, TSelected>(vm: TVm, 
 
 interface UseCommandResult {
     readonly canExecute: boolean;
+    readonly blockedReason: string | null;
     readonly execute: () => void;
 }
 interface UseCommandOptions {

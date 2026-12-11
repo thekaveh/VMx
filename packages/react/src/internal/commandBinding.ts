@@ -15,14 +15,14 @@ function errorChannelOf(command: object): ErrorChannel | null {
 }
 
 /**
- * Re-read `readCanExecute` on every `canExecuteChanged` notification. Shared by
- * `useCommand` and `useParameterizedCommand`, so both observe a command the
- * same way.
+ * Re-read `read` on every `canExecuteChanged` notification. Shared by
+ * `useCommand` and `useParameterizedCommand`, so every snapshot observes a
+ * command the same way.
  */
-export function useCanExecuteChanged(
+export function useCommandSnapshot<S>(
   command: Pick<ICommand, "canExecuteChanged">,
-  readCanExecute: () => boolean,
-): boolean {
+  read: () => S,
+): S {
   const subscribe = useCallback(
     (notify: () => void): (() => void) => {
       // Disposal must re-render the binding, so a disposed command renders
@@ -38,7 +38,15 @@ export function useCanExecuteChanged(
     },
     [command],
   );
-  return useSyncExternalStore(subscribe, readCanExecute, readCanExecute);
+  return useSyncExternalStore(subscribe, read, read);
+}
+
+/** Re-read `readCanExecute` on every `canExecuteChanged` notification. */
+export function useCanExecuteChanged(
+  command: Pick<ICommand, "canExecuteChanged">,
+  readCanExecute: () => boolean,
+): boolean {
+  return useCommandSnapshot(command, readCanExecute);
 }
 
 /**
