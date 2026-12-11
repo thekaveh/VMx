@@ -262,6 +262,9 @@ pub use tree_selection::TreeSelection;
 mod change_set;
 pub use change_set::{ChangeSet, ChangeSetDiff};
 
+mod selection_set;
+pub use selection_set::SelectionSet;
+
 /// Returns the embedded language-neutral lifecycle transition fixture.
 ///
 /// The runtime does not read this text: lifecycle methods decide legality in

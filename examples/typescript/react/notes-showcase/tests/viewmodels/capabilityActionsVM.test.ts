@@ -42,11 +42,12 @@ function makeNote(): NoteVM {
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
-  const vm = NoteVM.builder()
-    .name("note:test")
-    .model(model)
-    .services(hub, RxDispatcher.immediate())
-    .build();
+  const vm = new NoteVM({
+    name: "note:test",
+    model: model,
+    hub: hub,
+    dispatcher: RxDispatcher.immediate(),
+  });
   vm.construct();
   return vm;
 }
@@ -236,18 +237,17 @@ describe("CapabilityActionsVM", () => {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    let builder = NoteVM.builder()
-      .name("note:cap")
-      .model(model)
-      .services(hub, RxDispatcher.immediate())
-      .onDelete(() => {
+    const note = new NoteVM({
+      name: "note:cap",
+      model: model,
+      hub: hub,
+      dispatcher: RxDispatcher.immediate(),
+      onDelete: () => {
         deleted.push(true);
-      })
-      .confirmDelete(async () => confirmResult);
-    if (notificationHub !== null) {
-      builder = builder.notificationHub(notificationHub);
-    }
-    const note = builder.build();
+      },
+      confirmDelete: async () => confirmResult,
+      notificationHub: notificationHub,
+    });
     note.construct();
     return { note, deleted };
   }

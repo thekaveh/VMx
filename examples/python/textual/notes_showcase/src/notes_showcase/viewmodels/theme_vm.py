@@ -96,7 +96,7 @@ class ThemeVM(ComponentVMOf[ThemeModel]):
         super().__init__(
             name=name,
             hint=hint,
-            initial_model=initial,
+            model=initial,
             modeled_hinter=lambda m: m.name,
             on_model_changed=None,
             hub=hub,

@@ -67,7 +67,7 @@ def test_composite_of_constructor_rejects_unknown_order() -> None:
             hub=HUB,
             dispatcher=DISPATCHER,
             children_models=lambda: [],
-            child_model_to_child_vm=lambda model: model,
+            child_model_to_child_view_model=lambda model: model,
             destruct_order=UNKNOWN,
         )
 

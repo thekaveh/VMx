@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `SelectionSet<TKey>` is a keyed multi-selection beside `Current`, with `add`, `remove`, `toggle`, `add_range`, `replace`, `retain`, `clear`, `contains`, `items` (in selection order) and `count`. `changed()` is a hot `ValueStream<Vec<K>>` that emits the new items once per effective operation and nothing when an operation changes nothing; a change made during delivery reaches every subscriber in order. `dispose` empties the set without emitting and completes `changed()`. The helper is `Send + Sync`, publishes nothing on a message hub and never changes `Current` or `IsCurrent` (spec/21 §11, ADR-0324, `COL-095`..`COL-097`, #1643).
+
 - `MessageHub::subscribe_sender(sender_id, handler)` subscribes to one sender's messages through a sender-keyed route, so a send runs only that sender's keyed handlers. `subscribe_value` subscribes through it, so its handler no longer runs for other senders' messages. Keyed and unkeyed subscribers of one delivery run in no fixed order (spec/03 §3.6), and `subscribe` is unchanged. The `HUB-016` and `HUB-017` conformance tests cover the route (spec/03 §3.7, ADR-0323, #1635).
 
 - `COL-094` conformance tests: a failed token-page fetch through each command, through `load_more`, `load_next` and `refresh`, changes nothing and publishes nothing; a panicking loader resumes on the blocking caller; a failed fetch supersedes an operation in flight (ADR-0321, #1894).

@@ -29,8 +29,6 @@ import {
 
 import type { NoteModel } from "../models/noteModel.js";
 
-const SENTINEL = Symbol("not-set");
-
 type NoteHandler = (vm: NoteVM) => void | Promise<void>;
 
 export class NoteVM extends ComponentVMBase {
@@ -47,7 +45,7 @@ export class NoteVM extends ComponentVMBase {
 
   constructor(opts: {
     name: string;
-    hint: string;
+    hint?: string;
     hub: IMessageHub;
     dispatcher: IDispatcher;
     model: NoteModel;
@@ -218,119 +216,5 @@ export class NoteVM extends ComponentVMBase {
 
   get deleteCommand(): ICommand {
     return this.#deleteCommand;
-  }
-
-  static builder(): NoteVMBuilder {
-    return new NoteVMBuilder();
-  }
-}
-
-export class NoteVMBuilder {
-  #name: string | null = null;
-  #hint = "";
-  #model: NoteModel | typeof SENTINEL = SENTINEL;
-  #hub: IMessageHub | null = null;
-  #dispatcher: IDispatcher | null = null;
-  #onClose: NoteHandler | null = null;
-  #onDelete: NoteHandler | null = null;
-  #onSave: NoteHandler | null = null;
-  #confirmDelete: ((vm: NoteVM) => Promise<boolean>) | null = null;
-  #notificationHub: INotificationHub | null = null;
-
-  constructor(from?: NoteVMBuilder) {
-    if (from) {
-      this.#name = from.#name;
-      this.#hint = from.#hint;
-      this.#model = from.#model;
-      this.#hub = from.#hub;
-      this.#dispatcher = from.#dispatcher;
-      this.#onClose = from.#onClose;
-      this.#onDelete = from.#onDelete;
-      this.#onSave = from.#onSave;
-      this.#confirmDelete = from.#confirmDelete;
-      this.#notificationHub = from.#notificationHub;
-    }
-  }
-
-  name(value: string): NoteVMBuilder {
-    const b = new NoteVMBuilder(this);
-    b.#name = value;
-    return b;
-  }
-
-  hint(value: string): NoteVMBuilder {
-    const b = new NoteVMBuilder(this);
-    b.#hint = value;
-    return b;
-  }
-
-  model(value: NoteModel): NoteVMBuilder {
-    const b = new NoteVMBuilder(this);
-    b.#model = value;
-    return b;
-  }
-
-  services(hub: IMessageHub, dispatcher: IDispatcher): NoteVMBuilder {
-    const b = new NoteVMBuilder(this);
-    b.#hub = hub;
-    b.#dispatcher = dispatcher;
-    return b;
-  }
-
-  onClose(fn: NoteHandler): NoteVMBuilder {
-    const b = new NoteVMBuilder(this);
-    b.#onClose = fn;
-    return b;
-  }
-
-  onDelete(fn: NoteHandler): NoteVMBuilder {
-    const b = new NoteVMBuilder(this);
-    b.#onDelete = fn;
-    return b;
-  }
-
-  onSave(fn: NoteHandler): NoteVMBuilder {
-    const b = new NoteVMBuilder(this);
-    b.#onSave = fn;
-    return b;
-  }
-
-  /** When set, `deleteCommand` is wrapped in a `ConfirmationDecoratorCommand`
-   * calling this delegate. Typical host wiring:
-   * `` (vm) => dialogService.confirm(`Delete “${vm.title}”?`) `` — matches
-   * the curly-quote emission used by NotesViewVM (and the C#/Py flavors).
-   */
-  confirmDelete(fn: (vm: NoteVM) => Promise<boolean>): NoteVMBuilder {
-    const b = new NoteVMBuilder(this);
-    b.#confirmDelete = fn;
-    return b;
-  }
-
-  /** When set, a successful delete (post-confirm if any) posts a
-   * "Note deleted" notification on the hub.
-   */
-  notificationHub(hub: INotificationHub): NoteVMBuilder {
-    const b = new NoteVMBuilder(this);
-    b.#notificationHub = hub;
-    return b;
-  }
-
-  build(): NoteVM {
-    if (this.#name === null) throw new Error("name is required");
-    if (this.#model === SENTINEL) throw new Error("model is required");
-    if (this.#hub === null || this.#dispatcher === null)
-      throw new Error("services (hub + dispatcher) are required");
-    return new NoteVM({
-      name: this.#name,
-      hint: this.#hint,
-      hub: this.#hub,
-      dispatcher: this.#dispatcher,
-      model: this.#model,
-      onClose: this.#onClose,
-      onDelete: this.#onDelete,
-      onSave: this.#onSave,
-      confirmDelete: this.#confirmDelete,
-      notificationHub: this.#notificationHub,
-    });
   }
 }

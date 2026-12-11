@@ -64,6 +64,20 @@ class GroupParent<VM extends ComponentVMBase> implements IOwningParentVM {
   }
 }
 
+/** Constructor options that do not change with the option vocabulary (#1593). */
+export interface GroupVMInit {
+  name: string;
+  /** Defaults to `""`. */
+  hint?: string;
+  hub: IMessageHub;
+  dispatcher: IDispatcher;
+  autoConstructOnAdd?: boolean;
+  /** Defaults to `"insertion"` (spec/07 §2, ADR-0161). */
+  destructOrder?: ChildOrder;
+  onConstruct?: (() => void) | null;
+  onDestruct?: (() => void) | null;
+}
+
 export class GroupVM<VM extends ComponentVMBase>
   extends ComponentVMBase
   implements IBatchable, IVmCollection<VM>, ObservableMembershipSource<VM>
@@ -93,24 +107,25 @@ export class GroupVM<VM extends ComponentVMBase>
   readonly #collectionChangedSubject = new Subject<CollectionChangedEvent>();
   readonly #groupParent: GroupParent<VM>;
 
-  constructor(opts: {
-    name: string;
-    /** Defaults to `""`. */
-    hint?: string;
-    hub: IMessageHub;
-    dispatcher: IDispatcher;
-    autoConstructOnAdd?: boolean;
-    /** Defaults to `"insertion"` (spec/07 §2, ADR-0161). */
-    destructOrder?: ChildOrder;
+  /**
+   * @deprecated `childrenFactory` is renamed `children`, the builder and
+   * `create()` name. 4.0.0 removes this signature (#1593).
+   */
+  constructor(opts: GroupVMInit & { childrenFactory: (() => Iterable<VM>) | null });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: GroupVMInit & {
+    /** Without `children`, the group constructs with no children. */
+    children?: (() => Iterable<VM>) | null;
+  });
+  constructor(opts: GroupVMInit & {
+    children?: (() => Iterable<VM>) | null;
     childrenFactory?: (() => Iterable<VM>) | null;
-    onConstruct?: (() => void) | null;
-    onDestruct?: (() => void) | null;
   }) {
     super(opts);
     this.#groupParent = new GroupParent(this);
     this.#autoConstructOnAdd = opts.autoConstructOnAdd ?? false;
     this.#destructOrder = requireChildOrder(opts.destructOrder ?? "insertion");
-    this.#childrenFactory = opts.childrenFactory ?? null;
+    this.#childrenFactory = opts.children ?? opts.childrenFactory ?? null;
   }
 
   get type(): ViewModelType {
@@ -657,7 +672,7 @@ export class GroupVMBuilder<VM extends ComponentVMBase> {
       dispatcher: s.dispatcher,
       autoConstructOnAdd: s.autoConstructOnAdd,
       destructOrder: s.destructOrder,
-      childrenFactory: s.childrenFactory,
+      children: s.childrenFactory,
       onConstruct: s.onConstruct,
       onDestruct: s.onDestruct,
     });

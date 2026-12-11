@@ -33,7 +33,7 @@ def test_component_vm_defaults_hint() -> None:
 
 def test_component_vm_of_defaults_hint_and_modeled_hint() -> None:
     vm = ComponentVMOf[int](
-        name="count", initial_model=1, hub=MessageHub(), dispatcher=RxDispatcher.immediate()
+        name="count", model=1, hub=MessageHub(), dispatcher=RxDispatcher.immediate()
     )
 
     assert (vm.hint, vm.modeled_hint) == ("", "")
@@ -44,7 +44,7 @@ def test_component_vm_of_defaults_hint_and_modeled_hint() -> None:
 def test_component_vm_of_keeps_a_supplied_modeled_hinter() -> None:
     vm = ComponentVMOf[int](
         name="count",
-        initial_model=1,
+        model=1,
         modeled_hinter=lambda m: f"#{m}",
         hub=MessageHub(),
         dispatcher=RxDispatcher.immediate(),
@@ -70,47 +70,52 @@ def test_containers_default_hint() -> None:
         hub=hub,
         dispatcher=dispatcher,
         children_models=list,
-        child_model_to_child_vm=lambda _m: _leaf(),
+        child_model_to_child_view_model=lambda _m: _leaf(),
     )
     group = GroupVM[ComponentVM](name="group", hub=hub, dispatcher=dispatcher)
     leaf = _leaf
     aggregates = [
-        AggregateVM1[ComponentVM](name="a1", hub=hub, dispatcher=dispatcher, factory1=leaf),
+        AggregateVM1[ComponentVM](name="a1", hub=hub, dispatcher=dispatcher, component_1=leaf),
         AggregateVM2[ComponentVM, ComponentVM](
-            name="a2", hub=hub, dispatcher=dispatcher, factory1=leaf, factory2=leaf
+            name="a2", hub=hub, dispatcher=dispatcher, component_1=leaf, component_2=leaf
         ),
         AggregateVM3[ComponentVM, ComponentVM, ComponentVM](
-            name="a3", hub=hub, dispatcher=dispatcher, factory1=leaf, factory2=leaf, factory3=leaf
+            name="a3",
+            hub=hub,
+            dispatcher=dispatcher,
+            component_1=leaf,
+            component_2=leaf,
+            component_3=leaf,
         ),
         AggregateVM4[ComponentVM, ComponentVM, ComponentVM, ComponentVM](
             name="a4",
             hub=hub,
             dispatcher=dispatcher,
-            factory1=leaf,
-            factory2=leaf,
-            factory3=leaf,
-            factory4=leaf,
+            component_1=leaf,
+            component_2=leaf,
+            component_3=leaf,
+            component_4=leaf,
         ),
         AggregateVM5[ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM](
             name="a5",
             hub=hub,
             dispatcher=dispatcher,
-            factory1=leaf,
-            factory2=leaf,
-            factory3=leaf,
-            factory4=leaf,
-            factory5=leaf,
+            component_1=leaf,
+            component_2=leaf,
+            component_3=leaf,
+            component_4=leaf,
+            component_5=leaf,
         ),
         AggregateVM6[ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM](
             name="a6",
             hub=hub,
             dispatcher=dispatcher,
-            factory1=leaf,
-            factory2=leaf,
-            factory3=leaf,
-            factory4=leaf,
-            factory5=leaf,
-            factory6=leaf,
+            component_1=leaf,
+            component_2=leaf,
+            component_3=leaf,
+            component_4=leaf,
+            component_5=leaf,
+            component_6=leaf,
         ),
     ]
 

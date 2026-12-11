@@ -13,11 +13,13 @@ from typing import Generic, TypeVar, overload
 import reactivex as rx
 from reactivex.abc import DisposableBase, SchedulerBase
 from reactivex.subject import Subject
+from typing_extensions import deprecated
 
 from vmx._first_failure import run_every_step
 from vmx._indexes import _reject_bool_index
 from vmx._late_subscription import completes_after_dispose
 from vmx._refusals import child_is_none, container_disposing, transaction_in_progress
+from vmx._renamed_keywords import UNSET, _Unset, resolve_optional, resolve_required
 from vmx._subscriber_failures import FanOutSubject
 from vmx._wait_for_graph import WAITS
 from vmx.collections import BatchUpdateHandle, CollectionChangedEvent
@@ -1590,6 +1592,28 @@ class CompositeVM(Generic[VM], _CompositeVMBase[VM]):
     Use ``CompositeVM.builder()`` to create instances.
     """
 
+    @overload
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        async_selection: bool = False,
+        auto_construct_on_add: bool = False,
+        children: Callable[[], Iterable[VM]] | None = None,
+        on_construct: Callable[[], None] | None = None,
+        on_destruct: Callable[[], None] | None = None,
+        current: Callable[[Iterable[VM]], VM | None] | None = None,
+        on_current_changed: Callable[[VM | None], None] | None = None,
+        destruct_order: ChildOrder = ChildOrder.INSERTION,
+    ) -> None: ...
+
+    @overload
+    @deprecated(
+        "children_factory and current_selector are deprecated; use children and current (#1593)."
+    )
     def __init__(
         self,
         *,
@@ -1605,7 +1629,32 @@ class CompositeVM(Generic[VM], _CompositeVMBase[VM]):
         current_selector: Callable[[Iterable[VM]], VM | None] | None = None,
         on_current_changed: Callable[[VM | None], None] | None = None,
         destruct_order: ChildOrder = ChildOrder.INSERTION,
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        async_selection: bool = False,
+        auto_construct_on_add: bool = False,
+        children: Callable[[], Iterable[VM]] | None = None,
+        children_factory: Callable[[], Iterable[VM]] | None = None,
+        on_construct: Callable[[], None] | None = None,
+        on_destruct: Callable[[], None] | None = None,
+        current: Callable[[Iterable[VM]], VM | None] | None = None,
+        current_selector: Callable[[Iterable[VM]], VM | None] | None = None,
+        on_current_changed: Callable[[VM | None], None] | None = None,
+        destruct_order: ChildOrder = ChildOrder.INSERTION,
     ) -> None:
+        resolved_children = resolve_optional(
+            "CompositeVM", "children", children, "children_factory", children_factory
+        )
+        resolved_current = resolve_optional(
+            "CompositeVM", "current", current, "current_selector", current_selector
+        )
         super().__init__(
             name=name,
             hint=hint,
@@ -1615,11 +1664,11 @@ class CompositeVM(Generic[VM], _CompositeVMBase[VM]):
             auto_construct_on_add=auto_construct_on_add,
             on_construct=on_construct,
             on_destruct=on_destruct,
-            current_selector=current_selector,
+            current_selector=resolved_current,
             on_current_changed=on_current_changed,
             destruct_order=destruct_order,
         )
-        self._children_factory: Callable[[], Iterable[VM]] | None = children_factory
+        self._children_factory: Callable[[], Iterable[VM]] | None = resolved_children
 
     @staticmethod
     def builder() -> CompositeVMBuilder[VM]:
@@ -1693,11 +1742,35 @@ class CompositeVMOf(Generic[M, VM], _CompositeVMBase[VM]):
 
     Children are produced by:
     1. Evaluating ``children_models()`` to get an ``Iterable[M]``.
-    2. Mapping each ``M`` via ``child_model_to_child_vm(m)`` to a ``VM``.
+    2. Mapping each ``M`` via ``child_model_to_child_view_model(m)`` to a ``VM``.
 
     Use ``CompositeVMOf.builder()`` to create instances.
     """
 
+    @overload
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        async_selection: bool = False,
+        auto_construct_on_add: bool = False,
+        children_models: Callable[[], Iterable[M]],
+        child_model_to_child_view_model: Callable[[M], VM],
+        on_construct: Callable[[], None] | None = None,
+        on_destruct: Callable[[], None] | None = None,
+        current: Callable[[Iterable[VM]], VM | None] | None = None,
+        on_current_changed: Callable[[VM | None], None] | None = None,
+        destruct_order: ChildOrder = ChildOrder.INSERTION,
+    ) -> None: ...
+
+    @overload
+    @deprecated(
+        "child_model_to_child_vm and current_selector are deprecated; "
+        "use child_model_to_child_view_model and current (#1593)."
+    )
     def __init__(
         self,
         *,
@@ -1714,7 +1787,37 @@ class CompositeVMOf(Generic[M, VM], _CompositeVMBase[VM]):
         current_selector: Callable[[Iterable[VM]], VM | None] | None = None,
         on_current_changed: Callable[[VM | None], None] | None = None,
         destruct_order: ChildOrder = ChildOrder.INSERTION,
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        async_selection: bool = False,
+        auto_construct_on_add: bool = False,
+        children_models: Callable[[], Iterable[M]],
+        child_model_to_child_view_model: Callable[[M], VM] | _Unset = UNSET,
+        child_model_to_child_vm: Callable[[M], VM] | _Unset = UNSET,
+        on_construct: Callable[[], None] | None = None,
+        on_destruct: Callable[[], None] | None = None,
+        current: Callable[[Iterable[VM]], VM | None] | None = None,
+        current_selector: Callable[[Iterable[VM]], VM | None] | None = None,
+        on_current_changed: Callable[[VM | None], None] | None = None,
+        destruct_order: ChildOrder = ChildOrder.INSERTION,
     ) -> None:
+        mapper = resolve_required(
+            "CompositeVMOf",
+            "child_model_to_child_view_model",
+            child_model_to_child_view_model,
+            "child_model_to_child_vm",
+            child_model_to_child_vm,
+        )
+        resolved_current = resolve_optional(
+            "CompositeVMOf", "current", current, "current_selector", current_selector
+        )
         super().__init__(
             name=name,
             hint=hint,
@@ -1724,12 +1827,12 @@ class CompositeVMOf(Generic[M, VM], _CompositeVMBase[VM]):
             auto_construct_on_add=auto_construct_on_add,
             on_construct=on_construct,
             on_destruct=on_destruct,
-            current_selector=current_selector,
+            current_selector=resolved_current,
             on_current_changed=on_current_changed,
             destruct_order=destruct_order,
         )
         self._children_models: Callable[[], Iterable[M]] = children_models
-        self._child_model_to_child_vm: Callable[[M], VM] = child_model_to_child_vm
+        self._child_model_to_child_vm: Callable[[M], VM] = mapper
 
     @staticmethod
     def builder() -> CompositeVMOfBuilder[M, VM]:
