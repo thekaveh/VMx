@@ -367,6 +367,83 @@ fn reason_text(reason: impl FnOnce() -> Option<String>) -> Option<String> {
     catch_unwind(AssertUnwindSafe(reason)).unwrap_or_default()
 }
 
+/// The predicate and the blocked-reason function of a parameterless relay or
+/// async command. A command holds one thin pointer to a shared gate, and the
+/// gate holds both functions. Two inline fat pointers would add 16 bytes to
+/// every command, which can trip `clippy::large_enum_variant` in an enum that
+/// holds one.
+#[derive(Clone, Default)]
+struct CommandGate {
+    predicate: Option<CommandPredicate>,
+    reason: Option<CommandBlockedReason>,
+}
+
+impl CommandGate {
+    /// Reports whether the gate admits execution. The reason runs only when the
+    /// predicate admits (blocked-reason rule 2), and a panic in either function
+    /// blocks the command.
+    fn admits(&self) -> bool {
+        self.predicate
+            .as_ref()
+            .map(|predicate| evaluate_command_predicate(|| predicate()))
+            .unwrap_or(true)
+            && self
+                .reason
+                .as_ref()
+                .map(|reason| reason_admits(|| reason()))
+                .unwrap_or(true)
+    }
+
+    /// Returns the shared gate for `predicate` and `reason`, or `None` when
+    /// neither is set.
+    fn shared(
+        predicate: Option<CommandPredicate>,
+        reason: Option<CommandBlockedReason>,
+    ) -> Option<Arc<Self>> {
+        (predicate.is_some() || reason.is_some()).then(|| Arc::new(Self { predicate, reason }))
+    }
+}
+
+/// The parameterized counterpart of [`CommandGate`].
+#[derive(Clone)]
+struct ParameterizedGate<T> {
+    predicate: Option<ParameterizedCommandPredicate<T>>,
+    reason: Option<ParameterizedBlockedReason<T>>,
+}
+
+impl<T> Default for ParameterizedGate<T> {
+    fn default() -> Self {
+        Self {
+            predicate: None,
+            reason: None,
+        }
+    }
+}
+
+impl<T> ParameterizedGate<T> {
+    /// Reports whether the gate admits `parameter`; see [`CommandGate::admits`].
+    fn admits(&self, parameter: &T) -> bool {
+        self.predicate
+            .as_ref()
+            .map(|predicate| evaluate_command_predicate(|| predicate(parameter)))
+            .unwrap_or(true)
+            && self
+                .reason
+                .as_ref()
+                .map(|reason| reason_admits(|| reason(parameter)))
+                .unwrap_or(true)
+    }
+
+    /// Returns the shared gate for `predicate` and `reason`, or `None` when
+    /// neither is set.
+    fn shared(
+        predicate: Option<ParameterizedCommandPredicate<T>>,
+        reason: Option<ParameterizedBlockedReason<T>>,
+    ) -> Option<Arc<Self>> {
+        (predicate.is_some() || reason.is_some()).then(|| Arc::new(Self { predicate, reason }))
+    }
+}
+
 /// The state that `RelayCommand` and `RelayCommandOf` share: the disposal
 /// flag, the eligibility-change hub, and the trigger subscriptions. Each
 /// command keeps its own action and predicate, whose types differ.
@@ -502,8 +579,7 @@ impl RelayCore {
 /// ```
 pub struct RelayCommand {
     action: Option<RelayAction<()>>,
-    predicate: Option<CommandPredicate>,
-    reason: Option<CommandBlockedReason>,
+    gate: Option<Arc<CommandGate>>,
     core: RelayCore,
     error_stream: CommandErrorStream,
 }
@@ -581,8 +657,7 @@ impl RelayCommand {
     ) -> Self {
         Self {
             action,
-            predicate: None,
-            reason: None,
+            gate: None,
             core: RelayCore::new("RelayCommand", Vec::new()),
             error_stream,
         }
@@ -596,7 +671,8 @@ impl RelayCommand {
     where
         F: Fn() -> bool + Send + Sync + 'static,
     {
-        self.predicate = Some(Arc::new(predicate));
+        let gate = self.gate.get_or_insert_with(Default::default);
+        Arc::make_mut(gate).predicate = Some(Arc::new(predicate));
         self
     }
 
@@ -624,7 +700,8 @@ impl RelayCommand {
     where
         F: Fn() -> Option<String> + Send + Sync + 'static,
     {
-        self.reason = Some(Arc::new(reason));
+        let gate = self.gate.get_or_insert_with(Default::default);
+        Arc::make_mut(gate).reason = Some(Arc::new(reason));
         self
     }
 
@@ -719,17 +796,7 @@ impl Command for RelayCommand {
         if self.core.is_disposed() {
             return false;
         }
-        // The reason runs only when the predicate admits (blocked-reason rule 2).
-        let allowed = self
-            .predicate
-            .as_ref()
-            .map(|predicate| evaluate_command_predicate(|| predicate()))
-            .unwrap_or(true)
-            && self
-                .reason
-                .as_ref()
-                .map(|reason| reason_admits(|| reason()))
-                .unwrap_or(true);
+        let allowed = self.gate.as_deref().is_none_or(CommandGate::admits);
         allowed && !self.core.is_disposed()
     }
 
@@ -750,7 +817,7 @@ impl Command for RelayCommand {
         if self.core.is_disposed() {
             return None;
         }
-        let reason = self.reason.as_ref()?;
+        let reason = self.gate.as_ref()?.reason.as_ref()?;
         let text = reason_text(|| reason());
         // A disposal during the call leaves the command inert, with no reason.
         if self.core.is_disposed() {
@@ -774,8 +841,7 @@ type ParameterizedBlockedReason<T> = Arc<dyn Fn(&T) -> Option<String> + Send + S
 /// [Nested execution](RelayCommand#nested-execution)).
 pub struct RelayCommandOf<T: Clone + Send + 'static> {
     action: Option<RelayAction<T>>,
-    predicate: Option<ParameterizedCommandPredicate<T>>,
-    reason: Option<ParameterizedBlockedReason<T>>,
+    gate: Option<Arc<ParameterizedGate<T>>>,
     core: RelayCore,
 }
 
@@ -787,8 +853,7 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
     {
         Self {
             action: Some(RelayAction::exclusive(action)),
-            predicate: None,
-            reason: None,
+            gate: None,
             core: RelayCore::new("RelayCommandOf", Vec::new()),
         }
     }
@@ -803,8 +868,7 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
     pub fn noop() -> Self {
         Self {
             action: None,
-            predicate: None,
-            reason: None,
+            gate: None,
             core: RelayCore::new("RelayCommandOf", Vec::new()),
         }
     }
@@ -817,7 +881,8 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
     where
         F: Fn(&T) -> bool + Send + Sync + 'static,
     {
-        self.predicate = Some(Arc::new(predicate));
+        let gate = self.gate.get_or_insert_with(Default::default);
+        Arc::make_mut(gate).predicate = Some(Arc::new(predicate));
         self
     }
 
@@ -841,7 +906,8 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
     where
         F: Fn(&T) -> Option<String> + Send + Sync + 'static,
     {
-        self.reason = Some(Arc::new(reason));
+        let gate = self.gate.get_or_insert_with(Default::default);
+        Arc::make_mut(gate).reason = Some(Arc::new(reason));
         self
     }
 
@@ -909,17 +975,10 @@ impl<T: Clone + Send + 'static> CommandOf<T> for RelayCommandOf<T> {
         if self.core.is_disposed() {
             return false;
         }
-        // The reason runs only when the predicate admits (blocked-reason rule 2).
         let allowed = self
-            .predicate
-            .as_ref()
-            .map(|predicate| evaluate_command_predicate(|| predicate(parameter)))
-            .unwrap_or(true)
-            && self
-                .reason
-                .as_ref()
-                .map(|reason| reason_admits(|| reason(parameter)))
-                .unwrap_or(true);
+            .gate
+            .as_deref()
+            .is_none_or(|gate| gate.admits(parameter));
         allowed && !self.core.is_disposed()
     }
 
@@ -940,7 +999,7 @@ impl<T: Clone + Send + 'static> CommandOf<T> for RelayCommandOf<T> {
         if self.core.is_disposed() {
             return None;
         }
-        let reason = self.reason.as_ref()?;
+        let reason = self.gate.as_ref()?.reason.as_ref()?;
         let text = reason_text(|| reason(parameter));
         // A disposal during the call leaves the command inert, with no reason.
         if self.core.is_disposed() {
@@ -1026,8 +1085,7 @@ impl<T: Clone + Send + 'static> RelayCommandOfBuilder<T> {
     pub fn build(self) -> RelayCommandOf<T> {
         let command = RelayCommandOf {
             action: self.action,
-            predicate: self.predicate,
-            reason: self.reason,
+            gate: ParameterizedGate::shared(self.predicate, self.reason),
             core: RelayCore::new("RelayCommandOf", Vec::new()),
         };
         // The subscriptions capture the disposal flag and the command's own
@@ -1223,8 +1281,7 @@ type AsyncCommandPredicate = Arc<dyn Fn() -> bool + Send + Sync + 'static>;
 /// [`error_stream`](Self::error_stream).
 pub struct AsyncRelayCommand {
     action: Option<AsyncCommandAction>,
-    predicate: Option<AsyncCommandPredicate>,
-    reason: Option<CommandBlockedReason>,
+    gate: Option<Arc<CommandGate>>,
     disposed: Arc<AtomicBool>,
     execution_epoch: Arc<AtomicU64>,
     active_token: Arc<Mutex<Option<CancellationToken>>>,
@@ -1276,25 +1333,23 @@ impl AsyncRelayCommand {
     where
         F: Fn(CancellationToken) -> VmxResult<()> + Send + Sync + 'static,
     {
-        Self::from_parts(Some(Arc::new(action)), None, None, Vec::new(), false)
+        Self::from_parts(Some(Arc::new(action)), None, Vec::new(), false)
     }
 
     /// Creates an asynchronous command with no action.
     pub fn noop() -> Self {
-        Self::from_parts(None, None, None, Vec::new(), false)
+        Self::from_parts(None, None, Vec::new(), false)
     }
 
     fn from_parts(
         action: Option<AsyncCommandAction>,
-        predicate: Option<AsyncCommandPredicate>,
-        reason: Option<CommandBlockedReason>,
+        gate: Option<Arc<CommandGate>>,
         triggers: Vec<(MessageHub, Option<TriggerFilter>)>,
         throw_on_cancel: bool,
     ) -> Self {
         let command = Self {
             action,
-            predicate,
-            reason,
+            gate,
             disposed: Arc::new(AtomicBool::new(false)),
             execution_epoch: Arc::new(AtomicU64::new(0)),
             active_token: Arc::new(Mutex::new(None)),
@@ -1341,7 +1396,8 @@ impl AsyncRelayCommand {
     where
         F: Fn() -> bool + Send + Sync + 'static,
     {
-        self.predicate = Some(Arc::new(predicate));
+        let gate = self.gate.get_or_insert_with(Default::default);
+        Arc::make_mut(gate).predicate = Some(Arc::new(predicate));
         self
     }
 
@@ -1364,26 +1420,17 @@ impl AsyncRelayCommand {
     where
         F: Fn() -> Option<String> + Send + Sync + 'static,
     {
-        self.reason = Some(Arc::new(reason));
+        let gate = self.gate.get_or_insert_with(Default::default);
+        Arc::make_mut(gate).reason = Some(Arc::new(reason));
         self
     }
 
     /// Reports whether a new execution can be admitted.
     pub fn can_execute(&self) -> bool {
         let epoch = self.execution_epoch.load(Ordering::SeqCst);
-        // The reason runs only when the predicate admits (blocked-reason rule 2).
         epoch.is_multiple_of(2)
             && !self.disposed.load(Ordering::SeqCst)
-            && self
-                .predicate
-                .as_ref()
-                .map(|predicate| evaluate_command_predicate(|| predicate()))
-                .unwrap_or(true)
-            && self
-                .reason
-                .as_ref()
-                .map(|reason| reason_admits(|| reason()))
-                .unwrap_or(true)
+            && self.gate.as_deref().is_none_or(CommandGate::admits)
             && !self.disposed.load(Ordering::SeqCst)
             && self.execution_epoch.load(Ordering::SeqCst) == epoch
     }
@@ -1396,7 +1443,7 @@ impl AsyncRelayCommand {
         if !epoch.is_multiple_of(2) || self.disposed.load(Ordering::SeqCst) {
             return None;
         }
-        let reason = self.reason.as_ref()?;
+        let reason = self.gate.as_ref()?.reason.as_ref()?;
         let text = reason_text(|| reason());
         // An execution that starts, or a disposal, during the call reports no reason.
         if !self.disposed.load(Ordering::SeqCst)
@@ -1487,17 +1534,7 @@ impl AsyncRelayCommand {
         {
             return None;
         }
-        // The reason runs only when the predicate admits (blocked-reason rule 2).
-        let allowed = self
-            .predicate
-            .as_ref()
-            .map(|predicate| evaluate_command_predicate(|| predicate()))
-            .unwrap_or(true)
-            && self
-                .reason
-                .as_ref()
-                .map(|reason| reason_admits(|| reason()))
-                .unwrap_or(true);
+        let allowed = self.gate.as_deref().is_none_or(CommandGate::admits);
         if !allowed
             || self.disposed.load(Ordering::SeqCst)
             || self
@@ -1753,8 +1790,7 @@ impl AsyncRelayCommandBuilder {
     pub fn build(self) -> AsyncRelayCommand {
         AsyncRelayCommand::from_parts(
             self.action,
-            self.predicate,
-            self.reason,
+            CommandGate::shared(self.predicate, self.reason),
             self.triggers,
             self.throw_on_cancel,
         )
@@ -1867,8 +1903,7 @@ impl RelayCommandBuilder {
         *lock(&core.trigger_subscriptions) = subscriptions;
         RelayCommand {
             action: self.action,
-            predicate: self.predicate,
-            reason: self.reason,
+            gate: CommandGate::shared(self.predicate, self.reason),
             core,
             error_stream: CommandErrorStream::new(),
         }
