@@ -773,6 +773,18 @@ Rust give their containers none.
   names `MessageHub`, and the closed `Message` enum leaves a custom hub nothing
   to carry (ADR-0318).
 
+### 2.44 Wrapper parameter forwarding (C# and Python)
+
+- **C# and Python**: the base command contract carries an optional
+  parameter, and `CompositeCommand`, `DecoratorCommand` and
+  `ConfirmationDecoratorCommand` pass the parameter they receive to each inner
+  command.
+- **TypeScript, Swift and Rust**: the wrappers take a parameterless command.
+- Every flavor composes a parameterized command through `WithParameter`
+  (chapter 04 §9.5, ADR-0329). The Python wrappers type the inner command as
+  `Command`, so a type checker accepts a parameterized command only through
+  `with_parameter`.
+
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.
