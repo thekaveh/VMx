@@ -1301,6 +1301,7 @@ declare class CompositeCommand implements ICommand {
     readonly canExecuteChanged: Observable<void>;
     constructor(...inner: ICommand[]);
     canExecute(): boolean;
+    blockedReason(): string | null;
     execute(): void;
     dispose(): void;
 }
@@ -1316,6 +1317,7 @@ declare class DecoratorCommand implements ICommand {
     constructor(inner: ICommand, opts?: DecoratorCommandOptions);
     get canExecuteChanged(): Observable<void>;
     canExecute(): boolean;
+    blockedReason(): string | null;
     execute(): void;
     dispose(): void;
 }
@@ -1327,6 +1329,7 @@ declare class ConfirmationDecoratorCommand implements ICommand {
     get canExecuteChanged(): Observable<void>;
     get errors(): Observable<unknown>;
     canExecute(): boolean;
+    blockedReason(): string | null;
     execute(): void;
     executeAsync(): Promise<void>;
     dispose(): void;

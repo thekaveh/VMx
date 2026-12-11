@@ -28,6 +28,22 @@ export class CompositeCommand implements ICommand {
     return false;
   }
 
+  /**
+   * Why the composite is blocked (spec 04 §8.1, ADR-0331): null while a child
+   * can execute, otherwise the first non-null child reason in child order.
+   * Null when disposed, before any child is read.
+   */
+  blockedReason(): string | null {
+    if (this.#disposed || this.canExecute()) return null;
+    for (const c of this.#inner) {
+      // A child's reason function may dispose the composite (spec 04 §8.4).
+      if (this.#isDisposed()) return null;
+      const reason = c.blockedReason?.() ?? null;
+      if (reason !== null) return reason;
+    }
+    return null;
+  }
+
   execute(): void {
     // A child's predicate or action may dispose the composite; no further
     // child runs once disposal is observed (spec §8.4, ADR-0134).

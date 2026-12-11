@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `CompositeCommand`, `DecoratorCommand` and `ConfirmationDecoratorCommand` forward the blocked reason through `blockedReason()`. A decorator returns its inner command's reason. A composite returns null while a child can execute, and otherwise the first non-null child reason in child order. A disposed wrapper reports none (spec 04 §8.1 to §8.3, ADR-0331, #2552, `CMDD-021`, `CMDD-022`).
+
 - `RelayCommand`, `RelayCommandOf<T>` and `AsyncRelayCommand` take an optional blocked reason, set by the builders' `blockedReason(fn)` step. The function returns application text or `null`. A non-null reason makes `canExecute()` false, and `blockedReason()` returns the text (spec 04 §5.1, ADR-0330, #616, `CMD-027`, `CMD-028`). The optional `blockedReason` members on `ICommand` and `ICommandOf<T>` describe it. A command without the step is unchanged. A disposed or in-flight command reports no reason, and a reason function that throws is treated like a failing predicate.
 
 - `withParameter` turns a parameterized command into a relay command that every wrapper accepts. It reads its parameter source at each `canExecute` and `execute`, and disposing the relay command leaves the parameterized command alone (spec 04 §9.5, ADR-0329, #1842, `CMD-026`).
