@@ -199,6 +199,45 @@ decorators forward inner `CanExecuteChanged` notifications but do not expose a
 synthetic raise method. Retain the owning relay reference when decorating a
 command that needs imperative invalidation.
 
+### 6.3.5.1. Blocked Reason
+
+A relay or async command can say why it is blocked. The builder's
+`blockedReason` step takes a function that returns the application's text, or
+`null`. A non-null reason makes `canExecute()` false, so the reason never
+disagrees with the gate. `blockedReason()` returns the text for a view to show
+beside a disabled control.
+
+Core never formats or localizes the text. A disposed command reports no reason,
+and an async command reports none while it runs. A view re-reads the reason on
+`canExecuteChanged`. Raise that notification, through a trigger or
+`raiseCanExecuteChanged()`, when an input of the reason changes. A parameterized
+command passes its parameter to the function.
+
+<!-- checked-snippet: langs/typescript/tests/unit/blockedReasonRecipe.test.ts#blocked-reason -->
+
+```ts
+let credits = 40;
+const creditsChanged = new Subject<void>();
+const buy = RelayCommand.builder()
+  .task(() => {
+    credits -= 100;
+  })
+  .blockedReason(() => (credits < 100 ? "Not enough credits" : null))
+  .triggers(creditsChanged)
+  .build();
+
+// The view re-reads the gate and the reason on each notification.
+const buyButton = { enabled: false, tooltip: "" };
+buy.canExecuteChanged.subscribe(() => {
+  buyButton.enabled = buy.canExecute();
+  buyButton.tooltip = buy.blockedReason() ?? "";
+});
+
+creditsChanged.next(); // still short: disabled, with the reason as tooltip
+credits = 120;
+creditsChanged.next(); // enough credits: enabled, no tooltip
+```
+
 ## 6.3.6. Example
 
 Canonical relay-command shape, closing the current tab of a composite:

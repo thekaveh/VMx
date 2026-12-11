@@ -55,6 +55,7 @@ on:
       - "langs/rust/tests/conformance/expandable.rs"
       - "langs/swift/Tests/VMxTests/SwiftUIRecipeTests.swift"
       - "langs/typescript/tests/conformance/col-085-filtered-view-paging.test.ts"
+      - "langs/typescript/tests/unit/blockedReasonRecipe.test.ts"
       - "langs/typescript/tests/unit/builderInference.test.ts"
       - "langs/typescript/tests/unit/asyncResourceRecipes.test.ts"
       - "langs/typescript/tests/unit/componentAuthoringRecipes.test.ts"

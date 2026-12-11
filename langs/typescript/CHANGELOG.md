@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `RelayCommand`, `RelayCommandOf<T>` and `AsyncRelayCommand` take an optional blocked reason, set by the builders' `blockedReason(fn)` step. The function returns application text or `null`. A non-null reason makes `canExecute()` false, and `blockedReason()` returns the text (spec 04 §5.1, ADR-0330, #616, `CMD-027`, `CMD-028`). The optional `blockedReason` members on `ICommand` and `ICommandOf<T>` describe it. A command without the step is unchanged. A disposed or in-flight command reports no reason, and a reason function that throws is treated like a failing predicate.
+
 - `withParameter` turns a parameterized command into a relay command that every wrapper accepts. It reads its parameter source at each `canExecute` and `execute`, and disposing the relay command leaves the parameterized command alone (spec 04 §9.5, ADR-0329, #1842, `CMD-026`).
 
 - The generic builder entries `ComponentVMOf.builder`, `ReadonlyComponentVMOf.builder`, `CompositeVM.builder`, `CompositeVMOf.builder`, `GroupVM.builder`, `AggregateVM1.builder` to `AggregateVM6.builder`, `FormVM.builder` and `RelayCommandOf.builder` take their type-carrying setter values as optional arguments, so the compiler infers the type arguments (ADR-0328, #1584). `ComponentVMOf.builder(model)` types the leaf from `model`, where `builder().model(model)` typed it `ComponentVMOf<unknown>`. A passed argument is set as its setter would set it, even `undefined`. Calls with no argument, and calls with explicit type arguments, are unchanged.

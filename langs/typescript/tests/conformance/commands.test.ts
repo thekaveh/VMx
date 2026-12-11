@@ -968,3 +968,105 @@ describe("CMD-025", () => {
     expect(seen).toEqual([false, false]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// CMD-027
+// ---------------------------------------------------------------------------
+
+describe("CMD-027", () => {
+  it("a reason function gates CanExecute and reports the reason", () => {
+    let reason: string | null = "busy";
+    const task = vi.fn();
+    const cmd = RelayCommand.builder()
+      .task(task)
+      .blockedReason(() => reason)
+      .build();
+    const notified = vi.fn();
+    cmd.canExecuteChanged.subscribe(notified);
+
+    expect(cmd.canExecute()).toBe(false);
+    expect(cmd.blockedReason()).toBe("busy");
+    cmd.execute();
+    expect(task).not.toHaveBeenCalled();
+
+    reason = null;
+    cmd.raiseCanExecuteChanged();
+    expect(notified).toHaveBeenCalledTimes(1);
+    expect(cmd.canExecute()).toBe(true);
+    expect(cmd.blockedReason()).toBeNull();
+  });
+
+  it("a false predicate blocks CanExecute, and a null reason reports nothing", () => {
+    const cmd = RelayCommand.builder()
+      .predicate(() => false)
+      .blockedReason(() => null)
+      .build();
+    expect(cmd.canExecute()).toBe(false);
+    expect(cmd.blockedReason()).toBeNull();
+  });
+
+  it("the parameterized form passes the parameter to the reason function", () => {
+    const seen: number[] = [];
+    const cmd = RelayCommandOf.builder<number>()
+      .blockedReason((n) => {
+        seen.push(n);
+        return n > 5 ? "too large" : null;
+      })
+      .build();
+    expect(cmd.canExecute(3)).toBe(true);
+    expect(cmd.canExecute(9)).toBe(false);
+    expect(cmd.blockedReason(9)).toBe("too large");
+    expect(seen).toEqual([3, 9, 9]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CMD-028
+// ---------------------------------------------------------------------------
+
+describe("CMD-028", () => {
+  it("a disposed command reports no reason and does not call the function", () => {
+    const reason = vi.fn(() => "busy");
+    const cmd = RelayCommand.builder().blockedReason(reason).build();
+
+    cmd.dispose();
+
+    expect(cmd.blockedReason()).toBeNull();
+    expect(cmd.canExecute()).toBe(false);
+    expect(reason).not.toHaveBeenCalled();
+  });
+
+  it("an in-flight async command reports no reason, although its reason function returns text", async () => {
+    // Null until the body starts, because a non-null reason at admission refuses the run.
+    // The body sets the flag once it waits for the release, and the function reads it.
+    let waiting = false;
+    const reasonOf = (): string | null => (waiting ? "busy" : null);
+    let started!: () => void;
+    const startedSeen = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const cmd = AsyncRelayCommand.builder()
+      .task(async () => {
+        started();
+        waiting = true;
+        await released;
+      })
+      .blockedReason(reasonOf)
+      .build();
+    const run = cmd.executeAsync();
+    await startedSeen;
+
+    expect(reasonOf(), "the reason function itself reports text").toBe("busy");
+    expect(cmd.isExecuting).toBe(true);
+    expect(cmd.blockedReason(), "an in-flight command reports no reason").toBeNull();
+
+    release();
+    await run;
+    expect(cmd.isExecuting).toBe(false);
+    expect(cmd.blockedReason(), "a completed command reports its reason again").toBe("busy");
+  });
+});
