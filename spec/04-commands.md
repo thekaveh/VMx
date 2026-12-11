@@ -176,6 +176,7 @@ immutable builder:
 RelayCommand.Builder()
     .Task(() => ...)         // optional
     .Predicate(() => ...)    // optional
+    .BlockedReason(() => ...)   // optional
     .Triggers(observable)    // optional, multiple calls allowed
     .Build()
 ```
@@ -192,6 +193,32 @@ This applies equally to parameterized relay commands. Disposing a live relay
 command MUST send exactly one `CanExecuteChanged` notification, after the command
 is inert and before its stream completes, so a bound control shows the disabled
 state (spec v3.30, ADR-0311). A repeated disposal sends nothing.
+
+### 5.1 Blocked reason (spec v3.30, ADR-0330)
+
+Each relay and async command builder takes an optional `BlockedReason(fn)` step,
+where `fn` returns application text or null: `() -> string?`, or `(T) -> string?`
+for a parameterized command. The query `BlockedReason()` returns the reason; a
+parameterized command's query takes the parameter too. The rules are:
+
+1. Without a reason function, `BlockedReason()` returns null and `CanExecute` is
+   unchanged.
+1. `CanExecute` = not disposed, and not in flight (async), and predicate true (or
+   absent), and reason function returns null. The predicate runs first; when it
+   returns false, the reason function still runs for `BlockedReason()` but not for
+   `CanExecute`.
+1. `BlockedReason()` returns null when the command is disposed (it does not call
+   the function) or in flight. Otherwise it returns the function's result.
+1. A failing reason function is treated like a failing predicate (§2): `CanExecute`
+   is false, `BlockedReason()` returns null, and nothing propagates. Rust and Swift
+   closures follow their predicate behavior.
+1. The function is evaluated on each read; nothing is cached.
+1. `CanExecuteChanged` is the only notification. `RaiseCanExecuteChanged()` and
+   triggers cover reason inputs.
+1. Parameterized commands pass the same parameter to the reason function as to the
+   predicate.
+1. The text is application-supplied text or a key. Core never formats or localizes
+   it (ADR-0019).
 
 ## 6. Builder semantics
 
@@ -563,6 +590,7 @@ caller-supplied token.
 - While an execution is in flight, `CanExecute` returns `false`. The command
   therefore **cannot double-run**: a second `Execute`/`ExecuteAsync` while one is
   pending is gated out and returns as a no-op (§3).
+- `BlockedReason()` returns null while an execution is in flight (§5.1).
 - An execution stays in flight until its body has ended, whatever requested the
   cancellation: `Cancel()`, disposal, or a cancellation from outside the command
   (§10.3). The awaiter of an externally cancelled `ExecuteAsync` receives the
@@ -655,6 +683,7 @@ behavior of each ID.
 | `CMD-024`                          | §2 raising predicate (ADR-0293)                                       |
 | `CMD-025`                          | §5 and §10.2 disposal notification (ADR-0311)                         |
 | `CMD-026`                          | §9.5 `WithParameter` (ADR-0329)                                       |
+| `CMD-027`, `CMD-028`               | §5.1 blocked reason (ADR-0330)                                        |
 | `CMDD-001`..`CMDD-003`, `CMDD-020` | §8.1 `CompositeCommand` (ADR-0269)                                    |
 | `CMDD-004`..`CMDD-006`             | §8.2 `DecoratorCommand`                                               |
 | `CMDD-007`..`CMDD-009`             | §8.3 `ConfirmationDecoratorCommand`                                   |
