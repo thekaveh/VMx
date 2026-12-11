@@ -2222,6 +2222,29 @@ recording, where `c2`'s task throws (Rust: panics)
 (not Swift: a Swift `Command.execute()` cannot throw; ADR-0184. The Swift test
 asserts that `c1`, `c2` and `c3` run in that order.)
 
+### CMDD-021 — A decorator reports its inner command's blocked reason
+
+Per spec/04-commands.md §8.2, §8.3 and ADR-0331.
+
+**Given** a relay command `c` whose reason function returns `"locked"`, and a
+`DecoratorCommand` `d` and a `ConfirmationDecoratorCommand` `k`, each wrapping `c`
+**When** `BlockedReason()` is read on `d` and on `k`
+**Then** each returns `"locked"`
+**When** `d` and `k` are disposed, and `BlockedReason()` is read on each
+**Then** each returns null
+
+### CMDD-022 — A composite reports a blocked reason only when every child is blocked
+
+Per spec/04-commands.md §8.1 and ADR-0331.
+
+**Given** a `CompositeCommand` over children `A` and `B`, whose reason functions
+return `"a"` and `"b"`
+**When** `BlockedReason()` is read on the composite
+**Then** it returns `"a"`, the first non-null child reason in child order
+**When** the reason function of `B` returns null, and `RaiseCanExecuteChanged()`
+is called on `B`
+**Then** the composite's `CanExecute()` is `true` and its `BlockedReason()` is null
+
 ______________________________________________________________________
 
 ## 19. Notification sub-package (`NOTIF-NNN`) — spec v2.0 / v2.1

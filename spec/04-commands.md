@@ -258,6 +258,11 @@ Aggregates N inner commands. The composite's behavior:
   the later inner commands do not run (ADR-0269). A Swift `Command.execute()`
   cannot throw (ADR-0184). Disposal also ends the loop (§8.4).
 - `CanExecuteChanged` fires on any inner command's `CanExecuteChanged`.
+- `BlockedReason()` returns null when the composite is disposed (§8.4) or when
+  `CanExecute` is true. Otherwise it returns the first non-null inner
+  `BlockedReason()`, taken in constructor order, or null when no inner command
+  gives one (ADR-0331). C# and Python pass the parameter to each inner command,
+  as `CanExecute` does.
 
 ### 8.2 `DecoratorCommand`
 
@@ -273,6 +278,10 @@ gate.
      run, this step runs exactly once on every exit path, including when
      `inner.Execute()` throws (§8.4).
 - `CanExecuteChanged` fires when `inner.CanExecuteChanged` fires.
+- `BlockedReason()` returns null when the decorator is disposed (§8.4). Otherwise
+  it returns the inner command's `BlockedReason()`, or null when the inner command
+  gives none. The extra predicate adds no reason (ADR-0331). C# and Python pass
+  the parameter to the inner command, as `CanExecute` does.
 
 ### 8.3 `ConfirmationDecoratorCommand`
 
@@ -285,6 +294,10 @@ Wraps a single inner command, gating `Execute` on a user-confirmation delegate.
   `inner.Execute()`. If `false`, does nothing.
 - `ExecuteAsync` awaits the confirmation and then, when the inner command is
   asynchronous, awaits the inner operation itself (§8.3.2).
+- `BlockedReason()` returns null when the wrapper is disposed (§8.4). Otherwise it
+  returns the inner command's `BlockedReason()`, or null when the inner command
+  gives none (ADR-0331). C# and Python pass the parameter to the inner command, as
+  `CanExecute` does.
 
 Per ADR-0012, the confirmation delegate is intentionally generic — it does NOT
 depend on the notification service (chapter 16). Consumers may bridge it to
@@ -690,4 +703,5 @@ behavior of each ID.
 | `CMDD-010`, `CMDD-018`             | §8.3.1 async gating and the `errors` channel (ADR-0049, ADR-0195)     |
 | `CMDD-011`..`CMDD-013`, `CMDD-019` | §8.4 wrapper disposal (ADR-0134, ADR-0222)                            |
 | `CMDD-014`..`CMDD-017`             | §8.3.2 asynchronous inner commands (ADR-0145)                         |
+| `CMDD-021`, `CMDD-022`             | §8.1 to §8.3 blocked reason (ADR-0331)                                |
 | `DISP-002`                         | §5 and §10 repeated disposal of an in-flight async command (ADR-0084) |
