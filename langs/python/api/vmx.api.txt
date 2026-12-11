@@ -1274,8 +1274,8 @@ module vmx
     def on_destruct(self, callback: 'Callable[[], None]') -> 'ReadonlyComponentVMOfBuilder[M]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'ReadonlyComponentVMOfBuilder[M]'
     def with_null_services(self) -> 'ReadonlyComponentVMOfBuilder[M]'
-  class ReasonedCommand(Command, Protocol)
-    def blocked_reason(self, parameter: 'object' = None) -> 'str | None'
+  class ReasonedCommand(Protocol)
+    def blocked_reason(self, parameter: 'Any' = None) -> 'str | None'
   class RelayCommand(object)
     def __init__(self, task: 'Callable[[], None] | None', predicate: 'Callable[[], bool] | None', triggers: 'list[rx.Observable[object]]', blocked_reason: 'Callable[[], str | None] | None' = None) -> 'None'
     def blocked_reason(self, parameter: 'object' = None) -> 'str | None'
