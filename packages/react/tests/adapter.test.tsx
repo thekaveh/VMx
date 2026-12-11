@@ -38,6 +38,7 @@ import {
   ViewModelType,
   type HierarchicalVMConstructionContext,
   type IMessage,
+  type ICommand,
   type ICommandOf,
   type IMessageHub,
 } from "@thekaveh/vmx";
@@ -720,6 +721,49 @@ describe("command and collection hooks", () => {
     expect(renders).toHaveBeenCalledTimes(2);
   });
 
+  it("re-renders the blocked reason when only the reason changes", () => {
+    let reason: string | null = "a";
+    const command = RelayCommand.builder().blockedReason(() => reason).task(() => {}).build();
+    function Probe(): JSX.Element {
+      const binding = useCommand(command);
+      return <p>{binding.blockedReason ?? "ready"}</p>;
+    }
+    render(<Probe />);
+    expect(screen.getByText("a")).toBeTruthy();
+    reason = "b";
+    act(() => command.raiseCanExecuteChanged());
+    expect(screen.getByText("b")).toBeTruthy();
+  });
+
+  it("does not re-render when a notification leaves the reason and canExecute unchanged", () => {
+    const command = RelayCommand.builder().blockedReason(() => "busy").task(() => {}).build();
+    const renders = vi.fn();
+    function Probe(): JSX.Element {
+      const binding = useCommand(command);
+      renders(binding.blockedReason);
+      return <p>{binding.blockedReason}</p>;
+    }
+    render(<Probe />);
+    const before = renders.mock.calls.length;
+    act(() => command.raiseCanExecuteChanged());
+    expect(renders.mock.calls.length).toBe(before);
+  });
+
+  it("gives a null blocked reason to a command without blockedReason", () => {
+    const changes = new Subject<void>();
+    const command: ICommand = {
+      canExecute: () => true,
+      execute: () => {},
+      canExecuteChanged: changes.asObservable(),
+    };
+    function Probe(): JSX.Element {
+      const binding = useCommand(command);
+      return <p>{binding.blockedReason === null ? "none" : "some"}</p>;
+    }
+    render(<Probe />);
+    expect(screen.getByText("none")).toBeTruthy();
+  });
+
   it("reports each failure on the command's errors channel to onError", async () => {
     const command = AsyncRelayCommand.builder()
       .task(async () => { throw new Error("disk full"); })
@@ -988,6 +1032,27 @@ describe("command and collection hooks", () => {
 });
 
 describe("parameterized command and tree children hooks", () => {
+  it("passes the parameter to the blocked reason function", () => {
+    const seen: string[] = [];
+    const command = RelayCommandOf.builder<string>()
+      .blockedReason((tag) => {
+        seen.push(tag);
+        return tag === "locked" ? "locked" : null;
+      })
+      .task(() => {})
+      .build();
+    function Probe({ tag }: { readonly tag: string }): JSX.Element {
+      const binding = useParameterizedCommand(command, tag);
+      return <p>{binding.blockedReason ?? "open"}</p>;
+    }
+    const { rerender } = render(<Probe tag="locked" />);
+    expect(screen.getByText("locked")).toBeTruthy();
+    rerender(<Probe tag="beta" />);
+    expect(screen.getByText("open")).toBeTruthy();
+    expect(seen).toContain("locked");
+    expect(seen).toContain("beta");
+  });
+
   interface Note {
     readonly id: string;
     readonly enabled: boolean;
