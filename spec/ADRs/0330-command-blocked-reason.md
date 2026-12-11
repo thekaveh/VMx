@@ -1,6 +1,6 @@
 # ADR 0330 — Relay and async commands report a blocked reason beside `CanExecute`
 
-- **Status:** Accepted
+- **Status:** Accepted (extended by ADR-0331)
 - **Date:** 2026-12-11
 - **Spec version:** 3.30.0 (chapter 04 §5.1, §10.2 and §11; chapter 12 `CMD-027` and `CMD-028`)
 - **Extends:** [ADR-0086](0086-imperative-command-requery.md). Related:

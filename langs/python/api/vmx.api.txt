@@ -503,6 +503,7 @@ module vmx
     def with_null_services(self) -> 'ComponentVMOfBuilder[M]'
   class CompositeCommand(object)
     def __init__(self, *inner: 'Command') -> 'None'
+    def blocked_reason(self, parameter: 'Any' = None) -> 'str | None'
     def can_execute(self, parameter: 'Any' = None) -> 'bool'
     property can_execute_changed [get] -> Observable[None]
     def dispose(self) -> 'None'
@@ -659,6 +660,7 @@ module vmx
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'CompositeVMOfBuilder[M, VM]'
   class ConfirmationDecoratorCommand(object)
     def __init__(self, inner: 'Command', confirm: 'Callable[[], Awaitable[bool]]') -> 'None'
+    def blocked_reason(self, parameter: 'Any' = None) -> 'str | None'
     def can_execute(self, parameter: 'Any' = None) -> 'bool'
     property can_execute_changed [get] -> Observable[None]
     def dispose(self) -> 'None'
@@ -680,6 +682,7 @@ module vmx
     attribute status: ConstructionStatus
   class DecoratorCommand(object)
     def __init__(self, inner: 'Command', pre_execute: 'Callable[[], None] | None' = None, post_execute: 'Callable[[], None] | None' = None, extra_predicate: 'Callable[[], bool] | None' = None) -> 'None'
+    def blocked_reason(self, parameter: 'Any' = None) -> 'str | None'
     def can_execute(self, parameter: 'Any' = None) -> 'bool'
     property can_execute_changed [get] -> Observable[None]
     def dispose(self) -> 'None'

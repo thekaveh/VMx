@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `CompositeCommand`, `DecoratorCommand` and `ConfirmationDecoratorCommand` conform to `ReasonedCommand` (ADR-0331, spec/04 §8.1 to §8.3, `CMDD-021`, `CMDD-022`, #2552). A decorator reports its inner command's blocked reason; a composite reports the first child reason in child order only while every child is blocked. A disposed wrapper reports nil. `canExecute()`, `execute()` and disposal are unchanged.
+
 - `blockedReason(_:)` on the relay and async command builders and on `RelayCommandOf`, with the `ReasonedCommand` capability protocol (ADR-0330, spec/04 §5.1, `CMD-027`, `CMD-028`, #616). While the reason function returns text, `canExecute()` is false and `blockedReason()` returns that text; a nil result does not block. `blockedReason()` is nil while the command is disposed or in flight, and the function is re-read on each call. The application raises `canExecuteChanged` when its reason inputs change. `Command` gains no requirement, so existing conformers are unchanged.
 
 - `withParameter(_:_:)` turns a parameterized command into a relay command that every wrapper accepts (ADR-0329, #1842, `CMD-026`).

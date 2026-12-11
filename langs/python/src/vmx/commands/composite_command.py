@@ -12,7 +12,7 @@ import reactivex as rx
 from reactivex import Observable
 
 from vmx.commands._disposal_signal import DisposalSignal
-from vmx.commands.protocols import Command
+from vmx.commands.protocols import Command, ReasonedCommand
 
 
 class CompositeCommand:
@@ -41,6 +41,24 @@ class CompositeCommand:
         if self._disposed:
             return False
         return any(c.can_execute(parameter) for c in self._inner) and not self._disposed
+
+    def blocked_reason(self, parameter: Any = None) -> str | None:
+        """Return the first child's reason once no child can execute (spec §8.1, ADR-0331).
+
+        ``None`` when the composite is disposed (no child is read) or can execute.
+        Otherwise the first non-``None`` child reason, in child order.
+        """
+        if self._disposed or self.can_execute(parameter):
+            return None
+        for c in self._inner:
+            if isinstance(c, ReasonedCommand):
+                reason = c.blocked_reason(parameter)
+                # A child's reason function may dispose the composite: read no later child then.
+                if self._disposed:
+                    return None
+                if reason is not None:
+                    return reason
+        return None
 
     def execute(self, parameter: Any = None) -> None:
         # A child may dispose the composite; no later child runs once disposal

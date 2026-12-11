@@ -6,6 +6,8 @@
 // Behaviour:
 // - canExecute() returns true iff at least one inner canExecute() is true (OR).
 // - execute() invokes only the inners whose canExecute() is currently true.
+// - blockedReason() is nil while canExecute() is true; otherwise it is the first
+//   non-nil inner reason in child order (ReasonedCommand, ADR-0331, CMDD-022).
 // - canExecuteChanged forwards every inner canExecuteChanged emission through
 //   the composite's own stream. With no inners it never emits until disposal.
 // - dispose() makes the composite inert and is idempotent (spec §8.4,
@@ -15,7 +17,7 @@
 import Foundation
 import Combine
 
-public final class CompositeCommand: Command {
+public final class CompositeCommand: Command, ReasonedCommand {
     private let inners: [Command]
     private let disposal = DisposalFlag()
     private let changes: WrapperChangeStream
@@ -39,6 +41,20 @@ public final class CompositeCommand: Command {
             if disposal.isDisposed { return }
             if c.canExecute() && !disposal.isDisposed { c.execute() }
         }
+    }
+
+    /// The first non-nil inner reason in child order, reported only while every child is blocked
+    /// (spec §8.1, ADR-0331, CMDD-022). Nil once disposed, before any inner command is read.
+    public func blockedReason() -> String? {
+        guard !disposal.isDisposed, !canExecute() else { return nil }
+        for c in inners {
+            // A child's reason function may dispose the composite: stop reading the children then.
+            guard !disposal.isDisposed else { return nil }
+            if let reason = (c as? ReasonedCommand)?.blockedReason() {
+                return disposal.isDisposed ? nil : reason
+            }
+        }
+        return nil
     }
 
     public var canExecuteChanged: AnyPublisher<Void, Never> {

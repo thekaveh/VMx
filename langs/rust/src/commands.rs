@@ -27,7 +27,8 @@ pub trait Command: Send + Sync {
     /// A `None` reason says nothing, so a command that returns `None` may still
     /// refuse execution. The default is `None`. A relay or async command returns
     /// the text its reason function reports, and `None` once it is disposed or
-    /// in flight (spec `04-commands.md` §5.1, ADR-0330).
+    /// in flight (spec `04-commands.md` §5.1, ADR-0330). The wrappers of §8
+    /// forward the reason of their inner commands (ADR-0331).
     ///
     /// ```
     /// use std::sync::Arc;
@@ -2036,6 +2037,24 @@ impl Command for CompositeCommand {
             && !self.is_disposed()
     }
 
+    /// Returns the first reason that a child sets, in child order, and `None`
+    /// while any child can execute (spec `04-commands.md` §8.1, ADR-0331).
+    fn blocked_reason(&self) -> Option<String> {
+        if self.is_disposed() || self.can_execute() {
+            return None;
+        }
+        let reason = self
+            .commands
+            .iter()
+            .find_map(|command| reason_text(|| command.blocked_reason()));
+        // A disposal during a child's call leaves the composite inert, with no reason.
+        if self.is_disposed() {
+            None
+        } else {
+            reason
+        }
+    }
+
     fn execute(&self) {
         // A child may dispose the composite; no later child runs once disposal
         // is observed (spec §8.4, ADR-0134).
@@ -2208,6 +2227,21 @@ impl<C: Command + Clone> Command for DecoratorCommand<C> {
         }
         if let Err(panic) = outcome {
             std::panic::resume_unwind(panic);
+        }
+    }
+
+    /// Returns the inner command's reason, and `None` once the decorator is
+    /// disposed (spec `04-commands.md` §8.2, ADR-0331).
+    fn blocked_reason(&self) -> Option<String> {
+        if self.is_disposed() {
+            return None;
+        }
+        let reason = reason_text(|| self.inner.blocked_reason());
+        // A disposal during the call leaves the decorator inert, with no reason.
+        if self.is_disposed() {
+            None
+        } else {
+            reason
         }
     }
 
@@ -2467,6 +2501,21 @@ impl<C: Command + Clone + 'static> Command for ConfirmationDecoratorCommand<C> {
         !self.disposed.load(Ordering::SeqCst)
             && evaluate_command_predicate(|| self.inner.can_execute())
             && !self.disposed.load(Ordering::SeqCst)
+    }
+
+    /// Returns the inner command's reason, and `None` once the decorator is
+    /// disposed (spec `04-commands.md` §8.3, ADR-0331).
+    fn blocked_reason(&self) -> Option<String> {
+        if self.disposed.load(Ordering::SeqCst) {
+            return None;
+        }
+        let reason = reason_text(|| self.inner.blocked_reason());
+        // A disposal during the call leaves the decorator inert, with no reason.
+        if self.disposed.load(Ordering::SeqCst) {
+            None
+        } else {
+            reason
+        }
     }
 
     fn execute(&self) {

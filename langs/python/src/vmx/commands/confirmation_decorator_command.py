@@ -19,7 +19,7 @@ from vmx._asyncio_runner import submit_background
 from vmx._disposal import _run_disposal_steps
 from vmx._late_subscription import completes_after_dispose
 from vmx.commands._disposal_signal import DisposalSignal
-from vmx.commands.protocols import Command, _AsyncCommand
+from vmx.commands.protocols import Command, ReasonedCommand, _AsyncCommand
 
 
 class ConfirmationDecoratorCommand:
@@ -73,6 +73,16 @@ class ConfirmationDecoratorCommand:
         # Re-check after the call-out: the inner predicate may dispose this
         # wrapper (spec/04 §8.4).
         return not self._disposed and self._inner.can_execute(parameter) and not self._disposed
+
+    def blocked_reason(self, parameter: Any = None) -> str | None:
+        """Return the inner command's reason (spec §8.3, ADR-0331).
+
+        ``None`` when the decorator is disposed, without reading the inner command.
+        """
+        if self._disposed:
+            return None
+        inner = self._inner
+        return inner.blocked_reason(parameter) if isinstance(inner, ReasonedCommand) else None
 
     def execute(self, parameter: Any = None) -> None:
         """Fire-and-forget. Schedules the confirm flow on the current event loop.

@@ -5,6 +5,8 @@
 //
 // Behaviour:
 // - canExecute() delegates verbatim to inner.canExecute() (CMDD-008).
+// - blockedReason() is the inner command's blockedReason() (ReasonedCommand,
+//   ADR-0331, CMDD-021); nil once disposed.
 // - execute() is fire-and-forget: launches a Swift Task that awaits the confirm
 //   gate and, only when it returns true, starts the inner command through the
 //   inner's own fire-and-forget execute() (CMDD-007). An asynchronous inner
@@ -39,7 +41,7 @@
 import Foundation
 import Combine
 
-public final class ConfirmationDecoratorCommand: Command {
+public final class ConfirmationDecoratorCommand: Command, ReasonedCommand {
     private let inner: Command
     private let confirm: () async throws -> Bool
     private let errorsSubject = PassthroughSubject<Error, Never>()
@@ -62,6 +64,15 @@ public final class ConfirmationDecoratorCommand: Command {
         // Re-check after the call-out: the inner predicate may dispose this
         // wrapper (spec/04 §8.4).
         !disposal.isDisposed && inner.canExecute() && !disposal.isDisposed
+    }
+
+    /// The inner command's blocked reason (spec §8.3, ADR-0331, CMDD-021). Nil once disposed, before
+    /// the inner command is read.
+    public func blockedReason() -> String? {
+        guard !disposal.isDisposed else { return nil }
+        let reason = (inner as? ReasonedCommand)?.blockedReason()
+        // The inner reason function may dispose the decorator, which then reports nothing.
+        return disposal.isDisposed ? nil : reason
     }
 
     /// Fire-and-forget. Awaits the confirm gate on a Swift Task and, when it

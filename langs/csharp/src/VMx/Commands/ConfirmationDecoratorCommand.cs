@@ -22,7 +22,7 @@ namespace VMx.Commands;
 /// admission or cancellation of its own beyond confirmation and disposal, and it
 /// never owns, cancels, or disposes the inner command.
 /// </summary>
-public sealed class ConfirmationDecoratorCommand : ICommand, IDisposable
+public sealed class ConfirmationDecoratorCommand : ICommand, IReasonedCommand, IDisposable
 {
     private readonly ICommand _inner;
     private readonly Func<Task<bool>> _confirm;
@@ -66,6 +66,20 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IDisposable
     /// may dispose this wrapper (spec/04 §8.4).</remarks>
     public bool CanExecute(object? parameter) =>
         !_disposed && _inner.CanExecute(parameter) && !_disposed;
+
+    /// <summary>
+    /// Returns the inner command's blocked reason for <paramref name="parameter"/>, or null when
+    /// the decorator is disposed (it reads no inner command then) or the inner command reports
+    /// none. The confirm delegate gives no reason (spec/04 §8.3, ADR-0331).
+    /// </summary>
+    /// <param name="parameter">The parameter that the inner command's reason receives.</param>
+    public string? BlockedReason(object? parameter)
+    {
+        if (_disposed) return null;
+        var reason = (_inner as IReasonedCommand)?.BlockedReason(parameter);
+        // The inner reason function may dispose the decorator.
+        return _disposed ? null : reason;
+    }
 
     /// <inheritdoc/>
     /// <remarks>
