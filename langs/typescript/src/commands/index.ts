@@ -28,5 +28,6 @@ export {
   confirmWithDialogService,
   precedeWith,
   succeedWith,
+  withParameter,
   wrapWith,
 } from "./fluent.js";
