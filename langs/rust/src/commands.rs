@@ -743,6 +743,28 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
     pub fn execute(&self, parameter: T) {
         <Self as CommandOf<T>>::execute(self, parameter);
     }
+
+    /// Returns a [`RelayCommand`] that runs this command with the value
+    /// `parameter` returns at call time (spec `04-commands.md` §9.5).
+    ///
+    /// The predicate and the action each call `parameter`, so the next
+    /// `can_execute` or `execute` reads the current value. A change of that
+    /// value does not raise the result's eligibility hub; raise this command's
+    /// hub to announce one. Disposing the result leaves this command usable.
+    pub fn with_parameter<F>(&self, parameter: F) -> RelayCommand
+    where
+        F: Fn() -> T + Send + Sync + 'static,
+    {
+        let parameter = Arc::new(parameter);
+        let gate = self.clone();
+        let read = Arc::clone(&parameter);
+        let run = self.clone();
+        RelayCommand::builder()
+            .can_execute(move || gate.can_execute(&read()))
+            .shared_action(move || run.execute(parameter()))
+            .trigger(self.can_execute_changed())
+            .build()
+    }
 }
 
 impl<T: Clone + Send + 'static> CommandOf<T> for RelayCommandOf<T> {
