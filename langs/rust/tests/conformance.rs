@@ -20,6 +20,7 @@ mod conformance {
     mod collection_failing_subscriber_steps;
     mod collection_lookup_clones;
     mod collections;
+    mod command_blocked_reason;
     mod command_decorators;
     mod command_ext;
     mod command_status_trigger;

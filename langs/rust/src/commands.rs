@@ -21,6 +21,27 @@ pub trait Command: Send + Sync {
         NullMessageHub::hub()
     }
 
+    /// Returns why execution is blocked, or `None` when no reason applies.
+    ///
+    /// A non-`None` reason means [`can_execute`](Self::can_execute) is `false`.
+    /// A `None` reason says nothing, so a command that returns `None` may still
+    /// refuse execution. The default is `None`. A relay or async command returns
+    /// the text its reason function reports, and `None` once it is disposed or
+    /// in flight (spec `04-commands.md` §5.1, ADR-0330).
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use vmx::{Command, RelayCommand};
+    ///
+    /// let command: Arc<dyn Command> =
+    ///     Arc::new(RelayCommand::noop().with_blocked_reason(|| Some("busy".to_string())));
+    /// assert!(!command.can_execute());
+    /// assert_eq!(command.blocked_reason().as_deref(), Some("busy"));
+    /// ```
+    fn blocked_reason(&self) -> Option<String> {
+        None
+    }
+
     /// Returns this command's awaitable entry point, or `None` for a
     /// synchronous command.
     ///
@@ -76,6 +97,10 @@ impl<T: Command + ?Sized> Command for Arc<T> {
 
     fn as_async(&self) -> Option<Box<dyn FnOnce() -> AsyncValue<VmxResult<()>> + Send>> {
         (**self).as_async()
+    }
+
+    fn blocked_reason(&self) -> Option<String> {
+        (**self).blocked_reason()
     }
 }
 
@@ -174,6 +199,12 @@ pub trait CommandOf<T>: Send + Sync {
     /// Returns the hub that announces eligibility changes.
     fn can_execute_changed(&self) -> MessageHub {
         NullMessageHub::hub()
+    }
+    /// Returns why execution is blocked for `parameter`, or `None` when no
+    /// reason applies. The reason function receives the same parameter as the
+    /// predicate. The default is `None`; see [`Command::blocked_reason`].
+    fn blocked_reason(&self, _parameter: &T) -> Option<String> {
+        None
     }
 }
 
@@ -318,8 +349,23 @@ impl<P> Drop for ExclusiveRun<'_, P> {
 }
 
 type CommandPredicate = Arc<dyn Fn() -> bool + Send + Sync + 'static>;
+/// The reason function of a relay or async command with no parameter.
+type CommandBlockedReason = Arc<dyn Fn() -> Option<String> + Send + Sync + 'static>;
 /// A message filter for a trigger step added with `trigger_when`.
 type TriggerFilter = Arc<dyn Fn(&Message) -> bool + Send + Sync + 'static>;
+
+/// Reports whether a reason function admits execution: it reports no reason
+/// and does not panic. A panicking reason blocks the command, as a panicking
+/// predicate does (see `evaluate_command_predicate`).
+fn reason_admits(reason: impl FnOnce() -> Option<String>) -> bool {
+    evaluate_command_predicate(|| reason().is_none())
+}
+
+/// Returns the reason a reason function reports for `blocked_reason`. A
+/// panicking function reports none.
+fn reason_text(reason: impl FnOnce() -> Option<String>) -> Option<String> {
+    catch_unwind(AssertUnwindSafe(reason)).unwrap_or_default()
+}
 
 /// The state that `RelayCommand` and `RelayCommandOf` share: the disposal
 /// flag, the eligibility-change hub, and the trigger subscriptions. Each
@@ -411,8 +457,8 @@ impl RelayCore {
 #[derive(Clone)]
 /// A cloneable synchronous command backed by an optional action and predicate.
 ///
-/// Predicate panics are treated as not executable. Disposal makes the command
-/// inert and completes its eligibility-change hub.
+/// Predicate and reason panics are treated as not executable. Disposal makes
+/// the command inert and completes its eligibility-change hub.
 ///
 /// # Nested execution
 ///
@@ -457,6 +503,7 @@ impl RelayCore {
 pub struct RelayCommand {
     action: Option<RelayAction<()>>,
     predicate: Option<CommandPredicate>,
+    reason: Option<CommandBlockedReason>,
     core: RelayCore,
     error_stream: CommandErrorStream,
 }
@@ -535,6 +582,7 @@ impl RelayCommand {
         Self {
             action,
             predicate: None,
+            reason: None,
             core: RelayCore::new("RelayCommand", Vec::new()),
             error_stream,
         }
@@ -550,6 +598,40 @@ impl RelayCommand {
     {
         self.predicate = Some(Arc::new(predicate));
         self
+    }
+
+    /// Returns this command with a reason that explains why it is blocked.
+    ///
+    /// While `reason` returns `Some`, the command is not executable, and
+    /// [`blocked_reason`](Self::blocked_reason) returns that text. A `None`
+    /// reason says nothing. The function runs on each read and nothing is
+    /// cached, so announce a change of its inputs with
+    /// [`raise_can_execute_changed`](Self::raise_can_execute_changed). A
+    /// panicking function blocks the command and reports no reason, as a
+    /// panicking predicate does.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier reason, so call this before you clone or share the handle.
+    ///
+    /// ```
+    /// use vmx::RelayCommand;
+    ///
+    /// let command = RelayCommand::noop().with_blocked_reason(|| Some("busy".to_string()));
+    /// assert!(!command.can_execute());
+    /// assert_eq!(command.blocked_reason().as_deref(), Some("busy"));
+    /// ```
+    pub fn with_blocked_reason<F>(mut self, reason: F) -> Self
+    where
+        F: Fn() -> Option<String> + Send + Sync + 'static,
+    {
+        self.reason = Some(Arc::new(reason));
+        self
+    }
+
+    /// Returns why execution is blocked, or `None`. Delegates to
+    /// [`Command::blocked_reason`], so callers need no `use vmx::Command`.
+    pub fn blocked_reason(&self) -> Option<String> {
+        <Self as Command>::blocked_reason(self)
     }
 
     /// Publishes one eligibility-change message unless disposed.
@@ -637,11 +719,17 @@ impl Command for RelayCommand {
         if self.core.is_disposed() {
             return false;
         }
+        // The reason runs only when the predicate admits (blocked-reason rule 2).
         let allowed = self
             .predicate
             .as_ref()
             .map(|predicate| evaluate_command_predicate(|| predicate()))
-            .unwrap_or(true);
+            .unwrap_or(true)
+            && self
+                .reason
+                .as_ref()
+                .map(|reason| reason_admits(|| reason()))
+                .unwrap_or(true);
         allowed && !self.core.is_disposed()
     }
 
@@ -657,9 +745,25 @@ impl Command for RelayCommand {
     fn can_execute_changed(&self) -> MessageHub {
         self.core.hub()
     }
+
+    fn blocked_reason(&self) -> Option<String> {
+        if self.core.is_disposed() {
+            return None;
+        }
+        let reason = self.reason.as_ref()?;
+        let text = reason_text(|| reason());
+        // A disposal during the call leaves the command inert, with no reason.
+        if self.core.is_disposed() {
+            None
+        } else {
+            text
+        }
+    }
 }
 
 type ParameterizedCommandPredicate<T> = Arc<dyn Fn(&T) -> bool + Send + Sync + 'static>;
+/// The reason function of a parameterized relay command.
+type ParameterizedBlockedReason<T> = Arc<dyn Fn(&T) -> Option<String> + Send + Sync + 'static>;
 
 #[derive(Clone)]
 /// A cloneable synchronous command whose predicate and action receive a value.
@@ -671,6 +775,7 @@ type ParameterizedCommandPredicate<T> = Arc<dyn Fn(&T) -> bool + Send + Sync + '
 pub struct RelayCommandOf<T: Clone + Send + 'static> {
     action: Option<RelayAction<T>>,
     predicate: Option<ParameterizedCommandPredicate<T>>,
+    reason: Option<ParameterizedBlockedReason<T>>,
     core: RelayCore,
 }
 
@@ -683,6 +788,7 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
         Self {
             action: Some(RelayAction::exclusive(action)),
             predicate: None,
+            reason: None,
             core: RelayCore::new("RelayCommandOf", Vec::new()),
         }
     }
@@ -698,6 +804,7 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
         Self {
             action: None,
             predicate: None,
+            reason: None,
             core: RelayCore::new("RelayCommandOf", Vec::new()),
         }
     }
@@ -712,6 +819,36 @@ impl<T: Clone + Send + 'static> RelayCommandOf<T> {
     {
         self.predicate = Some(Arc::new(predicate));
         self
+    }
+
+    /// Returns this command with a parameter-sensitive reason that explains why
+    /// it is blocked. `reason` receives the same parameter as the predicate. See
+    /// [`RelayCommand::with_blocked_reason`].
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier reason, so call this before you clone or share the handle.
+    ///
+    /// ```
+    /// use vmx::RelayCommandOf;
+    ///
+    /// let command = RelayCommandOf::<i32>::noop()
+    ///     .with_blocked_reason(|amount| (*amount > 10).then(|| "Not enough credits".to_string()));
+    /// assert!(!command.can_execute(&20));
+    /// assert_eq!(command.blocked_reason(&20).as_deref(), Some("Not enough credits"));
+    /// assert!(command.can_execute(&5));
+    /// ```
+    pub fn with_blocked_reason<F>(mut self, reason: F) -> Self
+    where
+        F: Fn(&T) -> Option<String> + Send + Sync + 'static,
+    {
+        self.reason = Some(Arc::new(reason));
+        self
+    }
+
+    /// Returns why execution is blocked for `parameter`, or `None`. Delegates to
+    /// [`CommandOf::blocked_reason`].
+    pub fn blocked_reason(&self, parameter: &T) -> Option<String> {
+        <Self as CommandOf<T>>::blocked_reason(self, parameter)
     }
 
     /// Publishes one eligibility-change message unless disposed.
@@ -772,11 +909,17 @@ impl<T: Clone + Send + 'static> CommandOf<T> for RelayCommandOf<T> {
         if self.core.is_disposed() {
             return false;
         }
+        // The reason runs only when the predicate admits (blocked-reason rule 2).
         let allowed = self
             .predicate
             .as_ref()
             .map(|predicate| evaluate_command_predicate(|| predicate(parameter)))
-            .unwrap_or(true);
+            .unwrap_or(true)
+            && self
+                .reason
+                .as_ref()
+                .map(|reason| reason_admits(|| reason(parameter)))
+                .unwrap_or(true);
         allowed && !self.core.is_disposed()
     }
 
@@ -792,6 +935,20 @@ impl<T: Clone + Send + 'static> CommandOf<T> for RelayCommandOf<T> {
     fn can_execute_changed(&self) -> MessageHub {
         self.core.hub()
     }
+
+    fn blocked_reason(&self, parameter: &T) -> Option<String> {
+        if self.core.is_disposed() {
+            return None;
+        }
+        let reason = self.reason.as_ref()?;
+        let text = reason_text(|| reason(parameter));
+        // A disposal during the call leaves the command inert, with no reason.
+        if self.core.is_disposed() {
+            None
+        } else {
+            text
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -802,6 +959,7 @@ impl<T: Clone + Send + 'static> CommandOf<T> for RelayCommandOf<T> {
 pub struct RelayCommandOfBuilder<T: Clone + Send + 'static> {
     action: Option<RelayAction<T>>,
     predicate: Option<ParameterizedCommandPredicate<T>>,
+    reason: Option<ParameterizedBlockedReason<T>>,
     triggers: Vec<(MessageHub, Option<TriggerFilter>)>,
 }
 
@@ -810,6 +968,7 @@ impl<T: Clone + Send + 'static> Default for RelayCommandOfBuilder<T> {
         Self {
             action: None,
             predicate: None,
+            reason: None,
             triggers: Vec::new(),
         }
     }
@@ -837,6 +996,16 @@ impl<T: Clone + Send + 'static> RelayCommandOfBuilder<T> {
         self
     }
 
+    /// Sets the parameter-sensitive reason that explains why the command is
+    /// blocked. See [`RelayCommandOf::with_blocked_reason`].
+    pub fn blocked_reason<F>(mut self, reason: F) -> Self
+    where
+        F: Fn(&T) -> Option<String> + Send + Sync + 'static,
+    {
+        self.reason = Some(Arc::new(reason));
+        self
+    }
+
     /// Adds a hub whose messages raise eligibility changes.
     pub fn trigger(mut self, trigger: MessageHub) -> Self {
         self.triggers.push((trigger, None));
@@ -858,6 +1027,7 @@ impl<T: Clone + Send + 'static> RelayCommandOfBuilder<T> {
         let command = RelayCommandOf {
             action: self.action,
             predicate: self.predicate,
+            reason: self.reason,
             core: RelayCore::new("RelayCommandOf", Vec::new()),
         };
         // The subscriptions capture the disposal flag and the command's own
@@ -1054,6 +1224,7 @@ type AsyncCommandPredicate = Arc<dyn Fn() -> bool + Send + Sync + 'static>;
 pub struct AsyncRelayCommand {
     action: Option<AsyncCommandAction>,
     predicate: Option<AsyncCommandPredicate>,
+    reason: Option<CommandBlockedReason>,
     disposed: Arc<AtomicBool>,
     execution_epoch: Arc<AtomicU64>,
     active_token: Arc<Mutex<Option<CancellationToken>>>,
@@ -1105,23 +1276,25 @@ impl AsyncRelayCommand {
     where
         F: Fn(CancellationToken) -> VmxResult<()> + Send + Sync + 'static,
     {
-        Self::from_parts(Some(Arc::new(action)), None, Vec::new(), false)
+        Self::from_parts(Some(Arc::new(action)), None, None, Vec::new(), false)
     }
 
     /// Creates an asynchronous command with no action.
     pub fn noop() -> Self {
-        Self::from_parts(None, None, Vec::new(), false)
+        Self::from_parts(None, None, None, Vec::new(), false)
     }
 
     fn from_parts(
         action: Option<AsyncCommandAction>,
         predicate: Option<AsyncCommandPredicate>,
+        reason: Option<CommandBlockedReason>,
         triggers: Vec<(MessageHub, Option<TriggerFilter>)>,
         throw_on_cancel: bool,
     ) -> Self {
         let command = Self {
             action,
             predicate,
+            reason,
             disposed: Arc::new(AtomicBool::new(false)),
             execution_epoch: Arc::new(AtomicU64::new(0)),
             active_token: Arc::new(Mutex::new(None)),
@@ -1172,9 +1345,33 @@ impl AsyncRelayCommand {
         self
     }
 
+    /// Returns this command with a reason that explains why it is blocked. It
+    /// is read as [`RelayCommand::with_blocked_reason`] is, and no reason is
+    /// reported while an execution is in flight or after disposal.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier reason, so call this before you clone or share the handle.
+    ///
+    /// ```
+    /// use vmx::AsyncRelayCommand;
+    ///
+    /// let save = AsyncRelayCommand::new(|_token| Ok(()))
+    ///     .with_blocked_reason(|| Some("offline".to_string()));
+    /// assert!(!save.can_execute());
+    /// assert_eq!(save.blocked_reason().as_deref(), Some("offline"));
+    /// ```
+    pub fn with_blocked_reason<F>(mut self, reason: F) -> Self
+    where
+        F: Fn() -> Option<String> + Send + Sync + 'static,
+    {
+        self.reason = Some(Arc::new(reason));
+        self
+    }
+
     /// Reports whether a new execution can be admitted.
     pub fn can_execute(&self) -> bool {
         let epoch = self.execution_epoch.load(Ordering::SeqCst);
+        // The reason runs only when the predicate admits (blocked-reason rule 2).
         epoch.is_multiple_of(2)
             && !self.disposed.load(Ordering::SeqCst)
             && self
@@ -1182,8 +1379,33 @@ impl AsyncRelayCommand {
                 .as_ref()
                 .map(|predicate| evaluate_command_predicate(|| predicate()))
                 .unwrap_or(true)
+            && self
+                .reason
+                .as_ref()
+                .map(|reason| reason_admits(|| reason()))
+                .unwrap_or(true)
             && !self.disposed.load(Ordering::SeqCst)
             && self.execution_epoch.load(Ordering::SeqCst) == epoch
+    }
+
+    /// Returns why execution is blocked, or `None`. It reports no reason while an
+    /// execution is in flight or after disposal, and then the reason function is
+    /// not called.
+    pub fn blocked_reason(&self) -> Option<String> {
+        let epoch = self.execution_epoch.load(Ordering::SeqCst);
+        if !epoch.is_multiple_of(2) || self.disposed.load(Ordering::SeqCst) {
+            return None;
+        }
+        let reason = self.reason.as_ref()?;
+        let text = reason_text(|| reason());
+        // An execution that starts, or a disposal, during the call reports no reason.
+        if !self.disposed.load(Ordering::SeqCst)
+            && self.execution_epoch.load(Ordering::SeqCst) == epoch
+        {
+            text
+        } else {
+            None
+        }
     }
 
     /// Starts fire-and-forget execution and routes failures to
@@ -1265,11 +1487,17 @@ impl AsyncRelayCommand {
         {
             return None;
         }
+        // The reason runs only when the predicate admits (blocked-reason rule 2).
         let allowed = self
             .predicate
             .as_ref()
             .map(|predicate| evaluate_command_predicate(|| predicate()))
-            .unwrap_or(true);
+            .unwrap_or(true)
+            && self
+                .reason
+                .as_ref()
+                .map(|reason| reason_admits(|| reason()))
+                .unwrap_or(true);
         if !allowed
             || self.disposed.load(Ordering::SeqCst)
             || self
@@ -1465,6 +1693,7 @@ impl AsyncRelayCommand {
 pub struct AsyncRelayCommandBuilder {
     action: Option<AsyncCommandAction>,
     predicate: Option<AsyncCommandPredicate>,
+    reason: Option<CommandBlockedReason>,
     triggers: Vec<(MessageHub, Option<TriggerFilter>)>,
     throw_on_cancel: bool,
 }
@@ -1485,6 +1714,16 @@ impl AsyncRelayCommandBuilder {
         F: Fn() -> bool + Send + Sync + 'static,
     {
         self.predicate = Some(Arc::new(predicate));
+        self
+    }
+
+    /// Sets the optional reason that explains why the command is blocked. See
+    /// [`AsyncRelayCommand::with_blocked_reason`].
+    pub fn blocked_reason<F>(mut self, reason: F) -> Self
+    where
+        F: Fn() -> Option<String> + Send + Sync + 'static,
+    {
+        self.reason = Some(Arc::new(reason));
         self
     }
 
@@ -1515,6 +1754,7 @@ impl AsyncRelayCommandBuilder {
         AsyncRelayCommand::from_parts(
             self.action,
             self.predicate,
+            self.reason,
             self.triggers,
             self.throw_on_cancel,
         )
@@ -1526,6 +1766,7 @@ impl AsyncRelayCommandBuilder {
 pub struct RelayCommandBuilder {
     action: Option<RelayAction<()>>,
     predicate: Option<CommandPredicate>,
+    reason: Option<CommandBlockedReason>,
     triggers: Vec<(MessageHub, Option<TriggerFilter>)>,
 }
 
@@ -1558,6 +1799,27 @@ impl RelayCommandBuilder {
         F: Fn() -> bool + Send + Sync + 'static,
     {
         self.predicate = Some(Arc::new(predicate));
+        self
+    }
+
+    /// Sets the optional reason that explains why the command is blocked. See
+    /// [`RelayCommand::with_blocked_reason`].
+    ///
+    /// ```
+    /// use vmx::RelayCommand;
+    ///
+    /// let command = RelayCommand::builder()
+    ///     .action(|| {})
+    ///     .blocked_reason(|| Some("busy".to_string()))
+    ///     .build();
+    /// assert!(!command.can_execute());
+    /// assert_eq!(command.blocked_reason().as_deref(), Some("busy"));
+    /// ```
+    pub fn blocked_reason<F>(mut self, reason: F) -> Self
+    where
+        F: Fn() -> Option<String> + Send + Sync + 'static,
+    {
+        self.reason = Some(Arc::new(reason));
         self
     }
 
@@ -1606,6 +1868,7 @@ impl RelayCommandBuilder {
         RelayCommand {
             action: self.action,
             predicate: self.predicate,
+            reason: self.reason,
             core,
             error_stream: CommandErrorStream::new(),
         }
@@ -1616,6 +1879,11 @@ impl Command for AsyncRelayCommand {
     /// Same admission check as the inherent [`AsyncRelayCommand::can_execute`].
     fn can_execute(&self) -> bool {
         AsyncRelayCommand::can_execute(self)
+    }
+
+    /// Same reason as the inherent [`AsyncRelayCommand::blocked_reason`].
+    fn blocked_reason(&self) -> Option<String> {
+        AsyncRelayCommand::blocked_reason(self)
     }
 
     /// Starts fire-and-forget execution and returns without waiting for the
@@ -2615,6 +2883,65 @@ mod relay_core_tests {
         command.raise_can_execute_changed();
 
         assert_eq!(*senders.lock().unwrap(), ["RelayCommand", "RelayCommand"]);
+    }
+}
+
+#[cfg(test)]
+mod blocked_reason_tests {
+    use super::{AsyncRelayCommand, RelayCommand, RelayCommandOf};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    /// Blocked-reason rule 4: a panicking reason function blocks the command and
+    /// reports no reason, as a panicking predicate does, and nothing propagates.
+    #[test]
+    fn a_panicking_reason_blocks_and_reports_no_reason() {
+        let relay = RelayCommand::new(|| panic!("the action must not run"))
+            .with_blocked_reason(|| panic!("reason"));
+        let parameterized = RelayCommandOf::<i32>::new(|_| panic!("the action must not run"))
+            .with_blocked_reason(|_| panic!("reason"));
+        let asynchronous = AsyncRelayCommand::new(|_| panic!("the action must not run"))
+            .with_blocked_reason(|| panic!("reason"));
+
+        assert!(!relay.can_execute());
+        assert_eq!(relay.blocked_reason(), None);
+        relay.execute();
+        assert!(!parameterized.can_execute(&1));
+        assert_eq!(parameterized.blocked_reason(&1), None);
+        parameterized.execute(1);
+        assert!(!asynchronous.can_execute());
+        assert_eq!(asynchronous.blocked_reason(), None);
+        asynchronous.execute();
+    }
+
+    /// Blocked-reason rules 2 and 3: a failing predicate skips the reason in
+    /// `can_execute` and `execute`, while `blocked_reason` still consults it.
+    #[test]
+    fn a_failing_predicate_skips_the_reason_for_admission_only() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let reason = {
+            let calls = Arc::clone(&calls);
+            move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Some("busy".to_string())
+            }
+        };
+        let relay = RelayCommand::new(|| {})
+            .with_can_execute(|| false)
+            .with_blocked_reason(reason.clone());
+        let asynchronous = AsyncRelayCommand::new(|_| Ok(()))
+            .with_can_execute(|| false)
+            .with_blocked_reason(reason);
+
+        assert!(!relay.can_execute());
+        relay.execute();
+        assert!(!asynchronous.can_execute());
+        asynchronous.execute();
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        assert_eq!(relay.blocked_reason().as_deref(), Some("busy"));
+        assert_eq!(asynchronous.blocked_reason().as_deref(), Some("busy"));
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 }
 
