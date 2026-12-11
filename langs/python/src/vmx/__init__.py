@@ -90,6 +90,7 @@ from vmx.commands import (
     confirm_with_dialog_service,
     precede_with,
     succeed_with,
+    with_parameter,
     wrap_with,
 )
 from vmx.components import (
@@ -339,6 +340,7 @@ __all__ = [
     "walk",
     "walk_expanded",
     "when_property_changed",
+    "with_parameter",
     "wrap_with",
 ]
 

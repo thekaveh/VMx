@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `with_parameter(command, parameter)` turns a parameterized command into a relay command that every wrapper accepts. The relay command reads `parameter()` at each `can_execute` and `execute`, and disposing it leaves `command` alone (spec chapter 04 §9.5, ADR-0329, #1842, `CMD-026`).
+
 - `SelectionSet[K]` holds a keyed multi-selection beside `Current`, in selection order, with `items`, `count`, `contains`, `add`, `remove`, `toggle`, `add_range`, `replace`, `retain` and `clear`. Its `changed` stream emits the new `items` once per effective operation and never when nothing changed (ADR-0324, #1643, `COL-095`..`COL-097`, spec chapter 21 §11). A change that a subscriber makes during delivery reaches every subscriber in order. `dispose()` empties the set without emitting and completes `changed`, and later operations do nothing. The helper publishes nothing on a message hub and never changes `Current` or `IsCurrent`.
 
 - `MessageHub.messages_from(sender)` returns the messages of one sender through a sender-keyed route, and `NullMessageHub.messages_from` returns an empty stream (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `when_property_changed`, `property_value_changed_messages_for` and `subscribe_value` use the route when the hub has `messages_from`, and filter `messages` otherwise. The messages and their order do not change.

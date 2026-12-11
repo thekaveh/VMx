@@ -1433,6 +1433,7 @@ module vmx
   def walk(root: 'ComponentVMProto') -> 'Iterator[ComponentVMProto]'
   def walk_expanded(root: 'ComponentVMProto') -> 'Iterator[ComponentVMProto]'
   def when_property_changed(hub: 'Any', sender: 'Any', property_name: 'str', *property_names: 'str') -> 'Observable[PropertyChangedMessage[Any]]'
+  def with_parameter(command: 'ParameterizedCommand[T]', parameter: 'Callable[[], T]') -> 'RelayCommand'
   def wrap_with(command: 'Command', predicate: 'Callable[[], bool] | None' = None, pre: 'Callable[[], None] | None' = None, post: 'Callable[[], None] | None' = None) -> 'DecoratorCommand'
 
 module vmx.aggregates
@@ -1523,6 +1524,7 @@ module vmx.commands
   confirm_with_dialog_service = vmx.confirm_with_dialog_service
   precede_with = vmx.precede_with
   succeed_with = vmx.succeed_with
+  with_parameter = vmx.with_parameter
   wrap_with = vmx.wrap_with
 
 module vmx.components
