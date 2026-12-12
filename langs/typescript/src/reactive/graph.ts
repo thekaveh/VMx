@@ -1,0 +1,869 @@
+/**
+ * The reactive graph core of the registered reactive state layer (phase 1, internal): nodes and versions, tracking
+ * frames, writes and settles, change scopes, the drain queue and the producer flush.
+ *
+ * The graph knows nothing about view-models. An owner supplies its state through `NodeOwner`, a published node through
+ * its `publish` callback, and a command or a reaction through `Frame`.
+ *
+ * Algorithm (informative): push-pull coloring with an equality cut-off. A write commits, marks its direct dependents
+ * dirty and their transitive dependents "check", and then settles: every marked node that is eager (an activated
+ * published computed, or a node that a command or a reaction reads) is brought up to date at most once, lowest height
+ * first. The changed set is computed against a snapshot that each node takes the first time it changes in the epoch,
+ * so a value that changed and changed back inside one change scope is not a change.
+ *
+ * Every node carries a version that grows whenever its value changes. A frame records the version of each node it
+ * reads, the first read deciding, so a reaction can tell whether a node changed after it read it (R9.2).
+ */
+import { developmentDiagnosticsFor, reportStreamFed } from "./diagnostics.js";
+import { type Equality, errorsEqual, shallowEqual } from "./equality.js";
+import { ReactiveCycleError, ReactiveOverflowError, ReactiveWriteError } from "./errors.js";
+
+/** The owner of a node, a command or a reaction: a view-model state (R3.*). */
+export interface NodeOwner {
+  /** Disposed is published: writes are ignored, nodes evaluate nothing, queued entries are dropped (R6.2, R9.2). */
+  readonly disposing: boolean;
+  /** `Class(name)`, for diagnostics. */
+  readonly label: string;
+  /** The owner's development switch (R19.11): on when its hub has development diagnostics on. */
+  readonly developmentDiagnostics: boolean;
+}
+
+export type GraphNodeKind = "state" | "signal" | "computed" | "memo" | "announcement" | "invalidation";
+
+const CLEAN = 0;
+const CHECK = 1;
+const DIRTY = 2;
+type Color = typeof CLEAN | typeof CHECK | typeof DIRTY;
+
+// TypeScript keeps a property's narrowed type across calls, although a call may write it. These readers read the field
+// after such calls, so the checks see the value that the call left.
+function dirtyOf(frame: { dirty: boolean }): boolean {
+  return frame.dirty;
+}
+function cycleOf(node: { cycle: ReactiveCycleError | undefined }): ReactiveCycleError | undefined {
+  return node.cycle;
+}
+function colorOf(node: { color: Color }): Color {
+  return node.color;
+}
+
+let indexCounter = 0;
+
+/** One process-wide creation-order counter for published nodes, commands and reactions (R3.5). */
+export function nextIndex(): number {
+  indexCounter += 1;
+  return indexCounter;
+}
+
+/** Something that reads nodes: a derived node or a frame of a command or a reaction. */
+export interface Consumer {
+  readonly isDerived: boolean;
+  sources: ReactiveNode[];
+}
+
+/** The three kinds of drain entry (R9.1). */
+export type EntryKind = "announce" | "raise" | "run";
+
+/** One entry of the drain queue (R9.1). */
+export interface QueueEntry {
+  readonly kind: EntryKind;
+  /** The entry is dropped once this owner has published Disposed (R9.2, R9.5). */
+  readonly owner: NodeOwner | null;
+  /** Names the entry in the overflow diagnostic (R9.6). */
+  readonly key: string;
+  run(): void;
+}
+
+/** A source or derived value with an equality (the node kinds of R3.*). */
+export class ReactiveNode {
+  readonly index: number;
+  readonly observers = new Set<Consumer>();
+  height = 0;
+  value: unknown;
+  hasError = false;
+  error: unknown = undefined;
+  /** Grows by one whenever the value (or its error state) changes; frames compare it after a run (R9.2). */
+  version = 0;
+  /** Announces the node; set for published nodes only (state and computed). */
+  publish: (() => void) | null = null;
+  snapEpoch = 0;
+  snapValue: unknown = undefined;
+  snapHasError = false;
+  snapError: unknown = undefined;
+  snapEvaluated = false;
+  /** The last comparison made in an epoch, reused by the changed-set check (an equality is called once per pair). */
+  cmpEpoch = 0;
+  cmpA: unknown = undefined;
+  cmpB: unknown = undefined;
+  cmpEqual = false;
+
+  constructor(
+    readonly kind: GraphNodeKind,
+    readonly owner: NodeOwner | null,
+    readonly name: string,
+    value: unknown,
+    readonly equals: Equality<unknown>,
+  ) {
+    this.index = nextIndex();
+    this.value = value;
+  }
+}
+
+/** A computed or memo node: a node that is also a consumer. */
+export class DerivedNode extends ReactiveNode implements Consumer {
+  readonly isDerived = true;
+  sources: ReactiveNode[] = [];
+  color: Color = DIRTY;
+  evaluated = false;
+  evaluating = false;
+  /** The settle that last failed this node: a failed node is evaluated again at most once per settle (R3.9). */
+  errorSettle = 0;
+  /** A cycle closed through this node during its evaluation; the evaluation fails with it (R16.8). */
+  cycle: ReactiveCycleError | undefined = undefined;
+  /** Set for the published computeds of an activated view-model (R6.4 i). */
+  eagerPublished = false;
+  /** Number of command and reaction frames that read this node (R6.4 ii, iii). */
+  frameObservers = 0;
+
+  constructor(
+    kind: "computed" | "memo",
+    owner: NodeOwner | null,
+    name: string,
+    readonly compute: (previous: unknown) => unknown,
+    equals: Equality<unknown>,
+  ) {
+    super(kind, owner, name, undefined, equals);
+  }
+}
+
+export interface FrameOptions {
+  /** An evaluation frame must not write. Every frame is one except an effect run (R6.10, R16.7). */
+  readonly evaluation: boolean;
+}
+
+/** The frame of a command predicate or of a reaction: a consumer that a settle can affect (R6.6). */
+export abstract class Frame implements Consumer {
+  readonly isDerived = false;
+  sources: ReactiveNode[] = [];
+  /** The version of each source when the frame first read it, parallel to `sources` (R9.2). */
+  sourceVersions: number[] = [];
+  abstract readonly index: number;
+  abstract readonly frameKind: "command" | "reaction";
+  /** A settle changed a node that the frame reads: returns the entry to queue (R6.6 b, c), or null. */
+  abstract affected(): QueueEntry | null;
+
+  /** True when a node the frame read changed after the frame read it (R9.2). */
+  changedSinceRead(): boolean {
+    for (let i = 0; i < this.sources.length; i += 1) {
+      if (this.sources[i]?.version !== this.sourceVersions[i]) return true;
+    }
+    return false;
+  }
+}
+
+/**
+ * A frame whose user code runs as a run entry of the drain (R6.6 c, R9.2): the graph level of an effect or a
+ * reaction. A settle that changes a node the frame read marks it dirty and queues one run entry.
+ */
+export abstract class ReactionFrame extends Frame {
+  readonly frameKind = "reaction";
+  readonly index = nextIndex();
+  /** Set by a settle that changed a node the frame read; cleared before each run (R9.2). */
+  dirty = false;
+
+  constructor(
+    readonly owner: NodeOwner,
+    readonly kind: string,
+  ) {
+    super();
+  }
+
+  /** Names the run entry in the overflow diagnostic (R9.6): `<Class>(<name>):<kind>#<index>`. */
+  get key(): string {
+    return `${this.owner.label}:${this.kind}#${String(this.index)}`;
+  }
+
+  affected(): QueueEntry {
+    this.dirty = true;
+    return this.runEntry();
+  }
+
+  /** The run entry: delivered by the drain, and skipped when the frame is no longer dirty (R9.2). */
+  runEntry(): QueueEntry {
+    return { kind: "run", owner: this.owner, key: this.key, run: () => this.process() };
+  }
+
+  /**
+   * Starts the frame with its first run as a drain entry (R12.9 at graph level): writes that the run makes settle at
+   * once, and the runs they queue come after it. The drain delivers them when it is idle.
+   */
+  start(): void {
+    this.dirty = true;
+    drainOwner = this.owner;
+    enqueue(this.runEntry());
+    drain();
+  }
+
+  /** R9.2: a run clears the dirty flag first; afterwards the frame stays dirty only when a node it read changed. */
+  process(): void {
+    if (!this.dirty) return;
+    this.dirty = false;
+    this.body();
+    if (dirtyOf(this) && !this.changedSinceRead()) this.dirty = false;
+  }
+
+  /** The user code of one run. It reads and writes through the graph (R5, R6). */
+  protected abstract body(): void;
+}
+
+// ── Tracking ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+interface Tracker {
+  readonly consumer: Consumer;
+  readonly recorded: ReactiveNode[];
+  readonly versions: number[];
+  readonly seen: Set<ReactiveNode>;
+}
+
+let tracker: Tracker | null = null;
+let evaluationDepth = 0;
+
+function link(node: ReactiveNode, consumer: Consumer): void {
+  if (node.observers.has(consumer)) return;
+  node.observers.add(consumer);
+  if (!consumer.isDerived && node instanceof DerivedNode) node.frameObservers += 1;
+}
+
+function unlink(node: ReactiveNode, consumer: Consumer): void {
+  if (!node.observers.delete(consumer)) return;
+  if (!consumer.isDerived && node instanceof DerivedNode) node.frameObservers -= 1;
+}
+
+/** Records a read of `node` in the running frame and installs the edge (R5.1). A node never depends on itself (R5.5). */
+function track(node: ReactiveNode): void {
+  const t = tracker;
+  if (t === null || (t.consumer as unknown) === node || t.seen.has(node)) return;
+  t.seen.add(node);
+  t.recorded.push(node);
+  // The first read decides: a change after it makes the reading reaction run again (R9.2).
+  t.versions.push(node.version);
+  link(node, t.consumer);
+}
+
+/** Replaces the consumer's sources with the reads of the run, and drops the edges that the run did not renew (R5.2). */
+function commitSources(t: Tracker): void {
+  const consumer = t.consumer;
+  for (const old of consumer.sources) {
+    if (!t.seen.has(old)) unlink(old, consumer);
+  }
+  consumer.sources = t.recorded;
+  if (consumer instanceof Frame) consumer.sourceVersions = t.versions;
+}
+
+function updateHeight(node: DerivedNode): void {
+  let height = 0;
+  for (const source of node.sources) if (source.height > height) height = source.height;
+  node.height = height + 1;
+}
+
+/** Runs `fn` in the frame of `consumer`; its reads become the consumer's sources (R5.2). */
+export function runFrame<T>(consumer: Consumer, fn: () => T, options: FrameOptions): T {
+  const t: Tracker = { consumer, recorded: [], versions: [], seen: new Set() };
+  const previous = tracker;
+  tracker = t;
+  if (options.evaluation) evaluationDepth += 1;
+  try {
+    return fn();
+  } finally {
+    tracker = previous;
+    if (options.evaluation) evaluationDepth -= 1;
+    commitSources(t);
+    if (consumer instanceof DerivedNode) updateHeight(consumer);
+  }
+}
+
+/** Runs `fn` without recording its reads in the running frame (R5.5). An evaluation frame stays one. */
+export function untracked<T>(fn: () => T): T {
+  const previous = tracker;
+  tracker = null;
+  try {
+    return fn();
+  } finally {
+    tracker = previous;
+  }
+}
+
+/** Throws `ReactiveWriteError` inside an evaluation frame, before anything changes (R6.2, R16.7). */
+export function assertWritable(what: string): void {
+  if (evaluationDepth > 0) {
+    throw new ReactiveWriteError(
+      `${what} inside an evaluation frame (a computed, a memo, a command predicate, a reaction select or an equality) ` +
+        "is not allowed",
+    );
+  }
+}
+
+// ── Equalities (R6.10) ───────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Calls an equality, which is user code, in its own context (R6.10): untracked, so its reads are no dependency of the
+ * frame that caused the comparison; as an evaluation frame, so a write inside it throws `ReactiveWriteError` instead of
+ * re-entering the settle; and a throw counts as "not equal", reported once on the stream-fed route (R16.11).
+ * `Object.is` and `shallowEqual` are library code and run directly.
+ */
+export function compareValues(equals: Equality<unknown>, a: unknown, b: unknown): boolean {
+  if (equals === Object.is) return Object.is(a, b);
+  if (equals === shallowEqual) return shallowEqual(a, b);
+  const previous = tracker;
+  tracker = null;
+  evaluationDepth += 1;
+  try {
+    return equals(a, b);
+  } catch (error) {
+    reportStreamFed(error);
+    return false;
+  } finally {
+    evaluationDepth -= 1;
+    tracker = previous;
+  }
+}
+
+/** Compares two values of `node` and remembers the pair for the changed-set check of the open epoch (R6.5). */
+function compareForNode(node: ReactiveNode, a: unknown, b: unknown): boolean {
+  const equal = compareValues(node.equals, a, b);
+  rememberComparison(node, a, b, equal);
+  return equal;
+}
+
+function rememberComparison(node: ReactiveNode, a: unknown, b: unknown, equal: boolean): void {
+  if (epoch === null) return;
+  node.cmpEpoch = epoch.id;
+  node.cmpA = a;
+  node.cmpB = b;
+  node.cmpEqual = equal;
+}
+
+// ── Epochs, marking and evaluation ───────────────────────────────────────────────────────────────────────────
+
+interface Epoch {
+  readonly id: number;
+  readonly touched: ReactiveNode[];
+}
+
+let epoch: Epoch | null = null;
+let epochCounter = 0;
+/** The number of open change scopes (R7.1, R7.2). */
+let changeDepth = 0;
+let settling = false;
+let settleCounter = 0;
+const pendingDerived = new Set<DerivedNode>();
+/** The owner of the first node that the open epoch commits (R19.11). */
+let epochOwner: NodeOwner | null = null;
+let epochOwnerSet = false;
+/** The bound owner of the next drain, set by the settle that starts it and read when the drain starts (R19.11). */
+let drainOwner: NodeOwner | null = null;
+
+function openEpoch(): void {
+  if (epoch !== null) return;
+  epochCounter += 1;
+  epoch = { id: epochCounter, touched: [] };
+}
+
+/** The first node that an epoch commits names the owner whose hub switches the drain bound (R19.11). */
+function noteCommit(node: ReactiveNode): void {
+  if (epochOwnerSet) return;
+  epochOwnerSet = true;
+  epochOwner = node.owner;
+}
+
+/** Takes the node's snapshot the first time it changes in the open epoch (R6.5 "settled value"). */
+function touch(node: ReactiveNode): void {
+  const e = epoch;
+  if (e === null || node.snapEpoch === e.id) return;
+  node.snapEpoch = e.id;
+  node.snapValue = node.value;
+  node.snapHasError = node.hasError;
+  node.snapError = node.error;
+  node.snapEvaluated = !(node instanceof DerivedNode) || node.evaluated;
+  e.touched.push(node);
+}
+
+/** Makes the current value the settled value inside the open epoch (a baseline is no change, R4.1 step 3). */
+function rebase(node: ReactiveNode): void {
+  const e = epoch;
+  if (e === null) return;
+  if (node.snapEpoch !== e.id) {
+    node.snapEpoch = e.id;
+    e.touched.push(node);
+  }
+  node.snapValue = node.value;
+  node.snapHasError = node.hasError;
+  node.snapError = node.error;
+  node.snapEvaluated = true;
+}
+
+/**
+ * R6.5: the node changed in the epoch when its outcome differs from its settled outcome. A change from one error to a
+ * different error is a change (R16.2); the same error again is not.
+ */
+function isChanged(node: ReactiveNode, epochId: number): boolean {
+  if (!node.snapEvaluated) return true;
+  if (node.hasError !== node.snapHasError) return true;
+  if (node.hasError) return !errorsEqual(node.snapError, node.error);
+  if (node.cmpEpoch === epochId && Object.is(node.cmpA, node.snapValue) && Object.is(node.cmpB, node.value)) {
+    return !node.cmpEqual;
+  }
+  return !compareValues(node.equals, node.snapValue, node.value);
+}
+
+function propagateCheck(node: DerivedNode): void {
+  for (const observer of node.observers) {
+    if (!(observer instanceof DerivedNode)) continue;
+    pendingDerived.add(observer);
+    if (observer.color === CLEAN) {
+      observer.color = CHECK;
+      propagateCheck(observer);
+    }
+  }
+}
+
+/** The node changed: direct dependents become dirty, transitive ones "check" (R6.3). */
+function markObservers(node: ReactiveNode): void {
+  for (const observer of node.observers) {
+    if (!(observer instanceof DerivedNode)) continue;
+    pendingDerived.add(observer);
+    if (observer.color === CLEAN) {
+      observer.color = DIRTY;
+      propagateCheck(observer);
+    } else {
+      observer.color = DIRTY;
+    }
+  }
+}
+
+function ownerDisposing(node: ReactiveNode): boolean {
+  return node.owner !== null && node.owner.disposing;
+}
+
+function describe(node: ReactiveNode): string {
+  return node.owner === null ? node.name : `${node.owner.label}.${node.name}`;
+}
+
+/** Evaluates a derived node and commits its outcome (R3.9, R6.4, R16.1). */
+function evaluate(node: DerivedNode, report: boolean): void {
+  touch(node);
+  const hadValue = node.evaluated;
+  const hadError = node.hasError;
+  const previous = node.value;
+  let next: unknown;
+  let failed = false;
+  let error: unknown;
+  node.cycle = undefined;
+  node.evaluating = true;
+  try {
+    next = runFrame(node, () => node.compute(previous), { evaluation: true });
+  } catch (err) {
+    failed = true;
+    error = err;
+  } finally {
+    node.evaluating = false;
+  }
+  // R16.8: a cycle cannot be hidden. A getter that caught the cycle error still fails with it.
+  const cycle = cycleOf(node);
+  if (!failed && cycle !== undefined) {
+    failed = true;
+    error = cycle;
+  }
+  node.cycle = undefined;
+  node.color = CLEAN;
+  if (failed) {
+    node.errorSettle = settling ? settleCounter : 0;
+    // An error is an outcome, as a value is. Without this flag a node that only ever fails has no settled outcome, so
+    // every settle would announce it again (R6.5, R16.2).
+    node.evaluated = true;
+    const previousError = node.error;
+    node.error = error;
+    // R16.2, R16.3: a transition into error, or a change to a different error, is a change. It is reported once on
+    // the stream-fed route when a settle finds it.
+    if (!hadError || !errorsEqual(previousError, error)) {
+      node.hasError = true;
+      node.version += 1;
+      if (report && settling) reportStreamFed(error);
+      markObservers(node);
+    }
+    return;
+  }
+  const changed = !hadValue || hadError || !compareForNode(node, previous, next);
+  node.evaluated = true;
+  node.hasError = false;
+  node.error = undefined;
+  if (changed) {
+    node.value = next;
+    node.version += 1;
+    markObservers(node);
+  }
+}
+
+/** The error for a node that is read during its own evaluation; the node's evaluation then fails with it (R16.8). */
+function cycleError(node: DerivedNode): ReactiveCycleError {
+  const error = new ReactiveCycleError(`${describe(node)} was read during its own evaluation`);
+  node.cycle ??= error;
+  return error;
+}
+
+/** Brings `node` up to date: verifies "check" sources first, evaluates when dirty (R6.4, R3.9). */
+function refresh(node: DerivedNode, forRead: boolean): void {
+  if (ownerDisposing(node)) return;
+  if (node.evaluating) throw cycleError(node);
+  if (node.color === CHECK) {
+    for (const source of node.sources) {
+      if (source instanceof DerivedNode) refresh(source, false);
+      if (colorOf(node) !== CHECK) break;
+    }
+    if (colorOf(node) === CHECK) node.color = CLEAN;
+  }
+  // A node in error state is evaluated again on every read, at most once per settle (R3.9, R6.4).
+  if (node.color === CLEAN && forRead && node.hasError && !(settling && node.errorSettle === settleCounter)) {
+    node.color = DIRTY;
+  }
+  if (node.color === DIRTY) evaluate(node, true);
+}
+
+/** Evaluates the baseline of an activated computed: silent and unreported (R4.1 step 3, R16.3). */
+export function baseline(node: DerivedNode): void {
+  if (ownerDisposing(node)) return;
+  // An earlier baseline of the same activation may have pulled this node already (at most once, R6.4).
+  if (!(node.evaluated && node.color === CLEAN)) {
+    node.color = DIRTY;
+    evaluate(node, false);
+  }
+  rebase(node);
+}
+
+/** A tracked read of a source node (state, signal, announcement or invalidation). Records nothing after disposal. */
+export function readSource(node: ReactiveNode): unknown {
+  if (!ownerDisposing(node)) track(node);
+  return node.value;
+}
+
+/**
+ * A read of a derived node: pulled when dirty, tracked after the pull so the frame records the version it actually
+ * read (R5.4, R9.2), and rethrows its error (R16.1). `trackRead` false is `peek` (R5.5).
+ */
+export function readDerived(node: DerivedNode, trackRead = true): unknown {
+  if (ownerDisposing(node)) {
+    // A disposed view-model's node returns its last value and records nothing (R5.6).
+    if (node.hasError) throw node.error;
+    return node.value;
+  }
+  if (node.evaluating) {
+    // R16.8: the reader that closes a cycle records its edge before the error, so that every node of the cycle
+    // recovers when the cycle opens.
+    if (trackRead) track(node);
+    throw cycleError(node);
+  }
+  try {
+    refresh(node, true);
+  } finally {
+    if (trackRead) track(node);
+  }
+  if (node.hasError) throw node.error;
+  return node.value;
+}
+
+// ── Writes ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * One write of several source nodes (R6.1, R6.2): values equal to the current ones are skipped. Returns true when the
+ * write is accepted; a write that changes nothing is not accepted and settles nothing.
+ */
+export function writeSources(changes: Iterable<readonly [ReactiveNode, unknown]>): boolean {
+  assertWritable("A write");
+  let accepted = false;
+  for (const [node, value] of changes) {
+    if (ownerDisposing(node)) continue;
+    const old = node.value;
+    // The equality runs before anything changes (R6.2), in its own context (R6.10).
+    if (compareValues(node.equals, old, value)) continue;
+    if (!accepted) {
+      openEpoch();
+      accepted = true;
+    }
+    noteCommit(node);
+    touch(node);
+    rememberComparison(node, old, value, false);
+    node.value = value;
+    node.version += 1;
+    markObservers(node);
+  }
+  if (accepted) afterCommit();
+  return accepted;
+}
+
+/** One write that bumps version nodes: always accepted (R6.1, invalidation nodes). */
+export function bumpVersions(nodes: Iterable<ReactiveNode>): void {
+  assertWritable("An invalidation");
+  let accepted = false;
+  for (const node of nodes) {
+    if (ownerDisposing(node)) continue;
+    if (!accepted) {
+      openEpoch();
+      accepted = true;
+    }
+    noteCommit(node);
+    touch(node);
+    node.value = (node.value as number) + 1;
+    node.version += 1;
+    markObservers(node);
+  }
+  if (accepted) afterCommit();
+}
+
+/** Settles and drains after an accepted write, unless a change scope is open (R6.4, R7.1). */
+function afterCommit(): void {
+  if (changeDepth > 0) return;
+  settle();
+  drain();
+}
+
+/**
+ * Runs `fn` as one change (R7.1 to R7.4): its writes commit without settling, and the outermost scope settles and drains
+ * once when it exits, normally or by an exception. A throwing body keeps its writes and its error takes precedence over
+ * a diagnostic that the drain raises (R7.3).
+ */
+export function change<R>(fn: () => R): R {
+  assertWritable("change()");
+  changeDepth += 1;
+  openEpoch();
+  let result: R | undefined;
+  let failed = false;
+  let error: unknown;
+  try {
+    result = fn();
+  } catch (err) {
+    failed = true;
+    error = err;
+  }
+  changeDepth -= 1;
+  if (changeDepth === 0) {
+    try {
+      settle();
+      drain();
+    } catch (drainError) {
+      if (!failed) throw drainError;
+    }
+  }
+  if (failed) throw error;
+  return result as R;
+}
+
+function isEager(node: DerivedNode): boolean {
+  if (ownerDisposing(node)) return false;
+  return node.eagerPublished || node.frameObservers > 0;
+}
+
+function byHeightThenIndex(a: ReactiveNode, b: ReactiveNode): number {
+  return a.height - b.height || a.index - b.index;
+}
+
+/** Settles the open epoch and appends its entries to the drain queue (R6.4 to R6.6). */
+function settle(): void {
+  const e = epoch;
+  if (e === null) return;
+  drainOwner = epochOwner;
+  epochOwner = null;
+  epochOwnerSet = false;
+  settling = true;
+  settleCounter += 1;
+  try {
+    while (pendingDerived.size > 0) {
+      const batch: DerivedNode[] = [];
+      for (const node of pendingDerived) if (isEager(node)) batch.push(node);
+      pendingDerived.clear();
+      if (batch.length === 0) break;
+      batch.sort(byHeightThenIndex);
+      for (const node of batch) refresh(node, false);
+    }
+  } finally {
+    settling = false;
+    epoch = null;
+  }
+
+  const changed = new Set<ReactiveNode>();
+  for (const node of e.touched) {
+    if (isChanged(node, e.id)) changed.add(node);
+  }
+
+  // (a) announcements, by height then index (R6.6 a, R8.1).
+  const announced: ReactiveNode[] = [];
+  for (const node of changed) {
+    if (node.publish !== null && !ownerDisposing(node)) announced.push(node);
+  }
+  announced.sort(byHeightThenIndex);
+  for (const node of announced) {
+    const publish = node.publish;
+    if (publish !== null) enqueue({ kind: "announce", owner: node.owner, key: describe(node), run: publish });
+  }
+
+  // (b) command raises, then (c) reaction runs, each by index (R6.6 b, c). The edges are installed at read time, so
+  // the observers of a changed node include a frame that is running now (an effect that wrote what it read).
+  const affected = new Set<Frame>();
+  for (const node of changed) {
+    for (const observer of node.observers) {
+      if (observer instanceof Frame) affected.add(observer);
+    }
+  }
+  const frames = [...affected].sort((a, b) => a.index - b.index);
+  for (const kind of ["command", "reaction"] as const) {
+    for (const frame of frames) {
+      if (frame.frameKind !== kind) continue;
+      const entry = frame.affected();
+      if (entry !== null) enqueue(entry);
+    }
+  }
+}
+
+// ── The drain ────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The development bound: one entry (the same announcement, command or reaction) processed this often (R9.6). */
+const DRAIN_LIMIT = 10_000;
+const queue: (QueueEntry | undefined)[] = [];
+let head = 0;
+let draining = false;
+/**
+ * A library publication holds the drain until it returns (R15.2). Native nodes are phase 3, so no publication holds it
+ * yet and the counter stays at zero.
+ */
+let holdDepth = 0;
+/** Queued announcement entries per owner, so that a direct send with nothing queued costs one lookup (R9.8). */
+const queuedAnnouncements = new Map<NodeOwner, number>();
+/** Producer flushes deliver synchronously; this bounds their nesting (R9.8). */
+const FLUSH_DEPTH_LIMIT = 32;
+let flushDepth = 0;
+
+/** Appends an entry to the FIFO drain queue (R9.1). */
+export function enqueue(entry: QueueEntry): void {
+  queue.push(entry);
+  if (entry.kind === "announce" && entry.owner !== null) {
+    queuedAnnouncements.set(entry.owner, (queuedAnnouncements.get(entry.owner) ?? 0) + 1);
+  }
+}
+
+/** An entry left the queue: delivered, dropped or abandoned. */
+function dequeued(entry: QueueEntry): void {
+  if (entry.kind !== "announce" || entry.owner === null) return;
+  const count = (queuedAnnouncements.get(entry.owner) ?? 0) - 1;
+  if (count > 0) queuedAnnouncements.set(entry.owner, count);
+  else queuedAnnouncements.delete(entry.owner);
+}
+
+function overflowMessage(counts: ReadonlyMap<string, number>): string {
+  const repeats = [...counts.entries()]
+    .filter(([, count]) => count > 1)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 10)
+    .map(([key, count]) => `${key} x${String(count)}`);
+  return (
+    `Reactive drain processed one entry more than ${String(DRAIN_LIMIT)} times; cycle involving: ` +
+    repeats.join(", ")
+  );
+}
+
+/**
+ * Runs the queue in FIFO order until it is empty (R9.2). A write made while a drain is active only appends its entries
+ * and returns (R9.3), so delivery never recurses on the call stack. Entries run untracked, so an observer never records
+ * into the frame that caused the delivery (R5.8). A failing entry goes to the stream-fed route and the drain continues
+ * (R16.10). The drain's bound owner is the owner that its starting write committed (R19.11). It is fixed when the drain
+ * starts, so a write made during the drain does not change it.
+ */
+export function drain(): void {
+  const bound = drainOwner;
+  drainOwner = null;
+  if (draining || holdDepth > 0) return;
+  if (head >= queue.length) {
+    queue.length = 0;
+    head = 0;
+    return;
+  }
+  draining = true;
+  const savedTracker = tracker;
+  tracker = null;
+  // R9.6: a cycle detector counts repetitions of one entry. One write that fans out to many distinct entries is finite
+  // and is never cut; an entry that keeps coming back is. The bound applies only when the owner's diagnostics are on.
+  const counts = developmentDiagnosticsFor(bound) ? new Map<string, number>() : null;
+  try {
+    while (head < queue.length) {
+      const entry = queue[head];
+      head += 1;
+      if (entry === undefined) continue;
+      dequeued(entry);
+      if (counts !== null) {
+        const count = (counts.get(entry.key) ?? 0) + 1;
+        counts.set(entry.key, count);
+        if (count > DRAIN_LIMIT) throw new ReactiveOverflowError(overflowMessage(counts));
+      }
+      if (entry.owner !== null && entry.owner.disposing) continue;
+      try {
+        entry.run();
+      } catch (error) {
+        reportStreamFed(error);
+      }
+    }
+  } finally {
+    // An abandoned rest of the queue (the development overflow) leaves no pending count behind.
+    for (let i = head; i < queue.length; i += 1) {
+      const entry = queue[i];
+      if (entry !== undefined) dequeued(entry);
+    }
+    queue.length = 0;
+    head = 0;
+    draining = false;
+    tracker = savedTracker;
+  }
+}
+
+/**
+ * Producer order (R9.8): before `owner` sends a message outside the graph, delivers, in queue order, the queued
+ * announcements up to and including the last one of `owner`. The end is found again after each delivery, so an
+ * announcement of `owner` that an observer queues during the flush also precedes the send. Command raises and reaction
+ * runs keep their places. The deliveries run untracked.
+ */
+export function flushProducer(owner: NodeOwner): void {
+  // A flush delivers synchronously. Past a fixed depth the entries stay in the queue, where the drain delivers them in
+  // order and its development bound (R9.6) names the cycle.
+  if (!queuedAnnouncements.has(owner) || flushDepth >= FLUSH_DEPTH_LIMIT) return;
+  const savedTracker = tracker;
+  tracker = null;
+  flushDepth += 1;
+  try {
+    // One entry at a time: a nested flush (a delivery that makes another direct send) sees the rest in order.
+    for (let i = head; i < queue.length && queuedAnnouncements.has(owner); i += 1) {
+      const entry = queue[i];
+      if (entry === undefined || entry.kind !== "announce") continue;
+      queue[i] = undefined;
+      dequeued(entry);
+      if (entry.owner !== null && entry.owner.disposing) continue;
+      try {
+        entry.run();
+      } catch (error) {
+        reportStreamFed(error);
+      }
+    }
+  } finally {
+    flushDepth -= 1;
+    tracker = savedTracker;
+  }
+}
+
+// ── Release of edges ─────────────────────────────────────────────────────────────────────────────────────────
+
+function clearSources(consumer: Consumer): void {
+  consumer.sources = [];
+  if (consumer instanceof Frame) consumer.sourceVersions = [];
+}
+
+/** Removes every edge from the consumer's sources (a command raise, R6.6 b, R10.3). */
+export function releaseConsumer(consumer: Consumer): void {
+  for (const source of consumer.sources) unlink(source, consumer);
+  clearSources(consumer);
+}
