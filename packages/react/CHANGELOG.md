@@ -13,6 +13,8 @@ this package also contains the changes in the 0.1.2 section of
 
 ### Added
 
+- `useCommand` and `useParameterizedCommand` return `blockedReason` and re-render when it changes (#616).
+
 - `useParameterizedCommand(command, parameter, options?)` binds an
   `ICommandOf<T>`. `canExecute` re-reads `canExecute(parameter)` on
   `canExecuteChanged` and when `parameter` changes, and `execute` passes
