@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `AsyncResourceVM` gains a convenience initializer, `init(name:initialValue:loader:hub:dispatcher:hint:retention:cleanupValue:)`, that starts in `Ready(initialValue)` without calling the loader or publishing a notification (spec/23 §3, §8, §9, `ARES-018`, `ARES-019`, #2178). The seed is an accepted value: `.discardPrevious` releases it at reload start, `.retainPrevious` keeps it through `Loading` and `Error`, and with `cleanupValue` it is cleaned once, by a replacing success, `reset()` or disposal. The designated initializer is unchanged.
+
 - `observeProperty(_:_:_:)` returns the typed value stream of one property of a component view-model, selected by a key path (spec/05 §2.4, ADR-0335, `CVM-014`..`CVM-016`, #2176). Each subscription emits the property's current value during the subscribe call, then each changed value, and completes when the source is disposed; a notification of another property does not read it. Cancelling the subscription detaches it from the source, and values wait for demand rather than being dropped. The `Equatable` overload compares values with `==`; the `isEqual:` overload takes a custom comparison. `subscribeValue` and the hub helpers are unchanged.
 
 - `FormVM` gains `isApproving`, a read-only flag that is `true` from an approval's admission until its settlement and `false` after disposal, and `tryApproveAsync()`, which runs `approveAsync()` and returns `true` when its persister completed and its commit was applied (spec/20 §2, §5.3, ADR-0334, #365, `FORM-051`, `FORM-052`). Both are additive: `approveAsync()`, the approve command and `onApproved` are unchanged.
