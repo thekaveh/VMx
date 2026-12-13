@@ -3153,6 +3153,55 @@ still the one named when the prompt opened.
 
 > Spec: `06-composite-vm.md` §9, ADR-0307.
 
+### COMP-062 — A visible move with no current item starts at the first item
+
+**Given** a `Clear` `FilteredCompositeVM` with three visible items `a`, `b` and `c` and no current item
+**When** `MoveToNextVisible()` is called
+**Then** `Current` is `a`
+**And** on a fresh view with the same items, `MoveToPreviousVisible()` also makes `a` current
+**And** on a view whose projection is empty, each of the four moves leaves `Current` null
+
+> Spec: `06-composite-vm.md` §9, ADR-0333.
+
+### COMP-063 — First and last visible moves
+
+**Given** a `FilteredCompositeVM` with visible items `a`, `b` and `c`, and each of them in turn as the current item
+**When** `MoveToFirstVisible()` is called
+**Then** `Current` is `a`, from any current item
+**When** `MoveToLastVisible()` is called
+**Then** `Current` is `c`, from any current item
+
+> Spec: `06-composite-vm.md` §9, ADR-0333.
+
+### COMP-064 — Wrap at the ends
+
+**Given** a `FilteredCompositeVM` with visible items `a`, `b` and `c`, `Wrap` false, and `c` current
+**When** `MoveToNextVisible()` is called
+**Then** `Current` stays `c`
+**When** `a` is current and `MoveToPreviousVisible()` is called
+**Then** `Current` stays `a`
+**When** `Wrap` is set to true
+**Then** next on `c` selects `a`, and previous on `a` selects `c`
+**And** on a view with the single visible item `a` as current and `Wrap` true, next and previous leave `Current` as `a`
+
+> Spec: `06-composite-vm.md` §9, ADR-0333.
+
+### COMP-065 — A move fires Changed once per effective change
+
+**Given** a `FilteredCompositeVM` with visible items `a`, `b` and `c`, `Wrap` false, `a` current, and a counting `Changed` subscriber
+**When** `MoveToNextVisible()` is called
+**Then** `Current` is `b` and the subscriber has counted one `Changed`
+**When** `MoveToLastVisible()` is called twice
+**Then** `Current` is `c` and the subscriber has counted two `Changed` in total
+**When** `MoveToNextVisible()` is called on `c` without `Wrap`
+**Then** the subscriber counts no `Changed`
+**When** `MoveToFirstVisible()` is called twice
+**Then** `Current` is `a` and the subscriber has counted three `Changed` in total
+**When** `Wrap` is set to true
+**Then** the subscriber still counts three `Changed`
+
+> Spec: `06-composite-vm.md` §9, ADR-0333.
+
 ### SRCH-001 — source signal refreshes an unchanged search term
 
 **Given** a `SearchableState` over `["one"]` with an optional source-change

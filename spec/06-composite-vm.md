@@ -875,6 +875,7 @@ FilteredCompositeVM<VM>:
     Current           : VM?
     Changed           : Observable/Event
     CollectionChanged : Observable/Event (Reset only)
+    Wrap              : bool  # default false
 
     SetPredicate(predicate)
     Refresh()
@@ -882,6 +883,8 @@ FilteredCompositeVM<VM>:
     SetCurrent(vm?)
     MoveToNextVisible()
     MoveToPreviousVisible()
+    MoveToFirstVisible()
+    MoveToLastVisible()
     Dispose()
 ```
 
@@ -941,6 +944,23 @@ and TypeScript, a comparer that throws in the setter leaves the previous
 comparer, `Visible` and `Current` in place, and the error propagates
 (`COMP-059`, `COMP-060`, ADR-0306).
 
+The moves `MoveToNextVisible()`, `MoveToPreviousVisible()`, `MoveToFirstVisible()`
+and `MoveToLastVisible()` select a visible item through `SetCurrent`, and they
+read only the view's own `Current`. A disposed view ignores all four. On an empty
+projection each move sets `Current` to null. `MoveToFirstVisible()` selects the
+item at index 0 of `Visible`, and `MoveToLastVisible()` selects the item at index
+`VisibleCount - 1`; both use the order of `Visible`, so a comparer decides which
+item is first (ADR-0306). Next and previous select the first visible item when
+`Current` is null or not visible, with or without `Wrap`. Otherwise they step one
+item. Without `Wrap`, next on the last item and previous on the first item leave
+`Current` unchanged. With `Wrap` set to true, next on the last item selects the
+first item, and previous on the first item selects the last. When the only visible
+item is `Current`, every move leaves `Current` unchanged, with or without `Wrap`.
+`Changed` fires once when a move changes `Current` and never when it does not. A
+move that changes only `Current` publishes no collection `Reset`. Setting `Wrap`
+stores the value, fires nothing, and moves nothing, also after `Dispose()`
+(`COMP-062`..`COMP-065`, ADR-0333).
+
 A view whose first recompute throws, from its predicate or its scorer, detaches
 from its source before the failure propagates (ADR-0224). A later source change
 runs neither the predicate nor the scorer of the unreachable view. A C#
@@ -980,6 +1000,7 @@ the behavior of each ID.
 | `COMP-059`                                     | §9 comparer order with stable ties (ADR-0306)                                                   |
 | `COMP-060`                                     | §9 scored order: descending score, then the comparer, then source order (ADR-0306)              |
 | `COMP-061`                                     | §9 `Refresh()` recompute without a source change (ADR-0307)                                     |
+| `COMP-062`..`COMP-065`                         | §9 first, last and wrap moves (ADR-0333)                                                        |
 | `SRCH-001`..`SRCH-008`                         | §8, §8.1 and §8.2 source changes, timing and ownership (ADR-0198)                               |
 | `SRCH-009`                                     | §8.2 failing predicate or subscriber (ADR-0191)                                                 |
 | `SRCH-010`                                     | §8.2 failed post-subscribe reconcile releases the signal (ADR-0232)                             |
