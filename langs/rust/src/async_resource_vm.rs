@@ -303,16 +303,79 @@ where
     where
         F: Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static,
     {
+        Self::build(
+            name, hint, hub, dispatcher, loader, retention, cleanup, None,
+        )
+    }
+
+    /// Creates a resource VM that starts in `Ready` with `initial_value`, with the hint,
+    /// services, retention and cleanup of [`with_hint`](Self::with_hint).
+    ///
+    /// Construction calls no loader and publishes no notification, and the first new value
+    /// comes from a reload. The seed is an accepted value: a discard-mode reload releases it
+    /// when the reload starts, a retained reload keeps it while `Loading` and `Error`, and
+    /// [`reset`](Self::reset) or disposal releases it through `cleanup`. If construction
+    /// panics, `cleanup` is not called for the seed.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_initial_value<F>(
+        name: impl Into<String>,
+        hint: impl Into<String>,
+        hub: MessageHub,
+        dispatcher: D,
+        loader: F,
+        initial_value: T,
+        retention: AsyncResourceRetention,
+        cleanup: Option<AsyncResourceCleanup<T>>,
+    ) -> Self
+    where
+        F: Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static,
+    {
+        Self::build(
+            name,
+            hint,
+            hub,
+            dispatcher,
+            loader,
+            retention,
+            cleanup,
+            Some(initial_value),
+        )
+    }
+
+    /// Builds the resource VM. A seed starts the machine in `Ready`, with the same value as
+    /// the visible state and the stable state, so every later transition treats it as an
+    /// accepted value.
+    #[allow(clippy::too_many_arguments)]
+    fn build<F>(
+        name: impl Into<String>,
+        hint: impl Into<String>,
+        hub: MessageHub,
+        dispatcher: D,
+        loader: F,
+        retention: AsyncResourceRetention,
+        cleanup: Option<AsyncResourceCleanup<T>>,
+        initial: Option<T>,
+    ) -> Self
+    where
+        F: Fn(CancellationToken) -> VmxResult<T> + Send + Sync + 'static,
+    {
         let component = ComponentVm::with_services(name, hub, dispatcher);
         component.core.set_hint(hint.into());
+        let (state, stable) = match initial {
+            Some(value) => {
+                let stable = StableState::Ready(value);
+                (state_from_stable(&stable), stable)
+            }
+            None => (AsyncResourceState::Idle, StableState::Idle),
+        };
         let inner = Arc::new(Inner {
             component,
             loader: Arc::new(loader),
             retention,
             cleanup,
             machine: Mutex::new(Machine {
-                state: AsyncResourceState::Idle,
-                stable: StableState::Idle,
+                state,
+                stable,
                 operation: None,
                 teardown: None,
                 dispose_hook: None,
