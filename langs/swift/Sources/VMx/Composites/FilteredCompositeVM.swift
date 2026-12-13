@@ -30,6 +30,11 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
         set { setCurrent(newValue) }
     }
 
+    /// When `true`, next on the last visible item selects the first, and
+    /// previous on the first selects the last. Off by default. Setting it
+    /// never moves `current` or publishes `changed` (spec/06 §9, ADR-0333).
+    public var wrap: Bool = false
+
     public var changed: AnyPublisher<Void, Never> {
         changedSubject.eraseToAnyPublisher()
     }
@@ -138,6 +143,10 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
         return .success(())
     }
 
+    /// Moves to the next visible item. At the last item it clamps, or selects
+    /// the first with `wrap`. With no current item, or a hidden one, it selects
+    /// the first visible item. Each move goes through `setCurrent(_:)`, so
+    /// `changed` fires only for an effective change (spec/06 §9, ADR-0333).
     public func moveToNextVisible() {
         guard !disposed else { return }
         guard !visibleStorage.isEmpty else {
@@ -148,9 +157,17 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
             setCurrent(visibleStorage[0])
             return
         }
-        setCurrent(visibleStorage[min(index + 1, visibleStorage.count - 1)])
+        let last = visibleStorage.count - 1
+        if index < last {
+            setCurrent(visibleStorage[index + 1])
+        } else {
+            setCurrent(visibleStorage[wrap ? 0 : last])
+        }
     }
 
+    /// Moves to the previous visible item. At the first item it clamps, or
+    /// selects the last with `wrap`. With no current item, or a hidden one, it
+    /// selects the first visible item (spec/06 §9, ADR-0333).
     public func moveToPreviousVisible() {
         guard !disposed else { return }
         guard !visibleStorage.isEmpty else {
@@ -161,7 +178,25 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
             setCurrent(visibleStorage[0])
             return
         }
-        setCurrent(visibleStorage[max(index - 1, 0)])
+        if index > 0 {
+            setCurrent(visibleStorage[index - 1])
+        } else {
+            setCurrent(visibleStorage[wrap ? visibleStorage.count - 1 : 0])
+        }
+    }
+
+    /// Selects the first visible item in `visible` order, or `nil` on an empty
+    /// projection (spec/06 §9, ADR-0333).
+    public func moveToFirstVisible() {
+        guard !disposed else { return }
+        setCurrent(visibleStorage.first)
+    }
+
+    /// Selects the last visible item in `visible` order, or `nil` on an empty
+    /// projection (spec/06 §9, ADR-0333).
+    public func moveToLastVisible() {
+        guard !disposed else { return }
+        setCurrent(visibleStorage.last)
     }
 
     /// Reads the source once with `snapshot()`, so a removal on another thread

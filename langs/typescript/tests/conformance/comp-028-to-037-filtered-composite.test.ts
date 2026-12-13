@@ -361,3 +361,182 @@ describe("COMP-061", () => {
     expect(sut.visible.map((vm) => vm.name)).toEqual(["alpha", "bee"]);
   });
 });
+
+describe("COMP-062", () => {
+  it("a visible move with no current item starts at the first item", () => {
+    // A Clear view starts with no current item, so the first move selects the first visible item.
+    const src = source("alpha", "bee", "gamma");
+    const next = new FilteredCompositeVM(src, { predicate: () => true, cursorPolicy: FilteredCursorPolicy.Clear });
+    expect(next.current).toBeNull();
+    next.moveToNextVisible();
+    expect(next.current).toBe(src.at(0));
+
+    const previous = new FilteredCompositeVM(src, { predicate: () => true, cursorPolicy: FilteredCursorPolicy.Clear });
+    previous.moveToPreviousVisible();
+    expect(previous.current).toBe(src.at(0));
+  });
+
+  it("on an empty projection each move leaves current null", () => {
+    const src = source("alpha", "bee");
+    const sut = new FilteredCompositeVM(src, { predicate: (vm) => vm.name.includes("a") });
+    sut.current = src.at(0);
+    sut.setPredicate(() => false);
+    expect(sut.visibleCount).toBe(0);
+    expect(sut.current).toBeNull();
+
+    sut.moveToNextVisible();
+    expect(sut.current).toBeNull();
+    sut.moveToPreviousVisible();
+    expect(sut.current).toBeNull();
+    sut.moveToFirstVisible();
+    expect(sut.current).toBeNull();
+    sut.moveToLastVisible();
+    expect(sut.current).toBeNull();
+  });
+});
+
+describe("COMP-063", () => {
+  it("first selects index 0 and last selects the last index from any current item", () => {
+    const src = source("alpha", "bee", "gamma", "delta");
+    const sut = new FilteredCompositeVM(src, { predicate: () => true });
+    sut.current = sut.visible[2]!;
+
+    sut.moveToFirstVisible();
+    expect(sut.current).toBe(src.at(0));
+    sut.moveToLastVisible();
+    expect(sut.current).toBe(src.at(3));
+
+    // From the middle, and from an item already at an end.
+    sut.current = src.at(1);
+    sut.moveToLastVisible();
+    expect(sut.current).toBe(src.at(3));
+    sut.moveToLastVisible();
+    expect(sut.current).toBe(src.at(3));
+    sut.moveToFirstVisible();
+    sut.moveToFirstVisible();
+    expect(sut.current).toBe(src.at(0));
+  });
+
+  it("first and last follow the comparer order of Visible", () => {
+    const src = source("c", "a", "b");
+    const sut = new FilteredCompositeVM(src, { predicate: () => true, comparer: byName });
+    sut.moveToFirstVisible();
+    expect(sut.current).toBe(src.at(1));
+    sut.moveToLastVisible();
+    expect(sut.current).toBe(src.at(0));
+  });
+});
+
+describe("COMP-064", () => {
+  it("without wrap, next on the last and previous on the first leave current unchanged", () => {
+    const src = source("alpha", "bee", "gamma");
+    const sut = new FilteredCompositeVM(src, { predicate: () => true });
+    expect(sut.wrap).toBe(false);
+
+    sut.moveToLastVisible();
+    sut.moveToNextVisible();
+    expect(sut.current).toBe(src.at(2));
+
+    sut.moveToFirstVisible();
+    sut.moveToPreviousVisible();
+    expect(sut.current).toBe(src.at(0));
+  });
+
+  it("with wrap, next on the last selects the first and previous on the first selects the last", () => {
+    const src = source("alpha", "bee", "gamma");
+    const sut = new FilteredCompositeVM(src, { predicate: () => true });
+    sut.wrap = true;
+    expect(sut.wrap).toBe(true);
+
+    sut.moveToLastVisible();
+    sut.moveToNextVisible();
+    expect(sut.current).toBe(src.at(0));
+
+    sut.moveToPreviousVisible();
+    expect(sut.current).toBe(src.at(2));
+  });
+
+  it("with wrap and one visible current item, every move leaves current unchanged", () => {
+    const src = source("alpha", "bee");
+    const sut = new FilteredCompositeVM(src, { predicate: (vm) => vm.name === "bee" });
+    sut.wrap = true;
+    const only = sut.visible[0]!;
+    sut.current = only;
+
+    sut.moveToNextVisible();
+    expect(sut.current).toBe(only);
+    sut.moveToPreviousVisible();
+    expect(sut.current).toBe(only);
+    sut.moveToFirstVisible();
+    expect(sut.current).toBe(only);
+    sut.moveToLastVisible();
+    expect(sut.current).toBe(only);
+  });
+
+  it("a disposed view ignores the moves and stores a wrap change without effect", () => {
+    const src = source("alpha", "bee", "gamma");
+    const sut = new FilteredCompositeVM(src, { predicate: () => true });
+    sut.moveToLastVisible();
+    const last = sut.current;
+    sut.dispose();
+
+    sut.wrap = true;
+    expect(sut.wrap).toBe(true);
+    sut.moveToNextVisible();
+    sut.moveToFirstVisible();
+    sut.moveToLastVisible();
+    sut.moveToPreviousVisible();
+    expect(sut.current).toBe(last);
+  });
+});
+
+describe("COMP-065", () => {
+  it("a move fires changed once per effective change, and a wrap change fires nothing", () => {
+    const src = source("alpha", "bee", "gamma");
+    const sut = new FilteredCompositeVM(src, { predicate: () => true, cursorPolicy: FilteredCursorPolicy.Clear });
+    sut.current = src.at(0);
+    let changes = 0;
+    let resets = 0;
+    sut.changed.subscribe(() => changes++);
+    sut.collectionChanged.subscribe(() => resets++);
+
+    sut.moveToNextVisible();
+    expect(changes).toBe(1);
+    sut.moveToFirstVisible();
+    expect(changes).toBe(2);
+    // The first item is already current, so these change nothing.
+    sut.moveToFirstVisible();
+    sut.moveToPreviousVisible();
+    expect(changes).toBe(2);
+    sut.moveToLastVisible();
+    expect(changes).toBe(3);
+    // The last item is already current without wrap, so next changes nothing.
+    sut.moveToNextVisible();
+    expect(changes).toBe(3);
+
+    sut.wrap = true;
+    expect(changes).toBe(3);
+    expect(sut.current).toBe(src.at(2));
+
+    // With wrap on, next on the last item changes current to the first.
+    sut.moveToNextVisible();
+    expect(changes).toBe(4);
+    expect(sut.current).toBe(src.at(0));
+    // A move that only changes current publishes no collection reset.
+    expect(resets).toBe(0);
+  });
+
+  it("a disposed view fires nothing from a move or a wrap change", () => {
+    const src = source("alpha", "bee");
+    const sut = new FilteredCompositeVM(src, { predicate: () => true });
+    sut.dispose();
+    let changes = 0;
+    sut.changed.subscribe(() => changes++);
+
+    sut.wrap = true;
+    sut.moveToNextVisible();
+    sut.moveToLastVisible();
+
+    expect(changes).toBe(0);
+  });
+});

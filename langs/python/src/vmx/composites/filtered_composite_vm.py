@@ -51,6 +51,7 @@ class FilteredCompositeVM(Generic[VM]):
         self._cursor_policy = cursor_policy
         self._key = key
         self._reverse = reverse
+        self._wrap = False
         self._visible: list[VM] = []
         self._current: VM | None = None
         self._changed: Subject[None] = Subject()
@@ -80,6 +81,16 @@ class FilteredCompositeVM(Generic[VM]):
     @current.setter
     def current(self, value: VM | None) -> None:
         self.set_current(value)
+
+    @property
+    def wrap(self) -> bool:
+        """Wraps next and previous at the visible ends (COMP-064)."""
+        return self._wrap
+
+    @wrap.setter
+    def wrap(self, value: bool) -> None:
+        # Setting wrap changes no Current and publishes no change (COMP-065).
+        self._wrap = value
 
     @property
     def on_changed(self) -> rx.Observable[None]:
@@ -155,7 +166,9 @@ class FilteredCompositeVM(Generic[VM]):
         if index < 0:
             self.set_current(self._visible[0])
             return
-        self.set_current(self._visible[min(index + 1, len(self._visible) - 1)])
+        last = len(self._visible) - 1
+        target = (0 if self._wrap else index) if index == last else index + 1
+        self.set_current(self._visible[target])
 
     def move_to_previous_visible(self) -> None:
         if self._disposed:
@@ -167,7 +180,24 @@ class FilteredCompositeVM(Generic[VM]):
         if index < 0:
             self.set_current(self._visible[0])
             return
-        self.set_current(self._visible[max(index - 1, 0)])
+        target = (len(self._visible) - 1 if self._wrap else index) if index == 0 else index - 1
+        self.set_current(self._visible[target])
+
+    def move_to_first_visible(self) -> None:
+        if self._disposed:
+            return
+        if not self._visible:
+            self.set_current(None)
+            return
+        self.set_current(self._visible[0])
+
+    def move_to_last_visible(self) -> None:
+        if self._disposed:
+            return
+        if not self._visible:
+            self.set_current(None)
+            return
+        self.set_current(self._visible[-1])
 
     def _ordered_visible(self) -> list[VM]:
         items = [item for item in self._source if self._predicate(item)]

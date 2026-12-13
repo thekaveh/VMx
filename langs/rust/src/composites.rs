@@ -2153,6 +2153,9 @@ struct FilteredInner<T: VmNode, D: Dispatcher> {
     order: Mutex<Option<OrderFn<T>>>,
     current: Mutex<Option<T>>,
     cursor_policy: Mutex<FilteredCursorPolicy>,
+    /// Whether next on the last visible item selects the first, and previous
+    /// on the first selects the last. It defaults to `false` (spec/06 §9).
+    wrap: Mutex<bool>,
     disposed: Mutex<bool>,
     frozen: Mutex<Vec<T>>,
     /// Source membership seen at the last reconciliation.
@@ -2267,6 +2270,7 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
                 order: Mutex::new(None),
                 current: Mutex::new(None),
                 cursor_policy: Mutex::new(cursor_policy),
+                wrap: Mutex::new(false),
                 disposed: Mutex::new(false),
                 frozen: Mutex::new(Vec::new()),
                 source_ids: Mutex::new(Vec::new()),
@@ -2302,9 +2306,11 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
     /// change, [`set_order`](Self::set_order), [`clear_order`](Self::clear_order),
     /// [`refresh`](Self::refresh) and [`refresh_scores`](Self::refresh_scores),
     /// and once for each [`set_current`](Self::set_current),
-    /// [`move_next_visible`](Self::move_next_visible)
-    /// or [`move_previous_visible`](Self::move_previous_visible) call that
-    /// changes the current item. A subscriber reads the new state from
+    /// [`move_next_visible`](Self::move_next_visible),
+    /// [`move_previous_visible`](Self::move_previous_visible),
+    /// [`move_first_visible`](Self::move_first_visible) or
+    /// [`move_last_visible`](Self::move_last_visible) call that changes the
+    /// current item. A subscriber reads the new state from
     /// [`visible`](Self::visible) and [`current`](Self::current).
     /// [`dispose`](Self::dispose) completes the stream.
     ///
@@ -2494,7 +2500,15 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
         self.recompute();
     }
 
-    /// Advances current within the visible projection, clamped at the end.
+    /// Advances current within the visible projection. Past the last visible
+    /// item it clamps, or with [`wrap`](Self::wrap) on it selects the first.
+    /// With no current item, or a current item that is not visible, it selects
+    /// the first visible item.
+    ///
+    /// Every move assigns through the same path as
+    /// [`set_current`](Self::set_current), so it sends one
+    /// [`changed`](Self::changed) notification only when the current item
+    /// changes.
     pub fn move_next_visible(&self) {
         if *lock(&self.inner.disposed) {
             return;
@@ -2504,15 +2518,27 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
             self.assign_current(None);
             return;
         }
+        let wrap = self.wrap();
         let next_index = self
             .current()
             .and_then(|current| visible.iter().position(|item| same_node(item, &current)))
-            .map(|index| (index + 1).min(visible.len() - 1))
+            .map(|index| {
+                if index + 1 < visible.len() {
+                    index + 1
+                } else if wrap {
+                    0
+                } else {
+                    index
+                }
+            })
             .unwrap_or(0);
         self.assign_current(Some(visible[next_index].clone()));
     }
 
-    /// Moves current backward within the visible projection.
+    /// Moves current backward within the visible projection. Before the first
+    /// visible item it clamps, or with [`wrap`](Self::wrap) on it selects the
+    /// last. The rules for a missing or hidden current item match
+    /// [`move_next_visible`](Self::move_next_visible).
     pub fn move_previous_visible(&self) {
         if *lock(&self.inner.disposed) {
             return;
@@ -2522,12 +2548,75 @@ impl<T: VmNode, D: Dispatcher> FilteredCompositeVm<T, D> {
             self.assign_current(None);
             return;
         }
+        let wrap = self.wrap();
         let previous_index = self
             .current()
             .and_then(|current| visible.iter().position(|item| same_node(item, &current)))
-            .map(|index| index.saturating_sub(1))
+            .map(|index| {
+                if index > 0 {
+                    index - 1
+                } else if wrap {
+                    visible.len() - 1
+                } else {
+                    0
+                }
+            })
             .unwrap_or(0);
         self.assign_current(Some(visible[previous_index].clone()));
+    }
+
+    /// Selects the first visible item, or clears current when nothing is
+    /// visible. A disposed projection ignores the call.
+    ///
+    /// ```
+    /// use vmx::{ComponentVm, CompositeVm, FilteredCompositeVm, MessageHub, NullDispatcher};
+    ///
+    /// let item = |value: i32| {
+    ///     ComponentVm::with_model("item", value, MessageHub::new(), NullDispatcher::new())
+    /// };
+    /// let source = CompositeVm::new("source");
+    /// for value in [1, 2, 3, 4] {
+    ///     source.add(item(value)).unwrap();
+    /// }
+    /// let view = FilteredCompositeVm::new(source, |item: &ComponentVm<i32>| item.model() % 2 == 0);
+    ///
+    /// // The visible items are 2 and 4.
+    /// view.move_last_visible();
+    /// assert_eq!(view.current().map(|vm| vm.model()), Some(4));
+    /// view.move_first_visible();
+    /// assert_eq!(view.current().map(|vm| vm.model()), Some(2));
+    /// ```
+    pub fn move_first_visible(&self) {
+        if *lock(&self.inner.disposed) {
+            return;
+        }
+        let first = self.visible().first().cloned();
+        self.assign_current(first);
+    }
+
+    /// Selects the last visible item, or clears current when nothing is
+    /// visible. A disposed projection ignores the call.
+    pub fn move_last_visible(&self) {
+        if *lock(&self.inner.disposed) {
+            return;
+        }
+        let last = self.visible().last().cloned();
+        self.assign_current(last);
+    }
+
+    /// Returns whether next on the last visible item selects the first, and
+    /// previous on the first selects the last. The default is `false`, which
+    /// clamps at the ends.
+    pub fn wrap(&self) -> bool {
+        *lock(&self.inner.wrap)
+    }
+
+    /// Sets whether the visible moves wrap at the ends. It sends no
+    /// [`changed`](Self::changed) notification and moves no current item. On a
+    /// disposed projection the value is stored and has no effect, because the
+    /// moves already do nothing.
+    pub fn set_wrap(&self, wrap: bool) {
+        replace_locked(&self.inner.wrap, wrap);
     }
 
     /// Freezes the current visible projection for subsequent reads, releases

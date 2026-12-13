@@ -32,6 +32,7 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
   #visible: VM[] = [];
   #current: VM | null = null;
   #disposed = false;
+  #wrap = false;
 
   constructor(
     source: CompositeVMBase<VM>,
@@ -68,6 +69,19 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
 
   set current(value: VM | null) {
     this.setCurrent(value);
+  }
+
+  /**
+   * With `wrap` on, next on the last visible item selects the first, and
+   * previous on the first selects the last (spec 06 §9, ADR-0333). Setting it
+   * never changes `current` or fires `changed`, and a disposed view stores it.
+   */
+  get wrap(): boolean {
+    return this.#wrap;
+  }
+
+  set wrap(value: boolean) {
+    this.#wrap = value;
   }
 
   get changed(): Observable<void> {
@@ -154,7 +168,9 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
       return;
     }
     const index = this.#visible.indexOf(this.#current);
-    this.setCurrent(this.#visible[Math.min(index + 1, this.#visible.length - 1)] ?? null);
+    const last = this.#visible.length - 1;
+    const next = index === last ? (this.#wrap ? 0 : index) : index + 1;
+    this.setCurrent(this.#visible[next] ?? null);
   }
 
   moveToPreviousVisible(): void {
@@ -168,7 +184,20 @@ export class FilteredCompositeVM<VM extends ComponentVMBase> {
       return;
     }
     const index = this.#visible.indexOf(this.#current);
-    this.setCurrent(this.#visible[Math.max(index - 1, 0)] ?? null);
+    const previous = index === 0 ? (this.#wrap ? this.#visible.length - 1 : 0) : index - 1;
+    this.setCurrent(this.#visible[previous] ?? null);
+  }
+
+  /** Selects the first visible item, or null when the projection is empty. */
+  moveToFirstVisible(): void {
+    if (this.#disposed) return;
+    this.setCurrent(this.#visible[0] ?? null);
+  }
+
+  /** Selects the last visible item, or null when the projection is empty. */
+  moveToLastVisible(): void {
+    if (this.#disposed) return;
+    this.setCurrent(this.#visible[this.#visible.length - 1] ?? null);
   }
 
   protected orderedVisible(): VM[] {

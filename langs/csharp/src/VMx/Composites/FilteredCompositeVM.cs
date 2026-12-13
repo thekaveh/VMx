@@ -101,6 +101,14 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
         set => SetCurrent(value);
     }
 
+    /// <summary>
+    /// When true, next on the last visible item selects the first, and previous
+    /// on the first selects the last. When false, both moves clamp at the ends.
+    /// Setting it never changes <see cref="Current"/> and never raises
+    /// <see cref="Changed"/> (spec/06 §9, ADR-0333).
+    /// </summary>
+    public bool Wrap { get; set; }
+
     /// <summary>Fires whenever projection or current state changes.</summary>
     public event EventHandler? Changed;
 
@@ -188,7 +196,10 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
-    /// <summary>Move to the next visible item, clamped at the last item.</summary>
+    /// <summary>
+    /// Move to the next visible item. Without <see cref="Wrap"/> it clamps at the
+    /// last item; with it, the last item moves to the first.
+    /// </summary>
     public void MoveToNextVisible()
     {
         if (_disposed) return;
@@ -208,10 +219,13 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
             SetCurrent(_visible[0]);
             return;
         }
-        SetCurrent(_visible[Math.Min(index + 1, _visible.Count - 1)]);
+        SetCurrent(_visible[index == _visible.Count - 1 ? (Wrap ? 0 : index) : index + 1]);
     }
 
-    /// <summary>Move to the previous visible item, clamped at the first item.</summary>
+    /// <summary>
+    /// Move to the previous visible item. Without <see cref="Wrap"/> it clamps at
+    /// the first item; with it, the first item moves to the last.
+    /// </summary>
     public void MoveToPreviousVisible()
     {
         if (_disposed) return;
@@ -231,7 +245,21 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
             SetCurrent(_visible[0]);
             return;
         }
-        SetCurrent(_visible[Math.Max(index - 1, 0)]);
+        SetCurrent(_visible[index == 0 ? (Wrap ? _visible.Count - 1 : 0) : index - 1]);
+    }
+
+    /// <summary>Move to the first visible item, or to null when none is visible.</summary>
+    public void MoveToFirstVisible()
+    {
+        if (_disposed) return;
+        SetCurrent(_visible.Count == 0 ? null : _visible[0]);
+    }
+
+    /// <summary>Move to the last visible item, or to null when none is visible.</summary>
+    public void MoveToLastVisible()
+    {
+        if (_disposed) return;
+        SetCurrent(_visible.Count == 0 ? null : _visible[_visible.Count - 1]);
     }
 
     /// <summary>Computes the ordered visible projection.</summary>

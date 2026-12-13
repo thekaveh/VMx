@@ -1480,6 +1480,8 @@ declare class FilteredCompositeVM<VM extends ComponentVMBase> {
     get visibleCount(): number;
     get current(): VM | null;
     set current(value: VM | null);
+    get wrap(): boolean;
+    set wrap(value: boolean);
     get changed(): Observable<void>;
     get collectionChanged(): Observable<CollectionChangedEvent>;
     [Symbol.iterator](): Iterator<VM>;
@@ -1489,6 +1491,8 @@ declare class FilteredCompositeVM<VM extends ComponentVMBase> {
     setCurrent(item: VM | null): void;
     moveToNextVisible(): void;
     moveToPreviousVisible(): void;
+    moveToFirstVisible(): void;
+    moveToLastVisible(): void;
     protected orderedVisible(): VM[];
     protected _recompute(): void;
     dispose(): void;
