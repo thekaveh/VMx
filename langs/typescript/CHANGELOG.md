@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `FormVM.reset(initial)` replaces the model and the snapshot together, without persisting. The form has no dirty state afterwards, and its errors are the validation of `initial`. It publishes the notifications of `setModel` and no `FormRevertedMessage`. A reset that commits while an approval is in flight supersedes that approval's post-persist commit, which still settles and publishes `onApproved` (spec 20 §5.6, ADR-0332, #617, `FORM-047`..`FORM-050`).
+
 - `CompositeCommand`, `DecoratorCommand` and `ConfirmationDecoratorCommand` forward the blocked reason through `blockedReason()`. A decorator returns its inner command's reason. A composite returns null while a child can execute, and otherwise the first non-null child reason in child order. A disposed wrapper reports none (spec 04 §8.1 to §8.3, ADR-0331, #2552, `CMDD-021`, `CMDD-022`).
 
 - `RelayCommand`, `RelayCommandOf<T>` and `AsyncRelayCommand` take an optional blocked reason, set by the builders' `blockedReason(fn)` step. The function returns application text or `null`. A non-null reason makes `canExecute()` false, and `blockedReason()` returns the text (spec 04 §5.1, ADR-0330, #616, `CMD-027`, `CMD-028`). The optional `blockedReason` members on `ICommand` and `ICommandOf<T>` describe it. A command without the step is unchanged. A disposed or in-flight command reports no reason, and a reason function that throws is treated like a failing predicate.

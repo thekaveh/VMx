@@ -172,6 +172,12 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 - `ComponentVm::replace_model` and `ForwardingComponentVm::replace_model` set the model and
   return the model it replaced when the assignment took effect (#2513).
 
+- `FormVm::reset(initial)` replaces the model and the snapshot together, revalidates and
+  never persists, so a form whose target changes starts a new dirty baseline without being
+  rebuilt. It always commits, publishes the model message once and no `FormReverted`
+  message, and a reset that commits while an approval is in flight supersedes that
+  approval's post-persist commit (spec 3.30.0 §5.6, #617, `FORM-047` to `FORM-050`).
+
 ### Changed
 
 - Container membership checks use an identity index (#2503).

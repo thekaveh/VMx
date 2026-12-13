@@ -354,6 +354,7 @@ declare class FormVM<TM> {
     get errorsChanged(): Observable<Record<string, string>>;
     fieldError(field: string): string | undefined;
     setModel(model: TM): void;
+    reset(initial: TM): void;
     approveAsync(): Promise<void>;
     dispose(): void;
 }

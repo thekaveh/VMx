@@ -1,6 +1,6 @@
 # ADR 0087 — Add declarative FormVM reset after approval
 
-**Status:** Accepted (2026-07-10)
+**Status:** Accepted (2026-07-10; extended by ADR-0332)
 **Spec version:** introduced in 3.7.0
 
 ## 1. Context

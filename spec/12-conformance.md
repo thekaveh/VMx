@@ -6051,6 +6051,71 @@ set to `x`, so the form is dirty and invalid
 
 > Spec: `20-form-vm.md §8`, ADR-0290.
 
+### FORM-047 — Reset replaces the model and the snapshot without persisting
+
+**Given** a dirty, invalid `FormVM<TM>` with a validator that rejects model
+`bad`, a persister that counts its calls, `Model` set to `bad`, and observers
+that log each `ErrorsChanged`, `ApproveCommand.CanExecuteChanged`,
+`FormRevertedMessage` and model `PropertyChangedMessage`
+**When** `Reset(v)` is called with a valid model `v`
+**Then** `Model == v`, `Snapshot == v`, `IsDirty == false` and `Errors` is empty
+**And** the persister was not called
+**And** the log is `ErrorsChanged`, `CanExecuteChanged`, the model message, with
+no `FormRevertedMessage`
+**When** `Reset(v)` is called again
+**Then** the log gains one model message and no `ErrorsChanged` or
+`CanExecuteChanged`
+
+> Spec: `20-form-vm.md §5.6`, ADR-0332.
+
+### FORM-048 — Reset is failure-atomic and inert after disposal
+
+**Given** a `FormVM<TM>` with model `x`, and a validator that throws for model
+`v`, with observers that log each `ErrorsChanged`,
+`ApproveCommand.CanExecuteChanged` and model `PropertyChangedMessage`
+**When** `Reset(v)` is called
+**Then** the call throws the validator's failure
+**And** `Model == x`, `Snapshot` and `IsDirty` are unchanged, and the log is empty
+
+**Given** a `FormVM<TM>` that `Dispose()` has disposed, with the same observers
+**When** `Reset(v)` is called
+**Then** no callback runs, and nothing is published
+
+Swift callbacks cannot throw, so the Swift test covers the disposal clause only.
+
+> Spec: `20-form-vm.md §5.6`, ADR-0332.
+
+### FORM-049 — A reset during an in-flight approval supersedes the post-persist commit
+
+**Given** a non-strict `FormVM<TM>` with model `a` and a persister that blocks
+until the test releases it, and then succeeds, with `resetOnApproved` configured
+**And** the same form again without `resetOnApproved`
+**When** an approval of `a` is admitted and its persister blocks
+**And** `Reset(b)` commits while the persister is blocked
+**And** the persister is released and succeeds
+**Then** `Model == b` and `Snapshot == b`
+**And** `resetOnApproved` was not called
+**And** `OnApproved` delivered `a` exactly once
+**And** `ApproveCommand.CanExecute()` is `true`
+
+> Spec: `20-form-vm.md §5.1, §5.3 and §5.6`, ADR-0332.
+
+### FORM-050 — A reset from the post-persist commit is queued
+
+**Given** a `FormVM<TM>` with model `a`, a persister that succeeds, and
+`resetOnApproved` that calls `Reset(c)` and returns `c`
+**And** an `OnApproved` observer that reads `Model` and `Snapshot`
+**When** an approval of `a` succeeds
+**Then** the observer reads `Model == c` and `Snapshot == c`
+**And** after `OnApproved` returns, `Model == c` and `Snapshot == c`
+
+**Given** a `FormVM<TM>` with model `a`, a persister that succeeds, and an
+`OnApproved` subscriber that calls `Reset(d)` and then reads `Model`
+**When** an approval of `a` succeeds
+**Then** the subscriber reads `Model == d` before `OnApproved` returns
+
+> Spec: `20-form-vm.md §5.3 and §5.6`, ADR-0332.
+
 ## 28. DISC — DiscriminatorVM (chapter 22) — spec v3.1 and v3.23
 
 ### DISC-001 — Initial active key and `IsActive`

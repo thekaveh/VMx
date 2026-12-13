@@ -18,6 +18,9 @@ pub(super) enum QueuedUpdate<M> {
     /// The revalidation of a validator registration whose wait was refused.
     /// The validator is already registered; only its revalidation waits.
     Revalidate,
+    /// A `reset` that was queued or refused. It replays with the model it was
+    /// called with, and prepares its snapshot again (spec/20 §5.6).
+    Reset(M),
 }
 
 /// A form's publication state (spec/20 §5.3 and §5.5, ADR-0174, ADR-0176).
@@ -613,16 +616,25 @@ impl<M> Default for Step<M> {
 /// persister, reset, or snapshotter.
 pub(super) struct ApprovalFlight {
     in_flight: Arc<AtomicBool>,
+    /// The form's reset count at admission. A reset that commits later
+    /// supersedes this approval's post-persist commit (spec/20 §5.6).
+    resets: u64,
 }
 
 impl ApprovalFlight {
-    pub(super) fn admit(in_flight: &Arc<AtomicBool>) -> Option<Self> {
+    pub(super) fn admit(in_flight: &Arc<AtomicBool>, resets: u64) -> Option<Self> {
         in_flight
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .ok()
             .map(|_| Self {
                 in_flight: Arc::clone(in_flight),
+                resets,
             })
+    }
+
+    /// The form's reset count when this approval was admitted.
+    pub(super) fn admitted_resets(&self) -> u64 {
+        self.resets
     }
 }
 
@@ -699,6 +711,9 @@ impl Drop for UpdateGuard<'_> {
 /// of it is committed (spec/20 §5.4, ADR-0144).
 pub(super) struct PreparedUpdate<M> {
     pub(super) model: M,
+    /// The snapshot that a reset installs with its model. `None` keeps the
+    /// snapshot (spec/20 §5.6).
+    pub(super) snapshot: Option<M>,
     pub(super) errors: BTreeMap<String, String>,
     /// Whether the update changes `is_valid`, or `is_dirty` in strict mode
     /// (spec/20 §5.2, ADR-0196).

@@ -57,11 +57,21 @@ interface PreparedUpdate<TM> {
 }
 
 /**
+ * A prepared reset (§5.6): the live model and the new snapshot, each an
+ * independent copy of the initial model, with the validation of the live
+ * model. The dirty state is computed in strict mode only.
+ */
+interface PreparedReset<TM> extends PreparedUpdate<TM> {
+  readonly snapshot: TM;
+}
+
+/**
  * An update queued during an approval's pre-publication window (§5.3): set a
- * model, or deny. It replays as a new call after `onApproved`.
+ * model, reset, or deny. It replays as a new call after `onApproved`.
  */
 type QueuedUpdate<TM> =
   | { readonly kind: "set"; readonly model: TM }
+  | { readonly kind: "reset"; readonly initial: TM }
   | { readonly kind: "deny" };
 
 /**
@@ -165,11 +175,15 @@ export class FormVM<TM> {
   // when it settles. Disposal leaves it set; a disposed form is inert anyway.
   #approvalInFlight = false;
   // The approval's pre-publication window (§5.3): open from the start of the
-  // post-persist commit until onApproved delivery starts. A setModel or deny
-  // made inside it is prepared, then queued in #queuedUpdates, and replays
+  // post-persist commit until onApproved delivery starts. A setModel, reset or
+  // deny made inside it is prepared, then queued in #queuedUpdates, and replays
   // after onApproved.
   #approvalPrePublishing = false;
   #queuedUpdates: QueuedUpdate<TM>[] = [];
+  // Reset commits (§5.6): advanced by each committed reset. An approval
+  // captures it at admission; a different value at its commit means a reset
+  // superseded the post-persist commit.
+  #resetCount = 0;
   // Update generation (§5.4): advanced by every committed state change (an
   // assignment, a revert, or an approval snapshot advance or reset) and by
   // every update queued during approval publication (§5.3). A preparation that
@@ -399,6 +413,55 @@ export class FormVM<TM> {
     own.afterScope.push(() => this.#hub.send(message));
   }
 
+  /**
+   * Replaces the model and the snapshot together with `initial`, without
+   * persisting (§5.6). The form then has no dirty state, and its errors are the
+   * validation of `initial`. It publishes the notifications of a `setModel`,
+   * and no `FormRevertedMessage`. A disposed form ignores the call. A null
+   * `initial` throws.
+   *
+   * A reset is an update: it is failure-atomic, it commits even when `initial`
+   * equals the current model, and the calls it may make from a callback follow
+   * the rules of {@link setModel} (§5.3, §5.4). A reset that commits while an
+   * approval is in flight supersedes that approval's post-persist commit. The
+   * approval still settles and publishes `onApproved` for the value it saved,
+   * but it does not call `resetOnApproved` and does not advance the snapshot
+   * (§5.1, §5.6).
+   */
+  reset(initial: TM): void {
+    if (this.#disposed) return;
+    if (initial === null || initial === undefined) {
+      throw new Error("initial must not be null or undefined");
+    }
+    this.#runUpdate((own) => this.#applyReset(initial, own));
+  }
+
+  #applyReset(initial: TM, own: Notices): void {
+    // Preparation: every consumer callback runs before any commit (§5.6 rule 2).
+    const generation = this.#generation;
+    const update = this.#prepareReset(initial);
+    if (this.#approvalPrePublishing) {
+      // §5.3: prepared at call time, committed when it replays.
+      this.#enqueue(generation, { kind: "reset", initial });
+      return;
+    }
+    if (this.#isStale(generation)) return;
+
+    // Commit in one step, then queue the notifications; no consumer callback
+    // runs between. The order is the §5.2 order of any other update, not the
+    // deny order of §8, and no FormRevertedMessage is sent (§5.6 rule 5).
+    const errorsChanged = this.#commitReset(update);
+    if (errorsChanged) {
+      const errors = { ...update.errors };
+      own.errors.push(() => this.#errorsChanged.next(errors));
+    }
+    if (this.#approveStateChanged(update)) {
+      own.afterScope.push(() => this.#canExecuteTrigger.next());
+    }
+    const message = PropertyChangedMessage.create(this, "FormVM", "model");
+    own.afterScope.push(() => this.#hub.send(message));
+  }
+
   // ── Async core ─────────────────────────────────────────────────────────────
 
   /**
@@ -407,10 +470,11 @@ export class FormVM<TM> {
    * Only one approval runs at a time: a call made while another is in flight
    * returns without persisting, mutating, throwing, or emitting (§5.3).
    *
-   * A `setModel` or deny queued during the post-persist commit or settlement
-   * replays after `onApproved` (or after a failed commit's settlement). If a
-   * replay throws, the later ones still run, and the first replay failure is
-   * thrown here after the last one, unless the approval already failed.
+   * A `setModel`, `reset` or deny queued during the post-persist commit or
+   * settlement replays after `onApproved` (or after a failed commit's
+   * settlement). If a replay throws, the later ones still run, and the first
+   * replay failure is thrown here after the last one, unless the approval
+   * already failed.
    *
    * A call made from a preparation callback of a `setModel` or deny, or from
    * an `errorsChanged` observer of one, is admitted at once. Its
@@ -433,13 +497,14 @@ export class FormVM<TM> {
     // persister call, then announce the disabled command once.
     this.#approvalInFlight = true;
     const current = this.#model;
+    const admittedResets = this.#resetCount;
     if (this.#isNested()) {
       // §5.4: the outermost update sends the admission notification, then
       // calls the persister after the rest of its queue.
       await new Promise<void>((resolve, reject) => {
         const start: ApprovalStart = {
           run: () => {
-            void this.#runAdmitted(current).then(resolve, reject);
+            void this.#runAdmitted(current, admittedResets).then(resolve, reject);
           },
           release: () => {
             this.#releaseNestedApproval(start);
@@ -459,7 +524,7 @@ export class FormVM<TM> {
       return;
     }
     this.#raiseApproveCanExecuteChanged();
-    await this.#runAdmitted(current);
+    await this.#runAdmitted(current, admittedResets);
   }
 
   /**
@@ -483,7 +548,7 @@ export class FormVM<TM> {
    * A form disposed since admission, by an admission observer or before a
    * nested approval's start, never calls the persister (§10).
    */
-  async #runAdmitted(current: TM): Promise<void> {
+  async #runAdmitted(current: TM, admittedResets: number): Promise<void> {
     if (this.#disposed) return;
 
     try {
@@ -505,13 +570,13 @@ export class FormVM<TM> {
     if (this.#disposed) return;
 
     // §5.3: the pre-publication window opens with the post-persist commit, so a
-    // setModel or deny from the reset, the snapshotter, a validator, or a
+    // setModel, reset or deny from the reset, the snapshotter, a validator, or a
     // settlement observer is queued.
     this.#approvalPrePublishing = true;
     this.#beginSyncOperation();
     let failure: { readonly error: unknown } | undefined;
     try {
-      this.#commitAndPublishApproval(current);
+      this.#commitAndPublishApproval(current, admittedResets);
     } catch (error: unknown) {
       failure = { error };
     } finally {
@@ -532,30 +597,35 @@ export class FormVM<TM> {
    * Runs inside the pre-publication window and closes it before `onApproved`
    * delivery, or before a failed settlement's notification.
    */
-  #commitAndPublishApproval(current: TM): void {
+  #commitAndPublishApproval(current: TM, admittedResets: number): void {
     // Success: atomically install the configured reset state, or preserve the
-    // legacy snapshot-advance behavior when no reset is configured.
+    // legacy snapshot-advance behavior when no reset is configured. A reset
+    // that committed since admission supersedes both (§5.6 rule 7), and the
+    // state it left stands. Reset calls made inside this synchronous commit are
+    // queued (§5.3), so none can commit between this check and the install.
     let errorsChanged = false;
     try {
-      if (this.#resetOnApproved !== null) {
-        // Prepare callback output, two independent values, and validation
-        // before committing any local field. A failure therefore leaves
-        // state intact.
-        const reset = this.#resetOnApproved(current);
-        const nextModel = this.#takeSnapshot(reset, "approve reset model");
-        const nextSnapshot = this.#takeSnapshot(reset, "approve reset snapshot");
-        const nextErrors = this.#validate(nextModel);
+      if (this.#resetCount === admittedResets) {
+        if (this.#resetOnApproved !== null) {
+          // Prepare callback output, two independent values, and validation
+          // before committing any local field. A failure therefore leaves
+          // state intact.
+          const reset = this.#resetOnApproved(current);
+          const nextModel = this.#takeSnapshot(reset, "approve reset model");
+          const nextSnapshot = this.#takeSnapshot(reset, "approve reset snapshot");
+          const nextErrors = this.#validate(nextModel);
 
-        this.#model = nextModel;
-        this.#snapshot = nextSnapshot;
-        this.#generation += 1;
-        if (!sameErrors(nextErrors, this.#errors)) {
-          this.#errors = nextErrors;
-          errorsChanged = true;
+          this.#model = nextModel;
+          this.#snapshot = nextSnapshot;
+          this.#generation += 1;
+          if (!sameErrors(nextErrors, this.#errors)) {
+            this.#errors = nextErrors;
+            errorsChanged = true;
+          }
+        } else {
+          this.#snapshot = this.#takeSnapshot(current, "approve snapshot advance");
+          this.#generation += 1;
         }
-      } else {
-        this.#snapshot = this.#takeSnapshot(current, "approve snapshot advance");
-        this.#generation += 1;
       }
     } catch (error: unknown) {
       // A failed reset or snapshot advance commits nothing and settles the
@@ -609,6 +679,8 @@ export class FormVM<TM> {
       try {
         if (update.kind === "set") {
           this.setModel(update.model);
+        } else if (update.kind === "reset") {
+          this.reset(update.initial);
         } else {
           this.#deny();
         }
@@ -802,6 +874,34 @@ export class FormVM<TM> {
     const errors = this.#validate(model);
     const isDirty = this.#strict && !this.#equals(model, this.#snapshot);
     return { model, errors, wasDirty, wasValid, isDirty };
+  }
+
+  /**
+   * Prepares a reset to `initial` (§5.6 rule 2): the live model and the new
+   * snapshot are two independent copies of `initial`, and the validators run on
+   * the live model. In strict mode the dirty state before and after the reset
+   * is computed. Nothing in the form changes.
+   */
+  #prepareReset(initial: TM): PreparedReset<TM> {
+    const model = this.#takeSnapshot(initial, "reset model");
+    const snapshot = this.#takeSnapshot(initial, "reset snapshot");
+    const wasDirty = this.#strict && !this.#equals(this.#model, this.#snapshot);
+    const wasValid = this.isValid;
+    const errors = this.#validate(model);
+    const isDirty = this.#strict && !this.#equals(model, snapshot);
+    return { model, snapshot, errors, wasDirty, wasValid, isDirty };
+  }
+
+  /**
+   * Installs a prepared reset: the snapshot, then the model and error map in
+   * one step (§5.6 rule 4). Advances the reset count, which supersedes an
+   * in-flight approval's post-persist commit. Returns true when the effective
+   * error map changed.
+   */
+  #commitReset(update: PreparedReset<TM>): boolean {
+    this.#snapshot = update.snapshot;
+    this.#resetCount += 1;
+    return this.#commit(update);
   }
 
   /**

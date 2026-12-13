@@ -235,6 +235,10 @@ pub struct FormVm<M: Clone + PartialEq + Send + 'static> {
     /// approval that saw it move while it validated its reset model
     /// validates again (#1046).
     revalidations: Arc<AtomicU64>,
+    /// Counts the reset commits (spec/20 §5.6). An approval records the count
+    /// at admission, and a reset that commits after it supersedes that
+    /// approval's post-persist commit.
+    reset_count: Arc<AtomicU64>,
     /// Odd while an approval commit replaces the snapshot, and for a reset
     /// also the model, under separate mutexes. `is_dirty` reads a pair that no
     /// such commit overlapped (#1073). No user code runs while it is odd.
@@ -291,6 +295,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             nested: Arc::new(Mutex::new(NestedUpdates::new())),
             commit_generation: Arc::new(AtomicU64::new(0)),
             revalidations: Arc::new(AtomicU64::new(0)),
+            reset_count: Arc::new(AtomicU64::new(0)),
             pair_version: Arc::new(AtomicU64::new(0)),
             disposed: Arc::new(Mutex::new(false)),
             hub,
@@ -507,6 +512,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             model,
             errors,
             approve_gate_changed,
+            ..
         } = self.prepare_update(Some(live), None, model);
         let guard = self.update_lock.acquire();
         let model = match self.place_prepared(base, QueuedUpdate::Assign(model), refused_by, true) {
@@ -525,13 +531,126 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             drop(guard);
             return Step::default();
         }
-        let changed_errors = self.commit_update(model, errors);
+        let changed_errors = self.commit_update(model, None, errors);
         let step = self.committed(
             changed_errors,
             vec![Notice::Eligibility(approve_gate_changed), Notice::Model],
         );
         drop(guard);
         step
+    }
+
+    /// Replaces the model and the snapshot with `initial`, revalidates, and
+    /// publishes the resulting changes. Nothing is persisted.
+    ///
+    /// A reset is a model update like [`set_model`](Self::set_model): it
+    /// prepares before it commits, and it runs the same admission, queueing and
+    /// notification rules. It always commits, also when `initial` equals the
+    /// current model, because it sets the dirty baseline. After it, `model()`
+    /// and `snapshot()` both return `initial`, and
+    /// [`is_dirty`](Self::is_dirty) is `false`. The form publishes
+    /// `errors_changed` when the effective errors change, then the approve
+    /// command's eligibility change once when `is_valid` or, in strict mode,
+    /// `is_dirty` changed, then the `"model"` hub message. It publishes no
+    /// `FormReverted` message.
+    ///
+    /// A reset that commits while an approval is in flight supersedes that
+    /// approval's post-persist commit: the approval does not run
+    /// `reset_on_approved` and does not advance the snapshot. It still settles
+    /// and publishes its approved model. A reset queued during an approval's
+    /// publication replays after the approval subscribers have run, so it
+    /// does not supersede that approval.
+    ///
+    /// A panic in a validator unwinds with the form unchanged and nothing
+    /// published. A call after [`dispose`](Self::dispose) does nothing.
+    ///
+    /// ```
+    /// use vmx::FormVm;
+    ///
+    /// let form = FormVm::builder()
+    ///     .initial(1)
+    ///     .persister(|_| Ok(()))
+    ///     .validator("value", |model: &i32| (*model < 0).then(|| "negative".to_string()))
+    ///     .build()
+    ///     .unwrap();
+    /// form.set_model(2);
+    ///
+    /// form.reset(-3);
+    /// assert_eq!(form.model(), -3);
+    /// assert_eq!(form.snapshot(), -3);
+    /// assert!(!form.is_dirty());
+    /// assert_eq!(form.field_error("value").as_deref(), Some("negative"));
+    /// ```
+    pub fn reset(&self, initial: M) {
+        if *lock(&self.disposed) {
+            return;
+        }
+        let Some(refused_by) = self.begin_update(true) else {
+            return;
+        };
+        self.run_update(|| self.reset_to(initial, refused_by));
+    }
+
+    /// Prepares a `reset` with no lock held, then places or commits it under
+    /// the update lock, and returns its notifications.
+    fn reset_to(&self, initial: M, refused_by: Option<ThreadId>) -> Step<M> {
+        let base = self.preparation_base();
+        let prepared = self.prepare_reset(&initial);
+        let guard = self.update_lock.acquire();
+        let initial =
+            match self.place_prepared(base, QueuedUpdate::Reset(initial), refused_by, true) {
+                Placement::Commit(QueuedUpdate::Reset(initial)) => initial,
+                Placement::Retry(retry) => {
+                    return Step {
+                        retry: Some(retry),
+                        discarded: Some(prepared),
+                        ..Step::default()
+                    }
+                }
+                _ => {
+                    return Step {
+                        discarded: Some(prepared),
+                        ..Step::default()
+                    }
+                }
+            };
+        let PreparedUpdate {
+            model,
+            snapshot,
+            errors,
+            approve_gate_changed,
+        } = prepared;
+        let changed_errors = self.commit_update(model, snapshot, errors);
+        let step = self.committed(
+            changed_errors,
+            vec![Notice::Eligibility(approve_gate_changed), Notice::Model],
+        );
+        // The placed `initial` is dropped after the update lock is released.
+        drop(guard);
+        drop(initial);
+        step
+    }
+
+    /// Computes the state that a reset to `initial` installs, without changing
+    /// the form (spec/20 §5.6): the live model and the new snapshot, which are
+    /// two snapshotter copies of `initial`, the validation result of the live
+    /// model, and in strict mode the previous and the next dirty state. No
+    /// lock is held while the callbacks run.
+    fn prepare_reset(&self, initial: &M) -> PreparedUpdate<M> {
+        let model = (self.snapshotter)(initial);
+        let snapshot = (self.snapshotter)(initial);
+        let strict = *lock(&self.strict);
+        let was_valid = self.is_valid();
+        let was_dirty = strict.then(|| self.model() != self.snapshot());
+        let errors = self.validation_errors_for(&model);
+        let is_dirty = strict.then(|| model != snapshot);
+        let approve_gate_changed = was_valid != errors.is_empty() || was_dirty != is_dirty;
+        PreparedUpdate {
+            model,
+            snapshot: Some(snapshot),
+            errors,
+            approve_gate_changed,
+        }
     }
 
     /// The notifications of a committed update: `errors_changed` in a scope
@@ -596,6 +715,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             Some(QueuedUpdate::Assign(model)) => self.set_model(model),
             Some(QueuedUpdate::Revert) => self.revert(),
             Some(QueuedUpdate::Revalidate) => self.revalidate(),
+            Some(QueuedUpdate::Reset(model)) => self.reset(model),
             None => {}
         }
         if let Some(payload) = notified {
@@ -966,9 +1086,10 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         // No lock is held while the persister runs. A panic is caught only to
         // settle the approval before it resumes. The pre-publication window
         // opens when the post-persist commit starts (spec/20 §5.3).
+        let admitted_resets = flight.admitted_resets();
         let mut window = None;
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            self.persist_and_commit(&model, &mut window)
+            self.persist_and_commit(&model, &mut window, admitted_resets)
         }));
         match outcome {
             Ok(Ok(Some(changed_errors))) => {
@@ -1024,7 +1145,8 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             if *lock(&self.disposed) || !self.is_valid() {
                 return None;
             }
-            let flight = ApprovalFlight::admit(&self.approval_in_flight)?;
+            let resets = self.reset_count.load(Ordering::SeqCst);
+            let flight = ApprovalFlight::admit(&self.approval_in_flight, resets)?;
             let (flight, model) = self.queue_nested_approval(flight, self.model())?;
             let delivery = Delivery::begin(&self.publication, &self.disposed)?;
             (flight, model, delivery)
@@ -1051,26 +1173,46 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// window in `window`, so an update made by the reset callback, the
     /// snapshotter, or a validator is queued (spec/20 §5.3, ADR-0174). A
     /// commit opens the settlement scope in `window`.
+    ///
+    /// A reset that committed after the admission (`admitted_resets` is the
+    /// count then) supersedes the commit (spec/20 §5.6). This checks the count
+    /// before it runs `reset_on_approved` or the snapshotter, and
+    /// [`commit_approval`](Self::commit_approval) checks it again under the
+    /// update lock.
     fn persist_and_commit(
         &self,
         model: &M,
         window: &mut Option<Publication<M>>,
+        admitted_resets: u64,
     ) -> VmxResult<Option<Option<BTreeMap<String, String>>>> {
         (self.persister)(model)?;
         if *lock(&self.disposed) {
             return Ok(None);
         }
         let window = window.insert(Publication::enter(&self.publication, Some(true)));
-        let committed = if let Some(reset_on_approved) = &self.reset_on_approved {
+        let superseded = self.reset_count.load(Ordering::SeqCst) != admitted_resets;
+        let committed = if superseded {
+            self.commit_approval(None, None, admitted_resets, window)
+        } else if let Some(reset_on_approved) = &self.reset_on_approved {
             // Prepare the complete transition before mutating local state. The
             // callback or either snapshot operation may fail/panic without a
             // partial assignment. The commit validates the reset model.
             let reset = reset_on_approved(model)?;
             let next_model = (self.snapshotter)(&reset);
             let next_snapshot = (self.snapshotter)(&reset);
-            self.commit_approval(next_snapshot, Some(next_model), window)
+            self.commit_approval(
+                Some(next_snapshot),
+                Some(next_model),
+                admitted_resets,
+                window,
+            )
         } else {
-            self.commit_approval((self.snapshotter)(model), None, window)
+            self.commit_approval(
+                Some((self.snapshotter)(model)),
+                None,
+                admitted_resets,
+                window,
+            )
         };
         Ok(committed)
     }
@@ -1079,9 +1221,10 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// reset model, which it validates first.
     ///
     /// The commit is authoritative over edits made during the approval
-    /// (spec/20 §5.1) and yields only to disposal. The reset model's
-    /// validators run with no lock held, so another thread's `set_model` or
-    /// `revert` meanwhile commits at once, and the reset then overwrites it
+    /// (spec/20 §5.1) and yields only to disposal and to a superseding reset.
+    /// The reset model's validators run with no lock held, so another thread's
+    /// `set_model` or `revert` meanwhile commits at once, and the reset then
+    /// overwrites it
     /// (§5.3, ADR-0215). Before settlement step 1, this step waits until no
     /// other thread holds a publication scope (§5.5). When that wait would
     /// close a wait-for cycle, it commits at once, and two threads then hold
@@ -1089,12 +1232,18 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// outcome is published, so synchronous observers cannot see a reset
     /// model paired with the previous snapshot or errors. A commit opens the
     /// settlement scope in `window` before it releases the update lock.
+    ///
+    /// A `None` snapshot, or a `reset` count that moved since `admitted_resets`,
+    /// means a reset superseded the commit (spec/20 §5.6). Then nothing is
+    /// installed, the settlement scope still opens, and the call returns
+    /// `Some(None)`, so the approval still settles.
     /// Returns the committed error map when the effective errors changed, and
     /// `None` when disposal suppressed the commit.
     fn commit_approval(
         &self,
-        snapshot: M,
+        snapshot: Option<M>,
         reset: Option<M>,
+        admitted_resets: u64,
         window: &mut Publication<M>,
     ) -> Option<Option<BTreeMap<String, String>>> {
         // The reset model is validated before any field changes (#1046). A
@@ -1122,6 +1271,20 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             }
             drop(serialized);
             validated = None;
+        };
+        // Settlement step 1 checks the supersession again under the lock, so a
+        // reset that committed while the validators ran wins (spec/20 §5.6).
+        // The superseded values are dropped after the lock is released.
+        let snapshot = match snapshot {
+            Some(snapshot) if self.reset_count.load(Ordering::SeqCst) == admitted_resets => {
+                snapshot
+            }
+            stale => {
+                window.open_scope();
+                drop(serialized);
+                drop((stale, reset));
+                return Some(None);
+            }
         };
         let reset = reset.zip(validated.map(|(_, errors)| errors));
         self.note_commit();
@@ -1260,6 +1423,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
                 QueuedUpdate::Assign(model) => self.set_model(model),
                 QueuedUpdate::Revert => self.revert(),
                 QueuedUpdate::Revalidate => self.revalidate(),
+                QueuedUpdate::Reset(model) => self.reset(model),
             }));
             if let Err(payload) = replayed {
                 if first_panic.is_none() {
@@ -1329,7 +1493,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             }
         }
         let approve_gate_changed = update.approve_gate_changed;
-        let changed_errors = self.commit_update(update.model, update.errors);
+        let changed_errors = self.commit_update(update.model, None, update.errors);
         let step = self.committed(
             changed_errors,
             vec![
@@ -2024,24 +2188,39 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         let approve_gate_changed = was_valid != errors.is_empty() || was_dirty != is_dirty;
         PreparedUpdate {
             model,
+            snapshot: None,
             errors,
             approve_gate_changed,
         }
     }
 
-    /// Commits a placed preparation in one step: the model and its errors.
-    /// The caller holds the update lock and placed the update.
+    /// Commits a placed preparation in one step: the model and its errors,
+    /// and for a reset also its snapshot (spec/20 §5.6). The caller holds the
+    /// update lock and placed the update.
     ///
     /// Returns the committed error map when the effective errors changed.
     fn commit_update(
         &self,
         model: M,
+        snapshot: Option<M>,
         errors: BTreeMap<String, String>,
     ) -> Option<BTreeMap<String, String>> {
         self.note_commit();
+        let resetting = snapshot.is_some();
+        // The odd pair version covers both writes of a reset, for `is_dirty`
+        // (#1073).
+        if resetting {
+            self.pair_version.fetch_add(1, Ordering::SeqCst);
+        }
+        let replaced_snapshot =
+            snapshot.map(|snapshot| std::mem::replace(&mut *lock(&self.snapshot), snapshot));
         // The replaced model is dropped after the model mutex is released.
         let (changed_errors, replaced) = self.install(model, errors);
-        drop(replaced);
+        if resetting {
+            self.pair_version.fetch_add(1, Ordering::SeqCst);
+            self.reset_count.fetch_add(1, Ordering::SeqCst);
+        }
+        drop((replaced_snapshot, replaced));
         // The generation moves after the install, so a preparation that reads
         // the new generation also reads the new model and errors. A
         // preparation that reads the old generation runs again (spec/20 §5.4).
@@ -2334,6 +2513,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVmBuilder<M> {
             nested: Arc::new(Mutex::new(NestedUpdates::new())),
             commit_generation: Arc::new(AtomicU64::new(0)),
             revalidations: Arc::new(AtomicU64::new(0)),
+            reset_count: Arc::new(AtomicU64::new(0)),
             pair_version: Arc::new(AtomicU64::new(0)),
             disposed: Arc::new(Mutex::new(false)),
             hub: self.hub,

@@ -1148,3 +1148,5 @@ v3.30.0 also adds the fluent helper `WithParameter` (ADR-0329, #1842, `CMD-026`)
 v3.30.0 also adds a blocked reason beside `CanExecute` for relay and async commands (ADR-0330, #616, `CMD-027`..`CMD-028`).
 
 v3.30.0 also makes the command wrappers forward the blocked reason (ADR-0331, #616, `CMDD-021`..`CMDD-022`).
+
+v3.30.0 also adds `FormVM` reset, which replaces the model and the snapshot without persisting (ADR-0332, #617, `FORM-047`..`FORM-050`).
