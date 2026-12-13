@@ -724,6 +724,9 @@ const visible = new FilteredCompositeVM(tabs, {
 });
 ```
 
+Map Home and End to `moveToFirstVisible()` and `moveToLastVisible()`. Set
+`wrap` to `true` for a menu whose arrows wrap at the ends.
+
 The view can also order its visible items. Each flavor takes an optional comparer
 at construction (Rust sets it after `new`) and through a setter: `SetComparer` in
 C#, `set_key` in Python, `setComparer` in TypeScript, `setOrder` in Swift and
