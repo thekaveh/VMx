@@ -1539,6 +1539,180 @@ public sealed class AsyncResourceVMConformanceTests
         commandErrors.Should().BeEmpty();
     }
 
+    [Fact, Trait("Conformance", "ARES-018")]
+    public async Task ARES_018_Seeded_VM_Starts_Ready_Without_Loading()
+    {
+        using var hub = new MessageHub();
+        var recorded = new List<string?>();
+        using var subscription = hub.Messages
+            .OfType<IPropertyChangedMessage<IComponentVM>>()
+            .Subscribe(message => recorded.Add(message.PropertyName));
+        var calls = 0;
+        var next = NewSource<int>();
+        var vm = new AsyncResourceVM<int>(
+            "seeded",
+            5,
+            _ =>
+            {
+                calls++;
+                return next.Task;
+            },
+            hub,
+            new TestDispatcher());
+
+        recorded.Should().BeEmpty("construction publishes no notification");
+        calls.Should().Be(0);
+        vm.State.Status.Should().Be(AsyncResourceStatus.Ready);
+        vm.State.HasValue.Should().BeTrue();
+        vm.State.Value.Should().Be(5);
+        vm.State.Error.Should().BeNull();
+        vm.LoadCommand.CanExecute(null).Should().BeFalse();
+        vm.ReloadCommand.CanExecute(null).Should().BeTrue();
+        vm.CancelCommand.CanExecute(null).Should().BeFalse();
+
+        await vm.LoadAsync();
+        await vm.EnsureLoadedAsync();
+        vm.Cancel();
+        calls.Should().Be(0, "load, ensureLoaded and cancel start nothing from Ready");
+        recorded.Should().BeEmpty();
+        vm.State.Value.Should().Be(5);
+
+        var reload = vm.ReloadAsync();
+        vm.State.Status.Should().Be(AsyncResourceStatus.Loading);
+        calls.Should().Be(1);
+        next.SetResult(9);
+        await reload;
+        vm.State.Status.Should().Be(AsyncResourceStatus.Ready);
+        vm.State.Value.Should().Be(9, "the first new value comes from a reload");
+
+        var refreshed = new AsyncResourceVM<int>(
+            "refreshed", 5, _ => Task.FromResult(6), hub, new TestDispatcher());
+        await refreshed.EnsureLoadedAsync();
+        refreshed.State.Value.Should().Be(5, "ensureLoaded starts no load from Ready");
+        await refreshed.RefreshAsync();
+        refreshed.State.Status.Should().Be(AsyncResourceStatus.Ready);
+        refreshed.State.Value.Should().Be(6, "refresh reloads a seeded VM");
+
+        var nullable = new AsyncResourceVM<string?>(
+            "nullable", null, _ => Task.FromResult<string?>("loaded"), hub, new TestDispatcher());
+        nullable.State.Status.Should().Be(AsyncResourceStatus.Ready);
+        nullable.State.HasValue.Should().BeTrue();
+        nullable.State.Value.Should().BeNull("a null seed is a legal accepted value when T admits it");
+        nullable.LoadCommand.CanExecute(null).Should().BeFalse();
+    }
+
+    [Fact, Trait("Conformance", "ARES-019")]
+    public async Task ARES_019_Seed_Is_An_Accepted_Value_For_Retention_And_Cleanup()
+    {
+        using var hub = new MessageHub();
+
+        // DiscardPrevious: the reload cleans the seed once at reload start, while the
+        // state is value-less Loading. A cancel then restores Idle without a second cleanup.
+        AsyncResourceVM<int>? discarding = null;
+        var discardCleaned = new List<int>();
+        var discardStates = new List<(AsyncResourceStatus Status, bool HasValue)>();
+        var discardSource = NewSource<int>();
+        discarding = new AsyncResourceVM<int>(
+            "discard",
+            7,
+            _ => discardSource.Task,
+            hub,
+            new TestDispatcher(),
+            cleanupValue: value =>
+            {
+                discardCleaned.Add(value);
+                var state = discarding!.State;
+                discardStates.Add((state.Status, state.HasValue));
+            });
+        var discardReload = discarding.ReloadAsync();
+        discardCleaned.Should().Equal(7);
+        discardStates.Should().Equal((AsyncResourceStatus.Loading, false));
+        discarding.State.Status.Should().Be(AsyncResourceStatus.Loading);
+        discarding.Cancel();
+        await discardReload;
+        discarding.State.Status.Should().Be(AsyncResourceStatus.Idle);
+        discarding.Dispose();
+        discardCleaned.Should().Equal(7);
+
+        // RetainPrevious: Loading carries the seed. A cancel restores Ready(seed) without
+        // cleanup, a failure keeps it in Error, and reset releases it once.
+        AsyncResourceVM<int>? retaining = null;
+        var retainCleaned = new List<int>();
+        var retainSource = NewSource<int>();
+        retaining = new AsyncResourceVM<int>(
+            "retain",
+            8,
+            _ => retainSource.Task,
+            hub,
+            new TestDispatcher(),
+            retention: AsyncResourceRetention.RetainPrevious,
+            cleanupValue: retainCleaned.Add);
+        var cancelled = retaining.ReloadAsync();
+        retaining.State.Status.Should().Be(AsyncResourceStatus.Loading);
+        retaining.State.HasValue.Should().BeTrue();
+        retaining.State.Value.Should().Be(8);
+        retaining.Cancel();
+        await cancelled;
+        retaining.State.Status.Should().Be(AsyncResourceStatus.Ready);
+        retaining.State.Value.Should().Be(8);
+        retainCleaned.Should().BeEmpty("a cancel restores the seed without cleanup");
+
+        retainSource = NewSource<int>();
+        var failed = retaining.ReloadAsync();
+        retainSource.SetException(new InvalidOperationException("load failed"));
+        await failed;
+        retaining.State.Status.Should().Be(AsyncResourceStatus.Error);
+        retaining.State.HasValue.Should().BeTrue();
+        retaining.State.Value.Should().Be(8);
+        retaining.State.Error.Should().NotBeNull();
+        retainCleaned.Should().BeEmpty("a failure keeps the seed in Error without cleanup");
+
+        retaining.Reset();
+        retaining.Reset();
+        retaining.Dispose();
+        retainCleaned.Should().Equal(8);
+
+        // RetainPrevious: a replacing success cleans the seed once; disposal cleans the new value once.
+        var replaced = new List<int>();
+        var replacing = new AsyncResourceVM<int>(
+            "replace",
+            10,
+            _ => Task.FromResult(11),
+            hub,
+            new TestDispatcher(),
+            retention: AsyncResourceRetention.RetainPrevious,
+            cleanupValue: replaced.Add);
+        await replacing.ReloadAsync();
+        replaced.Should().Equal(10);
+        replacing.State.Value.Should().Be(11);
+        replacing.Dispose();
+        replacing.Dispose();
+        replaced.Should().Equal(10, 11);
+
+        // Disposal and reset each clean a seeded value once, however many times they run.
+        var disposed = new List<int>();
+        var disposing = new AsyncResourceVM<int>(
+            "dispose", 12, _ => Task.FromResult(0), hub, new TestDispatcher(), cleanupValue: disposed.Add);
+        disposing.Dispose();
+        disposing.Dispose();
+        disposed.Should().Equal(12);
+
+        var resetCleaned = new List<int>();
+        var resetting = new AsyncResourceVM<int>(
+            "reset", 13, _ => Task.FromResult(0), hub, new TestDispatcher(), cleanupValue: resetCleaned.Add);
+        resetting.Reset();
+        resetting.Reset();
+        resetting.Dispose();
+        resetCleaned.Should().Equal(13);
+
+        // If construction throws, no value was transferred and VMx cleans nothing.
+        var thrown = new List<int>();
+        Action construct = () => _ = new AsyncResourceVM<int>(
+            "throws", 14, null!, hub, new TestDispatcher(), cleanupValue: thrown.Add);
+        construct.Should().Throw<ArgumentNullException>();
+        thrown.Should().BeEmpty("the seed is owned only once construction returns");
+    }
+
     private static List<AsyncResourceStatus> RecordStatuses(AsyncResourceVM<int> vm)
     {
         var statuses = new List<AsyncResourceStatus>();
