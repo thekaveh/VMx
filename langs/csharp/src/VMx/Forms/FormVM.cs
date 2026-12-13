@@ -78,6 +78,10 @@ public sealed class FormVM<TM> : IDisposable
     // lock held (ADR-0215), so another thread may commit meanwhile; the
     // overtaken update then runs again as a new call.
     private long _commitGeneration;
+    // Reset commits (spec/20 §5.6): each commit of a Reset advances this count.
+    // An approval captures it at admission; a reset committed since then
+    // supersedes the approval's post-persist commit.
+    private long _resetCommits;
     // Update frames (spec/20 §5.4, ADR-0180, ADR-0215), per thread. A thread
     // has a frame while it prepares a SetModel or deny. A call nested in a
     // frame queues its notifications in the frame, and the outermost frame
@@ -488,6 +492,122 @@ public sealed class FormVM<TM> : IDisposable
         }
     }
 
+    /// <summary>
+    /// Replaces <see cref="Model"/> and <see cref="Snapshot"/> with <paramref name="initial"/>, so the
+    /// form starts pristine: <see cref="IsDirty"/> is <c>false</c> and the validation errors are
+    /// recomputed for the new model. Nothing is persisted, and a reset is a new target, not a save.
+    /// It always commits, also for a model equal to the current one. It publishes
+    /// <see cref="ErrorsChanged"/> when the error map changed, one <see cref="ICommand.CanExecuteChanged"/>
+    /// on <see cref="ApproveCommand"/> when validity or, in strict mode, dirtiness changed, and one model
+    /// <see cref="PropertyChangedMessage{TSender}"/>; it publishes no <see cref="FormRevertedMessage"/>.
+    /// A reset that commits while an approval is in flight supersedes that approval's post-persist
+    /// commit: the approval still reports <see cref="OnApproved"/> for the model it saved, but it does
+    /// not install its own snapshot (chapter 20 §5.6, ADR-0332). The update rules of
+    /// <see cref="SetModel"/> apply: failure-atomic, inert after <see cref="Dispose"/>, and queued
+    /// when called from the approval's post-persist commit (chapter 20 §5.4, §5.5).
+    /// </summary>
+    /// <param name="initial">The new target model. A null value throws <see cref="ArgumentNullException"/>.</param>
+    public void Reset(TM initial)
+    {
+        // An update that another thread's commit overtook runs again as a
+        // new call. A loop keeps the stack flat under contention.
+        var caller = Environment.CurrentManagedThreadId;
+        bool retry;
+        do
+        {
+            var admitted = false;
+            retry = false;
+            Notices? delivery = null;
+            ExceptionDispatchInfo? failure = null;
+            try
+            {
+                ApplyReset(initial, caller, ref admitted, ref retry, ref delivery);
+            }
+            catch (Exception error)
+            {
+                failure = ExceptionDispatchInfo.Capture(error);
+            }
+            var deliveryFailure = Deliver(delivery, caller, out var replay);
+            FinishUpdate(admitted, failure ?? deliveryFailure, replay);
+        }
+        while (retry);
+    }
+
+    private void ApplyReset(
+        TM initial, int caller, ref bool admitted, ref bool retry, ref Notices? delivery)
+    {
+        int publisher;
+        bool queue;
+        UpdateBase start;
+        lock (_stateGate)
+        {
+            // Admission as for SetModel (spec/20 §5.2, §5.5): a disposed form
+            // ignores the call before any callback runs (§10).
+            publisher = InPrePublicationWindow(caller) ? 0 : WaitForForeignScopes(caller);
+            if (_disposed) return;
+            ThrowHelper.ThrowIfNull(initial, nameof(initial));
+            queue = publisher != 0 || InPrePublicationWindow(caller);
+            _activeMutations++;
+            admitted = true;
+            start = BeginFrameLocked(caller);
+        }
+
+        var own = new Notices();
+        try
+        {
+            // Preparation (spec/20 §5.6): two independent copies of initial, the
+            // live model and the snapshot, and the validators on the live model.
+            // Every callback runs with no form lock held (ADR-0215) and changes no
+            // form state, so a failure leaves the form unchanged and publishes
+            // nothing. Only strict mode compares dirtiness, once for the previous
+            // state and once for the next (ADR-0216). There is no equality
+            // short-circuit: a reset to an equal model still commits.
+            var nextModel = _snapshotter(initial);
+            var nextSnapshot = _snapshotter(initial);
+            var nextErrors = Validate(nextModel);
+            var wasDirty = _strict && !Equals(start.Model, start.Snapshot);
+            var isDirty = _strict && !Equals(nextModel, nextSnapshot);
+
+            lock (_stateGate)
+            {
+                if (!IsCurrentLocked(start, caller, queue, ref retry)) return;
+                if (queue)
+                {
+                    retry = !TryEnqueueLocked(QueueOwnerLocked(publisher, caller), caller, QueuedUpdate.Reset(initial));
+                    return;
+                }
+
+                // Commit model, snapshot and errors in one step, before any
+                // notification (spec/20 §5.6).
+                var canExecuteChanged = (_strict && wasDirty != isDirty) ||
+                    (nextErrors.Count == 0) != (start.Errors.Count == 0);
+                _model = nextModel;
+                _snapshot = nextSnapshot;
+                _errors = nextErrors;
+                _resetCommits++;
+                CommitLocked(caller);
+                // Publication order (spec/20 §5.6, §5.2): the error map, then
+                // one CanExecuteChanged, then the model message. No
+                // FormRevertedMessage.
+                if (!SameErrors(nextErrors, start.Errors))
+                    own.AddErrors(new Dictionary<string, string>(nextErrors), EnterScopeLocked(caller));
+                if (canExecuteChanged)
+                    own.AddAfterScope(RaiseCanExecuteChanged);
+                var message = PropertyChangedMessage<FormVM<TM>>.Create(this, nameof(FormVM<TM>), nameof(Model));
+                own.AddAfterScope(() => _hub.Send(message));
+            }
+        }
+        finally
+        {
+            // As for SetModel: nothing is sent under the gate (spec/20 §5.4).
+            lock (_stateGate)
+            {
+                _frames[caller].Depth--;
+                delivery = TakeNoticesLocked(own, caller);
+            }
+        }
+    }
+
     // Ends an update (spec/20 §5.5): the queue its outermost scope took
     // replays after its last notification and before it returns. Each item
     // replays in isolation. The update's own failure wins over a replay
@@ -731,6 +851,7 @@ public sealed class FormVM<TM> : IDisposable
         // admits the call without waiting (spec/20 §5.5).
         var caller = Environment.CurrentManagedThreadId;
         TM current;
+        long resetsAtAdmission;
         TaskCompletionSource<Task>? nestedStart = null;
         lock (_stateGate)
         {
@@ -738,6 +859,7 @@ public sealed class FormVM<TM> : IDisposable
             if (_disposed || _errors.Count != 0 || _approvalInFlight) return;
             _approvalInFlight = true;
             current = _model;
+            resetsAtAdmission = _resetCommits;
             if (IsNestedLocked(caller))
             {
                 // A nested approval (spec/20 §5.4, ADR-0180) is admitted now.
@@ -749,7 +871,7 @@ public sealed class FormVM<TM> : IDisposable
                 var start = nestedStart = new TaskCompletionSource<Task>();
                 var captured = current;
                 var approval = new NestedApproval(
-                    () => start.TrySetResult(RunAdmittedAsync(captured, replayFailure)),
+                    () => start.TrySetResult(RunAdmittedAsync(captured, resetsAtAdmission, replayFailure)),
                     () => start.TrySetResult(Task.CompletedTask));
                 var own = new Notices();
                 own.AddAfterScope(() =>
@@ -777,11 +899,13 @@ public sealed class FormVM<TM> : IDisposable
         }
 
         RaiseAdmissionCanExecuteChanged();
-        await RunAdmittedAsync(current, replayFailure).ConfigureAwait(false);
+        await RunAdmittedAsync(current, resetsAtAdmission, replayFailure).ConfigureAwait(false);
     }
 
-    // Persists an admitted approval and settles it (spec/20 §5.3).
-    private async Task RunAdmittedAsync(TM current, FirstReplayFailure replayFailure)
+    // Persists an admitted approval and settles it (spec/20 §5.3). The reset
+    // count at admission lets the post-persist commit see a reset that
+    // superseded it (spec/20 §5.6).
+    private async Task RunAdmittedAsync(TM current, long resetsAtAdmission, FirstReplayFailure replayFailure)
     {
         // An admission observer, or a callback before a nested approval's
         // start, may have disposed the form. A disposed form never invokes
@@ -814,25 +938,31 @@ public sealed class FormVM<TM> : IDisposable
             _commitWindowThreadId = caller;
 
         // Success: either atomically install the configured pristine reset
-        // state, or preserve the legacy snapshot-advance behavior.
+        // state, or preserve the legacy snapshot-advance behavior. A reset that
+        // committed since admission supersedes both (spec/20 §5.6), so the
+        // callback is not called. Settlement step 1 checks again, because a
+        // reset from another thread can commit while these callbacks run.
         TM? nextModel = default;
-        TM nextSnapshot;
+        TM? nextSnapshot = default;
         Dictionary<string, string>? nextErrors = null;
         try
         {
-            if (_resetOnApproved is not null)
+            if (!ResetCommittedSince(resetsAtAdmission))
             {
-                // Prepare everything before assigning any field. A reset or
-                // snapshotter failure therefore leaves local state untouched
-                // even though persistence has already succeeded.
-                var reset = _resetOnApproved(current);
-                nextModel = _snapshotter(reset);
-                nextSnapshot = _snapshotter(reset);
-                nextErrors = Validate(nextModel);
-            }
-            else
-            {
-                nextSnapshot = _snapshotter(current);
+                if (_resetOnApproved is not null)
+                {
+                    // Prepare everything before assigning any field. A reset or
+                    // snapshotter failure therefore leaves local state untouched
+                    // even though persistence has already succeeded.
+                    var reset = _resetOnApproved(current);
+                    nextModel = _snapshotter(reset);
+                    nextSnapshot = _snapshotter(reset);
+                    nextErrors = Validate(nextModel);
+                }
+                else
+                {
+                    nextSnapshot = _snapshotter(current);
+                }
             }
         }
         catch
@@ -866,23 +996,29 @@ public sealed class FormVM<TM> : IDisposable
             // The commit is authoritative (§5.1, §5.3). An update whose callback
             // started this approval re-entrantly is now stale (§5.4).
             _approvalInFlight = false;
-            CommitLocked(caller);
             outerPrePublishing = EnterScopeLocked(caller);
             _publishers[caller].PrePublishing = true;
-            if (_resetOnApproved is not null)
+            // A reset committed since admission supersedes this commit (spec/20
+            // §5.6): nothing is installed, and the approval only settles. The
+            // model, snapshot and errors stay as the reset left them.
+            if (_resetCommits == resetsAtAdmission)
             {
-                _model = nextModel!;
-                _snapshot = nextSnapshot;
-                if (!SameErrors(nextErrors!, _errors))
+                CommitLocked(caller);
+                if (_resetOnApproved is not null)
                 {
-                    _errors = nextErrors!;
-                    errorsChanged = true;
-                    publishedErrors = new Dictionary<string, string>(_errors);
+                    _model = nextModel!;
+                    _snapshot = nextSnapshot!;
+                    if (!SameErrors(nextErrors!, _errors))
+                    {
+                        _errors = nextErrors!;
+                        errorsChanged = true;
+                        publishedErrors = new Dictionary<string, string>(_errors);
+                    }
                 }
-            }
-            else
-            {
-                _snapshot = nextSnapshot;
+                else
+                {
+                    _snapshot = nextSnapshot!;
+                }
             }
         }
 
@@ -913,6 +1049,13 @@ public sealed class FormVM<TM> : IDisposable
             replayFailure.Record(Replay(queued));
             if (tearDown) replayFailure.Record(TearDownSteps());
         }
+    }
+
+    // Called with no form lock held. True when a reset has committed since the
+    // approval was admitted (spec/20 §5.6).
+    private bool ResetCommittedSince(long resetsAtAdmission)
+    {
+        lock (_stateGate) return _resetCommits != resetsAtAdmission;
     }
 
     // The admission notification is stream-fed: a failing observer is discarded
@@ -1302,8 +1445,10 @@ public sealed class FormVM<TM> : IDisposable
         ExceptionDispatchInfo? firstFailure = null;
         foreach (var update in queued)
         {
-            if (update.IsDeny)
+            if (update.Kind == QueuedKind.Deny)
                 FirstFailure.Capture(ref firstFailure, Deny);
+            else if (update.Kind == QueuedKind.Reset)
+                FirstFailure.Capture(ref firstFailure, () => Reset(update.Model));
             else
                 FirstFailure.Capture(ref firstFailure, () => SetModel(update.Model));
         }
@@ -1345,22 +1490,33 @@ public sealed class FormVM<TM> : IDisposable
         TM Snapshot,
         Dictionary<string, string> Errors);
 
-    // A queued SetModel candidate or a queued deny.
+    // The kind of a queued update. Model holds the candidate of a set, or the
+    // initial model of a reset; a deny has none.
+    private enum QueuedKind
+    {
+        Set,
+        Deny,
+        Reset,
+    }
+
+    // A queued SetModel candidate, a queued deny, or a queued reset.
     private readonly struct QueuedUpdate
     {
-        private QueuedUpdate(bool isDeny, TM model)
+        private QueuedUpdate(QueuedKind kind, TM model)
         {
-            IsDeny = isDeny;
+            Kind = kind;
             Model = model;
         }
 
-        public bool IsDeny { get; }
+        public QueuedKind Kind { get; }
 
         public TM Model { get; }
 
-        public static QueuedUpdate Deny => new(true, default!);
+        public static QueuedUpdate Deny => new(QueuedKind.Deny, default!);
 
-        public static QueuedUpdate Set(TM model) => new(false, model);
+        public static QueuedUpdate Set(TM model) => new(QueuedKind.Set, model);
+
+        public static QueuedUpdate Reset(TM initial) => new(QueuedKind.Reset, initial);
     }
 
     // Notifications that an update or a nested approval admission sends after
