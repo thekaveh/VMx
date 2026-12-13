@@ -1,4 +1,4 @@
-"""ARES-001..017 — AsyncResourceVM conformance (spec chapter 23)."""
+"""ARES-001..019 — AsyncResourceVM conformance (spec chapter 23)."""
 
 from __future__ import annotations
 
@@ -10,8 +10,10 @@ import pytest
 from tests.liveness import HANG_GUARD
 from vmx import (
     NULL_DISPATCHER,
+    AsyncRelayCommand,
     AsyncResourceError,
     AsyncResourceErrorWithValue,
+    AsyncResourceLoading,
     AsyncResourceLoadingWithValue,
     AsyncResourceReady,
     AsyncResourceRetention,
@@ -1765,3 +1767,300 @@ async def test_ares_017_reset_during_retained_reload_releases_both_values_once()
         # Release the loader on failure too, so a failed test cannot hang event-loop teardown.
         if not gate.done():
             gate.set_result(None)
+
+
+def _seeded_vm(
+    loader: Callable[[], Awaitable[int]],
+    seed: int,
+    *,
+    hub: MessageHub[Message] | None = None,
+    retention: AsyncResourceRetention = AsyncResourceRetention.DISCARD_PREVIOUS,
+    cleanup: Callable[[int], None] | None = None,
+) -> AsyncResourceVM[int]:
+    return AsyncResourceVM(
+        name="seeded",
+        loader=loader,
+        hub=hub or MessageHub(),
+        dispatcher=NULL_DISPATCHER,
+        retention=retention,
+        cleanup_value=cleanup,
+        initial_value=seed,
+    )
+
+
+@pytest.mark.conformance("ARES-018")
+def test_ares_018_seeded_vm_starts_ready_and_publishes_nothing() -> None:
+    calls = 0
+
+    async def loader() -> int:
+        nonlocal calls
+        calls += 1
+        return 2
+
+    hub: MessageHub[Message] = MessageHub()
+    published: list[Message] = []
+    hub.messages.subscribe(published.append)
+    vm = _seeded_vm(loader, 1, hub=hub)
+
+    assert published == []
+    assert calls == 0
+    assert vm.state == AsyncResourceReady(1)
+    assert vm.state.status is AsyncResourceStatus.READY
+    _assert_commands(vm, load=False, reload=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-018")
+async def test_ares_018_reload_installs_the_first_new_value() -> None:
+    calls = 0
+
+    async def loader() -> int:
+        nonlocal calls
+        calls += 1
+        return 2
+
+    vm = _seeded_vm(loader, 1)
+    await asyncio.wait_for(vm.load(), timeout=HANG_GUARD)
+    assert calls == 0
+    assert vm.state == AsyncResourceReady(1)
+
+    await asyncio.wait_for(vm.reload(), timeout=HANG_GUARD)
+
+    assert calls == 1
+    assert vm.state == AsyncResourceReady(2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-018")
+async def test_ares_018_ensure_loaded_starts_nothing_and_refresh_reloads() -> None:
+    calls = 0
+
+    async def loader() -> int:
+        nonlocal calls
+        calls += 1
+        return 2
+
+    vm = _seeded_vm(loader, 1)
+    await asyncio.wait_for(vm.ensure_loaded(), timeout=HANG_GUARD)
+    assert calls == 0
+    assert vm.state == AsyncResourceReady(1)
+
+    await asyncio.wait_for(vm.refresh(), timeout=HANG_GUARD)
+
+    assert calls == 1
+    assert vm.state == AsyncResourceReady(2)
+
+
+@pytest.mark.conformance("ARES-018")
+@pytest.mark.parametrize("seed", [None, 0], ids=["none", "zero"])
+def test_ares_018_falsy_seed_is_still_a_seed(seed: int | None) -> None:
+    calls = 0
+
+    async def loader() -> int | None:
+        nonlocal calls
+        calls += 1
+        return 1
+
+    vm: AsyncResourceVM[int | None] = AsyncResourceVM(
+        name="falsy",
+        loader=loader,
+        hub=MessageHub(),
+        dispatcher=NULL_DISPATCHER,
+        initial_value=seed,
+    )
+
+    assert vm.state == AsyncResourceReady(seed)
+    assert calls == 0
+    assert not vm.load_command.can_execute()
+    assert vm.reload_command.can_execute()
+    assert not vm.cancel_command.can_execute()
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-019")
+async def test_ares_019_discarded_seed_is_cleaned_once_at_reload_start() -> None:
+    cleaned: list[int] = []
+    calls = 0
+    gate: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+
+    async def loader() -> int:
+        nonlocal calls
+        calls += 1
+        await gate
+        return 2
+
+    vm = _seeded_vm(loader, 1, cleanup=cleaned.append)
+    reload = asyncio.create_task(vm.reload())
+    try:
+        await _wait_until(lambda: calls == 1)
+        assert isinstance(vm.state, AsyncResourceLoading)
+        assert cleaned == [1]
+
+        vm.cancel()
+        await asyncio.wait_for(reload, timeout=HANG_GUARD)
+
+        assert vm.state.status is AsyncResourceStatus.IDLE
+        assert cleaned == [1]
+    finally:
+        if not gate.done():
+            gate.set_result(None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-019")
+async def test_ares_019_discarded_seed_is_not_cleaned_again_by_a_newer_value() -> None:
+    cleaned: list[int] = []
+
+    async def loader() -> int:
+        return 2
+
+    vm = _seeded_vm(loader, 1, cleanup=cleaned.append)
+    await asyncio.wait_for(vm.reload(), timeout=HANG_GUARD)
+    assert vm.state == AsyncResourceReady(2)
+    assert cleaned == [1]
+
+    vm.reset()
+
+    assert cleaned == [1, 2]
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-019")
+async def test_ares_019_retained_seed_survives_cancel_and_is_cleaned_once() -> None:
+    cleaned: list[int] = []
+    calls = 0
+    gate: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+
+    async def loader() -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            await gate
+        return 2
+
+    vm = _seeded_vm(
+        loader, 1, retention=AsyncResourceRetention.RETAIN_PREVIOUS, cleanup=cleaned.append
+    )
+    reload = asyncio.create_task(vm.reload())
+    try:
+        await _wait_until(lambda: calls == 1)
+        assert isinstance(vm.state, AsyncResourceLoadingWithValue)
+        assert vm.state.value == 1
+
+        vm.cancel()
+        await asyncio.wait_for(reload, timeout=HANG_GUARD)
+
+        assert vm.state == AsyncResourceReady(1)
+        assert cleaned == []
+
+        await asyncio.wait_for(vm.reload(), timeout=HANG_GUARD)
+
+        assert vm.state == AsyncResourceReady(2)
+        assert cleaned == [1]
+    finally:
+        if not gate.done():
+            gate.set_result(None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-019")
+async def test_ares_019_retained_seed_is_kept_by_a_failed_reload_and_cleaned_by_reset() -> None:
+    cleaned: list[int] = []
+
+    async def loader() -> int:
+        raise RuntimeError("load failed")
+
+    vm = _seeded_vm(
+        loader, 1, retention=AsyncResourceRetention.RETAIN_PREVIOUS, cleanup=cleaned.append
+    )
+    await asyncio.wait_for(vm.reload(), timeout=HANG_GUARD)
+
+    assert isinstance(vm.state, AsyncResourceErrorWithValue)
+    assert vm.state.value == 1
+    assert cleaned == []
+
+    vm.reset()
+
+    assert cleaned == [1]
+    assert vm.state.status is AsyncResourceStatus.IDLE
+
+
+@pytest.mark.conformance("ARES-019")
+@pytest.mark.parametrize("retention", _RETENTIONS, ids=_RETENTION_IDS)
+def test_ares_019_reset_releases_the_seed_exactly_once(retention: AsyncResourceRetention) -> None:
+    cleaned: list[int] = []
+
+    async def loader() -> int:
+        return 2
+
+    vm = _seeded_vm(loader, 1, retention=retention, cleanup=cleaned.append)
+    vm.reset()
+    vm.reset()
+
+    assert cleaned == [1]
+    assert vm.state.status is AsyncResourceStatus.IDLE
+
+
+@pytest.mark.conformance("ARES-019")
+@pytest.mark.parametrize("retention", _RETENTIONS, ids=_RETENTION_IDS)
+def test_ares_019_disposal_cleans_the_seed_exactly_once(retention: AsyncResourceRetention) -> None:
+    cleaned: list[int] = []
+
+    async def loader() -> int:
+        return 2
+
+    vm = _seeded_vm(loader, 1, retention=retention, cleanup=cleaned.append)
+    vm.dispose()
+    vm.dispose()
+
+    assert cleaned == [1]
+
+
+@pytest.mark.asyncio
+@pytest.mark.conformance("ARES-019")
+async def test_ares_019_disposal_during_a_retained_reload_cleans_the_seed_once() -> None:
+    cleaned: list[int] = []
+    calls = 0
+    gate: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+
+    async def loader() -> int:
+        nonlocal calls
+        calls += 1
+        await gate
+        return 2
+
+    vm = _seeded_vm(
+        loader, 1, retention=AsyncResourceRetention.RETAIN_PREVIOUS, cleanup=cleaned.append
+    )
+    reload = asyncio.create_task(vm.reload())
+    try:
+        await _wait_until(lambda: calls == 1)
+        assert isinstance(vm.state, AsyncResourceLoadingWithValue)
+
+        vm.dispose()
+        await asyncio.wait_for(reload, timeout=HANG_GUARD)
+
+        assert cleaned == [1]
+    finally:
+        if not gate.done():
+            gate.set_result(None)
+
+
+@pytest.mark.conformance("ARES-019")
+def test_ares_019_failed_construction_does_not_clean_the_seed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cleaned: list[int] = []
+
+    def failing_builder() -> None:
+        raise RuntimeError("construction failed")
+
+    async def loader() -> int:
+        return 2
+
+    monkeypatch.setattr(AsyncRelayCommand, "builder", staticmethod(failing_builder))
+
+    with pytest.raises(RuntimeError, match="construction failed"):
+        _seeded_vm(loader, 1, cleanup=cleaned.append)
+
+    assert cleaned == []

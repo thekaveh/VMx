@@ -217,6 +217,14 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
   update's queue stops the later sends and releases a nested approval without
   calling its persister. Python already behaved this way.
 
+- `AsyncResourceVM` takes an optional keyword-only `initial_value`. A seeded VM starts in
+  `Ready` with that value, calls no loader and publishes nothing, so load is disabled, reload
+  is enabled and cancel is disabled. Any seed counts, including `None` and `0`, and the first
+  new value comes from a reload. With `cleanup_value`, the seed is cleaned once when a reload
+  discards it, when a newer success replaces it, when `reset()` releases it, or at disposal;
+  a failed construction does not clean it (spec chapter 23 §3, §8 and §9, ADR-0336, `ARES-018`
+  and `ARES-019`).
+
 ### Changed
 
 - Container membership checks use an identity index (#2503).

@@ -311,7 +311,7 @@ module vmx
     member LOADING = 'Loading'
     member READY = 'Ready'
   class AsyncResourceVM(typing.Generic[~T], _ComponentVMBase)
-    def __init__(self, *, name: 'str', loader: 'Callable[[], Awaitable[T]]', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', hint: 'str' = '', retention: 'AsyncResourceRetention' = <AsyncResourceRetention.DISCARD_PREVIOUS: 'DiscardPrevious'>, cleanup_value: 'Callable[[T], None] | None' = None) -> 'None'
+    def __init__(self, *, name: 'str', loader: 'Callable[[], Awaitable[T]]', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', hint: 'str' = '', retention: 'AsyncResourceRetention' = <AsyncResourceRetention.DISCARD_PREVIOUS: 'DiscardPrevious'>, cleanup_value: 'Callable[[T], None] | None' = None, initial_value: 'T | _Unset' = <_Unset.UNSET: 'unset'>) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
     def can_destruct(self) -> 'bool'
