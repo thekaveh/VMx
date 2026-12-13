@@ -1154,3 +1154,5 @@ v3.30.0 also adds `FormVM` reset, which replaces the model and the snapshot with
 v3.30.0 also adds first, last and wrap to the filtered composite cursor (ADR-0333, #620, `COMP-062`..`COMP-065`).
 
 v3.30.0 also adds `IsApproving` and `TryApproveAsync` to `FormVM` (ADR-0334, #365, `FORM-051`, `FORM-052`).
+
+v3.30.0 also adds a typed value stream of one view-model property that starts with the current value (ADR-0335, chapter 05 §2.4, `CVM-014`, `CVM-015` and `CVM-016`).

@@ -144,6 +144,54 @@ paragraph changes then. A registered property keeps its value type on the
 view-model's public surface: no `IProperty` wrapper, no implicit conversion and
 no mutation history.
 
+### 2.4 Typed property stream
+
+A typed property stream is the value stream of one property of one VM. It starts
+with the current value and then emits each changed value. The helper reads the
+per-instance surface of §2.1, not the hub, so it works when the hub has no
+subscriber. Each flavor ships one entry point. The value type comes from the name
+or accessor that names the property: a `keyof` name in TypeScript, an expression
+in C#, a key path in Swift, and a getter in Python and Rust.
+
+| Flavor     | Shape                                                                                                                                        |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| TypeScript | `observeProperty(source, propertyName, options?)` returns `Observable<TSource[K]>`, where `K` is a `keyof` the source type                   |
+| C#         | `source.ObserveProperty(property, equalityComparer?)` returns `IObservable<TProperty>`, where `property` is an expression                    |
+| Python     | `observe_property(source, property_name, getter=None, *, equality=None)` returns `Observable[T]` with a getter and `Observable[Any]` without |
+| Swift      | `observeProperty(source, propertyName, keyPath)` returns `AnyPublisher<Value, Never>` for an `Equatable` value, plus an `isEqual:` overload  |
+| Rust       | `observe_property(source, property_name, get)` returns `PropertyValueObservable`, plus `observe_property_with(..., eq)` for custom equality  |
+
+Equality is the default of the §7.4 table unless the caller passes a custom
+equality: the `equality` option, the C# comparer, the Swift `isEqual:` overload,
+or the Rust `observe_property_with` argument.
+
+The helper follows these rules in every flavor.
+
+1. **Attach, then emit the baseline.** Subscribing attaches to the §2.1 surface of
+   the source first, then reads the property and emits that value before the
+   subscribe call returns. This value is the baseline of the subscription.
+1. **Changed values only.** For each §2.1 name equal to the property name (the
+   flavor's member idiom, ADR-0006), the helper reads the property again. An equal
+   value emits nothing. A different value becomes the baseline and is emitted.
+1. **Other names read nothing.** A §2.1 name of another property emits nothing and
+   does not read the property.
+1. **Per-subscription baseline.** Each subscription has its own baseline. A second
+   subscriber starts from the value current when it subscribes.
+1. **Completion.** The stream completes when disposal of the source completes the
+   §2.1 surface. Disposal raises `Status` and then `IsConstructed` as its last
+   local notifications (§2.3). In C#, whose property-change event never completes,
+   the helper applies rule 2 to each notification and completes after the
+   `IsConstructed` notification raised when `source.Status` is
+   `ConstructionStatus.Disposed`. A subscription made after disposal receives no
+   value and completes at once.
+1. **Detach.** Disposing a subscription detaches it from the §2.1 surface. The
+   helper registers nothing on the VM, and the caller owns the subscription.
+1. **Errors.** In C#, Python and TypeScript, a failing getter or equality ends that
+   subscription with an error. A Swift key path cannot fail. In Rust, a panic at
+   the first read propagates from `subscribe` after the helper detaches. A panic
+   during delivery is caught by the property-change stream, the subscription stays
+   attached, and the old baseline stays.
+
 ## 3. Modeled variant additions (`ComponentVM<M>`)
 
 ```
@@ -460,6 +508,7 @@ behavior of each ID.
 | `CVM-011`              | §5 built-in commands, §6.1 `Parent` back-reference                      |
 | `CVM-012`              | §5 built-in commands, `ReconstructCommand` failure channel              |
 | `CVM-013`              | §3 modeled setter commits `Model` and `ModeledHint` together (ADR-0282) |
+| `CVM-014`..`CVM-016`   | §2.4 typed property stream                                              |
 | `EXP-001`..`EXP-004`   | §8 `IExpandable` integration                                            |
 | `EXP-006`..`EXP-009`   | §8.1 expansion commands                                                 |
 | `DISP-007`..`DISP-013` | §2.2 hub exposure and owned-resource registration (chapter 02 §2.3)     |

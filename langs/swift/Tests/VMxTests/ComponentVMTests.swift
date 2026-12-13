@@ -686,6 +686,93 @@ final class ComponentVMTests: XCTestCase {
         XCTAssertEqual(vm.model.title, "fixed")
     }
 
+    /// CVM-014 — observeProperty emits the current value during subscribe, then each changed value, and ignores other names.
+    func testCvm014TypedPropertyStreamStartsWithCurrentValue() {
+        let vm = NotificationProbeVM(
+            name: "probe", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE
+        )
+        vm.value = 3
+        var values: [Int] = []
+        let cancel = observeProperty(vm, "value", \.value).sink { values.append($0) }
+        XCTAssertEqual(values, [3], "the first value arrives during the subscribe call")
+        vm.value = 4
+        XCTAssertEqual(values, [3, 4])
+
+        var other: [Int] = []
+        let otherCancel = observeProperty(vm, "other", \.value).sink { other.append($0) }
+        XCTAssertEqual(other, [4], "the start value arrives during subscribe")
+        vm.value = 5
+        XCTAssertEqual(other, [4], "a notification of another name does not emit")
+        cancel.cancel()
+        otherCancel.cancel()
+    }
+
+    /// CVM-015 — observeProperty skips an unchanged value, honours custom equality, and gives each subscription its own baseline.
+    func testCvm015TypedPropertyStreamEqualityAndBaselines() {
+        let vm = NotificationProbeVM(
+            name: "probe", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE
+        )
+        var first: [Int] = []
+        let firstCancel = observeProperty(vm, "value", \.value).sink { first.append($0) }
+        vm.emitValueNotification()
+        XCTAssertEqual(first, [0], "an unchanged value emits nothing")
+
+        var parity: [Int] = []
+        let parityCancel = observeProperty(
+            vm, "value", \.value, isEqual: { $0 % 2 == $1 % 2 }
+        ).sink { parity.append($0) }
+        vm.value = 2
+        XCTAssertEqual(parity, [0], "a custom-equal value is suppressed")
+        XCTAssertEqual(first, [0, 2])
+        vm.value = 3
+        XCTAssertEqual(parity, [0, 3])
+
+        var second: [Int] = []
+        let secondCancel = observeProperty(vm, "value", \.value).sink { second.append($0) }
+        XCTAssertEqual(second, [3], "a second subscriber starts from its own current value")
+        vm.value = 4
+        XCTAssertEqual(first, [0, 2, 3, 4])
+        XCTAssertEqual(second, [3, 4])
+        firstCancel.cancel()
+        parityCancel.cancel()
+        secondCancel.cancel()
+    }
+
+    /// CVM-016 — disposal completes the stream after IsConstructed false; a later subscription emits nothing and completes; a cancelled subscription receives nothing more.
+    func testCvm016TypedPropertyStreamCompletesOnDisposal() throws {
+        let vm = NotificationProbeVM(
+            name: "probe", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE
+        )
+        try vm.construct()
+        var constructed: [Bool] = []
+        var constructedCompletions = 0
+        let constructedCancel = observeProperty(vm, "isConstructed", \.isConstructed).sink(
+            receiveCompletion: { _ in constructedCompletions += 1 },
+            receiveValue: { constructed.append($0) }
+        )
+        XCTAssertEqual(constructed, [true])
+
+        var cancelled: [Int] = []
+        let cancelledStream = observeProperty(vm, "value", \.value).sink { cancelled.append($0) }
+        cancelledStream.cancel()
+
+        vm.dispose()
+        XCTAssertEqual(constructed, [true, false], "disposal raises IsConstructed false before completion")
+        XCTAssertEqual(constructedCompletions, 1)
+
+        var late: [Int] = []
+        var lateCompletions = 0
+        let lateCancel = observeProperty(vm, "value", \.value).sink(
+            receiveCompletion: { _ in lateCompletions += 1 },
+            receiveValue: { late.append($0) }
+        )
+        XCTAssertEqual(late, [], "a subscription after disposal emits nothing")
+        XCTAssertEqual(lateCompletions, 1, "a subscription after disposal completes at once")
+        XCTAssertEqual(cancelled, [0], "a cancelled subscription received nothing more")
+        constructedCancel.cancel()
+        lateCancel.cancel()
+    }
+
     /// ADR-0091 — after dispose, setting `model` preserves the retained model
     /// and publishes nothing further.
     func testDisposedModelSetIsInert() throws {

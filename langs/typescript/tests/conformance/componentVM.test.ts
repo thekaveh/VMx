@@ -11,6 +11,7 @@ import {
   ComponentVMBase,
   ForwardingComponentVM,
   ViewModelType,
+  observeProperty,
 } from "../../src/index.js";
 import { makeDispatcher, makeHub } from "../support/helpers.js";
 
@@ -619,5 +620,141 @@ describe("VMX-006", () => {
     // spec/02 invariant 3 — Disposed is terminal: no PropertyChangedMessage leaks.
     expect(propNames).not.toContain("isCurrent");
     expect(vm.isCurrent).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CVM-014 to CVM-016 — the typed stream of one property (spec/05 §2.4)
+// ---------------------------------------------------------------------------
+
+class PropertyStreamVM extends ComponentVMBase {
+  #count = 0;
+  #label = "";
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  get count(): number {
+    return this.#count;
+  }
+
+  set count(value: number) {
+    if (this.#count === value) return;
+    this.#count = value;
+    this._notifyPropertyChanged("count");
+  }
+
+  get label(): string {
+    return this.#label;
+  }
+
+  set label(value: string) {
+    if (this.#label === value) return;
+    this.#label = value;
+    this._notifyPropertyChanged("label");
+  }
+
+  // Notify without a change, as a property whose value did not move.
+  notify(name: "count" | "label"): void {
+    this._notifyPropertyChanged(name);
+  }
+}
+
+function makePropertyStreamVM(): PropertyStreamVM {
+  return new PropertyStreamVM({ name: "v", hub: makeHub(), dispatcher: makeDispatcher() });
+}
+
+describe("CVM-014", () => {
+  it("the current value is emitted during the subscribe call, a change emits the new value, and another name emits nothing", () => {
+    const vm = makePropertyStreamVM();
+    vm.count = 2;
+    const events: string[] = [];
+    let subscribing = true;
+
+    const subscription = observeProperty(vm, "count").subscribe((value) => {
+      events.push(`${subscribing ? "during" : "after"}:${value}`);
+    });
+    subscribing = false;
+    vm.count = 3;
+    vm.label = "changed";
+
+    expect(events).toEqual(["during:2", "after:3"]);
+    subscription.unsubscribe();
+  });
+});
+
+describe("CVM-015", () => {
+  it("an unchanged value emits nothing, and a custom equality suppresses a custom-equal value", () => {
+    const vm = makePropertyStreamVM();
+    const counts: number[] = [];
+    const countSubscription = observeProperty(vm, "count").subscribe((value) => counts.push(value));
+    vm.notify("count");
+
+    const labels: string[] = [];
+    const labelSubscription = observeProperty(vm, "label", {
+      equality: (a, b) => a.trim() === b.trim(),
+    }).subscribe((value) => labels.push(value));
+    vm.label = "a";
+    vm.label = " a ";
+
+    expect(counts).toEqual([0]);
+    expect(labels).toEqual(["", "a"]);
+    countSubscription.unsubscribe();
+    labelSubscription.unsubscribe();
+  });
+
+  it("a second subscriber starts from its own current value", () => {
+    const vm = makePropertyStreamVM();
+    const first: number[] = [];
+    const firstSubscription = observeProperty(vm, "count").subscribe((value) => first.push(value));
+    vm.count = 5;
+
+    const second: number[] = [];
+    const secondSubscription = observeProperty(vm, "count").subscribe((value) => second.push(value));
+    vm.count = 6;
+
+    expect(first).toEqual([0, 5, 6]);
+    expect(second).toEqual([5, 6]);
+    firstSubscription.unsubscribe();
+    secondSubscription.unsubscribe();
+  });
+});
+
+describe("CVM-016", () => {
+  it("disposal completes the stream, and an IsConstructed stream receives false before completion", () => {
+    const vm = makePropertyStreamVM();
+    vm.construct();
+    const events: string[] = [];
+    observeProperty(vm, "isConstructed").subscribe({
+      next: (value) => events.push(`value:${value}`),
+      complete: () => events.push("complete"),
+    });
+
+    vm.dispose();
+
+    expect(events).toEqual(["value:true", "value:false", "complete"]);
+  });
+
+  it("a subscription after disposal emits nothing and completes, and a disposed subscription receives nothing more", () => {
+    const vm = makePropertyStreamVM();
+    const seen: number[] = [];
+    const subscription = observeProperty(vm, "count").subscribe((value) => seen.push(value));
+    subscription.unsubscribe();
+    vm.count = 4;
+
+    vm.dispose();
+    const late: number[] = [];
+    let lateCompleted = false;
+    observeProperty(vm, "count").subscribe({
+      next: (value) => late.push(value),
+      complete: () => {
+        lateCompleted = true;
+      },
+    });
+
+    expect(seen).toEqual([0]);
+    expect(late).toEqual([]);
+    expect(lateCompleted).toBe(true);
   });
 });

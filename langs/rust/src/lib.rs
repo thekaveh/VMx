@@ -24,6 +24,7 @@ mod aggregate_change_stream;
 mod async_resource_vm;
 mod async_value;
 mod node_delegation;
+mod observe_property;
 mod value_stream;
 mod wait_for_graph;
 pub use aggregate_change_stream::{
@@ -36,6 +37,9 @@ pub use async_resource_vm::{
     AsyncResourceVm,
 };
 pub use async_value::{AsyncValue, AsyncValuePanic};
+pub use observe_property::{
+    observe_property, observe_property_with, PropertyValueObservable, PropertyValueSubscription,
+};
 pub use value_stream::{ValueStream, ValueSubscription};
 #[cfg(feature = "test-seams")]
 #[doc(hidden)]

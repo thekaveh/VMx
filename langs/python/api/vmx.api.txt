@@ -1443,6 +1443,7 @@ module vmx
   def from_sources(*sources: 'Observable[object]', transform: 'Callable[..., TValue]', can_set: 'Callable[[TValue], bool] | None' = None, set_action: 'Callable[[TValue], None] | None' = None) -> 'DerivedProperty[TValue]'
   def from_three(source1: 'Observable[T1]', source2: 'Observable[T2]', source3: 'Observable[T3]', transform: 'Callable[[T1, T2, T3], TValue]', *, can_set: 'Callable[[TValue], bool] | None' = None, set_action: 'Callable[[TValue], None] | None' = None) -> 'DerivedProperty[TValue]'
   def from_two(source1: 'Observable[T1]', source2: 'Observable[T2]', transform: 'Callable[[T1, T2], TValue]', *, can_set: 'Callable[[TValue], bool] | None' = None, set_action: 'Callable[[TValue], None] | None' = None) -> 'DerivedProperty[TValue]'
+  def observe_property(source: 'TSource', property_name: 'str', getter: 'Callable[[TSource], Any] | None' = None, *, equality: 'Callable[[Any, Any], bool] | None' = None) -> 'rx.Observable[Any]'
   def precede_with(command: 'Command', other: 'Command') -> 'CompositeCommand'
   def property_value_changed_messages_for(hub: 'Any', source: 'Any', property_name: 'str') -> 'Observable[Any]'
   def subscribe_value(source: 'TSource', selector: 'Callable[[TSource], TValue]', callback: 'Callable[[TValue, TValue], None]', *, equality: 'Callable[[TValue, TValue], bool] | None' = None, fire_immediately: 'bool' = False) -> 'DisposableBase'
@@ -1587,6 +1588,7 @@ module vmx.components
     property modeled_hint [get] -> str
     def republish_model(self) -> 'None'
   ViewModelType = vmx.ViewModelType
+  observe_property = vmx.observe_property
 
 module vmx.components.builders
   ComponentVMBuilder = vmx.ComponentVMBuilder

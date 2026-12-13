@@ -531,7 +531,8 @@ underlying `Messages` stream (§3) is the conformance-tested contract (ADR-0032)
 one exception is the sender rule of §7.1 and §7.2, which `FWD-007` tests (ADR-0233).
 They differ only in what they emit — the property *value* versus the matching
 *message*. The helpers of §7.1, §7.2 and §7.4 subscribe through the sender-keyed
-route of §3.7 (ADR-0323).
+route of §3.7 (ADR-0323). For a value stream of one VM's property that does not use
+the hub, see chapter 05 §2.4.
 
 Sections 7.1–7.3 are informative convenience APIs, apart from the sender rule that
 §7.1 and §7.2 state. Section 7.4 defines the normative cross-flavor `subscribeValue`
