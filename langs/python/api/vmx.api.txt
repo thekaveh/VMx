@@ -746,6 +746,8 @@ module vmx
     def __iter__(self) -> 'Iterator[VM]'
     property current [get/set] -> VM | None
     def dispose(self) -> 'None'
+    def move_to_first_visible(self) -> 'None'
+    def move_to_last_visible(self) -> 'None'
     def move_to_next_visible(self) -> 'None'
     def move_to_previous_visible(self) -> 'None'
     property on_changed [get] -> rx.Observable[None]
@@ -756,6 +758,7 @@ module vmx
     def set_predicate(self, predicate: 'Callable[[VM], bool]') -> 'None'
     property visible [get] -> tuple[VM, ...]
     property visible_count [get] -> int
+    property wrap [get/set] -> bool
   class FilteredCursorPolicy(str, Enum)
     member CLEAR = 'clear'
     member PRESERVE_IF_VISIBLE = 'preserve_if_visible'
