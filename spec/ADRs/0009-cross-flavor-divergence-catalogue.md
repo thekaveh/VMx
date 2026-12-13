@@ -786,6 +786,21 @@ Rust give their containers none.
   `Command`, so a type checker accepts a parameterized command only through
   `with_parameter`.
 
+### 2.45 Typed property stream (C#, Python, Swift and Rust)
+
+- **C#**: the property is an `Expression<Func<TSource, TProperty>>`. A C# event
+  never completes, so the stream completes after the terminal `IsConstructed`
+  notification of disposal, when `Status` is `Disposed` (chapter 05 §2.4, rule 5).
+- **Python**: the getter is optional. With a getter the stream is typed; without
+  one it reads the attribute by name and is typed `Any`.
+- **Swift**: a key path names the property, and the entry point is a free
+  function, as `subscribeValue` is. A key path cannot fail, so the Swift stream
+  never ends with an error (rule 7).
+- **Rust**: the getter is a closure, and the result is a `PropertyValueObservable`
+  whose `subscribe` returns a `PropertyValueSubscription` that detaches on
+  `dispose()` and on drop. A panic during delivery is caught, and the subscription
+  stays attached (rule 7).
+
 ## 3. Rationale
 
 ADR-0006 already declares the principle; this ADR is its operational catalogue.

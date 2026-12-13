@@ -1078,10 +1078,6 @@ error channel (Swift `errors`, Rust `error_stream()`) receives the hook's error 
 **When** `W.ReconstructCommand` is executed
 **Then** no error leaves `Execute` and the command's error channel reports nothing
 
-______________________________________________________________________
-
-## 8. CompositeVM (`COMP-NNN`)
-
 ### CVM-013 — A modeled setter commits Model and ModeledHint together, then notifies
 
 **Given** a modeled leaf whose hinter returns `"hint:n"` for model `n`
@@ -1102,6 +1098,53 @@ TypeScript reports a local-handler failure through rxjs and does not raise it. S
 and Rust are unaffected.
 
 > Spec: `05-component-vm.md` §3, `05-component-vm.md` §3.2, ADR-0282.
+
+### CVM-014 — A typed property stream emits the current value during subscribe
+
+**Given** a constructed component `V` whose `Count` is `1`
+**When** a subscriber attaches to the typed stream of `Count`
+**Then** the subscriber receives `1` before the subscribe call returns
+**Given** the same subscriber
+**When** `V.Count` is set to `2`
+**Then** the subscriber receives `2`
+**Given** the same subscriber
+**When** the property `Name` of `V` changes
+**Then** the subscriber receives nothing, and `Count` is not read again
+
+> Spec: `05-component-vm.md` §2.4, ADR-0335.
+
+### CVM-015 — A typed property stream emits changed values and keeps one baseline per subscriber
+
+**Given** a constructed component `V` whose `Count` is `1`, and a typed stream of `Count` with default equality that has emitted `1`
+**When** `V.Count` is set to `1` again
+**Then** the stream emits nothing
+**Given** a typed stream of `Count` with a custom equality that treats `1` and `3` as equal, which has emitted `1`
+**When** `V.Count` is set to `3`
+**Then** the custom equality suppresses it, and the stream emits nothing
+**And** a later change of `V.Count` to `2` emits `2`
+**Given** a second subscriber attached while `V.Count` is `2`
+**When** `V.Count` is set to `4`
+**Then** the second subscriber receives `2` during its subscribe call and then `4`
+
+> Spec: `05-component-vm.md` §2.4, ADR-0335.
+
+### CVM-016 — A typed property stream completes with its source and detaches on dispose
+
+**Given** a constructed component `V` and a typed stream of `IsConstructed`
+**When** `V` is disposed
+**Then** the stream receives `false`, then completes
+**Given** a disposed component `V`
+**When** a typed stream of `Count` is subscribed
+**Then** the stream emits nothing and completes at once
+**Given** a live component `V` and a typed stream of `Count` whose subscription is disposed
+**When** `V.Count` is set to `2`
+**Then** the disposed subscription receives nothing
+
+> Spec: `05-component-vm.md` §2.4, ADR-0335.
+
+______________________________________________________________________
+
+## 8. CompositeVM (`COMP-NNN`)
 
 ### COMP-001 — Add emits CollectionChanged(action=Add)
 
