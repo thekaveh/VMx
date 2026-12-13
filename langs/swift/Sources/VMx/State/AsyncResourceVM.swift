@@ -184,6 +184,33 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         )
     }
 
+    /// Starts in `Ready(initialValue)` without calling `loader` or publishing a
+    /// notification. The seed is an accepted value: `.discardPrevious` releases it
+    /// at reload start, `.retainPrevious` keeps it through `Loading` and `Error`,
+    /// and `cleanupValue` cleans it once (ARES-018, ARES-019).
+    public convenience init(
+        name: String,
+        initialValue: Value,
+        loader: @escaping () async throws -> Value,
+        hub: MessageHubProtocol,
+        dispatcher: Dispatcher,
+        hint: String = "",
+        retention: AsyncResourceRetention = .discardPrevious,
+        cleanupValue: ((Value) -> Void)? = nil
+    ) {
+        self.init(
+            name: name,
+            loader: loader,
+            hub: hub,
+            dispatcher: dispatcher,
+            hint: hint,
+            retention: retention,
+            cleanupValue: cleanupValue
+        )
+        currentState = .ready(initialValue)
+        stableState = .ready(initialValue)
+    }
+
     public override var type: ViewModelType { .component }
 
     public var state: AsyncResourceState<Value> {

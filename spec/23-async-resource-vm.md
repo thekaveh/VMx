@@ -52,6 +52,7 @@ default.
 (ADR-0296). The constructors are C# `new AsyncResourceVM<T>(name, loader, hub, dispatcher, hint, retention, cleanupValue)`, Python `AsyncResourceVM(name=, loader=, hub=, dispatcher=, hint=, retention=, cleanup_value=)`, TypeScript `new AsyncResourceVM<T>(options)`, and Swift
 `AsyncResourceVM(name:loader:hub:dispatcher:hint:retention:cleanupValue:)`. Rust
 `AsyncResourceVm::with_hint(name, hint, hub, dispatcher, loader, retention, cleanup)` sets the hint.
+The seeded forms take an initial value: C# `new AsyncResourceVM<T>(name, initialValue, loader, hub, dispatcher, hint, retention, cleanupValue)`, Python with the keyword `initial_value=`, TypeScript with the option `initialValue`, Swift `AsyncResourceVM(name:initialValue:loader:hub:dispatcher:hint:retention:cleanupValue:)`, and Rust `AsyncResourceVm::with_initial_value(name, hint, hub, dispatcher, loader, initial_value, retention, cleanup)`.
 
 | Flavor     | Loader shape                                            |
 | ---------- | ------------------------------------------------------- |
@@ -63,6 +64,15 @@ default.
 
 Per-flavor public names follow ADR-0006. The host error is `Exception`,
 `BaseException`, `unknown`, `Error`, or `VmxError`, respectively.
+
+**Initial value.** An initial value is absent by default. A seeded form gives the
+VM an initial value `v`, and the seeded VM starts in `Ready(v)`: its state and
+its stable state are `Ready(v)`. Construction calls no loader and publishes no
+notification. Load is disabled, reload is enabled and cancel is disabled, so the
+first new value comes from a reload. The option is named `initialValue` in C#,
+Swift and TypeScript, and `initial_value` in Python and Rust. Its presence
+decides seeding, not its value, so a `null`, `None` or `undefined` seed gives
+`Ready` where `T` admits it (ADR-0336).
 
 ## 4. Intents and commands
 
@@ -213,12 +223,18 @@ keeps its stable state as the cancellation baseline until a newer value is
 accepted. Retention is presentation policy only. The loader receives no cached
 value, validator, ETag, or retry count.
 
+A construction seed is an accepted value under both policies: `DiscardPrevious`
+relinquishes it at reload start, and `RetainPrevious` keeps it in `Loading` and
+`Error` (ADR-0336).
+
 ## 9. Optional value ownership
 
 An optional `CleanupValue(T)` callback defines acquisition-based ownership.
 Each successful loader return transfers one ownership unit, even if two returns
 are equal or reference-identical. A caller using cleanup MUST NOT transfer the
-same independently owned resource twice.
+same independently owned resource twice. A seed given at construction transfers
+one ownership unit when construction returns, the rules below then apply to it,
+and VMx does not clean it if construction throws (ADR-0336).
 
 Cleanup runs exactly once when an ownership unit is:
 
@@ -268,3 +284,4 @@ this chapter, and chapter 12 states the behavior of each ID.
 | `ARES-011`                         | §10 disposal and scheduling                                               |
 | `ARES-014`, `ARES-015`             | §4 intents and commands                                                   |
 | `ARES-016`, `ARES-017`             | §4 reset intent, §5 transitions, §6 latest-start-wins, §9 value ownership |
+| `ARES-018`, `ARES-019`             | §3 construction, §8 previous-value policy, §9 optional value ownership    |

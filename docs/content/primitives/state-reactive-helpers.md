@@ -50,6 +50,8 @@ may supersede active work: the latest admitted start wins, so a loader that
 ignores cancellation cannot overwrite newer state. Loader faults become Error
 state and do not also escape through the async command error channel.
 
+Pass an initial value to start in `Ready` without loading; the first new value then comes from `reload`.
+
 The `refresh` and `ensureLoaded` intents (`refresh_async` and
 `ensure_loaded_async` in Rust, `RefreshAsync` and `EnsureLoadedAsync` in C#,
 `ensure_loaded` in Python) choose the admitted operation from the status, and

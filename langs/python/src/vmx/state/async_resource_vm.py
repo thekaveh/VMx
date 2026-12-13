@@ -11,7 +11,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from enum import Enum
 from threading import RLock
-from typing import Generic, Literal, TypeAlias, TypeVar
+from typing import Final, Generic, Literal, TypeAlias, TypeVar
 
 from vmx._asyncio_runner import post_to_loop
 from vmx._disposal import _run_disposal_steps
@@ -137,6 +137,15 @@ def _value_of(state: StableAsyncResourceState[T]) -> _PresentValue[T] | _AbsentV
     return _ABSENT_VALUE
 
 
+class _Unset(Enum):
+    """Marks an omitted optional argument, so that None stays a legal seed."""
+
+    UNSET = "unset"
+
+
+_UNSET: Final = _Unset.UNSET
+
+
 class _StartIntent(Enum):
     LOAD = "load"
     RELOAD = "reload"
@@ -157,6 +166,7 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         hint: str = "",
         retention: AsyncResourceRetention = AsyncResourceRetention.DISCARD_PREVIOUS,
         cleanup_value: Callable[[T], None] | None = None,
+        initial_value: T | _Unset = _UNSET,
     ) -> None:
         super().__init__(
             name=name,
@@ -183,6 +193,13 @@ class AsyncResourceVM(Generic[T], _ComponentVMBase):
         self._cancel_command = (
             RelayCommand.builder().task(self.cancel).predicate(self._can_cancel).build()
         )
+        # A seed is the accepted value of a VM that was never loaded (ARES-018, ARES-019).
+        # It is set last, so a construction that raises earlier never reaches it, and no
+        # notification is published. Presence decides seeding, not the value.
+        if initial_value is not _UNSET:
+            seeded: AsyncResourceReady[T] = AsyncResourceReady(initial_value)
+            self._state = seeded
+            self._stable_state = seeded
 
     @property
     def type(self) -> ViewModelType:

@@ -117,6 +117,26 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
             .Build();
     }
 
+    /// <summary>
+    /// Creates an async resource VM that starts in <c>Ready</c> with <paramref name="initialValue"/>
+    /// as its accepted value (spec/23 §3, ARES-018, ARES-019). Construction calls no loader and
+    /// publishes nothing. The seed is an ordinary accepted value: retention and cleanup treat it
+    /// as they treat a loaded value, and the first new value comes from a reload.
+    /// </summary>
+    public AsyncResourceVM(
+        string name,
+        T initialValue,
+        Func<CancellationToken, Task<T>> loader,
+        IMessageHub hub,
+        IDispatcher dispatcher,
+        string hint = "",
+        AsyncResourceRetention retention = AsyncResourceRetention.DiscardPrevious,
+        Action<T>? cleanupValue = null)
+        : this(name, loader, hub, dispatcher, hint, retention, cleanupValue)
+    {
+        _state = _stableState = AsyncResourceState<T>.Ready(initialValue);
+    }
+
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Component;
 

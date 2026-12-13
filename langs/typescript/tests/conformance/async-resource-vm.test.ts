@@ -1590,4 +1590,239 @@ describe("AsyncResourceVM conformance", () => {
       expectCommands(vm, { load: true, reload: false, cancel: false });
     });
   });
+
+  describe("ARES-018", () => {
+    it("starts in Ready with the seed, calls no loader and publishes nothing", () => {
+      const hub = new MessageHub();
+      const notifications: string[] = [];
+      hub.messages.subscribe((message) => {
+        if (message instanceof PropertyChangedMessage) notifications.push(message.propertyName);
+      });
+      let calls = 0;
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub,
+        dispatcher: NullDispatcher.INSTANCE,
+        initialValue: 5,
+        loader: () => {
+          calls += 1;
+          return Promise.resolve(9);
+        },
+      });
+
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 5 });
+      expect(Object.isFrozen(vm.state)).toBe(true);
+      expect(calls).toBe(0);
+      expect(notifications).toEqual([]);
+      expectCommands(vm, { load: false, reload: true, cancel: false });
+    });
+
+    it("installs the value of a reload that succeeds", async () => {
+      let calls = 0;
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        initialValue: 5,
+        loader: () => {
+          calls += 1;
+          return Promise.resolve(9);
+        },
+      });
+
+      await vm.reload();
+
+      expect(calls).toBe(1);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 9 });
+      expectCommands(vm, { load: false, reload: true, cancel: false });
+    });
+
+    it("starts nothing on ensureLoaded and reloads on refresh", async () => {
+      let calls = 0;
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        initialValue: 5,
+        loader: () => {
+          calls += 1;
+          return Promise.resolve(9);
+        },
+      });
+
+      await vm.ensureLoaded();
+      expect(calls).toBe(0);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 5 });
+
+      await vm.refresh();
+      expect(calls).toBe(1);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 9 });
+    });
+
+    it("gives Ready for a null or undefined seed when T admits it", () => {
+      const nullSeeded = new AsyncResourceVM<number | null>({
+        name: "nullable",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        initialValue: null,
+        loader: () => Promise.resolve(1),
+      });
+      const undefinedSeeded = new AsyncResourceVM<number | undefined>({
+        name: "optional",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        initialValue: undefined,
+        loader: () => Promise.resolve(1),
+      });
+
+      expect(nullSeeded.state).toEqual({ status: AsyncResourceStatus.Ready, value: null });
+      expect(nullSeeded.loadCommand.canExecute()).toBe(false);
+      expect(undefinedSeeded.state).toEqual({
+        status: AsyncResourceStatus.Ready,
+        value: undefined,
+      });
+      expect(hasValue(undefinedSeeded.state)).toBe(true);
+      expect(undefinedSeeded.loadCommand.canExecute()).toBe(false);
+    });
+  });
+
+  describe("ARES-019", () => {
+    it("under DiscardPrevious, a reload cleans the seed once before a value-less Loading, and a cancel restores Idle", async () => {
+      const cleaned: number[] = [];
+      const pending = deferred<number>();
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        retention: AsyncResourceRetention.DiscardPrevious,
+        initialValue: 5,
+        cleanupValue: (value) => cleaned.push(value),
+        loader: () => pending.promise,
+      });
+
+      const reload = vm.reload();
+
+      expect(cleaned).toEqual([5]);
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Loading });
+      expect(hasValue(vm.state)).toBe(false);
+      vm.cancel();
+      await expect(reload).resolves.toBeUndefined();
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Idle });
+      expect(cleaned).toEqual([5]);
+      expectCommands(vm, { load: true, reload: false, cancel: false });
+    });
+
+    it("under RetainPrevious, Loading and Error carry the seed, and a cancel restores Ready without cleanup", async () => {
+      const cleaned: number[] = [];
+      const pending = deferred<number>();
+      let calls = 0;
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        retention: AsyncResourceRetention.RetainPrevious,
+        initialValue: 5,
+        cleanupValue: (value) => cleaned.push(value),
+        loader: () => {
+          calls += 1;
+          return calls === 1 ? pending.promise : Promise.reject(new Error("offline"));
+        },
+      });
+
+      const reload = vm.reload();
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Loading, value: 5 });
+      vm.cancel();
+      await expect(reload).resolves.toBeUndefined();
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 5 });
+      expect(cleaned).toEqual([]);
+
+      await vm.reload();
+      expect(vm.state).toMatchObject({ status: AsyncResourceStatus.Error, value: 5 });
+      expect(cleaned).toEqual([]);
+    });
+
+    it("under RetainPrevious, a replacing success cleans the seed once, and disposal cleans the new value once", async () => {
+      const cleaned: number[] = [];
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        retention: AsyncResourceRetention.RetainPrevious,
+        initialValue: 5,
+        cleanupValue: (value) => cleaned.push(value),
+        loader: () => Promise.resolve(9),
+      });
+
+      const reload = vm.reload();
+      expect(cleaned).toEqual([]);
+      await reload;
+
+      expect(vm.state).toEqual({ status: AsyncResourceStatus.Ready, value: 9 });
+      expect(cleaned).toEqual([5]);
+      vm.dispose();
+      vm.dispose();
+      expect(cleaned).toEqual([5, 9]);
+    });
+
+    it("releases the seed once on reset and once on disposal, under each retention policy", () => {
+      for (const retention of [
+        AsyncResourceRetention.DiscardPrevious,
+        AsyncResourceRetention.RetainPrevious,
+      ]) {
+        const cleaned: number[] = [];
+        const vm = new AsyncResourceVM<number>({
+          name: "resource",
+          hub: new MessageHub(),
+          dispatcher: NullDispatcher.INSTANCE,
+          retention,
+          initialValue: 5,
+          cleanupValue: (value) => cleaned.push(value),
+          loader: () => Promise.resolve(9),
+        });
+
+        vm.reset();
+        vm.reset();
+        vm.dispose();
+
+        expect(cleaned).toEqual([5]);
+        expect(vm.state).toEqual({ status: AsyncResourceStatus.Idle });
+      }
+    });
+
+    it("cleans an unreleased seed once across two disposals", () => {
+      const cleaned: number[] = [];
+      const vm = new AsyncResourceVM<number>({
+        name: "resource",
+        hub: new MessageHub(),
+        dispatcher: NullDispatcher.INSTANCE,
+        initialValue: 5,
+        cleanupValue: (value) => cleaned.push(value),
+        loader: () => Promise.resolve(9),
+      });
+
+      vm.dispose();
+      vm.dispose();
+
+      expect(cleaned).toEqual([5]);
+    });
+
+    it("does not clean the seed when construction throws", () => {
+      const cleaned: number[] = [];
+
+      expect(() =>
+        new AsyncResourceVM<number>({
+          name: "resource",
+          hub: new MessageHub(),
+          dispatcher: NullDispatcher.INSTANCE,
+          initialValue: 5,
+          cleanupValue: (value) => cleaned.push(value),
+          loader: () => Promise.resolve(9),
+          get retention(): AsyncResourceRetention {
+            throw new Error("retention unavailable");
+          },
+        }),
+      ).toThrow("retention unavailable");
+      expect(cleaned).toEqual([]);
+    });
+  });
 });

@@ -1797,3 +1797,251 @@ fn async_resource_ares_017_reset_makes_in_flight_reload_stale() {
     assert_eq!(command_errors.load(Ordering::SeqCst), 0);
     assert_command_predicates(&vm);
 }
+
+/// Builds a VM seeded with `seed` on `hub` that loads through `receivers`, as
+/// `controlled_vm` does, and records each released value in `cleaned`.
+fn seeded_vm(
+    hub: MessageHub,
+    seed: i32,
+    receivers: Vec<Receiver<VmxResult<i32>>>,
+    retention: AsyncResourceRetention,
+    cleaned: Arc<Mutex<Vec<i32>>>,
+) -> (AsyncResourceVm<i32>, Arc<AtomicUsize>) {
+    let queue = Arc::new(Mutex::new(VecDeque::from(receivers)));
+    let starts = Arc::new(AtomicUsize::new(0));
+    let loader_starts = starts.clone();
+    let cleanup = Arc::new(move |value| cleaned.lock().unwrap().push(value))
+        as Arc<dyn Fn(i32) + Send + Sync>;
+    (
+        AsyncResourceVm::with_initial_value(
+            "resource",
+            "",
+            hub,
+            NullDispatcher::new(),
+            move |_token| {
+                let receiver = queue.lock().unwrap().pop_front().unwrap();
+                loader_starts.fetch_add(1, Ordering::SeqCst);
+                receiver
+                    .recv()
+                    .unwrap_or_else(|_| Err(VmxError::Other("loader channel closed".into())))
+            },
+            seed,
+            retention,
+            Some(cleanup),
+        ),
+        starts,
+    )
+}
+
+/// ARES-018 — A seeded VM starts in Ready without loading: construction publishes
+/// nothing and calls no loader, load is disabled, reload enabled, cancel disabled,
+/// ensure-loaded starts nothing, and a reload installs the value it loads; a `None`
+/// seed of an optional type is accepted too
+#[test]
+fn async_resource_ares_018_seeded_vm_starts_ready_without_loading() {
+    let hub = MessageHub::new();
+    let recorder = hub.record(1024);
+    let (send, receive) = channel();
+    let cleaned = Arc::new(Mutex::new(Vec::new()));
+    let (vm, starts) = seeded_vm(
+        hub.clone(),
+        7,
+        vec![receive],
+        AsyncResourceRetention::DiscardPrevious,
+        cleaned.clone(),
+    );
+
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 7 });
+    assert_eq!(vm.resource_status(), AsyncResourceStatus::Ready);
+    assert_eq!(vm.value(), Some(7));
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    assert!(recorder.messages().is_empty());
+    assert!(!vm.load_command().can_execute());
+    assert!(vm.reload_command().can_execute());
+    assert!(!vm.cancel_command().can_execute());
+    assert_command_predicates(&vm);
+
+    vm.load_async().join().unwrap().unwrap();
+    vm.ensure_loaded_async().join().unwrap().unwrap();
+    assert_eq!(starts.load(Ordering::SeqCst), 0);
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 7 });
+    assert!(recorder.messages().is_empty());
+
+    let refresh = vm.refresh_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
+    send.send(Ok(8)).unwrap();
+    refresh.join().unwrap().unwrap();
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 8 });
+    assert!(hub_state_count(&recorder, &vm) > 0);
+
+    let nullable = AsyncResourceVm::<Option<u32>, NullDispatcher>::with_initial_value(
+        "nullable",
+        "",
+        MessageHub::new(),
+        NullDispatcher::new(),
+        |_| Ok(Some(1)),
+        None,
+        AsyncResourceRetention::DiscardPrevious,
+        None,
+    );
+    assert_eq!(nullable.state(), AsyncResourceState::Ready { value: None });
+    assert_eq!(nullable.resource_status(), AsyncResourceStatus::Ready);
+    assert_eq!(nullable.value(), Some(None));
+    assert!(!nullable.load_command().can_execute());
+    assert!(nullable.reload_command().can_execute());
+}
+
+/// A seed whose `Clone` panics, so that constructing a VM with it panics.
+#[derive(Debug)]
+struct PanickingSeed;
+
+impl Clone for PanickingSeed {
+    fn clone(&self) -> Self {
+        panic!("the seed refuses to clone")
+    }
+}
+
+/// ARES-019 — A seed is an accepted value for retention and cleanup: a discard-mode
+/// reload releases it when the reload starts, a retained reload keeps it through
+/// Loading and Error, a replacing success, a reset and a disposal each release it
+/// exactly once, and a construction that panics releases nothing
+#[test]
+fn async_resource_ares_019_seed_is_an_accepted_value() {
+    // DiscardPrevious: the reload releases the seed at its start; a cancel
+    // restores Idle, and the released seed is not released again.
+    let cleaned = Arc::new(Mutex::new(Vec::new()));
+    let (send, receive) = channel();
+    let (vm, starts) = seeded_vm(
+        MessageHub::new(),
+        1,
+        vec![receive],
+        AsyncResourceRetention::DiscardPrevious,
+        cleaned.clone(),
+    );
+    let reload = vm.reload_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
+    assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
+    vm.cancel();
+    reload.join().unwrap().unwrap();
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+    drop(send);
+    vm.dispose().unwrap();
+    assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
+
+    // RetainPrevious: the seed stays through Loading; a cancel restores Ready(seed)
+    // with no release, and a failed reload keeps it as Error's previous value.
+    let cleaned = Arc::new(Mutex::new(Vec::new()));
+    let (send1, receive1) = channel();
+    let (send2, receive2) = channel();
+    let (vm, starts) = seeded_vm(
+        MessageHub::new(),
+        1,
+        vec![receive1, receive2],
+        AsyncResourceRetention::RetainPrevious,
+        cleaned.clone(),
+    );
+    let reload = vm.reload_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    assert_eq!(
+        vm.state(),
+        AsyncResourceState::Loading { previous: Some(1) }
+    );
+    vm.cancel();
+    reload.join().unwrap().unwrap();
+    drop(send1);
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 1 });
+    assert!(cleaned.lock().unwrap().is_empty());
+
+    let reload = vm.reload_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    send2.send(Err(VmxError::Other("offline".into()))).unwrap();
+    reload.join().unwrap().unwrap();
+    assert!(matches!(
+        vm.state(),
+        AsyncResourceState::Error {
+            previous: Some(1),
+            ..
+        }
+    ));
+    assert!(cleaned.lock().unwrap().is_empty());
+    vm.reset();
+    assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
+    vm.dispose().unwrap();
+    assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
+
+    // RetainPrevious with a replacing success: the success releases the seed once;
+    // the reset then releases the new value once.
+    let cleaned = Arc::new(Mutex::new(Vec::new()));
+    let (send, receive) = channel();
+    let (vm, starts) = seeded_vm(
+        MessageHub::new(),
+        1,
+        vec![receive],
+        AsyncResourceRetention::RetainPrevious,
+        cleaned.clone(),
+    );
+    let reload = vm.reload_async();
+    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    send.send(Ok(2)).unwrap();
+    reload.join().unwrap().unwrap();
+    assert_eq!(vm.state(), AsyncResourceState::Ready { value: 2 });
+    assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
+    vm.reset();
+    assert_eq!(cleaned.lock().unwrap().as_slice(), &[1, 2]);
+    vm.dispose().unwrap();
+    assert_eq!(cleaned.lock().unwrap().as_slice(), &[1, 2]);
+
+    // A reset of a seeded VM releases the seed once, and a second reset or the
+    // disposals that follow release nothing more.
+    let cleaned = Arc::new(Mutex::new(Vec::new()));
+    let (vm, _) = seeded_vm(
+        MessageHub::new(),
+        1,
+        Vec::new(),
+        AsyncResourceRetention::DiscardPrevious,
+        cleaned.clone(),
+    );
+    vm.reset();
+    assert_eq!(vm.state(), AsyncResourceState::Idle);
+    assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
+    vm.reset();
+    vm.dispose().unwrap();
+    vm.dispose().unwrap();
+    assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
+
+    // Two disposals of a seeded VM release the seed once.
+    let cleaned = Arc::new(Mutex::new(Vec::new()));
+    let (vm, _) = seeded_vm(
+        MessageHub::new(),
+        1,
+        Vec::new(),
+        AsyncResourceRetention::RetainPrevious,
+        cleaned.clone(),
+    );
+    vm.dispose().unwrap();
+    vm.dispose().unwrap();
+    assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
+
+    // A construction that panics while it takes the seed releases nothing.
+    let released = Arc::new(AtomicUsize::new(0));
+    let counter = released.clone();
+    let cleanup = Arc::new(move |_seed: PanickingSeed| {
+        counter.fetch_add(1, Ordering::SeqCst);
+    }) as Arc<dyn Fn(PanickingSeed) + Send + Sync>;
+    let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        AsyncResourceVm::<PanickingSeed, NullDispatcher>::with_initial_value(
+            "panicking",
+            "",
+            MessageHub::new(),
+            NullDispatcher::new(),
+            |_| Ok(PanickingSeed),
+            PanickingSeed,
+            AsyncResourceRetention::DiscardPrevious,
+            Some(cleanup),
+        )
+    }));
+    assert!(built.is_err());
+    assert_eq!(released.load(Ordering::SeqCst), 0);
+}

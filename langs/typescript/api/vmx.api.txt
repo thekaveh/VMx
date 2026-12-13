@@ -1280,6 +1280,7 @@ interface AsyncResourceVMOptions<T> {
     readonly hint?: string;
     readonly retention?: AsyncResourceRetention;
     readonly cleanupValue?: (value: T) => void;
+    readonly initialValue?: T;
 }
 declare class AsyncResourceVM<T> extends ComponentVMBase {
     #private;
