@@ -78,11 +78,13 @@ FormVM<TM>:
     ApproveErrors  : observable    # surfaces an approval failure from the command path (§8.2)
     Errors         : map<string,string> # current field-name validation errors
     IsValid        : bool          # Errors is empty
+    IsApproving    : bool          # an admitted approval has not settled
     ErrorsChanged  : observable    # fires only when the effective error map changes
 
     SetModel(newModel : TM) -> void   # mutator (per-flavor idiomatic name)
     Reset(initial : TM) -> void       # replaces Model and Snapshot; never persists (§5.6)
     ApproveAsync() -> Task            # awaitable entry-point for the persist flow
+    TryApproveAsync() -> Task<bool>   # ApproveAsync that reports whether this call committed
     FieldError(field : string) -> string? # current error for a single field
 ```
 
@@ -545,8 +547,16 @@ outcome on `OnApproved` or `ApproveErrors`. The disposed form is inert, so later
 approve calls do nothing. What the awaiter of the admitted call observes is
 unchanged by this section.
 
-This section adds no public member. A bindable submission state is left to
-future work.
+`IsApproving` is true from admission until settlement and false after disposal.
+It reads the in-flight mark under the lock that the approve predicate uses. Its
+changes are announced by the `ApproveCommand.CanExecuteChanged` notifications of
+admission and settlement. `TryApproveAsync` runs `ApproveAsync` and resolves
+`true` only when this call's persister completed and its commit was applied. It
+resolves `false` otherwise: when the call is refused, when it is released before
+its persister starts, when disposal suppresses the commit, or when a `Reset`
+supersedes this call's commit (§5.6), which leaves the commit unapplied. Its
+failures are those of `ApproveAsync`. In Rust, a nested call is queued for the
+outermost update and returns false (ADR-0009, ADR-0334).
 
 ### 5.4 Failure-atomic model updates (spec v3.28, ADR-0144)
 
@@ -864,6 +874,8 @@ commits and is never a no-op, like a deny. These rules apply:
    in-flight mark, raises `ApproveCommand.CanExecuteChanged` once, and publishes
    `OnApproved(captured)` on success or routes a failure as §5.3 states. A queued
    reset does not supersede the commit, because it commits only after settlement.
+   A `TryApproveAsync` call for an approval that a reset supersedes resolves
+   `false` (§5.3).
 1. **Disposal.** Disposal during an approval keeps §10: settlement is suppressed
    whether or not a reset happened.
 
@@ -1054,7 +1066,7 @@ of each ID.
 | `FORM-016`..`FORM-023`                                     | §5 validation                                                    |
 | `FORM-024`..`FORM-029`                                     | §5.1 declarative reset after approval (ADR-0087)                 |
 | `FORM-030`, `FORM-043`, `FORM-045`                         | §5.2 model assignment transaction (ADR-0092, ADR-0196, ADR-0216) |
-| `FORM-031`..`FORM-034`                                     | §5.3 approval admission (ADR-0143)                               |
+| `FORM-031`..`FORM-034`, `FORM-051`, `FORM-052`             | §5.3 approval admission (ADR-0143, ADR-0334)                     |
 | `FORM-035`..`FORM-038`, `FORM-041`, `FORM-042`, `FORM-044` | §5.4 failure-atomic model updates (ADR-0144, ADR-0216)           |
 | `FORM-039`, `FORM-040`                                     | §5.1, §5.3 and §5.4 queued updates                               |
 | `FORM-046`                                                 | §8 deny notification order (ADR-0290)                            |
