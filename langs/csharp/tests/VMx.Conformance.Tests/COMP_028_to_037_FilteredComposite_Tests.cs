@@ -294,4 +294,145 @@ public class COMP_028_to_037_FilteredCompositeTests
         sut.Visible.Select(vm => vm.Name).Should().Equal(["c", "a", "d", "b"],
             "clearing restores source order within each score");
     }
+
+    [Fact, Trait("Conformance", "COMP-062")]
+    public void COMP_062_MoveWithNoCurrentStartsAtFirstVisible()
+    {
+        var src = Source("alpha", "beta", "gamma");
+        var next = new FilteredCompositeVM<ComponentVM>(src, _ => true, FilteredCursorPolicy.Clear);
+        next.Current.Should().BeNull();
+        next.MoveToNextVisible();
+        next.Current.Should().BeSameAs(src[0], "next with no current selects the first visible item");
+
+        var previous = new FilteredCompositeVM<ComponentVM>(src, _ => true, FilteredCursorPolicy.Clear);
+        previous.MoveToPreviousVisible();
+        previous.Current.Should().BeSameAs(src[0], "previous with no current selects the first visible item");
+
+        var wrapped = new FilteredCompositeVM<ComponentVM>(src, _ => true, FilteredCursorPolicy.Clear) { Wrap = true };
+        wrapped.MoveToNextVisible();
+        wrapped.Current.Should().BeSameAs(src[0], "the same holds with Wrap set");
+
+        var empty = new FilteredCompositeVM<ComponentVM>(Source("alpha", "beta"), _ => false);
+        Action<FilteredCompositeVM<ComponentVM>>[] moves =
+        [
+            view => view.MoveToNextVisible(),
+            view => view.MoveToPreviousVisible(),
+            view => view.MoveToFirstVisible(),
+            view => view.MoveToLastVisible(),
+        ];
+        foreach (var move in moves)
+        {
+            move(empty);
+            empty.Current.Should().BeNull("every move on an empty projection sets Current to null");
+        }
+    }
+
+    [Fact, Trait("Conformance", "COMP-063")]
+    public void COMP_063_FirstAndLastVisibleMoves()
+    {
+        // Visible: alpha, beta, gamma. bee is hidden.
+        var src = Source("alpha", "bee", "beta", "gamma");
+        var sut = new FilteredCompositeVM<ComponentVM>(src, vm => vm.Name.Contains('a'));
+        sut.Visible.Should().HaveCount(3);
+
+        sut.Current = sut.Visible[1];
+        sut.MoveToFirstVisible();
+        sut.Current.Should().BeSameAs(src[0], "first selects index 0 from a middle item");
+
+        sut.Current = sut.Visible[1];
+        sut.MoveToLastVisible();
+        sut.Current.Should().BeSameAs(src[3], "last selects the last visible index from a middle item");
+
+        sut.MoveToFirstVisible();
+        sut.Current.Should().BeSameAs(src[0], "first selects index 0 from the last item");
+
+        sut.Wrap = true;
+        sut.MoveToLastVisible();
+        sut.Current.Should().BeSameAs(src[3], "Wrap does not change first or last");
+
+        sut.Dispose();
+        sut.MoveToFirstVisible();
+        sut.Current.Should().BeSameAs(src[3], "a disposed view ignores first");
+    }
+
+    [Fact, Trait("Conformance", "COMP-064")]
+    public void COMP_064_WrapAtTheEnds()
+    {
+        var src = Source("alpha", "bee", "gamma");
+        var sut = new FilteredCompositeVM<ComponentVM>(src, vm => vm.Name.Contains('a'));
+        var first = sut.Visible[0];
+        var last = sut.Visible[1];
+
+        sut.Current = last;
+        sut.MoveToNextVisible();
+        sut.Current.Should().BeSameAs(last, "without Wrap, next on the last item leaves Current unchanged");
+
+        sut.Current = first;
+        sut.MoveToPreviousVisible();
+        sut.Current.Should().BeSameAs(first, "without Wrap, previous on the first item leaves Current unchanged");
+
+        sut.Wrap = true;
+        sut.Current = last;
+        sut.MoveToNextVisible();
+        sut.Current.Should().BeSameAs(first, "with Wrap, next on the last item selects the first");
+
+        sut.MoveToPreviousVisible();
+        sut.Current.Should().BeSameAs(last, "with Wrap, previous on the first item selects the last");
+
+        var single = new FilteredCompositeVM<ComponentVM>(Source("alpha", "bee"), vm => vm.Name.Contains('a')) { Wrap = true };
+        single.VisibleCount.Should().Be(1);
+        var only = single.Visible[0];
+        single.Current.Should().BeSameAs(only);
+        single.MoveToNextVisible();
+        single.Current.Should().BeSameAs(only, "with one visible item that is current, next changes nothing");
+        single.MoveToPreviousVisible();
+        single.Current.Should().BeSameAs(only, "with one visible item that is current, previous changes nothing");
+
+        sut.Dispose();
+        sut.Wrap = false;
+        sut.Wrap.Should().BeFalse("a disposed view still stores the property");
+    }
+
+    [Fact, Trait("Conformance", "COMP-065")]
+    public void COMP_065_MoveFiresChangedOncePerEffectiveChange()
+    {
+        var src = Source("alpha", "beta", "gamma");
+        var sut = new FilteredCompositeVM<ComponentVM>(src, _ => true);
+        sut.Current.Should().BeSameAs(src[0], "the default SnapToFirst policy selects the first item");
+        var changes = 0;
+        sut.Changed += (_, _) => changes++;
+
+        sut.MoveToNextVisible();
+        changes.Should().Be(1, "next from the first item fires once");
+
+        sut.MoveToLastVisible();
+        changes.Should().Be(2, "last from the middle item fires once");
+
+        sut.MoveToNextVisible();
+        changes.Should().Be(2, "next on the last item without Wrap fires nothing");
+
+        sut.MoveToLastVisible();
+        changes.Should().Be(2, "last when the last is current fires nothing");
+
+        sut.Wrap = true;
+        changes.Should().Be(2, "setting Wrap fires nothing");
+        sut.Current.Should().BeSameAs(src[2], "setting Wrap does not move Current");
+
+        sut.MoveToNextVisible();
+        sut.Current.Should().BeSameAs(src[0]);
+        changes.Should().Be(3, "next on the last item with Wrap fires once");
+
+        sut.MoveToFirstVisible();
+        changes.Should().Be(3, "first when the first is current fires nothing");
+
+        sut.MoveToPreviousVisible();
+        changes.Should().Be(4, "previous on the first item with Wrap fires once");
+
+        var empty = new FilteredCompositeVM<ComponentVM>(Source("alpha"), _ => false);
+        var emptyChanges = 0;
+        empty.Changed += (_, _) => emptyChanges++;
+        empty.MoveToFirstVisible();
+        empty.MoveToLastVisible();
+        emptyChanges.Should().Be(0, "moves on an empty projection with Current already null fire nothing");
+    }
 }
