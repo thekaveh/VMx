@@ -1,5 +1,5 @@
 //
-// FilteredCompositeVMTests.swift — COMP-028..037, COMP-059..061.
+// FilteredCompositeVMTests.swift — COMP-028..037, COMP-059..065.
 //
 import XCTest
 @testable import VMx
@@ -114,6 +114,10 @@ final class FilteredCompositeVMTests: XCTestCase {
         sut.setPredicate { $0.name == "cat" }
         sut.setCurrent(nil)
         sut.moveToNextVisible()
+        sut.moveToPreviousVisible()
+        sut.moveToLastVisible()
+        sut.moveToFirstVisible()
+        sut.wrap = true
         sut.moveToPreviousVisible()
 
         XCTAssertEqual(sut.visible.map(\.name), ["alpha", "bee", "cat"])
@@ -240,6 +244,114 @@ final class FilteredCompositeVMTests: XCTestCase {
         sut.refresh()
         XCTAssertEqual(sut.visible.map(\.name), ["bee"])
         XCTAssertTrue(sut.current === src.at(1))
+        subscription.cancel()
+    }
+
+    /// COMP-062 — a visible move with no current item starts at the first item.
+    /// On an empty projection each move leaves Current null.
+    func testCOMP062VisibleMoveWithoutCurrentStartsAtFirstItem() throws {
+        let src = try source("alpha", "bee", "gamma")
+        let next = FilteredCompositeVM(src, cursorPolicy: .clear) { _ in true }
+        XCTAssertNil(next.current)
+        next.moveToNextVisible()
+        XCTAssertTrue(next.current === src.at(0), "next starts at the first visible item")
+
+        let previous = FilteredCompositeVM(src, cursorPolicy: .clear) { _ in true }
+        previous.moveToPreviousVisible()
+        XCTAssertTrue(previous.current === src.at(0), "previous starts at the first visible item")
+
+        let empty = FilteredCompositeVM(src, cursorPolicy: .clear) { _ in false }
+        XCTAssertTrue(empty.visible.isEmpty)
+        empty.moveToNextVisible()
+        XCTAssertNil(empty.current)
+        empty.moveToPreviousVisible()
+        XCTAssertNil(empty.current)
+        empty.moveToFirstVisible()
+        XCTAssertNil(empty.current)
+        empty.moveToLastVisible()
+        XCTAssertNil(empty.current)
+    }
+
+    /// COMP-063 — first and last visible moves select the first and last
+    /// visible item from any current item, in the order of `visible`.
+    func testCOMP063FirstAndLastVisibleMoves() throws {
+        // Visible items are alpha, gamma and delta. gamma is visible index 1
+        // and source index 2, so the moves cannot pass by index coincidence.
+        let src = try source("alpha", "bee", "gamma", "delta")
+        let sut = FilteredCompositeVM(src) { $0.name.contains("a") }
+        sut.current = sut.visible[1]
+        sut.moveToFirstVisible()
+        XCTAssertTrue(sut.current === src.at(0), "first selects index 0")
+        sut.moveToLastVisible()
+        XCTAssertTrue(sut.current === src.at(3), "last selects the last index")
+        sut.moveToFirstVisible()
+        XCTAssertTrue(sut.current === src.at(0))
+
+        // Descending by name: gamma, delta, alpha.
+        sut.setOrder { $0.name > $1.name }
+        sut.moveToFirstVisible()
+        XCTAssertTrue(sut.current === src.at(2), "first follows the comparer order")
+        sut.moveToLastVisible()
+        XCTAssertTrue(sut.current === src.at(0), "last follows the comparer order")
+    }
+
+    /// COMP-064 — wrap at the ends. Without wrap, next on the last item and
+    /// previous on the first leave Current unchanged. With wrap, they select
+    /// the first and the last. With one visible item that is current, both
+    /// moves change nothing with wrap. Setting wrap never moves Current.
+    func testCOMP064WrapAtTheEnds() throws {
+        let src = try source("alpha", "bee", "gamma")
+        let sut = FilteredCompositeVM(src) { _ in true }
+        XCTAssertFalse(sut.wrap, "wrap defaults to false")
+
+        sut.current = src.at(2)
+        sut.moveToNextVisible()
+        XCTAssertTrue(sut.current === src.at(2), "without wrap, next clamps at the last item")
+        sut.current = src.at(0)
+        sut.moveToPreviousVisible()
+        XCTAssertTrue(sut.current === src.at(0), "without wrap, previous clamps at the first item")
+
+        sut.wrap = true
+        XCTAssertTrue(sut.current === src.at(0), "setting wrap does not move current")
+        sut.moveToPreviousVisible()
+        XCTAssertTrue(sut.current === src.at(2), "with wrap, previous selects the last item")
+        sut.moveToNextVisible()
+        XCTAssertTrue(sut.current === src.at(0), "with wrap, next selects the first item")
+        sut.current = src.at(1)
+        sut.moveToNextVisible()
+        XCTAssertTrue(sut.current === src.at(2), "with wrap, next still steps inside the list")
+
+        let single = try FilteredCompositeVM(source("alpha", "bee")) { $0.name == "bee" }
+        single.wrap = true
+        single.moveToNextVisible()
+        XCTAssertTrue(single.current === single.visible[0])
+        single.moveToPreviousVisible()
+        XCTAssertTrue(single.current === single.visible[0], "one visible item: previous changes nothing")
+    }
+
+    /// COMP-065 — a move fires Changed once per effective change. A move that
+    /// leaves Current where it is, and setting Wrap, fire nothing.
+    func testCOMP065MoveFiresChangedOncePerEffectiveChange() throws {
+        let src = try source("alpha", "bee", "gamma")
+        let sut = FilteredCompositeVM(src) { _ in true }
+        sut.setCurrent(src.at(0))
+        var changes = 0
+        let subscription = sut.changed.sink { changes += 1 }
+
+        sut.moveToNextVisible()
+        XCTAssertEqual(changes, 1, "next from the first item fires once")
+        sut.moveToLastVisible()
+        XCTAssertEqual(changes, 2)
+        sut.moveToNextVisible()
+        XCTAssertEqual(changes, 2, "next on the last item without wrap fires nothing")
+        sut.moveToFirstVisible()
+        XCTAssertEqual(changes, 3)
+        sut.moveToFirstVisible()
+        XCTAssertEqual(changes, 3, "first when the first is current fires nothing")
+        sut.moveToPreviousVisible()
+        XCTAssertEqual(changes, 3, "previous on the first item without wrap fires nothing")
+        sut.wrap = true
+        XCTAssertEqual(changes, 3, "setting wrap fires nothing")
         subscription.cancel()
     }
 }

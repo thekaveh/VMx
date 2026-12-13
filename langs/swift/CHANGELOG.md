@@ -56,6 +56,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   command read after disposal is inert. Swift adds no `refresh`: `setSource(_:)` already delivers a
   source change (ADR-0308, spec/21 §5.1, `COL-086`, `COL-087`, #1628).
 
+- `FilteredCompositeVM.moveToFirstVisible()`, `moveToLastVisible()` and a settable `wrap` (default `false`): Home and End moves select the first and last visible item in `visible` order, and with `wrap` on, next on the last item selects the first and previous on the first selects the last. Every move goes through `setCurrent(_:)`, so `changed` fires once per effective change, and setting `wrap` publishes nothing. A disposed projection ignores the moves. Existing moves, initializers and conformers are unchanged (ADR-0333, spec/06 §9, `COMP-062`..`COMP-065`, #620).
+
 - `FilteredCompositeVM` ordering: an optional comparer orders the visible items. Pass it as
   `areInIncreasingOrder` to the new convenience initializer, or set it, or clear it with `nil`,
   through `setOrder(_:)`. Items that compare equal keep source order. A `ScoredFilteredCompositeVM`
