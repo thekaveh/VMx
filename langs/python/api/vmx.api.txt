@@ -779,6 +779,7 @@ module vmx
     property errors [get] -> dict[str, str]
     property errors_changed [get] -> rx.Observable[dict[str, str]]
     def field_error(self, field: 'str') -> 'str | None'
+    property is_approving [get] -> bool
     property is_dirty [get] -> bool
     property is_valid [get] -> bool
     property model [get] -> TM
@@ -786,6 +787,7 @@ module vmx
     def reset(self, initial: 'TM') -> 'None'
     def set_model(self, model: 'TM') -> 'None'
     property snapshot [get] -> TM
+    async def try_approve_async(self) -> 'bool'
   class FormVMBuilder(typing.Generic[~TM])
     def __init__(self, _initial: 'object' = <object object>, _initial_set: 'bool' = False, _persister: 'Callable[[Any], Awaitable[None]] | None' = None, _hub: 'MessageHubProto[Any] | None' = None, _strict: 'bool' = False, _snapshotter: 'Callable[[Any], Any] | None' = None, _validators: 'Mapping[str, Callable[[Any], str | None]]' = <factory>, _model_validator: 'Callable[[Any], Mapping[str, str | None]] | None' = None, _reset_on_approved: 'Callable[[Any], Any] | None' = None) -> None
     def build(self) -> 'FormVM[TM]'
