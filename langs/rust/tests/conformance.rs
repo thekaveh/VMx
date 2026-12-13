@@ -69,6 +69,7 @@ mod conformance {
     #[cfg(feature = "test-seams")]
     mod form_publication_wait_cycle;
     mod form_reader_consistency;
+    mod form_reset;
     mod form_strict_only_dirty_comparisons;
     mod form_unscoped_delivery;
     mod forms;
