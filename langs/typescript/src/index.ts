@@ -174,6 +174,7 @@ export {
   ReadonlyComponentVMOf,
   ReadonlyComponentVMOfBuilder,
 } from "./components/readonlyComponentVMOf.js";
+export { observeProperty } from "./components/observeProperty.js";
 
 // Composites
 export { CompositeVMBase } from "./composites/compositeVMBase.js";
