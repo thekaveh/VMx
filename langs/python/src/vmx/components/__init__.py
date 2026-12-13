@@ -24,6 +24,7 @@ from vmx.components.builders import (
 )
 from vmx.components.child_order import ChildOrder
 from vmx.components.component_vm import ComponentVM, ComponentVMOf
+from vmx.components.observe_property import observe_property
 from vmx.components.protocols import (
     ComponentVMOfProto,
     ComponentVMProto,
@@ -44,4 +45,5 @@ __all__ = [
     "ReadonlyComponentVMOfBuilder",
     "ReadonlyComponentVMOfProto",
     "ViewModelType",
+    "observe_property",
 ]

@@ -103,6 +103,7 @@ from vmx.components import (
     ReadonlyComponentVMOf,
     ReadonlyComponentVMOfBuilder,
     ViewModelType,
+    observe_property,
 )
 from vmx.composites import (
     CompositeVM,
@@ -335,6 +336,7 @@ __all__ = [
     "from_sources",
     "from_three",
     "from_two",
+    "observe_property",
     "precede_with",
     "property_value_changed_messages_for",
     "subscribe_value",

@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `observe_property(source, property_name, getter=None, *, equality=None)` returns a typed value stream of one view-model property. Each subscription reads the VM-local `property_changed` surface, not the message hub, emits the property's current value before `subscribe` returns, then emits each changed value (default equality `==`, or `equality`). The stream completes when the source is disposed, and a getter or equality failure ends that subscription with an error. It is exported from `vmx` and `vmx.components` (spec chapter 05 §2.4, ADR-0335, #2176, `CVM-014` to `CVM-016`).
+
 - `FormVM` gains `is_approving`, read-only and true from admission of an approval until its settlement, and `try_approve_async()`, which runs the approval like `approve_async()` and returns `True` only when the call's persister completed and its commit was applied. `is_approving` is announced through the existing `approve_command` notifications (spec chapter 20 §2 and §5.3, ADR-0334, #365, `FORM-051` and `FORM-052`).
 
 - `FilteredCompositeVM` gains `move_to_first_visible()`, `move_to_last_visible()` and a settable `wrap` property (default `False`). The two moves select the first and last visible item, and with `wrap` on, next on the last visible item selects the first and previous on the first selects the last. All four moves assign through `set_current`, so `on_changed` fires once per effective change and setting `wrap` never fires it (spec chapter 06 §9, ADR-0333, #620, `COMP-062` to `COMP-065`).

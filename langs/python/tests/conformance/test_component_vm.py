@@ -1,4 +1,4 @@
-"""Conformance tests: CVM-001..011.
+"""Conformance tests: CVM-001..011 and CVM-014..016.
 
 The LIFE-001..010, 012 and PROP-001..004 ids each own a single self-contained
 test in test_lifecycle.py / test_property_change.py respectively; this file no
@@ -12,6 +12,7 @@ from collections.abc import Callable
 
 import pytest
 
+from vmx import observe_property
 from vmx.commands.relay_command import RelayCommand
 from vmx.components.base import _ComponentVMBase
 from vmx.components.builders import (
@@ -703,3 +704,108 @@ def test_CVM_011_selection_commands_renotify_on_selection_inputs() -> None:
     c.dispose()
     assert c._selection_trigger.is_disposed is False
     c._emit_selection_inputs()
+
+
+# ===========================================================================
+# CVM-014..016 — observe_property: a typed value stream of one property
+# ===========================================================================
+
+
+@pytest.mark.conformance("CVM-014")
+def test_CVM_014_first_value_arrives_during_subscribe_and_changes_follow() -> None:
+    """CVM-014: the current value is emitted before subscribe returns; a change emits it.
+
+    A notification for another name emits nothing and does not read the property.
+    """
+    vm = _NotificationProbeVM(_hub())
+    vm.value = 4
+    reads: list[int] = []
+
+    def read(probe: _NotificationProbeVM) -> int:
+        reads.append(1)
+        return probe.value
+
+    seen: list[int] = []
+    observe_property(vm, "value", read).subscribe(on_next=seen.append)
+    assert seen == [4]
+
+    vm.value = 7
+    assert seen == [4, 7]
+
+    reads_before_other = len(reads)
+    vm._notify_property_changed("other")
+    assert seen == [4, 7]
+    assert len(reads) == reads_before_other
+    vm.dispose()
+
+
+@pytest.mark.conformance("CVM-015")
+def test_CVM_015_unchanged_value_emits_nothing_and_custom_equality_suppresses() -> None:
+    """CVM-015: an equal value emits nothing; a custom-equal value is suppressed."""
+    vm = _NotificationProbeVM(_hub())
+    seen: list[int] = []
+    observe_property(vm, "value", equality=lambda a, b: abs(a - b) < 2).subscribe(
+        on_next=seen.append
+    )
+
+    vm.emit_value_notification()
+    vm.value = 1
+    vm.value = 2
+
+    assert seen == [0, 2]
+    vm.dispose()
+
+
+@pytest.mark.conformance("CVM-015")
+def test_CVM_015_a_second_subscriber_starts_from_its_own_current_value() -> None:
+    """CVM-015: each subscription keeps its own baseline."""
+    vm = _NotificationProbeVM(_hub())
+    first: list[int] = []
+    second: list[int] = []
+    observe_property(vm, "value").subscribe(on_next=first.append)
+
+    vm.value = 3
+    observe_property(vm, "value").subscribe(on_next=second.append)
+    vm.value = 5
+
+    assert first == [0, 3, 5]
+    assert second == [3, 5]
+    vm.dispose()
+
+
+@pytest.mark.conformance("CVM-016")
+def test_CVM_016_disposal_completes_the_stream_and_is_constructed_ends_false() -> None:
+    """CVM-016: disposal completes the stream; is_constructed receives false before completion."""
+    vm = _NotificationProbeVM(_hub())
+    vm.construct()
+    seen: list[bool] = []
+    done: list[bool] = []
+    observe_property(vm, "is_constructed").subscribe(
+        on_next=seen.append, on_completed=lambda: done.append(True)
+    )
+    assert seen == [True]
+
+    vm.dispose()
+
+    assert seen == [True, False]
+    assert done == [True]
+
+
+@pytest.mark.conformance("CVM-016")
+def test_CVM_016_a_late_subscription_completes_at_once_and_a_disposed_one_stays_silent() -> None:
+    """CVM-016: a late subscription completes with no value; a disposed one stays silent."""
+    vm = _NotificationProbeVM(_hub())
+    first: list[int] = []
+    observe_property(vm, "value").subscribe(on_next=first.append).dispose()
+    vm.value = 9
+    assert first == [0]
+
+    vm.dispose()
+    late: list[int] = []
+    late_done: list[bool] = []
+    observe_property(vm, "value").subscribe(
+        on_next=late.append, on_completed=lambda: late_done.append(True)
+    )
+
+    assert late == []
+    assert late_done == [True]
