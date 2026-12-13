@@ -6728,7 +6728,7 @@ and delivers only completion (ADR-0240)
 
 ### ARES-001 — Initial state and command eligibility
 
-**Given** a newly created async resource VM
+**Given** a newly created async resource VM without an initial value
 **When** (setup only)
 **Then** its immutable state is `Idle` with no value or error
 **And** load is enabled while reload and cancel are disabled
@@ -6918,6 +6918,35 @@ called, and the loader then returns `late`
 installed, and the state stays `Idle` with no further notification
 **And** the awaited `Reload` completes normally, and no async-command error is
 emitted
+
+### ARES-018 — A seeded VM starts in Ready without loading
+
+**Given** an async resource VM constructed with an initial value `v`, a counting
+loader, and observers of its ordinary local and hub property-change notifications
+**When** (setup only)
+**Then** its state and its stable state are `Ready(v)`
+**And** no loader call and no notification occurred during construction
+**And** load is disabled while reload and cancel are enabled
+**When** `EnsureLoaded` is called, and then `Refresh` is called and its loader
+returns `v2`
+**Then** `EnsureLoaded` starts no load, and `Refresh` calls the loader once and
+installs `Ready(v2)`
+**And** a seed of `null`, `None` or `undefined` gives `Ready` where `T` admits it
+
+### ARES-019 — A seed is an accepted value for retention and cleanup
+
+**Given** an async resource VM constructed with an initial value `v` and a
+cleanup callback
+**When** a `DiscardPrevious` reload starts and is then cancelled
+**Then** `v` is cleaned exactly once before the value-less `Loading`, and the
+cancel restores `Idle`
+**When** a `RetainPrevious` reload starts as `Loading(v)` and is then cancelled
+**Then** `v` is not cleaned, and the cancel restores `Ready(v)`
+**When** a `RetainPrevious` reload starts as `Loading(v)` and its loader fails
+**Then** the state is `Error` and carries `v`, and `v` is not cleaned
+**When** a `RetainPrevious` reload succeeds with `v2`, or `Reset` is called while
+`Ready(v)`, or the VM is disposed one or more times
+**Then** `v` is cleaned exactly once
 
 ______________________________________________________________________
 

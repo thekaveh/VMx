@@ -1156,3 +1156,5 @@ v3.30.0 also adds first, last and wrap to the filtered composite cursor (ADR-033
 v3.30.0 also adds `IsApproving` and `TryApproveAsync` to `FormVM` (ADR-0334, #365, `FORM-051`, `FORM-052`).
 
 v3.30.0 also adds a typed value stream of one view-model property that starts with the current value (ADR-0335, chapter 05 §2.4, `CVM-014`, `CVM-015` and `CVM-016`).
+
+v3.30.0 also adds an initial value to `AsyncResourceVM`: a seeded constructor starts in `Ready` without a load, and the seed is an accepted value for retention and cleanup (ADR-0336, #2178, `ARES-018` and `ARES-019`).
