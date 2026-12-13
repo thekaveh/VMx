@@ -96,6 +96,10 @@ other threads do not wait for these callbacks:
 - A `Dispose()` from another thread returns at once. The preparing update
   commits nothing, and the teardown runs when that update returns.
 
+**Switching records.** To bind the form to another record, call `reset(record)`
+instead of rebuilding the form. A save in flight still reports `OnApproved` for
+the record it saved.
+
 If a validator itself disposes the form or makes another edit, the interrupted
 update commits nothing and the newest edit stands.
 
