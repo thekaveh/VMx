@@ -249,6 +249,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   every child is still disposed before its container (LIFE-013). Covered by
   GRP-014 and COMP-046.
 
+- `AsyncResourceVMOptions<T>` takes an optional `initialValue` (spec 23 §3, ADR-0336, #2178, `ARES-018`, `ARES-019`). When the key is present, even with `undefined` or `null`, the resource starts in `Ready` with that value, calls no loader and publishes nothing. Presence decides, not the value. Under `cleanupValue` the seed is cleaned exactly once: when a reload discards it, when a newer success replaces it, when `reset()` releases it, or at disposal. A construction that throws does not clean it. Without the option, behavior is unchanged.
+
 ### Changed
 
 - Container membership checks use an identity index (#2503).

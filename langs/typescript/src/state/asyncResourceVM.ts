@@ -43,6 +43,13 @@ export interface AsyncResourceVMOptions<T> {
   readonly hint?: string;
   readonly retention?: AsyncResourceRetention;
   readonly cleanupValue?: (value: T) => void;
+  /**
+   * A seed. When the key is present, even with `undefined` or `null`, the resource
+   * starts in `Ready` with this value and calls no loader (ARES-018). Presence
+   * decides, not the value. The seed is an accepted value for retention and
+   * cleanup (ARES-019).
+   */
+  readonly initialValue?: T;
 }
 
 interface PresentValue<T> {
@@ -117,6 +124,17 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
       .task(() => this.cancel())
       .predicate(() => this.#canCancel())
       .build();
+
+    // The seed is the last step, so nothing above can throw after it is taken
+    // over: a construction that throws leaves no seed for VMx to clean (ARES-019).
+    if ("initialValue" in options) {
+      const seeded: StableAsyncResourceState<T> = Object.freeze({
+        status: AsyncResourceStatus.Ready,
+        value: options.initialValue,
+      });
+      this.#state = seeded;
+      this.#stableState = seeded;
+    }
   }
 
   get type(): ViewModelType {
