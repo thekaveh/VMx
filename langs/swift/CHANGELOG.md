@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `FormVM` gains `isApproving`, a read-only flag that is `true` from an approval's admission until its settlement and `false` after disposal, and `tryApproveAsync()`, which runs `approveAsync()` and returns `true` when its persister completed and its commit was applied (spec/20 §2, §5.3, ADR-0334, #365, `FORM-051`, `FORM-052`). Both are additive: `approveAsync()`, the approve command and `onApproved` are unchanged.
+
 - `FormVM.reset(_:)` replaces the model and the snapshot together, without persisting (spec/20 §5.6, ADR-0332, #617, `FORM-047`..`FORM-050`). A reset always commits, revalidates the new model, and publishes in the `setModel` order: the error map when it changed, `canExecuteChanged` when validity or strict dirty state changed, then one model message, with no `FormRevertedMessage`. A reset that commits while an approval is in flight supersedes that approval's post-persist commit: the approval still settles and publishes `onApproved`, but it neither calls `resetOnApproved` nor advances the snapshot. A reset made from `resetOnApproved` is queued until `onApproved` returns. `FormVM` gains a method only, so existing callers are unchanged.
 
 - `CompositeCommand`, `DecoratorCommand` and `ConfirmationDecoratorCommand` conform to `ReasonedCommand` (ADR-0331, spec/04 §8.1 to §8.3, `CMDD-021`, `CMDD-022`, #2552). A decorator reports its inner command's blocked reason; a composite reports the first child reason in child order only while every child is blocked. A disposed wrapper reports nil. `canExecute()`, `execute()` and disposal are unchanged.

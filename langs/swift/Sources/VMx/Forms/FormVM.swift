@@ -233,6 +233,15 @@ public final class FormVM<Model> {
         withStateGate { _errors.isEmpty }
     }
 
+    /// `true` from an approval's admission until its settlement, and `false`
+    /// after ``dispose()``. It is read under the lock that admission uses, and
+    /// it has no change channel of its own: ``approveCommand`` raises
+    /// `canExecuteChanged` at admission and at settlement, and a binding
+    /// re-reads it there (spec/20-form-vm.md §5.3).
+    public var isApproving: Bool {
+        withStateGate { !_disposed && approvalInFlight }
+    }
+
     /// Emits the persisted model value after each successful ``approveAsync()``
     /// call (including the command path). Does NOT emit on failure.
     public var onApproved: AnyPublisher<Model, Never> {
@@ -321,6 +330,19 @@ public final class FormVM<Model> {
     public func approveAsync() async throws {
         guard let admission = admitApproval() else { return }
         try await runApproval(admission)
+    }
+
+    /// Like ``approveAsync()``, but reports whether this call saved. It returns
+    /// `true` when this call's persister completed and its commit was applied.
+    /// It returns `false` when the call was refused (disposed, invalid, or an
+    /// approval in flight), when disposal stopped it before its persister
+    /// started or suppressed its commit, or when a reset superseded its commit
+    /// (spec/20-form-vm.md §5.3, ADR-0334). A persister failure throws, as in
+    /// ``approveAsync()``.
+    @discardableResult
+    public func tryApproveAsync() async throws -> Bool {
+        guard let admission = admitApproval() else { return false }
+        return try await runApproval(admission)
     }
 
     // ── Dispose ───────────────────────────────────────────────────────────────
@@ -834,7 +856,7 @@ public final class FormVM<Model> {
         commandApprovalTaskStarter { [context] in
             let (form, admitted) = context.value
             do {
-                try await form.runApproval(admitted)
+                _ = try await form.runApproval(admitted)
             } catch {
                 form.emitApproveError(error)
             }
@@ -844,7 +866,12 @@ public final class FormVM<Model> {
     /// Persists an admitted approval and settles it. A persister failure or
     /// cancellation, or a failed reset, settles before it is rethrown, so the
     /// caller routes it to exactly one channel.
-    private func runApproval(_ admission: ApprovalAdmission) async throws {
+    ///
+    /// Returns `true` when the persister completed and its commit was applied.
+    /// It returns `false` when disposal stopped the call before its persister
+    /// or suppressed its commit, and when a reset superseded the commit.
+    @discardableResult
+    private func runApproval(_ admission: ApprovalAdmission) async throws -> Bool {
         let captured = admission.captured
         // A form disposed since admission never starts the persister, an
         // external side effect (§10), and settles silently.
@@ -853,7 +880,7 @@ public final class FormVM<Model> {
             approvalInFlight = false
             return true
         }
-        guard !disposedBeforePersist else { return }
+        guard !disposedBeforePersist else { return false }
 
         do {
             // Throw path — no state mutation if this throws.
@@ -868,8 +895,9 @@ public final class FormVM<Model> {
         switch commitApproval(admission) {
         case .published(let publication):
             publishApproval(publication)
+            return publication.committed
         case .suppressed:
-            return
+            return false
         case .failed(let error, let scopeOpened):
             if scopeOpened { finishFailedSettlement() }
             throw error
@@ -916,6 +944,9 @@ public final class FormVM<Model> {
     private struct ApprovalPublication {
         let approved: Model
         let errors: [String: String]?
+        /// `false` when a reset superseded the commit: the approval still
+        /// publishes, but its commit was not applied.
+        let committed: Bool
     }
 
     /// The result of a post-persist commit.
@@ -980,7 +1011,7 @@ public final class FormVM<Model> {
         guard resetCommits == admission.resetCommits, let snapshot = prepared.snapshot else {
             approvalInFlight = false
             enterPublicationLocked()
-            return .published(ApprovalPublication(approved: captured, errors: nil))
+            return .published(ApprovalPublication(approved: captured, errors: nil, committed: false))
         }
         let committedErrors = prepared.errors ?? _errors
         let errorsChanged = committedErrors != _errors
@@ -998,7 +1029,8 @@ public final class FormVM<Model> {
         enterPublicationLocked()
         return .published(ApprovalPublication(
             approved: captured,
-            errors: errorsChanged ? committedErrors : nil
+            errors: errorsChanged ? committedErrors : nil,
+            committed: true
         ))
     }
 
