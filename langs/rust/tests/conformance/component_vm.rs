@@ -2,11 +2,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use vmx::{
-    AggregateVm1, AggregateVm2, AggregateVm3, AggregateVm4, AggregateVm5, AggregateVm6,
-    AsyncResourceVm, ComponentVm, CompositeVm, ConstructionStatus, FilteredCompositeVm, FormVm,
-    ForwardingComponentVm, ForwardingCompositeVm, GroupVm, HierarchicalVm, Message, MessageHub,
-    ModeledCompositeVm, NullDispatcher, NullMessageHub, ReadonlyComponentVm, TreeNode,
-    ViewModelType, VmNode,
+    observe_property, observe_property_with, AggregateVm1, AggregateVm2, AggregateVm3,
+    AggregateVm4, AggregateVm5, AggregateVm6, AsyncResourceVm, ComponentVm, CompositeVm,
+    ConstructionStatus, FilteredCompositeVm, FormVm, ForwardingComponentVm, ForwardingCompositeVm,
+    GroupVm, HierarchicalVm, Message, MessageHub, ModeledCompositeVm, NullDispatcher,
+    NullMessageHub, ReadonlyComponentVm, TreeNode, ViewModelType, VmNode,
 };
 
 /// CVM-001 — Construct emits ConstructionStatusChangedMessage(Constructed)
@@ -1287,4 +1287,102 @@ fn clone_count_modeled_hint_without_hinter_clones_nothing() {
 fn send_sync_cell_model_component_is_send_and_sync() {
     fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<ComponentVm<std::cell::Cell<u32>>>();
+}
+
+/// CVM-014 — A typed property stream emits the current value during subscribe, then each changed value; a notification of another name emits nothing
+#[test]
+fn typed_property_stream_starts_with_the_current_value() {
+    let vm = ComponentVm::with_model("vm", 1, MessageHub::new(), NullDispatcher::new());
+    let observable = observe_property(&vm, "model", |vm: &ComponentVm<i32>| vm.model());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    let _subscription = observable.subscribe(move |value| sink.lock().unwrap().push(value));
+
+    assert_eq!(*seen.lock().unwrap(), vec![1]);
+
+    vm.set_model(2);
+    assert_eq!(*seen.lock().unwrap(), vec![1, 2]);
+
+    vm.notify_property_changed("other");
+    assert_eq!(*seen.lock().unwrap(), vec![1, 2]);
+}
+
+/// CVM-015 — An unchanged value emits nothing; a custom equality suppresses a custom-equal value; a second subscriber starts from its own current value
+#[test]
+fn typed_property_stream_suppresses_equal_values_per_subscription() {
+    let vm = ComponentVm::with_model("vm", 1, MessageHub::new(), NullDispatcher::new());
+    let observable = observe_property_with(
+        &vm,
+        "model",
+        |vm: &ComponentVm<i32>| vm.model(),
+        |current: &i32, next: &i32| current % 10 == next % 10,
+    );
+    let first = Arc::new(Mutex::new(Vec::new()));
+    let first_sink = Arc::clone(&first);
+    let _first = observable.subscribe(move |value| first_sink.lock().unwrap().push(value));
+
+    vm.notify_property_changed("model");
+    assert_eq!(*first.lock().unwrap(), vec![1]);
+
+    vm.set_model(11);
+    assert_eq!(*first.lock().unwrap(), vec![1]);
+
+    vm.set_model(12);
+    assert_eq!(*first.lock().unwrap(), vec![1, 12]);
+
+    let second = Arc::new(Mutex::new(Vec::new()));
+    let second_sink = Arc::clone(&second);
+    let _second = observable.subscribe(move |value| second_sink.lock().unwrap().push(value));
+    assert_eq!(*second.lock().unwrap(), vec![12]);
+    assert_eq!(*first.lock().unwrap(), vec![1, 12]);
+}
+
+/// CVM-016 — Disposal completes a typed property stream: an `is_constructed` stream receives false before completion; a subscription made after disposal emits nothing and completes at once; a disposed subscription receives nothing more
+#[test]
+fn typed_property_stream_completes_on_disposal() {
+    let vm = ComponentVm::with_model("vm", 1, MessageHub::new(), NullDispatcher::new());
+    vm.construct().unwrap();
+    let observable = observe_property(&vm, "is_constructed", |vm: &ComponentVm<i32>| {
+        vm.is_constructed()
+    });
+
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let value_events = Arc::clone(&events);
+    let completion_events = Arc::clone(&events);
+    let _subscription = observable.subscribe_with_completion(
+        move |value: bool| value_events.lock().unwrap().push(value.to_string()),
+        move || {
+            completion_events
+                .lock()
+                .unwrap()
+                .push("complete".to_owned())
+        },
+    );
+
+    let early = Arc::new(Mutex::new(Vec::new()));
+    let early_sink = Arc::clone(&early);
+    let mut early_subscription =
+        observable.subscribe(move |value: bool| early_sink.lock().unwrap().push(value));
+    early_subscription.dispose();
+
+    vm.dispose().unwrap();
+
+    assert_eq!(*events.lock().unwrap(), vec!["true", "false", "complete"]);
+    assert_eq!(*early.lock().unwrap(), vec![true]);
+
+    let late = Arc::new(Mutex::new(Vec::new()));
+    let late_sink = Arc::clone(&late);
+    let late_completions = Arc::new(AtomicUsize::new(0));
+    let late_completed = Arc::clone(&late_completions);
+    let _late = observable.subscribe_with_completion(
+        move |value: bool| late_sink.lock().unwrap().push(value),
+        move || {
+            late_completed.fetch_add(1, Ordering::SeqCst);
+        },
+    );
+
+    assert!(late.lock().unwrap().is_empty());
+    assert_eq!(late_completions.load(Ordering::SeqCst), 1);
+    assert_eq!(*early.lock().unwrap(), vec![true]);
+    assert_eq!(*events.lock().unwrap(), vec!["true", "false", "complete"]);
 }
