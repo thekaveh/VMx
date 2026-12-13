@@ -82,8 +82,6 @@ export class NoteFormVM extends ComponentVMBase {
   #tagDraft = "";
   #tagCatalog: readonly string[] = [];
   #tagSuggestions: readonly string[] = [];
-  /** Inner approvals admitted so far; see `#approveFormAsync`. */
-  #admissions = 0;
   /**
    * Save order (#1379): the note id and number of the save each form runs,
    * and the save-order state of each note id with a save running. A
@@ -386,7 +384,7 @@ export class NoteFormVM extends ComponentVMBase {
     this.#settling.set(form, (this.#settling.get(form) ?? 0) + 1);
     let saved: boolean;
     try {
-      saved = await this.#approveFormAsync(form);
+      saved = await form.tryApproveAsync();
     } finally {
       const pending = (this.#settling.get(form) ?? 1) - 1;
       if (pending > 0) {
@@ -437,31 +435,6 @@ export class NoteFormVM extends ComponentVMBase {
     }
   }
 
-  /**
-   * Runs one inner approval and resolves `true` only when it saved. FormVM
-   * admits one approval at a time (spec 20 §5.3): a call made while a save is
-   * pending is refused and resolves without persisting or emitting
-   * `onApproved`. A call saved when the form admitted it (admission runs
-   * `#persistAsync` before `form.approveAsync()` returns) and then published
-   * its approval. Both checks are needed: `await` always yields, so a refused
-   * call can resume after the pending save has published.
-   */
-  async #approveFormAsync(form: FormVM<NoteModel>): Promise<boolean> {
-    let approved = false;
-    const subscription = form.onApproved.subscribe(() => {
-      approved = true;
-    });
-    try {
-      const admissions = this.#admissions;
-      const approving = form.approveAsync();
-      const admitted = this.#admissions !== admissions;
-      await approving;
-      return admitted && approved;
-    } finally {
-      subscription.unsubscribe();
-    }
-  }
-
   /** Disposes the bound form unless an approval on it is still in flight. */
   #retireForm(): void {
     const form = this.#form;
@@ -469,8 +442,6 @@ export class NoteFormVM extends ComponentVMBase {
   }
 
   async #persistAsync(form: FormVM<NoteModel>, note: NoteModel): Promise<void> {
-    // The form calls its persister only for an admitted approval.
-    this.#admissions += 1;
     const save = this.#beginSave(form, note.id);
     try {
       await this.#repo.saveNote(note);
