@@ -1,6 +1,6 @@
 # ADR 0092 — Publish settled FormVM model assignments on the hub
 
-**Status:** Accepted (2026-07-11)
+**Status:** Accepted (2026-07-11; extended by ADR-0332)
 **Spec version:** introduced in 3.12.0
 **Related:** ADR-0006, ADR-0030, ADR-0048, ADR-0087, ADR-0091, issues #89 and #128
 
