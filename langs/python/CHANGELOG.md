@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `FormVM` gains `is_approving`, read-only and true from admission of an approval until its settlement, and `try_approve_async()`, which runs the approval like `approve_async()` and returns `True` only when the call's persister completed and its commit was applied. `is_approving` is announced through the existing `approve_command` notifications (spec chapter 20 §2 and §5.3, ADR-0334, #365, `FORM-051` and `FORM-052`).
+
 - `FilteredCompositeVM` gains `move_to_first_visible()`, `move_to_last_visible()` and a settable `wrap` property (default `False`). The two moves select the first and last visible item, and with `wrap` on, next on the last visible item selects the first and previous on the first selects the last. All four moves assign through `set_current`, so `on_changed` fires once per effective change and setting `wrap` never fires it (spec chapter 06 §9, ADR-0333, #620, `COMP-062` to `COMP-065`).
 
 - `FormVM.reset(initial)` replaces the model and the snapshot together, revalidates, and never persists, so a form can switch to another record without being rebuilt. A reset committed while an approval is in flight supersedes that approval's post-persist commit: the approval still settles and raises `on_approved` with the value it persisted, but it does not run `reset_on_approved` and does not advance the snapshot. Subclass conflict: a subclass that already declares `reset` now shadows the new method, so rename that member before upgrading (spec chapter 20 §5.6, ADR-0332, #617, `FORM-047` to `FORM-050`).

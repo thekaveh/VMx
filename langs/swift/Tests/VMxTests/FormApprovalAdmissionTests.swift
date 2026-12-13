@@ -1,5 +1,5 @@
 //
-// FormApprovalAdmissionTests.swift — FORM-031..034 conformance tests.
+// FormApprovalAdmissionTests.swift — FORM-031..034 and FORM-051..052 conformance tests.
 //
 // A form admits one approval at a time. Each persister call parks on a
 // continuation until the test releases it, so every "in flight" assertion
@@ -147,6 +147,49 @@ private final class ApprovalRun: @unchecked Sendable {
     }
 
     /// The error the run threw, or `nil` when it returned normally.
+    var error: Error? {
+        lock.lock()
+        defer { lock.unlock() }
+        return failure
+    }
+}
+
+/// Runs `tryApproveAsync()` in an unstructured task and records its outcome.
+private final class TryApprovalRun: @unchecked Sendable {
+    let finished: XCTestExpectation
+    private let lock = NSLock()
+    private var saved: Bool?
+    private var failure: Error?
+
+    init(_ form: FormVM<String>, _ description: String) {
+        finished = XCTestExpectation(description: description)
+        let box = UncheckedSendableBox(form)
+        Task { [self, box] in
+            do {
+                let result = try await box.value.tryApproveAsync()
+                self.record(saved: result, error: nil)
+            } catch {
+                self.record(saved: nil, error: error)
+            }
+            self.finished.fulfill()
+        }
+    }
+
+    private func record(saved: Bool?, error: Error?) {
+        lock.lock()
+        self.saved = saved
+        failure = error
+        lock.unlock()
+    }
+
+    /// The value `tryApproveAsync()` returned, or `nil` when it threw.
+    var result: Bool? {
+        lock.lock()
+        defer { lock.unlock() }
+        return saved
+    }
+
+    /// The error `tryApproveAsync()` threw, or `nil` when it returned.
     var error: Error? {
         lock.lock()
         defer { lock.unlock() }
@@ -661,5 +704,176 @@ final class FormApprovalAdmissionTests: XCTestCase {
         XCTAssertNil(commandAfterDisposal.error)
         XCTAssertEqual(commandProbe.calls, ["captured"])
         XCTAssertEqual(commandForm.snapshot, "initial")
+    }
+
+    // ── FORM-051 ──────────────────────────────────────────────────────────────
+
+    /// FORM-051 — isApproving is true from admission until settlement: admission and
+    /// settlement each notify canExecuteChanged, and the handler reads the matching value.
+    func testForm051_isApprovingFollowsTheInFlightApproval() async throws {
+        let probe = GatedPersister()
+        let ref = ApprovalFormRef()
+        let notified = ApprovalEventLog()
+        let form = FormVM(
+            initial: "initial",
+            persister: { (model: String) in try await probe.persist(model) }
+        )
+        ref.form = form
+        form.approveCommand.canExecuteChanged.sink {
+            notified.append("\(ref.form?.isApproving ?? false)")
+        }.store(in: &cancellables)
+        XCTAssertFalse(form.isApproving, "FORM-051: the form is idle before any approval")
+
+        form.setModel("saved")
+        let run = ApprovalRun(form, "approval")
+        await fulfillment(of: [probe.arrivals(1)], timeout: hangGuard)
+        XCTAssertTrue(form.isApproving, "FORM-051: true while the persister is blocked")
+        XCTAssertEqual(notified.events, ["true"], "FORM-051: admission notifies while the mark is set")
+
+        probe.release()
+        await fulfillment(of: [run.finished], timeout: hangGuard)
+        XCTAssertNil(run.error)
+        XCTAssertFalse(form.isApproving, "FORM-051: false after settlement")
+        XCTAssertEqual(notified.events, ["true", "false"], "FORM-051: settlement notifies once more")
+
+        form.dispose()
+        XCTAssertFalse(form.isApproving, "FORM-051: false after dispose")
+    }
+
+    /// FORM-051 — disposal during an in-flight approval makes isApproving false at once,
+    /// and the settlement that follows keeps it false.
+    func testForm051_isApprovingIsFalseAfterDisposalDuringAnApproval() async throws {
+        let probe = GatedPersister()
+        let form = FormVM(
+            initial: "initial",
+            persister: { (model: String) in try await probe.persist(model) }
+        )
+        form.setModel("saved")
+        let run = ApprovalRun(form, "approval")
+        await fulfillment(of: [probe.arrivals(1)], timeout: hangGuard)
+        XCTAssertTrue(form.isApproving, "FORM-051: true while the persister is blocked")
+
+        form.dispose()
+        XCTAssertFalse(form.isApproving, "FORM-051: false at once after disposal")
+
+        probe.release()
+        await fulfillment(of: [run.finished], timeout: hangGuard)
+        XCTAssertNil(run.error)
+        XCTAssertFalse(form.isApproving, "FORM-051: still false after the approval settles")
+    }
+
+    // ── FORM-052 ──────────────────────────────────────────────────────────────
+
+    /// FORM-052 — a committed save makes tryApproveAsync return true, and onApproved
+    /// delivers the persisted model.
+    func testForm052_committedSaveReturnsTrueAndPublishesTheModel() async throws {
+        let persisted = ApprovalEventLog()
+        let form = FormVM(
+            initial: "initial",
+            persister: { (model: String) in persisted.append(model) }
+        )
+        let approved = ApprovalEventLog()
+        form.onApproved.sink { approved.append($0) }.store(in: &cancellables)
+
+        form.setModel("saved")
+        let saved = try await form.tryApproveAsync()
+        XCTAssertTrue(saved, "FORM-052: a committed save returns true")
+        XCTAssertEqual(persisted.events, ["saved"])
+        XCTAssertEqual(approved.events, ["saved"], "FORM-052: onApproved delivered the persisted model")
+        XCTAssertEqual(form.snapshot, "saved")
+        XCTAssertFalse(form.isDirty)
+    }
+
+    /// FORM-052 — a call made from inside the persister, while the admitted approval is in
+    /// flight, returns false; the persister runs once, for the admitted call.
+    func testForm052_callWhileAnApprovalIsInFlightReturnsFalse() async throws {
+        let ref = ApprovalFormRef()
+        let calls = ApprovalEventLog()
+        let nested = ApprovalEventLog()
+        let fromPersister = ApprovalOneShot()
+        let form = FormVM(
+            initial: "initial",
+            persister: { (model: String) in
+                calls.append(model)
+                if fromPersister.take() {
+                    // Called inside the admitted approval: refused at once.
+                    let refused = try await ref.form?.tryApproveAsync() ?? true
+                    nested.append("\(refused)")
+                }
+            }
+        )
+        ref.form = form
+        form.setModel("first")
+
+        let saved = try await form.tryApproveAsync()
+        XCTAssertTrue(saved, "FORM-052: the admitted call saved")
+        XCTAssertEqual(nested.events, ["false"], "FORM-052: the nested call returns false")
+        XCTAssertEqual(calls.events, ["first"], "FORM-052: the persister ran once")
+        XCTAssertEqual(form.snapshot, "first")
+    }
+
+    /// FORM-052 — an invalid form, or a disposed form, makes tryApproveAsync return false
+    /// without running the persister.
+    func testForm052_invalidOrDisposedFormReturnsFalse() async throws {
+        let calls = ApprovalCounter()
+        let form = FormVM(
+            initial: "initial",
+            persister: { (_: String) in calls.increment() },
+            validators: ["value": { $0.isEmpty ? "required" : nil }]
+        )
+        form.setModel("")
+        XCTAssertFalse(form.isValid)
+        let invalid = try await form.tryApproveAsync()
+        XCTAssertFalse(invalid, "FORM-052: an invalid form refuses the call")
+        XCTAssertEqual(calls.value, 0, "FORM-052: a refused call never runs the persister")
+
+        form.setModel("valid")
+        form.dispose()
+        let disposed = try await form.tryApproveAsync()
+        XCTAssertFalse(disposed, "FORM-052: a disposed form refuses the call")
+        XCTAssertEqual(calls.value, 0, "FORM-052: a disposed form never runs the persister")
+    }
+
+    /// FORM-052 — a persister failure makes tryApproveAsync throw the persister's error, as
+    /// approveAsync does, and commits nothing.
+    func testForm052_persisterFailureThrowsThePersisterError() async throws {
+        let form = FormVM(
+            initial: "initial",
+            persister: { (_: String) in throw ApprovalTestError.persist }
+        )
+        form.setModel("rejected")
+        do {
+            let saved = try await form.tryApproveAsync()
+            XCTFail("FORM-052: a failed persist throws, but returned \(saved)")
+        } catch {
+            XCTAssertEqual(error as? ApprovalTestError, .persist, "FORM-052: the persister's error is rethrown")
+        }
+        XCTAssertEqual(form.snapshot, "initial", "FORM-052: nothing is committed")
+        XCTAssertFalse(form.isApproving, "FORM-052: the failed approval settled")
+    }
+
+    /// FORM-052 — a reset that commits while the call's persister is blocked supersedes its
+    /// commit: tryApproveAsync returns false, onApproved still delivers the persisted model,
+    /// and the reset's model stays.
+    func testForm052_resetSupersedingTheCommitReturnsFalse() async throws {
+        let probe = GatedPersister()
+        let form = FormVM(
+            initial: "initial",
+            persister: { (model: String) in try await probe.persist(model) }
+        )
+        form.setModel("first")
+        let approved = ApprovalEventLog()
+        form.onApproved.sink { approved.append($0) }.store(in: &cancellables)
+
+        let run = TryApprovalRun(form, "superseded try-approval")
+        await fulfillment(of: [probe.arrivals(1)], timeout: hangGuard)
+        form.reset("reset")
+        probe.release()
+        await fulfillment(of: [run.finished], timeout: hangGuard)
+        XCTAssertNil(run.error)
+        XCTAssertEqual(run.result, false, "FORM-052: a superseded commit is not applied")
+        XCTAssertEqual(approved.events, ["first"], "FORM-052: the approval still publishes onApproved")
+        XCTAssertEqual(form.model, "reset")
+        XCTAssertEqual(form.snapshot, "reset")
     }
 }

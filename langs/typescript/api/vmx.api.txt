@@ -349,6 +349,7 @@ declare class FormVM<TM> {
     get isDirty(): boolean;
     get errors(): Record<string, string>;
     get isValid(): boolean;
+    get isApproving(): boolean;
     get onApproved(): Observable<TM>;
     get approveErrors(): Observable<unknown>;
     get errorsChanged(): Observable<Record<string, string>>;
@@ -356,6 +357,7 @@ declare class FormVM<TM> {
     setModel(model: TM): void;
     reset(initial: TM): void;
     approveAsync(): Promise<void>;
+    tryApproveAsync(): Promise<boolean>;
     dispose(): void;
 }
 declare class FormVMBuilder<TM> {

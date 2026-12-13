@@ -247,6 +247,20 @@ pub struct FormVm<M: Clone + PartialEq + Send + 'static> {
     hub: MessageHub,
 }
 
+/// How the post-persist commit of an admitted approval ended (spec/20 §5.3,
+/// §5.6). Only [`Applied`](Self::Applied) installs the commit, so only it
+/// counts as saved for [`try_approve`](FormVm::try_approve).
+enum CommitOutcome {
+    /// The commit was applied. Carries the committed error map when the
+    /// effective errors changed.
+    Applied(Option<BTreeMap<String, String>>),
+    /// A reset superseded the commit, so nothing was installed. The approval
+    /// still settles, and its subscribers receive the saved model.
+    Superseded,
+    /// Disposal suppressed the commit and settlement.
+    Suppressed,
+}
+
 impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// Returns the canonical component family discriminator.
     pub fn view_model_type(&self) -> crate::ViewModelType {
@@ -993,6 +1007,17 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         !strict || self.is_dirty()
     }
 
+    /// Reports whether an admitted approval has not settled yet (spec/20
+    /// §5.3).
+    ///
+    /// It is true from admission until settlement, and false after the form
+    /// is disposed. It reads the in-flight mark that [`can_approve`](Self::can_approve)
+    /// reads. Admission and settlement each raise the approve command's
+    /// eligibility change, so a binding re-reads it there.
+    pub fn is_approving(&self) -> bool {
+        !*lock(&self.disposed) && self.approval_in_flight.load(Ordering::SeqCst)
+    }
+
     /// Persists the captured model and advances or resets the pristine snapshot.
     ///
     /// One approval runs at a time (spec/20 §5.3, ADR-0143). The call returns
@@ -1078,11 +1103,45 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         let Some((flight, model)) = self.admit_approval() else {
             return Ok(());
         };
+        self.run_approval(flight, model).map(|_| ())
+    }
+
+    /// Persists the captured model like [`approve`](Self::approve), and
+    /// reports whether this call saved.
+    ///
+    /// It returns `Ok(true)` when this call's persister completed and its
+    /// post-persist commit was applied. It returns `Ok(false)` when the call
+    /// was refused (the form is disposed or invalid, or another approval is in
+    /// flight), when disposal before the persister started or during it
+    /// suppressed the commit, when a reset superseded the commit (spec/20
+    /// §5.6; the saved model still reaches `subscribe_approved`), and for a
+    /// nested call, which is queued for the outermost update as `approve`
+    /// queues it (ADR-0009). A persister or commit failure is returned as
+    /// `approve` returns it.
+    ///
+    /// ```
+    /// use vmx::FormVm;
+    ///
+    /// let form = FormVm::builder()
+    ///     .initial(1)
+    ///     .persister(|_: &i32| Ok(()))
+    ///     .build()
+    ///     .unwrap();
+    /// form.set_model(2);
+    /// assert_eq!(form.try_approve(), Ok(true));
+    /// assert_eq!(form.snapshot(), 2);
+    /// ```
+    pub fn try_approve(&self) -> VmxResult<bool> {
+        let Some((flight, model)) = self.admit_approval() else {
+            return Ok(false);
+        };
         self.run_approval(flight, model)
     }
 
-    /// Persists an admitted approval and settles it.
-    fn run_approval(&self, flight: ApprovalFlight, model: M) -> VmxResult<()> {
+    /// Persists an admitted approval and settles it. Returns whether the
+    /// commit was applied: `false` when disposal suppressed it or a reset
+    /// superseded it.
+    fn run_approval(&self, flight: ApprovalFlight, model: M) -> VmxResult<bool> {
         // No lock is held while the persister runs. A panic is caught only to
         // settle the approval before it resumes. The pre-publication window
         // opens when the post-persist commit starts (spec/20 §5.3).
@@ -1092,22 +1151,31 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             self.persist_and_commit(&model, &mut window, admitted_resets)
         }));
         match outcome {
-            Ok(Ok(Some(changed_errors))) => {
+            Ok(Ok(CommitOutcome::Applied(changed_errors))) => {
                 let window = window.expect("a committed approval opened its window");
                 // Settlement step 1: every settlement observer sees an idle
                 // form. The commit already opened the settlement scope.
                 drop(flight);
                 self.settle_approved(model, changed_errors, window);
-                Ok(())
+                Ok(true)
+            }
+            // A reset superseded the commit (spec/20 §5.6). Nothing was
+            // installed, but the approval settles and OnApproved still
+            // delivers the saved model, so this call reports false.
+            Ok(Ok(CommitOutcome::Superseded)) => {
+                let window = window.expect("a superseded approval opened its window");
+                drop(flight);
+                self.settle_approved(model, None, window);
+                Ok(false)
             }
             // Disposal during the approval suppressed the commit and
             // settlement. Updates queued before it replay as no-ops.
-            Ok(Ok(None)) => {
+            Ok(Ok(CommitOutcome::Suppressed)) => {
                 drop(flight);
                 if let Some(window) = window {
                     drop(self.finish_publication(window));
                 }
-                Ok(())
+                Ok(false)
             }
             // A failed post-persist commit wins over any replay panic.
             Ok(Err(error)) => {
@@ -1166,8 +1234,8 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     }
 
     /// Persists `model` and commits the post-persist state: the advanced
-    /// snapshot, or the prepared reset transaction. Returns whether the commit
-    /// changed the effective errors, or `None` when disposal suppressed it.
+    /// snapshot, or the prepared reset transaction. Returns how the commit
+    /// ended.
     ///
     /// Once the persister succeeds, it opens the approval's pre-publication
     /// window in `window`, so an update made by the reset callback, the
@@ -1184,10 +1252,10 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         model: &M,
         window: &mut Option<Publication<M>>,
         admitted_resets: u64,
-    ) -> VmxResult<Option<Option<BTreeMap<String, String>>>> {
+    ) -> VmxResult<CommitOutcome> {
         (self.persister)(model)?;
         if *lock(&self.disposed) {
-            return Ok(None);
+            return Ok(CommitOutcome::Suppressed);
         }
         let window = window.insert(Publication::enter(&self.publication, Some(true)));
         let superseded = self.reset_count.load(Ordering::SeqCst) != admitted_resets;
@@ -1236,16 +1304,17 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
     /// A `None` snapshot, or a `reset` count that moved since `admitted_resets`,
     /// means a reset superseded the commit (spec/20 §5.6). Then nothing is
     /// installed, the settlement scope still opens, and the call returns
-    /// `Some(None)`, so the approval still settles.
-    /// Returns the committed error map when the effective errors changed, and
-    /// `None` when disposal suppressed the commit.
+    /// [`CommitOutcome::Superseded`], so the approval still settles.
+    /// Returns [`CommitOutcome::Applied`] with the committed error map when the
+    /// effective errors changed, and [`CommitOutcome::Suppressed`] when
+    /// disposal suppressed the commit.
     fn commit_approval(
         &self,
         snapshot: Option<M>,
         reset: Option<M>,
         admitted_resets: u64,
         window: &mut Publication<M>,
-    ) -> Option<Option<BTreeMap<String, String>>> {
+    ) -> CommitOutcome {
         // The reset model is validated before any field changes (#1046). A
         // validator registration on any thread during that run makes the
         // validation run again. An update needs no rerun: the reset is
@@ -1261,7 +1330,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
             } = self.serialize();
             if *lock(&self.disposed) {
                 drop(serialized);
-                return None;
+                return CommitOutcome::Suppressed;
             }
             let registered = validated.as_ref().is_some_and(|(revalidations, _)| {
                 self.revalidations.load(Ordering::SeqCst) != *revalidations
@@ -1283,7 +1352,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
                 window.open_scope();
                 drop(serialized);
                 drop((stale, reset));
-                return Some(None);
+                return CommitOutcome::Superseded;
             }
         };
         let reset = reset.zip(validated.map(|(_, errors)| errors));
@@ -1307,7 +1376,7 @@ impl<M: Clone + PartialEq + Send + 'static> FormVm<M> {
         drop(serialized);
         // Replaced values are dropped after the update lock is released.
         drop((replaced_snapshot, replaced_model));
-        Some(changed_errors)
+        CommitOutcome::Applied(changed_errors)
     }
 
     /// Settlement steps 2 to 4 of a committed approval. The in-flight mark is

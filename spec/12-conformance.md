@@ -6165,6 +6165,43 @@ until the test releases it, and then succeeds, with `resetOnApproved` configured
 
 > Spec: `20-form-vm.md §5.3 and §5.6`, ADR-0332.
 
+### FORM-051 — IsApproving follows the in-flight approval
+
+**Given** a valid `FormVM<TM>` whose persister waits on a test-controlled signal
+**And** a subscriber to `ApproveCommand.CanExecuteChanged`
+**When** `ApproveAsync` is called and the persister is waiting
+**Then** `IsApproving` is `true`
+**And** the subscriber was notified at admission
+
+**When** the persister completes and the approval settles
+**Then** `IsApproving` is `false`
+**And** the subscriber was notified again
+
+**And** after `Dispose`, `IsApproving` is `false`
+
+> Spec: `20-form-vm.md §2, §5.3 and §11`, ADR-0334. Rust: `approve` is
+> synchronous, so the test reads `is_approving()` inside the persister.
+
+### FORM-052 — TryApproveAsync reports whether this call committed
+
+**Given** a valid `FormVM<TM>` with an `OnApproved` subscriber
+**When** `TryApproveAsync` completes a save
+**Then** it returns `true`
+**And** `OnApproved` delivered the saved model
+
+**When** a second `TryApproveAsync` is called from inside the persister while
+the first approval is in flight
+**Then** the second call returns `false`
+**And** the persister ran once
+
+**When** `TryApproveAsync` is called on an invalid form
+**Then** it returns `false` and the persister does not run
+
+**When** the persister fails
+**Then** `TryApproveAsync` throws the persister's error
+
+> Spec: `20-form-vm.md §5.3 and §11`, ADR-0334.
+
 ## 28. DISC — DiscriminatorVM (chapter 22) — spec v3.1 and v3.23
 
 ### DISC-001 — Initial active key and `IsActive`

@@ -98,3 +98,5 @@ VMx.Commands.CompositeCommand.BlockedReason(object? parameter) -> string?
 VMx.Commands.ConfirmationDecoratorCommand.BlockedReason(object? parameter) -> string?
 VMx.Commands.DecoratorCommand.BlockedReason(object? parameter) -> string?
 VMx.Forms.FormVM<TM>.Reset(TM initial) -> void
+VMx.Forms.FormVM<TM>.IsApproving.get -> bool
+VMx.Forms.FormVM<TM>.TryApproveAsync() -> System.Threading.Tasks.Task<bool>!

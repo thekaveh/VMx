@@ -355,6 +355,17 @@ class FormVM(Generic[TM]):
             return not self._errors
 
     @property
+    def is_approving(self) -> bool:
+        """``True`` from admission of an approval until its settlement (spec/20 §5.3).
+
+        Read under the lock that the approve predicate uses for its in-flight
+        check. Changes are announced by the admission and settlement
+        notifications of ``approve_command``. ``False`` after :meth:`dispose`.
+        """
+        with self._state_changed:
+            return not self._disposed and self._approval_in_flight
+
+    @property
     def deny_command(self) -> RelayCommand:
         """Reverts ``model`` to ``snapshot`` and publishes hub messages."""
         return self._deny_command
@@ -839,6 +850,23 @@ class FormVM(Generic[TM]):
         outermost update sends its notifications. Blocking on it inside the
         callback, as ``asyncio.run(form.approve_async())`` does, never returns.
         """
+        await self._approve()
+
+    async def try_approve_async(self) -> bool:
+        """Approve like :meth:`approve_async`, and report whether this call saved.
+
+        Returns ``True`` only when this call's persister completed and its
+        post-persist commit was applied. Returns ``False`` when the call was
+        refused (disposed, invalid, or another approval in flight), released
+        before its persister started, when a reset committed during the
+        approval superseded its commit, or when disposal suppressed the commit.
+        Failures raise exactly as :meth:`approve_async` does. A disposal after
+        the commit does not change the result.
+        """
+        return await self._approve()
+
+    async def _approve(self) -> bool:
+        """Run one approval and report whether its commit was applied (spec/20 §5.3)."""
         loop = asyncio.get_running_loop()
         started: asyncio.Future[bool] = loop.create_future()
         claim = ScheduledRun()
@@ -857,7 +885,7 @@ class FormVM(Generic[TM]):
 
         admission = self._admit_approval(start)
         if admission is None:
-            return
+            return False
         current, nested = admission
         if nested:
             try:
@@ -867,8 +895,8 @@ class FormVM(Generic[TM]):
                     self._settle_failed_approval()
                 raise
             if not run:
-                return
-        await self._run_admitted_approval(current)
+                return False
+        return await self._run_admitted_approval(current)
 
     def _admit_approval(self, start: Callable[[TM, bool], None]) -> tuple[TM, bool] | None:
         """Admit one approval or refuse it (spec/20 §5.3).
@@ -939,19 +967,20 @@ class FormVM(Generic[TM]):
 
     async def _run_admitted_approval(
         self, current: TM, scheduled: ScheduledRun | None = None
-    ) -> None:
+    ) -> bool:
         """Persist the captured model of an admitted approval and settle it.
 
         ``scheduled`` is the start claim of an approval scheduled as a task.
         A form disposed since admission never calls the persister and
-        settles silently (spec/20 §10, ADR-0180).
+        settles silently (spec/20 §10, ADR-0180). Returns whether the commit
+        was applied (see :meth:`_settle_approval`).
         """
         if scheduled is not None and not scheduled.claim_start():
-            return
+            return False
         with self._state_changed:
             if self._disposed:
                 self._approval_in_flight = False
-                return
+                return False
         try:
             # May raise — intentional.  No state mutation if this raises.
             await self._persister(current)
@@ -959,10 +988,14 @@ class FormVM(Generic[TM]):
             # Persister failure or cancellation.
             self._settle_failed_approval()
             raise
-        self._settle_approval(current)
+        return self._settle_approval(current)
 
-    def _settle_approval(self, current: TM) -> None:
+    def _settle_approval(self, current: TM) -> bool:
         """Run the post-persist commit of a successful approval and settle it.
+
+        Returns ``True`` when the commit was applied, and ``False`` when
+        disposal suppressed it or a reset committed during the approval
+        superseded it (spec/20 §5.6). A later disposal does not change the result.
 
         Order (spec/20 §5.1, §5.3): prepare the configured reset state, or the
         legacy snapshot advance, before committing any local state; clear the
@@ -991,7 +1024,7 @@ class FormVM(Generic[TM]):
             # are completed and disposed, so emitting would raise.
             if self._disposed:
                 self._approval_in_flight = False
-                return
+                return False
             publication = self._publication_of(caller)
             outer_window = publication.commit_window
             publication.commit_window = True
@@ -1030,10 +1063,11 @@ class FormVM(Generic[TM]):
             self._approval_in_flight = False
             if self._disposed:
                 self._drop_queue_after_disposal(caller)
-                return
+                return False
             # Settlement step 1 opens the settlement scope.
             outer = self._enter_publication(caller, pre_publishing=True)
             published_errors: dict[str, str] | None = None
+            committed = False
             # A reset that committed during the callbacks supersedes this commit,
             # which then installs nothing and advances no generation (spec/20 §5.6).
             if self._reset_count == self._approval_reset_mark:
@@ -1050,6 +1084,7 @@ class FormVM(Generic[TM]):
                         published_errors = dict(next_errors)
                 else:
                     self._snapshot = next_snapshot
+                committed = True
 
         replay_failure: BaseException | None = None
         try:
@@ -1061,6 +1096,7 @@ class FormVM(Generic[TM]):
             replay_failure = self._exit_publication(caller, outer)
         if replay_failure is not None:
             raise replay_failure
+        return committed
 
     def _publish_approval(
         self, caller: int, current: TM, published_errors: dict[str, str] | None
@@ -1503,7 +1539,7 @@ class FormVM(Generic[TM]):
         except RuntimeError:
             loop = None
         try:
-            scheduled: asyncio.Task[None] | Future[None] = (
+            scheduled: asyncio.Task[bool] | Future[bool] = (
                 loop.create_task(approval) if loop is not None else submit_background(approval)
             )
         except BaseException:
@@ -1519,7 +1555,7 @@ class FormVM(Generic[TM]):
 
     def _on_approve_done(
         self,
-        task: asyncio.Future[None] | Future[None],
+        task: asyncio.Future[bool] | Future[bool],
         scheduled_run: ScheduledRun,
     ) -> None:
         if task.cancelled():
