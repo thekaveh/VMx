@@ -29,8 +29,8 @@ Important members:
 - `Model` plus `SetModel(...)`
 - `Snapshot`
 - `IsDirty`
-- `Errors`, `IsValid`, `FieldError(...)`
-- `ApproveCommand`, `ApproveAsync()`, `ApproveErrors`
+- `Errors`, `IsValid`, `IsApproving`, `FieldError(...)`
+- `ApproveCommand`, `ApproveAsync()`, `TryApproveAsync()`, `ApproveErrors`
 - `DenyCommand`
 - optional builder `resetOnApproved` / `ResetOnApproved` /
   `reset_on_approved`
@@ -191,6 +191,16 @@ channel. Code that reacts to the outcome, including an `OnApproved` subscriber
 or the code awaiting `ApproveAsync`, sees an idle form and can approve again.
 To save again after the current save, await it (or react to `OnApproved`) and
 then approve; do not rely on a second call made during the save.
+
+`IsApproving` is true from admission until the approval settles, and false after
+disposal. Bind it to a busy indicator on the save button: `ApproveCommand`
+announces each change through `CanExecuteChanged`, at admission and at
+settlement. `TryApproveAsync()` runs the same approval as `ApproveAsync()`, but
+resolves `true` only when this call's save committed. Use it when the caller
+must know that its call saved, for example before it shows "Saved". It resolves
+`false` when the call was refused, released before its persister started,
+superseded by a reset, or suppressed by disposal. Its failures throw, as
+`ApproveAsync()` does.
 
 ## 6.2.9.2.4. Cross-Language Surface
 
