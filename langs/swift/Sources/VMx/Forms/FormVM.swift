@@ -23,8 +23,8 @@ import Foundation
 /// call made while another is in flight does nothing (spec/20-form-vm.md
 /// §5.3, ADR-0143).
 ///
-/// `setModel` and ``denyCommand`` prepare before they commit: the equality,
-/// snapshotter, and validator callbacks run first without changing form
+/// `setModel`, ``denyCommand`` and ``reset(_:)`` prepare before they commit:
+/// the equality, snapshotter, and validator callbacks run first without changing form
 /// state, and only then is the result committed in one step and published.
 /// The form holds no lock while a callback runs, so another thread's reads
 /// and calls never wait for one. Commits stay serialized: an update that
@@ -44,6 +44,10 @@ public final class FormVM<Model> {
     // result is stale and dropped. When another thread committed meanwhile,
     // the update runs again as a new call.
     private var commitGeneration: UInt64 = 0
+    // Resets committed (§5.6). A reset advances this under `stateGate`. An
+    // approval compares it with the count it captured at admission, and
+    // commits nothing when a reset came between (§5.6 rule 7).
+    private var resetCommits: UInt64 = 0
     // Counts the updates in progress and the deliveries outside a publication
     // scope: an admission's `canExecuteChanged` and an `approveErrors` send
     // (§5.5, #1228).
@@ -287,6 +291,23 @@ public final class FormVM<Model> {
         while runUpdate(.setModel(newModel)) {}
     }
 
+    /// Replaces the model and the snapshot with `initial` in one step, without
+    /// persisting. Afterwards `isDirty` is `false`, and `errors` holds the
+    /// validation result for the new model (spec/20-form-vm.md §5.6, ADR-0332).
+    ///
+    /// A reset always commits, even to a model equal to the current one. It
+    /// publishes in the order of ``setModel(_:)``: the error map when it
+    /// changed, one `approveCommand` `canExecuteChanged` when validity or, in
+    /// strict mode, dirty state changed, then one model `PropertyChangedMessage`.
+    /// It sends no `FormRevertedMessage` and calls no persister. A reset that
+    /// commits while an approval is in flight supersedes that approval's
+    /// post-persist commit: the approval still settles and publishes
+    /// ``onApproved``, and the state stays as the reset left it. Nesting,
+    /// queueing and disposal follow the rules of ``setModel(_:)``.
+    public func reset(_ initial: Model) {
+        while runUpdate(.reset(initial)) {}
+    }
+
     // ── Async core ────────────────────────────────────────────────────────────
 
     /// Awaitable approve flow. Captures the current model **before** awaiting
@@ -406,6 +427,8 @@ public final class FormVM<Model> {
     /// A completed preparation, ready to commit.
     private struct PreparedUpdate {
         let model: Model
+        // Set only by a reset, which replaces the snapshot too (§5.6).
+        let snapshot: Model?
         let errors: [String: String]
         let canExecuteChanged: Bool
     }
@@ -459,6 +482,7 @@ public final class FormVM<Model> {
     private func prepare(_ update: DeferredUpdate, against base: UpdateBase, queued: Bool) -> PreparedUpdate? {
         let nextModel: Model
         let nextErrors: [String: String]
+        var nextSnapshot: Model?
         var wasDirty = false
         var nextDirty = false
         switch update {
@@ -475,9 +499,20 @@ public final class FormVM<Model> {
                 wasDirty = !equals(base.model, base.snapshot)
                 nextDirty = !equals(nextModel, base.snapshot)
             }
+        case .reset(let initial):
+            // Both copies are new, so the result is never a no-op (§5.6 rule 2).
+            nextModel = snapshotter(initial)
+            let snapshot = snapshotter(initial)
+            nextSnapshot = snapshot
+            nextErrors = Self.validate(nextModel, validators: validators, modelValidator: modelValidator)
+            if strict {
+                wasDirty = !equals(base.model, base.snapshot)
+                nextDirty = !equals(nextModel, snapshot)
+            }
         }
         return PreparedUpdate(
             model: nextModel,
+            snapshot: nextSnapshot,
             errors: nextErrors,
             canExecuteChanged: nextDirty != wasDirty || nextErrors.isEmpty != base.errors.isEmpty
         )
@@ -518,6 +553,10 @@ public final class FormVM<Model> {
         commitGeneration &+= 1
         updateFrameLocked(caller) { $0.commits &+= 1 }
         _model = prepared.model
+        if let snapshot = prepared.snapshot {
+            _snapshot = snapshot
+            resetCommits &+= 1
+        }
         let errorsChanged = prepared.errors != _errors
         _errors = prepared.errors
         // Only an error-map change opens an update scope (§5.5, ADR-0215).
@@ -528,7 +567,7 @@ public final class FormVM<Model> {
             notices.errors.append(Queued(prepared.errors))
         }
         switch update {
-        case .setModel:
+        case .setModel, .reset:
             if prepared.canExecuteChanged {
                 notices.afterScope.append(Queued(.canExecuteChanged))
             }
@@ -696,6 +735,7 @@ public final class FormVM<Model> {
     private enum DeferredUpdate {
         case setModel(Model)
         case deny
+        case reset(Model)
     }
 
     /// Reads the committed state for an update on `caller` to prepare
@@ -733,6 +773,7 @@ public final class FormVM<Model> {
             switch update {
             case .setModel(let model): setModel(model)
             case .deny: performDeny()
+            case .reset(let initial): reset(initial)
             }
         }
     }
@@ -740,6 +781,8 @@ public final class FormVM<Model> {
     /// The model captured by an admitted approval.
     private struct ApprovalAdmission {
         let captured: Model
+        // `resetCommits` at admission. A later reset supersedes the approval (§5.6).
+        let resetCommits: UInt64
     }
 
     /// Admits an approval when the form is not disposed, is valid, and has no
@@ -766,7 +809,7 @@ public final class FormVM<Model> {
         }
         approvalInFlight = true
         activeMutations += 1
-        let admission = ApprovalAdmission(captured: _model)
+        let admission = ApprovalAdmission(captured: _model, resetCommits: resetCommits)
         var notices = Notices()
         notices.afterScope.append(Queued(.canExecuteChanged))
         if startingCommandTask {
@@ -822,7 +865,7 @@ public final class FormVM<Model> {
 
         // Commit under the gate, then publish outside it: an observer may hand
         // work to another thread that reads this form (#533).
-        switch commitApproval(captured) {
+        switch commitApproval(admission) {
         case .published(let publication):
             publishApproval(publication)
         case .suppressed:
@@ -899,12 +942,18 @@ public final class FormVM<Model> {
     /// Settlement step 1 first waits for other threads' publication scopes.
     /// A wait that would close a wait-for cycle is refused, and the commit
     /// proceeds at once: two threads then hold scopes (§5.5).
-    private func commitApproval(_ captured: Model) -> ApprovalCommit {
+    ///
+    /// A reset that committed since admission supersedes the commit (§5.6
+    /// rule 7). The callbacks are not run, or their result is dropped at
+    /// settlement step 1. The approval still settles and publishes
+    /// `onApproved`, and it commits nothing.
+    private func commitApproval(_ admission: ApprovalAdmission) -> ApprovalCommit {
+        let captured = admission.captured
         let caller = Self.currentThread
         withStateGate { _ = prePublishingThreads.insert(caller) }
         let prepared: PreparedApproval?
         do {
-            prepared = try prepareApproval(captured)
+            prepared = try prepareApproval(admission)
         } catch {
             // The window ends with the failure; `finishFailedSettlement`
             // replays what the commit queued.
@@ -926,6 +975,13 @@ public final class FormVM<Model> {
             approvalInFlight = false
             return .suppressed
         }
+        // Settlement step 1 (§5.6 rule 7). `prepared.snapshot` is `nil` when
+        // the approval skipped its callbacks, which means a reset superseded it.
+        guard resetCommits == admission.resetCommits, let snapshot = prepared.snapshot else {
+            approvalInFlight = false
+            enterPublicationLocked()
+            return .published(ApprovalPublication(approved: captured, errors: nil))
+        }
         let committedErrors = prepared.errors ?? _errors
         let errorsChanged = committedErrors != _errors
         // Like every commit, the approval advances the generation (§5.4) and
@@ -934,7 +990,7 @@ public final class FormVM<Model> {
         commitGeneration &+= 1
         updateFrameLocked(caller) { $0.commits &+= 1 }
         if let model = prepared.model { _model = model }
-        _snapshot = prepared.snapshot
+        _snapshot = snapshot
         _errors = committedErrors
         // Settlement clears the mark before publishing, so every observer
         // below sees an idle form and may start the next approval (§5.3).
@@ -1071,17 +1127,29 @@ public final class FormVM<Model> {
     }
 
     /// The state a successful approval commits. `model` and `errors` are
-    /// `nil` without a reset.
+    /// `nil` without a reset. `snapshot` is `nil` only when the approval was
+    /// superseded before its callbacks ran (§5.6 rule 7).
     private struct PreparedApproval {
         let model: Model?
-        let snapshot: Model
+        let snapshot: Model?
         let errors: [String: String]?
     }
 
+    /// `true` when a reset has committed since `admission` (§5.6 rule 7).
+    private func isSuperseded(_ admission: ApprovalAdmission) -> Bool {
+        withStateGate { resetCommits != admission.resetCommits }
+    }
+
     /// Runs the post-persist commit's callbacks with no form lock held
-    /// (§5.1, ADR-0215). Returns `nil` once the form is disposed.
-    private func prepareApproval(_ captured: Model) throws -> PreparedApproval? {
+    /// (§5.1, ADR-0215). Returns `nil` once the form is disposed. A reset
+    /// that has already committed supersedes the approval, so no callback
+    /// runs (§5.6 rule 7).
+    private func prepareApproval(_ admission: ApprovalAdmission) throws -> PreparedApproval? {
         guard !isDisposed else { return nil }
+        guard !isSuperseded(admission) else {
+            return PreparedApproval(model: nil, snapshot: nil, errors: nil)
+        }
+        let captured = admission.captured
         guard let resetOnApproved else {
             let snapshot = snapshotter(captured)
             guard !isDisposed else { return nil }
