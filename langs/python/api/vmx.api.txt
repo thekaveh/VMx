@@ -780,6 +780,7 @@ module vmx
     property is_valid [get] -> bool
     property model [get] -> TM
     property on_approved [get] -> rx.Observable[TM]
+    def reset(self, initial: 'TM') -> 'None'
     def set_model(self, model: 'TM') -> 'None'
     property snapshot [get] -> TM
   class FormVMBuilder(typing.Generic[~TM])

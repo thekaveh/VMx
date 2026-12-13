@@ -161,10 +161,11 @@ class _Prepared(Generic[TM]):
     """One update's preparation, before it is placed (spec/20 §5.4).
 
     ``no_commit`` marks a call that changes nothing and only joins a queue,
-    as a ``set_model`` to the model the form already holds does.
+    as a ``set_model`` to the model the form already holds does. ``snapshot``
+    is the new baseline of a reset (spec/20 §5.6); ``None`` keeps the snapshot.
     """
 
-    __slots__ = ("errors", "is_dirty", "model", "no_commit", "was_dirty")
+    __slots__ = ("errors", "is_dirty", "model", "no_commit", "snapshot", "was_dirty")
 
     def __init__(
         self,
@@ -173,12 +174,14 @@ class _Prepared(Generic[TM]):
         was_dirty: bool,
         is_dirty: bool,
         no_commit: bool,
+        snapshot: TM | None = None,
     ) -> None:
         self.model = model
         self.errors = errors
         self.was_dirty = was_dirty
         self.is_dirty = is_dirty
         self.no_commit = no_commit
+        self.snapshot = snapshot
 
 
 def _resolve(future: asyncio.Future[bool], value: bool) -> None:
@@ -243,6 +246,11 @@ class FormVM(Generic[TM]):
         # Single-flight approval admission (spec/20 §5.3, ADR-0143): set when an
         # approve call is admitted, cleared first thing at settlement.
         self._approval_in_flight = False
+        # Reset commits (spec/20 §5.6): advanced by every reset commit. The
+        # approval in flight records the count at admission, so a later change
+        # tells its post-persist commit that a reset superseded it.
+        self._reset_count = 0
+        self._approval_reset_mark = 0
         # Per-thread publication state (spec/20 §5.5, ADR-0176): the threads
         # that hold publication scopes, are in a post-persist commit, or keep
         # a queue. Two threads can hold scopes when a cyclic settlement wait
@@ -456,12 +464,73 @@ class FormVM(Generic[TM]):
             is_dirty = self._strict and model != snapshot
             return _Prepared(model, next_errors, was_dirty, is_dirty, no_commit=unchanged)
 
-        def queue_notices(own: _Notices, can_execute_changed: bool) -> None:
-            if can_execute_changed:
-                own.after_scope.append(_Notice(self._raise_can_execute))
-            own.after_scope.append(_Notice(partial(self._hub.send, self._model_message())))
+        return self._run_update(
+            check, prepare, partial(self.set_model, model), self._queue_model_notices
+        )
 
-        return self._run_update(check, prepare, partial(self.set_model, model), queue_notices)
+    def reset(self, initial: TM) -> None:
+        """Replace the model and the snapshot with ``initial``, without persisting.
+
+        The live model and the new baseline are two snapshotter copies of
+        ``initial``, so the form is clean afterwards (spec/20 §5.6). The
+        validators run on the new model and its error map replaces the old one.
+        Nothing is persisted. Use it when the form's target changes, for example
+        when the user selects another record, instead of rebuilding the form.
+
+        A reset is an update, with the admission, failure, nesting and queue
+        rules of :meth:`set_model` (spec/20 §5.2 to §5.5). It always commits,
+        also for a model equal to the current one. It publishes
+        ``errors_changed`` when the error map changed, ``can_execute_changed``
+        once when validity or, in strict mode, dirty state changed, and one
+        model hub message, in that order, and no ``FormRevertedMessage``.
+
+        A reset committed while an approval is in flight supersedes that
+        approval's post-persist commit. The approval still settles and emits
+        ``on_approved`` with the value it persisted, but it does not call
+        ``reset_on_approved`` and does not advance the snapshot.
+
+        Raises ``ValueError`` when ``initial`` is ``None``, and is inert after
+        :meth:`dispose`.
+        """
+        while self._reset_once(initial):
+            pass
+
+    def _reset_once(self, initial: TM) -> bool:
+        """Run one ``reset`` call. Return ``True`` when it must run again."""
+
+        def check() -> None:
+            if initial is None:
+                # Reject before any deferral, as set_model does.
+                raise ValueError("initial must not be None")
+
+        def prepare(current: TM, snapshot: TM, _queue: _ThreadPublication | None) -> _Prepared[TM]:
+            # Prepare the reset (spec/20 §5.6) with no lock held. The live model
+            # and the baseline are independent copies of ``initial``, and the
+            # validators run on the live model. Only strict mode compares dirty
+            # states: the previous one, then the next one (§5.2, ADR-0216).
+            model = self._snapshotter(initial)
+            baseline = self._snapshotter(initial)
+            next_errors = self._validate(model)
+            was_dirty = self._strict and current != snapshot
+            is_dirty = self._strict and model != baseline
+            return _Prepared(
+                model,
+                next_errors,
+                was_dirty,
+                is_dirty,
+                no_commit=False,
+                snapshot=baseline,
+            )
+
+        return self._run_update(
+            check, prepare, partial(self.reset, initial), self._queue_model_notices
+        )
+
+    def _queue_model_notices(self, own: _Notices, can_execute_changed: bool) -> None:
+        """Queue the notices of a committed model update, in §5.2 order."""
+        if can_execute_changed:
+            own.after_scope.append(_Notice(self._raise_can_execute))
+        own.after_scope.append(_Notice(partial(self._hub.send, self._model_message())))
 
     def _run_update(
         self,
@@ -515,6 +584,11 @@ class FormVM(Generic[TM]):
                     errors_changed = prepared.errors != self._errors
                     self._model = prepared.model
                     self._errors = prepared.errors
+                    if prepared.snapshot is not None:
+                        # A reset installs its baseline with the model and
+                        # supersedes an approval in flight (spec/20 §5.6).
+                        self._snapshot = prepared.snapshot
+                        self._reset_count += 1
                     self._note_commit(caller)
                     is_valid = not prepared.errors
                     if errors_changed:
@@ -820,6 +894,9 @@ class FormVM(Generic[TM]):
             if self._disposed or self._errors or self._approval_in_flight:
                 return None
             self._approval_in_flight = True
+            # Only one approval is in flight, so one mark is enough. A reset
+            # committed after this point supersedes the approval (spec/20 §5.6).
+            self._approval_reset_mark = self._reset_count
             captured = self._model
             if self._in_nested_window(caller):
                 approval = _NestedApproval(partial(start, captured))
@@ -892,6 +969,12 @@ class FormVM(Generic[TM]):
         in-flight mark with the commit; ``errors_changed`` when the effective
         map changed; ``can_execute_changed`` exactly once; then ``on_approved``.
 
+        A reset that commits while the approval is in flight supersedes this
+        commit, so neither ``reset_on_approved`` nor the snapshot advance runs
+        (spec/20 §5.6). The check runs before the callback and again at
+        settlement step 1, because a reset from another thread can commit while
+        the callbacks run.
+
         The pre-publication window opens with the commit (ADR-0174): an update
         this thread makes from the reset, the snapshotter, a validator, or a
         settlement step 2 or 3 observer is queued. The commit marks only this
@@ -912,19 +995,22 @@ class FormVM(Generic[TM]):
             publication = self._publication_of(caller)
             outer_window = publication.commit_window
             publication.commit_window = True
+            # A reset committed since admission supersedes this commit (spec/20
+            # §5.6), so the callback and the snapshot advance are skipped.
+            superseded = self._reset_count != self._approval_reset_mark
+        reset_state: tuple[TM, TM, dict[str, str]] | None = None
+        # Bound unless the commit is superseded; read only when it is not.
+        next_snapshot: TM
         try:
-            if self._reset_on_approved is not None:
+            if superseded:
+                pass
+            elif self._reset_on_approved is not None:
                 reset = self._reset_on_approved(current)
                 next_model = self._snapshotter(reset)
                 next_snapshot = self._snapshotter(reset)
                 next_errors = self._validate(next_model)
-                reset_state: tuple[TM, TM, dict[str, str]] | None = (
-                    next_model,
-                    next_snapshot,
-                    next_errors,
-                )
+                reset_state = (next_model, next_snapshot, next_errors)
             else:
-                reset_state = None
                 next_snapshot = self._snapshotter(current)
         except BaseException:
             # A failed post-persist commit: the window ends with the failure.
@@ -947,20 +1033,23 @@ class FormVM(Generic[TM]):
                 return
             # Settlement step 1 opens the settlement scope.
             outer = self._enter_publication(caller, pre_publishing=True)
-            # The approval commit (snapshot advance or reset) makes an update
-            # preparing on this thread stale, and one preparing on another
-            # thread runs again (spec/20 §5.4).
-            self._note_commit(caller)
             published_errors: dict[str, str] | None = None
-            if reset_state is not None:
-                next_model, next_snapshot, next_errors = reset_state
-                self._model = next_model
-                self._snapshot = next_snapshot
-                if next_errors != self._errors:
-                    self._errors = next_errors
-                    published_errors = dict(next_errors)
-            else:
-                self._snapshot = next_snapshot
+            # A reset that committed during the callbacks supersedes this commit,
+            # which then installs nothing and advances no generation (spec/20 §5.6).
+            if self._reset_count == self._approval_reset_mark:
+                # The approval commit (snapshot advance or reset) makes an update
+                # preparing on this thread stale, and one preparing on another
+                # thread runs again (spec/20 §5.4).
+                self._note_commit(caller)
+                if reset_state is not None:
+                    next_model, next_snapshot, next_errors = reset_state
+                    self._model = next_model
+                    self._snapshot = next_snapshot
+                    if next_errors != self._errors:
+                        self._errors = next_errors
+                        published_errors = dict(next_errors)
+                else:
+                    self._snapshot = next_snapshot
 
         replay_failure: BaseException | None = None
         try:
