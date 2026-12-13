@@ -293,6 +293,14 @@ public sealed class FormVM<TM> : IDisposable
     public bool IsValid { get { lock (_stateGate) return _errors.Count == 0; } }
 
     /// <summary>
+    /// <c>true</c> from the admission of an approval until it settles, and <c>false</c> after
+    /// <see cref="Dispose"/>. It reads the in-flight mark under the lock that the approve
+    /// predicate uses. It has no change notification of its own: <see cref="ApproveCommand"/>
+    /// raises <c>CanExecuteChanged</c> at admission and at settlement (chapter 20 §5.3).
+    /// </summary>
+    public bool IsApproving { get { lock (_stateGate) return !_disposed && _approvalInFlight; } }
+
+    /// <summary>
     /// Reverts <see cref="Model"/> to <see cref="Snapshot"/> and publishes
     /// <see cref="FormRevertedMessage"/> + <see cref="PropertyChangedMessage{TSender}"/> on the hub.
     /// </summary>
@@ -351,6 +359,18 @@ public sealed class FormVM<TM> : IDisposable
     /// returns; await it after the callback returns.
     /// </summary>
     public Task ApproveAsync() => ApproveInternalAsync();
+
+    /// <summary>
+    /// Awaitable approve that reports whether this call saved. Admission and settlement are
+    /// those of <see cref="ApproveAsync"/>. The result is <c>true</c> when this call's
+    /// persister completed and its post-persist commit was applied. It is <c>false</c> when
+    /// the call was refused (disposed, invalid, or another approval in flight), when it was
+    /// released before its persister started, when disposal suppressed the commit, or when a
+    /// reset that committed in flight superseded the commit (chapter 20 §5.6). A superseded
+    /// approval still raises <see cref="OnApproved"/> for the model it saved. A failure throws
+    /// as <see cref="ApproveAsync"/> does (chapter 20 §5.3).
+    /// </summary>
+    public Task<bool> TryApproveAsync() => ApproveInternalAsync();
 
     // ── Public mutation ───────────────────────────────────────────────────────
 
@@ -835,14 +855,19 @@ public sealed class FormVM<TM> : IDisposable
     // own failure route (the awaiter, or ApproveErrors once on the command
     // path). A failure the approval already carries wins, and the replay
     // failures are discarded.
-    private async Task ApproveInternalAsync()
+    private async Task<bool> ApproveInternalAsync()
     {
         var replayFailure = new FirstReplayFailure();
-        await ApproveCoreAsync(replayFailure).ConfigureAwait(false);
+        var committed = await ApproveCoreAsync(replayFailure).ConfigureAwait(false);
         replayFailure.Error?.Throw();
+        return committed;
     }
 
-    private async Task ApproveCoreAsync(FirstReplayFailure replayFailure)
+    // Resolves true when this call's persister completed and its commit was
+    // applied (TryApproveAsync). A refused call, a call released before its
+    // persister started, a call whose commit disposal suppressed, and a call
+    // whose commit a reset superseded resolve false.
+    private async Task<bool> ApproveCoreAsync(FirstReplayFailure replayFailure)
     {
         // Admission. A disposed, invalid, or already-approving form refuses the
         // call: the persister is not invoked and nothing is emitted (the
@@ -852,11 +877,11 @@ public sealed class FormVM<TM> : IDisposable
         var caller = Environment.CurrentManagedThreadId;
         TM current;
         long resetsAtAdmission;
-        TaskCompletionSource<Task>? nestedStart = null;
+        TaskCompletionSource<Task<bool>>? nestedStart = null;
         lock (_stateGate)
         {
             _ = WaitForForeignScopes(caller);
-            if (_disposed || _errors.Count != 0 || _approvalInFlight) return;
+            if (_disposed || _errors.Count != 0 || _approvalInFlight) return false;
             _approvalInFlight = true;
             current = _model;
             resetsAtAdmission = _resetCommits;
@@ -868,11 +893,11 @@ public sealed class FormVM<TM> : IDisposable
                 // with the rest of its queue, then runs the start: the start
                 // calls the persister on that thread before the update
                 // returns, and hands the run to this call's awaiter.
-                var start = nestedStart = new TaskCompletionSource<Task>();
+                var start = nestedStart = new TaskCompletionSource<Task<bool>>();
                 var captured = current;
                 var approval = new NestedApproval(
                     () => start.TrySetResult(RunAdmittedAsync(captured, resetsAtAdmission, replayFailure)),
-                    () => start.TrySetResult(Task.CompletedTask));
+                    () => start.TrySetResult(Task.FromResult(false)));
                 var own = new Notices();
                 own.AddAfterScope(() =>
                 {
@@ -894,23 +919,24 @@ public sealed class FormVM<TM> : IDisposable
         if (nestedStart is not null)
         {
             var run = await nestedStart.Task.ConfigureAwait(false);
-            await run.ConfigureAwait(false);
-            return;
+            return await run.ConfigureAwait(false);
         }
 
         RaiseAdmissionCanExecuteChanged();
-        await RunAdmittedAsync(current, resetsAtAdmission, replayFailure).ConfigureAwait(false);
+        return await RunAdmittedAsync(current, resetsAtAdmission, replayFailure).ConfigureAwait(false);
     }
 
     // Persists an admitted approval and settles it (spec/20 §5.3). The reset
     // count at admission lets the post-persist commit see a reset that
-    // superseded it (spec/20 §5.6).
-    private async Task RunAdmittedAsync(TM current, long resetsAtAdmission, FirstReplayFailure replayFailure)
+    // superseded it (spec/20 §5.6). Resolves true only when the post-persist
+    // commit was applied. A commit that disposal suppressed, or that a reset
+    // committed in flight superseded, is not applied, so the call resolves false.
+    private async Task<bool> RunAdmittedAsync(TM current, long resetsAtAdmission, FirstReplayFailure replayFailure)
     {
         // An admission observer, or a callback before a nested approval's
         // start, may have disposed the form. A disposed form never invokes
         // the persister, and the approval settles silently (spec/20 §10).
-        if (_disposed) return;
+        if (_disposed) return false;
 
         try
         {
@@ -926,7 +952,7 @@ public sealed class FormVM<TM> : IDisposable
         // Dispose() may have run during the await. It suppresses settlement:
         // the subjects are completed and disposed, and emitting would throw
         // inside an unobserved task.
-        if (_disposed) return;
+        if (_disposed) return false;
 
         // The pre-publication window opens with the post-persist commit
         // (spec/20 §5.3, ADR-0174): a SetModel or deny that the reset callback,
@@ -976,6 +1002,7 @@ public sealed class FormVM<TM> : IDisposable
         }
 
         var errorsChanged = false;
+        var committed = false;
         IReadOnlyDictionary<string, string>? publishedErrors = null;
         bool outerPrePublishing;
         lock (_stateGate)
@@ -990,7 +1017,7 @@ public sealed class FormVM<TM> : IDisposable
                 // Disposal suppresses settlement; a queued call would replay
                 // as a no-op on the disposed form.
                 ClearQueueLocked(caller);
-                return;
+                return false;
             }
             // Settlement step 1: the commit and clearing the mark are atomic.
             // The commit is authoritative (§5.1, §5.3). An update whose callback
@@ -1004,6 +1031,7 @@ public sealed class FormVM<TM> : IDisposable
             if (_resetCommits == resetsAtAdmission)
             {
                 CommitLocked(caller);
+                committed = true;
                 if (_resetOnApproved is not null)
                 {
                     _model = nextModel!;
@@ -1049,6 +1077,7 @@ public sealed class FormVM<TM> : IDisposable
             replayFailure.Record(Replay(queued));
             if (tearDown) replayFailure.Record(TearDownSteps());
         }
+        return committed;
     }
 
     // Called with no form lock held. True when a reset has committed since the
