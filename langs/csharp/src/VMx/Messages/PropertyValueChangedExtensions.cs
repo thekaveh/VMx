@@ -58,7 +58,7 @@ public static class PropertyValueChangedExtensions
             .Select(_ => getter(source)));
     }
 
-    private static string ExtractPropertyName<TSource, TProperty>(
+    internal static string ExtractPropertyName<TSource, TProperty>(
         Expression<Func<TSource, TProperty>> expression)
     {
         if (expression.Body is MemberExpression memberExpr)
