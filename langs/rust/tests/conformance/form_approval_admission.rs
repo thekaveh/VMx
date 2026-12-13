@@ -1068,3 +1068,138 @@ fn a_validator_registration_during_an_approval_raises_the_approve_notification()
     assert!(!form.is_valid());
     assert!(!command.can_execute());
 }
+
+/// FORM-051 — IsApproving follows the in-flight approval
+#[test]
+fn is_approving_follows_the_in_flight_approval() {
+    let persister = GatedPersister::default();
+    let form = persister.form(1);
+    let readings = Arc::new(Mutex::new(Vec::new()));
+    let _handler = form.approve_command().can_execute_changed().subscribe({
+        let form = form.clone();
+        let readings = Arc::clone(&readings);
+        move |_| readings.lock().unwrap().push(form.is_approving())
+    });
+    form.set_model(2);
+    readings.lock().unwrap().clear();
+    assert!(!form.is_approving());
+
+    let gate = persister.arm();
+    let first = approve_on_worker(&form);
+    assert_eq!(gate.entered(), 2);
+    // The admission notification read the mark as already set.
+    assert!(form.is_approving());
+    assert_eq!(*readings.lock().unwrap(), vec![true]);
+
+    gate.release(Ok(()));
+    assert_eq!(settled(&first), Ok(()));
+    assert!(!form.is_approving());
+    assert_eq!(*readings.lock().unwrap(), vec![true, false]);
+
+    // Disposal clears the mark at once, while the persister still runs.
+    let gate = persister.arm();
+    let second = approve_on_worker(&form);
+    assert_eq!(gate.entered(), 2);
+    assert!(form.is_approving());
+    form.dispose();
+    assert!(!form.is_approving());
+    gate.release(Ok(()));
+    assert_eq!(settled(&second), Ok(()));
+    assert!(!form.is_approving());
+}
+
+/// FORM-052 — TryApproveAsync reports whether this call committed
+#[test]
+fn try_approve_reports_whether_this_call_committed() {
+    let persister = GatedPersister::default();
+    let form = rejects_bad(persister.builder().initial(1)).build().unwrap();
+    let (approved, _approved) = approvals(&form);
+
+    // A valid save commits and reports true, and OnApproved delivers the model.
+    form.set_model(2);
+    assert_eq!(form.try_approve(), Ok(true));
+    assert_eq!(form.snapshot(), 2);
+    assert_eq!(*approved.lock().unwrap(), vec![2]);
+
+    // An invalid form is refused, and its persister does not run.
+    form.set_model(BAD);
+    assert_eq!(form.try_approve(), Ok(false));
+    assert_eq!(persister.calls(), vec![2]);
+    assert_eq!(*approved.lock().unwrap(), vec![2]);
+
+    // A call from inside the persister is refused. The outer call reports its
+    // own commit, and the persister ran once for it.
+    form.set_model(3);
+    let inner = Arc::new(Mutex::new(None));
+    persister.reenter({
+        let form = form.clone();
+        let inner = Arc::clone(&inner);
+        move || *inner.lock().unwrap() = Some(form.try_approve())
+    });
+    assert_eq!(form.try_approve(), Ok(true));
+    assert_eq!(*inner.lock().unwrap(), Some(Ok(false)));
+    assert_eq!(persister.calls(), vec![2, 3]);
+    assert_eq!(*approved.lock().unwrap(), vec![2, 3]);
+
+    // A reset that commits during the persister supersedes this call's commit
+    // (spec/20 §5.6). Nothing of the commit is installed, so the call reports
+    // false, but OnApproved still delivers the saved model.
+    form.set_model(5);
+    persister.reenter({
+        let form = form.clone();
+        move || form.reset(50)
+    });
+    assert_eq!(form.try_approve(), Ok(false));
+    assert_eq!(persister.calls(), vec![2, 3, 5]);
+    assert_eq!(*approved.lock().unwrap(), vec![2, 3, 5]);
+    assert_eq!(form.model(), 50);
+    assert_eq!(form.snapshot(), 50);
+    assert!(!form.is_dirty());
+    assert!(!form.is_approving());
+
+    // A persister failure is returned as approve returns it, and nothing is approved.
+    persister.fail_next("disk full");
+    form.set_model(4);
+    assert_eq!(form.try_approve(), Err(failure("disk full")));
+    assert_eq!(*approved.lock().unwrap(), vec![2, 3, 5]);
+    assert!(!form.is_approving());
+}
+
+/// FORM-052 — a nested try_approve is queued for the outermost update and reports false
+#[test]
+fn a_nested_try_approve_is_queued_and_reports_false() {
+    let persister = GatedPersister::default();
+    let slot = Arc::new(Mutex::new(None::<FormVm<i32>>));
+    let armed = Arc::new(AtomicBool::new(true));
+    let nested = Arc::new(Mutex::new(None));
+    let form = persister
+        .builder()
+        .initial(5)
+        .validator("value", {
+            let slot = Arc::clone(&slot);
+            let armed = Arc::clone(&armed);
+            let nested = Arc::clone(&nested);
+            move |model: &i32| {
+                if *model == 9 && armed.swap(false, Ordering::SeqCst) {
+                    let form = slot
+                        .lock()
+                        .unwrap()
+                        .clone()
+                        .expect("the form is in the slot");
+                    *nested.lock().unwrap() = Some(form.try_approve());
+                }
+                None
+            }
+        })
+        .build()
+        .unwrap();
+    *slot.lock().unwrap() = Some(form.clone());
+
+    form.set_model(9);
+
+    // The queued approval persists the model it captured before the update
+    // (spec/20 §5.4), and the nested call reported false.
+    assert_eq!(*nested.lock().unwrap(), Some(Ok(false)));
+    assert_eq!(persister.calls(), vec![5]);
+    assert!(!form.is_approving());
+}
