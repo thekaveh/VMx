@@ -614,3 +614,180 @@ fn comp_061_refresh_reruns_predicate_after_an_external_flag_changes() {
         "refresh sends one change that carries the new state"
     );
 }
+
+/// COMP-062 — A visible move with no current item starts at the first item
+#[test]
+fn comp_062_a_visible_move_without_a_current_item_starts_at_the_first() {
+    let source = source_with(&[1, 2, 3]);
+    let filtered = FilteredCompositeVm::with_cursor_policy(
+        source.clone(),
+        |_| true,
+        FilteredCursorPolicy::Clear,
+    );
+    assert!(filtered.current().is_none());
+    filtered.move_next_visible();
+    assert_eq!(filtered.current().map(|vm| vm.model()), Some(1));
+
+    let fresh = FilteredCompositeVm::with_cursor_policy(
+        source.clone(),
+        |_| true,
+        FilteredCursorPolicy::Clear,
+    );
+    fresh.move_previous_visible();
+    assert_eq!(fresh.current().map(|vm| vm.model()), Some(1));
+
+    // A current item that a predicate hides without a reconciliation also
+    // moves to the first visible item, with and without wrap.
+    for wrap in [false, true] {
+        let threshold = Arc::new(Mutex::new(1));
+        let reader = Arc::clone(&threshold);
+        let hidden = FilteredCompositeVm::with_cursor_policy(
+            source.clone(),
+            move |vm: &ComponentVm<i32>| vm.model() >= *reader.lock().unwrap(),
+            FilteredCursorPolicy::PreserveIfVisible,
+        );
+        hidden.set_current(Some(source.items()[1].clone())).unwrap();
+        *threshold.lock().unwrap() = 3;
+        hidden.set_wrap(wrap);
+        hidden.move_next_visible();
+        assert_eq!(
+            hidden.current().map(|vm| vm.model()),
+            Some(3),
+            "a hidden current item moves to the first visible item (wrap: {wrap})"
+        );
+    }
+
+    let empty = FilteredCompositeVm::new(source_with(&[1, 2]), |_: &ComponentVm<i32>| false);
+    empty.move_first_visible();
+    assert!(empty.current().is_none());
+    empty.move_last_visible();
+    assert!(empty.current().is_none());
+    empty.move_next_visible();
+    assert!(empty.current().is_none());
+    empty.move_previous_visible();
+    assert!(empty.current().is_none());
+}
+
+/// COMP-063 — First and last visible moves
+#[test]
+fn comp_063_first_and_last_visible_moves_select_the_ends() {
+    let source = source_with(&[1, 2, 3, 4, 5]);
+    let filtered = FilteredCompositeVm::new(source.clone(), |_| true);
+
+    for from in [1, 3, 5] {
+        filtered
+            .set_current(Some(source.items()[from - 1].clone()))
+            .unwrap();
+        filtered.move_first_visible();
+        assert_eq!(filtered.current().map(|vm| vm.model()), Some(1));
+
+        filtered
+            .set_current(Some(source.items()[from - 1].clone()))
+            .unwrap();
+        filtered.move_last_visible();
+        assert_eq!(filtered.current().map(|vm| vm.model()), Some(5));
+    }
+
+    let even = FilteredCompositeVm::new(source, |vm: &ComponentVm<i32>| vm.model() % 2 == 0);
+    even.move_last_visible();
+    assert_eq!(even.current().map(|vm| vm.model()), Some(4));
+    even.move_first_visible();
+    assert_eq!(even.current().map(|vm| vm.model()), Some(2));
+}
+
+/// COMP-064 — Wrap at the ends
+#[test]
+fn comp_064_wrap_selects_the_opposite_end_past_the_ends() {
+    let source = source_with(&[1, 2, 3]);
+    let filtered = FilteredCompositeVm::new(source.clone(), |_| true);
+    assert!(!filtered.wrap(), "wrap defaults to off");
+
+    filtered.move_last_visible();
+    filtered.move_next_visible();
+    assert_eq!(
+        filtered.current().map(|vm| vm.model()),
+        Some(3),
+        "without wrap, next on the last item keeps it"
+    );
+    filtered.move_first_visible();
+    filtered.move_previous_visible();
+    assert_eq!(
+        filtered.current().map(|vm| vm.model()),
+        Some(1),
+        "without wrap, previous on the first item keeps it"
+    );
+
+    filtered.set_wrap(true);
+    assert!(filtered.wrap());
+    filtered.move_previous_visible();
+    assert_eq!(
+        filtered.current().map(|vm| vm.model()),
+        Some(3),
+        "with wrap, previous on the first item selects the last"
+    );
+    filtered.move_next_visible();
+    assert_eq!(
+        filtered.current().map(|vm| vm.model()),
+        Some(1),
+        "with wrap, next on the last item selects the first"
+    );
+
+    let single = FilteredCompositeVm::new(source_with(&[7]), |_| true);
+    single.set_wrap(true);
+    single.move_next_visible();
+    assert_eq!(single.current().map(|vm| vm.model()), Some(7));
+    single.move_previous_visible();
+    assert_eq!(
+        single.current().map(|vm| vm.model()),
+        Some(7),
+        "with one visible item that is current, wrap changes nothing"
+    );
+}
+
+/// COMP-065 — A move fires Changed once per effective change
+#[test]
+fn comp_065_a_move_fires_changed_once_per_effective_change() {
+    let source = source_with(&[1, 2, 3]);
+    let filtered = FilteredCompositeVm::new(source, |_| true);
+    let (seen, _, _subscription) = record_changes(&filtered);
+
+    filtered.move_next_visible();
+    assert_eq!(seen.lock().unwrap().len(), 1, "next from the first item");
+
+    filtered.move_last_visible();
+    filtered.move_next_visible();
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        2,
+        "last sends one change, and next on the last item without wrap sends none"
+    );
+
+    filtered.move_first_visible();
+    filtered.move_first_visible();
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        3,
+        "first when the first is current sends none"
+    );
+
+    filtered.set_wrap(true);
+    assert_eq!(seen.lock().unwrap().len(), 3, "setting wrap sends none");
+
+    filtered.move_previous_visible();
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        4,
+        "previous with wrap from the first item sends one change"
+    );
+
+    filtered.dispose();
+    filtered.move_first_visible();
+    filtered.move_last_visible();
+    filtered.set_wrap(false);
+    assert_eq!(
+        seen.lock().unwrap().len(),
+        4,
+        "a disposed view sends no change from its moves"
+    );
+    assert!(!filtered.wrap(), "a disposed view still stores wrap");
+}
