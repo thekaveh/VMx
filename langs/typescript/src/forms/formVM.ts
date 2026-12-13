@@ -321,6 +321,16 @@ export class FormVM<TM> {
     return Object.keys(this.#errors).length === 0;
   }
 
+  /**
+   * True from an admitted approval until it settles (§5.3), and false after
+   * {@link dispose}. It reads the same in-flight mark as the approve predicate.
+   * `approveCommand.canExecuteChanged` announces its changes, at admission and
+   * at settlement.
+   */
+  get isApproving(): boolean {
+    return !this.#disposed && this.#approvalInFlight;
+  }
+
   /** Observable that emits the current model after each successful persist. */
   get onApproved(): Observable<TM> {
     return this.#onApproved.asObservable();
@@ -485,13 +495,33 @@ export class FormVM<TM> {
    * the persister, and the returned promise resolves (§5.4, ADR-0216).
    */
   async approveAsync(): Promise<void> {
+    await this.#approve();
+  }
+
+  /**
+   * Like {@link approveAsync}, but resolves `true` only when this call's
+   * persister completed and its post-persist commit was applied. It resolves
+   * `false` when the call was refused (disposed, invalid, or another approval
+   * in flight), released before its persister started, when a reset that
+   * committed since admission superseded its commit, or when disposal
+   * suppressed the commit. Failures reject exactly as `approveAsync` does.
+   */
+  async tryApproveAsync(): Promise<boolean> {
+    return this.#approve();
+  }
+
+  /**
+   * The approval flow of {@link approveAsync} and {@link tryApproveAsync}. It
+   * resolves with whether this call committed (see `tryApproveAsync`).
+   */
+  async #approve(): Promise<boolean> {
     // A disposed form is a full no-op — the persister must not be invoked
     // (symmetric with the deny guard).
-    if (this.#disposed) return;
-    if (!this.isValid) return;
+    if (this.#disposed) return false;
+    if (!this.isValid) return false;
     // A refused call is observably the same as approving an invalid form,
     // whether it comes from a caller, the persister, or an observer.
-    if (this.#approvalInFlight) return;
+    if (this.#approvalInFlight) return false;
 
     // Admission: mark the approval in flight before the capture and the
     // persister call, then announce the disabled command once.
@@ -501,14 +531,14 @@ export class FormVM<TM> {
     if (this.#isNested()) {
       // §5.4: the outermost update sends the admission notification, then
       // calls the persister after the rest of its queue.
-      await new Promise<void>((resolve, reject) => {
+      return new Promise<boolean>((resolve, reject) => {
         const start: ApprovalStart = {
           run: () => {
             void this.#runAdmitted(current, admittedResets).then(resolve, reject);
           },
           release: () => {
             this.#releaseNestedApproval(start);
-            resolve();
+            resolve(false);
           },
           announced: false,
         };
@@ -521,10 +551,9 @@ export class FormVM<TM> {
           starts: [start],
         });
       });
-      return;
     }
     this.#raiseApproveCanExecuteChanged();
-    await this.#runAdmitted(current, admittedResets);
+    return this.#runAdmitted(current, admittedResets);
   }
 
   /**
@@ -546,10 +575,11 @@ export class FormVM<TM> {
   /**
    * Runs an admitted approval: calls the persister, then commits and settles.
    * A form disposed since admission, by an admission observer or before a
-   * nested approval's start, never calls the persister (§10).
+   * nested approval's start, never calls the persister (§10). Resolves true
+   * when the post-persist commit was applied (see `tryApproveAsync`).
    */
-  async #runAdmitted(current: TM, admittedResets: number): Promise<void> {
-    if (this.#disposed) return;
+  async #runAdmitted(current: TM, admittedResets: number): Promise<boolean> {
+    if (this.#disposed) return false;
 
     try {
       // May throw — intentional. No state mutation if this throws.
@@ -567,16 +597,17 @@ export class FormVM<TM> {
     // analyzer narrows #disposed from the entry guard, but the await is a
     // genuine interleaving point.
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
-    if (this.#disposed) return;
+    if (this.#disposed) return false;
 
     // §5.3: the pre-publication window opens with the post-persist commit, so a
     // setModel, reset or deny from the reset, the snapshotter, a validator, or a
     // settlement observer is queued.
     this.#approvalPrePublishing = true;
     this.#beginSyncOperation();
+    let committed = false;
     let failure: { readonly error: unknown } | undefined;
     try {
-      this.#commitAndPublishApproval(current, admittedResets);
+      committed = this.#commitAndPublishApproval(current, admittedResets);
     } catch (error: unknown) {
       failure = { error };
     } finally {
@@ -589,21 +620,26 @@ export class FormVM<TM> {
     const replayFailure = this.#replayQueuedUpdates();
     const routed = failure ?? replayFailure;
     if (routed !== undefined) throw routed.error;
+    return committed;
   }
 
   /**
    * Commits a persisted approval, then publishes its settlement and
    * `onApproved`. A failed commit settles the approval as failed and rethrows.
    * Runs inside the pre-publication window and closes it before `onApproved`
-   * delivery, or before a failed settlement's notification.
+   * delivery, or before a failed settlement's notification. Returns whether the
+   * commit was applied: false when a reset that committed since admission
+   * superseded it (§5.6 rule 7). The return stays true when a later observer
+   * disposes the form.
    */
-  #commitAndPublishApproval(current: TM, admittedResets: number): void {
+  #commitAndPublishApproval(current: TM, admittedResets: number): boolean {
     // Success: atomically install the configured reset state, or preserve the
     // legacy snapshot-advance behavior when no reset is configured. A reset
     // that committed since admission supersedes both (§5.6 rule 7), and the
     // state it left stands. Reset calls made inside this synchronous commit are
     // queued (§5.3), so none can commit between this check and the install.
     let errorsChanged = false;
+    let applied = false;
     try {
       if (this.#resetCount === admittedResets) {
         if (this.#resetOnApproved !== null) {
@@ -626,6 +662,7 @@ export class FormVM<TM> {
           this.#snapshot = this.#takeSnapshot(current, "approve snapshot advance");
           this.#generation += 1;
         }
+        applied = true;
       }
     } catch (error: unknown) {
       // A failed reset or snapshot advance commits nothing and settles the
@@ -642,19 +679,20 @@ export class FormVM<TM> {
     if (errorsChanged) {
       this.#errorsChanged.next({ ...this.#errors });
       // A synchronous observer may dispose the form reentrantly.
-      if (this.#disposed) return;
+      if (this.#disposed) return applied;
     }
     // Exactly one notification per settlement. It also covers any
     // strict-mode dirty or validity change the commit made.
     this.#canExecuteTrigger.next();
     // A synchronous observer may dispose the form reentrantly.
-    if (this.#disposed) return;
+    if (this.#disposed) return applied;
     this.#approvalPrePublishing = false;
 
     // Emit the value that was actually persisted (parity with C#'s captured
     // `current`): a SetModel racing the persister await must not swap the
     // approved payload for a newer un-persisted model.
     this.#onApproved.next(current);
+    return applied;
   }
 
   /**
