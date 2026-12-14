@@ -730,7 +730,8 @@ factory on the first construct, and Rust containers own their registered
 members. v3.30.0 also adds a no-expiry `NotificationVM` factory in every flavor
 (`NOTIF-026`, ADR-0320, #1640). TypeScript `whenPropertyChanged` and
 `isPropertyChanged` gain typed property-name overloads for editor completion
-(ADR-0344).
+(ADR-0344). TypeScript also adds `asCapability`, a typed check over the
+capability marker, and ADR-0345 records why VMx ships no capability projection.
 
 ADR-0262 bounds a notification's remaining time by its lifespan and clamps its opacity to [0, 1] in every flavor. The Python threading rule takes Option A, which locks the resolution claim and the remaining-time read.
 
