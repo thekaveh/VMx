@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ManualDispatcher` in `@thekaveh/vmx/testing` reports `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount`, as the Rust `ManualDispatcher` does (#1670).
+
 - `ExpandableState.setExpanded(expanded)` sets the expansion from a Boolean: `true` runs `expand()` and `false` runs `collapse()` (spec 05 §8, ADR-0339, #2184, `EXP-010`). A call with the current value emits nothing on `isExpandedChanged` and raises no `canExecuteChanged`. After `dispose()` the call does nothing. `isExpanded` stays read-only.
 
 - `ComponentVMOf` takes an optional model equality (spec 05 §3.4, ADR-0338, #2183, `CVM-017`): the constructor input and `create()` options take `modelEquals`, and the builder has the step `modelEquals(fn)`. The setter calls `fn(current, candidate)` after the disposal guard and before it assigns. `true` makes the assignment silent, with no model or hint change, no notification and no `onModelChanged`. Without the option the comparison stays `===`. A throwing function reaches the caller with the model unchanged. Construction, `republishModel()` and the read-only variants never call it.

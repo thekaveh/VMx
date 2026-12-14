@@ -183,6 +183,27 @@ public final class ManualDispatcher: Dispatcher {
 
     public init() {}
 
+    /// Number of foreground closures waiting for `flushForeground()`.
+    public var foregroundQueuedCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return foregroundBuffer.count
+    }
+
+    /// Number of background closures waiting for `flushBackground()`.
+    public var backgroundQueuedCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return backgroundBuffer.count
+    }
+
+    /// Number of closures waiting in both queues.
+    public var queuedCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return foregroundBuffer.count + backgroundBuffer.count
+    }
+
     public func scheduleForeground(_ work: @escaping () -> Void) {
         lock.lock()
         defer { lock.unlock() }

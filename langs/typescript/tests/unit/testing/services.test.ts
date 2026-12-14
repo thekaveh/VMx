@@ -128,6 +128,48 @@ describe("ManualDispatcher", () => {
     dispatcher.flushAll();
     expect(seen).toEqual(["foreground", "background"]);
   });
+
+  it("counts queued work per queue until a flush", () => {
+    const dispatcher = new ManualDispatcher();
+    dispatcher.foreground.schedule(() => undefined);
+    dispatcher.foreground.schedule(() => undefined);
+    dispatcher.background.schedule(() => undefined);
+
+    expect(dispatcher.foregroundQueuedCount).toBe(2);
+    expect(dispatcher.backgroundQueuedCount).toBe(1);
+    expect(dispatcher.queuedCount).toBe(3);
+    dispatcher.flushForeground();
+    expect(dispatcher.foregroundQueuedCount).toBe(0);
+    expect(dispatcher.backgroundQueuedCount).toBe(1);
+    expect(dispatcher.queuedCount).toBe(1);
+    dispatcher.flushBackground();
+    expect(dispatcher.queuedCount).toBe(0);
+    dispatcher.dispose();
+  });
+
+  it("counts a delayed action and drops a cancelled one", () => {
+    const dispatcher = new ManualDispatcher();
+    const seen: string[] = [];
+    dispatcher.foreground.schedule(() => seen.push("delayed"), 10);
+    dispatcher.foreground.schedule(() => seen.push("cancelled"), 0).unsubscribe();
+
+    expect(dispatcher.foregroundQueuedCount).toBe(1);
+    dispatcher.flushForeground();
+    expect(seen).toEqual(["delayed"]);
+    expect(dispatcher.foregroundQueuedCount).toBe(0);
+    dispatcher.dispose();
+  });
+
+  it("reports zero queued work after disposal", () => {
+    const dispatcher = new ManualDispatcher();
+    dispatcher.foreground.schedule(() => undefined);
+    dispatcher.background.schedule(() => undefined);
+
+    dispatcher.dispose();
+    expect(dispatcher.queuedCount).toBe(0);
+    expect(dispatcher.foregroundQueuedCount).toBe(0);
+    expect(dispatcher.backgroundQueuedCount).toBe(0);
+  });
 });
 
 describe("createTestServices", () => {
