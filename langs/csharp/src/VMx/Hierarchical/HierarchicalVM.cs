@@ -160,6 +160,37 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     /// </summary>
     public IReadOnlyList<TVM> Children => _children ??= MaterializeChildren();
 
+    /// <summary>
+    /// <see langword="true"/> when this node holds a child cache, which a first
+    /// <see cref="Children"/> read, an eager construct or a structural call installs and
+    /// <see cref="InvalidateChildren"/> drops (spec/18 §4.1, ADR-0337). Reading it calls no
+    /// children factory, constructs no node and publishes no message.
+    /// </summary>
+    public bool IsChildrenMaterialized => _children is not null;
+
+    /// <summary>
+    /// The node followed by its materialized descendants in pre-order: each child's subtree
+    /// comes after the node and before the next sibling (spec/18 §4.1, ADR-0337). The result is
+    /// a new list snapshot on each call, so a later structural change does not alter it. The
+    /// read calls no children factory, constructs no node and publishes no message, and a
+    /// disposed node answers it, with its disposed descendants included.
+    /// </summary>
+    public IReadOnlyList<TVM> MaterializedSubtree()
+    {
+        var subtree = new List<TVM>();
+        var stack = new Stack<TVM>();
+        stack.Push((TVM)this);
+        while (stack.Count > 0)
+        {
+            var node = stack.Pop();
+            subtree.Add(node);
+            if (node._children is null) continue;
+            for (var index = node._children.Count - 1; index >= 0; index--)
+                stack.Push(node._children[index]);
+        }
+        return subtree;
+    }
+
     // ── Path ─────────────────────────────────────────────────────────────────
 
     /// <summary>
@@ -761,20 +792,6 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         for (TVM? node = _hierarchicalParent; node is not null; node = node._hierarchicalParent)
             if (ReferenceEquals(node, candidate)) return true;
         return false;
-    }
-
-    private IEnumerable<TVM> MaterializedSubtree()
-    {
-        var stack = new Stack<TVM>();
-        stack.Push((TVM)this);
-        while (stack.Count > 0)
-        {
-            var node = stack.Pop();
-            yield return node;
-            if (node._children is null) continue;
-            for (var index = node._children.Count - 1; index >= 0; index--)
-                stack.Push(node._children[index]);
-        }
     }
 
     private static bool BatchParentChainCycles<TKey>(
