@@ -10,9 +10,16 @@ export interface UseCollectionOptions {
   readonly schedule?: "sync" | "frame";
 }
 
-/** Snapshot a collection once per version; a burst copies once, in the next render. */
+/** The snapshot of a `null` source: one shared frozen array, so renders see the same identity. */
+const EMPTY: readonly never[] = Object.freeze([]);
+
+/**
+ * Snapshot a collection once per version; a burst copies once, in the next
+ * render. A `null` source returns the shared empty array and subscribes to
+ * nothing, so the caller keeps one unconditional hook call.
+ */
 export function useCollectionSnapshot<S extends object, T>(
-  source: S,
+  source: S | null,
   listen: (source: S, changed: () => void) => () => void,
   read: (source: S) => readonly T[],
   options?: UseCollectionOptions,
@@ -27,6 +34,7 @@ export function useCollectionSnapshot<S extends object, T>(
 
   const subscribe = useCallback(
     (notify: () => void): (() => void) => {
+      if (source === null) return () => {};
       let pending: number | null = null;
       const changed = (): void => {
         versionRef.current += 1;
@@ -59,6 +67,7 @@ export function useCollectionSnapshot<S extends object, T>(
   const getVersion = useCallback((): number => versionRef.current, []);
   const version = useSyncExternalStore(subscribe, getVersion, getVersion);
 
+  if (source === null) return EMPTY;
   const cached = cacheRef.current;
   if (cached?.source === source && cached.version === version) return cached.items;
   const items = read(source);

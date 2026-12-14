@@ -3,6 +3,7 @@
 
 // ==== index.d.ts ====
 import { IMessageHub, ICommand, ICommandOf, ObservableList, ComponentVMBase, IVmCollection, DerivedProperty, AsyncResourceVM, AsyncResourceState, FormVM } from '@thekaveh/vmx';
+import { Observable } from 'rxjs';
 
 interface VmxStore {
     readonly hub: IMessageHub;
@@ -23,7 +24,9 @@ interface HubBackedValue {
     readonly hub: IMessageHub;
 }
 declare function useVm<TVm extends object & HubBackedValue>(vm: TVm): TVm;
+declare function useVm<TVm extends object & HubBackedValue>(vm: TVm | null): TVm | null;
 declare function useVm<TVm extends object & HubBackedValue, TSelected>(vm: TVm, selector: (vm: TVm) => TSelected, equality?: Equality<TSelected>): TSelected;
+declare function useVm<TVm extends object & HubBackedValue, TSelected>(vm: TVm | null, selector: (vm: TVm) => TSelected, equality?: Equality<TSelected>): TSelected | null;
 
 interface UseCommandResult {
     readonly canExecute: boolean;
@@ -41,7 +44,11 @@ interface UseCollectionOptions {
     readonly schedule?: "sync" | "frame";
 }
 
-declare function useObservableList<T>(list: ObservableList<T>, options?: UseCollectionOptions): readonly T[];
+type ListSource<T> = Pick<ObservableList<T>, "collectionChanged" | "toArray">;
+declare function useObservableList<T>(list: ListSource<T> | null, options?: UseCollectionOptions): readonly T[];
+
+declare function useObservableState<TSource extends object, T>(source: TSource, changed: (source: TSource) => Observable<unknown>, read: (source: TSource) => T, equality?: Equality<T>): T;
+declare function useObservableState<TSource extends object, T>(source: TSource | null, changed: (source: TSource) => Observable<unknown>, read: (source: TSource) => T, equality?: Equality<T>): T | null;
 
 declare function useVmCollection<TVm extends ComponentVMBase>(collection: IVmCollection<TVm>, options?: UseCollectionOptions): readonly TVm[];
 
@@ -65,4 +72,4 @@ interface FormVmState<TM> {
 declare function useFormVm<TM>(form: FormVM<TM>, store: VmxStore): FormVmState<TM>;
 declare function useFormVm<TM>(form: FormVM<TM> | null, store: VmxStore): FormVmState<TM> | null;
 
-export { type Equality, type FormVmState, type HubBackedValue, type UseCollectionOptions, type UseCommandOptions, type UseCommandResult, type VmxStore, createVmxStore, shallowEqual, useAsyncResource, useCommand, useDerivedProperty, useFormVm, useObservableList, useParameterizedCommand, useVm, useVmChildren, useVmCollection, useVmx };
+export { type Equality, type FormVmState, type HubBackedValue, type ListSource, type UseCollectionOptions, type UseCommandOptions, type UseCommandResult, type VmxStore, createVmxStore, shallowEqual, useAsyncResource, useCommand, useDerivedProperty, useFormVm, useObservableList, useObservableState, useParameterizedCommand, useVm, useVmChildren, useVmCollection, useVmx };

@@ -34,7 +34,16 @@ this package also contains the changes in the 0.1.2 section of
 - `useObservableList` and `useVmCollection` take `{ schedule: "frame" }` and
   re-render at most once per animation frame (#1662).
 
+- `useObservableState(source, changed, read, equality?)` binds a VMx object
+  without a hub (#1663).
+
+- `useVm`, `useObservableList` and `useObservableState` accept a `null` source
+  (#1663).
+
 ### Changed
+
+- `useObservableList` takes `ListSource<T>`, so the read-only key views of
+  `ObservableDictionary` bind without a cast (#1663).
 
 - `useObservableList` and `useVmCollection` copy the collection once per render
   instead of once per event (#1662).

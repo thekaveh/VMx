@@ -24,6 +24,7 @@ default or an explicit equality function such as `shallowEqual`.
 | `useParameterizedCommand`               | `canExecuteChanged` for the parameter, an `execute` that changes when the parameter changes, and an optional `errors` hook (needs 0.1.3) |
 | `useVmChildren`                         | `HierarchicalVM` children snapshot, refreshed on add, remove, and reparent (needs 0.1.3)                                                 |
 | `useObservableList` / `useVmCollection` | identity-preserving collection snapshots                                                                                                 |
+| `useObservableState`                    | change stream of a hub-less VMx object, with its read value (needs 0.1.3)                                                                |
 | `useDerivedProperty`                    | first and later derived values; unseeded state                                                                                           |
 | `useAsyncResource`                      | discriminated async-resource state                                                                                                       |
 
@@ -160,8 +161,10 @@ function Total() {
 A source that emits `undefined` as its value renders the same as an unseeded
 property.
 
-Never call a hook conditionally or pass `null`. Mount a child which owns one
-unconditional binding when a VM is optional:
+Do not call a hook conditionally. A hook may take `null`: `useVm` and
+`useObservableState` then return `null` without calling a selector or
+subscribing, and `useObservableList` returns an empty array. When a VM is
+optional, mount a child which owns one unconditional binding:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-optional-vm -->
 

@@ -23,6 +23,8 @@ import {
   ConfirmationDecoratorCommand,
   DecoratorCommand,
   DerivedProperty,
+  DiscriminatorVM,
+  ExpandableState,
   FormVM,
   ForwardingComponentVM,
   ForwardingCompositeVM,
@@ -30,6 +32,7 @@ import {
   HierarchicalVMBuilder,
   MessageHub,
   NullDispatcher,
+  ObservableDictionary,
   ObservableList,
   PropertyChangedMessage,
   RelayCommand,
@@ -50,6 +53,7 @@ import {
   useCommand,
   useDerivedProperty,
   useObservableList,
+  useObservableState,
   useParameterizedCommand,
   useVm,
   useVmChildren,
@@ -984,6 +988,76 @@ describe("command and collection hooks", () => {
     expect(streamReads).toEqual(["collectionChanged"]);
     act(() => list.push(1));
     expect(screen.getByTestId("list-streams").textContent).toBe("1");
+  });
+
+  it("binds the read-only key view of ObservableDictionary without a cast", () => {
+    const dictionary = new ObservableDictionary<string, number, string>();
+    function Keys(): JSX.Element {
+      return <span data-testid="keys">{useObservableList(dictionary.keys1).join(",")}</span>;
+    }
+    render(<Keys />);
+    act(() => dictionary.add("a", 1, "x"));
+    expect(screen.getByTestId("keys").textContent).toBe("a");
+  });
+
+  it("returns one shared frozen empty array for a null list", () => {
+    const seen: (readonly number[])[] = [];
+    function Probe(): JSX.Element {
+      seen.push(useObservableList<number>(null));
+      return <span data-testid="null-list">{seen.length}</span>;
+    }
+    const mounted = render(<Probe />);
+    mounted.rerender(<Probe />);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toBe(seen[1]);
+    expect(Object.isFrozen(seen[0])).toBe(true);
+    expect(seen[0]).toEqual([]);
+  });
+
+  it("re-renders useObservableState once per effective change of a hub-less state", () => {
+    const state = new ExpandableState();
+    const renders = vi.fn();
+    function Probe(): JSX.Element {
+      const open = useObservableState(state, (s) => s.isExpandedChanged, (s) => s.isExpanded);
+      renders(open);
+      return <span data-testid="open">{String(open)}</span>;
+    }
+    render(<Probe />);
+    expect(screen.getByTestId("open").textContent).toBe("false");
+    act(() => state.expand());
+    expect(screen.getByTestId("open").textContent).toBe("true");
+    const rendersAfterExpand = renders.mock.calls.length;
+    act(() => state.expand());
+    expect(renders).toHaveBeenCalledTimes(rendersAfterExpand);
+  });
+
+  it("catches a hub-less state change made between render and subscription", () => {
+    const mode = new DiscriminatorVM<string>("list");
+    function Probe(): JSX.Element {
+      const key = useObservableState(mode, (m) => m.activeChanged, (m) => m.activeKey);
+      return <span data-testid="mode">{key}</span>;
+    }
+    function InterleavedChange(): null {
+      useInsertionEffect(() => { mode.setActiveKey("grid"); }, []);
+      return null;
+    }
+    render(<><Probe /><InterleavedChange /></>);
+    expect(screen.getByTestId("mode").textContent).toBe("grid");
+    act(() => mode.setActiveKey("table"));
+    expect(screen.getByTestId("mode").textContent).toBe("table");
+  });
+
+  it("returns null from useObservableState for a null source", () => {
+    function Probe(): JSX.Element {
+      const key = useObservableState<DiscriminatorVM<string>, string>(
+        null,
+        (m) => m.activeChanged,
+        (m) => m.activeKey,
+      );
+      return <span data-testid="null-state">{String(key)}</span>;
+    }
+    render(<Probe />);
+    expect(screen.getByTestId("null-state").textContent).toBe("null");
   });
 
   it("preserves VM identity and order across collection moves", () => {
