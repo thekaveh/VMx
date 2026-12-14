@@ -262,6 +262,34 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             self._children_view = _ReadOnlyList(self._children_list)
         return self._children_view
 
+    @property
+    def is_children_materialized(self) -> bool:
+        """``True`` when this node holds a child cache (spec chapter 18 §4.1).
+
+        It is ``False`` before the first :attr:`children` read, after
+        :meth:`invalidate_children`, and after a rejected hydration. Reading it
+        calls no children factory, constructs no node and publishes no message.
+        """
+        return self._children_list is not None
+
+    def materialized_subtree(self) -> list[TVM]:
+        """This node and its materialized descendants, in pre-order (spec chapter 18 §4.1).
+
+        The node comes first, then each materialized child cache is walked in
+        child order. Reading it calls no children factory, constructs no node and
+        publishes no message. Each call returns a new list, so a later structural
+        change does not alter a list returned before.
+        """
+        result: list[TVM] = []
+        stack: list[TVM] = [self]  # type: ignore[list-item]
+        while stack:
+            node = stack.pop()
+            result.append(node)
+            cached = node._children_list
+            if cached is not None:
+                stack.extend(reversed(cached))
+        return result
+
     # ── Path ─────────────────────────────────────────────────────────────────
 
     @property
@@ -479,7 +507,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
 
         existing: dict[Hashable, TVM] = {}
         try:
-            for node in root._materialized_subtree():
+            for node in root.materialized_subtree():
                 key = key_of(node)
                 self._validate_batch_key(key)
                 existing.setdefault(key, node)
@@ -572,7 +600,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             claimed: set[Hashable] = {key}
             subtree_rejection: BatchAttachRejectionReason | None = None
             subtree_detail: str | None = None
-            for descendant in islice(item._materialized_subtree(), 1, None):
+            for descendant in islice(item.materialized_subtree(), 1, None):
                 try:
                     descendant_key = key_of(descendant)
                     self._validate_batch_key(descendant_key)
@@ -800,15 +828,6 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
 
     def _tree_root(self) -> TVM:
         return self._structural_root
-
-    def _materialized_subtree(self) -> Iterator[TVM]:
-        stack: list[TVM] = [self]  # type: ignore[list-item]
-        while stack:
-            node = stack.pop()
-            yield node
-            cached = node._children_list
-            if cached is not None:
-                stack.extend(reversed(cached))
 
     @staticmethod
     def _validate_batch_key(key: Hashable) -> None:
