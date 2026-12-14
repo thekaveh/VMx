@@ -49,6 +49,7 @@ on:
       - "packages/react/tests/migration.test.tsx"
       - "langs/csharp/tests/VMx.Tests/Integration/**"
       - "langs/csharp/tests/VMx.Tests/Forms/FormVMRecordCollectionEqualityTests.cs"
+      - "langs/python/tests/unit/messages/test_messages_of.py"
       - "langs/python/tests/unit/state/test_async_resource_cancellation_recipe.py"
       - "langs/python/tests/unit/components/test_context_manager.py"
       - "langs/python/tests/unit/state/test_connection_state_recipe.py"

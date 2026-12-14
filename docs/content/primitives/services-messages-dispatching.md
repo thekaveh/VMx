@@ -95,6 +95,34 @@ const host = hub.messages
 hub.send(new NavigateRequest(toolbar, toolbar.name, "/settings"));
 ```
 
+In Python, a frozen dataclass with `sender_object` and `sender_name` is an application message:
+
+<!-- checked-snippet: langs/python/tests/unit/messages/test_messages_of.py#request-message -->
+
+```python
+@dataclass(frozen=True)
+class NavigateRequest:
+    """An application message: the hub carries any Message."""
+
+    sender_object: object
+    sender_name: str
+    route: str
+```
+
+The Python host subscribes with `messages_of`, which keeps only that class and types the handler's argument:
+
+<!-- checked-snippet: langs/python/tests/unit/messages/test_messages_of.py#request-host -->
+
+```python
+# Subscribe the host before any view-model can send a request.
+def on_navigate(request: NavigateRequest) -> None:
+    routes.append(request.route)  # typed: no isinstance test, no cast
+
+host = messages_of(hub, NavigateRequest).subscribe(on_navigate)
+
+hub.send(NavigateRequest(toolbar, toolbar.name, "/settings"))
+```
+
 Requests follow the hub delivery rules. Rust adds one limit:
 
 - **No replay.** The hub is hot. A request sent before the host subscribes is

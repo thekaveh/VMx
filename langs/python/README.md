@@ -182,6 +182,7 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 | `PagedComposition[TVM]`                           | Pageable iterable decorator                                             |
 | Fluent command helpers                            | `confirm` / `precede_with` / `succeed_with` / `wrap_with` over commands |
 | `property_value_changed_messages_for`             | Hub helper yielding an observable of property-value snapshots           |
+| `messages_of`                                     | Hub helper yielding a typed observable of one message class             |
 | `subscribe_value`                                 | Fixed-VM selected-state bridge returning `DisposableBase`              |
 
 ### 4.1 Serviced collections
