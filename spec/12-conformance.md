@@ -3619,6 +3619,16 @@ subscribers cannot fail, so Swift attaches an ordinary first subscriber
 
 > Spec: `05-component-vm.md` §8.1, `03-messages.md` §3.6, ADR-0275.
 
+### EXP-010 — SetExpanded sets the expansion to a given value
+
+**Given** a collapsed `ExpandableState`, a subscriber to `IsExpandedChanged`, and a subscriber to `CanExecuteChanged` on `ExpandCommand`
+**When** `SetExpanded(true)` is called twice
+**Then** `IsExpanded == true`, the stream subscriber observes one `true`, and `ExpandCommand` raised `CanExecuteChanged` once
+**When** `SetExpanded(false)` is called twice
+**Then** `IsExpanded == false` and the stream subscriber observes one more value, `false`
+**When** the helper is disposed and `SetExpanded(true)` is called
+**Then** `IsExpanded` stays `false` and the subscriber observes no new value
+
 ______________________________________________________________________
 
 ## 23. Localization (`LOC-NNN`) — spec v2.0
