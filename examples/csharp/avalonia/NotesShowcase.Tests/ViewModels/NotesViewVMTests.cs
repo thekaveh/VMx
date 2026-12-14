@@ -523,7 +523,6 @@ public sealed class NotesViewVMTests
             .Services(hub, dispatcher)
             .Repository(repo)
             .PageSize(2)
-            .SearchDebounce(TimeSpan.Zero)
             .Build();
 
         vm.SearchTerm = "review";
@@ -554,7 +553,6 @@ public sealed class NotesViewVMTests
             .Services(new MessageHub(), dispatcher)
             .Repository(repo)
             .PageSize(1)
-            .SearchDebounce(TimeSpan.Zero)
             .Build();
 
         vm.SearchTerm = "review";
@@ -652,12 +650,32 @@ public sealed class NotesViewVMTests
             .Services(new MessageHub(), dispatcher)
             .Repository(repo)
             .PageSize(1)
-            .SearchDebounce(TimeSpan.Zero)
             .Build();
     }
 
     private static bool MatchesTerm(NoteVM note, string term)
         => NoteSearch.Matches(note.Model, term);
+
+    [Fact]
+    public async Task GlobalSearchVM_notifies_once_per_changed_term_and_searches_with_it()
+    {
+        var repo = new HeldSearchRepository();
+        var vm = BuildGlobalSearch(repo);
+        var changed = new List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(GlobalSearchVM.SearchTerm)) changed.Add(vm.SearchTerm);
+        };
+
+        vm.SearchTerm = "review";
+        vm.SearchTerm = "review";
+        Assert.Equal(new[] { "review" }, changed);
+
+        vm.Search();
+        await TestWait.WaitUntilAsync(() => repo.Searches.Count == 1 && !vm.RefreshCommand.IsExecuting);
+        Assert.Equal(new (string Term, string? Token)[] { ("review", null) }, repo.Searches);
+        vm.Dispose();
+    }
 
     [Fact]
     public async Task GlobalSearchVM_disposes_each_result_it_lets_go_across_fifty_searches()
@@ -817,7 +835,6 @@ public sealed class NotesViewVMTests
             .Services(new MessageHub(), new RxDispatcher(ImmediateScheduler.Instance, ImmediateScheduler.Instance))
             .Repository(SearchRuleRepository())
             .PageSize(5)
-            .SearchDebounce(TimeSpan.Zero)
             .Build();
 
         vm.SearchTerm = query;
