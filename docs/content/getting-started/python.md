@@ -333,6 +333,21 @@ print(user_vm.status.name)  # DISPOSED
 tabs.dispose()
 ```
 
+Leaving a `with` block disposes a Python view-model on every exit, including an exception or an `asyncio.CancelledError`. The block does not construct the view-model, so call `construct()` inside it:
+
+<!-- checked-snippet: langs/python/tests/unit/components/test_context_manager.py#python-with-scope -->
+
+```python
+with ComponentVM.builder().name("user").services(hub, dispatcher).build() as user_vm:
+    user_vm.construct()
+    assert user_vm.status is ConstructionStatus.CONSTRUCTED
+
+# Leaving the block disposed the view-model, even though it was never destructed.
+assert user_vm.status is ConstructionStatus.DISPOSED
+```
+
+`with hub.batch():` is a different thing: a transaction scope that disposes nothing.
+
 Dispose the hub last, after every viewmodel that uses it. `MessageHub.dispose()`
 completes the underlying Rx subject. The threading examples below still use the
 hub, so the full shutdown sequence appears after them.

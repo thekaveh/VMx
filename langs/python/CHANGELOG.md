@@ -234,6 +234,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
   `can_execute_changed`, and a call after `dispose()` changes nothing. `is_expanded` stays
   read-only (spec chapter 05 §8, ADR-0339, `EXP-010`).
 
+- Python view-models support the `with` statement. `ComponentVM`, `ComponentVMOf`, `CompositeVM`, `GroupVM`, the aggregates, `HierarchicalVM`, `AsyncResourceVM`, the forwarding VMs, `NotificationVM`, `ConfirmationVM` and `FormVM` gain `__enter__` and `__exit__`. Entering returns the view-model and does not construct it. Leaving the block on any path, including an exception or `asyncio.CancelledError`, calls `dispose()`, and the exception is not suppressed (ADR-0346).
+
 ### Changed
 
 - Container membership checks use an identity index (#2503).
