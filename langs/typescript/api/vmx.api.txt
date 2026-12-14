@@ -2333,6 +2333,9 @@ declare class ManualDispatcher implements IDispatcher {
     flushForeground(): void;
     flushBackground(): void;
     flushAll(): void;
+    get foregroundQueuedCount(): number;
+    get backgroundQueuedCount(): number;
+    get queuedCount(): number;
     dispose(): void;
 }
 interface TestServices {

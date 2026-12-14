@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `ManualDispatcher` reports `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount`, as the Rust `ManualDispatcher` does (#1670).
+
 - `CVM-017` tests the existing model equality.
 
 - `HierarchicalVM.isChildrenMaterialized` and `HierarchicalVM.materializedSubtree()` read a node's loaded tree without loading more of it (spec/18 §4.1, ADR-0337, `HIER-050`, `HIER-051`, #2180). `isChildrenMaterialized` is `true` exactly while the node holds a child cache. `materializedSubtree()` returns the node and its materialized descendants in pre-order, as a new array on each call. Neither read calls a children factory, constructs a node or publishes a message, and a disposed node answers both. Both are new members, so a subclass that declares a member of either name must rename it; no existing member changes.
