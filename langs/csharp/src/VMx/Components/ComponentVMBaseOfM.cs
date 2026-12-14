@@ -16,6 +16,7 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
     private M _model;
     private string _modeledHint;
     private readonly Func<M, string> _modeledHinter;
+    private readonly Func<M, M, bool> _modelEquals;
     private readonly Action<M>? _onModelChanged;
     // Counts accepted assignments; a nested assignment makes an outer one stale (CVM-012).
     private int _modelGeneration;
@@ -37,7 +38,8 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
 
     /// <summary>
     /// Initializes the modeled base. <paramref name="initialModel"/> is stored without
-    /// raising any events (this is construction time, not a change).
+    /// raising any events (this is construction time, not a change). The model equality
+    /// is <c>EqualityComparer&lt;M&gt;.Default</c>.
     /// </summary>
     protected ComponentVMBaseOfM(
         string name,
@@ -50,10 +52,33 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
         System.Action? onConstruct,
         System.Action? onDestruct,
         bool background = false)
+        : this(name, hint, initialModel, modeledHinter, null, onModelChanged, hub, dispatcher,
+            onConstruct, onDestruct, background)
+    {
+    }
+
+    /// <summary>
+    /// Initializes the modeled base with an optional model equality, called as
+    /// <c>equals(current, candidate)</c> before each admitted assignment (spec/05 §3.4).
+    /// Null selects <c>EqualityComparer&lt;M&gt;.Default</c>. Construction does not call it.
+    /// </summary>
+    protected ComponentVMBaseOfM(
+        string name,
+        string hint,
+        M initialModel,
+        Func<M, string> modeledHinter,
+        Func<M, M, bool>? modelEquals,
+        Action<M>? onModelChanged,
+        IMessageHub hub,
+        IDispatcher dispatcher,
+        System.Action? onConstruct,
+        System.Action? onDestruct,
+        bool background)
         : base(name, hint, hub, dispatcher, onConstruct, onDestruct, background)
     {
         _model = initialModel;
         _modeledHinter = modeledHinter;
+        _modelEquals = modelEquals ?? EqualityComparer<M>.Default.Equals;
         _onModelChanged = onModelChanged;
         _modeledHint = modeledHinter(initialModel);
     }
@@ -91,7 +116,7 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
     /// Applies equality-guarded model update:
     /// <list type="number">
     ///   <item><description>No-op before candidate work when already disposed.</description></item>
-    ///   <item><description>No-op if new value equals current value.</description></item>
+    ///   <item><description>No-op if the model equality reports the new value equal to the current value.</description></item>
     ///   <item><description>Sets field, emits PropertyChangedMessage("Model").</description></item>
     ///   <item><description>Raises INotifyPropertyChanged.PropertyChanged.</description></item>
     ///   <item><description>Recomputes ModeledHint; if changed, emits its message.</description></item>
@@ -101,7 +126,7 @@ public abstract class ComponentVMBaseOfM<M> : ComponentVMBase
     private void SetModel(M value)
     {
         if (IsDisposed()) return;
-        if (EqualityComparer<M>.Default.Equals(_model, value)) return;
+        if (_modelEquals(_model, value)) return;
 
         // Prepare the hint first: a hinter failure propagates and changes nothing.
         // Then commit Model and ModeledHint together, so every observer sees a

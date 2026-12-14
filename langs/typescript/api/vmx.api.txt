@@ -564,6 +564,7 @@ interface ComponentVMOfInit<M> {
     hint?: string;
     modeledHinter?: (m: M) => string;
     onModelChanged?: ((m: M) => void) | null;
+    modelEquals?: (a: M, b: M) => boolean;
     hub: IMessageHub;
     dispatcher: IDispatcher;
     onConstruct?: (() => void) | null;
@@ -596,6 +597,7 @@ interface ComponentVMOfOptions<M> {
     hint?: string;
     modeledHinter?: (m: M) => string;
     onModelChanged?: (m: M) => void;
+    modelEquals?: (a: M, b: M) => boolean;
     onConstruct?: () => void;
     onDestruct?: () => void;
     background?: boolean;
@@ -612,6 +614,7 @@ declare class ComponentVMOfBuilder<M> {
     [optionDispatcher$3](dispatcher: IDispatcher): ComponentVMOfBuilder<M>;
     modeledHinter(fn: (m: M) => string): ComponentVMOfBuilder<M>;
     onModelChanged(cb: (m: M) => void): ComponentVMOfBuilder<M>;
+    modelEquals(fn: (a: M, b: M) => boolean): ComponentVMOfBuilder<M>;
     onConstruct(cb: () => void): ComponentVMOfBuilder<M>;
     onDestruct(cb: () => void): ComponentVMOfBuilder<M>;
     background(value: boolean): ComponentVMOfBuilder<M>;

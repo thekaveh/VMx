@@ -1142,6 +1142,17 @@ and Rust are unaffected.
 
 > Spec: `05-component-vm.md` §2.4, ADR-0335.
 
+### CVM-017 — A modeled setter asks the configured model equality before it assigns
+
+**Given** a writable modeled component whose equality compares only `id`
+**When** a new object with the same `id` and changed content is assigned
+**Then** neither channel emits, and the model, hint and callback stay unchanged
+**When** a model with a different `id` is assigned
+**Then** one model notification per channel and one callback run occur
+**And** the function receives `(current, candidate)`
+
+> Spec: `05-component-vm.md` §3 and §3.4, ADR-0338.
+
 ______________________________________________________________________
 
 ## 8. CompositeVM (`COMP-NNN`)

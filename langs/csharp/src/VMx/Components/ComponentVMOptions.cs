@@ -64,6 +64,12 @@ public sealed record ComponentVMOptions<M>
     /// <summary>Optional OnModelChanged callback.</summary>
     public Action<M>? OnModelChanged { get; init; }
 
+    /// <summary>
+    /// Optional model equality, called as <c>equals(current, candidate)</c> before each
+    /// assignment; true makes the assignment silent (default: <c>EqualityComparer&lt;M&gt;.Default</c>).
+    /// </summary>
+    public Func<M, M, bool>? ModelEquals { get; init; }
+
     /// <summary>Required message hub.</summary>
     public IMessageHub? Hub { get; init; }
 

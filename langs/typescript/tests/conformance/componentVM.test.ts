@@ -758,3 +758,72 @@ describe("CVM-016", () => {
     expect(lateCompleted).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// CVM-017 — the optional model equality decides whether an assignment is silent
+// ---------------------------------------------------------------------------
+
+interface IdentifiedModel {
+  id: number;
+  title: string;
+}
+
+describe("CVM-017", () => {
+  it("an equality that compares only id keeps a same-id assignment silent, and a different id announces once per channel", () => {
+    const current: IdentifiedModel = { id: 1, title: "one" };
+    const hub = makeHub();
+    const calls: Array<[IdentifiedModel, IdentifiedModel]> = [];
+    let callbacks = 0;
+    const vm = ComponentVMOf.builder<IdentifiedModel>()
+      .name("writable")
+      .model(current)
+      .modeledHinter((m) => `hint:${m.title}`)
+      .onModelChanged(() => {
+        callbacks += 1;
+      })
+      .modelEquals((a, b) => {
+        calls.push([a, b]);
+        return a.id === b.id;
+      })
+      .services(hub, makeDispatcher())
+      .build();
+    const trace: string[] = [];
+    hub.messages.subscribe((message) => {
+      if (
+        message instanceof PropertyChangedMessage &&
+        message.propertyName === "model" &&
+        message.sender === vm
+      ) {
+        trace.push("hub:model");
+      }
+    });
+    vm.propertyChanged.subscribe((name) => {
+      if (name === "model") trace.push("local:model");
+    });
+
+    // Given a writable modeled component whose equality compares only id.
+    // When a new object with the same id and changed content is assigned.
+    const sameId: IdentifiedModel = { id: 1, title: "renamed" };
+    vm.model = sameId;
+
+    // Then neither channel emits, and the model, hint and callback stay unchanged.
+    expect(trace).toEqual([]);
+    expect(vm.model).toBe(current);
+    expect(vm.modeledHint).toBe("hint:one");
+    expect(callbacks).toBe(0);
+    // And the function receives (current, candidate).
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.[0]).toBe(current);
+    expect(calls[0]?.[1]).toBe(sameId);
+
+    // When a model with a different id is assigned.
+    const other: IdentifiedModel = { id: 2, title: "two" };
+    vm.model = other;
+
+    // Then one model notification per channel and one callback run occur.
+    expect(trace).toEqual(["hub:model", "local:model"]);
+    expect(callbacks).toBe(1);
+    expect(vm.model).toBe(other);
+    expect(vm.modeledHint).toBe("hint:two");
+  });
+});

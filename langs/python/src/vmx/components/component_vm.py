@@ -5,6 +5,7 @@ See spec/05-component-vm.md §Variants.
 
 from __future__ import annotations
 
+import operator
 from collections.abc import Callable
 from typing import Generic, TypeVar, overload
 
@@ -123,6 +124,7 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         model: M,
         modeled_hinter: Callable[[M], str] | None = None,
         on_model_changed: Callable[[M], None] | None = None,
+        model_equals: Callable[[M, M], bool] | None = None,
         hub: MessageHubProto[Message],
         dispatcher: Dispatcher,
         on_construct: Callable[[], None] | None = None,
@@ -141,6 +143,7 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         initial_model: M,
         modeled_hinter: Callable[[M], str] | None = None,
         on_model_changed: Callable[[M], None] | None = None,
+        model_equals: Callable[[M, M], bool] | None = None,
         hub: MessageHubProto[Message],
         dispatcher: Dispatcher,
         on_construct: Callable[[], None] | None = None,
@@ -158,6 +161,7 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         initial_model: M | _Unset = UNSET,
         modeled_hinter: Callable[[M], str] | None = None,
         on_model_changed: Callable[[M], None] | None = None,
+        model_equals: Callable[[M, M], bool] | None = None,
         hub: MessageHubProto[Message],
         dispatcher: Dispatcher,
         on_construct: Callable[[], None] | None = None,
@@ -180,6 +184,9 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
             modeled_hinter if modeled_hinter is not None else _empty_hint
         )
         self._on_model_changed_cb: Callable[[M], None] | None = on_model_changed
+        self._model_equals: Callable[[M, M], bool] = (
+            model_equals if model_equals is not None else operator.eq
+        )
         self._modeled_hint: str = self._modeled_hinter(resolved)
         # Counts accepted assignments; a nested assignment makes an outer one stale (CVM-013).
         self._model_generation: int = 0
@@ -212,7 +219,8 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         """Apply terminal- and equality-guarded update per spec/05-component-vm.md."""
         if self._is_disposed():
             return
-        if self._model == value:
+        # An equal candidate is silent: no commit, hint, notification or callback (CVM-017).
+        if self._model_equals(self._model, value):
             return
 
         # Prepare the hint first: a hinter failure propagates and changes nothing.
@@ -265,6 +273,7 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         hint: str = "",
         modeled_hinter: Callable[[M], str] | None = None,
         on_model_changed: Callable[[M], None] | None = None,
+        model_equals: Callable[[M, M], bool] | None = None,
         on_construct: Callable[[], None] | None = None,
         on_destruct: Callable[[], None] | None = None,
         background: bool = False,
@@ -290,6 +299,8 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
             builder = builder.modeled_hinter(modeled_hinter)
         if on_model_changed is not None:
             builder = builder.on_model_changed(on_model_changed)
+        if model_equals is not None:
+            builder = builder.model_equals(model_equals)
         if on_construct is not None:
             builder = builder.on_construct(on_construct)
         if on_destruct is not None:

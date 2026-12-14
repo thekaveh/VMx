@@ -457,7 +457,7 @@ module vmx
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'ComponentVMBuilder'
     def with_null_services(self) -> 'ComponentVMBuilder'
   class ComponentVMOf(typing.Generic[~M], _ComponentVMBase)
-    def __init__(self, *, name: 'str', hint: 'str' = '', model: 'M | _Unset' = UNSET, initial_model: 'M | _Unset' = UNSET, modeled_hinter: 'Callable[[M], str] | None' = None, on_model_changed: 'Callable[[M], None] | None' = None, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False, vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>) -> 'None'
+    def __init__(self, *, name: 'str', hint: 'str' = '', model: 'M | _Unset' = UNSET, initial_model: 'M | _Unset' = UNSET, modeled_hinter: 'Callable[[M], str] | None' = None, on_model_changed: 'Callable[[M], None] | None' = None, model_equals: 'Callable[[M, M], bool] | None' = None, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False, vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>) -> 'None'
     static def builder() -> 'ComponentVMOfBuilder[M]'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
@@ -465,7 +465,7 @@ module vmx
     def can_reconstruct(self) -> 'bool'
     def can_select(self) -> 'bool'
     def construct(self) -> 'None'
-    classmethod def create(cls, *, name: 'str | None' = None, model: 'M', hub: 'MessageHubProto[Message] | None' = None, dispatcher: 'Dispatcher | None' = None, hint: 'str' = '', modeled_hinter: 'Callable[[M], str] | None' = None, on_model_changed: 'Callable[[M], None] | None' = None, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False, vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>) -> 'ComponentVMOf[M]'
+    classmethod def create(cls, *, name: 'str | None' = None, model: 'M', hub: 'MessageHubProto[Message] | None' = None, dispatcher: 'Dispatcher | None' = None, hint: 'str' = '', modeled_hinter: 'Callable[[M], str] | None' = None, on_model_changed: 'Callable[[M], None] | None' = None, model_equals: 'Callable[[M, M], bool] | None' = None, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False, vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>) -> 'ComponentVMOf[M]'
     def deselect(self) -> 'None'
     property deselect_command [get] -> RelayCommand
     def destruct(self) -> 'None'
@@ -488,11 +488,12 @@ module vmx
     property status [get] -> ConstructionStatus
     property type [get] -> ViewModelType
   class ComponentVMOfBuilder(typing.Generic[~M])
-    def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _model: 'object' = <object object>, _model_set: 'bool' = False, _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _modeled_hinter: 'Callable[[M], str] | None' = None, _on_model_changed: 'Callable[[M], None] | None' = None, _on_construct: 'Callable[[], None] | None' = None, _on_destruct: 'Callable[[], None] | None' = None, _background: 'bool' = False, _vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>) -> None
+    def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _model: 'object' = <object object>, _model_set: 'bool' = False, _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _modeled_hinter: 'Callable[[M], str] | None' = None, _on_model_changed: 'Callable[[M], None] | None' = None, _on_construct: 'Callable[[], None] | None' = None, _on_destruct: 'Callable[[], None] | None' = None, _background: 'bool' = False, _vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>, _model_equals: 'Callable[[M, M], bool] | None' = None) -> None
     def background(self, value: 'bool') -> 'ComponentVMOfBuilder[M]'
     def build(self) -> 'ComponentVMOf[M]'
     def hint(self, value: 'str') -> 'ComponentVMOfBuilder[M]'
     def model(self, value: 'M') -> 'ComponentVMOfBuilder[M]'
+    def model_equals(self, equals: 'Callable[[M, M], bool]') -> 'ComponentVMOfBuilder[M]'
     def modeled_hinter(self, hinter: 'Callable[[M], str]') -> 'ComponentVMOfBuilder[M]'
     def name(self, value: 'str') -> 'ComponentVMOfBuilder[M]'
     def on_construct(self, callback: 'Callable[[], None]') -> 'ComponentVMOfBuilder[M]'

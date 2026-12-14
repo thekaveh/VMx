@@ -79,6 +79,7 @@ Optional fields have these defaults if not set:
 - `OnConstruct`, `OnDestruct` → no-op callbacks
 - `ModeledHinter` → `(m) -> ""` (modeled variants only)
 - `OnModelChanged` → no-op callback (modeled variants only)
+- `ModelEquals` → the flavor's default equality (writable modeled variants; Rust uses `M: PartialEq` and has no step; chapter 05 §3.4)
 - `Predicate` (commands) → returns `true`
 - `Task` (commands) → no-op
 - `Triggers` (commands) → empty set
