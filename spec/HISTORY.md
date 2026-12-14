@@ -1175,3 +1175,5 @@ v3.30.0 also records that `@thekaveh/vmx-react` binds hub-less state with `useOb
 v3.30.0 also lets the TypeScript `isPropertyChanged`, `isCollectionChanged` and `isConstructionStatusChanged` predicates match a message from a second package copy by its exact own fields, and routes `whenPropertyChanged`, `propertyValueChangedMessagesFor`, the testing recorders and the DevTools classifier through them (ADR-0342, #1666). No conformance ID is added.
 
 v3.30.0 also adds `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount` to the TypeScript and Swift `ManualDispatcher`, and VMx adds no message script, quiescence assert or dialog double (ADR-0343, #1670).
+
+v3.30.0 also adds the informative Python helper `messages_of(hub, message_type)`, a typed stream of one message class on the hub (chapter 03 §7.5, ADR-0347, #1582). The other flavors keep their idioms, and no conformance ID is added.

@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `messages_of(hub, message_type)` in `vmx.messages` and `vmx`: the hub messages of one class as a typed `Observable` (spec 03 §7.5, informative, ADR-0347, #1582).
+
 - `ComponentVMBase`, the public name of the component base class, exported from `vmx` and `vmx.components`; `_ComponentVMBase` stays importable from `vmx.components.base`. The API baseline records the nine supported subclass members as `protected` (#1578).
 
 - `ComponentVMOf` accepts an optional `model_equals` in its constructor, in `create()` and as the builder step `model_equals(...)`. It is a `Callable[[M, M], bool]` called as `equals(current, candidate)` before each model assignment. A true result makes the assignment silent: the model, `modeled_hint`, notifications and `on_model_changed` stay as they were. Without it, `==` applies. A throwing equality reaches the caller with the model unchanged. Construction, `republish_model` and `ReadonlyComponentVMOf` never call it (spec chapter 05 §3.4, ADR-0338, `CVM-017`).
