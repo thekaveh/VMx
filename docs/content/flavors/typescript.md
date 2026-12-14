@@ -143,7 +143,8 @@ remains `sideEffects: false`. The subpath adds:
 
 - `RecordingMessageHub`, which retains real delivery order;
 - `createTestServices()` and `ManualDispatcher`, which separates explicitly
-  flushed foreground and background queues;
+  flushed foreground and background queues and counts the work waiting in each
+  (`queuedCount`, `foregroundQueuedCount`, `backgroundQueuedCount`);
 - semantic property, serviced-collection, and `ObservableList` recorders that
   own their subscriptions;
 - parameterless, parameterized, and async command doubles that control
@@ -155,6 +156,12 @@ The helpers return ordinary readonly records and import no Vitest or Jest API,
 so they work with any runner. Every disposable helper has idempotent
 `dispose()`. `RecordingMessageHub`, the recorders, the command doubles, and the
 form harness also expose `clear()`, which drops recorded history.
+
+To check a test's messages, compare the whole recorded list, for example
+`expect(changes.propertyNames).toEqual(["total"])`, so an extra message fails
+the test. A test that uses `ManualDispatcher` ends with
+`expect(dispatcher.queuedCount).toBe(0)`, so work still queued at the end
+cannot hide.
 
 The subpath follows TypeScript-package SemVer. Incompatible removal waits for a
 major release. Replacements are deprecated in declarations, documentation, and
