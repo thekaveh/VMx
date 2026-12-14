@@ -186,7 +186,6 @@ export class WorkspaceVM extends ComponentVMBase {
         .services(opts.hub, opts.dispatcher)
         .repository(opts.repository)
         .pageSize(5)
-        .searchDebounceMs(150)
         .build(),
     );
 

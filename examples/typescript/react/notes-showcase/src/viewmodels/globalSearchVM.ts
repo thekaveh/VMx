@@ -1,7 +1,6 @@
 import {
   AsyncRelayCommand,
   ComponentVMBase,
-  SearchableState,
   TokenPagedComposition,
   ViewModelType,
   type IDispatcher,
@@ -23,7 +22,8 @@ interface SearchCursor {
 export class GlobalSearchVM extends ComponentVMBase {
   readonly #repo: INoteRepository;
   readonly #pageSize: number;
-  readonly #search: SearchableState<string>;
+  /** The term that the first page of a search fetches. */
+  #searchTerm = "";
   readonly #paged: TokenPagedComposition<NoteVM, SearchCursor>;
   readonly #loadMoreCommand: AsyncRelayCommand;
   /** The search term that fetched each result. */
@@ -38,7 +38,6 @@ export class GlobalSearchVM extends ComponentVMBase {
     dispatcher: IDispatcher;
     repository: INoteRepository;
     pageSize: number;
-    searchDebounceMs: number;
   }) {
     super({
       name: opts.name,
@@ -48,12 +47,6 @@ export class GlobalSearchVM extends ComponentVMBase {
     });
     this.#repo = opts.repository;
     this.#pageSize = opts.pageSize;
-    this.#search = this.own(new SearchableState<string>({
-      items: () => ["global-search"],
-      predicate: () => true,
-      debounceMs: opts.searchDebounceMs,
-      scheduler: opts.dispatcher.foreground,
-    }));
     this.#paged = new TokenPagedComposition<NoteVM, SearchCursor>(
       async (cursor) => {
         // The first page uses the current term. A later page uses the term in
@@ -132,17 +125,17 @@ export class GlobalSearchVM extends ComponentVMBase {
   }
 
   get searchTerm(): string {
-    return this.#search.searchTerm;
+    return this.#searchTerm;
   }
 
   set searchTerm(value: string) {
-    if (this.#search.searchTerm === value) return;
-    this.#search.searchTerm = value;
+    if (this.#searchTerm === value) return;
+    this.#searchTerm = value;
     this._notifyPropertyChanged("searchTerm");
   }
 
   canSearch(): boolean {
-    return this.#search.canSearch();
+    return true;
   }
 
   /**
@@ -152,7 +145,6 @@ export class GlobalSearchVM extends ComponentVMBase {
    * the latest term always wins, however fast the user types.
    */
   search(): void {
-    this.#search.search();
     this.#searchPending = true;
     this.#runPendingSearch();
   }
@@ -191,7 +183,6 @@ export class GlobalSearchVMBuilder {
   #dispatcher: IDispatcher | null = null;
   #repo: INoteRepository | typeof SENTINEL = SENTINEL;
   #pageSize = 5;
-  #searchDebounceMs = 150;
 
   constructor(from?: GlobalSearchVMBuilder) {
     if (from) {
@@ -201,7 +192,6 @@ export class GlobalSearchVMBuilder {
       this.#dispatcher = from.#dispatcher;
       this.#repo = from.#repo;
       this.#pageSize = from.#pageSize;
-      this.#searchDebounceMs = from.#searchDebounceMs;
     }
   }
 
@@ -236,12 +226,6 @@ export class GlobalSearchVMBuilder {
     return b;
   }
 
-  searchDebounceMs(value: number): GlobalSearchVMBuilder {
-    const b = new GlobalSearchVMBuilder(this);
-    b.#searchDebounceMs = value;
-    return b;
-  }
-
   build(): GlobalSearchVM {
     if (this.#name === null) throw new Error("Missing required field: name");
     if (this.#hub === null) throw new Error("Missing required field: hub");
@@ -254,7 +238,6 @@ export class GlobalSearchVMBuilder {
       dispatcher: this.#dispatcher,
       repository: this.#repo,
       pageSize: this.#pageSize,
-      searchDebounceMs: this.#searchDebounceMs,
     });
   }
 }
