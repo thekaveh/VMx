@@ -289,6 +289,12 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         return .success(materialized)
     }
 
+    /// `true` when this node holds a child cache (spec/18 §4.1). It is `false`
+    /// before the first read of `children`, after `invalidateChildren()`, and
+    /// after a rejected factory hydration. Reading it calls no children factory,
+    /// constructs no node and publishes no message.
+    public var isChildrenMaterialized: Bool { _children != nil }
+
     /// `true` when this node has no children. Accessing this materializes
     /// children if not already done. Like `children`, it fails fast (traps)
     /// on structurally invalid factory output (spec/18 §4, ADR-0170); call
@@ -826,7 +832,11 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         return true
     }
 
-    private func materializedSubtree() -> [TVM] {
+    /// The node first, then its materialized descendants in pre-order: each
+    /// node before its children, in child order (spec/18 §4.1). The read calls
+    /// no children factory, constructs no node and publishes no message. It
+    /// returns a new array on each call, and a disposed node answers it.
+    public func materializedSubtree() -> [TVM] {
         var result: [TVM] = []
         var stack: [TVM] = [selfNode]
         while let current = stack.popLast() {
