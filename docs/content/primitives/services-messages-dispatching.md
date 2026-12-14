@@ -186,8 +186,8 @@ even when the source is a typed `ServicedObservableCollection<TItem>`: source
 identity cannot prove a payload type because public message factories accept
 sender and item types independently. An explicitly present `undefined`
 constraint is compared exactly, while an omitted field is ignored.
-`isTreeStructureChanged` also matches a tree message from a second copy of the
-package, because it classifies by shape as well as by class (ADR-0163).
+Each predicate also matches a message from a second copy of the package, because
+it classifies by shape as well as by class (ADR-0163, ADR-0342).
 
 Use `whenPropertyChanged(hub, sender, propertyName)` when those three inputs are
 already known and the subscriber needs the matching message. Pass an array,

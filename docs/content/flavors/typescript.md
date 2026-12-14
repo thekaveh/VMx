@@ -119,9 +119,11 @@ message-returning helper; it also takes an array of property names for one
 sender (ADR-0160), while `propertyValueChangedMessagesFor` emits the
 property's current value.
 
-`isTreeStructureChanged` also matches a tree message from a second copy of the
-package. It classifies by class, then by shape, while the other three predicates use
-`instanceof`.
+Each predicate also matches a message from a second copy of the package: it
+classifies by class, then by shape (ADR-0163 for trees; for the other three, the
+message's own fields must be exactly those of the class, ADR-0342).
+`subscribeValue`, `whenPropertyChanged`, `propertyValueChangedMessagesFor` and the
+testing recorders use the predicates, so they accept such a message too.
 
 These predicates are TypeScript-only; see ADR-0094 and ADR-0163.
 
