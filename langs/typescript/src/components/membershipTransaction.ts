@@ -167,6 +167,51 @@ export class MembershipTransaction {
   }
 }
 
+/**
+ * The member index of a container (#2503): each member's ownership identity
+ * mapped to the member, so that a membership test does not scan the child
+ * list. It changes only with the container's `_children`, under the same gate.
+ * Internal; not exported from the package.
+ */
+export class MemberIndex<VM extends ComponentVMBase> {
+  readonly #members = new Map<ComponentVMBase, VM>();
+
+  /** True when `vm` itself is a member, not a forwarding alias of one (#2503). */
+  isMember(vm: ComponentVMBase): boolean {
+    return this.#members.get(vm._ownershipIdentity) === vm;
+  }
+
+  /** True when a member has the ownership identity of `vm`. */
+  has(vm: ComponentVMBase): boolean {
+    return this.#members.has(vm._ownershipIdentity);
+  }
+
+  add(child: VM): void {
+    this.#members.set(child._ownershipIdentity, child);
+  }
+
+  remove(child: VM): void {
+    this.#members.delete(child._ownershipIdentity);
+  }
+
+  clear(): void {
+    this.#members.clear();
+  }
+
+  /**
+   * Reverses a `place` for an attached child: it leaves `children` and the
+   * index, and its parent link is cleared when `parent` owns it.
+   */
+  unplace(children: VM[], child: VM, parent: IOwningParentVM): void {
+    const actual = children.lastIndexOf(child);
+    if (actual >= 0) {
+      children.splice(actual, 1);
+      this.remove(child);
+    }
+    if (child._parent === parent) child._parent = null;
+  }
+}
+
 /** The container-specific steps of one attach (spec/06 §4.2, spec/07 §1.1). */
 export interface AttachSteps<VM extends ComponentVMBase> {
   /** The container that owns the children. */
