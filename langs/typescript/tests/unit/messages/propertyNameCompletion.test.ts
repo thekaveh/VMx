@@ -4,7 +4,11 @@ import { describe, expect, it } from "vitest";
 
 // Asks the TypeScript language service for the completions an editor shows
 // inside the property-name string of each helper (ADR-0344).
-const probe = fileURLToPath(new URL("./__completionProbe.ts", import.meta.url));
+// TypeScript names files with forward slashes (C:\ becomes C:/ on Windows) and
+// asks the host for that spelling; the probe must use it too, or the host
+// never returns the probe text there.
+const forwardSlashes = (name: string): string => name.replace(/\\/g, "/");
+const probe = forwardSlashes(fileURLToPath(new URL("./__completionProbe.ts", import.meta.url)));
 const source = `import { isPropertyChanged } from "../../../src/messages/predicates.js";
 import { whenPropertyChanged } from "../../../src/messages/whenPropertyChanged.js";
 import { MessageHub } from "../../../src/services/messageHub.js";
@@ -31,7 +35,7 @@ function completionsAfter(marker: string): string[] {
       const text = file === probe ? source : ts.sys.readFile(file);
       return text === undefined ? undefined : ts.ScriptSnapshot.fromString(text);
     },
-    getCurrentDirectory: () => process.cwd(),
+    getCurrentDirectory: () => forwardSlashes(process.cwd()),
     getCompilationSettings: () => options,
     getDefaultLibFileName: (o) => ts.getDefaultLibFilePath(o),
     fileExists: (file) => file === probe || ts.sys.fileExists(file),
