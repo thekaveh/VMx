@@ -1,6 +1,6 @@
 # ADR 0094 — Add TypeScript raw-message predicates
 
-**Status:** Accepted (2026-07-11; the predicate scope is amended by ADR-0163; §2 item 2 classification amended by ADR-0342)
+**Status:** Accepted (2026-07-11; the predicate scope is amended by ADR-0163; §2 item 2 classification amended by ADR-0342; §2 extended by ADR-0344)
 **Spec version:** introduced in 3.14.0
 **Related:** ADR-0006, ADR-0032, ADR-0050, issue #88
 
