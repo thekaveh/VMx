@@ -1,4 +1,4 @@
-// Conformance tests: EXP-001..008 — expand / collapse.
+// Conformance tests: EXP-001..010 — expand / collapse.
 // See spec/05-component-vm.md, spec/13-tree-utilities.md, ADR-0015, ADR-0159.
 
 import type { Observable } from "rxjs";
@@ -291,5 +291,39 @@ describe("EXP-009", () => {
     expect(errors2).toHaveLength(1);
     expect(signals).toBe(2);
     expect(values).toEqual([true, false]);
+  });
+});
+
+describe("EXP-010", () => {
+  it("SetExpanded sets the expansion to a given value", () => {
+    // Given a collapsed state, a subscriber to IsExpandedChanged and a
+    // subscriber to ExpandCommand's CanExecuteChanged.
+    const state = new ExpandableState();
+    const observed: boolean[] = [];
+    state.isExpandedChanged.subscribe((v) => observed.push(v));
+    const expandChanges = countChanges(state.expandCommand);
+
+    // When SetExpanded(true) is called twice.
+    state.setExpanded(true);
+    state.setExpanded(true);
+    // Then IsExpanded is true, the stream observed one true, and
+    // ExpandCommand raised CanExecuteChanged once.
+    expect(state.isExpanded).toBe(true);
+    expect(observed).toEqual([true]);
+    expect(expandChanges.count()).toBe(1);
+
+    // When SetExpanded(false) is called twice.
+    state.setExpanded(false);
+    state.setExpanded(false);
+    // Then IsExpanded is false and the stream observed one more value, false.
+    expect(state.isExpanded).toBe(false);
+    expect(observed).toEqual([true, false]);
+
+    // When the helper is disposed and SetExpanded(true) is called.
+    state.dispose();
+    state.setExpanded(true);
+    // Then IsExpanded stays false and the subscriber observes no new value.
+    expect(state.isExpanded).toBe(false);
+    expect(observed).toEqual([true, false]);
   });
 });

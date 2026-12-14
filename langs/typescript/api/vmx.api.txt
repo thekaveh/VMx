@@ -1988,6 +1988,7 @@ declare class ExpandableState implements IExpandable, ICollapsible, IExpansionTo
     collapse(): void;
     canToggleExpansion(): boolean;
     toggleExpansion(): void;
+    setExpanded(expanded: boolean): void;
     dispose(): void;
 }
 
