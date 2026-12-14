@@ -39,12 +39,33 @@ public enum DerivedPropertyError: Error {
     case cannotSet
 }
 
+extension DerivedPropertyError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .noValueYet:
+            return "The derived property has no value yet: no source has emitted."
+        case .cannotSet:
+            return "The derived property cannot take this value: it is read-only or disposed, "
+                + "or its validator rejected the value."
+        }
+    }
+}
+
 /// The failure of `DerivedProperty.fromSourcesResult` (ADR-0217). It is a
 /// separate type, so `DerivedPropertyError` gains no case and an exhaustive
 /// consumer `switch` over it keeps compiling.
 public enum DerivedPropertySourcesError: Error, Equatable {
     /// `fromSourcesResult` received an empty source list.
     case noSources
+}
+
+extension DerivedPropertySourcesError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .noSources:
+            return "At least one source is required."
+        }
+    }
 }
 
 public final class DerivedProperty<TValue> {
