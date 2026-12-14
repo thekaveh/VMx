@@ -160,6 +160,7 @@ Key exports:
 | `AsyncResourceVM<T>`            | Cancellable latest-wins async value state |
 | `ILocalizer` / `NullLocalizer`  | i18n hook + null-default             |
 | 22× capability interfaces       | `vmx/capabilities/*` (re-exported) — opt-in |
+| `asCapability`, `CapabilityMap` | `vmx/capabilities` — typed check over the registry marker |
 | `HierarchicalVM<TModel, TVM>`   | Recursive tree VM with key-aware `attachMany`    |
 | `TreeSelection<TVM>`            | One current node per tree, cleared when it leaves the tree |
 | `TreeStructureChangedMessage`   | Tree-structural-change notification  |
