@@ -53,7 +53,7 @@ class FolderVM extends HierarchicalVM<Folder, FolderVM> {
 
 // docs-snippet:start dispose-subtree
 interface DisposableTreeNode {
-  readonly children: readonly DisposableTreeNode[];
+  materializedSubtree(): readonly DisposableTreeNode[];
   dispose(): void;
 }
 
@@ -71,8 +71,9 @@ function disposeSubtree(node: DisposableTreeNode): void {
       }
     }
   };
-  for (const child of [...node.children]) attempt(() => disposeSubtree(child));
-  attempt(() => node.dispose());
+  for (const member of [...node.materializedSubtree()].reverse()) {
+    attempt(() => member.dispose());
+  }
   if (failed) throw firstError;
 }
 // docs-snippet:end dispose-subtree
@@ -109,7 +110,7 @@ describe("hierarchical subtree disposal recipe", () => {
 
     disposeSubtree(root);
 
-    expect(disposed).toEqual(["drafts", "docs", "photos", "root"]);
+    expect(disposed).toEqual(["photos", "drafts", "docs", "root"]);
     expect(nodes.every((node) => node.status === ConstructionStatus.Disposed)).toBe(true);
   });
 
@@ -117,8 +118,8 @@ describe("hierarchical subtree disposal recipe", () => {
     const disposed: string[] = [];
     const root = tree(disposed, ["drafts", "photos"]);
 
-    expect(() => disposeSubtree(root)).toThrowError("drafts failed");
-    expect(disposed).toEqual(["drafts", "docs", "photos", "root"]);
+    expect(() => disposeSubtree(root)).toThrowError("photos failed");
+    expect(disposed).toEqual(["photos", "drafts", "docs", "root"]);
   });
 
   it("does not reach children dropped by invalidation", () => {
@@ -129,13 +130,13 @@ describe("hierarchical subtree disposal recipe", () => {
     root.invalidateChildren();
     disposeSubtree(root);
 
-    // The next read built fresh children; the dropped node stays live.
+    // The recipe reads no children; the dropped node stays live.
     expect(docs?.parent).toBeNull();
     expect(docs?.status).toBe(ConstructionStatus.Constructed);
     expect(root.children).not.toContain(docs);
   });
 
-  it("materializes a lazy level when it reads children", () => {
+  it("does not call the factory of a lazy level", () => {
     const factoryCalls: string[] = [];
     const lazy = new (class extends HierarchicalVM<Folder, FolderVM> {
       override get type(): ViewModelType {
@@ -155,6 +156,7 @@ describe("hierarchical subtree disposal recipe", () => {
 
     disposeSubtree(lazy);
 
-    expect(factoryCalls).toEqual(["lazy"]);
+    expect(factoryCalls).toEqual([]);
+    expect(lazy.isChildrenMaterialized).toBe(false);
   });
 });
