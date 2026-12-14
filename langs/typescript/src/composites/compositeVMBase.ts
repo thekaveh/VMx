@@ -19,6 +19,7 @@ import { ParentTransfer } from "../components/parentTransfer.js";
 import {
   attachChild,
   attachPopulation,
+  MemberIndex,
   MembershipTransaction,
   transactionInProgress,
 } from "../components/membershipTransaction.js";
@@ -85,7 +86,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
    * Each member's ownership identity mapped to the member (#2503). It changes
    * only with `_children`, under the same gate, so membership checks are O(1).
    */
-  readonly #memberIndex = new Map<ComponentVMBase, VM>();
+  readonly #members = new MemberIndex<VM>();
   #current: VM | null = null;
   readonly #collectionChangedSubject = new Subject<CollectionChangedEvent>();
   #populated = false;
@@ -158,7 +159,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
    * checks Constructed again (#1229).
    */
   selectChild(vm: ComponentVMBase): void {
-    if (isAbsent(vm) || !this.#isMember(vm)) return;
+    if (isAbsent(vm) || !this.#members.isMember(vm)) return;
     if (vm.status !== ConstructionStatus.Constructed) return;
     this._setCurrent(vm as VM, this.#asyncSelection, true, true);
   }
@@ -185,7 +186,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   containsChild(vm: ComponentVMBase): boolean {
-    return this.#memberIndex.has(vm._ownershipIdentity);
+    return this.#members.has(vm);
   }
 
   detachForTransfer(vm: ComponentVMBase): ParentTransfer {
@@ -197,7 +198,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     }
     const child = this._children[index] as VM;
     this._children.splice(index, 1);
-    this.#indexRemove(child);
+    this.#members.remove(child);
     this.#uncommitted = true;
     return new ParentTransfer(
       () => {
@@ -233,7 +234,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       () => {
         try {
           this._children.splice(Math.min(index, this._children.length), 0, child);
-          this.#indexAdd(child);
+          this.#members.add(child);
           child._parent = this;
         } finally {
           this.#uncommitted = false;
@@ -374,7 +375,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       throw error;
     }
     this._children.splice(index, 1);
-    this.#indexRemove(item);
+    this.#members.remove(item);
     if (item._parent === this) item._parent = null;
     this.#publishCommittedMembership([
       () => this.#clearDetached([item]),
@@ -395,10 +396,10 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       parent: this,
       place: (child) => {
         this._children.splice(index, 0, child);
-        this.#indexAdd(child);
+        this.#members.add(child);
         child._parent = this;
       },
-      unplace: (child) => this.#unplace(child),
+      unplace: (child) => this.#members.unplace(this._children, child, this),
       autoConstruct: (child) => this._maybeAutoConstruct(child),
       stage: (child) => this.#stage([child]),
       admit: () => this.#admit(),
@@ -451,16 +452,16 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       parent: this,
       place: (child) => {
         this._children[slot] = child;
-        this.#indexRemove(old);
-        this.#indexAdd(child);
+        this.#members.remove(old);
+        this.#members.add(child);
         child._parent = this;
       },
       unplace: (child) => {
         const actual = this._children.indexOf(child);
         if (actual >= 0) {
           this._children[actual] = old;
-          this.#indexRemove(child);
-          this.#indexAdd(old);
+          this.#members.remove(child);
+          this.#members.add(old);
         }
         if (child._parent === this) child._parent = null;
       },
@@ -491,7 +492,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       if (child._parent === this) child._parent = null;
     }
     this._children = [];
-    this.#indexClear();
+    this.#members.clear();
     this.#publishCommittedMembership(
       detached.length === 0
         ? []
@@ -604,7 +605,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
         }
       },
       joined,
-      (child) => this.#isMember(child),
+      (child) => this.#members.isMember(child),
     );
   }
 
@@ -685,37 +686,9 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   #isSelectableMember(vm: VM): boolean {
     return (
       vm.status !== ConstructionStatus.Disposed &&
-      this.#isMember(vm) &&
+      this.#members.isMember(vm) &&
       !this.#unadmitted.has(vm)
     );
-  }
-
-  /** True when `vm` itself is a member, not a forwarding alias of one (#2503). */
-  #isMember(vm: ComponentVMBase): boolean {
-    return this.#memberIndex.get(vm._ownershipIdentity) === vm;
-  }
-
-  /** Index writes, made with each `_children` write (#2503). */
-  #indexAdd(child: VM): void {
-    this.#memberIndex.set(child._ownershipIdentity, child);
-  }
-
-  #indexRemove(child: VM): void {
-    this.#memberIndex.delete(child._ownershipIdentity);
-  }
-
-  #indexClear(): void {
-    this.#memberIndex.clear();
-  }
-
-  /** Reverses a `place` for an attached child: it leaves the list and the index. */
-  #unplace(child: VM): void {
-    const actual = this._children.lastIndexOf(child);
-    if (actual >= 0) {
-      this._children.splice(actual, 1);
-      this.#indexRemove(child);
-    }
-    if (child._parent === this) child._parent = null;
   }
 
   /** A child population left pending is joined by the child walk, never restarted. */
@@ -756,10 +729,10 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       parent: this,
       place: (child) => {
         this._children.push(child);
-        this.#indexAdd(child);
+        this.#members.add(child);
         child._parent = this;
       },
-      unplace: (child) => this.#unplace(child),
+      unplace: (child) => this.#members.unplace(this._children, child, this),
       autoConstruct: (child) => this._maybeAutoConstruct(child),
       stage: (child) => this.#stage([child]),
       admit: () => this.#admit(),
