@@ -43,8 +43,8 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
 
     private func leaf(
         _ name: String,
-        hub: MessageHubProtocol = NullMessageHub.INSTANCE,
-        dispatcher: Dispatcher = ImmediateDispatcher.INSTANCE,
+        hub: MessageHubProtocol = NullMessageHub.shared,
+        dispatcher: Dispatcher = ImmediateDispatcher.shared,
         background: Bool = false,
         onConstruct: (() throws -> Void)? = nil
     ) throws -> ComponentVM {
@@ -310,7 +310,7 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         try a.setCurrent(x)
         let background = try leaf("background", dispatcher: dispatcher, background: true)
         let b = try CompositeVM<ComponentVM>.builder().name("B")
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: dispatcher)
+            .services(hub: NullMessageHub.shared, dispatcher: dispatcher)
             .autoConstructOnAdd().children { [background] }.build()
         try b.construct()
         XCTAssertEqual(b.status, .constructing)
@@ -522,7 +522,7 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
             throw HookFailure()
         })
         let composite = try CompositeVM<ComponentVM>.builder().name("composite")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .autoConstructOnAdd().children { [a, b] }.build()
         compositeRef.value = composite
         try composite.construct()
@@ -782,7 +782,7 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
     func testDestructClearAfterDisposedInsideTheDestructHookClearsCurrent() throws {
         let a = try leaf("a")
         let composite = DisposingDestructComposite(
-            name: "root", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "root", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared,
             childrenFactory: { [a] }, currentSelector: { $0.first }
         )
         try composite.construct()

@@ -116,11 +116,11 @@ public struct HierarchicalVMBuilder<TModel, TVM: AnyObject> {
         var c = self; c._vmFactory = factory; return c
     }
 
-    /// Wire a fresh `MessageHub` + `ImmediateDispatcher.INSTANCE` as the
+    /// Wire a fresh `MessageHub` + `ImmediateDispatcher.shared` as the
     /// default services pair. Mirrors `withDefaultServices()` in TypeScript /
     /// Python (ADR-0035 §2 H2).
     public func withDefaultServices() -> HierarchicalVMBuilder<TModel, TVM> {
-        services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+        services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
     }
 
     // ── build() ──────────────────────────────────────────────────────────

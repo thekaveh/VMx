@@ -47,7 +47,7 @@ private final class BlockingOwnershipParent: ParentVM, OwnershipParentVM, @unche
 final class DisposalInvariantTests: XCTestCase {
     func testDisposalClosesChildAdmissionBeforeSnapshot() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let child = try ComponentVM.builder()
             .name("child").services(hub: hub, dispatcher: dispatcher).build()
         let late = try ComponentVM.builder()
@@ -76,7 +76,7 @@ final class DisposalInvariantTests: XCTestCase {
 
     func testFactoryOutputAfterReentrantDisposalIsRejected() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let lateComposite = try ComponentVM.builder()
             .name("late-composite").services(hub: hub, dispatcher: dispatcher).build()
         var composite: CompositeVM<ComponentVM>!
@@ -108,7 +108,7 @@ final class DisposalInvariantTests: XCTestCase {
 
     func testFactoryPopulationRejectsDuplicateIdentityInBothContainers() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let child = try ComponentVM.builder()
             .name("duplicate").services(hub: hub, dispatcher: dispatcher).build()
         let composite = try CompositeVM<ComponentVM>.builder()
@@ -126,7 +126,7 @@ final class DisposalInvariantTests: XCTestCase {
 
     func testAutoConstructHookCannotReparentBeforeAdmissionCommits() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let source = try CompositeVM<ComponentVM>.builder()
             .name("source").services(hub: hub, dispatcher: dispatcher)
             .autoConstructOnAdd(true).children { [] }.build()
@@ -151,7 +151,7 @@ final class DisposalInvariantTests: XCTestCase {
 
     func testConcurrentCompositeAndGroupAdmissionCannotEscapeDisposalSnapshot() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
 
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("composite").services(hub: hub, dispatcher: dispatcher)
@@ -197,7 +197,7 @@ final class DisposalInvariantTests: XCTestCase {
     /// DISP-001 — VM disposal and owned child cascades are observably idempotent.
     func testDisp001RepeatedParentDisposeEmitsOneTerminalTransitionPerNode() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let child = try ComponentVM.builder()
             .name("child").services(hub: hub, dispatcher: dispatcher).build()
         let childCleanups = LockedCounter()

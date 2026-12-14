@@ -11,7 +11,7 @@ final class NullServicesTests: XCTestCase {
     /// NULL-001 — NullMessageHub.send is a no-op and `messages` is an empty
     /// stream that completes immediately on subscribe, emitting zero values.
     func testNullMessageHubIsInert() {
-        let hub = NullMessageHub.INSTANCE
+        let hub = NullMessageHub.shared
         var values = 0
         var completed = false
         let c = hub.messages.sink(receiveCompletion: { _ in completed = true },
@@ -31,7 +31,7 @@ final class NullServicesTests: XCTestCase {
     /// NULL-002 — NullDispatcher schedules both foreground and background work
     /// synchronously on the calling thread; work runs inline before schedule returns.
     func testNullDispatcherRunsInline() {
-        let d = NullDispatcher.INSTANCE
+        let d = NullDispatcher.shared
         var order: [String] = []
         d.scheduleForeground { order.append("fg") }
         order.append("after-fg")
@@ -43,14 +43,24 @@ final class NullServicesTests: XCTestCase {
     /// NULL-003 — null variants satisfy their contracts (operations total, never
     /// raise) and are reachable as singletons typed by their protocols.
     func testNullVariantsSatisfyContracts() {
-        let hub: any MessageHubProtocol = NullMessageHub.INSTANCE
-        let disp: any Dispatcher = NullDispatcher.INSTANCE
-        // INSTANCE is a shared singleton: two independent reads are identical.
-        XCTAssertTrue(hub as AnyObject === NullMessageHub.INSTANCE)
-        XCTAssertTrue(disp as AnyObject === NullDispatcher.INSTANCE)
+        let hub: any MessageHubProtocol = NullMessageHub.shared
+        let disp: any Dispatcher = NullDispatcher.shared
+        // `shared` is a singleton: two independent reads are identical.
+        XCTAssertTrue(hub as AnyObject === NullMessageHub.shared)
+        XCTAssertTrue(disp as AnyObject === NullDispatcher.shared)
         hub.send(PropertyChangedMessage(sender: NSObject(), senderName: "a", propertyName: "b"))
         disp.scheduleForeground {}
         disp.scheduleBackground {}
         // reaching here without trap/throw is the contract
+    }
+
+    /// The deprecated INSTANCE alias returns the shared instance (#1948).
+    func testInstanceAliasIsShared() {
+        XCTAssertTrue(NullMessageHub.shared === NullMessageHub.INSTANCE)
+        XCTAssertTrue(NullDispatcher.shared === NullDispatcher.INSTANCE)
+        XCTAssertTrue(ImmediateDispatcher.shared === ImmediateDispatcher.INSTANCE)
+        XCTAssertTrue(NullDialogService.shared === NullDialogService.INSTANCE)
+        XCTAssertTrue(NullLocalizer.shared === NullLocalizer.INSTANCE)
+        XCTAssertTrue(NullNotificationHub.shared === NullNotificationHub.INSTANCE)
     }
 }

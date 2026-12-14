@@ -37,7 +37,7 @@ final class NotificationBridgeTests: XCTestCase {
     /// NOTIF-009 — NullNotificationHub: post → .approve immediately; resolve is a
     /// no-op (no crash); pending always emits an empty snapshot.
     func testNotif009NullNotificationHub() async {
-        let hub: any NotificationHubProtocol = NullNotificationHub.INSTANCE
+        let hub: any NotificationHubProtocol = NullNotificationHub.shared
         let n = Notif(type: .confirmation, message: "x")
 
         // post returns .approve without any suspension
@@ -64,7 +64,7 @@ final class NotificationBridgeTests: XCTestCase {
     /// NOTIF-010 — makeConfirm returns true iff the hub resolves .approve.
     func testNotif010MakeConfirm() async {
         // Approve path: NullNotificationHub auto-approves every post.
-        let nullHub: any NotificationHubProtocol = NullNotificationHub.INSTANCE
+        let nullHub: any NotificationHubProtocol = NullNotificationHub.shared
         let confirmApprove = makeConfirm(nullHub, "ok?")
         let resultApprove = await confirmApprove()
         XCTAssertTrue(resultApprove,

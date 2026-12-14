@@ -42,7 +42,7 @@ final class BuilderDestructHookTests: XCTestCase {
             .withNullServices()
             .childrenModels { [] }
             .childModelToChildViewModel { _ in
-                ComponentVM(name: "child", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+                ComponentVM(name: "child", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             }
             .onDestruct { throw HookError() }
             .build()
@@ -54,21 +54,21 @@ final class BuilderDestructHookTests: XCTestCase {
 
         // Options structs, through their factories (four).
         _ = try ComponentVM.create(ComponentVMOptions(
-            name: "options-component", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "options-component", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
             onDestruct: { throw HookError() }
         ))
         _ = try ComponentVMOf<Box>.create(ComponentVMOfOptions<Box>(
             name: "options-component-of", model: Box(value: 1),
-            hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE,
+            hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
             onDestruct: { throw HookError() }
         ))
         _ = try CompositeVM<ComponentVM>.create(CompositeVMOptions<ComponentVM>(
-            name: "options-composite", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "options-composite", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
             children: { [] },
             onDestruct: { throw HookError() }
         ))
         _ = try GroupVM<ComponentVM>.create(GroupVMOptions<ComponentVM>(
-            name: "options-group", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "options-group", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
             children: { [] },
             onDestruct: { throw HookError() }
         ))
@@ -76,32 +76,32 @@ final class BuilderDestructHookTests: XCTestCase {
         // Designated and constrained initializers (five).
         _ = ComponentVMOf<Box>(
             name: "init-component-of", initialModel: Box(value: 1),
-            hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE,
+            hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
             onDestruct: { throw HookError() }
         )
         // `Equatable` model, no `modelEquals:`: selects the `where Model: Equatable` initializer.
         _ = ComponentVMOf<Int>(
             name: "init-component-of-equatable", initialModel: 1,
-            hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE,
+            hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
             onDestruct: { throw HookError() }
         )
         _ = CompositeVM<ComponentVM>(
             name: "init-composite",
-            hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE,
+            hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
             onDestruct: { throw HookError() }
         )
         _ = CompositeVMOf<Int, ComponentVM>(
             name: "init-composite-of",
-            hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE,
+            hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
             childrenModels: { [] },
             childModelToChildViewModel: { _ in
-                ComponentVM(name: "child", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+                ComponentVM(name: "child", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             },
             onDestruct: { throw HookError() }
         )
         _ = GroupVM<ComponentVM>(
             name: "init-group",
-            hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE,
+            hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
             onDestruct: { throw HookError() }
         )
     }
@@ -111,7 +111,7 @@ final class BuilderDestructHookTests: XCTestCase {
         var failDestruct = true
         let vm = try ComponentVMOf<Int>.builder().name("builder-of")
             .model(1)
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .onDestruct { if failDestruct { throw HookError() } }
             .build()
         try vm.construct()
@@ -129,7 +129,7 @@ final class BuilderDestructHookTests: XCTestCase {
     func testBuilderBuiltCompositeVMRollsBackWhenDestructHookThrows() throws {
         var failDestruct = true
         let vm = try CompositeVM<ComponentVM>.builder().name("builder-composite")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .children { [] }
             .onDestruct { if failDestruct { throw HookError() } }
             .build()
@@ -150,10 +150,10 @@ final class BuilderDestructHookTests: XCTestCase {
         var failDestruct = true
         var observed: [String?] = []
         let hub = MessageHub()
-        let a = ComponentVM(name: "a", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
-        let b = ComponentVM(name: "b", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        let a = ComponentVM(name: "a", hub: hub, dispatcher: ImmediateDispatcher.shared)
+        let b = ComponentVM(name: "b", hub: hub, dispatcher: ImmediateDispatcher.shared)
         let vm = try CompositeVM<ComponentVM>.builder().name("selected-composite")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .children { [a, b] }
             .onCurrentChanged { observed.append($0?.name) }
             .onDestruct { if failDestruct { throw HookError() } }

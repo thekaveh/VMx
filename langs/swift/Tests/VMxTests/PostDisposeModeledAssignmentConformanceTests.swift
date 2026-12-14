@@ -30,7 +30,7 @@ final class PostDisposeModeledAssignmentConformanceTests: XCTestCase {
                 return "hint:\(model.value)"
             }
             .onModelChanged { _ in callbackCalls += 1 }
-            .services(hub: componentHub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: componentHub, dispatcher: ImmediateDispatcher.shared)
             .build()
         var localChanges: [String] = []
         var componentHubChanges: [String] = []

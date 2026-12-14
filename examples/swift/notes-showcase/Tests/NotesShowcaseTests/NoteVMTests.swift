@@ -194,7 +194,7 @@ final class NoteVMTests: XCTestCase {
         starred: Bool = false
     ) throws -> (NoteVM, MessageHub) {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let vm = NoteVM(
             name: "note",
             model: makeModel(title: title, starred: starred),
@@ -273,7 +273,7 @@ final class NoteVMTests: XCTestCase {
 
     func testCloseCommand_invokesOnCloseCallback() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         var closedCount = 0
         let vm = NoteVM(
             name: "note",
@@ -293,7 +293,7 @@ final class NoteVMTests: XCTestCase {
 
     func testSaveCommand_invokesOnSaveCallback() async throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let recorder = NoteVMCallbackRecorder()
         let vm = NoteVM(
             name: "note",
@@ -314,7 +314,7 @@ final class NoteVMTests: XCTestCase {
 
     func testDeleteCommand_invokesOnDeleteCallback() async throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let recorder = NoteVMCallbackRecorder()
         let vm = NoteVM(
             name: "note",
@@ -336,7 +336,7 @@ final class NoteVMTests: XCTestCase {
 
     func testDeleteCommand_withConfirmFalse_doesNotInvokeOnDelete() async throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let recorder = NoteVMCallbackRecorder()
         let vm = NoteVM(
             name: "note",
@@ -361,7 +361,7 @@ final class NoteVMTests: XCTestCase {
 
     func testDeleteCommand_withConfirmTrue_invokesOnDelete() async throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let recorder = NoteVMCallbackRecorder()
         let vm = NoteVM(
             name: "note",
@@ -390,7 +390,7 @@ final class NoteVMTests: XCTestCase {
             name: "note",
             model: makeModel(),
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onDelete: { [weak recorder] item in recorder?.deletedItems.append(item) },
             confirmDelete: { await decision.wait() }
         )
@@ -421,7 +421,7 @@ final class NoteVMTests: XCTestCase {
             name: "note",
             model: note,
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onDelete: { _ in try await repo.deleteNote(id: note.id) },
             confirmDelete: { true }    // user clicks "Yes"
         )
@@ -472,7 +472,7 @@ final class NoteVMTests: XCTestCase {
 
     func testDeleteCommand_publishesNoteDeletedNotification_onSuccess() async throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let notificationHub = NotificationHub()
         let recorder = NotificationMessageRecorder()
         notificationHub.pending
@@ -504,7 +504,7 @@ final class NoteVMTests: XCTestCase {
 
     func testDeleteCommand_doesNotPublishNotification_whenConfirmFalse() async throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let notificationHub = NotificationHub()
         let recorder = NotificationMessageRecorder()
         notificationHub.pending
@@ -537,7 +537,7 @@ final class NoteVMTests: XCTestCase {
             name: "note",
             model: makeModel(),
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onSave: { _ in
                 await Task.yield()
                 throw PersistenceFailure.diskFull
@@ -563,7 +563,7 @@ final class NoteVMTests: XCTestCase {
             name: "note",
             model: makeModel(title: "Important"),
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onDelete: { _ in try await Task.sleep(nanoseconds: 100_000_000) },
             confirmDelete: { true },
             notificationHub: notificationHub
@@ -597,7 +597,7 @@ final class NoteVMTests: XCTestCase {
             name: "note",
             model: makeModel(),
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onDelete: { _ in throw PersistenceFailure.diskFull },
             notificationHub: notificationHub
         )
@@ -621,7 +621,7 @@ final class NoteVMTests: XCTestCase {
             name: "note",
             model: makeModel(),
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         XCTAssertEqual(vm.hint, "")
     }

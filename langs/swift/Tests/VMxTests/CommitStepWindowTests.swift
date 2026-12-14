@@ -42,7 +42,7 @@ final class CommitStepWindowTests: XCTestCase {
             .name("first").services(hub: hub, dispatcher: dispatcher).background(true).build()
         if kind == "composite" {
             let c = CompositeVM<ComponentVM>(
-                name: "root", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE,
+                name: "root", hub: hub, dispatcher: ImmediateDispatcher.shared,
                 autoConstructOnAdd: true
             )
             try c.addResult(first).get()
@@ -54,7 +54,7 @@ final class CommitStepWindowTests: XCTestCase {
             )
         }
         let g = GroupVM<ComponentVM>(
-            name: "root", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "root", hub: hub, dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         try g.addResult(first).get()

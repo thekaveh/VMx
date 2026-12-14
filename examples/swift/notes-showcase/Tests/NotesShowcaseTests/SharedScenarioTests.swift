@@ -135,7 +135,7 @@ private final class ThemeScenarioAdapter {
         let hub = MessageHub()
         theme = try ThemeVM.builder()
             .name("theme")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .initialModel(ThemeModel.LIGHT_PRESET)
             .systemThemeProvider { "light" }
             .build()

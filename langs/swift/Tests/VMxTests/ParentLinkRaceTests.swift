@@ -19,7 +19,7 @@ final class ParentLinkRaceTests: XCTestCase {
     private func leaf(_ name: String) throws -> ComponentVM {
         try ComponentVM.builder()
             .name(name)
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
             .build()
     }
 
@@ -44,7 +44,7 @@ final class ParentLinkRaceTests: XCTestCase {
     func testGroupAddAndRemoveDoNotRaceChildDispose() throws {
         for round in 0..<rounds {
             let group = GroupVM<ComponentVM>(
-                name: "group", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE
+                name: "group", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared
             )
             let child = try leaf("child-\(round)")
             race({
@@ -60,7 +60,7 @@ final class ParentLinkRaceTests: XCTestCase {
     func testCompositeAddAndRemoveDoNotRaceChildSelection() throws {
         for round in 0..<rounds {
             let composite = CompositeVM<ComponentVM>(
-                name: "composite", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE
+                name: "composite", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared
             )
             let child = try leaf("child-\(round)")
             race({
@@ -78,7 +78,7 @@ final class ParentLinkRaceTests: XCTestCase {
     func testForwardingOwnerLinkDoesNotRaceWrappedDispose() throws {
         for round in 0..<rounds {
             let group = GroupVM<ForwardingComponentVM<String>>(
-                name: "group", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE
+                name: "group", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared
             )
             let wrapped = try ComponentVMOf<String>.builder()
                 .name("wrapped-\(round)").model("").withNullServices().build()

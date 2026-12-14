@@ -47,7 +47,7 @@ public struct FormVMBuilder<Model> {
         var copy = self; copy._persister = fn; return copy
     }
 
-    /// Set the optional message hub. Default: `NullMessageHub.INSTANCE`.
+    /// Set the optional message hub. Default: `NullMessageHub.shared`.
     public func hub(_ value: MessageHubProtocol) -> FormVMBuilder<Model> {
         var copy = self; copy._hub = value; return copy
     }
@@ -106,11 +106,11 @@ public struct FormVMBuilder<Model> {
         return copy
     }
 
-    /// Pre-wire the hub to `NullMessageHub.INSTANCE`.
-    /// Equivalent to `.hub(NullMessageHub.INSTANCE)`.
-    @available(*, deprecated, message: "build() already uses NullMessageHub.INSTANCE; omit this call or use .hub(NullMessageHub.INSTANCE). Removed in 5.0.0 (#1586).")
+    /// Pre-wire the hub to `NullMessageHub.shared`.
+    /// Equivalent to `.hub(NullMessageHub.shared)`.
+    @available(*, deprecated, message: "build() already uses NullMessageHub.shared; omit this call or use .hub(NullMessageHub.shared). Removed in 5.0.0 (#1586).")
     public func withDefaultServices() -> FormVMBuilder<Model> {
-        hub(NullMessageHub.INSTANCE)
+        hub(NullMessageHub.shared)
     }
 
     // ── build() ───────────────────────────────────────────────────────────────
@@ -134,7 +134,7 @@ public struct FormVMBuilder<Model> {
         guard let persister = _persister else {
             throw BuilderValidationError(missingField: "persister")
         }
-        let hub = _hub ?? NullMessageHub.INSTANCE
+        let hub = _hub ?? NullMessageHub.shared
         let snapshotter = _snapshotter ?? { $0 }
         let equals = _equals ?? { _defaultModelEquals($0, $1) }
         return FormVM(

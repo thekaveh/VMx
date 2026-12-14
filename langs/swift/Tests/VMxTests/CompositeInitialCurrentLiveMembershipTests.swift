@@ -42,7 +42,7 @@ final class CompositeInitialCurrentLiveMembershipTests: XCTestCase {
 
     func testPickRemovedByASiblingHookIsANoOp() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         weak var compositeRef: CompositeVM<ComponentVM>?
         let s = try ComponentVM.builder().name("s").services(hub: hub, dispatcher: dispatcher).build()
         let c1 = try ComponentVM.builder()

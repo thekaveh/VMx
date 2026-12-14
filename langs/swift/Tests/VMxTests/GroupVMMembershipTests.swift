@@ -20,7 +20,7 @@ private final class CountingChild: ComponentVMBase {
     private(set) var disposeCalls = 0
 
     init(_ name: String) {
-        super.init(name: name, hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+        super.init(name: name, hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
     }
 
     override func dispose() {

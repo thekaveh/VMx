@@ -49,7 +49,7 @@ final class CrossThreadMembershipTests: XCTestCase {
     private func leaf(_ name: String) throws -> ComponentVM {
         try ComponentVM.builder()
             .name(name)
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
             .build()
     }
 
@@ -58,7 +58,7 @@ final class CrossThreadMembershipTests: XCTestCase {
     ) -> Container {
         if kind == "composite" {
             let c = CompositeVM<ComponentVM>(
-                name: name, hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE,
+                name: name, hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared,
                 childrenFactory: factory
             )
             return Container(
@@ -69,7 +69,7 @@ final class CrossThreadMembershipTests: XCTestCase {
             )
         }
         let g = GroupVM<ComponentVM>(
-            name: name, hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE,
+            name: name, hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared,
             childrenFactory: factory
         )
         return Container(

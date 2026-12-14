@@ -26,7 +26,7 @@ final class HierarchicalMaterializedReadTests: XCTestCase {
             model: name,
             childrenFactory: children,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: name,
             eagerChildren: eager
         )

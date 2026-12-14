@@ -27,7 +27,7 @@ final class DialogServiceTests: XCTestCase {
 
     /// DIA-001 — `pickFileToOpen` returns nil in the null impl; all params optional.
     func testDia001PickFileToOpenReturnsNil() async {
-        let sut: any DialogService = NullDialogService.INSTANCE
+        let sut: any DialogService = NullDialogService.shared
 
         // No arguments (convenience overload).
         let r1 = await sut.pickFileToOpen()
@@ -48,7 +48,7 @@ final class DialogServiceTests: XCTestCase {
 
     /// DIA-002 — `pickFileToSave` returns nil in the null impl; all params optional.
     func testDia002PickFileToSaveReturnsNil() async {
-        let sut: any DialogService = NullDialogService.INSTANCE
+        let sut: any DialogService = NullDialogService.shared
 
         // No arguments (convenience overload).
         let r1 = await sut.pickFileToSave()
@@ -70,7 +70,7 @@ final class DialogServiceTests: XCTestCase {
 
     /// DIA-003 — `confirm` returns false in the null impl (safest default).
     func testDia003ConfirmReturnsFalse() async {
-        let sut: any DialogService = NullDialogService.INSTANCE
+        let sut: any DialogService = NullDialogService.shared
 
         // Without title (convenience overload).
         let r1 = await sut.confirm("Are you sure?")
@@ -96,7 +96,7 @@ final class DialogServiceTests: XCTestCase {
 
     /// DIA-004 — `notify` completes without error for all severities.
     func testDia004NotifyCompletesForAllSeverities() async {
-        let sut: any DialogService = NullDialogService.INSTANCE
+        let sut: any DialogService = NullDialogService.shared
 
         // Default severity (info) via convenience overload — no arguments beyond message.
         await sut.notify("Hello")
@@ -113,7 +113,7 @@ final class DialogServiceTests: XCTestCase {
 
     /// DIA-005 — `NullDialogService`: `pickFile*` returns nil; `confirm` returns false; `notify` no-op.
     func testDia005NullDialogServiceAllDefaults() async {
-        let sut = NullDialogService.INSTANCE
+        let sut = NullDialogService.shared
 
         let openResult = await sut.pickFileToOpen()
         let saveResult = await sut.pickFileToSave()

@@ -59,7 +59,7 @@ struct TabModel: Equatable {
 
 // 1. Services (a hub + a dispatcher).
 let hub = MessageHub()
-let dispatcher = ImmediateDispatcher.INSTANCE
+let dispatcher = ImmediateDispatcher.shared
 
 // 2. Build leaves: name, model, services, optional modeledHinter.
 let tab1 = try ComponentVMOf<TabModel>.builder()
@@ -126,11 +126,11 @@ Key exports:
 | `SelectableVMCollection`       | Composite-only current-selection extension       |
 | `AggregateVM1..6<...>`          | Fixed-arity heterogeneous component slots        |
 | `RelayCommand`                  | Executable command with `canExecute`             |
-| `MessageHub` / `NullMessageHub.INSTANCE` | Combine-backed pub/sub + null variant   |
+| `MessageHub` / `NullMessageHub.shared` | Combine-backed pub/sub + null variant   |
 | `Dispatcher`                    | Foreground/background work scheduler protocol    |
 | `DefaultDispatcher`             | Main + global-userInitiated Dispatch wrapper     |
-| `ImmediateDispatcher.INSTANCE`  | Synchronous test dispatcher                      |
-| `NullDispatcher.INSTANCE`       | Null-object variant per ADR-0017                 |
+| `ImmediateDispatcher.shared`  | Synchronous test dispatcher                      |
+| `NullDispatcher.shared`       | Null-object variant per ADR-0017                 |
 | `DelayedTask`                   | One replaceable delayed action on an injected Combine scheduler (spec/11 §6.3) |
 | `ConstructionStatus`            | 5-state lifecycle enum                           |
 | `StatusTransitionError`         | Thrown on an illegal lifecycle op / `LIFE-008` guard (catchable — ADR-0053) |

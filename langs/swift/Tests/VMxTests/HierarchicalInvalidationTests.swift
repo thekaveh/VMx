@@ -16,7 +16,7 @@ final class HierarchicalInvalidationTests: XCTestCase {
             model: InvalidationModel(value: "m"),
             childrenFactory: childrenFactory,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 

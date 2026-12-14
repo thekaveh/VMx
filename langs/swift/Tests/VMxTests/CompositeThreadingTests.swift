@@ -204,11 +204,11 @@ final class CompositeThreadingTests: XCTestCase {
     func testConcurrentCurrentAssignmentsLeaveOneCurrentFlag() throws {
         let hub = MessageHub()
         let first = try ComponentVM.builder().name("first")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE).build()
+            .services(hub: hub, dispatcher: NullDispatcher.shared).build()
         let second = try ComponentVM.builder().name("second")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE).build()
+            .services(hub: hub, dispatcher: NullDispatcher.shared).build()
         let composite = try CompositeVM<ComponentVM>.builder().name("composite")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: NullDispatcher.shared)
             .children { [first, second] }.build()
         // Children are populated from the factory during _onConstruct(); the
         // composite must be constructed or `_setCurrent` traps on an empty child list.

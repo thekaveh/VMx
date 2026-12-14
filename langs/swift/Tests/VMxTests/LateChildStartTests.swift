@@ -310,7 +310,7 @@ final class LateChildStartTests: XCTestCase {
     /// immediate dispatcher, so the resumed walk runs on the add's thread.
     func testLateAddResumesWalkOutsideItsMembershipTransaction() throws {
         for kind in ["composite", "group"] {
-            let harness = try makeHarness(kind, rootDispatcher: ImmediateDispatcher.INSTANCE)
+            let harness = try makeHarness(kind, rootDispatcher: ImmediateDispatcher.shared)
             try harness.root.construct()
             XCTAssertEqual(harness.root.status, .constructing, kind)
             let runs = Recorder()

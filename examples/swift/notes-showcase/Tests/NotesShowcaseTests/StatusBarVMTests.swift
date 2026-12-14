@@ -32,7 +32,7 @@ final class StatusBarVMTests: XCTestCase {
 
     private func build() throws -> Fixture {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let repo = InMemoryNoteRepository(
             seed: SeedData.build(),
             loadAllDelay: 0,

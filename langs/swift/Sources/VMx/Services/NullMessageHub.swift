@@ -7,8 +7,10 @@ import Foundation
 import Combine
 
 public final class NullMessageHub: TransactionalMessageHubProtocol, @unchecked Sendable {
-    /// Shared singleton instance. The hub is stateless.
-    public static let INSTANCE = NullMessageHub()
+    /// The shared instance (ADR-0348). The hub is stateless.
+    public static let shared = NullMessageHub()
+    @available(*, deprecated, renamed: "shared")
+    public static let INSTANCE = shared
 
     private init() {}
 

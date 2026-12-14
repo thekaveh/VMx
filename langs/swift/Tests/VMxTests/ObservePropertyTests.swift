@@ -68,7 +68,7 @@ private final class ManualDemandSubscriber: Subscriber {
 final class ObservePropertyTests: XCTestCase {
 
     private func makeVM() -> PropertyProbeVM {
-        PropertyProbeVM(name: "probe", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+        PropertyProbeVM(name: "probe", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
     }
 
     // Rule 1: the current value is emitted before the subscribe call returns.

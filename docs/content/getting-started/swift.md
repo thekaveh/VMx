@@ -45,7 +45,7 @@ between viewmodels and a dispatcher that knows about your scheduler pair.
 import VMx
 
 let hub = MessageHub()
-let dispatcher = ImmediateDispatcher.INSTANCE
+let dispatcher = ImmediateDispatcher.shared
 // Both foreground and background run synchronously on the calling thread.
 // Safe for XCTest suites with no async event loop.
 ```

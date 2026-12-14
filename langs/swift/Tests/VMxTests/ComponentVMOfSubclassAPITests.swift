@@ -26,7 +26,7 @@ private final class DraftVM: ComponentVMOf<Draft> {
         revision = 1
         super.init(
             name: "draft", initialModel: Draft(title: "a"),
-            hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            hub: hub, dispatcher: ImmediateDispatcher.shared
         )
     }
 }
@@ -37,7 +37,7 @@ private final class PlainDraftVM: ComponentVMOf<Draft> {
     init(hub: MessageHubProtocol) {
         super.init(
             name: "plain", initialModel: Draft(title: "a"),
-            hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            hub: hub, dispatcher: ImmediateDispatcher.shared
         )
     }
 }

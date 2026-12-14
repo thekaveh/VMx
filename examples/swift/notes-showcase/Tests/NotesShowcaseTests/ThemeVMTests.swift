@@ -31,7 +31,7 @@ final class ThemeVMTests: XCTestCase {
         systemThemeProvider: (() -> String)? = nil
     ) throws -> (ThemeVM, MessageHub) {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         var b = ThemeVM.builder()
             .name("theme")
             .services(hub: hub, dispatcher: dispatcher)

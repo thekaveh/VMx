@@ -602,9 +602,9 @@ public final class WorkspaceVM: ComponentVMBase {
     ///
     /// Required: `repository(_:)`.
     /// Optional: `name(_:)` (default `"workspace"`), `dialogService(_:)`
-    /// (default `NullDialogService.INSTANCE`), `notificationHub(_:)` (default
+    /// (default `NullDialogService.shared`), `notificationHub(_:)` (default
     /// a fresh `NotificationHub`), `messageHub(_:)` (default a fresh
-    /// `MessageHub`), `dispatcher(_:)` (default `ImmediateDispatcher.INSTANCE`),
+    /// `MessageHub`), `dispatcher(_:)` (default `ImmediateDispatcher.shared`),
     /// `notificationScheduler(_:)` (default `DispatchQueue.main`),
     /// `themeFactory(_:)` (default a fresh `ThemeVM`).
     public struct WorkspaceVMBuilder {
@@ -661,10 +661,10 @@ public final class WorkspaceVM: ComponentVMBase {
             }
             return WorkspaceVM(
                 repo: repo,
-                dialogService: _dialogService ?? NullDialogService.INSTANCE,
+                dialogService: _dialogService ?? NullDialogService.shared,
                 notificationHub: _notificationHub ?? NotificationHub(),
                 hub: _hub ?? MessageHub(),
-                dispatcher: _dispatcher ?? ImmediateDispatcher.INSTANCE,
+                dispatcher: _dispatcher ?? ImmediateDispatcher.shared,
                 notificationScheduler: _notificationScheduler ?? DispatchQueue.main,
                 themeFactory: _themeFactory,
                 name: _name

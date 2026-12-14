@@ -54,7 +54,7 @@ final class HierarchicalDisposedNodeTests: XCTestCase {
             model: DisposedNodeModel(key: key, parentKey: parent),
             childrenFactory: children,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: key
         )
     }

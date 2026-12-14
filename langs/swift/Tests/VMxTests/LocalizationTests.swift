@@ -27,7 +27,7 @@ final class LocalizationTests: XCTestCase {
 
     /// LOC-002 — NullLocalizer.localize returns the key verbatim, ignoring args.
     func testNullLocalizerReturnsKeyVerbatim() {
-        let loc = NullLocalizer.INSTANCE
+        let loc = NullLocalizer.shared
         XCTAssertEqual(loc.localize("any.key", nil), "any.key")
         XCTAssertEqual(loc.localize("any.key", ["x"]), "any.key")
     }

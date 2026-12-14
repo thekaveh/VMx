@@ -14,7 +14,7 @@ final class HierarchicalBatchAttachTests: XCTestCase {
             model: BatchModel(key: key, parentKey: parent),
             childrenFactory: { _ in [] },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: key
         )
     }
@@ -163,7 +163,7 @@ final class HierarchicalBatchAttachTests: XCTestCase {
             model: BatchModel(key: "root", parentKey: nil),
             childrenFactory: { _ in [duplicate, duplicate] },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: "root"
         )
         let first = node("first")

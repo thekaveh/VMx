@@ -63,7 +63,7 @@ private final class CleanupProbe: ComponentVM {
 
     init(_ name: String, hub: MessageHubProtocol, log: EventLog) {
         self.log = log
-        super.init(name: name, hub: hub, dispatcher: NullDispatcher.INSTANCE)
+        super.init(name: name, hub: hub, dispatcher: NullDispatcher.shared)
     }
 
     override func _onDispose() {
@@ -88,7 +88,7 @@ private struct Container {
     ) -> Container {
         if kind == "composite" {
             let vm = CompositeVM<CleanupProbe>(
-                name: kind, hub: hub, dispatcher: NullDispatcher.INSTANCE,
+                name: kind, hub: hub, dispatcher: NullDispatcher.shared,
                 childrenFactory: factory ? {
                     factoryCalls?.add("factory")
                     return []
@@ -97,7 +97,7 @@ private struct Container {
             return Container(vm: vm, add: { vm.add($0) })
         }
         let vm = GroupVM<CleanupProbe>(
-            name: kind, hub: hub, dispatcher: NullDispatcher.INSTANCE,
+            name: kind, hub: hub, dispatcher: NullDispatcher.shared,
             childrenFactory: factory ? {
                 factoryCalls?.add("factory")
                 return []
@@ -305,7 +305,7 @@ final class ContainerHookDisposalTests: XCTestCase {
         let constructError = ThrownError()
         var owner: CompositeVM<CleanupProbe>?
         let composite = CompositeVM<CleanupProbe>(
-            name: "composite", hub: hub, dispatcher: NullDispatcher.INSTANCE,
+            name: "composite", hub: hub, dispatcher: NullDispatcher.shared,
             childrenFactory: {
                 factoryCalls.add("factory")
                 return [CleanupProbe("late", hub: hub, log: EventLog())]
@@ -343,7 +343,7 @@ final class ContainerHookDisposalTests: XCTestCase {
         let constructError = ThrownError()
         var owner: GroupVM<CleanupProbe>?
         let group = GroupVM<CleanupProbe>(
-            name: "group", hub: hub, dispatcher: NullDispatcher.INSTANCE,
+            name: "group", hub: hub, dispatcher: NullDispatcher.shared,
             childrenFactory: {
                 factoryCalls.add("factory")
                 return [CleanupProbe("late", hub: hub, log: EventLog())]
@@ -411,7 +411,7 @@ final class ContainerHookDisposalTests: XCTestCase {
         let release = DispatchSemaphore(value: 0)
         let parent = try ComponentVM.builder()
             .name("parent")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: NullDispatcher.shared)
             .onConstruct {
                 log.add("hook-enter")
                 entered.signal()
@@ -562,7 +562,7 @@ private struct GatedAggregate {
         arity: Int, hub: MessageHubProtocol, gate: AggregateHookGate?,
         factory: AggregateSlotFactory
     ) -> GatedAggregate {
-        let d = NullDispatcher.INSTANCE
+        let d = NullDispatcher.shared
         let f = factory.slot
         switch arity {
         case 1:
@@ -756,7 +756,7 @@ final class AggregateHookDisposalTests: XCTestCase {
         var aggregates: [AggregateVM1<CleanupProbe>] = []
         for index in 0..<2 {
             aggregates.append(AggregateVM1<CleanupProbe>(
-                name: "agg\(index)", hub: hub, dispatcher: NullDispatcher.INSTANCE,
+                name: "agg\(index)", hub: hub, dispatcher: NullDispatcher.shared,
                 factory1: {
                     rendezvous.leave()
                     _ = rendezvous.wait(timeout: .now() + hangGuard)

@@ -1,6 +1,6 @@
 # ADR 0009 — Cross-flavor divergence catalogue
 
-**Status:** Accepted (2026-05-23; clarified by ADR-0120, ADR-0121, ADR-0231, ADR-0312, ADR-0314, ADR-0316, ADR-0318)
+**Status:** Accepted (2026-05-23; clarified by ADR-0120, ADR-0121, ADR-0231, ADR-0312, ADR-0314, ADR-0316, ADR-0318; §2.27 amended by ADR-0348)
 **Spec version:** introduced in 1.1.0
 
 ## 1. Context

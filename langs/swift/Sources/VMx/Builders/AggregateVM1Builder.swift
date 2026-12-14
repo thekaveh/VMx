@@ -23,7 +23,7 @@ public struct AggregateVM1Builder<C1: ComponentVMBase> {
         var c = self; c._factory1 = f; return c
     }
     public func withNullServices() -> Self {
-        services(hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+        services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
     }
 
     public func build() throws -> AggregateVM1<C1> {

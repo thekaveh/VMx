@@ -27,7 +27,7 @@ final class LifecycleTests: XCTestCase {
         let h = hub ?? MessageHub()
         return try! ComponentVM.builder()
             .name(name)
-            .services(hub: h, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: h, dispatcher: ImmediateDispatcher.shared)
             .build()
     }
 
@@ -140,7 +140,7 @@ final class LifecycleTests: XCTestCase {
         vm = ComponentVM(
             name: "life004-constructing",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onConstruct: {
                 statusInHook = vm.status
                 vm.dispose()
@@ -171,7 +171,7 @@ final class LifecycleTests: XCTestCase {
         vm = ComponentVM(
             name: "life004-destructing",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onDestruct: {
                 statusInHook = vm.status
                 vm.dispose()
@@ -369,7 +369,7 @@ final class LifecycleTests: XCTestCase {
     /// (CompositeVMConformanceTests.cs, test_composite_vm.py, lifecycle.test.ts).
     func testLife013DisposeCascadesDepthFirst() throws {
         let hub = MessageHub()
-        let disp = ImmediateDispatcher.INSTANCE
+        let disp = ImmediateDispatcher.shared
 
         let gcA1 = makeVM(name: "gc-a1", hub: hub)
         let gcA2 = makeVM(name: "gc-a2", hub: hub)
@@ -434,7 +434,7 @@ final class LifecycleTests: XCTestCase {
         let hub = MessageHub()
         let vm = try ComponentVM.builder()
             .name("bg")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .background(true)
             .build()
         var seen: [ConstructionStatus] = []
@@ -513,7 +513,7 @@ final class LifecycleTests: XCTestCase {
         // settled sources run inline on `ImmediateDispatcher`.
         let transient = (from == "Constructing" || from == "Destructing")
         let deferred = DeferredLifecycleDispatcher()
-        let dispatcher: Dispatcher = transient ? deferred : ImmediateDispatcher.INSTANCE
+        let dispatcher: Dispatcher = transient ? deferred : ImmediateDispatcher.shared
 
         let vm = try! ComponentVM.builder()
             .name("life011")
@@ -581,7 +581,7 @@ final class LifecycleTests: XCTestCase {
         // non-throwing hook reaches Constructed (recoverable, not wedged).
         var failConstruct = true
         let onC = ComponentVM(
-            name: "life014c", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "life014c", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
             onConstruct: { if failConstruct { throw HookError() } }
         )
         XCTAssertThrowsError(try onC.construct()) { XCTAssertTrue($0 is HookError) }
@@ -594,7 +594,7 @@ final class LifecycleTests: XCTestCase {
         // Failed destruct → rolls back to Constructed; then a retry reaches Destructed.
         var failDestruct = true
         let onD = ComponentVM(
-            name: "life014d", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "life014d", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
             onDestruct: { if failDestruct { throw HookError() } }
         )
         try onD.construct()
@@ -611,7 +611,7 @@ final class LifecycleTests: XCTestCase {
         let vm = ComponentVM(
             name: "reconstruct-destruct",
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onDestruct: { throw HookError() }
         )
         try vm.construct()
@@ -626,7 +626,7 @@ final class LifecycleTests: XCTestCase {
         let vm = ComponentVM(
             name: "reconstruct-construct",
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onConstruct: {
                 if shouldThrow { throw HookError() }
             }
@@ -669,7 +669,7 @@ private final class OnDisposeProbeVM: ComponentVMBase {
         super.init(
             name: "dispose-probe",
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 

@@ -17,7 +17,7 @@ final class ModalPresentationTests: XCTestCase {
     func testDIA010NullPresentUsesCancellationResult() async {
         let modal = BasicModalVM(cancellationResult: "cancel")
 
-        let result = await NullDialogService.INSTANCE.present(modal)
+        let result = await NullDialogService.shared.present(modal)
 
         XCTAssertEqual(result, "cancel")
         XCTAssertTrue(modal.isDismissed)
@@ -29,7 +29,7 @@ final class ModalPresentationTests: XCTestCase {
         let modal = BasicModalVM(cancellationResult: "cancel")
         modal.dismiss("chosen")
 
-        let result = await NullDialogService.INSTANCE.present(modal)
+        let result = await NullDialogService.shared.present(modal)
 
         XCTAssertEqual(result, "chosen")
         XCTAssertEqual(modal.result, "chosen")
@@ -89,7 +89,7 @@ final class ModalPresentationTests: XCTestCase {
 
     /// DIA-013 — existing dialog methods remain source-compatible.
     func testDIA013ExistingDialogMethodsRemainSourceCompatible() async {
-        let sut: any DialogService = NullDialogService.INSTANCE
+        let sut: any DialogService = NullDialogService.shared
 
         let openPath = await sut.pickFileToOpen()
         let savePath = await sut.pickFileToSave()

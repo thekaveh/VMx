@@ -116,7 +116,7 @@ final class BuilderTests: XCTestCase {
     /// and defaults.
     func testBld006OptionsFactoriesMatchBuilderSemantics() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
 
         let component = try ComponentVM.create(ComponentVMOptions(
             name: "component",
@@ -223,8 +223,8 @@ final class BuilderTests: XCTestCase {
         XCTAssertEqual(try modeled.build().destructOrder, .insertion)
         XCTAssertEqual(try reversedModeled.build().destructOrder, .reverse)
 
-        let hub = NullMessageHub.INSTANCE
-        let dispatcher = NullDispatcher.INSTANCE
+        let hub = NullMessageHub.shared
+        let dispatcher = NullDispatcher.shared
         XCTAssertEqual(GroupVMOptions<ComponentVM>().destructOrder, .insertion)
         XCTAssertEqual(CompositeVMOptions<ComponentVM>().destructOrder, .insertion)
         XCTAssertEqual(try GroupVM<ComponentVM>.create(GroupVMOptions(

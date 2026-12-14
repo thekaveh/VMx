@@ -13,7 +13,7 @@ final class ModeledSetterOrderTests: XCTestCase {
             .name("count")
             .model(1)
             .modeledHinter { "hint:\($0)" }
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .build()
         var observedModels: [Int] = []
         var observedHints: [String] = []
@@ -42,7 +42,7 @@ final class ModeledSetterOrderTests: XCTestCase {
                 if model == 3 { modelWhileHinting = probe?.model }
                 return "hint:\(model)"
             }
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .build()
         probe = vm
 
@@ -62,7 +62,7 @@ final class ModeledSetterOrderTests: XCTestCase {
             .model(1)
             .modeledHinter { "hint:\($0)" }
             .onModelChanged { callbacks.append($0) }
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .build()
         let cancel = vm.propertyChanged.sink { name in
             trace.append(name)

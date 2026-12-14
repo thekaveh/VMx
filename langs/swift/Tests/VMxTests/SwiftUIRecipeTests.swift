@@ -117,7 +117,7 @@ final class SwiftUIRecipeTests: XCTestCase {
             .name("note-\(title)")
             .model(Note(title: title))
             .modelEquals(==)
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .onConstruct { onConstruct() }
             .build()
     }

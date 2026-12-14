@@ -57,7 +57,7 @@ final class HierarchicalVMBuilderTests: XCTestCase {
         XCTAssertThrowsError(
             try baseBuilder()
                 .childrenFactory(emptyFactory())
-                .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+                .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
                 .vmFactory(makeVMFactory())
                 .build()
         ) { err in
@@ -73,7 +73,7 @@ final class HierarchicalVMBuilderTests: XCTestCase {
         XCTAssertThrowsError(
             try baseBuilder()
                 .model("root")
-                .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+                .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
                 .vmFactory(makeVMFactory())
                 .build()
         ) { err in
@@ -106,7 +106,7 @@ final class HierarchicalVMBuilderTests: XCTestCase {
             try baseBuilder()
                 .model("root")
                 .childrenFactory(emptyFactory())
-                .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+                .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
                 .build()
         ) { err in
             guard let e = err as? BuilderValidationError else {
@@ -131,13 +131,13 @@ final class HierarchicalVMBuilderTests: XCTestCase {
                 model: "child",
                 childrenFactory: { _ in [] },
                 hub: hub,
-                dispatcher: ImmediateDispatcher.INSTANCE
+                dispatcher: ImmediateDispatcher.shared
             )]
         }
         let b = baseBuilder()
             .model("root")
             .childrenFactory(factory)
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .hint("h")
             .eagerChildren(true)
             .vmFactory(makeVMFactory())
@@ -183,7 +183,7 @@ final class HierarchicalVMBuilderTests: XCTestCase {
                 materialized = true
                 return []
             })
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .vmFactory(makeVMFactory())
             .build()
 

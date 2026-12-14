@@ -580,12 +580,12 @@ final class MessageHubConformanceTests: XCTestCase {
         let sender = NSObject()
         let emitted = Recorder()
         let completed = BoolBox()
-        let cancellable = NullMessageHub.INSTANCE.messages(from: sender).sink(
+        let cancellable = NullMessageHub.shared.messages(from: sender).sink(
             receiveCompletion: { _ in completed.value = true },
             receiveValue: { _ in emitted.entries.append("value") }
         )
 
-        NullMessageHub.INSTANCE.send(
+        NullMessageHub.shared.send(
             PropertyChangedMessage(sender: sender, senderName: "s", propertyName: "p"))
 
         XCTAssertEqual(emitted.entries, [])
@@ -599,7 +599,7 @@ final class MessageHubConformanceTests: XCTestCase {
         let hub = MessageHub()
         let source = try ComponentVM.builder()
             .name("source")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: NullDispatcher.shared)
             .build()
 
         let subscription = try subscribeValue(source, selector: { _ in 1 }, callback: { _, _ in })

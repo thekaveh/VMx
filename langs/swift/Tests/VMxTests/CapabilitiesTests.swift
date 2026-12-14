@@ -276,7 +276,7 @@ final class CapabilitiesTests: XCTestCase {
             func canFilter() -> Bool { true }
         }
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let optIn = OptInComposite(name: "opt-in", hub: hub, dispatcher: dispatcher)
         let plain = CompositeVM<ComponentVM>(name: "plain", hub: hub, dispatcher: dispatcher)
 
@@ -503,7 +503,7 @@ final class CapabilitiesTests: XCTestCase {
         // Static type `Any` so the casts below are genuine runtime checks
         // (no "'is'/'as?' is always true/false" static-resolution warning).
         let vm: Any = ComponentVM(
-            name: "life", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE
+            name: "life", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared
         )
         let constructable = vm as? Constructable
         let destructable = vm as? Destructable
@@ -572,7 +572,7 @@ final class CapabilitiesTests: XCTestCase {
     /// recorded in ADR-0059 §2.3).
     func testCap020CapabilitiesAreOptIn() {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         // Static type `Any` so each check is a real runtime cast across the four
         // core VM kinds (Component / Composite / Group / Aggregate).
         let coreVMs: [Any] = [

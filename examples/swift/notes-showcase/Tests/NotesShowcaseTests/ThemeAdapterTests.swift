@@ -15,7 +15,7 @@ final class ThemeAdapterTests: XCTestCase {
         )
         let vm = try ThemeVM.builder()
             .name("theme")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .initialModel(initial)
             .build()
         try vm.construct()

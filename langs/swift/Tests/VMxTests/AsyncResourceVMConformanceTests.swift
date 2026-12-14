@@ -134,7 +134,7 @@ private func makeAsyncResourceVM<Value>(
         name: "resource",
         loader: loader,
         hub: hub,
-        dispatcher: ImmediateDispatcher.INSTANCE,
+        dispatcher: ImmediateDispatcher.shared,
         retention: retention,
         cleanupValue: cleanup
     )
@@ -148,7 +148,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
             name: "hinted",
             loader: { 1 },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             hint: "Orders"
         )
 
@@ -193,7 +193,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
             name: "resource",
             loader: deferred.get,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         let localStatuses = LockedValues<AsyncResourceStatus>()
         let localNames = LockedValues<String>()
@@ -582,7 +582,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
         let produced = LockedValues<ComponentVMBase>()
         let vm = makeAsyncResourceVM(loader: {
             let value = ComponentVMBase(
-                name: "value", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+                name: "value", hub: hub, dispatcher: ImmediateDispatcher.shared
             )
             produced.append(value)
             return value
@@ -694,7 +694,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
                 return 1
             },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         let intents = LockedValues<Task<Void, Never>>()
         let subscription = hub.messages
@@ -731,7 +731,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
                 return calls.value
             },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             cleanupValue: { cleaned.append($0) }
         )
         await vm.load()
@@ -1473,7 +1473,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
                 return 8
             },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
 
         XCTAssertEqual(notifications.values, [])
@@ -1499,7 +1499,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
                 return 4
             },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         await other.ensureLoaded()
         XCTAssertEqual(refreshCalls.value, 0)
@@ -1515,7 +1515,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
             initialValue: nil,
             loader: { "loaded" },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         guard case let .ready(seed) = nullable.state else {
             XCTFail("a null seed starts in Ready")
@@ -1542,7 +1542,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
                 return 2
             },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             cleanupValue: { discardCleaned.append($0) }
         )
         let discardReload = Task { await discardVM.reload() }
@@ -1570,7 +1570,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
                 return 2
             },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             retention: .retainPrevious,
             cleanupValue: { retainCleaned.append($0) }
         )
@@ -1594,7 +1594,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
             initialValue: 1,
             loader: { throw AsyncResourceTestError.failed },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             retention: .retainPrevious,
             cleanupValue: { failedCleaned.append($0) }
         )
@@ -1614,7 +1614,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
             initialValue: 1,
             loader: { 2 },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             retention: .retainPrevious,
             cleanupValue: { replacedCleaned.append($0) }
         )
@@ -1631,7 +1631,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
             initialValue: 10,
             loader: { 11 },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             cleanupValue: { resetCleaned.append($0) }
         )
         resetVM.reset()
@@ -1648,7 +1648,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
             initialValue: 20,
             loader: { 21 },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             cleanupValue: { disposedCleaned.append($0) }
         )
         disposedVM.dispose()

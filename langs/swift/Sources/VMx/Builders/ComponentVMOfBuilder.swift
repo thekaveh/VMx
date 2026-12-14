@@ -90,7 +90,7 @@ public struct ComponentVMOfBuilder<Model> {
     }
 
     public func withNullServices() -> ComponentVMOfBuilder<Model> {
-        services(hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+        services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
     }
 
     public func build() throws -> ComponentVMOf<Model> {

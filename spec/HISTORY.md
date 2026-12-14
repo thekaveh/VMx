@@ -1152,6 +1152,8 @@ v3.30.0 also adds a blocked reason beside `CanExecute` for relay and async comma
 
 v3.30.0 also makes the command wrappers forward the blocked reason (ADR-0331, #616, `CMDD-021`..`CMDD-022`).
 
+v3.30.0 also names the Swift accessor of the six shared null-object and dispatcher values `shared`; `INSTANCE` stays as a deprecated alias (ADR-0348, #1948).
+
 v3.30.0 also adds `FormVM` reset, which replaces the model and the snapshot without persisting (ADR-0332, #617, `FORM-047`..`FORM-050`).
 
 v3.30.0 also adds first, last and wrap to the filtered composite cursor (ADR-0333, #620, `COMP-062`..`COMP-065`).

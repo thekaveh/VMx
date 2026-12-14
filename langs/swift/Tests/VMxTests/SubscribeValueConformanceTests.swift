@@ -10,7 +10,7 @@ private final class SubscribeValueProbeVM: ComponentVMBase {
         super.init(
             name: name,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 

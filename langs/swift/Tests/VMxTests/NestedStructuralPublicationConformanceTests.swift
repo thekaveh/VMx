@@ -101,7 +101,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     private func child(_ hub: MessageHub, _ name: String) -> ComponentVM {
-        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
     }
 
     /// Runs `outer` on a group holding X, Y and W, with a `collectionChanged`
@@ -115,7 +115,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
         line: UInt = #line
     ) throws {
         let hub = MessageHub()
-        let g = GroupVM<ComponentVMBase>(name: "g", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        let g = GroupVM<ComponentVMBase>(name: "g", hub: hub, dispatcher: ImmediateDispatcher.shared)
         let children: [ComponentVMBase] = [child(hub, "x"), child(hub, "y"), child(hub, "w")]
         for item in children { g.add(item) }
         let w = children[2]
@@ -190,7 +190,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
         let g = GroupVM<ComponentVMBase>(
             name: "g",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         let x = child(hub, "x")
@@ -235,7 +235,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
         let g = GroupVM<ComponentVMBase>(
             name: "g",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         let x = child(hub, "x")
@@ -260,7 +260,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
             .store(in: &cancellables)
         // Constructing V runs inside the add's membership transaction, before the add
         // publishes. Ending the batch there defers its Reset to that transaction's end.
-        let v = ComponentVM(name: "v", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, onConstruct: {
+        let v = ComponentVM(name: "v", hub: hub, dispatcher: ImmediateDispatcher.shared, onConstruct: {
             batch.dispose()
         })
 
@@ -286,13 +286,13 @@ final class CompositeNestedStructuralPublicationTests: XCTestCase {
     }
 
     private func child(_ hub: MessageHub, _ name: String) -> ComponentVM {
-        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
     }
 
     /// COMP-055 — a nested Remove during a composite's Move publication is refused, and the hub sees only the outer change.
     func testCOMP055NestedRemoveDuringMoveIsRefused() throws {
         let hub = MessageHub()
-        let p = CompositeVM<ComponentVMBase>(name: "p", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        let p = CompositeVM<ComponentVMBase>(name: "p", hub: hub, dispatcher: ImmediateDispatcher.shared)
         let x = child(hub, "x")
         let y = child(hub, "y")
         let w = child(hub, "w")
@@ -328,7 +328,7 @@ final class CompositeNestedStructuralPublicationTests: XCTestCase {
         let p = CompositeVM<ComponentVMBase>(
             name: "p",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         let x = child(hub, "x")
@@ -373,7 +373,7 @@ final class CompositeNestedStructuralPublicationTests: XCTestCase {
         let p = CompositeVM<ComponentVMBase>(
             name: "p",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         let x = child(hub, "x")
@@ -398,7 +398,7 @@ final class CompositeNestedStructuralPublicationTests: XCTestCase {
             .store(in: &cancellables)
         // Constructing V runs inside the add's membership transaction, before the add
         // publishes. Ending the batch there defers its Reset to that transaction's end.
-        let v = ComponentVM(name: "v", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, onConstruct: {
+        let v = ComponentVM(name: "v", hub: hub, dispatcher: ImmediateDispatcher.shared, onConstruct: {
             batch.dispose()
         })
 

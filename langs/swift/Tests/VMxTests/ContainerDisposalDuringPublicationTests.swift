@@ -34,7 +34,7 @@ final class ContainerDisposalDuringPublicationTests: XCTestCase {
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private func child(_ hub: MessageHub, _ name: String) -> ComponentVM {
-        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
     }
 
     private func composite(
@@ -45,7 +45,7 @@ final class ContainerDisposalDuringPublicationTests: XCTestCase {
         CompositeVM<ComponentVMBase>(
             name: name,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onCurrentChanged: onCurrentChanged
         )
     }
@@ -54,7 +54,7 @@ final class ContainerDisposalDuringPublicationTests: XCTestCase {
         GroupVM<ComponentVMBase>(
             name: name,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 

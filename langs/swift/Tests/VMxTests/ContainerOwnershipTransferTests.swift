@@ -18,8 +18,8 @@ private final class ThrowingOwnershipChild: ComponentVMBase {
     init(_ name: String, shouldFail: @escaping () -> Bool = { true }) {
         super.init(
             name: name,
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             onConstruct: {
                 if shouldFail() { throw OwnershipTestError.constructFailed }
             }
@@ -31,8 +31,8 @@ private final class CompensatingOwnershipChild: ComponentVMBase {
     init(_ name: String, failConstruct: Bool = false, failDestruct: Bool = false) {
         super.init(
             name: name,
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             onConstruct: {
                 if failConstruct { throw OwnershipTestError.constructFailed }
             },
@@ -87,8 +87,8 @@ private final class BlockingAggregateSlot: ComponentVMBase {
         self.release = release
         super.init(
             name: name,
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
     }
 
@@ -107,8 +107,8 @@ private final class ReentrantAggregateSlot: ComponentVMBase {
         self.callback = callback
         super.init(
             name: name,
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
     }
 
@@ -210,16 +210,16 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         let candidate = try leaf("candidate")
         let destination = CompositeVM<ComponentVMBase>(
             name: "destination",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         try destination.construct()
         let admission = AdmissionResultStore()
         var calls = 0
         let aggregate = AggregateVM1<ComponentVMBase>(
             name: "aggregate",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             factory1: {
                 calls += 1
                 if calls == 1 {
@@ -248,8 +248,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         var disposeAggregate: () -> Void = {}
         let aggregate = AggregateVM1<ComponentVMBase>(
             name: "aggregate",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             factory1: {
                 calls += 1
                 if calls == 1 {
@@ -280,8 +280,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         var disposeAggregate: () -> Void = {}
         let aggregate = AggregateVM2<ComponentVMBase, ComponentVMBase>(
             name: "aggregate",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             factory1: {
                 calls1 += 1
                 if calls1 == 1 {
@@ -326,8 +326,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
             let factory = AggregateRaceFactory(old: old, candidate: candidate, barrier: barrier)
             return AggregateVM1<ComponentVMBase>(
                 name: name,
-                hub: NullMessageHub.INSTANCE,
-                dispatcher: NullDispatcher.INSTANCE,
+                hub: NullMessageHub.shared,
+                dispatcher: NullDispatcher.shared,
                 factory1: factory.make
             )
         }
@@ -372,8 +372,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         var calls = 0
         let aggregate = AggregateVM1<ComponentVMBase>(
             name: "aggregate",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             factory1: {
                 calls += 1
                 return calls == 1
@@ -528,8 +528,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         // Self-attach is a cycle for both container kinds.
         let selfComposite = CompositeVM<ComponentVMBase>(
             name: "self-composite",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         var selfEvents = 0
         selfComposite.collectionChanged
@@ -546,8 +546,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         XCTAssertEqual(selfEvents, 0)
         let selfGroup = GroupVM<ComponentVMBase>(
             name: "self-group",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         if case .failure(.cycle) = selfGroup.addResult(selfGroup) {
             // Expected.
@@ -559,13 +559,13 @@ final class ContainerOwnershipTransferTests: XCTestCase {
 
         let ancestor = CompositeVM<ComponentVMBase>(
             name: "ancestor",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         let descendant = CompositeVM<ComponentVMBase>(
             name: "descendant",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         try ancestor.addResult(descendant).get()
         var cycleEvents = 0
@@ -599,13 +599,13 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         })
         let oldParent = CompositeVM<ThrowingOwnershipChild>(
             name: "old",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         destination = CompositeVM<ThrowingOwnershipChild>(
             name: "destination",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             autoConstructOnAdd: true
         )
         try oldParent.addResult(child).get()
@@ -639,8 +639,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
             .build()
         destination = CompositeVM<ComponentVM>(
             name: "destination",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             childrenFactory: { [child] }
         )
 
@@ -659,13 +659,13 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         })
         oldParent = CompositeVM<ThrowingOwnershipChild>(
             name: "old",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         let destination = GroupVM<ThrowingOwnershipChild>(
             name: "destination",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             autoConstructOnAdd: true
         )
         try oldParent.addResult(child).get()
@@ -690,13 +690,13 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         })
         oldParent = GroupVM<ThrowingOwnershipChild>(
             name: "old",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         let destination = CompositeVM<ThrowingOwnershipChild>(
             name: "destination",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             autoConstructOnAdd: true
         )
         try oldParent.addResult(child).get()
@@ -722,15 +722,15 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         let blocker = ThrowingOwnershipChild("bulk-failing")
         let oldParent = CompositeVM<ThrowingOwnershipChild>(
             name: "bulk-old",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         try oldParent.addResult(first).get()
         var batch = [first, blocker]
         let destination = GroupVM<ThrowingOwnershipChild>(
             name: "bulk-destination",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             childrenFactory: { batch }
         )
         var events: [String] = []
@@ -764,15 +764,15 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         let compositeBlocker = ThrowingOwnershipChild("composite-blocker", shouldFail: { false })
         let compositeOld = CompositeVM<ThrowingOwnershipChild>(
             name: "composite-old",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         try compositeOld.addResult(compositeMoving).get()
         var compositeCandidates: [ThrowingOwnershipChild] = []
         let compositeDestination = CompositeVM<ThrowingOwnershipChild>(
             name: "composite-destination",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             childrenFactory: { compositeCandidates }
         )
         try compositeDestination.addResult(compositeBlocker).get()
@@ -789,15 +789,15 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         let groupBlocker = ThrowingOwnershipChild("group-blocker", shouldFail: { false })
         let groupOld = CompositeVM<ThrowingOwnershipChild>(
             name: "group-old",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         try groupOld.addResult(groupMoving).get()
         var groupCandidates: [ThrowingOwnershipChild] = []
         let groupDestination = GroupVM<ThrowingOwnershipChild>(
             name: "group-destination",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             childrenFactory: { groupCandidates }
         )
         try groupDestination.addResult(groupBlocker).get()
@@ -828,8 +828,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         })
         oldParent = CompositeVM<ThrowingOwnershipChild>(
             name: "old",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         oldParent.own {
             log.append("cleanup")
@@ -837,8 +837,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         }
         let destination = GroupVM<ThrowingOwnershipChild>(
             name: "destination",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             autoConstructOnAdd: true
         )
         try oldParent.addResult(child).get()
@@ -888,16 +888,16 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         })
         oldParent = CompositeVM<ThrowingOwnershipChild>(
             name: "old",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         oldParent.own { throw OwnershipTestError.disposeFailed }
         try oldParent.addResult(child).get()
         var factoryCalls = 0
         let destination = CompositeVM<ThrowingOwnershipChild>(
             name: "destination",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             childrenFactory: {
                 factoryCalls += 1
                 return [child]
@@ -930,8 +930,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         })
         oldParent = GroupVM<ThrowingOwnershipChild>(
             name: "old",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         var cleanups = 0
         oldParent.own {
@@ -940,8 +940,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         }
         let destination = CompositeVM<ThrowingOwnershipChild>(
             name: "destination",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             autoConstructOnAdd: true
         )
         try oldParent.addResult(child).get()
@@ -997,13 +997,13 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         let failing = ThrowingOwnershipChild("failing")
         let failingOld = CompositeVM<ThrowingOwnershipChild>(
             name: "failing-old",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
         let failingDestination = GroupVM<ThrowingOwnershipChild>(
             name: "failing-destination",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             autoConstructOnAdd: true
         )
         try failingOld.addResult(failing).get()
@@ -1158,8 +1158,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         })
         composite = CompositeVM<ThrowingOwnershipChild>(
             name: "composite",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             childrenFactory: { [compositeChild] }
         )
 
@@ -1172,8 +1172,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         })
         group = GroupVM<ThrowingOwnershipChild>(
             name: "group",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             childrenFactory: { [groupChild] }
         )
 
@@ -1199,8 +1199,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         let child = try leaf("child")
         let oldParent = GroupVM<ComponentVM>(
             name: "old-parent",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             childrenFactory: { [child] }
         )
         let blockedOnce = NSLock()
@@ -1217,8 +1217,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         defer { subscription.cancel() }
         let destination = CompositeVM<ComponentVM>(
             name: "destination",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             childrenFactory: { [child] }
         )
         let errors = OwnershipErrorStore()
@@ -1298,8 +1298,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         let factoryBEntered = DispatchSemaphore(value: 0)
         let destinationA = CompositeVM<ComponentVM>(
             name: "destination-a",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             childrenFactory: {
                 factoryAEntered.signal()
                 _ = factoryBEntered.wait(timeout: .now() + hangGuard)
@@ -1308,8 +1308,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         )
         let destinationB = GroupVM<ComponentVM>(
             name: "destination-b",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             childrenFactory: {
                 factoryBEntered.signal()
                 _ = factoryAEntered.wait(timeout: .now() + hangGuard)
@@ -1353,14 +1353,14 @@ final class ContainerOwnershipTransferTests: XCTestCase {
             let destination: ComponentVMBase = kind == "composite"
                 ? CompositeVM<CompensatingOwnershipChild>(
                     name: "destination",
-                    hub: NullMessageHub.INSTANCE,
-                    dispatcher: NullDispatcher.INSTANCE,
+                    hub: NullMessageHub.shared,
+                    dispatcher: NullDispatcher.shared,
                     childrenFactory: { [first, blocker] }
                 )
                 : GroupVM<CompensatingOwnershipChild>(
                     name: "destination",
-                    hub: NullMessageHub.INSTANCE,
-                    dispatcher: NullDispatcher.INSTANCE,
+                    hub: NullMessageHub.shared,
+                    dispatcher: NullDispatcher.shared,
                     childrenFactory: { [first, blocker] }
                 )
 
@@ -1395,8 +1395,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
                 if kind == "composite" {
                     let composite = CompositeVM<ComponentVMBase>(
                         name: "destination",
-                        hub: NullMessageHub.INSTANCE,
-                        dispatcher: NullDispatcher.INSTANCE,
+                        hub: NullMessageHub.shared,
+                        dispatcher: NullDispatcher.shared,
                         autoConstructOnAdd: true
                     )
                     try composite.addResult(existing).get()
@@ -1411,8 +1411,8 @@ final class ContainerOwnershipTransferTests: XCTestCase {
                 } else {
                     let group = GroupVM<ComponentVMBase>(
                         name: "destination",
-                        hub: NullMessageHub.INSTANCE,
-                        dispatcher: NullDispatcher.INSTANCE,
+                        hub: NullMessageHub.shared,
+                        dispatcher: NullDispatcher.shared,
                         autoConstructOnAdd: true
                     )
                     try group.addResult(existing).get()
@@ -1459,10 +1459,10 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     func testCOMP057DisposedContainerRefusesMembershipChanges() throws {
         let hub = MessageHub()
         func child(_ name: String) -> ComponentVM {
-            ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
         }
         let composite = CompositeVM<ComponentVMBase>(
-            name: "composite", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "composite", hub: hub, dispatcher: ImmediateDispatcher.shared
         )
         let a = child("a")
         let b = child("b")
@@ -1470,7 +1470,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
         try composite.addResult(b).get()
         composite.current = a
         let group = GroupVM<ComponentVMBase>(
-            name: "group", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "group", hub: hub, dispatcher: ImmediateDispatcher.shared
         )
         let x = child("x")
         let y = child("y")
@@ -1522,8 +1522,8 @@ private final class RollbackProbeChild: ComponentVMBase {
     init(_ name: String, onConstruct: @escaping () -> Void) {
         super.init(
             name: name,
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             onConstruct: onConstruct,
             onDestruct: { throw OwnershipTestError.destructFailed }
         )

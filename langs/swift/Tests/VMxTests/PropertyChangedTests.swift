@@ -23,7 +23,7 @@ final class PropertyChangedTests: XCTestCase {
         try ComponentVMOf<Item>.builder()
             .name("vm1")
             .model(initial)
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()   // Equatable overload — defaults modelEquals to ==
     }
 

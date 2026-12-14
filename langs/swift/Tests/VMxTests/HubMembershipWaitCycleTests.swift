@@ -47,7 +47,7 @@ final class HubMembershipWaitCycleTests: XCTestCase {
     // ── Harness ──────────────────────────────────────────────────────────
 
     private func leaf(_ hub: MessageHubProtocol, _ name: String) -> ComponentVM {
-        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
     }
 
     private func constructedComposite(
@@ -58,7 +58,7 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let composite = CompositeVM<ComponentVM>(
             name: "composite",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: autoConstructOnAdd
         )
         for member in members { try composite.addResult(member).get() }
@@ -70,7 +70,7 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let group = GroupVM<ComponentVM>(
             name: "group",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         try group.construct()
         return group
@@ -350,8 +350,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         // only send on `hub` is the composite's add, after the drainer waits.
         let first = ComponentVM(
             name: "first",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: ImmediateDispatcher.shared,
             onConstruct: {
                 transactionOpen.signal()
                 _ = drainerCalling.wait(timeout: .now() + hangGuard)

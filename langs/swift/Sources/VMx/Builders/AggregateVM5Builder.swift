@@ -31,7 +31,7 @@ public struct AggregateVM5Builder<
     public func component4(_ f: @escaping () -> C4) -> Self { var c = self; c._factory4 = f; return c }
     public func component5(_ f: @escaping () -> C5) -> Self { var c = self; c._factory5 = f; return c }
     public func withNullServices() -> Self {
-        services(hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+        services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
     }
 
     public func build() throws -> AggregateVM5<C1, C2, C3, C4, C5> {

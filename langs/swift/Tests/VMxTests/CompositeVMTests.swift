@@ -199,9 +199,9 @@ final class CompositeVMTests: XCTestCase {
     func testComp003SelectThroughChildSetsCurrent() throws {
         let hub = MessageHub()
         let a = try ComponentVM.builder()
-            .name("a").services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("a").services(hub: hub, dispatcher: ImmediateDispatcher.shared).build()
         let c = try CompositeVM<ComponentVM>.builder()
-            .name("c").services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .name("c").services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .children { [a] }.build()
         try c.construct()
 
@@ -260,11 +260,11 @@ final class CompositeVMTests: XCTestCase {
     func testOnCurrentChangedFiresAfterEachCurrentChange() throws {
         let hub1 = MessageHub()
         let a = try ComponentVM.builder()
-            .name("a").services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("a").services(hub: hub1, dispatcher: ImmediateDispatcher.shared).build()
         let b = try ComponentVM.builder()
-            .name("b").services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("b").services(hub: hub1, dispatcher: ImmediateDispatcher.shared).build()
         let c = try ComponentVM.builder()
-            .name("c").services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("c").services(hub: hub1, dispatcher: ImmediateDispatcher.shared).build()
         var observed: [ComponentVM?] = []
         // Shared event log: each callback must be recorded after the matching
         // PropertyChangedMessage("current") from the composite on the hub.
@@ -273,7 +273,7 @@ final class CompositeVMTests: XCTestCase {
 
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("composite")
-            .services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub1, dispatcher: ImmediateDispatcher.shared)
             .children { [a, b, c] }
             .onCurrentChanged { vm in
                 observed.append(vm)
@@ -358,11 +358,11 @@ final class CompositeVMTests: XCTestCase {
     func testCOMP025CurrentSelectorDrivesInitialSelection() throws {
         let hub = MessageHub()
         let a = try ComponentVM.builder()
-            .name("a").services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("a").services(hub: hub, dispatcher: ImmediateDispatcher.shared).build()
         let b = try ComponentVM.builder()
-            .name("b").services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("b").services(hub: hub, dispatcher: ImmediateDispatcher.shared).build()
         let cChild = try ComponentVM.builder()
-            .name("c").services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("c").services(hub: hub, dispatcher: ImmediateDispatcher.shared).build()
 
         var selectorCalls = 0
         var allChildrenConstructedAtSelector = false
@@ -371,7 +371,7 @@ final class CompositeVMTests: XCTestCase {
 
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("composite")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .children { [a, b, cChild] }
             .current { children in
                 selectorCalls += 1
@@ -415,7 +415,7 @@ final class CompositeVMTests: XCTestCase {
         // no PropertyChangedMessage("current") on the hub.
         let hub2 = MessageHub()
         let a2 = try ComponentVM.builder()
-            .name("a").services(hub: hub2, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("a").services(hub: hub2, dispatcher: ImmediateDispatcher.shared).build()
         var propertyNames: [String] = []
         let cancel = hub2.messages
             .compactMap { $0 as? PropertyChangedMessage }
@@ -423,7 +423,7 @@ final class CompositeVMTests: XCTestCase {
 
         let composite2 = try CompositeVM<ComponentVM>.builder()
             .name("composite2")
-            .services(hub: hub2, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub2, dispatcher: ImmediateDispatcher.shared)
             .children { [a2] }
             .current { _ in nil }
             .build()
@@ -445,11 +445,11 @@ final class CompositeVMTests: XCTestCase {
     func testCOMP026OnCurrentChangedFiresAfterEachChange() throws {
         let hub1 = MessageHub()
         let a = try ComponentVM.builder()
-            .name("a").services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("a").services(hub: hub1, dispatcher: ImmediateDispatcher.shared).build()
         let b = try ComponentVM.builder()
-            .name("b").services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("b").services(hub: hub1, dispatcher: ImmediateDispatcher.shared).build()
         let c = try ComponentVM.builder()
-            .name("c").services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("c").services(hub: hub1, dispatcher: ImmediateDispatcher.shared).build()
         var observed: [ComponentVM?] = []
         // Shared event log: each callback must be recorded after the matching
         // PropertyChangedMessage("current") from the composite on the hub.
@@ -458,7 +458,7 @@ final class CompositeVMTests: XCTestCase {
 
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("composite")
-            .services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub1, dispatcher: ImmediateDispatcher.shared)
             .children { [a, b, c] }
             .onCurrentChanged { vm in
                 observed.append(vm)
@@ -489,14 +489,14 @@ final class CompositeVMTests: XCTestCase {
         // compositeVM.test.ts).
         let hub2 = MessageHub()
         let a2 = try ComponentVM.builder()
-            .name("a").services(hub: hub2, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("a").services(hub: hub2, dispatcher: ImmediateDispatcher.shared).build()
         let b2 = try ComponentVM.builder()
-            .name("b").services(hub: hub2, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("b").services(hub: hub2, dispatcher: ImmediateDispatcher.shared).build()
         var observed2: [ComponentVM?] = []
 
         let composite2 = try CompositeVM<ComponentVM>.builder()
             .name("composite2")
-            .services(hub: hub2, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub2, dispatcher: ImmediateDispatcher.shared)
             .children { [a2, b2] }
             .current { children in Array(children).first }
             .onCurrentChanged { vm in observed2.append(vm) }
