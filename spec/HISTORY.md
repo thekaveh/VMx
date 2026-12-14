@@ -1162,3 +1162,5 @@ v3.30.0 also adds an initial value to `AsyncResourceVM`: a seeded constructor st
 v3.30.0 also makes the materialized state of a `HierarchicalVM` public in every flavor: `IsChildrenMaterialized` reports whether a node holds a child cache, and `MaterializedSubtree()` lists the node and its materialized descendants without calling a children factory (ADR-0337, #2180, `HIER-050` and `HIER-051`).
 
 v3.30.0 also lets a writable modeled leaf take an optional model equality, `equals(current, candidate)`, on its constructor, options and builder paths. An assignment that the equality reports equal stays silent: no model or hint change, no notification and no `OnModelChanged` call. Without the option the flavor's default equality applies, and Rust keeps the model type's `PartialEq` (ADR-0338, chapter 05 §3.4, `CVM-017`).
+
+v3.30.0 also adds `SetExpanded(value)` to `ExpandableState` in every flavor, which sets the expansion from a Boolean and behaves as `Expand()` or `Collapse()` (ADR-0339, `EXP-010`).

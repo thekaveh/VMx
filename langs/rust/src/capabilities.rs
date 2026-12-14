@@ -392,6 +392,25 @@ impl ExpandableState {
         self.core.set_expanded(false);
     }
 
+    /// Sets the state from a `bool`: `true` behaves as [`ExpandableState::expand`]
+    /// and `false` as [`ExpandableState::collapse`]. A call with the current
+    /// value publishes nothing, and a call after [`ExpandableState::dispose`]
+    /// does nothing.
+    ///
+    /// ```
+    /// use vmx::ExpandableState;
+    ///
+    /// let state = ExpandableState::new();
+    /// state.set_expanded(true);
+    /// assert!(state.is_expanded());
+    ///
+    /// state.set_expanded(false);
+    /// assert!(!state.is_expanded());
+    /// ```
+    pub fn set_expanded(&self, expanded: bool) {
+        self.core.set_expanded(expanded);
+    }
+
     /// Toggles the expansion state.
     pub fn toggle_expansion(&self) {
         self.core.toggle_expansion();

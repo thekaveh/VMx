@@ -229,6 +229,11 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
   a failed construction does not clean it (spec chapter 23 §3, §8 and §9, ADR-0336, `ARES-018`
   and `ARES-019`).
 
+- `ExpandableState.set_expanded(expanded)` sets the expansion from a Boolean: true runs `expand()`
+  and false runs `collapse()`. A call with the current value emits nothing and raises no command
+  `can_execute_changed`, and a call after `dispose()` changes nothing. `is_expanded` stays
+  read-only (spec chapter 05 §8, ADR-0339, `EXP-010`).
+
 ### Changed
 
 - Container membership checks use an identity index (#2503).

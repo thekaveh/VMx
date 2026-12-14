@@ -241,3 +241,44 @@ def test_EXP_009_failing_change_subscriber_does_not_stop_triggers(
     assert len(signals) == 2
     errors = [r for r in caplog.records if r.name == "vmx.capabilities.expandable_state"]
     assert len(errors) == 2
+
+
+# ---------------------------------------------------------------------------
+# EXP-010 — set_expanded sets the expansion to a given value
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("EXP-010")
+def test_EXP_010_set_expanded_sets_value_and_skips_current_value() -> None:
+    # Given a collapsed helper, a change subscriber and an expand-command subscriber.
+    e = ExpandableState()
+    observed: list[bool] = []
+    e.is_expanded_changed.subscribe(on_next=observed.append)
+    expand_signals = _count_changes(e.expand_command)
+
+    # When SetExpanded(true) is called twice.
+    e.set_expanded(True)
+    e.set_expanded(True)  # current value: nothing emitted, nothing raised
+    # Then IsExpanded is true, one true is observed, and CanExecuteChanged fired once.
+    assert e.is_expanded is True
+    assert observed == [True]
+    assert len(expand_signals) == 1
+
+    # When SetExpanded(false) is called twice.
+    e.set_expanded(False)
+    e.set_expanded(False)  # current value: nothing emitted, nothing raised
+    # Then IsExpanded is false and one more value, false, is observed.
+    assert e.is_expanded is False
+    assert observed == [True, False]
+    assert len(expand_signals) == 2
+
+    # When the helper is disposed and SetExpanded(true) is called. Dispose itself
+    # tears the command down, so the signals are counted after it and the call is
+    # what must add nothing.
+    e.dispose()
+    signals_after_dispose = len(expand_signals)
+    e.set_expanded(True)
+    # Then IsExpanded stays false and no new value is observed.
+    assert e.is_expanded is False
+    assert observed == [True, False]
+    assert len(expand_signals) == signals_after_dispose

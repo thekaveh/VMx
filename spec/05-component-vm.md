@@ -460,13 +460,25 @@ toggle + change notification for VMs that want to opt in:
 
 ```
 ExpandableState : IExpandable, ICollapsible, IExpansionTogglable:
-    IsExpanded : bool                       # current state (read-only; mutate via Expand/Collapse/Toggle)
+    IsExpanded : bool                       # current state (read-only; mutate via Expand/Collapse/Toggle/SetExpanded)
     Expand() / Collapse() / ToggleExpansion()
+    SetExpanded(value)                      # true = Expand(), false = Collapse() (spec v3.30, ADR-0339)
     IsExpandedChanged : Observable<bool>    # emits on every change
     ExpandCommand : Command                 # CanExpand() / Expand()            (spec v3.30, ADR-0159)
     CollapseCommand : Command               # CanCollapse() / Collapse()
     ToggleExpansionCommand : Command        # CanToggleExpansion() / ToggleExpansion()
 ```
+
+`SetExpanded(value)` sets the state from a Boolean (ADR-0339). Its rules are:
+
+1. `SetExpanded(true)` has the same effect as `Expand()`, and `SetExpanded(false)`
+   the same effect as `Collapse()`.
+1. A call with the current value changes nothing: no `IsExpandedChanged`
+   emission and no `CanExecuteChanged` on the §8.1 commands.
+1. An effective call emits the new value once on `IsExpandedChanged`, and the
+   §8.1 commands raise `CanExecuteChanged` once through their trigger.
+1. After `dispose()` the call does nothing, as the verbs do.
+1. `IsExpanded` stays read-only; `SetExpanded` is a method, not a property setter.
 
 Rust exposes `IsExpandedChanged` as `expansion_changes()`, a hot
 `ValueStream<bool>` that sends the new value once per effective change and does
@@ -529,22 +541,22 @@ Chapter 12 §7 holds the `CVM` IDs, §22 the `EXP` IDs, and §30 the `DISP` IDs.
 The table maps each ID to the rules of this chapter, and chapter 12 states the
 behavior of each ID.
 
-| IDs                    | Rules                                                                   |
-| ---------------------- | ----------------------------------------------------------------------- |
-| `CVM-001`              | §7 construction                                                         |
-| `CVM-002`              | §3 modeled variant                                                      |
-| `CVM-003`              | §4 readonly variant                                                     |
-| `CVM-004`              | §3.1 `ModeledHint`                                                      |
-| `CVM-005`              | §2 members                                                              |
-| `CVM-006`              | §5 built-in commands, §6 selection predicates                           |
-| `CVM-007`..`CVM-009`   | §2.3 dual-channel property notification helper                          |
-| `CVM-010`              | §3.3 explicit model republish                                           |
-| `CVM-011`              | §5 built-in commands, §6.1 `Parent` back-reference                      |
-| `CVM-012`              | §5 built-in commands, `ReconstructCommand` failure channel              |
-| `CVM-013`              | §3 modeled setter commits `Model` and `ModeledHint` together (ADR-0282) |
-| `CVM-014`..`CVM-016`   | §2.4 typed property stream                                              |
-| `CVM-017`              | §3 and §3.4 model equality (ADR-0338)                                   |
-| `EXP-001`..`EXP-004`   | §8 `IExpandable` integration                                            |
-| `EXP-006`..`EXP-009`   | §8.1 expansion commands                                                 |
-| `DISP-007`..`DISP-013` | §2.2 hub exposure and owned-resource registration (chapter 02 §2.3)     |
-| `DISP-014`             | §3 modeled assignment after disposal (chapter 02 §7)                    |
+| IDs                             | Rules                                                                   |
+| ------------------------------- | ----------------------------------------------------------------------- |
+| `CVM-001`                       | §7 construction                                                         |
+| `CVM-002`                       | §3 modeled variant                                                      |
+| `CVM-003`                       | §4 readonly variant                                                     |
+| `CVM-004`                       | §3.1 `ModeledHint`                                                      |
+| `CVM-005`                       | §2 members                                                              |
+| `CVM-006`                       | §5 built-in commands, §6 selection predicates                           |
+| `CVM-007`..`CVM-009`            | §2.3 dual-channel property notification helper                          |
+| `CVM-010`                       | §3.3 explicit model republish                                           |
+| `CVM-011`                       | §5 built-in commands, §6.1 `Parent` back-reference                      |
+| `CVM-012`                       | §5 built-in commands, `ReconstructCommand` failure channel              |
+| `CVM-013`                       | §3 modeled setter commits `Model` and `ModeledHint` together (ADR-0282) |
+| `CVM-014`..`CVM-016`            | §2.4 typed property stream                                              |
+| `CVM-017`                       | §3 and §3.4 model equality (ADR-0338)                                   |
+| `EXP-001`..`EXP-004`, `EXP-010` | §8 `IExpandable` integration, `SetExpanded` (ADR-0339)                  |
+| `EXP-006`..`EXP-009`            | §8.1 expansion commands                                                 |
+| `DISP-007`..`DISP-013`          | §2.2 hub exposure and owned-resource registration (chapter 02 §2.3)     |
+| `DISP-014`                      | §3 modeled assignment after disposal (chapter 02 §7)                    |

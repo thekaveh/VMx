@@ -308,6 +308,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   reads state outside the source, such as a search term, instead of setting an equivalent
   predicate again (spec/06 §9, `COMP-061`, ADR-0307, #1631).
 
+- `ExpandableState.setExpanded(_:)` sets the expansion from a Boolean: `true` behaves as `expand()` and `false` as `collapse()`. A call with the current value changes nothing, and a call after `dispose()` does nothing. `EXP-010` covers it (spec/05 §8, ADR-0339).
+
 ### Changed
 
 - Internal: a property change no longer copies the subscriber array of its local `propertyChanged` stream. `VMxConcurrentSubject.send(_:)` iterates a copy-on-write snapshot of the entries, so the notification allocates no array. No public member changes (#2501).

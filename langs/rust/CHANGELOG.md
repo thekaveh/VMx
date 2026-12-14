@@ -190,6 +190,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   message, and a reset that commits while an approval is in flight supersedes that
   approval's post-persist commit (spec 3.30.0 §5.6, #617, `FORM-047` to `FORM-050`).
 
+- `ExpandableState::set_expanded(expanded)` sets the expansion from a `bool`: `true` behaves as `expand()` and `false` as `collapse()`. A call with the current value changes nothing, and a call after `dispose()` does nothing. The `EXP-010` conformance test covers it (spec/05 §8, ADR-0339).
+
 ### Changed
 
 - Container membership checks use an identity index (#2503).
