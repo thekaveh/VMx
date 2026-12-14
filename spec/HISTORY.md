@@ -1158,3 +1158,5 @@ v3.30.0 also adds `IsApproving` and `TryApproveAsync` to `FormVM` (ADR-0334, #36
 v3.30.0 also adds a typed value stream of one view-model property that starts with the current value (ADR-0335, chapter 05 §2.4, `CVM-014`, `CVM-015` and `CVM-016`).
 
 v3.30.0 also adds an initial value to `AsyncResourceVM`: a seeded constructor starts in `Ready` without a load, and the seed is an accepted value for retention and cleanup (ADR-0336, #2178, `ARES-018` and `ARES-019`).
+
+v3.30.0 also makes the materialized state of a `HierarchicalVM` public in every flavor: `IsChildrenMaterialized` reports whether a node holds a child cache, and `MaterializedSubtree()` lists the node and its materialized descendants without calling a children factory (ADR-0337, #2180, `HIER-050` and `HIER-051`).
