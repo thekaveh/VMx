@@ -4,6 +4,7 @@ import {
   CollectionChangedMessage,
   type CollectionMutationAction,
   type ICollectionChangedMessage,
+  ComponentVMOf,
   ConstructionStatus,
   ConstructionStatusChangedMessage,
   type IMessage,
@@ -11,15 +12,20 @@ import {
   isConstructionStatusChanged,
   isPropertyChanged,
   isTreeStructureChanged,
+  MessageHub,
   PropertyChangedMessage,
+  RxDispatcher,
   ServicedObservableCollection,
+  subscribeValue,
   TreeStructureChangedMessage,
   type TreeStructureChange,
+  whenPropertyChanged,
 } from "../../../src/index.js";
 import {
   isPropertyChanged as isPropertyChangedFromMessages,
   isTreeStructureChanged as isTreeStructureChangedFromMessages,
 } from "../../../src/messages/index.js";
+import { PropertyChangeRecorder } from "../../../src/testing/index.js";
 
 type IsAny<T> = 0 extends 1 & T ? true : false;
 
@@ -346,6 +352,36 @@ class ForeignTreeStructureChangedMessage implements IMessage {
   ) {}
 }
 
+/** Stand-ins for the three ADR-0094 message classes from a second package copy. */
+class ForeignPropertyChangedMessage implements IMessage {
+  constructor(
+    readonly sender: unknown,
+    readonly senderName: string,
+    readonly propertyName: string,
+  ) {}
+}
+
+class ForeignCollectionChangedMessage implements IMessage {
+  constructor(
+    readonly sender: unknown,
+    readonly senderName: string,
+    readonly action: CollectionMutationAction,
+    readonly newItems: readonly unknown[],
+    readonly oldItems: readonly unknown[],
+    readonly index: number,
+    readonly oldIndex: number,
+    readonly newIndex: number,
+  ) {}
+}
+
+class ForeignConstructionStatusChangedMessage implements IMessage {
+  constructor(
+    readonly sender: unknown,
+    readonly senderName: string,
+    readonly status: ConstructionStatus,
+  ) {}
+}
+
 describe("isTreeStructureChanged", () => {
   const root = { name: "root" };
   const otherRoot = { name: "root" };
@@ -446,5 +482,102 @@ describe("isTreeStructureChanged", () => {
     expect(isTreeStructureChanged(null as unknown as IMessage)).toBe(false);
     expect(isTreeStructureChanged(undefined as unknown as IMessage)).toBe(false);
     expect(isPropertyChanged(null as unknown as IMessage)).toBe(false);
+  });
+});
+
+describe("second package copy", () => {
+  const source = { name: "source" };
+  const foreignProperty = new ForeignPropertyChangedMessage(source, "source", "title");
+  const foreignCollection = new ForeignCollectionChangedMessage(
+    source,
+    "source",
+    "add",
+    ["a"],
+    [],
+    0,
+    -1,
+    0,
+  );
+  const foreignStatus = new ForeignConstructionStatusChangedMessage(
+    source,
+    "source",
+    ConstructionStatus.Constructed,
+  );
+
+  it("matches each foreign message by shape, with and without constraints", () => {
+    expect(foreignProperty instanceof PropertyChangedMessage).toBe(false);
+    expect(foreignCollection instanceof CollectionChangedMessage).toBe(false);
+    expect(foreignStatus instanceof ConstructionStatusChangedMessage).toBe(false);
+
+    expect(isPropertyChanged(foreignProperty)).toBe(true);
+    expect(isPropertyChanged(foreignProperty, { sender: source, propertyName: "title" })).toBe(true);
+    expect(isPropertyChanged(foreignProperty, { propertyName: "other" })).toBe(false);
+
+    expect(isCollectionChanged(foreignCollection)).toBe(true);
+    expect(isCollectionChanged(foreignCollection, { source, action: "add" })).toBe(true);
+    expect(isCollectionChanged(foreignCollection, { action: "remove" })).toBe(false);
+
+    expect(isConstructionStatusChanged(foreignStatus)).toBe(true);
+    expect(
+      isConstructionStatusChanged(foreignStatus, {
+        sender: source,
+        status: ConstructionStatus.Constructed,
+      }),
+    ).toBe(true);
+    expect(isConstructionStatusChanged(foreignStatus, { status: ConstructionStatus.Disposed })).toBe(
+      false,
+    );
+  });
+
+  it("rejects look-alikes that do not have the exact own fields", () => {
+    const lookAlikes: unknown[] = [
+      { ...foreignProperty, error: "x" },
+      { ...foreignProperty, propertyName: 1 },
+      { sender: source, senderName: "source" },
+      { ...foreignCollection, action: "moved" },
+      { ...foreignCollection, index: 0.5 },
+      { ...foreignStatus, status: 9 },
+      null,
+    ];
+    for (const lookAlike of lookAlikes) {
+      const message = lookAlike as IMessage;
+      expect(isPropertyChanged(message)).toBe(false);
+      expect(isCollectionChanged(message)).toBe(false);
+      expect(isConstructionStatusChanged(message)).toBe(false);
+    }
+  });
+
+  it("reaches the helpers and recorders through a hub", () => {
+    const hub = new MessageHub();
+    const vm = ComponentVMOf.create<{ title: string }>({
+      name: "s",
+      hub,
+      dispatcher: RxDispatcher.immediate(),
+      model: { title: "a" },
+    });
+    let external = "a";
+    const seen: unknown[] = [];
+    const values: string[] = [];
+    const whenSub = whenPropertyChanged(hub, vm, "model").subscribe((message) => {
+      seen.push(message);
+    });
+    const valueSub = subscribeValue(vm, () => external, (current) => {
+      values.push(current);
+    });
+    const recorder = new PropertyChangeRecorder(hub, { sender: vm });
+
+    const foreign = new ForeignPropertyChangedMessage(vm, "s", "model");
+    external = "b";
+    hub.send(foreign);
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBe(foreign);
+    expect(values).toEqual(["b"]);
+    expect(recorder.records).toHaveLength(1);
+    expect(recorder.records[0]).toBe(foreign);
+
+    whenSub.unsubscribe();
+    valueSub.unsubscribe();
+    recorder.dispose();
   });
 });
