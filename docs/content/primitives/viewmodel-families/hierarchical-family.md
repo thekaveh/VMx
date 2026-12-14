@@ -243,13 +243,13 @@ hub. So a transfer to a tree on another hub also clears the selection.
 
 ## 6.2.7.8. Example
 
-The TypeScript React Notes Workspace showcase builds its notebooks tree from
-`HierarchicalVM` nodes. Its `NotebooksRootVM` keeps a hidden root node and a
-`TreeSelection` for the current notebook. The C#, Python, and Swift showcases
-do **not** subclass `HierarchicalVM`: each `NotebooksRootVM` owns a flat
-notebook collection plus `roots` / `childrenOf` / `walk` projections and
-republishes `TreeStructureChangedMessage`. The Rust TUI companion keeps a plain
-`NotebooksVm` list instead.
+The Python Textual and TypeScript React Notes Workspace showcases build their
+notebooks tree from `HierarchicalVM` nodes. Each `NotebooksRootVM` keeps a
+hidden root node and a `TreeSelection` for the current notebook. The C# and
+Swift showcases do **not** subclass `HierarchicalVM`: each `NotebooksRootVM`
+owns a flat notebook collection plus `roots` / `childrenOf` / `walk` projections
+and republishes `TreeStructureChangedMessage`. The Rust TUI companion keeps a
+plain `NotebooksVm` list instead.
 
 Use `HierarchicalVM` when the VM graph should actually be recursive:
 
