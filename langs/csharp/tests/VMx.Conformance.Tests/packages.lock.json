@@ -168,7 +168,7 @@
       "vmx.extensions.dependencyinjection": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[11.0.1, )",
           "VMx": "[3.30.0, )"
         }
       },
@@ -203,9 +203,9 @@
       },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
         "type": "CentralTransitive",
-        "requested": "[10.0.16, )",
-        "resolved": "10.0.16",
-        "contentHash": "kKh8j78Ec09QGH5Vp82pHxlPIa6U1svZPpGDdKSLK9/3sj02Ot93CDLGZQe8rX8T0ga8dGmD4cOJM302qwMzxw=="
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "mvuQFlzKlwR+g6igrL1So6G1IpOCDwbAHe46fMoynN1nE9G9QS8v6AZYiefkUYS0wq91kr69AgMufn0MuvvDig=="
       },
       "System.Reactive": {
         "type": "CentralTransitive",
@@ -382,7 +382,7 @@
       "vmx.extensions.dependencyinjection": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[11.0.1, )",
           "VMx": "[3.30.0, )"
         }
       },
@@ -417,9 +417,9 @@
       },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
         "type": "CentralTransitive",
-        "requested": "[10.0.16, )",
-        "resolved": "10.0.16",
-        "contentHash": "kKh8j78Ec09QGH5Vp82pHxlPIa6U1svZPpGDdKSLK9/3sj02Ot93CDLGZQe8rX8T0ga8dGmD4cOJM302qwMzxw=="
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "mvuQFlzKlwR+g6igrL1So6G1IpOCDwbAHe46fMoynN1nE9G9QS8v6AZYiefkUYS0wq91kr69AgMufn0MuvvDig=="
       },
       "System.Collections.Immutable": {
         "type": "CentralTransitive",
@@ -602,7 +602,7 @@
       "vmx.extensions.dependencyinjection": {
         "type": "Project",
         "dependencies": {
-          "Microsoft.Extensions.DependencyInjection.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "[11.0.1, )",
           "VMx": "[3.30.0, )"
         }
       },
@@ -637,9 +637,9 @@
       },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
         "type": "CentralTransitive",
-        "requested": "[10.0.16, )",
-        "resolved": "10.0.16",
-        "contentHash": "kKh8j78Ec09QGH5Vp82pHxlPIa6U1svZPpGDdKSLK9/3sj02Ot93CDLGZQe8rX8T0ga8dGmD4cOJM302qwMzxw=="
+        "requested": "[11.0.1, )",
+        "resolved": "11.0.1",
+        "contentHash": "mvuQFlzKlwR+g6igrL1So6G1IpOCDwbAHe46fMoynN1nE9G9QS8v6AZYiefkUYS0wq91kr69AgMufn0MuvvDig=="
       },
       "System.Collections.Immutable": {
         "type": "CentralTransitive",
