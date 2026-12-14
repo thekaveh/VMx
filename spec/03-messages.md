@@ -534,9 +534,10 @@ They differ only in what they emit — the property *value* versus the matching
 route of §3.7 (ADR-0323). For a value stream of one VM's property that does not use
 the hub, see chapter 05 §2.4.
 
-Sections 7.1–7.3 are informative convenience APIs, apart from the sender rule that
-§7.1 and §7.2 state. Section 7.4 defines the normative cross-flavor `subscribeValue`
-behavior.
+Sections 7.1–7.3 and 7.5 are informative convenience APIs, apart from the sender
+rule that §7.1 and §7.2 state. Section 7.4 defines the normative cross-flavor
+`subscribeValue` behavior. Section 7.5 filters the hub by message class instead of
+by sender and property.
 
 ### 7.1 `PropertyValueChangedMessagesFor` — project the value (spec v2.1)
 
@@ -745,6 +746,25 @@ the observed VM; the imperative consumer owns its lifetime.
 The bridge does not perform dependency tracking, dynamic collection-member
 fan-in, or automatic resubscription. Use `AggregateChangeStream` (ADR-0098) for
 dynamic membership; see ADR-0095 for the fixed-source bridge.
+
+### 7.5 Python `messages_of` — typed stream of one message class (informative, spec v3.30)
+
+Python additionally exports `messages_of(hub, message_type)` from `vmx.messages`
+and `vmx`. It returns the hub's `messages` stream filtered to the instances of
+`message_type`, including subclasses, in hub order, typed as
+`Observable[message_type]`. It changes no message semantics, delivery, ordering or
+lifecycle, adds no conformance ID, and creates no API requirement for the other
+flavors, which narrow the stream with their own idiom:
+
+| Flavor     | Stream of one message class                        |
+| ---------- | -------------------------------------------------- |
+| C#         | `hub.Messages.OfType<T>()`                         |
+| Python     | `messages_of(hub, T)`                              |
+| TypeScript | a type guard in RxJS `filter`                      |
+| Swift      | `hub.messages.compactMap { $0 as? T }`             |
+| Rust       | none; `Message::Custom` carries only a name (#673) |
+
+See ADR-0347.
 
 ## 8. Conformance
 
