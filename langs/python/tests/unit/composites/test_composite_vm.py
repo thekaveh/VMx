@@ -18,9 +18,9 @@ import pytest
 from reactivex.scheduler import ImmediateScheduler, ThreadPoolScheduler
 
 from tests.liveness import HANG_GUARD, join_thread, wait_event
+from vmx.components import _container_helpers
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
-from vmx.composites import composite_vm as composite_module
 from vmx.composites.builders import CompositeVMBuilder
 from vmx.composites.composite_vm import CollectionChangedEvent, CompositeVM
 from vmx.lifecycle.status import ConstructionStatus
@@ -171,14 +171,14 @@ def test_concurrent_admission_cannot_escape_disposal_snapshot(
     release = Event()
     disposal_done = Event()
     failures: list[BaseException] = []
-    original = composite_module._begin_parent_transfer
+    original = _container_helpers._begin_parent_transfer
 
     def blocked_transfer(child: ComponentVM, parent: object) -> object:
         entered.set()
         assert wait_event(release)
         return original(child, parent)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(composite_module, "_begin_parent_transfer", blocked_transfer)
+    monkeypatch.setattr(_container_helpers, "_begin_parent_transfer", blocked_transfer)
 
     def admit() -> None:
         try:
