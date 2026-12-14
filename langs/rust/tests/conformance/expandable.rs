@@ -377,3 +377,34 @@ fn exp_009_failing_change_subscriber_does_not_stop_the_triggers() {
     assert_eq!(*changes.lock().unwrap(), vec![true, false]);
     assert_eq!(signals.messages().len(), 2);
 }
+
+/// EXP-010 — set_expanded sets the state from a bool; the current value publishes nothing and a call after dispose changes nothing
+#[test]
+fn exp_010_set_expanded_sets_from_a_bool() {
+    let state = ExpandableState::new();
+    let (changes, _subscription) = record_expansion_changes(&state);
+    let hub = state.expanded_changed().record(16);
+    let signals = state.expand_command().can_execute_changed().record(16);
+
+    state.set_expanded(false);
+    assert!(!state.is_expanded());
+    assert!(changes.lock().unwrap().is_empty());
+    assert!(hub.messages().is_empty());
+    assert!(signals.messages().is_empty());
+
+    state.set_expanded(true);
+    state.set_expanded(true);
+    assert!(state.is_expanded());
+    assert_eq!(*changes.lock().unwrap(), vec![true]);
+    assert_eq!(hub.messages().len(), 1);
+    assert_eq!(signals.messages().len(), 1);
+
+    state.dispose();
+    let signals_at_dispose = signals.messages().len();
+    let hub_at_dispose = hub.messages().len();
+    state.set_expanded(false);
+    assert!(state.is_expanded());
+    assert_eq!(*changes.lock().unwrap(), vec![true]);
+    assert_eq!(hub.messages().len(), hub_at_dispose);
+    assert_eq!(signals.messages().len(), signals_at_dispose);
+}

@@ -236,4 +236,32 @@ final class ExpandCollapseTests: XCTestCase {
         XCTAssertEqual(values, [true, false])
         XCTAssertEqual(signals, 2)
     }
+
+    /// EXP-010 — setExpanded(_:) sets the state from a Boolean; the current value emits nothing and a call after dispose changes nothing
+    func testExp010SetExpandedSetsFromBoolean() {
+        let state = ExpandableState()
+        var values: [Bool] = []
+        var signals = 0
+        var cancellables = Set<AnyCancellable>()
+        state.isExpandedChanged.sink { values.append($0) }.store(in: &cancellables)
+        state.expandCommand.canExecuteChanged.sink { signals += 1 }.store(in: &cancellables)
+
+        state.setExpanded(false) // already collapsed: no emission, no command change
+        XCTAssertFalse(state.isExpanded)
+        XCTAssertEqual(values, [])
+        XCTAssertEqual(signals, 0)
+
+        state.setExpanded(true)
+        state.setExpanded(true) // already expanded: no emission, no command change
+        XCTAssertTrue(state.isExpanded)
+        XCTAssertEqual(values, [true])
+        XCTAssertEqual(signals, 1)
+
+        state.dispose()
+        let signalsAtDispose = signals
+        state.setExpanded(false)
+        XCTAssertTrue(state.isExpanded)
+        XCTAssertEqual(values, [true])
+        XCTAssertEqual(signals, signalsAtDispose)
+    }
 }
