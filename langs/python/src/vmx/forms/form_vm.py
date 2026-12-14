@@ -21,6 +21,7 @@ from reactivex.subject import Subject
 
 from vmx._asyncio_runner import ScheduledRun, submit_background
 from vmx._disposal import _run_disposal_steps
+from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
@@ -189,7 +190,7 @@ def _resolve(future: asyncio.Future[bool], value: bool) -> None:
         future.set_result(value)
 
 
-class FormVM(Generic[TM]):
+class FormVM(_DisposalScope, Generic[TM]):
     """ViewModel that wraps a mutable domain model with an edit lifecycle.
 
     Captures a snapshot at construction; allows mutation via :meth:`set_model`;

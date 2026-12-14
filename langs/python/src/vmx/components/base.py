@@ -25,6 +25,7 @@ import reactivex as rx
 from reactivex.abc import SchedulerBase
 from reactivex.subject import Subject
 
+from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
 from vmx._wait_for_graph import WAITS
 from vmx.commands.relay_command import RelayCommand
@@ -511,7 +512,7 @@ def _begin_parent_transfer(
 # ---------------------------------------------------------------------------
 
 
-class _ComponentVMBase(ABC):
+class _ComponentVMBase(ABC, _DisposalScope):
     """Abstract base class for all ComponentVM variants.
 
     Subclasses must implement the ``type`` property (returns ViewModelType) and
@@ -1861,7 +1862,7 @@ class _ComponentVMBase(ABC):
         advance()
         return result
 
-    def _on_dispose(self) -> None:  # noqa: B027  — intentional override hook
+    def _on_dispose(self) -> None:  # intentional override hook
         """Called by dispose() after status reaches Disposed. Override for cleanup."""
 
     def _own(self, resource: _OwnedResourceT) -> _OwnedResourceT:
@@ -1950,13 +1951,13 @@ class _ComponentVMBase(ABC):
     def _can_select_next(self) -> bool:
         return False
 
-    def _select_next(self) -> None:  # noqa: B027
+    def _select_next(self) -> None:
         pass
 
     def _can_select_previous(self) -> bool:
         return False
 
-    def _select_previous(self) -> None:  # noqa: B027
+    def _select_previous(self) -> None:
         pass
 
     # ── Internal helpers ─────────────────────────────────────────────────────

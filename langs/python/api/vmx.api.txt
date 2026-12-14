@@ -18,6 +18,8 @@ module vmx
     static def for_components(source: 'ObservableMembershipSource[TComponent]') -> 'AggregateChangeStream[TComponent]'
     def observe(self, emit_initial: 'bool' = False) -> 'Observable[AggregateChange[T]]'
   class AggregateVM1(typing.Generic[~V1], _AggregateVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
@@ -53,6 +55,8 @@ module vmx
     def name(self, value: 'str') -> 'AggregateVM1Builder[V1]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM1Builder[V1]'
   class AggregateVM2(typing.Generic[~V1, ~V2], _AggregateVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
@@ -90,6 +94,8 @@ module vmx
     def name(self, value: 'str') -> 'AggregateVM2Builder[V1, V2]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM2Builder[V1, V2]'
   class AggregateVM3(typing.Generic[~V1, ~V2, ~V3], _AggregateVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, component_3: 'Callable[[], V3] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET, factory3: 'Callable[[], V3] | _Unset' = UNSET) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
@@ -129,6 +135,8 @@ module vmx
     def name(self, value: 'str') -> 'AggregateVM3Builder[V1, V2, V3]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM3Builder[V1, V2, V3]'
   class AggregateVM4(typing.Generic[~V1, ~V2, ~V3, ~V4], _AggregateVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, component_3: 'Callable[[], V3] | _Unset' = UNSET, component_4: 'Callable[[], V4] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET, factory3: 'Callable[[], V3] | _Unset' = UNSET, factory4: 'Callable[[], V4] | _Unset' = UNSET) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
@@ -170,6 +178,8 @@ module vmx
     def name(self, value: 'str') -> 'AggregateVM4Builder[V1, V2, V3, V4]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM4Builder[V1, V2, V3, V4]'
   class AggregateVM5(typing.Generic[~V1, ~V2, ~V3, ~V4, ~V5], _AggregateVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, component_3: 'Callable[[], V3] | _Unset' = UNSET, component_4: 'Callable[[], V4] | _Unset' = UNSET, component_5: 'Callable[[], V5] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET, factory3: 'Callable[[], V3] | _Unset' = UNSET, factory4: 'Callable[[], V4] | _Unset' = UNSET, factory5: 'Callable[[], V5] | _Unset' = UNSET) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
@@ -213,6 +223,8 @@ module vmx
     def name(self, value: 'str') -> 'AggregateVM5Builder[V1, V2, V3, V4, V5]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM5Builder[V1, V2, V3, V4, V5]'
   class AggregateVM6(typing.Generic[~V1, ~V2, ~V3, ~V4, ~V5, ~V6], _AggregateVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, component_3: 'Callable[[], V3] | _Unset' = UNSET, component_4: 'Callable[[], V4] | _Unset' = UNSET, component_5: 'Callable[[], V5] | _Unset' = UNSET, component_6: 'Callable[[], V6] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET, factory3: 'Callable[[], V3] | _Unset' = UNSET, factory4: 'Callable[[], V4] | _Unset' = UNSET, factory5: 'Callable[[], V5] | _Unset' = UNSET, factory6: 'Callable[[], V6] | _Unset' = UNSET) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
@@ -311,6 +323,8 @@ module vmx
     member LOADING = 'Loading'
     member READY = 'Ready'
   class AsyncResourceVM(typing.Generic[~T], _ComponentVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', loader: 'Callable[[], Awaitable[T]]', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', hint: 'str' = '', retention: 'AsyncResourceRetention' = <AsyncResourceRetention.DISCARD_PREVIOUS: 'DiscardPrevious'>, cleanup_value: 'Callable[[T], None] | None' = None, initial_value: 'T | _Unset' = <_Unset.UNSET: 'unset'>) -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
@@ -419,6 +433,8 @@ module vmx
     property can_execute_changed [get] -> rx.Observable[None]
     def execute(self, parameter: 'object' = None) -> 'None'
   class ComponentVM(_ComponentVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False) -> 'None'
     static def builder() -> 'ComponentVMBuilder'
     def can_construct(self) -> 'bool'
@@ -457,6 +473,8 @@ module vmx
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'ComponentVMBuilder'
     def with_null_services(self) -> 'ComponentVMBuilder'
   class ComponentVMOf(typing.Generic[~M], _ComponentVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', model: 'M | _Unset' = UNSET, initial_model: 'M | _Unset' = UNSET, modeled_hinter: 'Callable[[M], str] | None' = None, on_model_changed: 'Callable[[M], None] | None' = None, model_equals: 'Callable[[M, M], bool] | None' = None, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False, vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>) -> 'None'
     static def builder() -> 'ComponentVMOfBuilder[M]'
     def can_construct(self) -> 'bool'
@@ -512,6 +530,8 @@ module vmx
   class CompositeVM(typing.Generic[~VM], vmx.composites.composite_vm._CompositeVMBase[~VM])
     def __contains__(self, item: 'object') -> 'bool'
     def __delitem__(self, index: 'int') -> 'None'
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'VM | list[VM]'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', async_selection: 'bool' = False, auto_construct_on_add: 'bool' = False, children: 'Callable[[], Iterable[VM]] | None' = None, children_factory: 'Callable[[], Iterable[VM]] | None' = None, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, current: 'Callable[[Iterable[VM]], VM | None] | None' = None, current_selector: 'Callable[[Iterable[VM]], VM | None] | None' = None, on_current_changed: 'Callable[[VM | None], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'None'
     def __iter__(self) -> 'Iterator[VM]'
@@ -587,6 +607,8 @@ module vmx
   class CompositeVMOf(typing.Generic[~M, ~VM], vmx.composites.composite_vm._CompositeVMBase[~VM])
     def __contains__(self, item: 'object') -> 'bool'
     def __delitem__(self, index: 'int') -> 'None'
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'VM | list[VM]'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', async_selection: 'bool' = False, auto_construct_on_add: 'bool' = False, children_models: 'Callable[[], Iterable[M]]', child_model_to_child_view_model: 'Callable[[M], VM] | _Unset' = UNSET, child_model_to_child_vm: 'Callable[[M], VM] | _Unset' = UNSET, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, current: 'Callable[[Iterable[VM]], VM | None] | None' = None, current_selector: 'Callable[[Iterable[VM]], VM | None] | None' = None, on_current_changed: 'Callable[[VM | None], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'None'
     def __iter__(self) -> 'Iterator[VM]'
@@ -770,7 +792,9 @@ module vmx
     attribute sender: object
     attribute sender_name: str
     property sender_object [get] -> object
-  class FormVM(typing.Generic[~TM])
+  class FormVM(_DisposalScope, typing.Generic[~TM])
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, initial: 'TM', persister: 'Callable[[TM], Awaitable[None]]', hub: 'MessageHubProto[Any] | None' = None, strict: 'bool' = False, snapshotter: 'Callable[[TM], TM] | None' = None, validators: 'Mapping[str, FieldValidator[TM]] | None' = None, model_validator: 'ModelValidator[TM] | None' = None, reset_on_approved: 'Callable[[TM], TM] | None' = None) -> 'None'
     async def approve_async(self) -> 'None'
     property approve_command [get] -> RelayCommand
@@ -802,6 +826,8 @@ module vmx
     def strict(self, value: 'bool') -> 'FormVMBuilder[TM]'
     def validator(self, field: 'str', value: 'Callable[[TM], str | None]') -> 'FormVMBuilder[TM]'
   class ForwardingComponentVM(_ForwardingMembership, typing.Generic[~M])
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, wrapped: 'ComponentVMOfProto[M]') -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
@@ -833,6 +859,8 @@ module vmx
   class ForwardingCompositeVM(_ForwardingMembership, typing.Generic[~VM])
     def __contains__(self, item: 'object') -> 'bool'
     def __delitem__(self, index: 'int') -> 'None'
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'VM | list[VM]'
     def __init__(self, wrapped: 'CompositeVMProto[VM]') -> 'None'
     def __iter__(self) -> 'Iterator[VM]'
@@ -888,6 +916,8 @@ module vmx
   class GroupVM(typing.Generic[~VM], _ComponentVMBase)
     def __contains__(self, item: 'object') -> 'bool'
     def __delitem__(self, index: 'int') -> 'None'
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'VM | list[VM]'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', auto_construct_on_add: 'bool' = False, children: 'Callable[[], Iterable[VM]] | None' = None, children_factory: 'Callable[[], Iterable[VM]] | None' = None, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'None'
     def __iter__(self) -> 'Iterator[VM]'
@@ -945,6 +975,8 @@ module vmx
     def on_destruct(self, callback: 'Callable[[], None]') -> 'GroupVMBuilder[VM]'
     def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'GroupVMBuilder[VM]'
   class HierarchicalVM(typing.Generic[~TModel, ~TVM], _ComponentVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, model: 'TModel', children_factory: 'Callable[[TVM], Iterable[TVM]]', hub: 'MessageHubProto[Any]', dispatcher: 'Dispatcher', name: 'str | None' = None, hint: 'str' = '', eager_children: 'bool' = False) -> 'None'
     def __iter__(self) -> 'Iterator[TVM]'
     def add_child(self, child: 'TVM') -> 'None'
@@ -1246,6 +1278,8 @@ module vmx
     property on_property_changed [get] -> rx.Observable[str]
     property on_reset [get] -> rx.Observable[None]
   class ReadonlyComponentVMOf(typing.Generic[~M], _ComponentVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', model: 'M', modeled_hinter: 'Callable[[M], str] | None' = None, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False) -> 'None'
     static def builder() -> 'ReadonlyComponentVMOfBuilder[M]'
     def can_construct(self) -> 'bool'
@@ -1686,8 +1720,11 @@ module vmx.messages
 
 module vmx.notifications
   class ConfirmationVM(NotificationVM)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, notification: 'Notification', hub: 'INotificationHub', scheduler: 'SchedulerBase', lifespan: 'timedelta | None' = None, tick_interval: 'timedelta | None' = None) -> 'None'
     property approve_command [get] -> RelayCommand
+    def dispose(self) -> 'None'
     property reject_command [get] -> RelayCommand
   class INotificationHub(Protocol)
     property pending [get] -> Observable[list[Notification]]
@@ -1712,7 +1749,9 @@ module vmx.notifications
     member CONFIRMATION = 3
     member ERROR = 1
     member NOTIFICATION = 2
-  class NotificationVM(object)
+  class NotificationVM(_DisposalScope)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, notification: 'Notification', hub: 'INotificationHub', scheduler: 'SchedulerBase', lifespan: 'timedelta | None' = None, tick_interval: 'timedelta | None' = None) -> 'None'
     property dismiss_command [get] -> RelayCommand
     def dispose(self) -> 'None'
