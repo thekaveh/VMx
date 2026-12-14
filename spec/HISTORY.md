@@ -1160,3 +1160,5 @@ v3.30.0 also adds a typed value stream of one view-model property that starts wi
 v3.30.0 also adds an initial value to `AsyncResourceVM`: a seeded constructor starts in `Ready` without a load, and the seed is an accepted value for retention and cleanup (ADR-0336, #2178, `ARES-018` and `ARES-019`).
 
 v3.30.0 also makes the materialized state of a `HierarchicalVM` public in every flavor: `IsChildrenMaterialized` reports whether a node holds a child cache, and `MaterializedSubtree()` lists the node and its materialized descendants without calling a children factory (ADR-0337, #2180, `HIER-050` and `HIER-051`).
+
+v3.30.0 also lets a writable modeled leaf take an optional model equality, `equals(current, candidate)`, on its constructor, options and builder paths. An assignment that the equality reports equal stays silent: no model or hint change, no notification and no `OnModelChanged` call. Without the option the flavor's default equality applies, and Rust keeps the model type's `PartialEq` (ADR-0338, chapter 05 §3.4, `CVM-017`).

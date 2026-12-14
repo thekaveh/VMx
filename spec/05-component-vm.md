@@ -207,8 +207,8 @@ The setter for `Model`:
    candidate value or performing any other work. The retained model and
    `ModeledHint` remain unchanged; no callback, local notification, or hub
    message occurs.
-1. If the new value equals the old (`==` semantics per language), no message is
-   emitted and no derived properties update.
+1. If the configured model equality reports the new value equal to the old (§3.4),
+   do nothing: no message is emitted and no derived properties update.
 1. Otherwise, the hinter runs on the new value first; a hinter failure propagates
    and changes nothing. Then the field and `ModeledHint` (see below) are committed
    together, `PropertyChangedMessage("Model")` is emitted, and
@@ -269,6 +269,40 @@ operation adds no recursive-delivery or global-order exception.
 Use republish only when state reachable through the retained model changed
 outside ordinary replacement. It MUST NOT conceal a model replacement or
 mutation that should use the normal equality-gated assignment path.
+
+### 3.4 Model equality
+
+A writable modeled leaf accepts an optional model equality, a function
+`equals(current, candidate)` that returns a Boolean for two models. Each flavor
+names the option as follows. Without the option, the default equality in the
+table applies.
+
+| Flavor     | Option                        | Builder step       | Default when absent                                            |
+| ---------- | ----------------------------- | ------------------ | -------------------------------------------------------------- |
+| TypeScript | `modelEquals`                 | `modelEquals(fn)`  | `===`                                                          |
+| C#         | `ModelEquals` (options)       | `ModelEquals(fn)`  | `EqualityComparer<M>.Default`                                  |
+| Python     | `model_equals` (keyword)      | `model_equals(fn)` | `==`                                                           |
+| Swift      | `modelEquals` (init, options) | `modelEquals(_:)`  | `==` for an `Equatable` model, `_defaultModelEquals` otherwise |
+| Rust       | none                          | none               | the model type's `PartialEq`                                   |
+
+The option follows these rules in every flavor.
+
+1. The option is a function of two models returning a Boolean, called as
+   `equals(current, candidate)`.
+1. The setter calls it after the disposal guard (§3 rule 1) and before any
+   assignment, once per admitted assignment. The call precedes the commit of
+   `Model` and `ModeledHint` (§3 rule 3, ADR-0282), so `CVM-013` still holds.
+1. When it returns true, the assignment is silent: the model, `ModeledHint`,
+   notifications and `OnModelChanged` stay as they are.
+1. When it returns false, §3 rule 3 applies unchanged.
+1. Rust has no option. Its equality is the model type's `PartialEq`, which every
+   modeled `ComponentVm` requires.
+1. If the function throws, the exception reaches the caller of the setter, the
+   model stays unchanged, and nothing is announced. Unlike a registered equality
+   (ADR-0234 §2.3), a throw is not treated as "not equal". A Swift closure cannot
+   throw. A panic in a Rust `eq` unwinds before the model changes.
+1. Construction, `RepublishModel` / `republish_model` and the read-only variants
+   never call the option.
 
 ## 4. Readonly variant (`ReadonlyComponentVM<M>`)
 
@@ -509,6 +543,7 @@ behavior of each ID.
 | `CVM-012`              | §5 built-in commands, `ReconstructCommand` failure channel              |
 | `CVM-013`              | §3 modeled setter commits `Model` and `ModeledHint` together (ADR-0282) |
 | `CVM-014`..`CVM-016`   | §2.4 typed property stream                                              |
+| `CVM-017`              | §3 and §3.4 model equality (ADR-0338)                                   |
 | `EXP-001`..`EXP-004`   | §8 `IExpandable` integration                                            |
 | `EXP-006`..`EXP-009`   | §8.1 expansion commands                                                 |
 | `DISP-007`..`DISP-013` | §2.2 hub exposure and owned-resource registration (chapter 02 §2.3)     |
