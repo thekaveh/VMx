@@ -59,9 +59,9 @@ The portfolio is the working example for the four UI-backed flagship hosts:
 
 ## 8.3.4. Important Modeling Note
 
-The TypeScript host builds the notebooks tree from `HierarchicalVM` nodes, with
-a `TreeSelection` for the current notebook. The C#, Python, and Swift hosts use
-flat `ComponentVM`-based parent-id adapters instead. These adapters keep the
+The Python and TypeScript hosts build the notebooks tree from `HierarchicalVM`
+nodes, with a `TreeSelection` for the current notebook. The C# and Swift hosts
+use flat `ComponentVM`-based parent-id adapters instead. These adapters keep the
 same observable tree contract, including `TreeStructureChangedMessage`.
 
 Use the parity matrix for row-by-row feature coverage.

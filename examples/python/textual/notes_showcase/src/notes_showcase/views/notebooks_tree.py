@@ -4,9 +4,8 @@ Renders the :class:`NotebooksRootVM` hierarchy via Textual's ``Tree`` widget.
 Each ``TreeNode`` stores the underlying :class:`NotebookVM` in ``data`` so
 selection forwarding stays a single statement (per spec §6.1).
 
-Phase 5.b binding-gap #2: the tree walks :attr:`NotebookVM.children` (newly
-added in this phase) to build a real hierarchy from the flat ``parent_id``
-graph used by Phase 3.b.
+The tree walks :attr:`NotebookVM.children`, the ``HierarchicalVM`` child list of
+each node, so it shows the real notebook hierarchy.
 
 Widget-class discipline (spec §6.1): the class exposes only ``compose()``,
 ``on_mount()`` / ``on_unmount()``, ``on_tree_node_selected()``, and a single

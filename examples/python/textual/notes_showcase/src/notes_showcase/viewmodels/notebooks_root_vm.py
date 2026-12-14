@@ -1,19 +1,19 @@
 """NotebooksRootVM — root of the notebooks tree.
 
-VMx-API adaptation (cross-reference with the C# §3.a flavor):
-:class:`vmx.HierarchicalVM` sources each node's children from a per-node
-factory (materialised lazily on first access, not eagerly at construct time)
-and is an awkward fit for a flat, freely-mutated ``parent_id`` collection (it
-supports
-``add_child``/``remove_child`` but has no first-class "current selection"
-surface the plan assumed). Instead we own a flat
-:class:`~vmx.ObservableList` of :class:`NotebookVM` instances, exposing
-``roots`` / ``children_of`` walks for the view, and publish a
-:class:`vmx.TreeStructureChangedMessage` with the ``ADDED`` kind when a
-notebook is added or the tree is populated, so subscribers observe structural
-changes as they do under the HierarchicalVM contract. No user action removes a
-notebook. ``populate()`` replaces the list once at startup, disposing the
-previous children first.
+The notebooks form a ``HierarchicalVM[NotebookModel, NotebookVM]`` tree under a
+hidden root node, whose children are the top-level notebooks. Each node's
+children factory reads the repository models by ``parent_id``. A
+``TreeSelection`` on the hidden root holds the current notebook (spec/18 §10):
+it rejects a notebook outside the tree and clears itself when the current
+notebook leaves it. ``add_notebook`` persists via the repo, attaches the node
+with ``add_child``, and also publishes a root-level
+:class:`vmx.TreeStructureChangedMessage`.
+
+``all`` is an :class:`~vmx.ObservableList` that mirrors the tree depth first,
+because the NiceGUI page refreshes on its ``Count`` change. The root-level
+``TreeStructureChangedMessage`` stays because the Textual tree refreshes only on
+a message from this VM. No user action removes a notebook. ``populate()``
+replaces the tree once at startup, disposing the previous nodes first.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from vmx import (
     MessageHubProto,
     ObservableList,
     RxDispatcher,
+    TreeSelection,
     TreeStructureChange,
     TreeStructureChangedMessage,
 )
@@ -44,7 +45,7 @@ from notes_showcase.viewmodels.notebook_vm import NotebookVM
 
 
 class NotebooksRootVM(ComponentVM, INewCreatable, IReconstructable):
-    """Root VM owning the flat collection of notebook VMs."""
+    """Root VM owning the notebooks tree and its current notebook."""
 
     def __init__(
         self,
@@ -59,8 +60,17 @@ class NotebooksRootVM(ComponentVM, INewCreatable, IReconstructable):
         super().__init__(name=name, hint=hint, hub=hub, dispatcher=dispatcher)
         self._repo = repository
         self._notification_hub = notification_hub
+        # Repository models; the children factory reads them by parent_id.
+        self._models: list[NotebookModel] = []
+        # Depth-first mirror of the tree (parents before children).
         self._notebooks: ObservableList[NotebookVM] = ObservableList()
-        self._current: NotebookVM | None = None
+        # Hidden root node; its children are the top-level notebooks.
+        self._tree = self._build_node(NotebookModel(id="", name="", parent_id=None))
+        self._selection: TreeSelection[NotebookVM] = TreeSelection(self._tree)
+        # Forward the helper's changes (spec/14 rule 6).
+        self._current_forwarding = self._selection.current_changed.subscribe(
+            on_next=lambda _: self._notify_property_changed("current")
+        )
 
         self._add_notebook_command = self._own(
             AsyncRelayCommand.builder()
@@ -77,33 +87,36 @@ class NotebooksRootVM(ComponentVM, INewCreatable, IReconstructable):
     # ── Collection projections ─────────────────────────────────────────────
     @property
     def all(self) -> ObservableList[NotebookVM]:
-        """All notebook VMs in load order."""
+        """All notebook VMs, depth first."""
         return self._notebooks
 
     @property
     def roots(self) -> list[NotebookVM]:
-        """Top-level notebook VMs (``parent_id is None``)."""
-        return [nb for nb in self._notebooks if nb.model.parent_id is None]
+        """Top-level notebook VMs (children of the hidden root node)."""
+        return list(self._tree.children)
 
     def children_of(self, parent: NotebookVM) -> list[NotebookVM]:
-        """Children of *parent* by ``parent_id`` walk."""
-        return [nb for nb in self._notebooks if nb.model.parent_id == parent.model.id]
+        """Children of *parent*."""
+        return list(parent.children)
 
     def walk(self) -> list[NotebookVM]:
-        """All notebook VMs (parents-before-children, repo order)."""
+        """All notebook VMs, depth first."""
         return list(self._notebooks)
 
     # ── current (two-way bindable) ─────────────────────────────────────────
     @property
     def current(self) -> NotebookVM | None:
-        return self._current
+        """The current notebook; ``None`` once it leaves the tree."""
+        return self._selection.current
 
     @current.setter
     def current(self, value: NotebookVM | None) -> None:
-        if self._current is value:
+        if value is None:
+            self._selection.clear()
             return
-        self._current = value
-        self._notify_property_changed("current")
+        if value is self._tree:
+            raise ValueError("The hidden tree root is not a notebook")
+        self._selection.select(value)
 
     # ── INewCreatable ──────────────────────────────────────────────────────
     def can_create_new(self) -> bool:
@@ -128,25 +141,30 @@ class NotebooksRootVM(ComponentVM, INewCreatable, IReconstructable):
         """
         nb_id = f"nb-{uuid.uuid4().hex[:6]}"
         model = NotebookModel(id=nb_id, name=name, parent_id=parent_id)
-        await self._repo.add_notebook(model)
-        vm = (
-            NotebookVM.builder()
-            .name(f"nb:{nb_id}")
-            .services(self.hub, self._dispatcher)
-            .model(model)
-            .children_getter(self.children_of)
-            .build()
+        # Resolve the parent before persisting, so an unknown parent writes nothing.
+        parent = (
+            self._tree
+            if parent_id is None
+            else next((nb for nb in self._notebooks if nb.model.id == parent_id), None)
         )
+        if parent is None:
+            raise ValueError(f"Unknown parent notebook {parent_id!r}")
+        await self._repo.add_notebook(model)
+        vm = self._build_node(model)
         vm.construct()
-        index = self._notebooks.count
-        self._notebooks.append(vm)
+        # Attach before recording the model: add_child materializes the
+        # parent's children from _models first, which must not yet contain
+        # this model.
+        parent.add_child(vm)
+        self._models.append(model)
+        self._notebooks.insert(self._depth_first().index(vm), vm)
         self._hub.send(
             TreeStructureChangedMessage(
                 sender=self,
                 sender_name=self._name,
                 change=TreeStructureChange.ADDED,
                 affected=vm,
-                index=index,
+                index=len(parent.children) - 1,
             )
         )
         # Spec §6.2: publish a "Notebook added" notification (cross-flavor
@@ -162,31 +180,23 @@ class NotebooksRootVM(ComponentVM, INewCreatable, IReconstructable):
         return vm
 
     async def populate(self) -> None:
-        """Replace the inner collection with fresh data from the repo.
+        """Replace the tree with fresh data from the repo.
 
         Disposes any previously-held VMs first. Called by
         :meth:`WorkspaceVM.construct_async` during workspace startup.
         """
         notebooks, _ = await self._repo.load_all()
-        # Dispose previous children.
-        for prev in list(self._notebooks):
+        previous = list(self._notebooks)
+        self._models = list(notebooks)
+        # Dropping the cache detaches the old nodes, so the selection clears.
+        self._tree.invalidate_children()
+        for prev in previous:
             prev.dispose()
+        nodes = self._depth_first()
+        for nb in nodes:
+            nb.construct()
         # Replace via a single Reset emission rather than per-item churn.
-        with self._notebooks.batch_update():
-            while self._notebooks.count > 0:
-                self._notebooks.remove_at(0)
-            for nb in notebooks:
-                vm = (
-                    NotebookVM.builder()
-                    .name(f"nb:{nb.id}")
-                    .services(self.hub, self._dispatcher)
-                    .model(nb)
-                    .children_getter(self.children_of)
-                    .build()
-                )
-                vm.construct()
-                self._notebooks.append(vm)
-        self._current = None
+        self._notebooks.replace_all(nodes)
         # Re-broadcast a tree-structure reset so subscribers refresh.
         self._hub.send(
             TreeStructureChangedMessage(
@@ -205,10 +215,40 @@ class NotebooksRootVM(ComponentVM, INewCreatable, IReconstructable):
         super()._on_destruct()
 
     def _on_dispose(self) -> None:
-        # kept in the hook: child VMs held in a runtime list are not registered with _own.
+        # kept in the hook: the selection releases before the nodes it watches;
+        # the nodes live in a runtime list and do not cascade (spec/18 §3).
+        self._current_forwarding.dispose()
+        self._selection.dispose()
         for nb in list(self._notebooks):
             nb.dispose()
+        self._tree.dispose()
         super()._on_dispose()
+
+    # ── Node helpers ───────────────────────────────────────────────────────
+    def _build_node(self, model: NotebookModel) -> NotebookVM:
+        return NotebookVM(
+            name="nb:root" if model.id == "" else f"nb:{model.id}",
+            hint="",
+            model=model,
+            hub=self._hub,
+            dispatcher=self._dispatcher,
+            children_factory=self._children_for,
+        )
+
+    def _children_for(self, parent: NotebookVM) -> list[NotebookVM]:
+        parent_id = None if parent is self._tree else parent.model.id
+        return [self._build_node(m) for m in self._models if m.parent_id == parent_id]
+
+    def _depth_first(self) -> list[NotebookVM]:
+        nodes: list[NotebookVM] = []
+
+        def visit(parent: NotebookVM) -> None:
+            for child in parent.children:
+                nodes.append(child)
+                visit(child)
+
+        visit(self._tree)
+        return nodes
 
     # ── Builder entry-point ────────────────────────────────────────────────
     @staticmethod

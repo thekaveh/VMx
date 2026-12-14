@@ -89,7 +89,7 @@ integration to cover the feature. The values are:
 
 | #   | Spec feature (chapter / capability)                   | C# / Avalonia | Python / Textual | TypeScript / React | Swift / SwiftUI |
 | --- | ----------------------------------------------------- | ------------- | ---------------- | ------------------ | --------------- |
-| 1   | `HierarchicalVM` (ch. 18) — notebooks tree[^hier]     | Emulated      | Emulated         | Library            | Emulated        |
+| 1   | `HierarchicalVM` (ch. 18) — notebooks tree[^hier]     | Emulated      | Library          | Library            | Emulated        |
 | 2   | `CompositeVM.Current` selection (ch. 6) — notes selection[^current] | Library       | Library          | Library            | Library         |
 | 3   | `ComponentVM<M>` modeled (ch. 5) — `NoteVM`/`NotebookVM`[^modeled] | Emulated   | Library          | Emulated           | Emulated        |
 | 4   | `FormVM` snapshot/revert/validation (ch. 20) — note editor with title errors | Library | Library | Library | Library |
@@ -274,14 +274,15 @@ Python and TypeScript view tests also run each theme control.
     its model. These classes therefore emulate the modeled-leaf contract. C#
     `ComponentVM<M>` is sealed. The C# library also ships the public abstract
     `ComponentVMBaseOfM<M>`, which these classes do not extend. Python's `NoteVM`
-    and `NotebookVM` extend `ComponentVMOf[M]`.
+    extends `ComponentVMOf[M]`, and Python's `NotebookVM` reads the model of its
+    `HierarchicalVM` base.
 
-[^hier]: The TypeScript React example builds its notebooks tree from
-    `HierarchicalVM<NotebookModel, NotebookVM>` nodes under a hidden root. A
-    `TreeSelection` (spec 18 §10, ADR-0164) holds its `current` notebook. The
-    C#, Python, and Swift examples do not subclass `HierarchicalVM<TModel, TVM>`
-    directly. They emulate the contract with a flat collection and parent-id
-    navigation.
+[^hier]: The Python Textual and TypeScript React examples build their notebooks
+    tree from `HierarchicalVM` nodes under a hidden root. A `TreeSelection`
+    (spec 18 §10, ADR-0164) holds the `current` notebook. The Python NiceGUI
+    example reuses the Textual view-models. The C# and Swift examples do not
+    subclass `HierarchicalVM<TModel, TVM>` directly. They emulate the contract
+    with a flat collection and parent-id navigation.
 
     All four examples keep the same observable contract. Each one sends a
     `TreeStructureChangedMessage` with the added kind when a notebook is added
