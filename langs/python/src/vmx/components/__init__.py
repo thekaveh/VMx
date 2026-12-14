@@ -9,6 +9,7 @@ Public re-exports:
 - :class:`ReadonlyComponentVMOfProto` — readonly modeled VM Protocol
 - :class:`ComponentVM` — non-modeled leaf VM
 - :class:`ComponentVMOf` — modeled leaf VM (settable model)
+- :class:`ComponentVMBase` — abstract base of every view-model
 - :class:`ReadonlyComponentVMOf` — readonly modeled leaf VM
 - :class:`ComponentVMBuilder` — builder for ComponentVM
 - :class:`ComponentVMOfBuilder` — builder for ComponentVMOf
@@ -17,6 +18,7 @@ Public re-exports:
 
 from __future__ import annotations
 
+from vmx.components.base import ComponentVMBase
 from vmx.components.builders import (
     ComponentVMBuilder,
     ComponentVMOfBuilder,
@@ -36,6 +38,7 @@ from vmx.components.readonly_component_vm import ReadonlyComponentVMOf
 __all__ = [
     "ChildOrder",
     "ComponentVM",
+    "ComponentVMBase",
     "ComponentVMBuilder",
     "ComponentVMOf",
     "ComponentVMOfBuilder",

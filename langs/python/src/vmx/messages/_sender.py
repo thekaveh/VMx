@@ -13,8 +13,6 @@ from typing import Any
 
 from reactivex import Observable
 
-from vmx.components.base import _ComponentVMBase
-
 
 def sender_messages(hub: Any, sender: Any) -> Observable[Any]:
     """Return the hub stream that a sender-scoped helper filters (spec/03 §7).
@@ -36,7 +34,7 @@ def sender_messages(hub: Any, sender: Any) -> Observable[Any]:
 def canonical_sender(sender: Any) -> Any:
     """Return the canonical ownership identity of *sender*.
 
-    Only a VMx component (a :class:`_ComponentVMBase` subclass, which includes the
+    Only a VMx component (a :class:`ComponentVMBase` subclass, which includes the
     forwarding decorators) can have an identity other than itself. The check reads
     the object's type, not its attributes: a ``unittest.mock`` object, or any other
     duck-typed object, synthesizes every attribute, so an attribute lookup would
@@ -45,11 +43,12 @@ def canonical_sender(sender: Any) -> Any:
     is not a VM (spec/09-forwarding.md §1); that object is then the identity. Each
     helper calls this once, when it subscribes.
     """
-    # Imported here: vmx.forwarding imports vmx.components.protocols, which loads
-    # the messages package that imports this module, so a top-level import cycles.
+    # Imported here: vmx.components.base and vmx.forwarding both load the
+    # messages package that imports this module, so a top-level import cycles.
+    from vmx.components.base import ComponentVMBase
     from vmx.forwarding._membership import _ForwardingMembership
 
-    if not issubclass(type(sender), _ComponentVMBase):
+    if not issubclass(type(sender), ComponentVMBase):
         return sender
     if issubclass(type(sender), _ForwardingMembership):
         return canonical_sender(sender._wrapped_component)
