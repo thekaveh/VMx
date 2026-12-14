@@ -1,3 +1,4 @@
+import Foundation
 import Combine
 
 /// Catchable bounds failure for `VMCollection.move(from:to:)`.
@@ -8,6 +9,12 @@ public struct VMCollectionIndexError: Error, Equatable {
     public init(index: Int, count: Int) {
         self.index = index
         self.count = count
+    }
+}
+
+extension VMCollectionIndexError: LocalizedError {
+    public var errorDescription: String? {
+        "Index \(index) is out of range for \(count) children."
     }
 }
 

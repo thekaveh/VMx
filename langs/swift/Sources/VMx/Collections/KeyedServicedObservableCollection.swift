@@ -11,6 +11,15 @@ public enum KeyedServicedCollectionError: Error {
     case duplicateKey
 }
 
+extension KeyedServicedCollectionError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .duplicateKey:
+            return "A membership with the same key already exists."
+        }
+    }
+}
+
 /// An ordered serviced collection with expected-O(1) lookup by a captured key.
 ///
 /// Keys are projected before mutation, captured for the lifetime of each

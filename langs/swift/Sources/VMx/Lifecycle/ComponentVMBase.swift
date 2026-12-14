@@ -40,6 +40,24 @@ public enum ContainerOwnershipError: Error {
     case attachmentFailed(Error)
 }
 
+extension ContainerOwnershipError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .duplicate:
+            return "The child identity is already in the container, or it appears twice "
+                + "in the candidates."
+        case .cycle:
+            return "The operation would create a parent cycle."
+        case .inconsistentParent:
+            return "The child's parent link is inconsistent: it already has another parent, "
+                + "or its recorded parent does not hold it."
+        case let .attachmentFailed(inner):
+            let message = (inner as? LocalizedError)?.errorDescription ?? String(describing: inner)
+            return "Child attachment failed: \(message)"
+        }
+    }
+}
+
 /// Thrown when a lifecycle operation fails and its compensation also fails, so
 /// the exact rollback cannot finish (spec/06 §4.2, ADR-0218). A failed add,
 /// insert, index replacement or population carries it as the inner error of

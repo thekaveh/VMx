@@ -22,6 +22,7 @@
 //
 // See spec/18-hierarchical-vm.md §10 and ADR-0164.
 //
+import Foundation
 import Combine
 
 /// Errors from `TreeSelection`.
@@ -32,6 +33,16 @@ import Combine
 ///   invalid-operation error the other flavors raise (ADR-0053).
 public enum TreeSelectionError: Error, Equatable {
     case notInTree
+}
+
+extension TreeSelectionError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .notInTree:
+            return "The node cannot be selected: it is not in the root's materialized tree, "
+                + "or it or one of its ancestors is disposed."
+        }
+    }
 }
 
 /// Tracks one current node in the materialized tree under a root node

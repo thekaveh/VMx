@@ -49,6 +49,20 @@ public enum HierarchyError: Error {
     case disposed
 }
 
+extension HierarchyError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .invalidReparent:
+            return "Reparenting would create a cycle: the child is this node or one of its ancestors."
+        case .invalidFactoryOutput:
+            return "The children factory returned invalid output, or a structural change "
+                + "re-entered while children were loading."
+        case .disposed:
+            return "The structural operation reached a disposed node."
+        }
+    }
+}
+
 /// Missing-parent retention policy for batch hierarchy ingestion.
 public enum MissingParentPolicy: Equatable {
     case park
