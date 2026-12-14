@@ -530,6 +530,15 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   and no longer shows Foundation's generic text (#1596). `description`,
   `missingField` and every initializer are unchanged.
 
+- `LocalizedError` conformance for the seven remaining public error types:
+  `DerivedPropertyError`, `DerivedPropertySourcesError`, `TreeSelectionError`,
+  `HierarchyError`, `ContainerOwnershipError`, `KeyedServicedCollectionError`
+  and `VMCollectionIndexError`. Each case has a message, so
+  `error.localizedDescription` no longer shows Foundation's generic text.
+  `ContainerOwnershipError.attachmentFailed` shows the wrapped error's message
+  (#2327). Cases, payloads, `Equatable` conformances and `String(describing:)`
+  output are unchanged.
+
 - `TokenPagedComposition.loadMoreCommand` and `refreshCommand` no longer race
   when a first read runs with `dispose()` on another thread (#1922). Both were
   `lazy var` properties, so each thread could create its own command, and
