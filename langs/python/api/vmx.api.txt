@@ -733,6 +733,7 @@ module vmx
     property expand_command [get] -> RelayCommand
     property is_expanded [get] -> bool
     property is_expanded_changed [get] -> Observable[bool]
+    def set_expanded(self, expanded: 'bool') -> 'None'
     def toggle_expansion(self) -> 'None'
     property toggle_expansion_command [get] -> RelayCommand
   class FileFilter(object)
