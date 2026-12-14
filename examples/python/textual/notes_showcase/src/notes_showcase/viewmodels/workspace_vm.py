@@ -179,7 +179,6 @@ class WorkspaceVM(ComponentVM):
             .services(hub, dispatcher)
             .repository(repository)
             .page_size(5)
-            .search_debounce_seconds(0.150)
             .build()
         )
 
