@@ -9,4 +9,5 @@ export { useVmCollection } from "./useVmCollection.js";
 export { useVmChildren } from "./useVmChildren.js";
 export { useDerivedProperty } from "./useDerivedProperty.js";
 export { useAsyncResource } from "./useAsyncResource.js";
+export { useFormVm, type FormVmState } from "./useFormVm.js";
 export type { Equality } from "./internal/useVersionedSelector.js";

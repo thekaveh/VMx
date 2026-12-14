@@ -28,6 +28,9 @@ this package also contains the changes in the 0.1.2 section of
   the command sends on its `errors` channel while the component is mounted
   (#1394). The new `UseCommandOptions` type describes the option.
 
+- `useFormVm(form, store)` binds a `FormVM`: `model`, `snapshot`, `isDirty`,
+  `isValid`, `errors`, and the last command-path `approveError` (#1651).
+
 ### Changed
 
 - `useObservableList` subscribes once, to `ObservableList.collectionChanged`

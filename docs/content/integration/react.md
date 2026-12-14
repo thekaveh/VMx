@@ -175,11 +175,30 @@ function BoundEditor({ vm }: { vm: EditorVM }) {
 }
 ```
 
-`FormVM` has no public hub, so `useVm` cannot bind it directly, and an approve
-publishes nothing on the hub (spec/20 §8). Wrap the form in an application VM
-that republishes its state, as the Notes showcase `NoteFormVM` does, or
-subscribe in an effect to `onApproved`, `approveErrors` (approve failures),
-and `errorsChanged` (validation errors).
+`useFormVm(form, store)` binds a `FormVM`. The store must wrap the hub the form
+was built with; the hook adds the approve and validation signals, which the hub
+does not carry (spec/20 §8). `approveError` holds the last failure of
+`approveCommand`.
+
+<!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-form -->
+
+```tsx
+function NoteForm({ form }: { form: FormVM<Titled> }) {
+  const state = useFormVm(form, store);
+  const save = useCommand(form.approveCommand);
+  return (
+    <div>
+      <input
+        value={state.model.title}
+        onChange={(event) => form.setModel({ title: event.target.value })}
+      />
+      {state.isDirty ? <span>unsaved</span> : null}
+      {state.approveError === undefined ? null : <p role="alert">Save failed</p>}
+      <button disabled={!save.canExecute} onClick={save.execute}>Save</button>
+    </div>
+  );
+}
+```
 
 ## 9.8.5. StrictMode, SSR, Hydration, And Virtualization
 
