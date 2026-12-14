@@ -12,7 +12,7 @@ names shift only to match the host language idiom.
 | Builder entry      | `Builder()`                | `builder()`                   | `builder()`                | `builder()`                | direct constructors / builders |
 | Command requery    | `RaiseCanExecuteChanged()` | `raise_can_execute_changed()` | `raiseCanExecuteChanged()` | `raiseCanExecuteChanged()` | `raise_can_execute_changed()`  |
 | Status property    | `Status`                   | `status`                      | `status`                   | `status`                   | `status()`                     |
-| Null hub singleton | `NullMessageHub.Instance`  | `NULL_MESSAGE_HUB`            | `NullMessageHub.INSTANCE`  | `NullMessageHub.INSTANCE`  | `NullMessageHub::hub()`        |
+| Null hub singleton | `NullMessageHub.Instance`  | `NULL_MESSAGE_HUB`            | `NullMessageHub.INSTANCE`  | `NullMessageHub.shared`    | `NullMessageHub::hub()`        |
 
 ## 7.7.2. Serviced Collection Mutations
 
