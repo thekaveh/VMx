@@ -17,6 +17,7 @@ import pytest
 from reactivex.testing import TestScheduler
 
 from vmx import NULL_DISPATCHER, ComponentVM, CompositeVM, FormVM, Message, MessageHub
+from vmx.composites.builders import CompositeVMBuilder
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.notifications import ConfirmationVM, Notification, NotificationHub, NotificationType
 
@@ -45,7 +46,7 @@ def _component(on_construct: Callable[[], None] | None = None) -> ComponentVM:
 
 
 def _composite(on_construct: Callable[[], None] | None = None) -> CompositeVM[ComponentVM]:
-    builder = (
+    builder: CompositeVMBuilder[ComponentVM] = (
         CompositeVM.builder()
         .name("tabs")
         .services(MessageHub(), NULL_DISPATCHER)
