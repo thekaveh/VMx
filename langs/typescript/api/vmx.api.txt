@@ -1152,6 +1152,7 @@ declare class GroupVMBuilder<VM extends ComponentVMBase> {
 declare function propertyValueChangedMessagesFor<TSource extends object>(hub: Pick<IMessageHub, "messages">, source: TSource, propertyName: keyof TSource & string): Observable<unknown>;
 
 
+declare function whenPropertyChanged<TSender extends object, TName extends keyof TSender & string>(hub: Pick<IMessageHub, "messages">, sender: TSender, propertyName: TName | readonly TName[]): Observable<PropertyChangedMessage<unknown>>;
 declare function whenPropertyChanged(hub: Pick<IMessageHub, "messages">, sender: object, propertyName: string | readonly string[]): Observable<PropertyChangedMessage<unknown>>;
 
 interface SubscribeValueOptions<TValue> {
@@ -1181,6 +1182,10 @@ declare class TreeStructureChangedMessage<TSource, TAffected> implements IMessag
 }
 
 declare function isPropertyChanged(message: IMessage): message is PropertyChangedMessage<unknown>;
+declare function isPropertyChanged<TSender extends object>(message: IMessage, constraints: {
+    readonly sender: TSender;
+    readonly propertyName: keyof TSender & string;
+}): message is PropertyChangedMessage<TSender>;
 declare function isPropertyChanged<TSender>(message: IMessage, constraints: {
     readonly sender: TSender;
     readonly propertyName?: string | undefined;

@@ -41,6 +41,19 @@ import { senderMessages } from "./senderMessages.js";
  *   names to match.
  * @throws RangeError if `propertyName` is an empty array.
  */
+export function whenPropertyChanged<
+  TSender extends object,
+  TName extends keyof TSender & string,
+>(
+  hub: Pick<IMessageHub, "messages">,
+  sender: TSender,
+  propertyName: TName | readonly TName[],
+): Observable<PropertyChangedMessage<unknown>>;
+export function whenPropertyChanged(
+  hub: Pick<IMessageHub, "messages">,
+  sender: object,
+  propertyName: string | readonly string[],
+): Observable<PropertyChangedMessage<unknown>>;
 export function whenPropertyChanged(
   hub: Pick<IMessageHub, "messages">,
   sender: object,
