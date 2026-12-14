@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `CVM-017` tests the existing model equality.
+
 - `HierarchicalVM.isChildrenMaterialized` and `HierarchicalVM.materializedSubtree()` read a node's loaded tree without loading more of it (spec/18 §4.1, ADR-0337, `HIER-050`, `HIER-051`, #2180). `isChildrenMaterialized` is `true` exactly while the node holds a child cache. `materializedSubtree()` returns the node and its materialized descendants in pre-order, as a new array on each call. Neither read calls a children factory, constructs a node or publishes a message, and a disposed node answers both. Both are new members, so a subclass that declares a member of either name must rename it; no existing member changes.
 
 - `AsyncResourceVM` gains a convenience initializer, `init(name:initialValue:loader:hub:dispatcher:hint:retention:cleanupValue:)`, that starts in `Ready(initialValue)` without calling the loader or publishing a notification (spec/23 §3, §8, §9, `ARES-018`, `ARES-019`, #2178). The seed is an accepted value: `.discardPrevious` releases it at reload start, `.retainPrevious` keeps it through `Loading` and `Error`, and with `cleanupValue` it is cleaned once, by a replacing success, `reset()` or disposal. The designated initializer is unchanged.

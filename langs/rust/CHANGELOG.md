@@ -16,6 +16,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `CVM-017` tests the existing model equality.
+
 - `HierarchicalVm::materialized_subtree()` returns the node and its materialized descendants in pre-order, as a new list on each call. It calls no children factory, constructs no node and publishes no message, and a disposed descendant stays in the list. `is_children_materialized()` is unchanged apart from its doc comment, which now states that it reports whether a node holds a child cache. The `HIER-050` and `HIER-051` conformance tests cover both reads (spec/18 §4.1, ADR-0337).
 
 - `AsyncResourceVm::with_initial_value(name, hint, hub, dispatcher, loader, initial_value, retention, cleanup)` constructs a resource that starts in `Ready` with the seed, without a load and without a notification, so a view-model that already holds a value needs no fallback field. The seed is an accepted value: a discard-mode reload releases it when the reload starts, a retained reload keeps it through `Loading` and `Error`, and `reset` or disposal releases it through the cleanup callback exactly once. The `ARES-018` and `ARES-019` conformance tests cover it (spec/23 §3, §8, §9).

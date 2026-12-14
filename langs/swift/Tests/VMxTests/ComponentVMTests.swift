@@ -561,6 +561,58 @@ final class ComponentVMTests: XCTestCase {
         reentrantLocalCancel.cancel()
     }
 
+    /// CVM-017 — a model equality that compares only `id` makes an equal-id candidate silent.
+    func testCvm017ModelEqualityComparesOnlyTheKey() throws {
+        struct Keyed {
+            let id: Int
+            let content: String
+        }
+
+        var comparedCurrent: [String] = []
+        var comparedCandidate: [String] = []
+        var callbackContents: [String] = []
+        let hub = MessageHub()
+        let vm = try ComponentVMOf<Keyed>.builder()
+            .name("keyed")
+            .model(Keyed(id: 1, content: "first"))
+            .modeledHinter { value in "hint:\(value.content)" }
+            .modelEquals { lhs, rhs in
+                comparedCurrent.append(lhs.content)
+                comparedCandidate.append(rhs.content)
+                return lhs.id == rhs.id
+            }
+            .onModelChanged { callbackContents.append($0.content) }
+            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .build()
+        var hubNames: [String] = []
+        var localNames: [String] = []
+        let hubCancel = hub.messages
+            .compactMap { ($0 as? PropertyChangedMessage)?.propertyName }
+            .sink { hubNames.append($0) }
+        let localCancel = vm.propertyChanged.sink { localNames.append($0) }
+
+        vm.model = Keyed(id: 1, content: "changed")
+
+        XCTAssertEqual(hubNames, [])
+        XCTAssertEqual(localNames, [])
+        XCTAssertEqual(vm.model.content, "first")
+        XCTAssertEqual(vm.modeledHint, "hint:first")
+        XCTAssertEqual(callbackContents, [])
+        XCTAssertEqual(comparedCurrent, ["first"])
+        XCTAssertEqual(comparedCandidate, ["changed"])
+
+        vm.model = Keyed(id: 2, content: "other")
+
+        // The changed hint also publishes `modeledHint`; only `model` counts here.
+        XCTAssertEqual(hubNames.filter { $0 == "model" }, ["model"])
+        XCTAssertEqual(localNames.filter { $0 == "model" }, ["model"])
+        XCTAssertEqual(vm.model.id, 2)
+        XCTAssertEqual(vm.modeledHint, "hint:other")
+        XCTAssertEqual(callbackContents, ["other"])
+        hubCancel.cancel()
+        localCancel.cancel()
+    }
+
     /// Modeled component starts with its initial model.
     func testModeledInitialModel() throws {
         let vm = try ComponentVMOf<Tab>.builder()

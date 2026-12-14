@@ -778,6 +778,94 @@ fn modeled_components_explicitly_republish_the_retained_model() {
     );
 }
 
+/// CVM-017 — A model equality that compares only `id` makes an equal-id candidate silent
+#[test]
+fn model_equality_comparing_only_the_key_keeps_equal_candidates_silent() {
+    type Comparison = (&'static str, &'static str);
+
+    #[derive(Clone)]
+    struct Keyed {
+        id: u32,
+        content: &'static str,
+        comparisons: Arc<Mutex<Vec<Comparison>>>,
+    }
+
+    impl PartialEq for Keyed {
+        // `install_model` compares `live == model`, so `self` is the current model.
+        fn eq(&self, other: &Self) -> bool {
+            self.comparisons
+                .lock()
+                .unwrap()
+                .push((self.content, other.content));
+            self.id == other.id
+        }
+    }
+
+    let comparisons = Arc::new(Mutex::new(Vec::new()));
+    let callbacks = Arc::new(Mutex::new(Vec::new()));
+    let callbacks_for_vm = callbacks.clone();
+    let hub = MessageHub::new();
+    let recorder = hub.record(1024);
+    let vm = ComponentVm::<Keyed>::builder()
+        .name("keyed")
+        .model(Keyed {
+            id: 1,
+            content: "first",
+            comparisons: comparisons.clone(),
+        })
+        .model_hint(|value| format!("hint:{}", value.content))
+        .on_model_changed(move |model| callbacks_for_vm.lock().unwrap().push(model.content))
+        .services(hub.clone(), NullDispatcher::new())
+        .build()
+        .unwrap();
+    let local_names = Arc::new(Mutex::new(Vec::new()));
+    let local_names_clone = local_names.clone();
+    let _local_subscription = vm
+        .property_changed()
+        .subscribe(move |name| local_names_clone.lock().unwrap().push(name.to_string()));
+    let model_messages = || {
+        recorder
+            .messages()
+            .iter()
+            .filter(|message| {
+                matches!(message, Message::PropertyChanged(change) if change.property_name == "model")
+            })
+            .count()
+    };
+
+    vm.set_model(Keyed {
+        id: 1,
+        content: "changed",
+        comparisons: comparisons.clone(),
+    });
+
+    assert_eq!(*comparisons.lock().unwrap(), vec![("first", "changed")]);
+    assert_eq!(vm.model().content, "first");
+    assert_eq!(vm.modeled_hint(), "hint:first");
+    assert!(callbacks.lock().unwrap().is_empty());
+    assert_eq!(model_messages(), 0);
+    assert!(local_names.lock().unwrap().is_empty());
+
+    vm.set_model(Keyed {
+        id: 2,
+        content: "other",
+        comparisons: comparisons.clone(),
+    });
+
+    assert_eq!(vm.model().id, 2);
+    assert_eq!(vm.modeled_hint(), "hint:other");
+    assert_eq!(*callbacks.lock().unwrap(), vec!["other"]);
+    assert_eq!(model_messages(), 1);
+    // The changed hint also publishes `modeled_hint`; only `model` counts here.
+    let local_model_changes = local_names
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|name| name.as_str() == "model")
+        .count();
+    assert_eq!(local_model_changes, 1);
+}
+
 #[test]
 fn a_disposed_view_model_ignores_expansion() {
     let vm = vmx::ComponentVm::<i32>::with_model(
