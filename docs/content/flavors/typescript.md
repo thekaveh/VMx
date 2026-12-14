@@ -98,6 +98,7 @@ The package root and message barrel export four filter-safe type predicates:
 | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `isPropertyChanged(message)` or `isPropertyChanged(message, { propertyName? })`     | `PropertyChangedMessage<unknown>`                                  |
 | `isPropertyChanged(message, { sender, propertyName? })`                             | `PropertyChangedMessage<TSender>` inferred from the checked sender |
+| `isPropertyChanged(message, { sender, propertyName })` with a key of the sender     | `PropertyChangedMessage<TSender>`; editors offer the sender's keys |
 | `isCollectionChanged(message)` or any source/action constraints                     | `CollectionChangedMessage<unknown>`                                |
 | `isConstructionStatusChanged(message)` or its sender/status constraints             | `ConstructionStatusChangedMessage`                                 |
 | `isTreeStructureChanged(message)` or `isTreeStructureChanged(message, { change? })` | `TreeStructureChangedMessage<unknown, unknown>`                    |
@@ -117,7 +118,8 @@ Use these predicates for mixed raw message arrays and streams. When the hub,
 sender, and property are already known, `whenPropertyChanged` is the shorter
 message-returning helper; it also takes an array of property names for one
 sender (ADR-0160), while `propertyValueChangedMessagesFor` emits the
-property's current value.
+property's current value. With a typed sender, both helpers offer the
+sender's property names in the editor; any other string still compiles.
 
 Each predicate also matches a message from a second copy of the package: it
 classifies by class, then by shape (ADR-0163 for trees; for the other three, the

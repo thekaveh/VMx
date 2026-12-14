@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `whenPropertyChanged` and `isPropertyChanged` accept typed property names from the sender type, so editors offer them (ADR-0344).
+
 - `ManualDispatcher` in `@thekaveh/vmx/testing` reports `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount`, as the Rust `ManualDispatcher` does (#1670).
 
 - `ExpandableState.setExpanded(expanded)` sets the expansion from a Boolean: `true` runs `expand()` and `false` runs `collapse()` (spec 05 §8, ADR-0339, #2184, `EXP-010`). A call with the current value emits nothing on `isExpandedChanged` and raises no `canExecuteChanged`. After `dispose()` the call does nothing. `isExpanded` stays read-only.
@@ -404,6 +406,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `CompositeVMOfInit`, `GroupVMInit` and `AggregateVMInit` are exported (#2559).
 
 ### Fixed
+
+- The README states the `Observable<unknown>` return of `propertyValueChangedMessagesFor`.
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`). A null projected child fails with the null-child error.
 

@@ -604,12 +604,12 @@ addition:
 
 Per-flavor names and shapes:
 
-| Flavor     | Name                    | Entry point                             | Multi-name form                                             | No names                       |
-| ---------- | ----------------------- | --------------------------------------- | ----------------------------------------------------------- | ------------------------------ |
-| C#         | `WhenPropertyChanged`   | Extension method on `IMessageHub`       | `params string[] propertyNames` overload                    | `ArgumentException`            |
-| Python     | `when_property_changed` | Module-level function in `vmx.messages` | `property_name, *property_names` (pass `*names` for a list) | `TypeError` (missing argument) |
-| TypeScript | `whenPropertyChanged`   | Named export from `src/messages`        | `propertyName: string \| readonly string[]`                 | `RangeError`                   |
-| Swift      | `whenPropertyChanged`   | Method on `MessageHubProtocol`          | `String, String, String...` overload (two or more names)    | Does not compile               |
+| Flavor     | Name                    | Entry point                             | Multi-name form                                                                              | No names                       |
+| ---------- | ----------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------ |
+| C#         | `WhenPropertyChanged`   | Extension method on `IMessageHub`       | `params string[] propertyNames` overload                                                     | `ArgumentException`            |
+| Python     | `when_property_changed` | Module-level function in `vmx.messages` | `property_name, *property_names` (pass `*names` for a list)                                  | `TypeError` (missing argument) |
+| TypeScript | `whenPropertyChanged`   | Named export from `src/messages`        | `propertyName: string \| readonly string[]`; a first overload takes `keyof` names (ADR-0344) | `RangeError`                   |
+| Swift      | `whenPropertyChanged`   | Method on `MessageHubProtocol`          | `String, String, String...` overload (two or more names)                                     | Does not compile               |
 
 Like §7.1 the helper is informative, and so is its multi-name form, apart from the
 sender rule of rule 1, which `FWD-007` tests (ADR-0233). The four flavors that ship

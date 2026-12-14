@@ -104,6 +104,13 @@ function hasConstructionStatusChangedShape(
 export function isPropertyChanged(
   message: IMessage,
 ): message is PropertyChangedMessage<unknown>;
+export function isPropertyChanged<TSender extends object>(
+  message: IMessage,
+  constraints: {
+    readonly sender: TSender;
+    readonly propertyName: keyof TSender & string;
+  },
+): message is PropertyChangedMessage<TSender>;
 export function isPropertyChanged<TSender>(
   message: IMessage,
   constraints: {
