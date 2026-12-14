@@ -145,6 +145,7 @@ class ComponentVMOfBuilder(Generic[M]):
     _on_destruct: Callable[[], None] | None = dataclasses.field(default=None)
     _background: bool = dataclasses.field(default=False)
     _vm_type: ViewModelType = dataclasses.field(default=ViewModelType.COMPONENT)
+    _model_equals: Callable[[M, M], bool] | None = dataclasses.field(default=None)
 
     # ── Fluent setters ───────────────────────────────────────────────────────
 
@@ -177,6 +178,13 @@ class ComponentVMOfBuilder(Generic[M]):
     def on_model_changed(self, callback: Callable[[M], None]) -> ComponentVMOfBuilder[M]:
         """Set the optional on_model_changed callback."""
         return dataclasses.replace(self, _on_model_changed=callback)
+
+    def model_equals(self, equals: Callable[[M, M], bool]) -> ComponentVMOfBuilder[M]:
+        """Set the optional model equality, called as ``equals(current, candidate)``.
+
+        Default: ``==``. A true result makes an assignment silent (spec/05 §3.4).
+        """
+        return dataclasses.replace(self, _model_equals=equals)
 
     def on_construct(self, callback: Callable[[], None]) -> ComponentVMOfBuilder[M]:
         return dataclasses.replace(self, _on_construct=callback)
@@ -233,6 +241,7 @@ class ComponentVMOfBuilder(Generic[M]):
             model=self._model,  # type: ignore[arg-type]
             modeled_hinter=hinter,
             on_model_changed=self._on_model_changed,
+            model_equals=self._model_equals,
             hub=hub,
             dispatcher=dispatcher,
             on_construct=self._on_construct,

@@ -1,4 +1,4 @@
-"""Conformance tests: CVM-001..011 and CVM-014..016.
+"""Conformance tests: CVM-001..011 and CVM-014..017.
 
 The LIFE-001..010, 012 and PROP-001..004 ids each own a single self-contained
 test in test_lifecycle.py / test_property_change.py respectively; this file no
@@ -7,6 +7,7 @@ longer hosts duplicate (double-counted) copies of them (VMX-055).
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 from collections.abc import Callable
 
@@ -809,3 +810,72 @@ def test_CVM_016_a_late_subscription_completes_at_once_and_a_disposed_one_stays_
 
     assert late == []
     assert late_done == [True]
+
+
+# ===========================================================================
+# CVM-017 — a writable modeled leaf's model equality decides silent assignment
+# ===========================================================================
+
+
+@pytest.mark.conformance("CVM-017")
+def test_CVM_017_an_equal_candidate_is_silent_and_an_unequal_one_notifies_once() -> None:
+    """CVM-017: with equality on ``id`` alone, a same-id candidate is silent.
+
+    Given a writable modeled component whose equality compares only ``id``, a new
+    object with the same ``id`` and changed content emits nothing on either channel
+    and leaves the model, its hint and the callback unchanged. A model with another
+    ``id`` emits one model notification per channel and runs the callback once. The
+    equality receives ``(current, candidate)``.
+    """
+
+    @dataclasses.dataclass(frozen=True)
+    class Item:
+        id: int
+        label: str
+
+    seen: list[tuple[Item, Item]] = []
+
+    def same_id(current: Item, candidate: Item) -> bool:
+        seen.append((current, candidate))
+        return current.id == candidate.id
+
+    callbacks: list[Item] = []
+    hub = _hub()
+    first = Item(1, "first")
+    vm = (
+        ComponentVMOfBuilder[Item]()
+        .name("by-id")
+        .model(first)
+        .modeled_hinter(lambda item: f"hint:{item.label}")
+        .on_model_changed(callbacks.append)
+        .model_equals(same_id)
+        .services(hub, _dispatcher())
+        .build()
+    )
+    trace: list[str] = []
+    hub.messages.subscribe(
+        lambda message: (
+            trace.append(f"hub:{message.property_name}")
+            if isinstance(message, PropertyChangedMessage) and message.sender is vm
+            else None
+        )
+    )
+    vm.property_changed.subscribe(lambda name: trace.append(f"local:{name}"))
+
+    same_id_new_content = Item(1, "second")
+    vm.model = same_id_new_content
+
+    assert trace == []
+    assert vm.model is first
+    assert vm.modeled_hint == "hint:first"
+    assert callbacks == []
+    assert seen == [(first, same_id_new_content)]
+
+    replacement = Item(2, "third")
+    vm.model = replacement
+
+    assert vm.model is replacement
+    assert vm.modeled_hint == "hint:third"
+    assert callbacks == [replacement]
+    assert seen == [(first, same_id_new_content), (first, replacement)]
+    assert trace == ["hub:model", "local:model", "hub:modeled_hint", "local:modeled_hint"]
