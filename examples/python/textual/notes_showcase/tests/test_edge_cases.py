@@ -178,9 +178,9 @@ async def test_rapid_notebook_selection_b_wins_over_stale_a() -> None:
     """Edge case 3: ``bind_to_async`` cancels stale in-flight loads.
 
     Select notebook A, then notebook B *before* A's ``load_notes`` resolves.
-    With the active-binding-token guard B's results must win and A's must
-    be discarded — otherwise the view would briefly show A's notes and the
-    user's selection of B would be lost.
+    The newer bind's notes load cancels A's load, so B's results must win and
+    A's must be discarded — otherwise the view would briefly show A's notes and
+    the user's selection of B would be lost.
     """
     repo = InMemoryNoteRepository(
         build_seed(),
@@ -202,8 +202,8 @@ async def test_rapid_notebook_selection_b_wins_over_stale_a() -> None:
     view.construct()
 
     # Race: schedule A then B without awaiting between them. Both start
-    # their load_notes immediately; B's call increments the active token so
-    # A's resume becomes a no-op.
+    # their load_notes immediately; B's request cancels A's load, so A's
+    # resume commits nothing.
     task_a = asyncio.create_task(view.bind_to_async("nb-reviews"))  # 7 notes
     task_b = asyncio.create_task(view.bind_to_async("nb-personal"))  # 2 notes
     await asyncio.gather(task_a, task_b)
