@@ -21,11 +21,11 @@ import pytest
 from tests.liveness import join_thread, wait_event
 from vmx.builders.exceptions import BuilderValidationError
 from vmx.collections import CollectionChangedEvent
+from vmx.components import _container_helpers
 from vmx.components.base import _ParentCompositeVM, _ParentTransfer
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.components.protocols import ViewModelType
-from vmx.groups import group_vm as group_module
 from vmx.groups.builders import GroupVMBuilder
 from vmx.groups.group_vm import GroupVM
 from vmx.lifecycle.status import ConstructionStatus
@@ -163,14 +163,14 @@ def test_concurrent_admission_cannot_escape_disposal_snapshot(
     release = Event()
     disposal_done = Event()
     failures: list[BaseException] = []
-    original = group_module._begin_parent_transfer
+    original = _container_helpers._begin_parent_transfer
 
     def blocked_transfer(child: ComponentVM, parent: _ParentCompositeVM) -> _ParentTransfer:
         entered.set()
         assert wait_event(release)
         return original(child, parent)
 
-    monkeypatch.setattr(group_module, "_begin_parent_transfer", blocked_transfer)
+    monkeypatch.setattr(_container_helpers, "_begin_parent_transfer", blocked_transfer)
 
     def admit() -> None:
         try:
@@ -782,3 +782,39 @@ def test_on_construct_iterates_snapshot_when_child_mutates_group() -> None:
     group.construct()
 
     assert b.status is ConstructionStatus.CONSTRUCTED
+
+
+def test_population_publication_skips_a_child_that_left_the_group() -> None:
+    """A population child that is no longer a member publishes no add (spec/06 §4.3).
+
+    The composite skips such a child, so the group now does too. Only private
+    code can remove a population child before its add publishes: the
+    transaction refuses the public mutations.
+    """
+    hub = _hub()
+    first = _make_child("a", hub)
+    second = _make_child("b", hub)
+    group: GroupVM[ComponentVM] = (
+        GroupVMBuilder[ComponentVM]()
+        .name("grp")
+        .services(hub, _dispatcher())
+        .children(lambda: (first, second))
+        .build()
+    )
+    published: list[CollectionChangedEvent] = []
+
+    def on_changed(event: CollectionChangedEvent) -> None:
+        published.append(event)
+        if event.action == "add" and event.new_items[0] is first:
+            with group._membership_gate:
+                position = next(i for i, child in enumerate(group._children) if child is second)
+                del group._children[position]
+
+    group.on_collection_changed.subscribe(on_changed)
+
+    group.construct()
+
+    adds = [event for event in published if event.action == "add"]
+    assert len(adds) == 1
+    assert adds[0].new_items[0] is first
+    assert group.status is ConstructionStatus.CONSTRUCTED
