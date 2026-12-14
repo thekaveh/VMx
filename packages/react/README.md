@@ -101,7 +101,15 @@ const rows = useVmCollection(notes);              // IVmCollection snapshot
 const lines = useObservableList(consoleVm.lines); // ObservableList snapshot
 const total = useDerivedProperty(summary.total);  // undefined until seeded
 const resource = useAsyncResource(screen.data);   // discriminated async state
+const form = useFormVm(noteForm, store);          // FormVM: model, isDirty, errors, approveError
 ```
+
+`useFormVm(form, store)` binds a `FormVM` and returns its `model`, `snapshot`,
+`isDirty`, `isValid`, `errors`, and `approveError`. The `store` must wrap the
+hub the form was built with, because a form built without `hub` publishes to
+the null hub. `approveError` holds the last failure of `approveCommand`; a
+failed `approveAsync()` rejects to its caller instead. A `null` form returns
+`null` and subscribes to nothing.
 
 Collection snapshots retain the same array identity while quiet and preserve
 the identity/order of VM items across add, remove, replace, reset, batch, and
