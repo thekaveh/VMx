@@ -25,6 +25,11 @@ export interface ComponentVMOfInit<M> {
   /** Defaults to a hinter that returns `""`. */
   modeledHinter?: (m: M) => string;
   onModelChanged?: ((m: M) => void) | null;
+  /**
+   * Compares the current model with a candidate before assignment: `true` makes
+   * the assignment silent. Defaults to `===`.
+   */
+  modelEquals?: (a: M, b: M) => boolean;
   hub: IMessageHub;
   dispatcher: IDispatcher;
   onConstruct?: (() => void) | null;
@@ -37,6 +42,7 @@ export class ComponentVMOf<M> extends ComponentVMBase {
   #model: M;
   readonly #modeledHinter: (m: M) => string;
   readonly #onModelChangedCb: ((m: M) => void) | null;
+  readonly #modelEquals: (a: M, b: M) => boolean;
   #modeledHint: string;
   /** Counts model replacements, so an outer assignment can detect a nested one (CVM-013). */
   #modelGeneration = 0;
@@ -55,6 +61,7 @@ export class ComponentVMOf<M> extends ComponentVMBase {
     this.#model = model;
     this.#modeledHinter = opts.modeledHinter ?? (() => "");
     this.#onModelChangedCb = opts.onModelChanged ?? null;
+    this.#modelEquals = opts.modelEquals ?? ((a, b) => a === b);
     this.#modeledHint = this.#modeledHinter(model);
     this.#vmType = opts.vmType ?? ViewModelType.Component;
   }
@@ -82,7 +89,7 @@ export class ComponentVMOf<M> extends ComponentVMBase {
 
   protected _setModel(value: M): void {
     if (this.status === ConstructionStatus.Disposed) return;
-    if (this.#model === value) return;
+    if (this.#modelEquals(this.#model, value)) return;
 
     // Prepare the hint first: a hinter failure propagates and changes nothing.
     // Then commit Model and ModeledHint together, so every observer sees a
@@ -134,6 +141,7 @@ export class ComponentVMOf<M> extends ComponentVMBase {
     if (o.dispatcher !== undefined) b = b[optionDispatcher](o.dispatcher);
     if (o.modeledHinter !== undefined) b = b.modeledHinter(o.modeledHinter);
     if (o.onModelChanged !== undefined) b = b.onModelChanged(o.onModelChanged);
+    if (o.modelEquals !== undefined) b = b.modelEquals(o.modelEquals);
     if (o.onConstruct !== undefined) b = b.onConstruct(o.onConstruct);
     if (o.onDestruct !== undefined) b = b.onDestruct(o.onDestruct);
     if (o.background !== undefined) b = b.background(o.background);
@@ -162,6 +170,8 @@ export interface ComponentVMOfOptions<M> {
   modeledHinter?: (m: M) => string;
   /** Optional OnModelChanged callback. */
   onModelChanged?: (m: M) => void;
+  /** Optional model equality, called as `(current, candidate)` (default: `===`). */
+  modelEquals?: (a: M, b: M) => boolean;
   /** Optional OnConstruct lifecycle callback. */
   onConstruct?: () => void;
   /** Optional OnDestruct lifecycle callback. */
@@ -184,6 +194,7 @@ interface ComponentVMOfBuilderState<M> {
   dispatcher: IDispatcher | null;
   modeledHinter: ((m: M) => string) | null;
   onModelChanged: ((m: M) => void) | null;
+  modelEquals: ((a: M, b: M) => boolean) | null;
   onConstruct: (() => void) | null;
   onDestruct: (() => void) | null;
   background: boolean;
@@ -199,6 +210,7 @@ function componentVMOfBuilderDefaults<M>(): ComponentVMOfBuilderState<M> {
     dispatcher: null,
     modeledHinter: null,
     onModelChanged: null,
+    modelEquals: null,
     onConstruct: null,
     onDestruct: null,
     background: false,
@@ -251,6 +263,10 @@ export class ComponentVMOfBuilder<M> {
     return this.#with({ onModelChanged: cb });
   }
 
+  modelEquals(fn: (a: M, b: M) => boolean): ComponentVMOfBuilder<M> {
+    return this.#with({ modelEquals: fn });
+  }
+
   onConstruct(cb: () => void): ComponentVMOfBuilder<M> {
     return this.#with({ onConstruct: cb });
   }
@@ -292,6 +308,7 @@ export class ComponentVMOfBuilder<M> {
       model,
       modeledHinter: hinter,
       onModelChanged: s.onModelChanged,
+      ...(s.modelEquals ? { modelEquals: s.modelEquals } : {}),
       hub: s.hub,
       dispatcher: s.dispatcher,
       onConstruct: s.onConstruct,
