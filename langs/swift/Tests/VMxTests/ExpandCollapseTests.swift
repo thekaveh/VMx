@@ -28,8 +28,8 @@ private final class ExpandableComposite: ComponentVMBase, Expandable, _TreeConta
         _expanded = expanded
         super.init(
             name: name,
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
     }
 

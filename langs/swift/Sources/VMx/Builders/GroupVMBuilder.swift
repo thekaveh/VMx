@@ -63,7 +63,7 @@ public struct GroupVMBuilder<Child: ComponentVMBase> {
         var c = self; c._destructOrder = order; return c
     }
     public func withNullServices() -> GroupVMBuilder<Child> {
-        services(hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+        services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
     }
 
     public func build() throws -> GroupVM<Child> {

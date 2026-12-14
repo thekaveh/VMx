@@ -13,7 +13,7 @@ private final class OwnedProbeVM: ComponentVMBase {
         super.init(
             name: "probe",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 

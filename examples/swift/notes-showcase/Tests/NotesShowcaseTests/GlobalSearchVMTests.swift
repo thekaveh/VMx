@@ -131,7 +131,7 @@ final class GlobalSearchVMTests: XCTestCase {
     private func buildVM(repo: any NoteRepository, pageSize: Int = 5) throws -> GlobalSearchVM {
         try GlobalSearchVM.builder()
             .name("global-search")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .repository(repo)
             .pageSize(pageSize)
             .build()

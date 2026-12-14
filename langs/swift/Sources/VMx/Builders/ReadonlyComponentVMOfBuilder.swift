@@ -79,7 +79,7 @@ public struct ReadonlyComponentVMOfBuilder<Model> {
     }
 
     public func withNullServices() -> ReadonlyComponentVMOfBuilder<Model> {
-        services(hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+        services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
     }
 
     public func build() throws -> ReadonlyComponentVMOf<Model> {

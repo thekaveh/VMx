@@ -28,7 +28,7 @@ private func makeNode(
             return children()
         },
         hub: hub,
-        dispatcher: ImmediateDispatcher.INSTANCE,
+        dispatcher: ImmediateDispatcher.shared,
         name: name
     )
 }
@@ -361,7 +361,7 @@ private final class TreeScreenVM: ComponentVMBase {
 
     init(root: SelectionNode, hub: MessageHubProtocol) {
         selection = TreeSelection(root: root)
-        super.init(name: "TreeScreenVM", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        super.init(name: "TreeScreenVM", hub: hub, dispatcher: ImmediateDispatcher.shared)
         own(selection.currentChanged.sink { [weak self] _ in
             self?._notifyPropertyChanged("selectedNode")
         })

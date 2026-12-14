@@ -38,7 +38,7 @@ final class ConstructWalkMembershipTests: XCTestCase {
     private func makeContainer(_ kind: String, children: [ComponentVM]) -> Container {
         if kind == "composite" {
             let composite = CompositeVM<ComponentVM>(
-                name: "p", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE,
+                name: "p", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared,
                 autoConstructOnAdd: true
             )
             for child in children { XCTAssertNoThrow(try composite.addResult(child).get()) }
@@ -51,7 +51,7 @@ final class ConstructWalkMembershipTests: XCTestCase {
             )
         }
         let group = GroupVM<ComponentVM>(
-            name: "g", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "g", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         for child in children { XCTAssertNoThrow(try group.addResult(child).get()) }
@@ -66,7 +66,7 @@ final class ConstructWalkMembershipTests: XCTestCase {
 
     private func child(
         _ name: String,
-        dispatcher: Dispatcher = ImmediateDispatcher.INSTANCE,
+        dispatcher: Dispatcher = ImmediateDispatcher.shared,
         background: Bool = false,
         failing: Bool = false,
         runs: Counter? = nil,
@@ -74,7 +74,7 @@ final class ConstructWalkMembershipTests: XCTestCase {
     ) throws -> ComponentVM {
         try ComponentVM.builder()
             .name(name)
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: dispatcher)
+            .services(hub: NullMessageHub.shared, dispatcher: dispatcher)
             .background(background)
             .onConstruct {
                 runs?.increment()

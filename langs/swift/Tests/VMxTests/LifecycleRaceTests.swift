@@ -81,9 +81,9 @@ final class LifecycleRaceTests: XCTestCase {
         let firstHub = MessageHub()
         let secondHub = MessageHub()
         let first = try ComponentVM.builder().name("first")
-            .services(hub: firstHub, dispatcher: NullDispatcher.INSTANCE).build()
+            .services(hub: firstHub, dispatcher: NullDispatcher.shared).build()
         let second = try ComponentVM.builder().name("second")
-            .services(hub: secondHub, dispatcher: NullDispatcher.INSTANCE).build()
+            .services(hub: secondHub, dispatcher: NullDispatcher.shared).build()
         let rendezvous = DispatchGroup()
         rendezvous.enter()
         rendezvous.enter()
@@ -133,7 +133,7 @@ final class LifecycleRaceTests: XCTestCase {
         var first: ComponentVM!
         var second: ComponentVM!
         first = try ComponentVM.builder().name("first")
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
             .onConstruct {
                 rendezvous.leave()
                 rendezvous.wait()
@@ -141,7 +141,7 @@ final class LifecycleRaceTests: XCTestCase {
             }
             .build()
         second = try ComponentVM.builder().name("second")
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
             .onConstruct {
                 rendezvous.leave()
                 rendezvous.wait()
@@ -187,7 +187,7 @@ final class LifecycleRaceTests: XCTestCase {
         var constructCalls = 0
         let vm = try ComponentVM.builder()
             .name("vm")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: NullDispatcher.shared)
             .onConstruct { constructCalls += 1 }
             .build()
         var statuses: [ConstructionStatus] = []
@@ -239,7 +239,7 @@ final class LifecycleRaceTests: XCTestCase {
         let hub = MessageHub()
         let vm = try ComponentVM.builder()
             .name("vm")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: NullDispatcher.shared)
             .build()
         var reentrantError: Error?
         let cancel = hub.messages
@@ -276,7 +276,7 @@ final class LifecycleRaceTests: XCTestCase {
         var cleanupOverlappedHook = false
         let vm = try ComponentVM.builder()
             .name("vm")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: NullDispatcher.shared)
             .onConstruct {
                 counterLock.lock()
                 constructCalls += 1
@@ -471,7 +471,7 @@ final class LifecycleRaceTests: XCTestCase {
         vm = ComponentVM(
             name: "life008-destruct",
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onDestruct: {
                 do {
                     try vm.destruct()

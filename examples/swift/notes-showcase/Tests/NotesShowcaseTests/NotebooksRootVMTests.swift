@@ -28,7 +28,7 @@ final class NotebooksRootVMTests: XCTestCase {
 
     private func buildVM(repo: InMemoryNoteRepository) throws -> NotebooksRootVM {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         return try NotebooksRootVM.builder()
             .name("root")
             .services(hub: hub, dispatcher: dispatcher)
@@ -163,7 +163,7 @@ final class NotebooksRootVMTests: XCTestCase {
     func testAddNotebookPublishesNotebookAddedNotificationWhenHubWired() async throws {
         let repo = makeRepo()
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let notifHub = NotificationHub()
         defer { notifHub.dispose() }
 

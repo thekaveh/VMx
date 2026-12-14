@@ -146,7 +146,7 @@ public final class FormVM<Model> {
     /// - Parameters:
     ///   - initial: The starting model value; also forms the initial snapshot.
     ///   - persister: Async closure invoked on approve. Throw on failure.
-    ///   - hub: Message hub (default: `NullMessageHub.INSTANCE`).
+    ///   - hub: Message hub (default: `NullMessageHub.shared`).
     ///   - strict: When `true`, approve is disabled while `isDirty` is false.
     ///   - snapshotter: Function that produces a snapshot copy of the model.
     ///     Defaults to identity `{ $0 }`, which is correct for value types
@@ -158,7 +158,7 @@ public final class FormVM<Model> {
     public init(
         initial: Model,
         persister: @escaping (Model) async throws -> Void,
-        hub: MessageHubProtocol = NullMessageHub.INSTANCE,
+        hub: MessageHubProtocol = NullMessageHub.shared,
         strict: Bool = false,
         snapshotter: @escaping (Model) -> Model = { $0 },
         validators: [String: (Model) -> String?] = [:],
@@ -1297,7 +1297,7 @@ extension FormVM where Model: Equatable {
     public convenience init(
         initial: Model,
         persister: @escaping (Model) async throws -> Void,
-        hub: MessageHubProtocol = NullMessageHub.INSTANCE,
+        hub: MessageHubProtocol = NullMessageHub.shared,
         strict: Bool = false,
         snapshotter: @escaping (Model) -> Model = { $0 },
         validators: [String: (Model) -> String?] = [:],

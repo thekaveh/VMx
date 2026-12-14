@@ -56,7 +56,7 @@ final class AggregateVMTests: XCTestCase {
         let hub = MessageHub()
         let a = try AggregateVM3<ComponentVM, ComponentVM, ComponentVM>.builder()
             .name("agg3")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .component1 { self.leaf("c1") }
             .component2 { self.leaf("c2") }
             .component3 { self.leaf("c3") }
@@ -125,7 +125,7 @@ final class AggregateVMTests: XCTestCase {
         let hub = MessageHub()
         let a = try AggregateVM5<ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM>.builder()
             .name("a5")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .component1 { self.leaf("c1") }
             .component2 { self.leaf("c2") }
             .component3 { self.leaf("c3") }

@@ -29,7 +29,7 @@ final class NotebookVMTests: XCTestCase {
         initiallyExpanded: Bool = false
     ) throws -> (NotebookVM, MessageHub) {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let vm = try NotebookVM.builder()
             .name("nb")
             .services(hub: hub, dispatcher: dispatcher)

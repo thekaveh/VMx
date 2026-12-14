@@ -22,7 +22,7 @@ final class HierarchicalBatchSubtreeIndexTests: XCTestCase {
             model: SubtreeModel(key: key, parentKey: parent),
             childrenFactory: factory,
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: key
         )
     }

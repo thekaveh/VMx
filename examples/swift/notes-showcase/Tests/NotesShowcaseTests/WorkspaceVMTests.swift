@@ -6,7 +6,7 @@
 //
 // Determinism strategy:
 //   • Repo delays are zero except where a test proves awaited completion.
-//   • ImmediateDispatcher.INSTANCE → scheduleForeground runs inline.
+//   • ImmediateDispatcher.shared → scheduleForeground runs inline.
 //   • `waitUntil` drains the few intentionally fire-and-forget observation Tasks
 //     by yielding until the condition holds or a retry cap is hit.
 //
@@ -590,7 +590,7 @@ final class WorkspaceVMTests: XCTestCase {
     }
 
     private func buildPolicyFixture(
-        dispatcher: Dispatcher = ImmediateDispatcher.INSTANCE
+        dispatcher: Dispatcher = ImmediateDispatcher.shared
     ) async throws -> PolicyFixture {
         let repo = CountingRepository(InMemoryNoteRepository(
             seed: SeedData.build(),

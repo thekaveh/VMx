@@ -68,12 +68,12 @@ public struct ComponentVMBuilder {
         return copy
     }
 
-    /// Convenience wither wiring `NullMessageHub.INSTANCE` +
-    /// `NullDispatcher.INSTANCE`. Mirrors `withNullServices` in TS /
+    /// Convenience wither wiring `NullMessageHub.shared` +
+    /// `NullDispatcher.shared`. Mirrors `withNullServices` in TS /
     /// `with_null_services` in Python / `WithNullServices` in C# per
     /// ADR-0035.
     public func withNullServices() -> ComponentVMBuilder {
-        services(hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+        services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
     }
 
     public func build() throws -> ComponentVM {

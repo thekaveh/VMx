@@ -41,7 +41,7 @@ private final class ExpandableHierNode: HierarchicalVM<HierModel, ExpandableHier
             model: HierModel(value: "m"),
             childrenFactory: { _ in children },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 
@@ -67,7 +67,7 @@ private final class SearchHierNode: HierarchicalVM<HierModel, SearchHierNode>, E
             model: HierModel(value: value),
             childrenFactory: childrenFactory,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 
@@ -183,7 +183,7 @@ final class HierarchicalCompositionTests: XCTestCase {
             model: HierModel(value: "root"),
             childrenFactory: { _ in [] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
 
         // Reference holder so @escaping closures can mutate the selected node
@@ -197,7 +197,7 @@ final class HierarchicalCompositionTests: XCTestCase {
                     model: HierModel(value: "created"),
                     childrenFactory: { _ in [] },
                     hub: hub,
-                    dispatcher: ImmediateDispatcher.INSTANCE
+                    dispatcher: ImmediateDispatcher.shared
                 )
                 root.addChild(child)
                 currentHolder.value = child

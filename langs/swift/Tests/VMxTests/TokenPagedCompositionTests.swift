@@ -19,8 +19,8 @@ private final class Col075Child: ComponentVMBase {
     init(_ name: String, constructError: Col075Error? = nil, destructError: Col075Error? = nil) {
         super.init(
             name: name,
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
             onConstruct: { if let constructError { throw constructError } },
             onDestruct: { if let destructError { throw destructError } }
         )

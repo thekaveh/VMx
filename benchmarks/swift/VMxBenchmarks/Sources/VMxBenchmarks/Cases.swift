@@ -48,7 +48,7 @@ private func release(_ subscriptions: [AnyCancellable], _ hub: MessageHub) {
 func component(_ name: String, _ hub: MessageHub, _ model: Int) throws -> ComponentVMOf<Int> {
     try ComponentVMOf<Int>.builder()
         .name(name)
-        .services(hub: hub, dispatcher: NullDispatcher.INSTANCE)
+        .services(hub: hub, dispatcher: NullDispatcher.shared)
         .model(model)
         .build()
 }
@@ -292,7 +292,7 @@ private func benchNode(_ model: Int, _ name: String, _ hub: MessageHub) -> Bench
         model: model,
         childrenFactory: { _ in [] },
         hub: hub,
-        dispatcher: NullDispatcher.INSTANCE,
+        dispatcher: NullDispatcher.shared,
         name: name
     )
 }
@@ -404,7 +404,7 @@ private final class Army {
         self.hub = hub
         subscriptions = subscribe(hub, 1)
         army = try CompositeVM<ComponentVMOf<Int>>.create(CompositeVMOptions(
-            name: "army", hub: hub, dispatcher: NullDispatcher.INSTANCE, children: { [] }))
+            name: "army", hub: hub, dispatcher: NullDispatcher.shared, children: { [] }))
         try army.construct()
         hubs = (0..<children).map { _ in MessageHub() }
         members = try hubs.enumerated().map { index, childHub in
@@ -663,7 +663,7 @@ private enum RtsRow {
 private func rowComponent<Row: Equatable>(_ name: String, _ hub: MessageHub, _ row: Row) throws -> ComponentVMOf<Row> {
     try ComponentVMOf<Row>.builder()
         .name(name)
-        .services(hub: hub, dispatcher: NullDispatcher.INSTANCE)
+        .services(hub: hub, dispatcher: NullDispatcher.shared)
         .model(row)
         .build()
 }

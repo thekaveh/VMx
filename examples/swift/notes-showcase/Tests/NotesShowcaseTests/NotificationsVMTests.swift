@@ -61,7 +61,7 @@ final class NotificationsVMTests: XCTestCase {
 
     private func build(cap: Int = 5, lifespan: TimeInterval = 5) throws -> Fixture {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let notifHub = NotificationHub()
         let scheduler = VirtualTimeScheduler()
         let vm = try NotificationsVM.builder()

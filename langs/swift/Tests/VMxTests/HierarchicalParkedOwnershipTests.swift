@@ -14,7 +14,7 @@ final class HierarchicalParkedOwnershipTests: XCTestCase {
             model: ParkedModel(key: key, parentKey: parent),
             childrenFactory: { _ in [] },
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: key
         )
     }

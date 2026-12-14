@@ -34,7 +34,7 @@ final class GroupRemovalDuringForeignAddTests: XCTestCase {
     private func child(_ name: String) throws -> ComponentVM {
         try ComponentVM.builder()
             .name(name)
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
             .build()
     }
 
@@ -51,7 +51,7 @@ final class GroupRemovalDuringForeignAddTests: XCTestCase {
         line: UInt = #line
     ) throws -> GroupVM<ComponentVM> {
         let group = GroupVM<ComponentVM>(
-            name: "group", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            name: "group", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
         try group.addResult(child("existing")).get()
         try group.addResult(child("other")).get()
 
@@ -112,7 +112,7 @@ final class GroupRemovalDuringForeignAddTests: XCTestCase {
 
     func testRemoveDuringAnAddOnTheSameThreadIsRefusedWithoutAWait() throws {
         let group = GroupVM<ComponentVM>(
-            name: "group", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            name: "group", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
         let existing = try child("existing")
         try group.addResult(existing).get()
         let result = SharedValue<Bool?>(nil)
@@ -125,7 +125,7 @@ final class GroupRemovalDuringForeignAddTests: XCTestCase {
         Thread.detachNewThread {
             _ = group.addResult(try! ComponentVM.builder()
                 .name("c1")
-                .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+                .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
                 .build())
             done.signal()
         }

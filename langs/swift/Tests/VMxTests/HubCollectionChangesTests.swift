@@ -45,7 +45,7 @@ final class HubCollectionChangesTests: XCTestCase {
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private func child(_ hub: MessageHub, _ name: String) -> ComponentVM {
-        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
     }
 
     private func composite(
@@ -55,7 +55,7 @@ final class HubCollectionChangesTests: XCTestCase {
         CompositeVM<ComponentVMBase>(
             name: name,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 
@@ -66,7 +66,7 @@ final class HubCollectionChangesTests: XCTestCase {
         GroupVM<ComponentVMBase>(
             name: name,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 
@@ -291,14 +291,14 @@ final class HubCollectionChangesTests: XCTestCase {
         let failing = ComponentVM(
             name: "failing",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onConstruct: { throw HubCollectionTestError.constructFailed }
         )
         source.add(failing)
         let destination = CompositeVM<ComponentVMBase>(
             name: "destination",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         try destination.construct()

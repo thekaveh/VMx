@@ -39,7 +39,7 @@ final class OwnershipGateWaitCycleTests: XCTestCase {
     private func child(_ name: String, onConstruct: (() throws -> Void)? = nil) throws -> ComponentVM {
         var builder = ComponentVM.builder()
             .name(name)
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
         if let onConstruct { builder = builder.onConstruct(onConstruct) }
         return try builder.build()
     }
@@ -47,8 +47,8 @@ final class OwnershipGateWaitCycleTests: XCTestCase {
     private func group<Child: ComponentVMBase>(_ name: String, construct: Bool = true) throws -> GroupVM<Child> {
         let group = GroupVM<Child>(
             name: name,
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         if construct { try group.construct() }
@@ -302,8 +302,8 @@ final class OwnershipGateWaitCycleTests: XCTestCase {
         let innerRef = SharedValue<GroupVM<ComponentVM>?>(nil)
         let inner = GroupVM<ComponentVM>(
             name: "inner",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: ImmediateDispatcher.shared,
             onConstruct: {
                 guard firstRun.value else { return }
                 firstRun.value = false

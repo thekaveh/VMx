@@ -38,13 +38,13 @@ final class MembershipWaitStaleEdgeTests: XCTestCase {
     private func child(_ name: String) throws -> ComponentVM {
         try ComponentVM.builder()
             .name(name)
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
             .build()
     }
 
     private func composite(_ name: String) -> CompositeVM<ComponentVM> {
         CompositeVM<ComponentVM>(
-            name: name, hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            name: name, hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
     }
 
     /// The operations the tests need from a composite or a group.
@@ -58,7 +58,7 @@ final class MembershipWaitStaleEdgeTests: XCTestCase {
     private func container(_ name: String, group: Bool) -> Container {
         if group {
             let g = GroupVM<ComponentVM>(
-                name: name, hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+                name: name, hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
             return Container(vm: g, add: g.addResult, dispose: g.dispose, changes: g.collectionChanged)
         }
         let c = composite(name)
@@ -118,7 +118,7 @@ final class MembershipWaitStaleEdgeTests: XCTestCase {
             threadB.value = ThreadWaitGraph.currentThread
             _ = y.add(try! ComponentVM.builder()
                 .name("e")
-                .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+                .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
                 .build())
             x.dispose()
             bDone.signal()

@@ -61,7 +61,7 @@ final class HierarchicalMutationTests: XCTestCase {
             model: MyModel(value: "m"),
             childrenFactory: { _ in children },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: name
         )
     }

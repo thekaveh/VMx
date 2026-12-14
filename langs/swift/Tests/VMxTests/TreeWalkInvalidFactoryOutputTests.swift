@@ -17,7 +17,7 @@ final class TreeWalkInvalidFactoryOutputTests: XCTestCase {
             model: model,
             childrenFactory: { _ in [] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 
@@ -50,14 +50,14 @@ final class TreeWalkInvalidFactoryOutputTests: XCTestCase {
                 return snapshot
             },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: "b"
         )
         let root = WalkNode(
             model: "root",
             childrenFactory: { _ in [a, b] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: "root"
         )
         XCTAssertEqual(root.children.count, 2)
@@ -95,7 +95,7 @@ final class TreeWalkInvalidFactoryOutputTests: XCTestCase {
                 return snapshot
             },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
 
         assertInvalidFactoryOutput(try walk(root), "walk")
@@ -126,7 +126,7 @@ final class TreeWalkInvalidFactoryOutputTests: XCTestCase {
             model: "hierarchy",
             childrenFactory: { _ in [dup, dup] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         let composite = try CompositeVM<ComponentVMBase>.builder()
             .name("composite").withNullServices()

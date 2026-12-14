@@ -38,7 +38,7 @@ final class ForeignDisposePopulationTests: XCTestCase {
         hook: @escaping () -> Void
     ) throws -> Container {
         let child = try ComponentVM.builder()
-            .name("child").services(hub: hub, dispatcher: NullDispatcher.INSTANCE).build()
+            .name("child").services(hub: hub, dispatcher: NullDispatcher.shared).build()
         let children: () -> [ComponentVM] = {
             factoryCalls.increment()
             return withChild ? [child] : []
@@ -46,13 +46,13 @@ final class ForeignDisposePopulationTests: XCTestCase {
         switch kind {
         case "composite":
             let vm = CompositeVM<ComponentVM>(
-                name: kind, hub: hub, dispatcher: NullDispatcher.INSTANCE,
+                name: kind, hub: hub, dispatcher: NullDispatcher.shared,
                 childrenFactory: children, onConstruct: hook
             )
             return Container(vm: vm, count: { vm.count })
         case "compositeOf":
             let vm = CompositeVMOf<Int, ComponentVM>(
-                name: kind, hub: hub, dispatcher: NullDispatcher.INSTANCE,
+                name: kind, hub: hub, dispatcher: NullDispatcher.shared,
                 childrenModels: {
                     factoryCalls.increment()
                     return withChild ? [1] : []
@@ -63,7 +63,7 @@ final class ForeignDisposePopulationTests: XCTestCase {
             return Container(vm: vm, count: { vm.count })
         default:
             let vm = GroupVM<ComponentVM>(
-                name: kind, hub: hub, dispatcher: NullDispatcher.INSTANCE,
+                name: kind, hub: hub, dispatcher: NullDispatcher.shared,
                 childrenFactory: children, onConstruct: hook
             )
             return Container(vm: vm, count: { vm.count })
@@ -127,17 +127,17 @@ final class ForeignDisposePopulationTests: XCTestCase {
         for kind in ["composite", "group"] {
             let hub = MessageHub()
             let child = try ComponentVM.builder()
-                .name("child").services(hub: hub, dispatcher: NullDispatcher.INSTANCE).build()
+                .name("child").services(hub: hub, dispatcher: NullDispatcher.shared).build()
             let result: Result<Void, ContainerOwnershipError>
             if kind == "composite" {
                 let composite = CompositeVM<ComponentVM>(
-                    name: kind, hub: hub, dispatcher: NullDispatcher.INSTANCE
+                    name: kind, hub: hub, dispatcher: NullDispatcher.shared
                 )
                 composite.dispose()
                 result = composite.addResult(child)
             } else {
                 let group = GroupVM<ComponentVM>(
-                    name: kind, hub: hub, dispatcher: NullDispatcher.INSTANCE
+                    name: kind, hub: hub, dispatcher: NullDispatcher.shared
                 )
                 group.dispose()
                 result = group.addResult(child)

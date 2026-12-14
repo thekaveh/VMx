@@ -79,12 +79,12 @@ final class DeferredDisposeHandoffTests: XCTestCase {
     }
 
     private func makeGroup() -> HandoffGroup {
-        HandoffGroup(name: "group", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+        HandoffGroup(name: "group", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
     }
 
     private func makeComposite(onCurrentChanged: ((ComponentVM?) -> Void)? = nil) -> HandoffComposite {
         HandoffComposite(
-            name: "composite", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "composite", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared,
             onCurrentChanged: onCurrentChanged
         )
     }

@@ -84,7 +84,7 @@ public struct CompositeVMOfBuilder<Model, VM: ComponentVMBase> {
         var c = self; c._destructOrder = order; return c
     }
     public func withNullServices() -> CompositeVMOfBuilder<Model, VM> {
-        services(hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+        services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
     }
 
     public func build() throws -> CompositeVMOf<Model, VM> {

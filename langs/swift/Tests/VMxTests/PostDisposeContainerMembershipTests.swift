@@ -11,7 +11,7 @@ final class PostDisposeContainerMembershipTests: XCTestCase {
 
     private func disposedComposite() throws -> (CompositeVM<ComponentVM>, ComponentVM, ComponentVM) {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let a = try ComponentVM.builder().name("a").services(hub: hub, dispatcher: dispatcher).build()
         let b = try ComponentVM.builder().name("b").services(hub: hub, dispatcher: dispatcher).build()
         let composite = try CompositeVM<ComponentVM>.builder()
@@ -25,7 +25,7 @@ final class PostDisposeContainerMembershipTests: XCTestCase {
 
     private func extra() throws -> ComponentVM {
         try ComponentVM.builder()
-            .name("x").services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("x").services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared).build()
     }
 
     func testDisposedCompositeSelectionOfAMemberOrNilIsInert() throws {
@@ -87,7 +87,7 @@ final class PostDisposeContainerMembershipTests: XCTestCase {
 
     func testDisposedGroupRefusesAddAndIgnoresRemoveAndClear() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let a = try ComponentVM.builder().name("a").services(hub: hub, dispatcher: dispatcher).build()
         let group = try GroupVM<ComponentVM>.builder()
             .name("g").services(hub: hub, dispatcher: dispatcher)
@@ -105,7 +105,7 @@ final class PostDisposeContainerMembershipTests: XCTestCase {
 
     func testDisposedGroupRefusesInsertReplaceAndMoveAndIgnoresRemoveAt() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let a = try ComponentVM.builder().name("a").services(hub: hub, dispatcher: dispatcher).build()
         let b = try ComponentVM.builder().name("b").services(hub: hub, dispatcher: dispatcher).build()
         let group = try GroupVM<ComponentVM>.builder()

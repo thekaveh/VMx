@@ -39,7 +39,7 @@ private struct Container {
 
     static func composite(_ name: String) -> Container {
         let vm = CompositeVM<ComponentVM>(
-            name: name, hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            name: name, hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
         return Container(
             vm: vm,
             addResult: vm.addResult,
@@ -50,7 +50,7 @@ private struct Container {
 
     static func group(_ name: String) -> Container {
         let vm = GroupVM<ComponentVM>(
-            name: name, hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            name: name, hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
         return Container(
             vm: vm,
             addResult: vm.addResult,
@@ -72,7 +72,7 @@ final class ContainerDisposalWaitCycleTests: XCTestCase {
     private func child(_ name: String) throws -> ComponentVM {
         try ComponentVM.builder()
             .name(name)
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
             .build()
     }
 
@@ -123,7 +123,7 @@ final class ContainerDisposalWaitCycleTests: XCTestCase {
             threadB.value = ThreadWaitGraph.currentThread
             _ = y.addResult(try! ComponentVM.builder()
                 .name("e")
-                .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+                .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
                 .build())
             bDone.signal()
         }

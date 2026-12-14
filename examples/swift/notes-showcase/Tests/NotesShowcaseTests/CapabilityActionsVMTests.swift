@@ -55,7 +55,7 @@ final class CapabilityActionsVMTests: XCTestCase {
 
     private func buildCaps(getter: @escaping () -> AnyObject?) throws -> CapabilityActionsVM {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let vm = try CapabilityActionsVM.builder()
             .name("caps")
             .services(hub: hub, dispatcher: dispatcher)
@@ -67,7 +67,7 @@ final class CapabilityActionsVMTests: XCTestCase {
 
     private func sampleNotebook() throws -> NotebookVM {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let vm = try NotebookVM.builder()
             .name("nb")
             .services(hub: hub, dispatcher: dispatcher)
@@ -79,7 +79,7 @@ final class CapabilityActionsVMTests: XCTestCase {
 
     private func sampleNote() throws -> NoteVM {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let model = NoteModel(
             id: "n-1", notebookId: "nb-1", title: "T",
             tags: [], body: "", starred: false,
@@ -103,7 +103,7 @@ final class CapabilityActionsVMTests: XCTestCase {
         onDelete: ((NoteVM) -> Void)? = nil
     ) throws -> NoteVM {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let model = NoteModel(
             id: "n-cap", notebookId: "nb-cap", title: "T",
             tags: [], body: "", starred: false,
@@ -163,7 +163,7 @@ final class CapabilityActionsVMTests: XCTestCase {
 
     func testAddNoteCommandDelegatesToHostPredicateAndAction() async throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         var canAdd = false
         var calls = 0
         let caps = try CapabilityActionsVM.builder()

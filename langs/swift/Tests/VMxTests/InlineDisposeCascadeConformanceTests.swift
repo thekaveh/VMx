@@ -31,7 +31,7 @@ private final class CascadeProbe: ComponentVM {
     }
 
     init(_ name: String, hub: MessageHubProtocol) {
-        super.init(name: name, hub: hub, dispatcher: NullDispatcher.INSTANCE)
+        super.init(name: name, hub: hub, dispatcher: NullDispatcher.shared)
     }
 
     override func _onDispose() {
@@ -107,14 +107,14 @@ final class InlineDisposeCascadeConformanceTests: XCTestCase {
         switch kind {
         case "composite":
             let vm = CompositeVM<CascadeProbe>(
-                name: "box", hub: hub, dispatcher: NullDispatcher.INSTANCE,
+                name: "box", hub: hub, dispatcher: NullDispatcher.shared,
                 onConstruct: { hooks += 1 }, onDestruct: { hooks += 1 })
             let c1 = CascadeProbe("c1", hub: hub)
             vm.add(c1)
             return Box(vm: vm, hookCalls: { hooks }, factoryCalls: { 0 }, child: { c1 })
         case "group":
             let vm = GroupVM<CascadeProbe>(
-                name: "box", hub: hub, dispatcher: NullDispatcher.INSTANCE,
+                name: "box", hub: hub, dispatcher: NullDispatcher.shared,
                 onConstruct: { hooks += 1 }, onDestruct: { hooks += 1 })
             let c1 = CascadeProbe("c1", hub: hub)
             vm.add(c1)
@@ -122,7 +122,7 @@ final class InlineDisposeCascadeConformanceTests: XCTestCase {
         default:
             var factoryCalls = 0
             let vm = CountingAggregate(
-                name: "box", hub: hub, dispatcher: NullDispatcher.INSTANCE,
+                name: "box", hub: hub, dispatcher: NullDispatcher.shared,
                 factory1: {
                     factoryCalls += 1
                     return CascadeProbe("c1", hub: hub)
@@ -221,7 +221,7 @@ final class InlineDisposeCascadeConformanceTests: XCTestCase {
         let hub = MessageHub()
         var hookCalls = 0
         let leaf = ComponentVM(
-            name: "leaf", hub: hub, dispatcher: NullDispatcher.INSTANCE,
+            name: "leaf", hub: hub, dispatcher: NullDispatcher.shared,
             onConstruct: { hookCalls += 1 })
         let member = leaf.ownMember(CascadeProbe("member", hub: hub))
         let recorder = StatusRecorder(hub)

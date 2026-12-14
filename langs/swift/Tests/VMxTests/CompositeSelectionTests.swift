@@ -19,7 +19,7 @@ private final class DestructAfterStatusRead: ComponentVM {
     private var armed = false
 
     init(_ name: String) {
-        super.init(name: name, hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+        super.init(name: name, hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
     }
 
     func arm() { lock.withLock { armed = true } }
@@ -156,11 +156,11 @@ final class CompositeSelectionTests: XCTestCase {
         let dispatcher = ManualDispatcher()
         let vm = try ComponentVM.builder()
             .name("vm")
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: dispatcher)
+            .services(hub: NullMessageHub.shared, dispatcher: dispatcher)
             .build()
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("c")
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: dispatcher)
+            .services(hub: NullMessageHub.shared, dispatcher: dispatcher)
             .asyncSelection(true)
             .children { [vm] }
             .build()

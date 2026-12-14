@@ -12,8 +12,10 @@
 /// Null-object implementation of `DialogService`. Suitable as a default
 /// injection target when no real host UI is available (tests, previews, CLI).
 public final class NullDialogService: DialogService, Sendable {
-    /// Shared singleton instance. The service is stateless.
-    public static let INSTANCE = NullDialogService()
+    /// The shared instance (ADR-0348). The service is stateless.
+    public static let shared = NullDialogService()
+    @available(*, deprecated, renamed: "shared")
+    public static let INSTANCE = shared
 
     public init() {}
 

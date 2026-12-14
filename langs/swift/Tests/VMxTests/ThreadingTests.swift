@@ -46,7 +46,7 @@ final class ThreadingTests: XCTestCase {
         let vm = try ComponentVMOf<String>.builder()
             .name("v")
             .model("m1")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
 
         var received: [String] = []
@@ -145,11 +145,11 @@ final class ThreadingTests: XCTestCase {
 
         let child = try ComponentVM.builder()
             .name("c")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .build()
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("comp")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .children { [] }
             .build()
         try composite.construct()

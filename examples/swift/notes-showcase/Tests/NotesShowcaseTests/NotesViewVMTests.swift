@@ -34,7 +34,7 @@ private func buildVM(
     pageSize: Int = 5
 ) throws -> NotesViewVM {
     let hub = MessageHub()
-    let dispatcher = ImmediateDispatcher.INSTANCE
+    let dispatcher = ImmediateDispatcher.shared
     return try NotesViewVM.builder()
         .name("notes")
         .services(hub: hub, dispatcher: dispatcher)
@@ -596,7 +596,7 @@ final class NotesViewVMTests: XCTestCase {
     func testDirectDispose_releasesLiveNoteChildrenAndBindingState() async throws {
         let vm = try NotesViewVM.builder()
             .name("notes")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .repository(makeRepo(loadNotesDelay: 0))
             .build()
         try vm.construct()
@@ -615,7 +615,7 @@ final class NotesViewVMTests: XCTestCase {
         let repo = makeRepo(loadNotesDelay: 0)
         let vm = try GlobalSearchVM.builder()
             .name("global-search")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .repository(repo)
             .pageSize(2)
             .build()
@@ -641,7 +641,7 @@ final class NotesViewVMTests: XCTestCase {
         let repo = makeRepo(loadNotesDelay: 0)
         let vm = try GlobalSearchVM.builder()
             .name("global-search")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .repository(repo)
             .pageSize(1)
             .build()
