@@ -1166,3 +1166,5 @@ v3.30.0 also lets a writable modeled leaf take an optional model equality, `equa
 v3.30.0 also adds `SetExpanded(value)` to `ExpandableState` in every flavor, which sets the expansion from a Boolean and behaves as `Expand()` or `Collapse()` (ADR-0339, `EXP-010`).
 
 v3.30.0 also lets the list hooks of `@thekaveh/vmx-react` render at most once per animation frame with `{ schedule: "frame" }` (ADR-0340, #1662). No conformance ID is added.
+
+v3.30.0 also records that `@thekaveh/vmx-react` binds hub-less state with `useObservableState` and accepts `null` sources (ADR-0341, #1663). No conformance ID is added.
