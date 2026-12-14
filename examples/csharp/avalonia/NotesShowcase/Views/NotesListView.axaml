@@ -4,7 +4,7 @@
              x:Class="NotesShowcase.Views.NotesListView"
              x:DataType="vm:NotesViewVM">
 
-    <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="12">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="12">
         <!-- Search input (row 0) -->
         <TextBox Grid.Row="0"
                  x:Name="SearchInput"
@@ -20,8 +20,15 @@
                   IsChecked="{Binding ShowStarredOnly, Mode=TwoWay}"
                   Margin="0,0,0,8" />
 
-        <!-- Notes list (row 2) -->
-        <ListBox Grid.Row="2"
+        <!-- Notes load status (row 2): loading or failure text; hidden when empty -->
+        <TextBlock Grid.Row="2"
+                   Text="{Binding NotesStatusText}"
+                   IsVisible="{Binding NotesStatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   Foreground="{StaticResource TextBrush}"
+                   Margin="0,0,0,8" />
+
+        <!-- Notes list (row 3) -->
+        <ListBox Grid.Row="3"
                  x:Name="NotesList"
                  AutomationProperties.Name="Notes"
                  ItemsSource="{Binding VisibleItems}"
@@ -40,8 +47,8 @@
             </ListBox.ItemTemplate>
         </ListBox>
 
-        <!-- Pagination strip (row 3) -->
-        <StackPanel Grid.Row="3"
+        <!-- Pagination strip (row 4) -->
+        <StackPanel Grid.Row="4"
                     Orientation="Horizontal"
                     HorizontalAlignment="Center"
                     Spacing="6"

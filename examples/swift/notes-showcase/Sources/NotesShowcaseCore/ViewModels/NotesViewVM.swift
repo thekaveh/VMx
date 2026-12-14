@@ -27,6 +27,17 @@ private final class WeakBox<T: AnyObject> {
     init() {}
 }
 
+// MARK: - NotebookNotes
+
+/// The notes of one notebook, as the notes load resource delivers them.
+public struct NotebookNotes: Sendable {
+    public let notebookId: String
+    public let notes: [NoteModel]
+    /// Numbers the load that produced this value. A bind installs each load
+    /// once, even when two binds resume on the same completed load.
+    let loadSequence: UInt64
+}
+
 // MARK: - NotesViewVM
 
 /// VM for the centre pane: paged, searchable, filterable list of notes.
@@ -52,15 +63,19 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
     private let _search: SearchableState<NoteVM>
     private let _filteredState: CurrentValueSubject<[NoteVM], Never>
     private let _pageLabelState: CurrentValueSubject<String, Never>
+    private let _notesLoad: AsyncResourceVM<NotebookNotes>
 
     private var _showStarredOnly: Bool = false
     private var _currentNotebookIsReadonly: Bool = false
     private var _filter: ((NoteVM) -> Bool)?
 
-    /// Handle for the current in-flight `bindTo` fetch.
-    /// Cancelled by a superseding `bindTo` call or by `_onDispose`.
-    private var _activeFetchTask: Task<[NoteModel]?, Never>?
-    private var _fetchGeneration: UInt64 = 0
+    /// The notebook the latest `bindTo` asked for. The load's loader reads it
+    /// when a load starts, and a bind commits only notes for it.
+    private var _requestedNotebookId: String?
+    /// Counts the loads the resource starts.
+    private var _loadSequence: UInt64 = 0
+    /// The load whose notes are installed; a bind skips a value already installed.
+    private var _appliedLoadSequence: UInt64 = 0
 
 
     // MARK: - Commands
@@ -236,11 +251,35 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
             _pageLabelState.eraseToAnyPublisher()
         ) { $0 }
 
+        // The notes load (spec ch. 23). Its loader reads the requested id on the
+        // foreground when a load starts; `owner` is filled after `super.init`.
+        _notesLoad = AsyncResourceVM<NotebookNotes>(
+            name: "\(name):notes-load",
+            loader: { [owner, repo] in
+                guard let vm = owner.value else { throw CancellationError() }
+                let request = await vm.runOnForeground { () -> (notebookId: String, loadSequence: UInt64)? in
+                    guard let notebookId = vm._requestedNotebookId else { return nil }
+                    vm._loadSequence &+= 1
+                    return (notebookId, vm._loadSequence)
+                }
+                guard let request else { throw CancellationError() }
+                let notes = try await repo.loadNotes(notebookId: request.notebookId)
+                return NotebookNotes(
+                    notebookId: request.notebookId,
+                    notes: notes,
+                    loadSequence: request.loadSequence
+                )
+            },
+            hub: hub,
+            dispatcher: dispatcher
+        )
+
         super.init(name: name, hint: hint, hub: hub, dispatcher: dispatcher)
 
         owner.value = self
-        // The inner composite is a member: disposal cascades to the notes.
+        // The inner composite and the notes load are members: disposal cascades to them.
         ownMember(_inner)
+        ownMember(_notesLoad)
         own { [view = _view] in view.dispose() }
         own { [paged = _paged] in paged.dispose() }
         own { [search = _search] in search.dispose() }
@@ -271,6 +310,16 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
             self?._notifyPropertyChanged("current")
         })
 
+        // The load's state drives the notes status and its text. The change is
+        // republished on the foreground, as the bind's commit is.
+        own(_notesLoad.propertyChanged.sink { [weak self] propName in
+            guard propName == "state", let self else { return }
+            self.dispatcher.scheduleForeground { [weak self] in
+                self?._notifyPropertyChanged("notesLoadStatus")
+                self?._notifyPropertyChanged("notesStatusText")
+            }
+        })
+
         // Each debounced search term re-runs the view.
         own(_search.filtered.sink { [weak self] _ in
             self?.refreshView()
@@ -279,37 +328,41 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
 
     // MARK: - Public async operations
 
-    /// Cancels any in-flight fetch, loads notes for `notebookId`, and replaces
-    /// the inner items on the foreground dispatcher.
+    /// Binds the notes list to `notebookId`. The notes load (spec ch. 23) starts
+    /// a load that supersedes any earlier one, and the notes are installed only
+    /// if they are for the latest request. A failed load leaves the previous
+    /// notes in place and sets `notesLoadStatus` to `.error`.
     ///
     /// With `ImmediateDispatcher` (used in tests) the foreground marshal runs
     /// inline, so `await bindTo(notebookId:)` returns only after `replaceItems`
     /// has finished — same deterministic guarantee as C#'s `ImmediateScheduler`.
     public func bindTo(notebookId: String) async {
-        let repo = _repo
-        let task = Task { () -> [NoteModel]? in
-            do {
-                let notes = try await repo.loadNotes(notebookId: notebookId)
-                return Task.isCancelled ? nil : notes
-            } catch {
-                return nil
-            }
+        await runOnForeground { [weak self] in
+            self?._requestedNotebookId = notebookId
         }
-        let generation = await runOnForeground { [weak self] in
-            guard let self else { return UInt64.max }
-            self._activeFetchTask?.cancel()
-            self._fetchGeneration &+= 1
-            self._activeFetchTask = task
-            return self._fetchGeneration
-        }
-        guard let notes = await task.value else { return }
+        await _notesLoad.refresh()
         await runOnForeground { [weak self] in
             guard let self,
-                  self.status != .disposed,
-                  self._fetchGeneration == generation,
-                  !task.isCancelled else { return }
-            self.boundNotebookId = notebookId
-            self.replaceItems(notes)
+                  self.status == .constructed,
+                  case let .ready(loaded) = self._notesLoad.state,
+                  loaded.notebookId == self._requestedNotebookId,
+                  loaded.loadSequence != self._appliedLoadSequence else { return }
+            self._appliedLoadSequence = loaded.loadSequence
+            self.boundNotebookId = loaded.notebookId
+            self.replaceItems(loaded.notes)
+        }
+    }
+
+    /// Load status of the notes for the notebook last requested (spec ch. 23).
+    public var notesLoadStatus: AsyncResourceStatus { _notesLoad.state.status }
+
+    /// Status line for the notes list: "Loading notes…" while a load runs,
+    /// "Could not load notes." after a failed load, and empty otherwise.
+    public var notesStatusText: String {
+        switch notesLoadStatus {
+        case .loading: "Loading notes…"
+        case .error: "Could not load notes."
+        case .idle, .ready: ""
         }
     }
 
@@ -459,6 +512,7 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
     }
 
     public override func _onDestruct() throws {
+        _notesLoad.cancel()
         releaseNotes()
         boundNotebookId = nil
         try _transitionChildren([_inner], construct: false) { try super._onDestruct() }
@@ -474,8 +528,6 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
     }
 
     public override func _onDispose() {
-        _activeFetchTask?.cancel()
-        _activeFetchTask = nil
         boundNotebookId = nil
         super._onDispose()
     }

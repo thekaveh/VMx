@@ -5,6 +5,7 @@ using VMx.Dialogs;
 using VMx.Lifecycle;
 using VMx.Notifications;
 using VMx.Services;
+using VMx.State;
 using Xunit;
 
 namespace NotesShowcase.Tests.ViewModels;
@@ -797,8 +798,8 @@ public sealed class WorkspaceVMTests
     [Fact]
     public async Task A_failed_notebook_bind_does_not_pin_the_selection()
     {
-        // failure recovery: a throwing bind must clear _requestedNotebookId so the
-        // notebook stays selectable, and the fault must be observed.
+        // A failed load ends in the notes view's Error state and does not pin the
+        // requested notebook: reselecting it loads it again.
         var repo = new FailingLoadRepository(
             new InMemoryNoteRepository(
                 SeedData.Build(),
@@ -813,12 +814,14 @@ public sealed class WorkspaceVMTests
         {
             var personal = ws.NotebooksRoot.Roots.First(nb => nb.Model.Id == "nb-personal");
             ws.NotebooksRoot.Current = personal;
-            await TestWait.WaitUntilAsync(() => repo.FailedLoads >= 1);
+            await TestWait.WaitUntilAsync(() => ws.NotesView.NotesLoadStatus == AsyncResourceStatus.Error);
+            Assert.Equal(AsyncResourceStatus.Error, ws.NotesView.NotesLoadStatus);
+            Assert.Equal("Could not load notes.", ws.NotesView.NotesStatusText);
             Assert.Equal(1, repo.FailedLoads);
             Assert.NotEqual("nb-personal", ws.NotesView.BoundNotebookId);
 
             // Re-selecting after a failure must retry (the requested id was
-            // cleared). Bounce through another notebook so Current changes.
+            // released). Bounce through another notebook so Current changes.
             ws.NotebooksRoot.Current = ws.NotebooksRoot.Roots.First(nb => nb.Model.Id == "nb-work");
             await TestWait.WaitUntilAsync(() => ws.NotesView.BoundNotebookId == "nb-work");
             ws.NotebooksRoot.Current = personal;

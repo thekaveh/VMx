@@ -182,6 +182,9 @@ examples/
 1. **Notebook selection.** Tree `current` change triggers
    `NotesViewVM.bindTo(notebook)`, which awaits a ~150 ms simulated
    notes-for-notebook fetch (via `reconstruct()`).
+1. **Notes load status.** While the selected notebook's notes load, the notes list
+   shows a loading text; if the load fails it shows an error text and the notebook
+   stays selectable. A later selection of the same notebook loads it again.
 1. **Notes display.** `NotesViewVM` filters by selected notebook, applies the
    `SearchableState` debounced 150 ms note-search predicate (title, body or
    tag), applies the

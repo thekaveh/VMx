@@ -66,7 +66,7 @@ private actor ControlledLoadRepository: NoteRepository {
     }
 
     func loadNotes(notebookId: String) async throws -> [NoteModel] {
-        if notebookId == "nb-reviews" {
+        if notebookId == "nb-reviews" && !firstLoadStarted {
             firstLoadStarted = true
             let waiters = startWaiters
             startWaiters.removeAll()
@@ -96,6 +96,42 @@ private actor ControlledLoadRepository: NoteRepository {
         notes: [NoteModel],
         path: String
     ) async throws { fatalError("not used") }
+}
+
+/// Loads every notebook from the in-memory seed, except that loading
+/// `failingNotebookId` throws.
+private struct LoadFailingRepository: NoteRepository {
+    private struct LoadFailure: Error {}
+    private let inner = makeRepo()
+    let failingNotebookId: String
+
+    func loadAll() async throws -> (notebooks: [NotebookModel], notes: [NoteModel]) {
+        try await inner.loadAll()
+    }
+
+    func loadNotes(notebookId: String) async throws -> [NoteModel] {
+        if notebookId == failingNotebookId { throw LoadFailure() }
+        return try await inner.loadNotes(notebookId: notebookId)
+    }
+
+    func searchNotes(
+        term: String,
+        token: String?,
+        pageSize: Int
+    ) async throws -> (items: [NoteModel], nextToken: String?) {
+        try await inner.searchNotes(term: term, token: token, pageSize: pageSize)
+    }
+
+    func saveNote(_ note: NoteModel) async throws { try await inner.saveNote(note) }
+    func deleteNote(id: String) async throws { try await inner.deleteNote(id: id) }
+    func addNotebook(_ notebook: NotebookModel) async throws { try await inner.addNotebook(notebook) }
+    func export(
+        notebooks: [NotebookModel],
+        notes: [NoteModel],
+        path: String
+    ) async throws {
+        try await inner.export(notebooks: notebooks, notes: notes, path: path)
+    }
 }
 
 private func buildAndBind(
@@ -362,6 +398,74 @@ final class NotesViewVMTests: XCTestCase {
         XCTAssertTrue(vm.filteredItems.allSatisfy {
             $0.model.notebookId == "nb-work"
         })
+    }
+
+    func testSelectingABA_withTheFirstLoadResolvedLast_keepsTheLatestSelection() async throws {
+        let repo = ControlledLoadRepository()
+        let vm = try buildVM(repo: repo)
+        try vm.construct()
+        let transferableVM = FlagshipTransferBox(vm)
+
+        let first = Task { [transferableVM] in
+            await transferableVM.value.bindTo(notebookId: "nb-reviews")
+        }
+        await repo.waitForFirstLoad()
+        await vm.bindTo(notebookId: "nb-work")
+        await vm.bindTo(notebookId: "nb-reviews")
+        let applied = vm.inner.snapshot().map { ObjectIdentifier($0) }
+        await repo.releaseFirstLoad()
+        await first.value
+
+        XCTAssertEqual("nb-reviews", vm.boundNotebookId)
+        XCTAssertEqual(.ready, vm.notesLoadStatus)
+        XCTAssertFalse(vm.filteredItems.isEmpty)
+        XCTAssertTrue(vm.filteredItems.allSatisfy {
+            $0.model.notebookId == "nb-reviews"
+        })
+        XCTAssertEqual(applied, vm.inner.snapshot().map { ObjectIdentifier($0) },
+                       "The late first load must not reinstall the notes")
+    }
+
+    // MARK: - Notes load status
+
+    func testPendingNotesLoad_showsLoadingStatusAndText_untilItEnds() async throws {
+        let repo = ControlledLoadRepository()
+        let vm = try buildVM(repo: repo)
+        try vm.construct()
+        let transferableVM = FlagshipTransferBox(vm)
+
+        let load = Task { [transferableVM] in
+            await transferableVM.value.bindTo(notebookId: "nb-reviews")
+        }
+        await repo.waitForFirstLoad()
+        XCTAssertEqual(.loading, vm.notesLoadStatus)
+        XCTAssertEqual("Loading notes…", vm.notesStatusText)
+
+        await repo.releaseFirstLoad()
+        await load.value
+        XCTAssertEqual(.ready, vm.notesLoadStatus)
+        XCTAssertEqual("", vm.notesStatusText)
+    }
+
+    func testFailedNotesLoad_endsInErrorWithText_andKeepsTheItems() async throws {
+        let vm = try buildVM(repo: LoadFailingRepository(failingNotebookId: "nb-work"))
+        try vm.construct()
+        await vm.bindTo(notebookId: "nb-reviews")
+        let before = vm.inner.snapshot().map { ObjectIdentifier($0) }
+
+        await vm.bindTo(notebookId: "nb-work")
+
+        XCTAssertEqual(.error, vm.notesLoadStatus)
+        XCTAssertEqual("Could not load notes.", vm.notesStatusText)
+        XCTAssertEqual("nb-reviews", vm.boundNotebookId,
+                       "A failed load installs nothing and keeps the bound notebook")
+        XCTAssertEqual(before, vm.inner.snapshot().map { ObjectIdentifier($0) })
+
+        await vm.bindTo(notebookId: "nb-personal")
+
+        XCTAssertEqual(.ready, vm.notesLoadStatus)
+        XCTAssertEqual("", vm.notesStatusText)
+        XCTAssertEqual("nb-personal", vm.boundNotebookId)
     }
 
     // MARK: - Current selection

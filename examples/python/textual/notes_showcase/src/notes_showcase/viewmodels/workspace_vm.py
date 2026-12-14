@@ -26,6 +26,7 @@ from reactivex.subject import Subject
 from vmx import (
     AggregateVM6,
     AsyncRelayCommand,
+    AsyncResourceStatus,
     ComponentVM,
     ConstructionStatus,
     MessageHub,
@@ -87,6 +88,8 @@ class WorkspaceVM(ComponentVM):
         # marker and resurrected the race; overlapping-bind cleanup).
         self._requested_notebook_id: str | None = None
         self._inflight_binds: int = 0
+        # Strong references to the bind tasks until they finish (asyncio keeps only weak ones).
+        self._notes_binds: set[asyncio.Task[None]] = set()
         self._notification_hub = notification_hub
         self._dispatcher = dispatcher
         self._focused: object | None = None
@@ -436,7 +439,7 @@ class WorkspaceVM(ComponentVM):
             self.notes_view.current_notebook_is_readonly = first.model.is_readonly
             # Bind BEFORE assigning current: the notebook-selection
             # subscription fires on the assignment and would otherwise queue
-            # a concurrent bind whose token supersedes (discards) this
+            # a concurrent bind whose newer load supersedes (cancels) this
             # awaited one; with the notes view already bound the queued task
             # dedupes on bound_notebook_id and exits.
             await self.notes_view.bind_to_async(first.model.id)
@@ -450,42 +453,45 @@ class WorkspaceVM(ComponentVM):
         async def _bind() -> None:
             if self._requested_notebook_id != notebook_id:
                 return  # superseded by a newer selection before we ran
-            if self.notes_view.bound_notebook_id == notebook_id and self._inflight_binds == 0:
+            # Skip only a notebook whose notes are bound and loaded. After a
+            # failed load the bound notes belong to an earlier selection, so
+            # reselecting the bound notebook must load it again.
+            bound_and_loaded = (
+                self.notes_view.bound_notebook_id == notebook_id
+                and self.notes_view.notes_load_status is not AsyncResourceStatus.ERROR
+            )
+            if bound_and_loaded and self._inflight_binds == 0:
                 # Already bound and nothing racing: construct_async awaits
                 # the initial bind explicitly, so the task its own
                 # current-assignment queues must not reload. The in-flight
                 # check matters for A→B→A: with a bind to B mid-await,
                 # "bound is still A" does NOT mean A needs no rebind — the
-                # superseding bind_to_async token must discard B's result
-                # (race confirmed by the overlapping-bind test).
+                # newer notes load must discard B's result (race confirmed by
+                # the overlapping-bind test).
                 return
             self._inflight_binds += 1
             try:
                 await self.notes_view.bind_to_async(notebook_id)
             finally:
                 self._inflight_binds -= 1
+            # A bind that did not commit (its load failed, or a newer bind took
+            # over) clears the request, so the notebook stays selectable and
+            # loads again on reselect (the Swift rule).
+            if (
+                self.notes_view.bound_notebook_id != notebook_id
+                and self._requested_notebook_id == notebook_id
+            ):
+                self._requested_notebook_id = None
 
         self._requested_notebook_id = notebook_id
         try:
             loop = asyncio.get_running_loop()
-            task = loop.create_task(_bind())
-
-            def _observe_bind(done: asyncio.Task[None]) -> None:
-                if done.cancelled():
-                    return
-                try:
-                    done.result()
-                except Exception:
-                    # Selection-change handlers are synchronous, so the bind
-                    # cannot propagate to their caller. Consume the rejected
-                    # task and leave the notebook retryable, matching the C#
-                    # and Swift flagship adapters.
-                    if self._requested_notebook_id == notebook_id:
-                        self._requested_notebook_id = None
-
-            task.add_done_callback(_observe_bind)
         except RuntimeError:
             asyncio.run(_bind())
+        else:
+            task = loop.create_task(_bind())
+            self._notes_binds.add(task)
+            task.add_done_callback(self._notes_binds.discard)
 
     async def _save_note(self, note: NoteVM) -> None:
         """Save one note for the capability action bar (ADR-0201 §2.3).

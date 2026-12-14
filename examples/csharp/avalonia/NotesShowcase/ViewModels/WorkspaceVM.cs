@@ -284,16 +284,21 @@ public sealed class WorkspaceVM : ComponentVMBase
         {
             await NotesView.BindToAsync(notebookId).ConfigureAwait(false);
         }
-        catch
+        finally
         {
-            // A failed bind must not pin _requestedNotebookId to the failed
-            // id (the notebook would become permanently unselectable), and
-            // the fire-and-forget discard must not leave the fault
-            // unobserved (failure-recovery review).
-            if (string.Equals(_requestedNotebookId, notebookId, StringComparison.Ordinal))
+            // A failed load leaves the bound notebook unchanged and shows its
+            // error text (NotesView.NotesLoadStatus). Release the request when
+            // this notebook is not the bound one, so the notebook stays
+            // selectable and loads again on reselect. A bind that throws (a
+            // failed populate) still propagates.
+            _dispatcher.Foreground.Schedule(() =>
             {
-                _requestedNotebookId = null;
-            }
+                if (string.Equals(_requestedNotebookId, notebookId, StringComparison.Ordinal)
+                    && !string.Equals(NotesView.BoundNotebookId, notebookId, StringComparison.Ordinal))
+                {
+                    _requestedNotebookId = null;
+                }
+            });
         }
     }
 
@@ -372,7 +377,7 @@ public sealed class WorkspaceVM : ComponentVMBase
             // after ConfigureAwait(false) and Current feeds a TwoWay
             // TreeView binding (live binding).
             _requestedNotebookId = first.Model.Id;
-            await NotesView.BindToAsync(first.Model.Id).ConfigureAwait(false);
+            await BindNotesObservedAsync(first.Model.Id).ConfigureAwait(false);
             await NoteForm.RefreshTagSuggestionsAsync().ConfigureAwait(false);
             _dispatcher.Foreground.Schedule(() =>
             {

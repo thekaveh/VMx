@@ -15,15 +15,21 @@ using VMx.Messages;
 using VMx.Notifications;
 using VMx.Properties;
 using VMx.Services;
+using VMx.State;
 using NotesShowcase.Models;
 using NotesShowcase.Views.Adapter;
 
 namespace NotesShowcase.ViewModels;
 
+/// <summary>The notes loaded for one notebook: the value of the notes load resource.</summary>
+public sealed record NotebookNotes(string NotebookId, IReadOnlyList<NoteModel> Notes);
+
 /// <summary>
 /// VM for the centre pane: paged, searchable, filterable list of notes.
 ///
 /// Composition over the shipped primitives:
+///   * notes load = <see cref="AsyncResourceVM{T}"/> of <see cref="NotebookNotes"/> (spec/23),
+///     latest request wins and a failed load is an error state,
 ///   * storage and selection = <see cref="CompositeVM{VM}"/> of <see cref="NoteVM"/>
 ///     (auto-construct on add; its <see cref="CompositeVM{VM}.Current"/> is the note selection),
 ///   * visible notes = <see cref="FilteredCompositeVM{VM}"/> over the composite
@@ -62,7 +68,13 @@ public sealed class NotesViewVM
     private readonly BehaviorSubject<Unit> _stateSubject = new(Unit.Default);
     private readonly SearchableState<NoteVM> _search;
 
-    private CancellationTokenSource? _activeFetchCts;
+    // The notes load (spec/23): one resource per view-model. Its loader reads
+    // _requestedNotebookId when a load starts; BindToAsync commits only a value
+    // that still matches the latest request (CommitLoadedNotes).
+    private readonly AsyncResourceVM<NotebookNotes> _notesLoad;
+    private string? _requestedNotebookId;
+    private int _bindGeneration;
+    private NotebookNotes? _appliedNotes;
     private bool _showStarredOnlyField;
     private bool _currentNotebookIsReadOnly;
     private System.Predicate<NoteVM>? _filter;
@@ -244,34 +256,96 @@ public sealed class NotesViewVM
     }
 
     /// <summary>
-    /// Cancel any in-flight fetch, load notes for the given notebook, and
-    /// replace the inner items. Resets <see cref="Current"/> and the page.
+    /// The load status of the bound notebook's notes (spec/23 §2):
+    /// <see cref="AsyncResourceStatus.Loading"/> while a request runs and
+    /// <see cref="AsyncResourceStatus.Error"/> after the repository failed.
+    /// </summary>
+    public AsyncResourceStatus NotesLoadStatus => _notesLoad.State.Status;
+
+    /// <summary>The status line of the notes pane: loading or failure text, empty otherwise.</summary>
+    public string NotesStatusText => NotesLoadStatus switch
+    {
+        AsyncResourceStatus.Loading => "Loading notes…",
+        AsyncResourceStatus.Error => "Could not load notes.",
+        _ => string.Empty,
+    };
+
+    /// <summary>
+    /// Requests the notes of <paramref name="notebookId"/> and returns once the
+    /// outcome is applied. The latest request wins. A loaded notebook replaces the
+    /// items and becomes <see cref="BoundNotebookId"/>; a failed load leaves both
+    /// unchanged and sets <see cref="NotesLoadStatus"/> to
+    /// <see cref="AsyncResourceStatus.Error"/> (the call does not throw).
     /// </summary>
     public async Task BindToAsync(string notebookId, CancellationToken ct = default)
     {
-        _activeFetchCts?.Cancel();
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        _activeFetchCts = cts;
-        try
+        var generation = ++_bindGeneration;
+        _requestedNotebookId = notebookId;
+        await _notesLoad.RefreshAsync(ct).ConfigureAwait(false);
+        await CommitLoadedNotesAsync(generation).ConfigureAwait(false);
+    }
+
+    // The commit runs on the foreground: ReplaceItems raises INPC into live XAML
+    // bindings, and the await above resumes off the UI thread (ConfigureAwait(false)).
+    // With the test dispatcher (Immediate) it runs inline, keeping awaited binds
+    // deterministic.
+    private Task CommitLoadedNotesAsync(int generation)
+    {
+        var committed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Dispatcher.Foreground.Schedule(() =>
         {
-            var notes = await _repo.LoadNotesAsync(notebookId, cts.Token).ConfigureAwait(false);
-            if (cts.IsCancellationRequested) return;
-            // ReplaceItems raises INPC into live XAML bindings and this
-            // continuation runs off the UI thread (ConfigureAwait(false)) —
-            // marshal (live binding). With the test dispatcher
-            // (Immediate) this runs inline, keeping awaited binds
-            // deterministic.
-            Dispatcher.Foreground.Schedule(() =>
+            try
             {
-                if (cts.IsCancellationRequested) return;
-                BoundNotebookId = notebookId;
-                ReplaceItems(notes);
-            });
-        }
-        catch (OperationCanceledException)
+                CommitLoadedNotes(generation);
+                committed.SetResult();
+            }
+            catch (Exception error)
+            {
+                committed.SetException(error);
+            }
+        });
+        return committed.Task;
+    }
+
+    // Only the newest request may commit (spec/23 §6). The state is read at commit
+    // time, so a load that completes after a newer request started, or that a
+    // cancelled request left in place, is not applied to the items.
+    private void CommitLoadedNotes(int generation)
+    {
+        if (_ownDisposed || Status != VMx.Lifecycle.ConstructionStatus.Constructed) return;
+        if (generation != _bindGeneration) return;
+        var snapshot = _notesLoad.State;
+        if (snapshot.Status != AsyncResourceStatus.Ready || snapshot.Value is not { } loaded) return;
+        if (!string.Equals(loaded.NotebookId, _requestedNotebookId, StringComparison.Ordinal)) return;
+        // The same accepted value again (a request that completes after its notebook
+        // was applied) must not dispose the live children a second time.
+        if (ReferenceEquals(loaded, _appliedNotes)) return;
+        BoundNotebookId = loaded.NotebookId;
+        ReplaceItems(loaded.Notes);
+        _appliedNotes = loaded;
+    }
+
+    // Reads the requested id when the load starts, so the value names the notebook
+    // it was loaded for.
+    private async Task<NotebookNotes> LoadRequestedNotesAsync(CancellationToken ct)
+    {
+        var notebookId = _requestedNotebookId
+            ?? throw new InvalidOperationException("No notebook was requested.");
+        var notes = await _repo.LoadNotesAsync(notebookId, ct);
+        return new NotebookNotes(notebookId, notes);
+    }
+
+    // The resource raises on whichever thread ran the transition, so the status
+    // projections re-raise on the foreground.
+    private void OnNotesLoadPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(AsyncResourceVM<NotebookNotes>.State)) return;
+        Dispatcher.Foreground.Schedule(() =>
         {
-            // Cancellation is normal when a newer BindToAsync supersedes us.
-        }
+            if (_ownDisposed) return;
+            NotifyPropertyChanged(nameof(NotesLoadStatus));
+            NotifyPropertyChanged(nameof(NotesStatusText));
+        });
     }
 
     /// <summary>
@@ -393,6 +467,7 @@ public sealed class NotesViewVM
     {
         DisposeNotes();
         BoundNotebookId = null;
+        _appliedNotes = null;
     }
 
     private NotesViewVM(
@@ -426,6 +501,15 @@ public sealed class NotesViewVM
             .Build());
         _inner.PropertyChanged += OnInnerPropertyChanged;
         Own(() => _inner.PropertyChanged -= OnInnerPropertyChanged);
+
+        // The notes load needs no construct: its intents run from Idle (spec/23 §4).
+        _notesLoad = Own(new AsyncResourceVM<NotebookNotes>(
+            name: $"{name}:notes-load",
+            loader: LoadRequestedNotesAsync,
+            hub: hub,
+            dispatcher: dispatcher));
+        _notesLoad.PropertyChanged += OnNotesLoadPropertyChanged;
+        Own(() => _notesLoad.PropertyChanged -= OnNotesLoadPropertyChanged);
 
         _search = new SearchableState<NoteVM>(
             items: () => _inner,
@@ -533,6 +617,7 @@ public sealed class NotesViewVM
     /// <inheritdoc/>
     protected override void OnDestruct()
     {
+        _notesLoad.Cancel();
         ReleaseChildren();
         CompleteLifecycleHookAfter(TransitionChildrenAsync(
             new[] { _inner }, construct: false, after: () => base.OnDestruct()));
@@ -543,10 +628,9 @@ public sealed class NotesViewVM
     {
         if (_ownDisposed) { base.Dispose(); return; }
         _ownDisposed = true;
-        // kept in the hook: the fetch is cancelled, and the paged source is
+        // kept in the hook: the notes load is cancelled, and the paged source is
         // detached, before the members they feed are disposed.
-        _activeFetchCts?.Cancel();
-        _activeFetchCts?.Dispose();
+        _notesLoad.Cancel();
         ReleaseChildren();
         _view.Changed -= OnViewChanged;
         _paged.PropertyChanged -= OnPagedPropertyChanged;

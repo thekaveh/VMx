@@ -108,6 +108,7 @@ integration to cover the feature. The values are:
 | 17  | `TokenPagedComposition` (ch. 21) — global all-notes search with forward tokens | Library | Library | Library | Library |
 | 18  | `DiscriminatorVM` (ch. 22) — edit/preview note editor mode | Library | Library | Library | Library |
 | 19  | `SearchableState<string>` — workspace tag autocomplete in `NoteFormVM` | Library | Library | Library | Library |
+| 20  | `AsyncResourceVM` (ch. 23) — notes load with loading and error states | Library | Library | Library | Library |
 
 Row 17 has an explicit item-lifetime boundary. Each `GlobalSearchVM` releases every
 constructed `NoteVM` through the pager's `cleanupItem` callback (ADR-0301). This covers
