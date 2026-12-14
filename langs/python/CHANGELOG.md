@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `ComponentVMBase`, the public name of the component base class, exported from `vmx` and `vmx.components`; `_ComponentVMBase` stays importable from `vmx.components.base`. The API baseline records the nine supported subclass members as `protected` (#1578).
+
 - `ComponentVMOf` accepts an optional `model_equals` in its constructor, in `create()` and as the builder step `model_equals(...)`. It is a `Callable[[M, M], bool]` called as `equals(current, candidate)` before each model assignment. A true result makes the assignment silent: the model, `modeled_hint`, notifications and `on_model_changed` stay as they were. Without it, `==` applies. A throwing equality reaches the caller with the model unchanged. Construction, `republish_model` and `ReadonlyComponentVMOf` never call it (spec chapter 05 §3.4, ADR-0338, `CVM-017`).
 
 - `HierarchicalVM` gains the public materialized check `is_children_materialized` (a read-only property, true when the node holds a child cache) and the public read `materialized_subtree()`, which returns the node and its materialized descendants in pre-order as a new list. Neither calls a children factory, constructs a node or publishes a message, so a consumer can dispose or inspect the loaded part of a tree without loading more of it. Subclass conflict: a subclass that already declares `is_children_materialized` or `materialized_subtree` now shadows the new member, so rename that member before upgrading (spec chapter 18 §4.1, ADR-0337, `HIER-050` and `HIER-051`).

@@ -512,7 +512,7 @@ def _begin_parent_transfer(
 # ---------------------------------------------------------------------------
 
 
-class _ComponentVMBase(ABC, _DisposalScope):
+class ComponentVMBase(ABC, _DisposalScope):
     """Abstract base class for all ComponentVM variants.
 
     Subclasses must implement the ``type`` property (returns ViewModelType) and
@@ -2420,3 +2420,7 @@ class _ComponentVMBase(ABC, _DisposalScope):
                 self._property_changed_subject.dispose()
             except BaseException:
                 pass
+
+
+# The private name stays for existing imports inside and outside the package.
+_ComponentVMBase = ComponentVMBase
