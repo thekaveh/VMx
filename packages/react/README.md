@@ -99,6 +99,7 @@ const del = useParameterizedCommand(deleteNoteCommand, note);
 const kids = useVmChildren(folderNode);           // HierarchicalVM children snapshot
 const rows = useVmCollection(notes);              // IVmCollection snapshot
 const lines = useObservableList(consoleVm.lines); // ObservableList snapshot
+const points = useObservableList(chart.points, { schedule: "frame" }); // at most one render per frame
 const total = useDerivedProperty(summary.total);  // undefined until seeded
 const resource = useAsyncResource(screen.data);   // discriminated async state
 const form = useFormVm(noteForm, store);          // FormVM: model, isDirty, errors, approveError
@@ -202,6 +203,12 @@ Virtualized lists should use `useVmCollection` or `useObservableList` once at
 the list boundary, use stable VM/model keys, and pass item identity into rows.
 Do not create one full-list subscription per row. Bind a row's mutable VM with
 `useVm` inside the row component when row-local updates are required.
+
+A list that changes once per message or tick can pass `{ schedule: "frame" }` to
+`useObservableList` or `useVmCollection`. The hook then renders at most once per
+animation frame and reads the current list, so no item is lost. Without
+`requestAnimationFrame` (server rendering, some tests) it renders after each
+change.
 
 ## 6. Development
 
