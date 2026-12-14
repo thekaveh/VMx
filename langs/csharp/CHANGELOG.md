@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+- `ExpandableState.SetExpanded(bool expanded)` sets the expansion from a Boolean: true has the effect of `Expand()` and false of `Collapse()` (spec/05 §8, ADR-0339, EXP-010). A call with the current value emits nothing on `IsExpandedChanged` and re-evaluates no command, and a call after `Dispose()` does nothing. `IsExpanded` stays read-only.
+
 - The writable modeled `ComponentVM<M>` takes an optional model equality: `ComponentVMOptions<M>.ModelEquals`, the `ComponentVMBuilder<M>.ModelEquals(...)` step and a protected constructor overload (spec/05 §3.4, ADR-0338, CVM-017). It is called as `equals(current, candidate)` before each assignment; true makes the assignment silent, and a throwing equality reaches the caller with the model unchanged. Without it the default `EqualityComparer<M>.Default` applies. Construction, `RepublishModel` and the read-only variants do not call it.
 
 - `HierarchicalVM<TModel, TVM>` gains `IsChildrenMaterialized` and `MaterializedSubtree()` (spec/18 §4.1, ADR-0337, HIER-050, HIER-051). `IsChildrenMaterialized` is true when the node holds a child cache: false before the first `Children` read, after `InvalidateChildren()`, and after a rejected hydration. `MaterializedSubtree()` returns, as a new list, the node followed by its materialized descendants in pre-order; the list is a snapshot that a later structural change does not alter. Neither member calls a children factory, constructs a node or publishes a message, and a disposed node answers both. `MaterializedSubtree()` was a private helper that returned a lazy enumerator; it is now public and returns a list. A subclass member with either name hides the base member.

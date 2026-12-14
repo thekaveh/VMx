@@ -109,3 +109,4 @@ VMx.Components.ComponentVMBaseOfM<M>.ComponentVMBaseOfM(string! name, string! hi
 VMx.Components.ComponentVMOptions<M>.ModelEquals.get -> System.Func<M, M, bool>?
 VMx.Components.ComponentVMOptions<M>.ModelEquals.init -> void
 VMx.Components.ComponentVMBuilder<M>.ModelEquals(System.Func<M, M, bool>! equals) -> VMx.Components.ComponentVMBuilder<M>!
+VMx.Capabilities.ExpandableState.SetExpanded(bool expanded) -> void
