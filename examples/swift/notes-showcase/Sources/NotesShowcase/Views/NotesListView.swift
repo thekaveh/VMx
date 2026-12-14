@@ -52,6 +52,14 @@ struct NotesListView: View {
             ))
             .padding(EdgeInsets(top: 4, leading: 12, bottom: 6, trailing: 12))
 
+            // ── Load status (empty unless a notes load is running or failed) ──
+            if !bound.vm.notesStatusText.isEmpty {
+                Text(bound.vm.notesStatusText)
+                    .font(.caption)
+                    .foregroundColor(theme.textDim)
+                    .padding(EdgeInsets(top: 0, leading: 12, bottom: 6, trailing: 12))
+            }
+
             Divider()
 
             // ── Notes list ────────────────────────────────────────────────

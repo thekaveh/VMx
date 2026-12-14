@@ -118,6 +118,40 @@ private actor CountingRepository: NoteRepository {
     }
 }
 
+/// Forwards to an in-memory repository; the next `loadNotes` after
+/// `failNextNotesLoad()` throws once.
+private actor FlakyNotesRepository: NoteRepository {
+    private struct LoadFailure: Error {}
+    private let inner = InMemoryNoteRepository(seed: SeedData.build(), loadAllDelay: 0, loadNotesDelay: 0)
+    private var failNext = false
+
+    func failNextNotesLoad() { failNext = true }
+
+    func loadAll() async throws -> (notebooks: [NotebookModel], notes: [NoteModel]) {
+        try await inner.loadAll()
+    }
+    func loadNotes(notebookId: String) async throws -> [NoteModel] {
+        if failNext {
+            failNext = false
+            throw LoadFailure()
+        }
+        return try await inner.loadNotes(notebookId: notebookId)
+    }
+    func searchNotes(
+        term: String,
+        token: String?,
+        pageSize: Int
+    ) async throws -> (items: [NoteModel], nextToken: String?) {
+        try await inner.searchNotes(term: term, token: token, pageSize: pageSize)
+    }
+    func saveNote(_ note: NoteModel) async throws { try await inner.saveNote(note) }
+    func deleteNote(id: String) async throws { try await inner.deleteNote(id: id) }
+    func addNotebook(_ notebook: NotebookModel) async throws { try await inner.addNotebook(notebook) }
+    func export(notebooks: [NotebookModel], notes: [NoteModel], path: String) async throws {
+        try await inner.export(notebooks: notebooks, notes: notes, path: path)
+    }
+}
+
 /// Records each notification once, when it first appears in `pending`, with
 /// a value that `probe` reads at that moment. The lock serialises the posting
 /// Task's executor and the test's reads.
@@ -269,6 +303,35 @@ final class WorkspaceVMTests: XCTestCase {
         XCTAssertTrue(
             ws.notesView.filteredItems.allSatisfy { $0.model.notebookId == other.model.id }
         )
+    }
+
+    func testFailedNotebookBind_staysSelectable_andLoadsOnReselect() async throws {
+        let repo = FlakyNotesRepository()
+        let ws = try WorkspaceVM.builder().repository(repo).build()
+        try await ws.constructAsync()
+        defer { ws.dispose() }
+
+        let firstId = ws.notesView.boundNotebookId
+        guard let first = ws.notebooksRoot.roots.first(where: { $0.model.id == firstId }),
+              let other = ws.notebooksRoot.roots.first(where: { $0.model.id != firstId }) else {
+            XCTFail("Expected at least two root notebooks in seed data")
+            return
+        }
+
+        await repo.failNextNotesLoad()
+        ws.notebooksRoot.current = other
+        await waitUntil { ws.notesView.notesLoadStatus == .error }
+        XCTAssertEqual(.error, ws.notesView.notesLoadStatus)
+        XCTAssertEqual(firstId, ws.notesView.boundNotebookId)
+
+        ws.notebooksRoot.current = first
+        await waitUntil { ws.notesView.notesLoadStatus == .ready && ws.notesView.boundNotebookId == firstId }
+
+        // The failed notebook was not pinned by the dedup key, so it binds on reselect.
+        ws.notebooksRoot.current = other
+        await waitUntil { ws.notesView.boundNotebookId == other.model.id }
+        XCTAssertEqual(other.model.id, ws.notesView.boundNotebookId)
+        XCTAssertEqual(.ready, ws.notesView.notesLoadStatus)
     }
 
     // MARK: - Note form wiring
