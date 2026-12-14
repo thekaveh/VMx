@@ -134,9 +134,6 @@ final class GlobalSearchVMTests: XCTestCase {
             .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
             .repository(repo)
             .pageSize(pageSize)
-            // Tests force each search through `searchNow()`; keep the
-            // debounced path idle for the test's lifetime.
-            .searchDebounce(.seconds(3600))
             .build()
     }
 
@@ -230,6 +227,26 @@ final class GlobalSearchVMTests: XCTestCase {
         try await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertEqual(["Q"], repo.terms)
         XCTAssertTrue(vm.results.isEmpty)
+    }
+
+    func testSearchTerm_notifiesOnlyOnAChange_andTheFirstFetchUsesIt() async throws {
+        let repo = HeldSearchRepository()
+        repo.release()
+        let vm = try buildVM(repo: repo)
+        defer { vm.dispose() }
+        var notified: [String] = []
+        var cancellables = Set<AnyCancellable>()
+        vm.propertyChanged.sink { notified.append($0) }.store(in: &cancellables)
+
+        vm.searchTerm = "review"
+        vm.searchTerm = "review"
+        XCTAssertEqual(["searchTerm"], notified, "a repeated term notifies nothing")
+
+        vm.searchNow()
+        await settle(vm, repo, fetches: 1)
+        XCTAssertEqual(["review"], repo.terms)
+        XCTAssertFalse(vm.results.isEmpty)
+        XCTAssertTrue(vm.results.allSatisfy { matches($0, "review") })
     }
 
     private func matches(_ note: NoteVM, _ term: String) -> Bool {

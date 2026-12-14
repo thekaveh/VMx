@@ -539,7 +539,6 @@ async def test_global_search_vm_refreshes_resets_terms_and_loads_more() -> None:
         .services(hub, dispatcher)
         .repository(repo)
         .page_size(2)
-        .search_debounce_seconds(0.0)
         .build()
     )
 
@@ -574,7 +573,6 @@ async def test_global_search_vm_keeps_loaded_results_across_unchanged_term_refre
         .services(MessageHub[Message](), dispatcher)
         .repository(repo)
         .page_size(1)
-        .search_debounce_seconds(0.0)
         .build()
     )
 
@@ -631,7 +629,6 @@ def _build_global_search(repo: InMemoryNoteRepository) -> GlobalSearchVM:
         .services(MessageHub[Message](), dispatcher)
         .repository(repo)
         .page_size(1)
-        .search_debounce_seconds(0.0)
         .build()
     )
 
@@ -649,6 +646,31 @@ async def _settle(vm: GlobalSearchVM) -> None:
         if idle_turns >= 5:
             return
         await asyncio.sleep(0.005)
+
+
+async def test_global_search_term_publishes_one_change_and_the_first_fetch_uses_it() -> None:
+    from vmx import PropertyChangedMessage
+
+    repo = _HeldSearchRepository()
+    vm = _build_global_search(repo)
+    observed: list[str] = []
+
+    def _capture(m: Message) -> None:
+        if isinstance(m, PropertyChangedMessage) and m.sender is vm:
+            observed.append(m.property_name)
+
+    vm.hub.messages.subscribe(on_next=_capture)
+
+    vm.search_term = "review"
+    vm.search_term = "review"
+    assert observed == ["search_term"]
+
+    vm.search()
+    await _settle(vm)
+    assert repo.searches[0] == ("review", None)
+    assert vm.results
+    assert all(_matches(note, "review") for note in vm.results)
+    vm.dispose()
 
 
 async def test_global_search_vm_disposes_each_result_it_releases_over_fifty_searches(
@@ -930,7 +952,6 @@ async def test_global_search_uses_the_shared_rule(query: str, expected: list[str
         .services(MessageHub[Message](), dispatcher)
         .repository(_search_rule_repo())
         .page_size(5)
-        .search_debounce_seconds(0.0)
         .build()
     )
 

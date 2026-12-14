@@ -158,7 +158,6 @@ public sealed class WorkspaceVM : ComponentVMBase
             .Name("global-search").Services(hub, dispatcher)
             .Repository(repo)
             .PageSize(5)
-            .SearchDebounce(TimeSpan.FromMilliseconds(150))
             .Build();
 
         _agg = AggregateVM6<

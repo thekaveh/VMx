@@ -585,7 +585,6 @@ describe("Global search token paging", () => {
       .services(new MessageHub(), RxDispatcher.immediate())
       .repository(repo)
       .pageSize(1)
-      .searchDebounceMs(0)
       .build();
 
     vm.searchTerm = "review";
@@ -616,7 +615,6 @@ describe("Global search token paging", () => {
       .services(hub, RxDispatcher.immediate())
       .repository(repo)
       .pageSize(2)
-      .searchDebounceMs(0)
       .build();
 
     vm.searchTerm = "review";
@@ -648,7 +646,6 @@ describe("Global search token paging", () => {
       .services(new MessageHub(), RxDispatcher.immediate())
       .repository(repo)
       .pageSize(1)
-      .searchDebounceMs(0)
       .build();
 
     vm.searchTerm = "review";
@@ -671,7 +668,6 @@ describe("Global search token paging", () => {
       .services(new MessageHub(), RxDispatcher.immediate())
       .repository(repo)
       .pageSize(1)
-      .searchDebounceMs(0)
       .build();
 
     await vm.refreshCommand.executeAsync();
@@ -696,7 +692,6 @@ describe("Global search token paging", () => {
       .services(new MessageHub(), RxDispatcher.immediate())
       .repository(repo)
       .pageSize(1)
-      .searchDebounceMs(0)
       .build();
 
     vm.searchTerm = "review";
@@ -731,7 +726,6 @@ describe("Global search token paging", () => {
       .services(new MessageHub(), RxDispatcher.immediate())
       .repository(repo)
       .pageSize(2)
-      .searchDebounceMs(0)
       .build();
 
     // Fifty searches with different terms. Each result a search shows is
@@ -759,6 +753,36 @@ describe("Global search token paging", () => {
     for (const note of held) {
       expect(note.status, note.model.id).toBe(ConstructionStatus.Disposed);
     }
+  });
+
+  it("GlobalSearchVM keeps its term in a field: a repeated term notifies once, and search fetches it", async () => {
+    const { GlobalSearchVM } = await import("../../src/viewmodels/globalSearchVM.js");
+    const repo = new HeldSearchRepository();
+    const vm = GlobalSearchVM.builder()
+      .name("global-search")
+      .services(new MessageHub(), RxDispatcher.immediate())
+      .repository(repo)
+      .pageSize(1)
+      .build();
+    const changed: string[] = [];
+    const subscription = vm.propertyChanged.subscribe((name) => {
+      changed.push(name);
+    });
+
+    vm.searchTerm = "review";
+    vm.searchTerm = "review";
+    expect(changed).toEqual(["searchTerm"]);
+    expect(vm.canSearch()).toBe(true);
+
+    vm.search();
+    await vi.waitFor(() => {
+      expect(vm.refreshCommand.isExecuting).toBe(false);
+    });
+    expect(repo.searches).toEqual([["review", null]]);
+    expect(vm.results).toHaveLength(1);
+    expect(vm.results.every((note) => matchesTerm(note, "review"))).toBe(true);
+    subscription.unsubscribe();
+    vm.dispose();
   });
 });
 
@@ -808,7 +832,6 @@ describe("One search rule", () => {
       .services(new MessageHub(), RxDispatcher.immediate())
       .repository(searchRuleRepository())
       .pageSize(5)
-      .searchDebounceMs(0)
       .build();
 
     vm.searchTerm = query;
