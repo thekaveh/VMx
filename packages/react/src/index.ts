@@ -6,6 +6,7 @@ export { useCommand, type UseCommandOptions, type UseCommandResult } from "./use
 export { useParameterizedCommand } from "./useParameterizedCommand.js";
 export { useObservableList } from "./useObservableList.js";
 export { useVmCollection } from "./useVmCollection.js";
+export type { UseCollectionOptions } from "./internal/useCollectionSnapshot.js";
 export { useVmChildren } from "./useVmChildren.js";
 export { useDerivedProperty } from "./useDerivedProperty.js";
 export { useAsyncResource } from "./useAsyncResource.js";
