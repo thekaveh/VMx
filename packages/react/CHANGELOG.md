@@ -31,7 +31,13 @@ this package also contains the changes in the 0.1.2 section of
 - `useFormVm(form, store)` binds a `FormVM`: `model`, `snapshot`, `isDirty`,
   `isValid`, `errors`, and the last command-path `approveError` (#1651).
 
+- `useObservableList` and `useVmCollection` take `{ schedule: "frame" }` and
+  re-render at most once per animation frame (#1662).
+
 ### Changed
+
+- `useObservableList` and `useVmCollection` copy the collection once per render
+  instead of once per event (#1662).
 
 - `useObservableList` subscribes once, to `ObservableList.collectionChanged`
   (ADR-0304, #1632), instead of its four granular streams. It re-renders on the

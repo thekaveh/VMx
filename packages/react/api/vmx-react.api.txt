@@ -37,9 +37,13 @@ declare function useCommand(command: ICommand, options?: UseCommandOptions): Use
 
 declare function useParameterizedCommand<T>(command: ICommandOf<T>, parameter: T, options?: UseCommandOptions): UseCommandResult;
 
-declare function useObservableList<T>(list: ObservableList<T>): readonly T[];
+interface UseCollectionOptions {
+    readonly schedule?: "sync" | "frame";
+}
 
-declare function useVmCollection<TVm extends ComponentVMBase>(collection: IVmCollection<TVm>): readonly TVm[];
+declare function useObservableList<T>(list: ObservableList<T>, options?: UseCollectionOptions): readonly T[];
+
+declare function useVmCollection<TVm extends ComponentVMBase>(collection: IVmCollection<TVm>, options?: UseCollectionOptions): readonly TVm[];
 
 declare function useVmChildren<TVm extends object>(node: {
     readonly hub: IMessageHub;
@@ -61,4 +65,4 @@ interface FormVmState<TM> {
 declare function useFormVm<TM>(form: FormVM<TM>, store: VmxStore): FormVmState<TM>;
 declare function useFormVm<TM>(form: FormVM<TM> | null, store: VmxStore): FormVmState<TM> | null;
 
-export { type Equality, type FormVmState, type HubBackedValue, type UseCommandOptions, type UseCommandResult, type VmxStore, createVmxStore, shallowEqual, useAsyncResource, useCommand, useDerivedProperty, useFormVm, useObservableList, useParameterizedCommand, useVm, useVmChildren, useVmCollection, useVmx };
+export { type Equality, type FormVmState, type HubBackedValue, type UseCollectionOptions, type UseCommandOptions, type UseCommandResult, type VmxStore, createVmxStore, shallowEqual, useAsyncResource, useCommand, useDerivedProperty, useFormVm, useObservableList, useParameterizedCommand, useVm, useVmChildren, useVmCollection, useVmx };

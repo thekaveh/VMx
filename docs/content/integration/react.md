@@ -212,6 +212,12 @@ Virtualized lists should bind once with `useVmCollection` or
 `useObservableList`, use stable model keys, and pass item identities into rows.
 Rows that display mutable VM state may call `useVm` locally.
 
+A list that changes once per message or tick can pass `{ schedule: "frame" }` to
+`useObservableList` or `useVmCollection`. The hook then renders at most once per
+animation frame and reads the current list, so no item is lost. Without
+`requestAnimationFrame` (server rendering, some tests) it renders after each
+change.
+
 ## 9.8.6. Flagship And Release Policy
 
 [`examples/typescript/react/notes-showcase/`](../../../examples/typescript/react/notes-showcase/)
