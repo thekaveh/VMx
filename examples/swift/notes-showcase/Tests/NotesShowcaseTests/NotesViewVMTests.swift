@@ -514,7 +514,6 @@ final class NotesViewVMTests: XCTestCase {
             .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
             .repository(repo)
             .pageSize(2)
-            .searchDebounce(.milliseconds(0))
             .build()
 
         vm.searchTerm = "review"
@@ -541,7 +540,6 @@ final class NotesViewVMTests: XCTestCase {
             .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
             .repository(repo)
             .pageSize(1)
-            .searchDebounce(.milliseconds(0))
             .build()
 
         vm.searchTerm = "review"

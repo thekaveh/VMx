@@ -86,6 +86,19 @@ private final class SearchRequests: @unchecked Sendable {
     }
 }
 
+/// The search term. The UI thread sets it, and the first-page fetch reads it on a
+/// cooperative-pool thread, so the lock guards it. A fetch closure captures this
+/// box, because it runs during `init` and cannot capture `self` yet.
+private final class SearchTermBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var term = ""
+
+    var value: String {
+        get { lock.withLock { term } }
+        set { lock.withLock { term = newValue } }
+    }
+}
+
 /// The cursor for the next page. It keeps the term of the loaded pages.
 private struct SearchCursor: Sendable {
     let term: String
@@ -96,7 +109,8 @@ private struct SearchCursor: Sendable {
 public final class GlobalSearchVM: ComponentVMBase {
     private let repo: any NoteRepository
     private let pageSize: Int
-    private let search: SearchableState<String>
+    /// The search term that the first-page fetch reads.
+    private let termBox: SearchTermBox
     private let paged: TokenPagedComposition<NoteVM, SearchCursor>
     private let resultOwner: GlobalSearchResultOwner
     private let searchRequests = SearchRequests()
@@ -113,16 +127,12 @@ public final class GlobalSearchVM: ComponentVMBase {
         hub: MessageHubProtocol,
         dispatcher: Dispatcher,
         repository: any NoteRepository,
-        pageSize: Int,
-        searchDebounce: DispatchQueue.SchedulerTimeType.Stride
+        pageSize: Int
     ) {
         self.repo = repository
         self.pageSize = pageSize
-        self.search = SearchableState<String>(
-            items: { ["global-search"] },
-            predicate: { _, _ in true },
-            debounce: searchDebounce
-        )
+        self.termBox = SearchTermBox()
+        let termBox = self.termBox
         let resultOwner = GlobalSearchResultOwner()
         self.resultOwner = resultOwner
         let searchRequests = self.searchRequests
@@ -130,10 +140,10 @@ public final class GlobalSearchVM: ComponentVMBase {
         let hubRef = hub
         let dispatcherRef = dispatcher
         let paged = TokenPagedComposition<NoteVM, SearchCursor>(
-            fetchNext: { [search] cursor in
+            fetchNext: { [termBox] cursor in
                 // The first page uses the current term. A later page uses the term in
                 // the cursor, so "Load more" continues the term of the loaded pages.
-                let term = cursor?.term ?? search.searchTerm
+                let term = cursor?.term ?? termBox.value
                 let fetch = cursor == nil ? searchRequests.recordFirstPageFetch() : nil
                 let page: (items: [NoteModel], nextToken: String?)
                 do {
@@ -229,22 +239,22 @@ public final class GlobalSearchVM: ComponentVMBase {
             .sink { [weak self] name in
                 if name == "hasMore" { self?.notifyHasMore() }
             })
-        own { [search = self.search] in search.dispose() }
         own { [paged = self.paged] in paged.dispose() }
         own { [loadMoreCommand = self.loadMoreCommand] in loadMoreCommand.dispose() }
     }
 
     public var searchTerm: String {
-        get { search.searchTerm }
+        get { termBox.value }
         set {
-            guard search.searchTerm != newValue else { return }
-            search.searchTerm = newValue
+            guard termBox.value != newValue else { return }
+            termBox.value = newValue
             _notifyPropertyChanged("searchTerm")
         }
     }
 
+    /// Always true: a search can run for any term, including an empty one.
     public func canSearch() -> Bool {
-        search.canSearch()
+        true
     }
 
     /// Refreshes the results for the current term.
@@ -255,7 +265,6 @@ public final class GlobalSearchVM: ComponentVMBase {
     /// term when it starts, so the latest term always wins. Several calls
     /// made during one fetch cause one more fetch.
     public func searchNow() {
-        search.search()
         pendingSearchLock.withLock { searchPending = true }
         runPendingSearch()
     }
@@ -333,7 +342,6 @@ public final class GlobalSearchVM: ComponentVMBase {
         private var _dispatcher: Dispatcher?
         private var _repo: (any NoteRepository)?
         private var _pageSize = 5
-        private var _searchDebounce: DispatchQueue.SchedulerTimeType.Stride = .milliseconds(150)
 
         fileprivate init() {}
 
@@ -357,10 +365,6 @@ public final class GlobalSearchVM: ComponentVMBase {
             var c = self; c._pageSize = value; return c
         }
 
-        public func searchDebounce(_ value: DispatchQueue.SchedulerTimeType.Stride) -> GlobalSearchVMBuilder {
-            var c = self; c._searchDebounce = value; return c
-        }
-
         public func build() throws -> GlobalSearchVM {
             guard let name = _name else { throw BuilderValidationError(missingField: "name") }
             guard let hub = _hub else { throw BuilderValidationError(missingField: "hub") }
@@ -372,8 +376,7 @@ public final class GlobalSearchVM: ComponentVMBase {
                 hub: hub,
                 dispatcher: dispatcher,
                 repository: repo,
-                pageSize: _pageSize,
-                searchDebounce: _searchDebounce
+                pageSize: _pageSize
             )
         }
     }

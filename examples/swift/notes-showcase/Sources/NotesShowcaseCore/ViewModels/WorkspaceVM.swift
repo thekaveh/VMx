@@ -284,7 +284,6 @@ public final class WorkspaceVM: ComponentVMBase {
             .services(hub: hub, dispatcher: dispatcher)
             .repository(repo)
             .pageSize(5)
-            .searchDebounce(.milliseconds(150))
             .build()
 
         // Command trigger (used below in phase 2 and later in trackFocus /
