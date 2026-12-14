@@ -1,9 +1,11 @@
 import type { IMessage } from "../messages/types.js";
-import { CollectionChangedMessage } from "../messages/collectionChanged.js";
-import { ConstructionStatusChangedMessage } from "../messages/constructionStatusChanged.js";
+import {
+  isCollectionChanged,
+  isConstructionStatusChanged,
+  isPropertyChanged,
+  isTreeStructureChanged,
+} from "../messages/predicates.js";
 import { FormRevertedMessage } from "../messages/formReverted.js";
-import { PropertyChangedMessage } from "../messages/propertyChanged.js";
-import { isTreeStructureChanged } from "../messages/predicates.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import { sanitizeDevtoolsValue } from "./sanitize.js";
 import type {
@@ -362,10 +364,10 @@ function defaultAction(message: IMessage, sequence: number): DevtoolsAction {
 
 function canonicalMessageType(message: IMessage): string {
   try {
-    if (message instanceof PropertyChangedMessage) return "PropertyChangedMessage";
-    if (message instanceof CollectionChangedMessage) return "CollectionChangedMessage";
-    if (message instanceof ConstructionStatusChangedMessage) return "ConstructionStatusChangedMessage";
-    // A tree message from a second package copy matches by shape (ADR-0163).
+    // A message from a second package copy matches by shape (ADR-0163, ADR-0342).
+    if (isPropertyChanged(message)) return "PropertyChangedMessage";
+    if (isCollectionChanged(message)) return "CollectionChangedMessage";
+    if (isConstructionStatusChanged(message)) return "ConstructionStatusChangedMessage";
     if (isTreeStructureChanged(message)) return "TreeStructureChangedMessage";
     if (message instanceof FormRevertedMessage) return "FormRevertedMessage";
   } catch {

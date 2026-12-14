@@ -259,6 +259,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `isPropertyChanged`, `isCollectionChanged` and `isConstructionStatusChanged` also match a message from a second copy of the package by its exact own fields; `whenPropertyChanged`, `propertyValueChangedMessagesFor`, the testing recorders and the DevTools classifier classify through them (ADR-0342, #1666).
+
 - Container membership checks use an identity index (#2503).
 
 - `clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` no longer raises a local `Reset`, publishes a hub `Reset` or dirties a batch (ADR-0292, #1781).

@@ -624,8 +624,14 @@ for the rationale and ADR-0160 for the multi-name form.
 TypeScript additionally exports `isPropertyChanged`, `isCollectionChanged`,
 `isConstructionStatusChanged` and `isTreeStructureChanged` for narrowing mixed
 raw `IMessage` arrays or streams to the corresponding existing concrete message
-classes. `isTreeStructureChanged` classifies by class, then by shape, so a tree
-message from a second copy of the package still matches. Optional
+classes. Each predicate classifies by class, then by shape, so a message from a
+second copy of the package still matches. `isTreeStructureChanged` matches the
+shape of ADR-0163. The other three match an object whose own enumerable keys are
+exactly the fields of their class, with a string `senderName`: `isPropertyChanged`
+needs a string `propertyName`; `isCollectionChanged` needs an `action` of `add`,
+`remove`, `replace`, `move` or `reset`, array `newItems` and `oldItems`, and integer
+`index`, `oldIndex` and `newIndex`; `isConstructionStatusChanged` needs a `status`
+that is a `ConstructionStatus` value. Optional
 constraint objects select the existing sender/source and family-specific fields;
 the unary forms can be passed directly to `Array.filter` or RxJS `filter`.
 Generic sender narrowing requires a supplied sender that is checked by identity;
@@ -640,8 +646,8 @@ semantics, delivery, ordering, lifecycle, or payloads. They are TypeScript-only
 type ergonomics under ADR-0006, add no conformance ID, and create no API
 requirement for the other flavors. Existing §7.1 and §7.2 helpers remain the
 higher-level choices when the hub, sender, and property are already known. See
-ADR-0094 for the exact matching and overload decisions, and ADR-0163 for the
-tree predicate.
+ADR-0094 for the exact matching and overload decisions, ADR-0163 for the tree
+predicate, and ADR-0342 for the shape rules of the other three.
 
 ### 7.4 `subscribeValue` — imperative selected-state bridge
 

@@ -17,7 +17,8 @@
 import { filter, type Observable } from "rxjs";
 import type { IMessageHub } from "../services/messageHub.js";
 import { canonicalSender } from "./canonicalSender.js";
-import { PropertyChangedMessage } from "./propertyChanged.js";
+import { isPropertyChanged } from "./predicates.js";
+import type { PropertyChangedMessage } from "./propertyChanged.js";
 import { senderMessages } from "./senderMessages.js";
 
 /**
@@ -50,9 +51,7 @@ export function whenPropertyChanged(
     return senderMessages(hub, sender).pipe(
       filter(
         (m): m is PropertyChangedMessage<unknown> =>
-          m instanceof PropertyChangedMessage &&
-          m.sender === identity &&
-          m.propertyName === propertyName,
+          isPropertyChanged(m, { sender: identity, propertyName }),
       ),
     );
   }
@@ -63,9 +62,7 @@ export function whenPropertyChanged(
   return senderMessages(hub, sender).pipe(
     filter(
       (m): m is PropertyChangedMessage<unknown> =>
-        m instanceof PropertyChangedMessage &&
-        m.sender === identity &&
-        names.has(m.propertyName),
+        isPropertyChanged(m, { sender: identity }) && names.has(m.propertyName),
     ),
   );
 }

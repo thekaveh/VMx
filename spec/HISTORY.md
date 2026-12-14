@@ -1168,3 +1168,5 @@ v3.30.0 also adds `SetExpanded(value)` to `ExpandableState` in every flavor, whi
 v3.30.0 also lets the list hooks of `@thekaveh/vmx-react` render at most once per animation frame with `{ schedule: "frame" }` (ADR-0340, #1662). No conformance ID is added.
 
 v3.30.0 also records that `@thekaveh/vmx-react` binds hub-less state with `useObservableState` and accepts `null` sources (ADR-0341, #1663). No conformance ID is added.
+
+v3.30.0 also lets the TypeScript `isPropertyChanged`, `isCollectionChanged` and `isConstructionStatusChanged` predicates match a message from a second package copy by its exact own fields, and routes `whenPropertyChanged`, `propertyValueChangedMessagesFor`, the testing recorders and the DevTools classifier through them (ADR-0342, #1666). No conformance ID is added.
