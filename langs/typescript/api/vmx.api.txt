@@ -1894,6 +1894,8 @@ declare abstract class HierarchicalVM<TModel, TVM extends HierarchicalVM<TModel,
     get isFirst(): boolean;
     get isLast(): boolean;
     get children(): readonly TVM[];
+    get isChildrenMaterialized(): boolean;
+    materializedSubtree(): TVM[];
     get path(): readonly TVM[];
     [Symbol.iterator](): Iterator<TVM>;
     protected _onConstruct(): void;

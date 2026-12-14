@@ -978,7 +978,7 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         self.materialize_children()
     }
 
-    /// Reports whether the children factory has been evaluated.
+    /// Reports whether this node holds a child cache (spec 18 §4.1).
     pub fn is_children_materialized(&self) -> bool {
         let _topology = lock(&HIERARCHY_TOPOLOGY_GATE);
         lock(&self.inner.children).is_some()
@@ -1454,7 +1454,13 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
         self.root_unlocked()
     }
 
-    fn materialized_subtree(&self) -> Vec<Self> {
+    /// Returns this node and its materialized descendants in pre-order: a node,
+    /// then each child's subtree in child order (spec 18 §4.1).
+    ///
+    /// Each call returns a new list. Reading it calls no children factory,
+    /// constructs no node and publishes no message, and a disposed descendant
+    /// stays in the list.
+    pub fn materialized_subtree(&self) -> Vec<Self> {
         let _topology = lock(&HIERARCHY_TOPOLOGY_GATE);
         let mut result = Vec::new();
         let mut stack = vec![self.clone()];

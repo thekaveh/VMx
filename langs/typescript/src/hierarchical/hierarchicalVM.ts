@@ -234,6 +234,31 @@ export abstract class HierarchicalVM<
     return this.#children;
   }
 
+  /**
+   * True if and only if this node holds a child cache: false before the first
+   * `children` read, after `invalidateChildren`, and after a rejected
+   * hydration. Reading it calls no children factory (spec/18 §4.1).
+   */
+  get isChildrenMaterialized(): boolean {
+    return this.#children !== null;
+  }
+
+  /**
+   * A snapshot of this node followed by its materialized descendants in
+   * pre-order, as a new array on each call. It calls no children factory,
+   * constructs no node and publishes no message (spec/18 §4.1).
+   */
+  materializedSubtree(): TVM[] {
+    const nodes: TVM[] = [];
+    const stack: TVM[] = [this.#self];
+    while (stack.length > 0) {
+      const node = stack.pop() as TVM;
+      nodes.push(node);
+      if (node.#children !== null) stack.push(...[...node.#children].reverse());
+    }
+    return nodes;
+  }
+
   // ── Path ─────────────────────────────────────────────────────────────────
 
   /**
@@ -409,7 +434,7 @@ export abstract class HierarchicalVM<
 
     const existing = new Map<TKey, TVM>();
     try {
-      for (const node of root.#materializedSubtree()) {
+      for (const node of root.materializedSubtree()) {
         const key = options.keyOf(node);
         this.#validateBatchKey(key);
         if (!existing.has(key)) existing.set(key, node);
@@ -487,7 +512,7 @@ export abstract class HierarchicalVM<
       const claimed = new Set<TKey>([key]);
       let subtreeRejection: BatchAttachRejectionReason | null = null;
       let subtreeError: unknown = undefined;
-      for (const descendant of item.#materializedSubtree().slice(1)) {
+      for (const descendant of item.materializedSubtree().slice(1)) {
         let descendantKey: TKey;
         try {
           descendantKey = options.keyOf(descendant);
@@ -765,17 +790,6 @@ export abstract class HierarchicalVM<
       if (node === candidate) return true;
     }
     return false;
-  }
-
-  #materializedSubtree(): TVM[] {
-    const nodes: TVM[] = [];
-    const stack: TVM[] = [this.#self];
-    while (stack.length > 0) {
-      const node = stack.pop() as TVM;
-      nodes.push(node);
-      if (node.#children !== null) stack.push(...[...node.#children].reverse());
-    }
-    return nodes;
   }
 
   #validateBatchKey(key: unknown): void {

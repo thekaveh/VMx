@@ -106,15 +106,13 @@ To dispose a node with its materialized descendants, walk the subtree
 depth-first. The recipe below disposes children before their parent, keeps
 going after a failed node, and rethrows the first failure, as spec 02 §7
 requires of a container. It is TypeScript; the same walk applies in every
-flavor. A Swift or Rust port reads `tryChildren()` or `try_children()` in place
-of `children`, so an invalid factory result returns an error instead of
-stopping the process.
+flavor.
 
 <!-- checked-snippet: langs/typescript/tests/unit/hierarchicalSubtreeDisposalRecipe.test.ts#dispose-subtree -->
 
 ```typescript
 interface DisposableTreeNode {
-  readonly children: readonly DisposableTreeNode[];
+  materializedSubtree(): readonly DisposableTreeNode[];
   dispose(): void;
 }
 
@@ -132,18 +130,19 @@ function disposeSubtree(node: DisposableTreeNode): void {
       }
     }
   };
-  for (const child of [...node.children]) attempt(() => disposeSubtree(child));
-  attempt(() => node.dispose());
+  for (const member of [...node.materializedSubtree()].reverse()) {
+    attempt(() => member.dispose());
+  }
   if (failed) throw firstError;
 }
 ```
 
-Reading `children` builds a lazy level without constructing it. The recipe
-therefore builds children that were never shown, and then disposes them. It
-reaches only the current children. A node that was reparented into another tree
-is no longer in this subtree. A node that `invalidateChildren` drops stays live
-with a null parent. The caller disposes each dropped node. To keep references
-to those nodes, read `children` before you invalidate the cache.
+The recipe reads `materializedSubtree()`, so it never calls a children factory:
+a lazy level that was never shown stays unloaded. It reaches only the current
+children. A node that was reparented into another tree is no longer in this
+subtree. A node that `invalidateChildren` drops stays live with a null parent.
+The caller disposes each dropped node. To keep references to those nodes, read
+`children` before you invalidate the cache.
 
 ## 6.2.7.5. Progressive Batch Hydration
 
@@ -239,6 +238,8 @@ hub. So a transfer to a tree on another hub also clears the selection.
 | Parked count          | `ParkedAttachCount`                  | `parked_attach_count`                | `parkedAttachCount`                  | `parkedAttachCount`                     | `parked_attach_count()`                    |
 | Current node          | `TreeSelection<TModel, TVM>`         | `TreeSelection[TVM]`                 | `TreeSelection<TVM>`                 | `TreeSelection<TModel, TVM>`            | `TreeSelection<M, N = ()>`                 |
 | Checked children read | `Children` (throws)                  | `children` (raises)                  | `children` (throws)                  | `tryChildren()`                         | `try_children()`                           |
+| Materialized check    | `IsChildrenMaterialized`             | `is_children_materialized`           | `isChildrenMaterialized`             | `isChildrenMaterialized`                | `is_children_materialized()`               |
+| Materialized subtree  | `MaterializedSubtree()`              | `materialized_subtree()`             | `materializedSubtree()`              | `materializedSubtree()`                 | `materialized_subtree()`                   |
 
 ## 6.2.7.8. Example
 

@@ -103,3 +103,5 @@ VMx.Forms.FormVM<TM>.IsApproving.get -> bool
 VMx.Forms.FormVM<TM>.TryApproveAsync() -> System.Threading.Tasks.Task<bool>!
 VMx.Components.ObservePropertyExtensions
 static VMx.Components.ObservePropertyExtensions.ObserveProperty<TSource, TProperty>(this TSource! source, System.Linq.Expressions.Expression<System.Func<TSource!, TProperty>!>! property, System.Collections.Generic.IEqualityComparer<TProperty>? equalityComparer = null) -> System.IObservable<TProperty>!
+VMx.Hierarchical.HierarchicalVM<TModel, TVM>.IsChildrenMaterialized.get -> bool
+VMx.Hierarchical.HierarchicalVM<TModel, TVM>.MaterializedSubtree() -> System.Collections.Generic.IReadOnlyList<TVM!>!

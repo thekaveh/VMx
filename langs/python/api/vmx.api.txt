@@ -963,12 +963,14 @@ module vmx
     property hub [get] -> MessageHubProto[Message]
     def invalidate_children(self) -> 'None'
     def invalidate_subtree(self) -> 'None'
+    property is_children_materialized [get] -> bool
     property is_constructed [get] -> bool
     property is_current [get] -> bool
     property is_first [get] -> bool
     property is_last [get] -> bool
     property is_leaf [get] -> bool
     property is_root [get] -> bool
+    def materialized_subtree(self) -> 'list[TVM]'
     property model [get] -> TModel
     property name [get] -> str
     property parent [get] -> TVM | None
