@@ -174,9 +174,9 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
 
     /// Test-only seam: the number of open borrowed batch scopes on this hub.
     internal var borrowedScopeDepthForTesting: Int {
-        gate.lock()
-        defer { gate.unlock() }
-        return borrowedBatchDepth
+        return gate.withLock {
+            return borrowedBatchDepth
+        }
     }
 #endif
 
@@ -463,16 +463,16 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
 #if DEBUG
     /// Test-only seam: the number of senders with at least one keyed subscription.
     internal var keyedSenderCountForTesting: Int {
-        routeLock.lock()
-        defer { routeLock.unlock() }
-        return routes.count
+        return routeLock.withLock {
+            return routes.count
+        }
     }
 
     /// Test-only seam: whether the route is attached to `subject`.
     internal var isRouteAttachedForTesting: Bool {
-        routeLock.lock()
-        defer { routeLock.unlock() }
-        return routeCancellable != nil
+        return routeLock.withLock {
+            return routeCancellable != nil
+        }
     }
 #endif
 

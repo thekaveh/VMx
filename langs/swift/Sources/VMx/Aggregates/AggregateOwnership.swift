@@ -33,9 +33,9 @@ final class AggregateParent: ParentVM, OwnershipParentVM {
         // declared first, so it closes after the transaction lock is released.
         SelectionInputScope.enter()
         defer { SelectionInputScope.leave() }
-        transactionLock.lock()
-        defer { transactionLock.unlock() }
-        return try action()
+        return try transactionLock.withLock {
+            return try action()
+        }
     }
 
     /// The current slots, in slot order. Waits for an active slot

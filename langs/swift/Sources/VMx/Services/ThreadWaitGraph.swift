@@ -149,15 +149,15 @@ final class ThreadWaitGraph: @unchecked Sendable {
     /// Returns `true`, and records nothing, when `caller` has no edge on
     /// `resource`.
     func redirectWait(caller: UInt64, resource: ObjectIdentifier, to newOwner: UInt64) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let edge = waitingOn[caller], edge.resource == resource, edge.owner != nil else {
+        return lock.withLock {
+            guard let edge = waitingOn[caller], edge.resource == resource, edge.owner != nil else {
+                return true
+            }
+            waitingOn.removeValue(forKey: caller)
+            guard !reaches(caller, from: newOwner) else { return false }
+            waitingOn[caller] = Edge(owner: newOwner, resource: resource)
             return true
         }
-        waitingOn.removeValue(forKey: caller)
-        guard !reaches(caller, from: newOwner) else { return false }
-        waitingOn[caller] = Edge(owner: newOwner, resource: resource)
-        return true
     }
 
     /// Removes the edge of `caller`, if any.

@@ -198,17 +198,17 @@ open class CompositeVM<Child: ComponentVMBase>:
         let caller = ThreadWaitGraph.currentThread
         let disposed = _isDisposalRequested()
         let outcome: CompositeSelectionOutcome<Child> = {
-            compositeCurrentChangeCoordinator.lock()
-            defer { compositeCurrentChangeCoordinator.unlock() }
-            return membershipGate.withLock {
-                guard !disposed, !disposeRequested, !disposeDeferred, !disposeCompleted,
-                      let current = _current, current._ownershipIdentity === identity
-                else { return .unchanged }
-                return _commitSelectionLocked(
-                    .clear(expectedCurrent: current),
-                    caller: caller,
-                    disposed: disposed
-                )
+            return compositeCurrentChangeCoordinator.withLock {
+                return membershipGate.withLock {
+                    guard !disposed, !disposeRequested, !disposeDeferred, !disposeCompleted,
+                          let current = _current, current._ownershipIdentity === identity
+                    else { return .unchanged }
+                    return _commitSelectionLocked(
+                        .clear(expectedCurrent: current),
+                        caller: caller,
+                        disposed: disposed
+                    )
+                }
             }
         }()
         _publishSelection(outcome, to: nil)
@@ -1041,10 +1041,10 @@ open class CompositeVM<Child: ComponentVMBase>:
         // Read before the lane: the base lifecycle lock is never taken under
         // this composite's gate.
         let disposed = _isDisposalRequested()
-        compositeCurrentChangeCoordinator.lock()
-        defer { compositeCurrentChangeCoordinator.unlock() }
-        return membershipGate.withLock {
-            _commitSelectionLocked(request, caller: caller, disposed: disposed)
+        return compositeCurrentChangeCoordinator.withLock {
+            return membershipGate.withLock {
+                _commitSelectionLocked(request, caller: caller, disposed: disposed)
+            }
         }
     }
 
@@ -1142,18 +1142,18 @@ open class CompositeVM<Child: ComponentVMBase>:
     ) -> (T, CompositeSelectionOutcome<Child>)? {
         let caller = ThreadWaitGraph.currentThread
         let disposed = _isDisposalRequested()
-        compositeCurrentChangeCoordinator.lock()
-        defer { compositeCurrentChangeCoordinator.unlock() }
-        return membershipGate.withLock {
-            guard let (result, detachedCurrent) = detach() else { return nil }
-            guard let detachedCurrent, _current === detachedCurrent else {
-                return (result, .unchanged)
+        return compositeCurrentChangeCoordinator.withLock {
+            return membershipGate.withLock {
+                guard let (result, detachedCurrent) = detach() else { return nil }
+                guard let detachedCurrent, _current === detachedCurrent else {
+                    return (result, .unchanged)
+                }
+                return (result, _commitSelectionLocked(
+                    .clear(expectedCurrent: detachedCurrent),
+                    caller: caller,
+                    disposed: disposed
+                ))
             }
-            return (result, _commitSelectionLocked(
-                .clear(expectedCurrent: detachedCurrent),
-                caller: caller,
-                disposed: disposed
-            ))
         }
     }
 

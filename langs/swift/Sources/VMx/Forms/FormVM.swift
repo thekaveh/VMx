@@ -999,43 +999,43 @@ public final class FormVM<Model> {
             }
         }
 
-        stateGate.lock()
-        defer { stateGate.unlock() }
-        _ = awaitForeignScopesLocked()
-        guard let prepared, !_disposed else {
-            // Disposal suppressed the commit, and a replay after disposal
-            // does nothing.
-            prePublishingThreads.remove(caller)
-            deferredUpdates.removeValue(forKey: caller)
-            approvalInFlight = false
-            return .suppressed
-        }
-        // Settlement step 1 (§5.6 rule 7). `prepared.snapshot` is `nil` when
-        // the approval skipped its callbacks, which means a reset superseded it.
-        guard resetCommits == admission.resetCommits, let snapshot = prepared.snapshot else {
+        return stateGate.withLock {
+            _ = awaitForeignScopesLocked()
+            guard let prepared, !_disposed else {
+                // Disposal suppressed the commit, and a replay after disposal
+                // does nothing.
+                prePublishingThreads.remove(caller)
+                deferredUpdates.removeValue(forKey: caller)
+                approvalInFlight = false
+                return .suppressed
+            }
+            // Settlement step 1 (§5.6 rule 7). `prepared.snapshot` is `nil` when
+            // the approval skipped its callbacks, which means a reset superseded it.
+            guard resetCommits == admission.resetCommits, let snapshot = prepared.snapshot else {
+                approvalInFlight = false
+                enterPublicationLocked()
+                return .published(ApprovalPublication(approved: captured, errors: nil, committed: false))
+            }
+            let committedErrors = prepared.errors ?? _errors
+            let errorsChanged = committedErrors != _errors
+            // Like every commit, the approval advances the generation (§5.4) and
+            // counts as a commit by this thread; it remains authoritative over
+            // earlier edits (§5.1, §5.3).
+            commitGeneration &+= 1
+            updateFrameLocked(caller) { $0.commits &+= 1 }
+            if let model = prepared.model { _model = model }
+            _snapshot = snapshot
+            _errors = committedErrors
+            // Settlement clears the mark before publishing, so every observer
+            // below sees an idle form and may start the next approval (§5.3).
             approvalInFlight = false
             enterPublicationLocked()
-            return .published(ApprovalPublication(approved: captured, errors: nil, committed: false))
+            return .published(ApprovalPublication(
+                approved: captured,
+                errors: errorsChanged ? committedErrors : nil,
+                committed: true
+            ))
         }
-        let committedErrors = prepared.errors ?? _errors
-        let errorsChanged = committedErrors != _errors
-        // Like every commit, the approval advances the generation (§5.4) and
-        // counts as a commit by this thread; it remains authoritative over
-        // earlier edits (§5.1, §5.3).
-        commitGeneration &+= 1
-        updateFrameLocked(caller) { $0.commits &+= 1 }
-        if let model = prepared.model { _model = model }
-        _snapshot = snapshot
-        _errors = committedErrors
-        // Settlement clears the mark before publishing, so every observer
-        // below sees an idle form and may start the next approval (§5.3).
-        approvalInFlight = false
-        enterPublicationLocked()
-        return .published(ApprovalPublication(
-            approved: captured,
-            errors: errorsChanged ? committedErrors : nil,
-            committed: true
-        ))
     }
 
     /// Delivers a committed approval without holding `stateGate`, then admits
@@ -1229,9 +1229,9 @@ public final class FormVM<Model> {
     }
 
     private func withStateGate<T>(_ action: () throws -> T) rethrows -> T {
-        stateGate.lock()
-        defer { stateGate.unlock() }
-        return try action()
+        return try stateGate.withLock {
+            return try action()
+        }
     }
 
     private static func validate(

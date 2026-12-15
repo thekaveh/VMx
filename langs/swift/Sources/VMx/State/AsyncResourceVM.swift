@@ -188,9 +188,9 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     public override var type: ViewModelType { .component }
 
     public var state: AsyncResourceState<Value> {
-        resourceLock.lock()
-        defer { resourceLock.unlock() }
-        return currentState
+        return resourceLock.withLock {
+            return currentState
+        }
     }
 
     public func load() async {
@@ -276,21 +276,21 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     private func canLoad() -> Bool {
-        resourceLock.lock()
-        defer { resourceLock.unlock() }
-        return !resourceDisposed && currentState.status == .idle
+        return resourceLock.withLock {
+            return !resourceDisposed && currentState.status == .idle
+        }
     }
 
     private func canReload() -> Bool {
-        resourceLock.lock()
-        defer { resourceLock.unlock() }
-        return !resourceDisposed && currentState.status != .idle
+        return resourceLock.withLock {
+            return !resourceDisposed && currentState.status != .idle
+        }
     }
 
     private func canCancel() -> Bool {
-        resourceLock.lock()
-        defer { resourceLock.unlock() }
-        return !resourceDisposed && currentState.status == .loading
+        return resourceLock.withLock {
+            return !resourceDisposed && currentState.status == .loading
+        }
     }
 
     private enum StartIntent {
