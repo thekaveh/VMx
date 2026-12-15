@@ -101,13 +101,16 @@ def test_conformance_job_uses_the_tracked_python_lockfile() -> None:
 def test_python_ci_and_release_cover_314_and_audit_runtime_dependencies() -> None:
     ci = _workflow("python.yml")
     release = _workflow("release.yml")
+    # The pull-request audit of every uv lock runs in security-audit.yml (#1831).
+    security = _workflow("security-audit.yml")
 
     assert 'python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]' in ci
     assert 'python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]' in release
-    assert "uv export --locked --no-dev --no-emit-project" in ci
+    assert "uv export --project . --locked --no-dev --no-emit-project --no-emit-local" in security
     assert (
         "uvx --from pip-audit==2.10.1 python "
-        '"$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --tool-context -- -m pip_audit' in ci
+        '"$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --tool-context -- -m pip_audit'
+        in security
     )
     assert (
         "uvx --from pip-audit==2.10.1 python "
