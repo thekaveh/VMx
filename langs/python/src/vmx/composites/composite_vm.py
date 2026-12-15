@@ -22,6 +22,7 @@ from vmx._refusals import child_is_none, transaction_in_progress
 from vmx._renamed_keywords import UNSET, _Unset, resolve_optional, resolve_required
 from vmx._subscriber_failures import FanOutSubject
 from vmx.collections import BatchUpdateHandle, CollectionChangedEvent
+from vmx.components._child_walk import transition_container_children
 from vmx.components._container_helpers import (
     attach_members,
     attach_population,
@@ -825,7 +826,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         visited: dict[int, VM] = {}
         # The commit step is bound to this hook's walk (ADR-0186, #1374).
         commit = self._construct_commit_for_running_hook()
-        walking = self._transition_container_children(
+        walking = transition_container_children(
             self._construct_walk(joined, visited, walk),
             construct=True,
             after=apply_initial_current,

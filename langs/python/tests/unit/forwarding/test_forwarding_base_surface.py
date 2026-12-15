@@ -27,7 +27,6 @@ _MACHINERY = (
 ALLOWLIST: dict[str, str] = {
     "_walk_target": _STATIC,
     "_transition_children": _STATIC,
-    "_transition_container_children": _STATIC,
     "_dispose_owned_resource": _STATIC,
     "_is_settled": _STATIC,
     "_own": _OWNERSHIP,
