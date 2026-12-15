@@ -24,8 +24,9 @@ use vmx::{
 // The cross-thread case observes the wait-for graph through a test seam.
 #[cfg(feature = "test-seams")]
 use {
+    super::support::{eventually, join_by},
     std::sync::mpsc,
-    std::thread::{JoinHandle, ThreadId},
+    std::thread::ThreadId,
     std::time::Instant,
     vmx::wait_registered_for_testing,
 };
@@ -639,31 +640,6 @@ fn disposal_after_the_approve_command_keeps_the_persister_count() {
     assert_eq!(counters.persists(), persisted);
 }
 
-/// Polls `condition` until it holds or [`BOUND`] passes, and reports whether
-/// it held, so a callback never panics inside the library.
-#[cfg(feature = "test-seams")]
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + BOUND;
-    while !condition() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(1));
-    }
-    true
-}
-
-/// Joins `handle`, failing instead of hanging when it does not return by
-/// `deadline`.
-#[cfg(feature = "test-seams")]
-fn join_by<T>(handle: JoinHandle<T>, deadline: Instant, what: &str) -> T {
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not return: deadlock");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap()
-}
-
 #[cfg(feature = "test-seams")]
 fn custom(name: &str) -> Message {
     Message::Custom {
@@ -736,7 +712,7 @@ fn a_nested_call_takes_the_refused_wait_result_while_another_thread_holds_a_scop
             let _ = release_y_rx.lock().unwrap().recv_timeout(BOUND);
             let x = x_id.get().copied();
             ordered.store(
-                eventually(|| x.is_some_and(wait_registered_for_testing)),
+                eventually(BOUND, || x.is_some_and(wait_registered_for_testing)),
                 Ordering::SeqCst,
             );
             form.set_model(OUTER);

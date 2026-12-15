@@ -8,13 +8,14 @@
 //! [`HOOK_BOUND`] and records whether the operation it waited for finished, so
 //! a regression fails an assertion and does not hang the suite.
 
+use super::support::{eventually, join_bounded};
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc, Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use vmx::{ComponentVm, MessageHub, NullDispatcher, TokenPagedComposition, VmxResult};
 
@@ -154,27 +155,6 @@ fn load_first_page<T: Keyed>(pages: &TokenPagedComposition<T, HookToken>, backen
     assert_eq!(token_number(pages), Some(1));
 }
 
-fn join_bounded<R>(handle: JoinHandle<R>, what: &str) -> R {
-    let deadline = Instant::now() + BOUND;
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not finish");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap_or_else(|_| panic!("{what} panicked"))
-}
-
-fn wait_until(what: &str, done: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + HOOK_BOUND;
-    while !done() {
-        if Instant::now() >= deadline {
-            eprintln!("timed out waiting until {what}");
-            return false;
-        }
-        thread::sleep(Duration::from_millis(1));
-    }
-    true
-}
-
 /// Arms a hook that runs `refresh()` on a new thread and waits for it to
 /// finish. The returned flag reports whether it finished within the wait.
 fn arm_refresh_and_wait<T: Keyed>(
@@ -200,7 +180,7 @@ fn arm_refresh_and_wait<T: Keyed>(
 
 fn join_refresher(refresher: &Mutex<Option<JoinHandle<()>>>) {
     let refresh = refresher.lock().unwrap().take().expect("the hook ran");
-    join_bounded(refresh, "the refresh");
+    join_bounded(refresh, BOUND, "the refresh");
 }
 
 #[test]
@@ -256,7 +236,8 @@ fn a_refresh_started_inside_current_token_clone_runs_after_another_load_commits(
     backend.arm(move || {
         b_release_tx.send(()).unwrap();
         // B has written the items, so its commit is past its items write.
-        if !wait_until("B committed [1, 2]", || hook_pages.items() == [1, 2]) {
+        if !eventually(HOOK_BOUND, || hook_pages.items() == [1, 2]) {
+            eprintln!("timed out waiting until B committed [1, 2]");
             return;
         }
         let refresh_pages = hook_pages.clone();
@@ -267,7 +248,7 @@ fn a_refresh_started_inside_current_token_clone_runs_after_another_load_commits(
     });
 
     let returned = token_number(&pages);
-    join_bounded(loader_b, "thread B");
+    join_bounded(loader_b, BOUND, "thread B");
     join_refresher(&refresher);
 
     assert!(
@@ -291,7 +272,7 @@ fn refresh_inside_load_cursor_read<T: Keyed>(
 
     let load_pages = pages.clone();
     let load = thread::spawn(move || start_load(load_pages));
-    join_bounded(load, "the load");
+    join_bounded(load, BOUND, "the load");
     join_refresher(&refresher);
 
     assert!(
@@ -352,7 +333,7 @@ fn a_clone_that_waits_for_another_threads_current_token_sees_it_return() {
 
     let returned = token_number(&pages);
     let read = reader.lock().unwrap().take().expect("the hook ran");
-    let other = join_bounded(read, "the other thread's read");
+    let other = join_bounded(read, BOUND, "the other thread's read");
 
     assert!(
         returned_in_time.load(Ordering::SeqCst),
@@ -403,7 +384,7 @@ fn current_token_inside_load_cursor_read<T: Keyed>(
 
     let load_pages = pages.clone();
     let load = thread::spawn(move || load_pages.load_next().unwrap());
-    join_bounded(load, "the load");
+    join_bounded(load, BOUND, "the load");
 
     assert_eq!(*inner.lock().unwrap(), Some(Some(1)));
     assert_eq!(keys(&pages), [1, 2]);

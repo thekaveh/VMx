@@ -9,9 +9,10 @@
 //!
 //! The threads are ordered by observed wait registrations, not by sleeps.
 
+use super::support::{eventually, join_by};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle, ThreadId};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 use vmx::{
     container_wait_registered_for_testing, wait_registered_for_testing, AggregateVm1, ComponentVm,
@@ -37,29 +38,6 @@ fn go() -> Message {
 
 fn is_go(message: &Message) -> bool {
     matches!(message, Message::Custom { name, .. } if name == "go")
-}
-
-/// Polls `condition` until it holds or the bound passes. Returns whether it
-/// held, so a hook or subscriber never panics inside the library.
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + BOUND;
-    while !condition() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(1));
-    }
-    true
-}
-
-/// Joins `handle`, failing instead of hanging when it does not return by
-/// `deadline`.
-fn join_by<T>(handle: JoinHandle<T>, deadline: Instant, what: &str) -> T {
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not return: deadlock");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap()
 }
 
 /// A thread id that a test publishes once the thread is spawned.
@@ -171,7 +149,7 @@ fn a_hub_drain_and_a_container_disposal_do_not_deadlock<C: Container>(
             draining.raise();
             if !disposal_waits_first && !dispose_other {
                 let a = a_slot.get();
-                eventually(|| wait_registered_for_testing(a));
+                eventually(BOUND, || wait_registered_for_testing(a));
             }
             *disposal.lock().unwrap() = Some(target.dispose_container());
         }
@@ -182,7 +160,7 @@ fn a_hub_drain_and_a_container_disposal_do_not_deadlock<C: Container>(
             move || {
                 send_now.raise();
                 let b = b_slot.get();
-                if eventually(|| container_wait_registered_for_testing(b)) {
+                if eventually(BOUND, || container_wait_registered_for_testing(b)) {
                     Ok(())
                 } else {
                     Err(VmxError::Other("the disposal never waited".into()))
@@ -195,7 +173,7 @@ fn a_hub_drain_and_a_container_disposal_do_not_deadlock<C: Container>(
         let (hub, send_now) = (hub.clone(), send_now.clone());
         move || {
             if disposal_waits_first {
-                assert!(eventually(|| send_now.is_raised()));
+                assert!(eventually(BOUND, || send_now.is_raised()));
             }
             hub.send(go());
         }
@@ -205,7 +183,7 @@ fn a_hub_drain_and_a_container_disposal_do_not_deadlock<C: Container>(
         let (container, x) = (container.clone(), x.clone());
         move || {
             if !disposal_waits_first {
-                assert!(eventually(|| draining.is_raised()));
+                assert!(eventually(BOUND, || draining.is_raised()));
             }
             container.add_child(x)
         }
@@ -285,10 +263,10 @@ fn a_hook_owner_wait_and_a_container_disposal_do_not_deadlock(disposal_waits_fir
         let (v_hook_running, x_hook_running) = (v_hook_running.clone(), x_hook_running.clone());
         move || {
             v_hook_running.raise();
-            eventually(|| x_hook_running.is_raised());
+            eventually(BOUND, || x_hook_running.is_raised());
             if !disposal_waits_first {
                 let b = b_slot.get();
-                eventually(|| wait_registered_for_testing(b));
+                eventually(BOUND, || wait_registered_for_testing(b));
             }
             let result = g.dispose();
             disposals.lock().unwrap().push(("g", result.clone()));
@@ -301,7 +279,7 @@ fn a_hook_owner_wait_and_a_container_disposal_do_not_deadlock(disposal_waits_fir
             x_hook_running.raise();
             if disposal_waits_first {
                 let a = a_slot.get();
-                eventually(|| container_wait_registered_for_testing(a));
+                eventually(BOUND, || container_wait_registered_for_testing(a));
             }
             let result = v.dispose();
             disposals.lock().unwrap().push(("v", result.clone()));
@@ -317,7 +295,7 @@ fn a_hook_owner_wait_and_a_container_disposal_do_not_deadlock(disposal_waits_fir
     let b = thread::spawn({
         let (g, x) = (g.clone(), x.clone());
         move || {
-            assert!(eventually(|| v_hook_running.is_raised()));
+            assert!(eventually(BOUND, || v_hook_running.is_raised()));
             g.add(x)
         }
     });
@@ -364,7 +342,7 @@ fn a_hub_drain_and_an_aggregate_disposal_do_not_deadlock(disposal_waits_first: b
             draining.raise();
             if !disposal_waits_first {
                 let a = a_slot.get();
-                eventually(|| wait_registered_for_testing(a));
+                eventually(BOUND, || wait_registered_for_testing(a));
             }
             *disposal.lock().unwrap() = Some(aggregate.dispose());
         }
@@ -375,9 +353,9 @@ fn a_hub_drain_and_an_aggregate_disposal_do_not_deadlock(disposal_waits_first: b
             send_now.raise();
             let ordered = if disposal_waits_first {
                 let b = b_slot.get();
-                eventually(|| container_wait_registered_for_testing(b))
+                eventually(BOUND, || container_wait_registered_for_testing(b))
             } else {
-                eventually(|| draining.is_raised())
+                eventually(BOUND, || draining.is_raised())
             };
             if ordered {
                 Ok(())
@@ -390,7 +368,7 @@ fn a_hub_drain_and_an_aggregate_disposal_do_not_deadlock(disposal_waits_first: b
     let b = thread::spawn({
         let hub = hub.clone();
         move || {
-            assert!(eventually(|| send_now.is_raised()));
+            assert!(eventually(BOUND, || send_now.is_raised()));
             hub.send(go());
         }
     });

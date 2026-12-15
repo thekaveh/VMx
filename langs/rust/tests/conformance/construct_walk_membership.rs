@@ -4,11 +4,12 @@
 //! child that a removal or a failed add takes out of the container does not
 //! roll the container back.
 
+use super::support::join_bounded;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::thread;
+use std::time::Duration;
 use vmx::{
     CompositeVm, ConstructionStatus, GroupVm, LifecycleErrorStream, LifecycleSettleCallback,
     Message, MessageHub, NullDispatcher, ParentHandle, Subscription, ValueSubscription, VmNode,
@@ -272,17 +273,6 @@ impl<C: Container> Scenario<C> {
     }
 }
 
-/// Joins `handle`, failing instead of hanging when it does not return in
-/// time.
-fn join_bounded<T>(handle: JoinHandle<T>, what: &str) -> T {
-    let deadline = Instant::now() + BOUND;
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not return: deadlock");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap()
-}
-
 /// Case 1: a snapshot child removed before the walk reaches it is never
 /// started.
 fn snapshot_child_removed_before_the_walk_reaches_it<C: Container>() {
@@ -398,13 +388,13 @@ fn late_child_failing_its_add_is_undone_and_container_constructs<C: Container>()
         let anchor = anchor.clone();
         thread::spawn(move || anchor.finish(ConstructionStatus::Constructed))
     };
-    join_bounded(settler, "settling the anchor");
+    join_bounded(settler, BOUND, "settling the anchor");
     assert_eq!(
         scenario.container.status(),
         ConstructionStatus::Constructing
     );
     release.send(()).unwrap();
-    let added = join_bounded(adder, "the failing add");
+    let added = join_bounded(adder, BOUND, "the failing add");
 
     assert!(added.is_err(), "the add's own construct failed: {added:?}");
     assert!(!scenario.contains(&late), "the failed add is undone");

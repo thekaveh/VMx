@@ -1,3 +1,4 @@
+use super::support::eventually;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
@@ -5,20 +6,6 @@ use vmx::{
     AsyncRelayCommand, AsyncValue, Command, CompositeCommand, ConfirmationDecoratorCommand,
     DecoratorCommand, Message, MessageHub, RelayCommand, VmxError,
 };
-
-/// Polls `condition` until it holds or [`SIGNAL_TIMEOUT`] passes. A settled
-/// confirmation runs the inner command on a VMx worker after `execute()`
-/// returns (spec/04 §8.3.1, CMDD-018).
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = std::time::Instant::now() + SIGNAL_TIMEOUT;
-    while !condition() {
-        if std::time::Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    true
-}
 
 /// A confirmation that stays pending until the test settles `decision`, so
 /// a declined decision is observed deterministically on the test thread.
@@ -341,7 +328,10 @@ fn decorators_compose() {
 
     decorated.execute();
 
-    assert!(eventually(|| !log.lock().unwrap().is_empty()));
+    assert!(eventually(SIGNAL_TIMEOUT, || !log
+        .lock()
+        .unwrap()
+        .is_empty()));
     assert_eq!(*log.lock().unwrap(), vec!["relay"]);
 }
 
@@ -358,7 +348,10 @@ fn confirmation_decorator_surfaces_fire_and_forget_errors() {
 
     confirming.execute();
 
-    assert!(eventually(|| !errors.lock().unwrap().is_empty()));
+    assert!(eventually(SIGNAL_TIMEOUT, || !errors
+        .lock()
+        .unwrap()
+        .is_empty()));
     assert_eq!(
         *errors.lock().unwrap(),
         vec![VmxError::Other("command panicked: inner boom".to_string())]
@@ -456,7 +449,10 @@ fn confirmation_error_value_precedes_disposal_completion() {
     );
 
     confirming.execute();
-    assert!(eventually(|| !events.lock().unwrap().is_empty()));
+    assert!(eventually(SIGNAL_TIMEOUT, || !events
+        .lock()
+        .unwrap()
+        .is_empty()));
     confirming.dispose();
     confirming.execute();
 
@@ -476,7 +472,7 @@ fn confirm_fluent_matches_explicit_confirmation_decorator() {
     assert_eq!(confirmed.can_execute(), explicit.can_execute());
     confirmed.execute();
     explicit.execute();
-    assert!(eventually(|| *called.lock().unwrap() == 2));
+    assert!(eventually(SIGNAL_TIMEOUT, || *called.lock().unwrap() == 2));
 
     let declined = Arc::new(Mutex::new(0));
     let declined_inner = declined.clone();
@@ -1093,7 +1089,10 @@ fn trait_execute_reports_a_fault_once_on_the_error_stream() {
     changed.recv_timeout(SIGNAL_TIMEOUT).unwrap();
     changed.recv_timeout(SIGNAL_TIMEOUT).unwrap();
     // The fault follows the completion notification (CMD-020).
-    assert!(eventually(|| !faults.lock().unwrap().is_empty()));
+    assert!(eventually(SIGNAL_TIMEOUT, || !faults
+        .lock()
+        .unwrap()
+        .is_empty()));
 
     assert_eq!(
         *faults.lock().unwrap(),
