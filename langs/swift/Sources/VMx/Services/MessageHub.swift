@@ -164,6 +164,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
     private var completionStarted = false
     // Wait edges registered on this hub since the last release; guarded by `gate`.
     private var registeredWaits = 0
+#if DEBUG
     // Test-only synchronization seam: tests install a non-blocking callback to
     // observe the exact point at which a foreign-owner wait edge is registered.
     internal var onWaitRegisteredForTesting: (() -> Void)?
@@ -177,6 +178,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
         defer { gate.unlock() }
         return borrowedBatchDepth
     }
+#endif
 
     public init() {
         self.diagnosticHandler = nil
@@ -216,9 +218,13 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
                 // caller. Enqueue and return so that owner can finish its drain.
                 break
             }
+#if DEBUG
             onWaitRegisteredForTesting?()
+#endif
             gate.wait()
+#if DEBUG
             if let hook = onWaitEndedForTesting, foreignOwner(for: caller) == nil { hook() }
+#endif
             ThreadWaitGraph.shared.endWait(caller: caller)
         }
         guard !disposed else {
@@ -458,6 +464,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
         }
     }
 
+#if DEBUG
     /// Test-only seam: the number of senders with at least one keyed subscription.
     internal var keyedSenderCountForTesting: Int {
         routeLock.lock()
@@ -471,6 +478,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
         defer { routeLock.unlock() }
         return routeCancellable != nil
     }
+#endif
 
     func routedMessages(from identity: AnyObject) -> AnyPublisher<any Message, Never> {
         // Deferred: each subscription joins the route when it subscribes and
@@ -584,7 +592,9 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
                 withExtendedLifetime(released) {}
                 return
             }
+#if DEBUG
             onWaitRegisteredForTesting?()
+#endif
             gate.wait()
             ThreadWaitGraph.shared.endWait(caller: caller)
         }

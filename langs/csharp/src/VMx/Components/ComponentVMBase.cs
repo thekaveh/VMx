@@ -634,7 +634,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
             // A hook failure stays first: a deferred cleanup failure never
             // replaces it (ADR-0126).
             if (!hookFailed) cleanupFailure = deferredFailure;
-            AfterHookLeaseReleasedForTesting?.Invoke();
+            _lifecycleProbes?.AfterHookLeaseReleased?.Invoke();
         }
 
         if (cleanupFailure is not null)
@@ -1176,7 +1176,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
                 return RegisterLifecycleWaiter().Task;
         }
 
-        ConstructOrJoinProbeForTesting?.Invoke();
+        _lifecycleProbes?.ConstructOrJoin?.Invoke();
         try
         {
             return ConstructAsync();
@@ -1578,7 +1578,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
             if (!hookLease.WaitUnlessCyclic(
                     hookLease.OwnerThreadId,
                     Environment.CurrentManagedThreadId,
-                    AfterLifecycleWaitWokenForTesting))
+                    _lifecycleProbes?.AfterLifecycleWaitWoken))
             {
                 lock (_gate)
                 {
@@ -1923,7 +1923,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     /// </summary>
     internal bool CommitUnlessDisposing(Action assign)
     {
-        BeforeCommitUnlessDisposingForTesting?.Invoke();
+        _lifecycleProbes?.BeforeCommitUnlessDisposing?.Invoke();
         lock (_gate)
         {
             if (_status == ConstructionStatus.Disposed || _childTransitionAbandoned) return false;
@@ -2024,26 +2024,41 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
         get { lock (_gate) return _lifecycleWaiters.Count; }
     }
 
+    // Null in production; the first probe set creates the holder (#1934).
+    private LifecycleProbes? _lifecycleProbes;
+
     /// <summary>
     /// Test-only: runs on the hook's thread after a construct or destruct hook
     /// released its lease and before the transition commits its status, so a
     /// test can start a disposal in that window (#1167).
     /// </summary>
-    internal Action? AfterHookLeaseReleasedForTesting { get; set; }
+    internal Action? AfterHookLeaseReleasedForTesting
+    {
+        get => _lifecycleProbes?.AfterHookLeaseReleased;
+        set => LazyInitializer.EnsureInitialized(ref _lifecycleProbes)!.AfterHookLeaseReleased = value;
+    }
 
     /// <summary>
     /// Test-only: runs in a container walk's construct of this child after
     /// its join check found no construct in flight and before it starts one,
     /// so a test can start the child on another thread in that window (#1370).
     /// </summary>
-    internal Action? ConstructOrJoinProbeForTesting { get; set; }
+    internal Action? ConstructOrJoinProbeForTesting
+    {
+        get => _lifecycleProbes?.ConstructOrJoin;
+        set => LazyInitializer.EnsureInitialized(ref _lifecycleProbes)!.ConstructOrJoin = value;
+    }
 
     /// <summary>
     /// Test-only: runs in a container walk's destruct of this child after its
     /// join check found no destruct in flight and before it starts one, so a
     /// test can start the child's destruct in that window (#1375).
     /// </summary>
-    internal Action? DestructOrJoinProbeForTesting { get; set; }
+    internal Action? DestructOrJoinProbeForTesting
+    {
+        get => _lifecycleProbes?.DestructOrJoin;
+        set => LazyInitializer.EnsureInitialized(ref _lifecycleProbes)!.DestructOrJoin = value;
+    }
 
     /// <summary>
     /// Test-only: runs on a thread whose wait for one of this VM's lifecycle
@@ -2051,14 +2066,22 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     /// wait edge, so a test can hold it in the window between the owner's
     /// release and the waiter's cleanup (#1183).
     /// </summary>
-    internal Action? AfterLifecycleWaitWokenForTesting { get; set; }
+    internal Action? AfterLifecycleWaitWokenForTesting
+    {
+        get => _lifecycleProbes?.AfterLifecycleWaitWoken;
+        set => LazyInitializer.EnsureInitialized(ref _lifecycleProbes)!.AfterLifecycleWaitWoken = value;
+    }
 
     /// <summary>
     /// Test-only: runs on the committing thread just before
     /// <see cref="CommitUnlessDisposing"/> takes <c>_gate</c>, so a test can
     /// publish Disposed from another thread in that window.
     /// </summary>
-    internal Action? BeforeCommitUnlessDisposingForTesting { get; set; }
+    internal Action? BeforeCommitUnlessDisposingForTesting
+    {
+        get => _lifecycleProbes?.BeforeCommitUnlessDisposing;
+        set => LazyInitializer.EnsureInitialized(ref _lifecycleProbes)!.BeforeCommitUnlessDisposing = value;
+    }
 
     private LifecycleDelivery QueueStatusDeliveryLocked(
         ConstructionStatus newStatus,
@@ -2161,7 +2184,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
         int owner;
         lock (_gate) owner = _lifecycleDeliveryDrainerThreadId;
         if (owner == 0 || owner == caller) return;
-        _ = delivery.WaitUnlessCyclic(owner, caller, AfterLifecycleWaitWokenForTesting);
+        _ = delivery.WaitUnlessCyclic(owner, caller, _lifecycleProbes?.AfterLifecycleWaitWoken);
     }
 
     /// <summary>

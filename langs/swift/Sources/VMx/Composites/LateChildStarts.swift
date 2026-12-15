@@ -91,6 +91,7 @@ final class LateChildStarts {
 
     private let lock = NSLock()
     private var current: Scope?
+#if DEBUG
     private var probe: ((ComponentVMBase, LateChildStage) -> Void)?
 
     /// Test-only seam: runs at each `LateChildStage`. Production code never
@@ -102,6 +103,7 @@ final class LateChildStarts {
 
     /// Test-only: the number of records the current walk scope holds.
     var recordCountForTesting: Int { lock.withLock { current?.records.count ?? 0 } }
+#endif
 
     /// Begins a construct walk's scope and makes it current; an older scope
     /// is no longer current. Call under the membership gate, in the section
@@ -163,6 +165,8 @@ final class LateChildStarts {
     }
 
     func probe(_ child: ComponentVMBase, _ stage: LateChildStage) {
+#if DEBUG
         probeForTesting?(child, stage)
+#endif
     }
 }
