@@ -17,7 +17,6 @@ import { CollectionChangedMessage } from "../messages/collectionChanged.js";
 import type { ObservableMembershipSource } from "./observableMembership.js";
 import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
 import { resolveSpliceStart } from "./spliceStart.js";
-import { itemAt } from "./itemAt.js";
 
 export { CollectionChangedMessage };
 
@@ -45,7 +44,7 @@ export class ServicedObservableCollection<T>
 
   /** Return the item at *index*. */
   at(index: number): T | undefined {
-    return itemAt(this.#items, index);
+    return this.#items.at(index);
   }
 
   /** Return a shallow copy of the backing array. */

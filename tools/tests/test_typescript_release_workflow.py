@@ -88,7 +88,7 @@ def test_conformance_runs_on_every_push_including_typescript_release_changes() -
     assert push_path_patterns(workflow) is None, "conformance.yml runs on every push (#1836)"
 
 
-def test_test_tsconfig_uses_es2022_without_raising_production_target() -> None:
+def test_production_tsconfig_emits_es2022_with_assignment_class_fields() -> None:
     test_config = json.loads(
         (REPO_ROOT / "langs/typescript/tsconfig.tests.json").read_text(encoding="utf-8")
     )
@@ -98,7 +98,8 @@ def test_test_tsconfig_uses_es2022_without_raising_production_target() -> None:
 
     assert test_config["compilerOptions"]["lib"] == ["ES2022", "ESNext.Symbol", "DOM"]
     assert "target" not in test_config["compilerOptions"]
-    assert production_config["compilerOptions"]["target"] == "ES2020"
+    assert production_config["compilerOptions"]["target"] == "ES2022"
+    assert production_config["compilerOptions"]["useDefineForClassFields"] is False
 
 
 _TYPESCRIPT_RELEASE_JOBS = (
