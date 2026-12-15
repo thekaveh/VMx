@@ -12,6 +12,7 @@ See spec/05-component-vm.md and spec/02-lifecycle.md.
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 import weakref
 from abc import ABC, abstractmethod
@@ -40,6 +41,30 @@ from vmx.services.message_hub import MessageHubProto
 
 if TYPE_CHECKING:
     from vmx.components.protocols import ComponentVMProto, ViewModelType
+
+
+@dataclasses.dataclass(frozen=True)
+class _Transition:
+    """The statuses of one lifecycle direction (spec/02 §2.4, §2.5)."""
+
+    operation: str
+    transient: ConstructionStatus
+    settled: ConstructionStatus
+    rollback: ConstructionStatus
+
+
+_CONSTRUCT = _Transition(
+    "construct",
+    ConstructionStatus.CONSTRUCTING,
+    ConstructionStatus.CONSTRUCTED,
+    ConstructionStatus.DESTRUCTED,
+)
+_DESTRUCT = _Transition(
+    "destruct",
+    ConstructionStatus.DESTRUCTING,
+    ConstructionStatus.DESTRUCTED,
+    ConstructionStatus.CONSTRUCTED,
+)
 
 
 # Ownership tokens retain their child reservation through construction and
@@ -877,247 +902,161 @@ class ComponentVMBase(ABC, _DisposalScope):
             and self._status == ConstructionStatus.CONSTRUCTED
         )
 
-    # ── Lifecycle: construct ─────────────────────────────────────────────────
+    # ── Lifecycle: construct and destruct ────────────────────────────────────
     def construct(self) -> None:
         """Transitions Destructed → Constructing → Constructed.
 
         Idempotent from Constructed (no-op, no message emitted).
         """
-        with self._lifecycle_lock:
-            self._refuse_during_inline_cascade_locked("construct")
-            # Idempotent: already Constructed → no-op (no message). A committed
-            # Constructed whose publication is pending is still in flight.
-            if self._status == ConstructionStatus.CONSTRUCTED:
-                if self._construct_publication_pending:
-                    raise StatusTransitionError(self._status, "construct")
-                return
+        self._run_transition(_CONSTRUCT, self._on_construct)
 
-            # Validate transition (raises StatusTransitionError for illegal states).
-            require(self._status, "construct")
-
-            # Concurrency guard.
-            if self._in_flight:
-                raise StatusTransitionError(self._status, "construct")
-            self._in_flight = True
-
-        try:
-            admitted = self._set_status(ConstructionStatus.CONSTRUCTING)
-        except BaseException as error:
-            self._restore_status_after_publication_failure(ConstructionStatus.DESTRUCTED)
-            self._fail_in_flight(error)
-            raise
-        if not admitted:
-            self._clear_in_flight()
-            return
-
-        if self._background:
-            # Emit Constructing synchronously so subscribers immediately see
-            # the transition starting, then schedule work on background.
-            def _bg_construct(scheduler: SchedulerBase, state: object | None) -> None:
-                # dispose() may have run between scheduling and execution.
-                # Re-check the terminal state under the lock and abort if disposed
-                # (spec/02 invariant 3): no _on_construct(), no marshalled emission.
-                if self._is_disposed():
-                    self._clear_in_flight()
-                    return
-
-                try:
-                    if not self._invoke_lifecycle_hook(
-                        self._on_construct, ConstructionStatus.CONSTRUCTING
-                    ):
-                        self._clear_in_flight()
-                        return
-                except BaseException:
-                    # VMX-007: a throwing background construct hook must not wedge
-                    # the VM in the transient Constructing state. Roll _status back
-                    # to the prior settled state (Destructed) — marshalled onto the
-                    # foreground per VMX-025 and re-checking Disposed under the lock
-                    # inside _set_status — and clear the in-flight guard so the VM is
-                    # recoverable, then re-raise. Under the immediate dispatcher the
-                    # rollback runs inline and the exception surfaces to the caller;
-                    # on a real background scheduler it is unobserved on the pool
-                    # thread (delivering it to an awaiter is tracked by VMX-049).
-                    def _fg_rollback(_scheduler: SchedulerBase, _state: object | None) -> None:
-                        try:
-                            self._set_status(ConstructionStatus.DESTRUCTED, unless_abandoned=True)
-                        finally:
-                            self._clear_in_flight()
-
-                    self._dispatcher.foreground.schedule(_fg_rollback)
-                    raise
-
-                deferred = self._take_deferred_lifecycle_future()
-                if deferred is not None:
-                    self._complete_deferred_lifecycle(
-                        deferred,
-                        success=ConstructionStatus.CONSTRUCTED,
-                        rollback=ConstructionStatus.DESTRUCTED,
-                    )
-                    return
-
-                # VMX-025: marshal the terminal Constructed emission onto the
-                # foreground scheduler so subscribers observe the status change on
-                # the foreground (UI) thread, not the background (pool) thread.
-                # _set_status re-checks DISPOSED under the lock, so a dispose()
-                # landing before this marshalled emission runs still aborts the
-                # transition — no resurrection, no post-dispose publish, no on_next
-                # on a disposed Subject (VMX-004).
-                def _fg_construct(_scheduler: SchedulerBase, _state: object | None) -> None:
-                    try:
-                        self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
-                    finally:
-                        self._clear_in_flight()
-
-                self._dispatcher.foreground.schedule(_fg_construct)
-
-            self._dispatcher.background.schedule(_bg_construct)
-        else:
-            completion_deferred = False
-            try:
-                if self._is_disposed():
-                    return
-                try:
-                    if not self._invoke_lifecycle_hook(
-                        self._on_construct, ConstructionStatus.CONSTRUCTING
-                    ):
-                        return
-                except BaseException:
-                    # VMX-007: roll _status back to the prior settled state
-                    # (Destructed) under the same lock _set_status uses, then
-                    # re-raise so the caller sees the original failure. The VM is
-                    # left recoverable instead of wedged in Constructing.
-                    self._set_status(ConstructionStatus.DESTRUCTED, unless_abandoned=True)
-                    raise
-                deferred = self._take_deferred_lifecycle_future()
-                if deferred is not None:
-                    completion_deferred = True
-                    self._complete_deferred_lifecycle(
-                        deferred,
-                        success=ConstructionStatus.CONSTRUCTED,
-                        rollback=ConstructionStatus.DESTRUCTED,
-                    )
-                    return
-                # A dispose() whose inline cascade started after the hook
-                # returned drops this commit (spec/02 §7.2, #1167).
-                self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
-            finally:
-                if not completion_deferred:
-                    self._clear_in_flight()
-
-    # ── Lifecycle: destruct ──────────────────────────────────────────────────
     def destruct(self) -> None:
         """Transitions Constructed → Destructing → Destructed.
 
         Idempotent from Destructed (no-op, no message emitted).
         """
+        self._run_transition(_DESTRUCT, self._on_destruct)
+
+    def _run_transition(self, transition: _Transition, hook: Callable[[], None]) -> None:
+        """The one body of construct and destruct, run for one direction value."""
         with self._lifecycle_lock:
-            self._refuse_during_inline_cascade_locked("destruct")
-            if self._status == ConstructionStatus.DESTRUCTED:
+            if not self._admit_transition_locked(transition.operation, transition.settled):
                 return
+        if not self._publish_transient(transition):
+            return
+        if self._background:
+            self._schedule_background_transition(transition, hook)
+        else:
+            self._run_transition_inline(transition, hook)
 
-            require(self._status, "destruct")
+    def _admit_transition_locked(
+        self, operation: str, idempotent: ConstructionStatus | None
+    ) -> bool:
+        """Admit a lifecycle transition. Caller holds the lifecycle lock.
 
-            if self._in_flight:
-                raise StatusTransitionError(self._status, "destruct")
-            self._in_flight = True
+        Returns ``False`` for an idempotent no-op, when the VM already has the
+        status the transition settles at. Construct and destruct pass that status;
+        reconstruct passes ``None``.
+        """
+        self._refuse_during_inline_cascade_locked(operation)
+        if idempotent is not None and self._status == idempotent:
+            # A committed Constructed whose publication is pending is still in flight.
+            if idempotent is ConstructionStatus.CONSTRUCTED and self._construct_publication_pending:
+                raise StatusTransitionError(self._status, operation)
+            return False
 
+        # Validate transition (raises StatusTransitionError for illegal states).
+        require(self._status, operation)
+
+        # Concurrency guard.
+        if self._in_flight:
+            raise StatusTransitionError(self._status, operation)
+        self._in_flight = True
+        return True
+
+    def _publish_transient(self, transition: _Transition) -> bool:
+        """Publish the transient status. Returns ``False`` when disposal won."""
         try:
-            admitted = self._set_status(ConstructionStatus.DESTRUCTING)
+            admitted = self._set_status(transition.transient)
         except BaseException as error:
-            self._restore_status_after_publication_failure(ConstructionStatus.CONSTRUCTED)
+            self._restore_status_after_publication_failure(transition.rollback)
             self._fail_in_flight(error)
             raise
         if not admitted:
             self._clear_in_flight()
-            return
+            return False
+        return True
 
-        if self._background:
+    def _schedule_background_transition(
+        self, transition: _Transition, hook: Callable[[], None]
+    ) -> None:
+        # The transient status was already published synchronously (by the caller),
+        # so subscribers see the transition start, then the hook runs on background.
+        def _bg(scheduler: SchedulerBase, state: object | None) -> None:
+            # dispose() may have run between scheduling and execution.
+            # Re-check the terminal state under the lock and abort if disposed
+            # (spec/02 invariant 3): no hook, no marshalled emission.
+            if self._is_disposed():
+                self._clear_in_flight()
+                return
 
-            def _bg_destruct(scheduler: SchedulerBase, state: object | None) -> None:
-                # dispose() may have run between scheduling and execution.
-                # Re-check the terminal state under the lock and abort if disposed
-                # (spec/02 invariant 3): no _on_destruct(), no marshalled emission.
-                if self._is_disposed():
+            try:
+                if not self._invoke_lifecycle_hook(hook, transition.transient):
                     self._clear_in_flight()
                     return
-
-                try:
-                    if not self._invoke_lifecycle_hook(
-                        self._on_destruct, ConstructionStatus.DESTRUCTING
-                    ):
-                        self._clear_in_flight()
-                        return
-                except BaseException:
-                    # VMX-007: a throwing background destruct hook must not wedge
-                    # the VM in the transient Destructing state. Roll _status back
-                    # to the prior settled state (Constructed) — marshalled onto the
-                    # foreground per VMX-025 and re-checking Disposed under the lock
-                    # inside _set_status — and clear the in-flight guard so the VM is
-                    # recoverable, then re-raise (unobserved on a real pool thread;
-                    # VMX-049 tracks delivering it to an awaiter).
-                    def _fg_rollback(_scheduler: SchedulerBase, _state: object | None) -> None:
-                        try:
-                            self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
-                        finally:
-                            self._clear_in_flight()
-
-                    self._dispatcher.foreground.schedule(_fg_rollback)
-                    raise
-
-                deferred = self._take_deferred_lifecycle_future()
-                if deferred is not None:
-                    self._complete_deferred_lifecycle(
-                        deferred,
-                        success=ConstructionStatus.DESTRUCTED,
-                        rollback=ConstructionStatus.CONSTRUCTED,
-                    )
-                    return
-
-                # VMX-025: marshal the terminal Destructed emission onto the
-                # foreground scheduler so subscribers observe the status change on
-                # the foreground (UI) thread, not the background (pool) thread.
-                # _set_status re-checks DISPOSED under the lock, so a dispose()
-                # landing before this marshalled emission runs still aborts the
-                # transition — no resurrection, no post-dispose publish, no on_next
-                # on a disposed Subject (VMX-004).
-                def _fg_destruct(_scheduler: SchedulerBase, _state: object | None) -> None:
+            except BaseException:
+                # VMX-007: a throwing background hook must not wedge the VM in the
+                # transient status. Roll _status back to the prior settled state
+                # — marshalled onto the foreground per VMX-025 and re-checking
+                # Disposed under the lock inside _set_status — and clear the
+                # in-flight guard so the VM is recoverable, then re-raise. Under the
+                # immediate dispatcher the rollback runs inline and the exception
+                # surfaces to the caller; on a real background scheduler it is
+                # unobserved on the pool thread (delivering it to an awaiter is
+                # tracked by VMX-049).
+                def _fg_rollback(_scheduler: SchedulerBase, _state: object | None) -> None:
                     try:
-                        self._set_status(ConstructionStatus.DESTRUCTED, unless_abandoned=True)
+                        self._set_status(transition.rollback, unless_abandoned=True)
                     finally:
                         self._clear_in_flight()
 
-                self._dispatcher.foreground.schedule(_fg_destruct)
+                self._dispatcher.foreground.schedule(_fg_rollback)
+                raise
 
-            self._dispatcher.background.schedule(_bg_destruct)
-        else:
-            completion_deferred = False
-            try:
-                if self._is_disposed():
-                    return
+            deferred = self._take_deferred_lifecycle_future()
+            if deferred is not None:
+                self._complete_deferred_lifecycle(
+                    deferred,
+                    success=transition.settled,
+                    rollback=transition.rollback,
+                )
+                return
+
+            # VMX-025: marshal the terminal emission onto the foreground scheduler so
+            # subscribers observe the status change on the foreground (UI) thread, not
+            # the background (pool) thread. _set_status re-checks DISPOSED under the
+            # lock, so a dispose() landing before this marshalled emission runs still
+            # aborts the transition — no resurrection, no post-dispose publish, no
+            # on_next on a disposed Subject (VMX-004).
+            def _fg_settle(_scheduler: SchedulerBase, _state: object | None) -> None:
                 try:
-                    if not self._invoke_lifecycle_hook(
-                        self._on_destruct, ConstructionStatus.DESTRUCTING
-                    ):
-                        return
-                except BaseException:
-                    # VMX-007: roll _status back to the prior settled state
-                    # (Constructed) under the lock, then re-raise. The VM is left
-                    # recoverable instead of wedged in Destructing.
-                    self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
-                    raise
-                deferred = self._take_deferred_lifecycle_future()
-                if deferred is not None:
-                    completion_deferred = True
-                    self._complete_deferred_lifecycle(
-                        deferred,
-                        success=ConstructionStatus.DESTRUCTED,
-                        rollback=ConstructionStatus.CONSTRUCTED,
-                    )
-                    return
-                self._set_status(ConstructionStatus.DESTRUCTED, unless_abandoned=True)
-            finally:
-                if not completion_deferred:
+                    self._set_status(transition.settled, unless_abandoned=True)
+                finally:
                     self._clear_in_flight()
+
+            self._dispatcher.foreground.schedule(_fg_settle)
+
+        self._dispatcher.background.schedule(_bg)
+
+    def _run_transition_inline(self, transition: _Transition, hook: Callable[[], None]) -> None:
+        completion_deferred = False
+        try:
+            if self._is_disposed():
+                return
+            try:
+                if not self._invoke_lifecycle_hook(hook, transition.transient):
+                    return
+            except BaseException:
+                # VMX-007: roll _status back to the prior settled state under the same
+                # lock _set_status uses, then re-raise so the caller sees the original
+                # failure. The VM is left recoverable instead of wedged in the transient.
+                self._set_status(transition.rollback, unless_abandoned=True)
+                raise
+            deferred = self._take_deferred_lifecycle_future()
+            if deferred is not None:
+                completion_deferred = True
+                self._complete_deferred_lifecycle(
+                    deferred,
+                    success=transition.settled,
+                    rollback=transition.rollback,
+                )
+                return
+            # A dispose() whose inline cascade started after the hook returned drops
+            # this commit (spec/02 §7.2, #1167).
+            self._set_status(transition.settled, unless_abandoned=True)
+        finally:
+            if not completion_deferred:
+                self._clear_in_flight()
 
     # ── Lifecycle: reconstruct ───────────────────────────────────────────────
     def reconstruct(self) -> None:
@@ -1126,23 +1065,11 @@ class ComponentVMBase(ABC, _DisposalScope):
         Emits four messages: Destructing, Destructed, Constructing, Constructed.
         """
         with self._lifecycle_lock:
-            self._refuse_during_inline_cascade_locked("reconstruct")
-            require(self._status, "reconstruct")
-
-            if self._in_flight:
-                raise StatusTransitionError(self._status, "reconstruct")
-            self._in_flight = True
+            self._admit_transition_locked("reconstruct", None)
 
         # Destruct phase. Publication must happen after releasing the state
         # lock so opposing lifecycle observers cannot retain two VM locks.
-        try:
-            admitted = self._set_status(ConstructionStatus.DESTRUCTING)
-        except BaseException as error:
-            self._restore_status_after_publication_failure(ConstructionStatus.CONSTRUCTED)
-            self._fail_in_flight(error)
-            raise
-        if not admitted:
-            self._clear_in_flight()
+        if not self._publish_transient(_DESTRUCT):
             return
 
         completion_deferred = False
