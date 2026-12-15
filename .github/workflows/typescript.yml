@@ -26,7 +26,7 @@ on:
       - "tools/conformance_markers.py"
       - "tools/check-typescript-schema-sync.py"
       - "tools/check-typescript-api.py"
-      # The npm ci and npm audit steps run through this script (#1836).
+      # The npm ci steps run through this script (#1836).
       - "tools/ci-retry.mjs"
   pull_request:
     branches: [main, develop]
