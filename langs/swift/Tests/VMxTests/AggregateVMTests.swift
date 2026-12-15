@@ -11,10 +11,6 @@ import Combine
 
 final class AggregateVMTests: XCTestCase {
 
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder().name(name).withNullServices().build()
-    }
-
     /// AGG-001 — arity-1 factory invoked on construct; component1 populated.
     func testAgg001Arity1() throws {
         var made: ComponentVM?
@@ -22,7 +18,7 @@ final class AggregateVMTests: XCTestCase {
             .name("a1")
             .withNullServices()
             .component1 {
-                let child = self.leaf("c1")
+                let child = leaf("c1")
                 made = child
                 return child
             }
@@ -38,8 +34,8 @@ final class AggregateVMTests: XCTestCase {
     func testAgg002Arity2() throws {
         let a = try AggregateVM2<ComponentVM, ComponentVM>.builder()
             .name("a2").withNullServices()
-            .component1 { self.leaf("c1") }
-            .component2 { self.leaf("c2") }
+            .component1 { leaf("c1") }
+            .component2 { leaf("c2") }
             .build()
         try a.construct()
         XCTAssertEqual(a.component1?.status, .constructed)
@@ -57,9 +53,9 @@ final class AggregateVMTests: XCTestCase {
         let a = try AggregateVM3<ComponentVM, ComponentVM, ComponentVM>.builder()
             .name("agg3")
             .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
-            .component1 { self.leaf("c1") }
-            .component2 { self.leaf("c2") }
-            .component3 { self.leaf("c3") }
+            .component1 { leaf("c1") }
+            .component2 { leaf("c2") }
+            .component3 { leaf("c3") }
             .build()
 
         // Scope to PropertyChangedMessages sent BY the aggregate itself for the
@@ -92,9 +88,9 @@ final class AggregateVMTests: XCTestCase {
     func testArity3() throws {
         let a = try AggregateVM3<ComponentVM, ComponentVM, ComponentVM>.builder()
             .name("a3").withNullServices()
-            .component1 { self.leaf("c1") }
-            .component2 { self.leaf("c2") }
-            .component3 { self.leaf("c3") }
+            .component1 { leaf("c1") }
+            .component2 { leaf("c2") }
+            .component3 { leaf("c3") }
             .build()
         try a.construct()
         XCTAssertEqual(a.component1?.status, .constructed)
@@ -106,10 +102,10 @@ final class AggregateVMTests: XCTestCase {
     func testArity4() throws {
         let a = try AggregateVM4<ComponentVM, ComponentVM, ComponentVM, ComponentVM>.builder()
             .name("a4").withNullServices()
-            .component1 { self.leaf("c1") }
-            .component2 { self.leaf("c2") }
-            .component3 { self.leaf("c3") }
-            .component4 { self.leaf("c4") }
+            .component1 { leaf("c1") }
+            .component2 { leaf("c2") }
+            .component3 { leaf("c3") }
+            .component4 { leaf("c4") }
             .build()
         try a.construct()
         XCTAssertEqual(a.component4?.status, .constructed)
@@ -126,11 +122,11 @@ final class AggregateVMTests: XCTestCase {
         let a = try AggregateVM5<ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM>.builder()
             .name("a5")
             .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
-            .component1 { self.leaf("c1") }
-            .component2 { self.leaf("c2") }
-            .component3 { self.leaf("c3") }
-            .component4 { self.leaf("c4") }
-            .component5 { self.leaf("c5") }
+            .component1 { leaf("c1") }
+            .component2 { leaf("c2") }
+            .component3 { leaf("c3") }
+            .component4 { leaf("c4") }
+            .component5 { leaf("c5") }
             .build()
 
         // AGG-003 — snapshot every child's status at the instant the aggregate
@@ -176,12 +172,12 @@ final class AggregateVMTests: XCTestCase {
             ComponentVM, ComponentVM, ComponentVM
         >.builder()
             .name("a6").withNullServices()
-            .component1 { self.leaf("c1") }
-            .component2 { self.leaf("c2") }
-            .component3 { self.leaf("c3") }
-            .component4 { self.leaf("c4") }
-            .component5 { self.leaf("c5") }
-            .component6 { self.leaf("c6") }
+            .component1 { leaf("c1") }
+            .component2 { leaf("c2") }
+            .component3 { leaf("c3") }
+            .component4 { leaf("c4") }
+            .component5 { leaf("c5") }
+            .component6 { leaf("c6") }
             .build()
 
         try a.construct()

@@ -19,16 +19,6 @@ import Foundation
 import XCTest
 @testable import VMx
 
-private final class Shared<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: T
-    init(_ value: T) { stored = value }
-    var value: T {
-        get { lock.withLock { stored } }
-        set { lock.withLock { stored = newValue } }
-    }
-}
-
 /// A group that runs `beforeDispose` on each main-thread `dispose()` call,
 /// with the call's 1-based number, before the base disposal.
 private final class HandoffGroup: GroupVM<ComponentVM> {
@@ -128,8 +118,8 @@ final class DeferredDisposeHandoffTests: XCTestCase {
         let x = try leaf("x")
         let group = makeGroup()
         try group.construct()
-        let workerResult = Shared<Result<Void, ContainerOwnershipError>?>(nil)
-        let workerJoin = Shared<DispatchTimeoutResult?>(nil)
+        let workerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let workerJoin = SharedValue<DispatchTimeoutResult?>(nil)
         group.beforeDispose = { [unowned group, unowned self] call in
             guard call == 2 else { return } // the handoff from the transaction end
             workerJoin.value = self.runOnWorker { workerResult.value = group.addResult(x) }
@@ -164,9 +154,9 @@ final class DeferredDisposeHandoffTests: XCTestCase {
         let workerProgress = DispatchSemaphore(value: 0)
         let workerDone = DispatchSemaphore(value: 0)
         let mainAddReturned = DispatchSemaphore(value: 0)
-        let workerResult = Shared<Result<Void, ContainerOwnershipError>?>(nil)
-        let handlerWait = Shared<DispatchTimeoutResult?>(nil)
-        let hookWait = Shared<DispatchTimeoutResult?>(nil)
+        let workerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let handlerWait = SharedValue<DispatchTimeoutResult?>(nil)
+        let hookWait = SharedValue<DispatchTimeoutResult?>(nil)
         group.beforeDispose = { [unowned group] call in
             guard call == 2 else { return } // the handoff from the transaction end
             Thread.detachNewThread {
@@ -208,8 +198,8 @@ final class DeferredDisposeHandoffTests: XCTestCase {
         let x = try leaf("x")
         let composite = makeComposite()
         try composite.construct()
-        let workerResult = Shared<Result<Void, ContainerOwnershipError>?>(nil)
-        let workerJoin = Shared<DispatchTimeoutResult?>(nil)
+        let workerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let workerJoin = SharedValue<DispatchTimeoutResult?>(nil)
         composite.beforeDispose = { [unowned composite, unowned self] call in
             guard call == 2 else { return } // the handoff from the transaction end
             workerJoin.value = self.runOnWorker { workerResult.value = composite.addResult(x) }
@@ -236,15 +226,15 @@ final class DeferredDisposeHandoffTests: XCTestCase {
     func testCompositePublicationHandoffRefusesAForeignAdd() throws {
         let b = try leaf("b")
         let x = try leaf("x")
-        let compositeRef = Shared<HandoffComposite?>(nil)
+        let compositeRef = SharedValue<HandoffComposite?>(nil)
         let composite = makeComposite(onCurrentChanged: { value in
             if Thread.isMainThread && value != nil { compositeRef.value?.dispose() }
         })
         compositeRef.value = composite
         composite.add(b)
         try composite.construct()
-        let workerResult = Shared<Result<Void, ContainerOwnershipError>?>(nil)
-        let workerJoin = Shared<DispatchTimeoutResult?>(nil)
+        let workerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let workerJoin = SharedValue<DispatchTimeoutResult?>(nil)
         composite.beforeDispose = { [unowned composite, unowned self] call in
             guard call == 2 else { return } // the handoff from the publication end
             workerJoin.value = self.runOnWorker { workerResult.value = composite.addResult(x) }

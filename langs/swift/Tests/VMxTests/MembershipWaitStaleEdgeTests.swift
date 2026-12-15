@@ -15,16 +15,6 @@ import Foundation
 import XCTest
 @testable import VMx
 
-private final class SharedValue<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: T
-    init(_ value: T) { storage = value }
-    var value: T {
-        get { lock.withLock { storage } }
-        set { lock.withLock { storage = newValue } }
-    }
-}
-
 final class MembershipWaitStaleEdgeTests: XCTestCase {
     private var cancellables = Set<AnyCancellable>()
 

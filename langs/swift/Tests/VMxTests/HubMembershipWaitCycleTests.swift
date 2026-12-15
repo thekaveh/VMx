@@ -11,18 +11,6 @@ import Combine
 import XCTest
 @testable import VMx
 
-private final class Box<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: Value
-
-    init(_ value: Value) { storage = value }
-
-    var value: Value {
-        get { lock.withLock { storage } }
-        set { lock.withLock { storage = newValue } }
-    }
-}
-
 /// A flag that only the first `take()` sees set.
 private final class OneShot: @unchecked Sendable {
     private let lock = NSLock()
@@ -88,7 +76,7 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let stepTwoWaiting = DispatchSemaphore(value: 0)
         let stepTwoDone = DispatchSemaphore(value: 0)
         let stepThreeDone = DispatchSemaphore(value: 0)
-        let stepThreeRan = Box(false)
+        let stepThreeRan = SharedValue(false)
 
         hub.onWaitRegisteredForTesting = { stepTwoWaiting.signal() }
         defer { hub.onWaitRegisteredForTesting = nil }
@@ -132,8 +120,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         XCTAssertTrue(outcome.stepThreeFinished, "thread B (hub drainer) hung", file: file, line: line)
     }
 
-    private func recordCollectionMessages(_ hub: MessageHub) -> (Box<Int>, AnyCancellable) {
-        let count = Box(0)
+    private func recordCollectionMessages(_ hub: MessageHub) -> (SharedValue<Int>, AnyCancellable) {
+        let count = SharedValue(0)
         let subscription = hub.messages.sink { message in
             if message is CollectionChangedMessage<ComponentVMBase> { count.value += 1 }
         }
@@ -146,8 +134,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let hub = MessageHub()
         let composite = try constructedComposite(hub)
         let first = leaf(hub, "first"), second = leaf(hub, "second")
-        let ownerResult = Box<Result<Void, ContainerOwnershipError>?>(nil)
-        let drainerResult = Box<Result<Void, ContainerOwnershipError>?>(nil)
+        let ownerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let drainerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
 
         let outcome = runCycle(
             hub: hub,
@@ -168,8 +156,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let hub = MessageHub()
         let group = try constructedGroup(hub)
         let first = leaf(hub, "first"), second = leaf(hub, "second")
-        let ownerResult = Box<Result<Void, ContainerOwnershipError>?>(nil)
-        let drainerResult = Box<Result<Void, ContainerOwnershipError>?>(nil)
+        let ownerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let drainerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
 
         let outcome = runCycle(
             hub: hub,
@@ -211,7 +199,7 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let member = leaf(hub, "member")
         let composite = try constructedComposite(hub, members: [member])
         let added = leaf(hub, "added")
-        let thrown = Box<Error?>(nil)
+        let thrown = SharedValue<Error?>(nil)
 
         let outcome = runCycle(
             hub: hub,
@@ -233,7 +221,7 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let member = leaf(hub, "member")
         let composite = try constructedComposite(hub, members: [member])
         let added = leaf(hub, "added")
-        let removed = Box<Bool?>(nil)
+        let removed = SharedValue<Bool?>(nil)
 
         let outcome = runCycle(
             hub: hub,
@@ -287,8 +275,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let hub = MessageHub()
         let composite = try constructedComposite(hub, autoConstructOnAdd: true)
         let first = leaf(hub, "first"), second = leaf(hub, "second")
-        let ownerResult = Box<Result<Void, ContainerOwnershipError>?>(nil)
-        let drainerResult = Box<Result<Void, ContainerOwnershipError>?>(nil)
+        let ownerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let drainerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
         let batch = composite.batchUpdate()
         let (collectionMessages, recording) = recordCollectionMessages(hub)
         defer { recording.cancel() }
@@ -316,8 +304,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let composite = try constructedComposite(hub, members: [member])
         try composite.setCurrent(member)
         let other = leaf(hub, "other")
-        let removed = Box<Bool?>(nil)
-        let drainerResult = Box<Result<Void, ContainerOwnershipError>?>(nil)
+        let removed = SharedValue<Bool?>(nil)
+        let drainerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
         let batch = composite.batchUpdate()
         let (collectionMessages, recording) = recordCollectionMessages(hub)
         defer { recording.cancel() }
@@ -360,8 +348,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         )
         let second = leaf(hub, "second")
         let trigger = NSObject()
-        let ownerResult = Box<Result<Void, ContainerOwnershipError>?>(nil)
-        let drainerResult = Box<Result<Void, ContainerOwnershipError>?>(nil)
+        let ownerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let drainerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
         let subscriberEntered = DispatchSemaphore(value: 0)
         let ownerDone = DispatchSemaphore(value: 0)
         let drainerDone = DispatchSemaphore(value: 0)
@@ -410,7 +398,7 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let callerDecided = DispatchSemaphore(value: 0)
         let ownerDone = DispatchSemaphore(value: 0)
         let callerDone = DispatchSemaphore(value: 0)
-        let callerThread = Box<UInt64>(0)
+        let callerThread = SharedValue<UInt64>(0)
         let window = OneShot()
 
         hub.onWaitRegisteredForTesting = { ownerWaiting.signal() }
@@ -461,7 +449,7 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let member = leaf(hub, "member")
         let composite = try constructedComposite(hub, members: [member])
         let added = leaf(hub, "added")
-        let statusOnReturn = Box<ConstructionStatus?>(nil)
+        let statusOnReturn = SharedValue<ConstructionStatus?>(nil)
 
         let outcome = runAfterReleasedDrain(
             hub: hub,
@@ -484,15 +472,15 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let hub = MessageHub()
         let vm = leaf(hub, "vm")
         let probe = NSObject()
-        let drainerThread = Box<UInt64>(0), waiterThread = Box<UInt64>(0)
+        let drainerThread = SharedValue<UInt64>(0), waiterThread = SharedValue<UInt64>(0)
         let drainerEntered = DispatchSemaphore(value: 0)
         let waiterDecided = DispatchSemaphore(value: 0)
         let waiterDelivering = DispatchSemaphore(value: 0)
         let probeDecided = DispatchSemaphore(value: 0)
         let drainerDone = DispatchSemaphore(value: 0)
         let waiterDone = DispatchSemaphore(value: 0)
-        let probeDelivered = Box(false)
-        let probeDeliveredOnReturn = Box<Bool?>(nil)
+        let probeDelivered = SharedValue(false)
+        let probeDeliveredOnReturn = SharedValue<Bool?>(nil)
 
         ThreadWaitGraph.shared.onWaitDecidedForTesting = { caller, _ in
             if caller == waiterThread.value { waiterDecided.signal() }
@@ -554,7 +542,7 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let h2 = MessageHub()
         let composite = try constructedComposite(h, autoConstructOnAdd: true)
         let x = leaf(h, "x"), y = leaf(h, "y")
-        let q = Box<UInt64>(0)
+        let q = SharedValue<UInt64>(0)
         let qWaitingForP = DispatchSemaphore(value: 0)
         ThreadWaitGraph.shared.onWaitDecidedForTesting = { caller, accepted in
             if accepted, caller == q.value { qWaitingForP.signal() }
@@ -566,8 +554,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let pInSubscriber = DispatchSemaphore(value: 0)
         let pDone = DispatchSemaphore(value: 0)
         let qDone = DispatchSemaphore(value: 0)
-        let yResult = Box<Result<Void, ContainerOwnershipError>?>(nil)
-        let xResult = Box<Result<Void, ContainerOwnershipError>?>(nil)
+        let yResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let xResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
         let hSubscription = h.messages.sink { message in
             guard let status = message as? ConstructionStatusChangedMessage,
                   status.senderObject === x, firstStatus.take() else { return }
@@ -618,8 +606,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let composite = try constructedComposite(hub)
         let unrelated = try constructedComposite(hub)
         let first = leaf(hub, "first"), second = leaf(hub, "second")
-        let ownerResult = Box<Result<Void, ContainerOwnershipError>?>(nil)
-        let drainerResult = Box<Result<Void, ContainerOwnershipError>?>(nil)
+        let ownerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let drainerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
 
         let outcome = runCycle(
             hub: hub,

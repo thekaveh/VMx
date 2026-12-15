@@ -14,17 +14,6 @@ import Foundation
 import XCTest
 @testable import VMx
 
-/// A value shared with a test thread.
-private final class SharedValue<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: T
-    init(_ value: T) { storage = value }
-    var value: T {
-        get { lock.withLock { storage } }
-        set { lock.withLock { storage = newValue } }
-    }
-}
-
 /// The operations the tests need from a composite or a group.
 private struct Container {
     let vm: ComponentVMBase

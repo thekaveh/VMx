@@ -19,17 +19,6 @@ import Combine
 import Foundation
 @testable import VMx
 
-/// A value shared with a worker thread.
-private final class SharedValue<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: T
-    init(_ value: T) { storage = value }
-    var value: T {
-        get { lock.withLock { storage } }
-        set { lock.withLock { storage = newValue } }
-    }
-}
-
 /// Two threads meet here. Each learns whether the other arrived in time.
 private final class Rendezvous: @unchecked Sendable {
     private let condition = NSCondition()
@@ -80,17 +69,10 @@ final class CompositeVMTests: XCTestCase {
         _exit(EXIT_FAILURE)
     }
 
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder()
-            .name(name)
-            .withNullServices()
-            .build()
-    }
-
     /// Composite reports the Composite kind.
     func testCompositeType() throws {
         let c = try CompositeVM<ComponentVM>.builder()
-            .name("c").withNullServices().children { [self.leaf("a")] }
+            .name("c").withNullServices().children { [leaf("a")] }
             .build()
         XCTAssertEqual(c.type, .composite)
     }
@@ -608,7 +590,7 @@ final class CompositeVMTests: XCTestCase {
                 currentCallbackAdded = true
                 lock.unlock()
                 if go {
-                    let result = right.addResult(self.leaf("from-current-callback"))
+                    let result = right.addResult(leaf("from-current-callback"))
                     lock.withLock { addResults.append(result) }
                 }
             }.build()
@@ -633,7 +615,7 @@ final class CompositeVMTests: XCTestCase {
         done.enter()
         DispatchQueue.global().async {
             start.wait()
-            let result = right.addResult(self.leaf("from-thread"))
+            let result = right.addResult(leaf("from-thread"))
             lock.withLock { addResults.append(result) }
             done.leave()
         }
@@ -686,7 +668,7 @@ final class CompositeVMTests: XCTestCase {
                       threadAddReturned.wait(timeout: .now() + hangGuard) == .success else {
                     return
                 }
-                let result = right.addResult(self.leaf("from-current-callback"))
+                let result = right.addResult(leaf("from-current-callback"))
                 lock.withLock { currentCallbackAdd = result }
             }.build()
         try left.construct()
@@ -711,7 +693,7 @@ final class CompositeVMTests: XCTestCase {
                        "thread A reaches left's current callback")
         done.enter()
         DispatchQueue.global().async {
-            right.add(self.leaf("from-thread"))
+            right.add(leaf("from-thread"))
             threadAddReturned.signal()
             done.leave()
         }
@@ -847,7 +829,7 @@ final class CompositeVMTests: XCTestCase {
             .withNullServices().children { [l1, l2] }
             .onCurrentChanged { _ in
                 if reentrant == nil {
-                    reentrant = right.addResult(self.leaf("from-current-callback"))
+                    reentrant = right.addResult(leaf("from-current-callback"))
                 }
             }.build()
         try left.construct()

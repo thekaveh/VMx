@@ -50,10 +50,6 @@ final class ForwardingTests: XCTestCase {
             .build()
     }
 
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder().name(name).withNullServices().build()
-    }
-
     // ── FWD-001 ─────────────────────────────────────────────────────────
 
     /// FWD-001 — ForwardingComponentVM delegates every overridable member to

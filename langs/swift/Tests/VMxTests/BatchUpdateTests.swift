@@ -19,10 +19,6 @@ final class BatchUpdateTests: XCTestCase {
         super.tearDown()
     }
 
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder().name(name).withNullServices().build()
-    }
-
     // ── COMP-013 ──────────────────────────────────────────────────────────
 
     /// COMP-013 — batchUpdate suppresses per-mutation CollectionChanged events
