@@ -1,3 +1,4 @@
+import Combine
 //
 // TokenPagedCompositionTests.swift — COL-024..COL-031.
 //
@@ -5,7 +6,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 /// Errors a scripted COL-075 child throws from its construct or destruct hook.
@@ -477,7 +478,8 @@ final class TokenPagedCompositionTests: XCTestCase {
         try await sut.loadMoreCommand.executeAsync()
 
         XCTAssertEqual(resetsObserved, 1)
-        XCTAssertEqual(constructedAtReset, [true, true],
+        XCTAssertEqual(
+            constructedAtReset, [true, true],
             "children must be Constructed before subscribers see the Reset")
         XCTAssertTrue(first.isConstructed)
         XCTAssertTrue(second.isConstructed)
@@ -651,7 +653,9 @@ final class TokenPagedCompositionTests: XCTestCase {
         XCTAssertEqual(a2.status, .constructed)
         sut.dispose()
         sut.dispose()
-        XCTAssertEqual([a1, a2, b1, b2].map(\.status), [.constructed, .constructed, .constructed, .constructed])
+        XCTAssertEqual(
+            [a1, a2, b1, b2].map(\.status),
+            [.constructed, .constructed, .constructed, .constructed])
     }
 
     /// COL-078 — a token-paged load of an empty page publishes no Reset.
@@ -749,7 +753,8 @@ final class TokenPagedCompositionTests: XCTestCase {
         let refresh = Task { try await sut.refreshCommand.executeAsync() }
         await fulfillment(of: [refreshStarted], timeout: hangGuard)
 
-        refreshContinuation?.resume(returning: ([CleanupFixture("b1"), CleanupFixture("b2")], "fresh"))
+        refreshContinuation?.resume(
+            returning: ([CleanupFixture("b1"), CleanupFixture("b2")], "fresh"))
         try await refresh.value
         loadContinuation?.resume(returning: ([CleanupFixture("s1")], "stale"))
         try await load.value

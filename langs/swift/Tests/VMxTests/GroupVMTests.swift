@@ -8,6 +8,7 @@
 // AutoConstructOnAddTests.swift, GRP-006 in BatchUpdateTests.swift.
 //
 import XCTest
+
 @testable import VMx
 
 final class GroupVMTests: XCTestCase {
@@ -46,7 +47,8 @@ final class GroupVMTests: XCTestCase {
 
     /// GRP-003 — construct cascades to peers.
     func testGrp003ConstructCascades() throws {
-        let a = leaf("a"); let b = leaf("b")
+        let a = leaf("a")
+        let b = leaf("b")
         let g = try! GroupVM<ComponentVM>.builder()
             .name("g").withNullServices().children { [a, b] }.build()
         try g.construct()
@@ -58,7 +60,8 @@ final class GroupVMTests: XCTestCase {
 
     /// GRP-004 — destruct cascades to peers.
     func testGrp004DestructCascades() throws {
-        let a = leaf("a"); let b = leaf("b")
+        let a = leaf("a")
+        let b = leaf("b")
         let g = try! GroupVM<ComponentVM>.builder()
             .name("g").withNullServices().children { [a, b] }.build()
         try g.construct()

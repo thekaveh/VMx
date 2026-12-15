@@ -9,6 +9,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 /// A flag that only the first `take()` sees set.
@@ -82,7 +83,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         defer { hub.onWaitRegisteredForTesting = nil }
         let subscription = hub.messages.sink { message in
             guard let changed = message as? PropertyChangedMessage,
-                  changed.sender === trigger else { return }
+                changed.sender === trigger
+            else { return }
             subscriberEntered.signal()
             guard stepTwoWaiting.wait(timeout: .now() + hangGuard) == .success else { return }
             stepThreeRan.value = true
@@ -91,9 +93,10 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         defer { subscription.cancel() }
 
         Thread.detachNewThread {
-            hub.send(PropertyChangedMessage(
-                sender: trigger, senderName: "trigger", propertyName: "trigger"
-            ))
+            hub.send(
+                PropertyChangedMessage(
+                    sender: trigger, senderName: "trigger", propertyName: "trigger"
+                ))
             stepThreeDone.signal()
         }
         XCTAssertEqual(subscriberEntered.wait(timeout: .now() + hangGuard), .success)
@@ -115,9 +118,12 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        XCTAssertTrue(outcome.stepThreeRan, "thread A never waited in hub.send", file: file, line: line)
-        XCTAssertTrue(outcome.stepTwoFinished, "thread A (transaction owner) hung", file: file, line: line)
-        XCTAssertTrue(outcome.stepThreeFinished, "thread B (hub drainer) hung", file: file, line: line)
+        XCTAssertTrue(
+            outcome.stepThreeRan, "thread A never waited in hub.send", file: file, line: line)
+        XCTAssertTrue(
+            outcome.stepTwoFinished, "thread A (transaction owner) hung", file: file, line: line)
+        XCTAssertTrue(
+            outcome.stepThreeFinished, "thread B (hub drainer) hung", file: file, line: line)
     }
 
     private func recordCollectionMessages(_ hub: MessageHub) -> (SharedValue<Int>, AnyCancellable) {
@@ -133,7 +139,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
     func testCompositeAddResultFromDrainingSubscriberDoesNotDeadlock() throws {
         let hub = MessageHub()
         let composite = try constructedComposite(hub)
-        let first = leaf(hub, "first"), second = leaf(hub, "second")
+        let first = leaf(hub, "first")
+        let second = leaf(hub, "second")
         let ownerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
         let drainerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
 
@@ -147,7 +154,9 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         guard outcome.stepTwoFinished && outcome.stepThreeFinished else { return }
         XCTAssertNoThrow(try ownerResult.value?.get())
         guard case .failure(.attachmentFailed) = drainerResult.value else {
-            return XCTFail("the edge that closes the cycle must fail: \(String(describing: drainerResult.value))")
+            return XCTFail(
+                "the edge that closes the cycle must fail: \(String(describing: drainerResult.value))"
+            )
         }
         XCTAssertEqual(composite.snapshot().map(\.name), ["first"])
     }
@@ -155,7 +164,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
     func testGroupAddResultFromDrainingSubscriberDoesNotDeadlock() throws {
         let hub = MessageHub()
         let group = try constructedGroup(hub)
-        let first = leaf(hub, "first"), second = leaf(hub, "second")
+        let first = leaf(hub, "first")
+        let second = leaf(hub, "second")
         let ownerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
         let drainerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
 
@@ -169,7 +179,9 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         guard outcome.stepTwoFinished && outcome.stepThreeFinished else { return }
         XCTAssertNoThrow(try ownerResult.value?.get())
         guard case .failure(.attachmentFailed) = drainerResult.value else {
-            return XCTFail("the edge that closes the cycle must fail: \(String(describing: drainerResult.value))")
+            return XCTFail(
+                "the edge that closes the cycle must fail: \(String(describing: drainerResult.value))"
+            )
         }
         XCTAssertEqual(group.snapshot().map(\.name), ["first"])
     }
@@ -190,7 +202,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
 
         assertFinished(outcome)
         guard outcome.stepTwoFinished && outcome.stepThreeFinished else { return }
-        XCTAssertTrue(composite.current === member, "a selection commits without waiting (ADR-0173)")
+        XCTAssertTrue(
+            composite.current === member, "a selection commits without waiting (ADR-0173)")
         XCTAssertEqual(composite.count, 2)
     }
 
@@ -212,7 +225,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         assertFinished(outcome)
         guard outcome.stepTwoFinished && outcome.stepThreeFinished else { return }
         XCTAssertNil(thrown.value)
-        XCTAssertTrue(composite.current === member, "a selection commits without waiting (ADR-0173)")
+        XCTAssertTrue(
+            composite.current === member, "a selection commits without waiting (ADR-0173)")
         XCTAssertEqual(composite.count, 2)
     }
 
@@ -274,7 +288,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
     func testAutoConstructStatusMessageInTransactionDoesNotDeadlock() throws {
         let hub = MessageHub()
         let composite = try constructedComposite(hub, autoConstructOnAdd: true)
-        let first = leaf(hub, "first"), second = leaf(hub, "second")
+        let first = leaf(hub, "first")
+        let second = leaf(hub, "second")
         let ownerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
         let drainerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
         let batch = composite.batchUpdate()
@@ -355,7 +370,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let drainerDone = DispatchSemaphore(value: 0)
         let subscription = hub.messages.sink { message in
             guard let changed = message as? PropertyChangedMessage,
-                  changed.sender === trigger else { return }
+                changed.sender === trigger
+            else { return }
             subscriberEntered.signal()
             guard transactionOpen.wait(timeout: .now() + hangGuard) == .success else { return }
             drainerCalling.signal()
@@ -364,9 +380,10 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         defer { subscription.cancel() }
 
         Thread.detachNewThread {
-            hub.send(PropertyChangedMessage(
-                sender: trigger, senderName: "trigger", propertyName: "trigger"
-            ))
+            hub.send(
+                PropertyChangedMessage(
+                    sender: trigger, senderName: "trigger", propertyName: "trigger"
+                ))
             drainerDone.signal()
         }
         XCTAssertEqual(subscriberEntered.wait(timeout: .now() + hangGuard), .success)
@@ -375,7 +392,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
             ownerDone.signal()
         }
 
-        XCTAssertEqual(ownerDone.wait(timeout: .now() + hangGuard), .success, "transaction owner hung")
+        XCTAssertEqual(
+            ownerDone.wait(timeout: .now() + hangGuard), .success, "transaction owner hung")
         XCTAssertEqual(drainerDone.wait(timeout: .now() + hangGuard), .success, "hub drainer hung")
         XCTAssertNoThrow(try ownerResult.value?.get())
         XCTAssertNotNil(drainerResult.value)
@@ -416,7 +434,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         }
         let subscription = hub.messages.sink { message in
             guard let changed = message as? PropertyChangedMessage,
-                  changed.sender === trigger else { return }
+                changed.sender === trigger
+            else { return }
             subscriberEntered.signal()
             _ = ownerWaiting.wait(timeout: .now() + hangGuard)
         }
@@ -424,9 +443,10 @@ final class HubMembershipWaitCycleTests: XCTestCase {
 
         Thread.detachNewThread {
             callerThread.value = ThreadWaitGraph.currentThread
-            hub.send(PropertyChangedMessage(
-                sender: trigger, senderName: "trigger", propertyName: "trigger"
-            ))
+            hub.send(
+                PropertyChangedMessage(
+                    sender: trigger, senderName: "trigger", propertyName: "trigger"
+                ))
             operation()
             callerDone.signal()
         }
@@ -472,7 +492,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let hub = MessageHub()
         let vm = leaf(hub, "vm")
         let probe = NSObject()
-        let drainerThread = SharedValue<UInt64>(0), waiterThread = SharedValue<UInt64>(0)
+        let drainerThread = SharedValue<UInt64>(0)
+        let waiterThread = SharedValue<UInt64>(0)
         let drainerEntered = DispatchSemaphore(value: 0)
         let waiterDecided = DispatchSemaphore(value: 0)
         let waiterDelivering = DispatchSemaphore(value: 0)
@@ -492,7 +513,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
                 probeDelivered.value = true
             }
             guard let status = message as? ConstructionStatusChangedMessage,
-                  status.sender === vm else { return }
+                status.sender === vm
+            else { return }
             if status.status == .constructing {
                 drainerEntered.signal()
                 _ = waiterDecided.wait(timeout: .now() + hangGuard)
@@ -507,9 +529,10 @@ final class HubMembershipWaitCycleTests: XCTestCase {
             drainerThread.value = ThreadWaitGraph.currentThread
             try? vm.construct()
             _ = waiterDelivering.wait(timeout: .now() + hangGuard)
-            hub.send(PropertyChangedMessage(
-                sender: probe, senderName: "probe", propertyName: "probe"
-            ))
+            hub.send(
+                PropertyChangedMessage(
+                    sender: probe, senderName: "probe", propertyName: "probe"
+                ))
             probeDeliveredOnReturn.value = probeDelivered.value
             drainerDone.signal()
         }
@@ -541,7 +564,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let h = MessageHub()
         let h2 = MessageHub()
         let composite = try constructedComposite(h, autoConstructOnAdd: true)
-        let x = leaf(h, "x"), y = leaf(h, "y")
+        let x = leaf(h, "x")
+        let y = leaf(h, "y")
         let q = SharedValue<UInt64>(0)
         let qWaitingForP = DispatchSemaphore(value: 0)
         ThreadWaitGraph.shared.onWaitDecidedForTesting = { caller, accepted in
@@ -558,12 +582,14 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let xResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
         let hSubscription = h.messages.sink { message in
             guard let status = message as? ConstructionStatusChangedMessage,
-                  status.senderObject === x, firstStatus.take() else { return }
+                status.senderObject === x, firstStatus.take()
+            else { return }
             h2.send(PropertyChangedMessage(sender: x, senderName: "x", propertyName: "q1"))
         }
         defer { hSubscription.cancel() }
         let h2Subscription = h2.messages.sink { message in
-            guard (message as? PropertyChangedMessage)?.propertyName == "p0", firstTrigger.take() else { return }
+            guard (message as? PropertyChangedMessage)?.propertyName == "p0", firstTrigger.take()
+            else { return }
             pInSubscriber.signal()
             guard qWaitingForP.wait(timeout: .now() + hangGuard) == .success else { return }
             try? h.batch {
@@ -592,7 +618,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         switch yResult.value {
         case .success?:
             break
-        case .failure(.attachmentFailed(let error))? where error is ContainerMembershipTransactionError:
+        case .failure(.attachmentFailed(let error))?
+        where error is ContainerMembershipTransactionError:
             break
         default:
             XCTFail("addResult(y): \(String(describing: yResult.value))")
@@ -605,7 +632,8 @@ final class HubMembershipWaitCycleTests: XCTestCase {
         let hub = MessageHub()
         let composite = try constructedComposite(hub)
         let unrelated = try constructedComposite(hub)
-        let first = leaf(hub, "first"), second = leaf(hub, "second")
+        let first = leaf(hub, "first")
+        let second = leaf(hub, "second")
         let ownerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
         let drainerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
 

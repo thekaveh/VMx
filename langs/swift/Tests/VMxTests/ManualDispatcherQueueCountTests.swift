@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import VMx
 
 /// `ManualDispatcher` queue counts (#1670): each queue reports the closures

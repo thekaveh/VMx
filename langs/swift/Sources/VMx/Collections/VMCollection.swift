@@ -1,5 +1,5 @@
-import Foundation
 import Combine
+import Foundation
 
 /// Catchable bounds failure for `VMCollection.move(from:to:)`.
 public struct VMCollectionIndexError: Error, Equatable {

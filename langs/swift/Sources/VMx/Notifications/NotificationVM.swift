@@ -1,3 +1,4 @@
+import Combine
 //
 // NotificationVM — render-side ViewModel for a Notification.
 //
@@ -31,7 +32,6 @@
 // `armsExpiryTimer()` / `onExpire()` / `dispose()`.
 //
 import Foundation
-import Combine
 
 open class NotificationVM {
 
@@ -184,9 +184,12 @@ open class NotificationVM {
         if disposed { return }
         disposed = true
         keepRemaining()
-        timerCancellable?.cancel(); timerCancellable = nil
-        tickCancellable?.cancel(); tickCancellable = nil
-        pendingCancellable?.cancel(); pendingCancellable = nil
+        timerCancellable?.cancel()
+        timerCancellable = nil
+        tickCancellable?.cancel()
+        tickCancellable = nil
+        pendingCancellable?.cancel()
+        pendingCancellable = nil
         dismissCommand.dispose()
         propertyChangedSubject.send(completion: .finished)
     }
@@ -236,8 +239,10 @@ open class NotificationVM {
         if resolved || disposed { return }
         resolved = true
         keepRemaining()
-        timerCancellable?.cancel(); timerCancellable = nil
-        tickCancellable?.cancel(); tickCancellable = nil
+        timerCancellable?.cancel()
+        timerCancellable = nil
+        tickCancellable?.cancel()
+        tickCancellable = nil
         if notifyHub, let reaction {
             hub.resolve(notificationRef, reaction)
         }

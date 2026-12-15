@@ -15,6 +15,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// Marks thread A, whose observer blocks.
@@ -85,13 +86,21 @@ final class FormVMUnscopedDeliveryTests: XCTestCase {
     private func watchCompletions(_ form: FormVM<String>) -> Completions {
         let completions = Completions()
         form.onApproved
-            .sink(receiveCompletion: { _ in completions.finish("onApproved") }, receiveValue: { _ in })
+            .sink(
+                receiveCompletion: { _ in completions.finish("onApproved") }, receiveValue: { _ in }
+            )
             .store(in: &cancellables)
         form.approveErrors
-            .sink(receiveCompletion: { _ in completions.finish("approveErrors") }, receiveValue: { _ in })
+            .sink(
+                receiveCompletion: { _ in completions.finish("approveErrors") },
+                receiveValue: { _ in }
+            )
             .store(in: &cancellables)
         form.errorsChanged
-            .sink(receiveCompletion: { _ in completions.finish("errorsChanged") }, receiveValue: { _ in })
+            .sink(
+                receiveCompletion: { _ in completions.finish("errorsChanged") },
+                receiveValue: { _ in }
+            )
             .store(in: &cancellables)
         return completions
     }
@@ -152,7 +161,7 @@ final class FormVMUnscopedDeliveryTests: XCTestCase {
         form.approveCommand.canExecuteChanged
             .sink { _ in
                 guard Thread.current.threadDictionary[blockingThread] as? Bool == true,
-                      blocker.claim()
+                    blocker.claim()
                 else { return }
                 blocker.block(completions)
             }

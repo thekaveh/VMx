@@ -1,3 +1,4 @@
+import Combine
 //
 // DelayedTask — at most one delayed action on an injected scheduler.
 //
@@ -11,7 +12,6 @@
 // scheduler fires it while `schedule`, `cancel` or `dispose` runs.
 //
 import Foundation
-import Combine
 
 /// Holds at most one pending action on an injected scheduler.
 ///

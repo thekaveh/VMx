@@ -61,14 +61,17 @@ public final class SearchableState<T>: Searchable {
 
         // Skip the seeded "" so construction starts no term debounce
         // (SRCH-008, ADR-0198).
-        let debouncedTerm = termSubject
+        let debouncedTerm =
+            termSubject
             .dropFirst()
             .debounce(for: debounce, scheduler: scheduler)
             .eraseToAnyPublisher()
-        let forcedTerm = forceSearchSubject
+        let forcedTerm =
+            forceSearchSubject
             .map { [weak self] _ in self?.termSubject.value ?? "" }
             .eraseToAnyPublisher()
-        let sourceTerm = (sourceChanges
+        let sourceTerm =
+            (sourceChanges
             ?? Empty<Void, Never>(completeImmediately: false).eraseToAnyPublisher())
             .map { [weak self] _ in self?.termSubject.value ?? "" }
             .eraseToAnyPublisher()

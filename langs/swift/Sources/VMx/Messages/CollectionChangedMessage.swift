@@ -78,9 +78,10 @@ extension CollectionChangedMessage {
         item: T,
         index: Int
     ) -> CollectionChangedMessage<T> {
-        .init(senderObject: sender, senderName: senderName,
-              action: .add, newItems: [item], oldItems: [], index: index,
-              oldIndex: -1, newIndex: index)
+        .init(
+            senderObject: sender, senderName: senderName,
+            action: .add, newItems: [item], oldItems: [], index: index,
+            oldIndex: -1, newIndex: index)
     }
 
     /// A Remove message for a single item that was at `index` before removal.
@@ -90,9 +91,10 @@ extension CollectionChangedMessage {
         item: T,
         index: Int
     ) -> CollectionChangedMessage<T> {
-        .init(senderObject: sender, senderName: senderName,
-              action: .remove, newItems: [], oldItems: [item], index: index,
-              oldIndex: index, newIndex: -1)
+        .init(
+            senderObject: sender, senderName: senderName,
+            action: .remove, newItems: [], oldItems: [item], index: index,
+            oldIndex: index, newIndex: -1)
     }
 
     /// A Replace message for an item replaced in-place at `index`.
@@ -103,9 +105,10 @@ extension CollectionChangedMessage {
         oldItem: T,
         index: Int
     ) -> CollectionChangedMessage<T> {
-        .init(senderObject: sender, senderName: senderName,
-              action: .replace, newItems: [newItem], oldItems: [oldItem], index: index,
-              oldIndex: index, newIndex: index)
+        .init(
+            senderObject: sender, senderName: senderName,
+            action: .replace, newItems: [newItem], oldItems: [oldItem], index: index,
+            oldIndex: index, newIndex: index)
     }
 
     /// A Move message for an existing item relocated without replacement.
@@ -116,9 +119,10 @@ extension CollectionChangedMessage {
         from oldIndex: Int,
         to newIndex: Int
     ) -> CollectionChangedMessage<T> {
-        .init(senderObject: sender, senderName: senderName,
-              action: .move, newItems: [item], oldItems: [item], index: newIndex,
-              oldIndex: oldIndex, newIndex: newIndex)
+        .init(
+            senderObject: sender, senderName: senderName,
+            action: .move, newItems: [item], oldItems: [item], index: newIndex,
+            oldIndex: oldIndex, newIndex: newIndex)
     }
 
     /// A Reset message (clear or batch update). `index` is -1.
@@ -126,8 +130,9 @@ extension CollectionChangedMessage {
         sender: AnyObject,
         senderName: String
     ) -> CollectionChangedMessage<T> {
-        .init(senderObject: sender, senderName: senderName,
-              action: .reset, newItems: [], oldItems: [], index: -1,
-              oldIndex: -1, newIndex: -1)
+        .init(
+            senderObject: sender, senderName: senderName,
+            action: .reset, newItems: [], oldItems: [], index: -1,
+            oldIndex: -1, newIndex: -1)
     }
 }

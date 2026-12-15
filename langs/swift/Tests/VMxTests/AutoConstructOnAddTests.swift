@@ -1,3 +1,4 @@
+import Combine
 //
 // AutoConstructOnAddTests.swift — autoConstructOnAdd conformance tests.
 //
@@ -7,7 +8,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class AutoConstructOnAddTests: XCTestCase {

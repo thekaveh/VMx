@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import VMx
 
 final class ModalPresentationTests: XCTestCase {
@@ -117,7 +118,9 @@ private final class LockedModalResults {
 
 private final class HostDialogService: DialogService {
     func pickFileToOpen(filter: FileFilter?, title: String?) async -> String? { nil }
-    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? { nil }
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    { nil }
     func confirm(_ message: String, title: String?) async -> Bool { false }
     func notify(_ message: String, title: String?, severity: NotificationSeverity) async {}
 

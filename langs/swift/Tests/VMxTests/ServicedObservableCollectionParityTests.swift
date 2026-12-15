@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 private final class ServicedEqualItem: Equatable {
@@ -179,7 +180,8 @@ final class ServicedObservableCollectionParityTests: XCTestCase {
 
         try sut.move(from: 1, to: 1)
         XCTAssertThrowsError(try sut.move(from: -1, to: 0)) {
-            XCTAssertEqual($0 as? VMCollectionIndexError, VMCollectionIndexError(index: -1, count: 3))
+            XCTAssertEqual(
+                $0 as? VMCollectionIndexError, VMCollectionIndexError(index: -1, count: 3))
         }
         XCTAssertThrowsError(try sut.move(from: 0, to: -1))
         XCTAssertThrowsError(try sut.move(from: 3, to: 0))
@@ -210,14 +212,16 @@ final class ServicedObservableCollectionParityTests: XCTestCase {
         sut.removeAt(0)
         sut.clear()
 
-        XCTAssertEqual(observations, [
-            "local:[1]", "hub:[1]",
-            "local:[2]", "hub:[2]",
-            "local:[3, 4]", "hub:[3, 4]",
-            "local:[4, 3]", "hub:[4, 3]",
-            "local:[3]", "hub:[3]",
-            "local:[]", "hub:[]",
-        ])
+        XCTAssertEqual(
+            observations,
+            [
+                "local:[1]", "hub:[1]",
+                "local:[2]", "hub:[2]",
+                "local:[3, 4]", "hub:[3, 4]",
+                "local:[4, 3]", "hub:[4, 3]",
+                "local:[3]", "hub:[3]",
+                "local:[]", "hub:[]",
+            ])
     }
 
     /// COL-055 — empty clear is silent and all mutations leave item lifecycle to the caller.

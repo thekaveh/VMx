@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import VMx
 
 private struct ParkedModel {
@@ -19,7 +20,8 @@ final class HierarchicalParkedOwnershipTests: XCTestCase {
         )
     }
 
-    private func attach(_ root: ParkedNode, _ items: [ParkedNode]) -> BatchAttachResult<ParkedNode> {
+    private func attach(_ root: ParkedNode, _ items: [ParkedNode]) -> BatchAttachResult<ParkedNode>
+    {
         root.attachMany(
             items,
             keyOf: { $0.model.key },

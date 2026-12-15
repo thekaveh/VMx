@@ -142,13 +142,14 @@ public final class KeyedServicedObservableCollection<Key: Hashable, T>: Sequence
         // newly projected key object rather than retaining the retired one.
         keyToIndex.removeValue(forKey: oldKey)
         keyToIndex[newKey] = index
-        emit(.forReplace(
-            sender: self,
-            senderName: typeName,
-            newItem: newItem,
-            oldItem: oldItem,
-            index: index
-        ))
+        emit(
+            .forReplace(
+                sender: self,
+                senderName: typeName,
+                newItem: newItem,
+                oldItem: oldItem,
+                index: index
+            ))
     }
 
     /// Alias for indexed replacement.
@@ -194,13 +195,14 @@ public final class KeyedServicedObservableCollection<Key: Hashable, T>: Sequence
             capturedKeys[index] = key
             keyToIndex.removeValue(forKey: oldKey)
             keyToIndex[key] = index
-            emit(.forReplace(
-                sender: self,
-                senderName: typeName,
-                newItem: item,
-                oldItem: oldItem,
-                index: index
-            ))
+            emit(
+                .forReplace(
+                    sender: self,
+                    senderName: typeName,
+                    newItem: item,
+                    oldItem: oldItem,
+                    index: index
+                ))
             return false
         }
 
@@ -238,13 +240,14 @@ public final class KeyedServicedObservableCollection<Key: Hashable, T>: Sequence
             from: Swift.min(oldIndex, newIndex),
             through: Swift.max(oldIndex, newIndex)
         )
-        emit(.forMove(
-            sender: self,
-            senderName: typeName,
-            item: item,
-            from: oldIndex,
-            to: newIndex
-        ))
+        emit(
+            .forMove(
+                sender: self,
+                senderName: typeName,
+                item: item,
+                from: oldIndex,
+                to: newIndex
+            ))
     }
 
     /// Remove every membership. Empty clear is silent.

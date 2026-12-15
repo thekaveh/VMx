@@ -12,6 +12,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class DictionaryRemoveReplacePositionsTests: XCTestCase {

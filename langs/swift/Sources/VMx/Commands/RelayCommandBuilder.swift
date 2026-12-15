@@ -1,3 +1,4 @@
+import Combine
 //
 // RelayCommandBuilder — immutable fluent builder for `RelayCommand`.
 //
@@ -5,7 +6,6 @@
 // builder; the original is untouched (BLD-001).
 //
 import Foundation
-import Combine
 
 public struct RelayCommandBuilder {
     private let taskClosure: (() -> Void)?

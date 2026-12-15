@@ -1,3 +1,4 @@
+import Combine
 //
 // RelayCommand conformance tests.
 //
@@ -7,7 +8,7 @@
 // RelayCommandTruthTableTests (Phase 3 Inc 4).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class RelayCommandTests: XCTestCase {
@@ -81,7 +82,10 @@ final class RelayCommandTests: XCTestCase {
         var predicateCalls = 0
         var taskCalls = 0
         let cmd = RelayCommand.builder()
-            .predicate { predicateCalls += 1; return true }
+            .predicate {
+                predicateCalls += 1
+                return true
+            }
             .task { taskCalls += 1 }
             .build()
         var fires = 0
@@ -188,7 +192,7 @@ final class RelayCommandTests: XCTestCase {
     /// CMD-006 — execute with null task is a no-op.
     func testCmd006ExecuteWithNullTaskIsNoOp() {
         let cmd = RelayCommand.builder().build()
-        cmd.execute() // must not crash
+        cmd.execute()  // must not crash
         XCTAssertTrue(cmd.canExecute())
     }
 
@@ -216,7 +220,8 @@ final class RelayCommandTests: XCTestCase {
             .build()
         var fires = 0
         let cancel = cmd.canExecuteChanged.sink { _ in fires += 1 }
-        t1.send(()); t2.send(())
+        t1.send(())
+        t2.send(())
         XCTAssertEqual(fires, 2)
         cancel.cancel()
 
@@ -233,7 +238,8 @@ final class RelayCommandTests: XCTestCase {
         let o2 = parent.handleEvents(receiveSubscription: { _ in subscribed.append("o2") })
             .eraseToAnyPublisher()
         let orderCmd = RelayCommand.builder().triggers(o1).triggers(o2).build()
-        XCTAssertEqual(subscribed, ["o1", "o2"], "o1 must be subscribed before o2 (insertion order)")
+        XCTAssertEqual(
+            subscribed, ["o1", "o2"], "o1 must be subscribed before o2 (insertion order)")
         withExtendedLifetime(orderCmd) {}
 
         // A non-additive setter overwrites: only the second task runs.
@@ -252,7 +258,7 @@ final class RelayCommandTests: XCTestCase {
     func testDisposeIdempotent() {
         let cmd = RelayCommand.builder().task {}.build()
         cmd.dispose()
-        cmd.dispose() // must not crash
+        cmd.dispose()  // must not crash
     }
 
     /// CMD-013 — disposed RelayCommand instances are inert.
@@ -275,7 +281,9 @@ final class RelayCommandTests: XCTestCase {
         let relay = RelayCommand.builder().build()
         let parameterized = RelayCommandOf<Int>.builder().build()
         var seen: [String] = []
-        let cancelRelay = relay.canExecuteChanged.sink { seen.append("relay:\(relay.canExecute())") }
+        let cancelRelay = relay.canExecuteChanged.sink {
+            seen.append("relay:\(relay.canExecute())")
+        }
         let cancelOf = parameterized.canExecuteChanged.sink {
             seen.append("of:\(parameterized.canExecute(0))")
         }

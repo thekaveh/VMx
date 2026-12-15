@@ -1,3 +1,5 @@
+import Combine
+import VMx
 //
 // NotesViewVMTests — scenario tests for NotesViewVM.
 //
@@ -9,8 +11,7 @@
 // fires the `filtered` sink synchronously (no scheduler involvement).
 //
 import XCTest
-import Combine
-import VMx
+
 @testable import NotesShowcaseCore
 
 // MARK: - Helpers
@@ -124,7 +125,9 @@ private struct LoadFailingRepository: NoteRepository {
 
     func saveNote(_ note: NoteModel) async throws { try await inner.saveNote(note) }
     func deleteNote(id: String) async throws { try await inner.deleteNote(id: id) }
-    func addNotebook(_ notebook: NotebookModel) async throws { try await inner.addNotebook(notebook) }
+    func addNotebook(_ notebook: NotebookModel) async throws {
+        try await inner.addNotebook(notebook)
+    }
     func export(
         notebooks: [NotebookModel],
         notes: [NoteModel],
@@ -212,7 +215,7 @@ final class NotesViewVMTests: XCTestCase {
         XCTAssertTrue(vm.moveToPreviousPageCommand.canExecute())
         XCTAssertFalse(vm.moveToNextPageCommand.canExecute())
         XCTAssertFalse(vm.moveToLastPageCommand.canExecute())
-        vm.moveToNextPageCommand.execute()   // already at last page
+        vm.moveToNextPageCommand.execute()  // already at last page
         XCTAssertEqual(last, vm.currentPageIndex)
     }
 
@@ -395,9 +398,10 @@ final class NotesViewVMTests: XCTestCase {
         await first.value
 
         XCTAssertEqual("nb-work", vm.boundNotebookId)
-        XCTAssertTrue(vm.filteredItems.allSatisfy {
-            $0.model.notebookId == "nb-work"
-        })
+        XCTAssertTrue(
+            vm.filteredItems.allSatisfy {
+                $0.model.notebookId == "nb-work"
+            })
     }
 
     func testSelectingABA_withTheFirstLoadResolvedLast_keepsTheLatestSelection() async throws {
@@ -419,11 +423,13 @@ final class NotesViewVMTests: XCTestCase {
         XCTAssertEqual("nb-reviews", vm.boundNotebookId)
         XCTAssertEqual(.ready, vm.notesLoadStatus)
         XCTAssertFalse(vm.filteredItems.isEmpty)
-        XCTAssertTrue(vm.filteredItems.allSatisfy {
-            $0.model.notebookId == "nb-reviews"
-        })
-        XCTAssertEqual(applied, vm.inner.snapshot().map { ObjectIdentifier($0) },
-                       "The late first load must not reinstall the notes")
+        XCTAssertTrue(
+            vm.filteredItems.allSatisfy {
+                $0.model.notebookId == "nb-reviews"
+            })
+        XCTAssertEqual(
+            applied, vm.inner.snapshot().map { ObjectIdentifier($0) },
+            "The late first load must not reinstall the notes")
     }
 
     // MARK: - Notes load status
@@ -457,8 +463,9 @@ final class NotesViewVMTests: XCTestCase {
 
         XCTAssertEqual(.error, vm.notesLoadStatus)
         XCTAssertEqual("Could not load notes.", vm.notesStatusText)
-        XCTAssertEqual("nb-reviews", vm.boundNotebookId,
-                       "A failed load installs nothing and keeps the bound notebook")
+        XCTAssertEqual(
+            "nb-reviews", vm.boundNotebookId,
+            "A failed load installs nothing and keeps the bound notebook")
         XCTAssertEqual(before, vm.inner.snapshot().map { ObjectIdentifier($0) })
 
         await vm.bindTo(notebookId: "nb-personal")
@@ -495,8 +502,9 @@ final class NotesViewVMTests: XCTestCase {
         vm.refreshNote(updated)
 
         // The re-seated vm's title no longer matches the filter.
-        XCTAssertTrue(vm.filteredItems.isEmpty,
-                      "Updated note should not pass the old title filter")
+        XCTAssertTrue(
+            vm.filteredItems.isEmpty,
+            "Updated note should not pass the old title filter")
     }
 
     // MARK: - Delete
@@ -517,8 +525,9 @@ final class NotesViewVMTests: XCTestCase {
         let deleteCommand = try XCTUnwrap(target.deleteCommand as? AsyncRelayCommand)
         try await deleteCommand.executeAsync()
 
-        XCTAssertEqual(before - 1, vm.inner.count,
-                       "Inner count should decrement by 1 after delete")
+        XCTAssertEqual(
+            before - 1, vm.inner.count,
+            "Inner count should decrement by 1 after delete")
         XCTAssertNil(vm.current, "Current should be cleared when the selected note is deleted")
     }
 
@@ -544,8 +553,9 @@ final class NotesViewVMTests: XCTestCase {
         try vm.reconstruct()
         // After reconstruct, prior items are torn down.
         await vm.bindTo(notebookId: "nb-reviews")
-        XCTAssertEqual(before, vm.filteredItems.count,
-                       "Rebind after reconstruct should restore the same item count")
+        XCTAssertEqual(
+            before, vm.filteredItems.count,
+            "Rebind after reconstruct should restore the same item count")
     }
 
     // MARK: - Global search token paging
@@ -557,11 +567,12 @@ final class NotesViewVMTests: XCTestCase {
 
         XCTAssertEqual(2, first.items.count)
         XCTAssertEqual("2", first.nextToken)
-        XCTAssertTrue(first.items.allSatisfy {
-            "\($0.title) \($0.body) \($0.tags.joined(separator: " "))"
-                .lowercased()
-                .contains("review")
-        })
+        XCTAssertTrue(
+            first.items.allSatisfy {
+                "\($0.title) \($0.body) \($0.tags.joined(separator: " "))"
+                    .lowercased()
+                    .contains("review")
+            })
 
         let second = try await repo.searchNotes(
             term: "review",

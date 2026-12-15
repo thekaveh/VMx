@@ -1,3 +1,4 @@
+import Foundation
 //
 // ConstructWalkMembershipTests.swift — the construct walk of a composite or
 // group counts members only (spec/06 §5.1, spec/07 §1.1, ADR-0186, #1313).
@@ -12,7 +13,7 @@
 // NOTE: `swift test` needs full Xcode (XCTest); CI runs it on macos-15.
 //
 import XCTest
-import Foundation
+
 @testable import VMx
 
 final class ConstructWalkMembershipTests: XCTestCase {
@@ -44,7 +45,9 @@ final class ConstructWalkMembershipTests: XCTestCase {
             for child in children { XCTAssertNoThrow(try composite.addResult(child).get()) }
             return Container(
                 vm: composite,
-                add: { if case .success = composite.addResult($0) { return true } else { return false } },
+                add: {
+                    if case .success = composite.addResult($0) { return true } else { return false }
+                },
                 remove: { composite.remove($0) },
                 contains: { child in composite.snapshot().contains { $0 === child } },
                 setProbe: { composite.lateChildProbeForTesting = $0 }
@@ -199,14 +202,17 @@ final class ConstructWalkMembershipTests: XCTestCase {
         }
         adder.start()
 
-        XCTAssertEqual(entered.wait(timeout: .now() + 5), .success, "\(kind): the add starts the late child")
-        settle(anchorDispatcher) // the anchor settles; the walk reaches the late child
         XCTAssertEqual(
-            walkWaiting.wait(timeout: .now() + 5), .success, "\(kind): the walk waits on the add's attempt"
+            entered.wait(timeout: .now() + 5), .success, "\(kind): the add starts the late child")
+        settle(anchorDispatcher)  // the anchor settles; the walk reaches the late child
+        XCTAssertEqual(
+            walkWaiting.wait(timeout: .now() + 5), .success,
+            "\(kind): the walk waits on the add's attempt"
         )
         XCTAssertEqual(p.vm.status, .constructing, kind)
-        release.signal() // the late child's hook fails now
-        XCTAssertEqual(finished.wait(timeout: .now() + 5), .success, "\(kind): the failed add completes")
+        release.signal()  // the late child's hook fails now
+        XCTAssertEqual(
+            finished.wait(timeout: .now() + 5), .success, "\(kind): the failed add completes")
         settle(anchorDispatcher)
 
         XCTAssertEqual(added, false, "\(kind): the add fails")

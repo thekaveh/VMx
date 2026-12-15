@@ -1,5 +1,6 @@
-import XCTest
 import Combine
+import XCTest
+
 @testable import VMx
 
 final class DiscriminatorVMTests: XCTestCase {

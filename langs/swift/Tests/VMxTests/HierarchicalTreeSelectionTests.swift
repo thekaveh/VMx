@@ -6,6 +6,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 private final class SelectionNode: HierarchicalVM<String, SelectionNode> {}
@@ -362,9 +363,10 @@ private final class TreeScreenVM: ComponentVMBase {
     init(root: SelectionNode, hub: MessageHubProtocol) {
         selection = TreeSelection(root: root)
         super.init(name: "TreeScreenVM", hub: hub, dispatcher: ImmediateDispatcher.shared)
-        own(selection.currentChanged.sink { [weak self] _ in
-            self?._notifyPropertyChanged("selectedNode")
-        })
+        own(
+            selection.currentChanged.sink { [weak self] _ in
+                self?._notifyPropertyChanged("selectedNode")
+            })
         own { [selection] in selection.dispose() }
     }
 
@@ -393,7 +395,6 @@ final class TreeSelectionUnitTests: XCTestCase {
         selection?.clear()
         XCTAssertNil(selection?.current)
     }
-
 
     func testSelectsTheRoot() throws {
         let tree = makeTree()

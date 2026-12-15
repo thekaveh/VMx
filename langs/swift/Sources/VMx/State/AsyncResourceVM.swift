@@ -36,14 +36,14 @@ public enum AsyncResourceState<Value> {
     public var value: Value? {
         switch self {
         case .idle: nil
-        case let .loading(previous): previous
-        case let .ready(value): value
-        case let .error(previous, _): previous
+        case .loading(let previous): previous
+        case .ready(let value): value
+        case .error(let previous, _): previous
         }
     }
 
     public var error: (any Error)? {
-        guard case let .error(_, cause) = self else { return nil }
+        guard case .error(_, let cause) = self else { return nil }
         return cause
     }
 }
@@ -56,16 +56,16 @@ private enum StableAsyncResourceState<Value> {
     var value: Value? {
         switch self {
         case .idle: nil
-        case let .ready(value): value
-        case let .error(previous, _): previous
+        case .ready(let value): value
+        case .error(let previous, _): previous
         }
     }
 
     var publicState: AsyncResourceState<Value> {
         switch self {
         case .idle: .idle
-        case let .ready(value): .ready(value)
-        case let .error(previous, cause): .error(previous: previous, cause: cause)
+        case .ready(let value): .ready(value)
+        case .error(let previous, let cause): .error(previous: previous, cause: cause)
         }
     }
 }
@@ -234,8 +234,9 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     public func reset() {
         resourceLock.lock()
         guard !resourceDisposed,
-              status != .disposed,
-              currentState.status != .idle else {
+            status != .disposed,
+            currentState.status != .idle
+        else {
             resourceLock.unlock()
             return
         }
@@ -328,7 +329,8 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         // while `_onDispose` sets `resourceDisposed` only afterwards. Checking
         // both closes that window, so an intent from such an observer starts
         // no loader (ARES-011, ADR-0244).
-        let allowed = !resourceDisposed
+        let allowed =
+            !resourceDisposed
             && status != .disposed
             && admits(intent, from: currentState.status)
         guard allowed else {
@@ -441,7 +443,8 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
 
         replaced.map(cleanup)
         resourceLock.lock()
-        let shouldNotify = !resourceDisposed
+        let shouldNotify =
+            !resourceDisposed
             && operationID == committedID
             && operation == nil
         resourceLock.unlock()

@@ -1,3 +1,4 @@
+import Combine
 //
 // NoteFormVM — strict-mode FormVM<NoteModel> note editor.
 //
@@ -8,7 +9,6 @@
 // `_notifyPropertyChanged` are `public` on `ComponentVMBase`.
 //
 import Foundation
-import Combine
 import VMx
 
 /// Note-editor view-model that composes a strict-mode `FormVM<NoteModel>`.
@@ -235,8 +235,9 @@ public final class NoteFormVM: ComponentVMBase {
         )
         _tagSearch = tagSearch
         own { [tagSearch] in tagSearch.dispose() }
-        own(tagSearch.filtered
-            .sink { [weak self] suggestions in self?.receiveTagSearchResult(suggestions) })
+        own(
+            tagSearch.filtered
+                .sink { [weak self] suggestions in self?.receiveTagSearchResult(suggestions) })
 
         // Phase 2: rewire with real self-capturing closures.
         //
@@ -303,8 +304,9 @@ public final class NoteFormVM: ComponentVMBase {
             .triggers(trigger)
             .build()
 
-        own(_editorMode.activeChanged
-            .sink { [weak self] _ in self?.emitEditorModeChanges() })
+        own(
+            _editorMode.activeChanged
+                .sink { [weak self] _ in self?.emitEditorModeChanges() })
         own { [editorMode = _editorMode] in editorMode.dispose() }
         own { [approveCommand] in approveCommand.dispose() }
         own { [denyCommand] in denyCommand.dispose() }
@@ -389,7 +391,7 @@ public final class NoteFormVM: ComponentVMBase {
     ) -> Bool {
         _saveOrderLock.withLock {
             guard let entry = _formSaves.removeValue(forKey: ObjectIdentifier(slot)),
-                  var saves = _noteSaves[entry.noteId]
+                var saves = _noteSaves[entry.noteId]
             else { return true }
             let save = entry.save
             saves.running.remove(save)
@@ -417,7 +419,8 @@ public final class NoteFormVM: ComponentVMBase {
             saves.running.remove(save)
             var release: (source: FormVM<NoteModel>, saved: NoteModel)?
             if let held = saves.held, held.save > saves.shown,
-               saves.running.allSatisfy({ held.save > $0 }) {
+                saves.running.allSatisfy({ held.save > $0 })
+            {
                 saves.shown = held.save
                 saves.held = nil
                 release = (held.source, held.saved)
@@ -502,10 +505,11 @@ public final class NoteFormVM: ComponentVMBase {
             self?.emitDraftChanges()
         }
         if let notificationHub = _notificationHub {
-            notificationHub.postWithoutWaiting(VMx.Notification(
-                type: .notification,
-                message: "Saved \u{201C}\(savedTitle)\u{201D}"
-            ))
+            notificationHub.postWithoutWaiting(
+                VMx.Notification(
+                    type: .notification,
+                    message: "Saved \u{201C}\(savedTitle)\u{201D}"
+                ))
         }
         await refreshTagSuggestions()
     }
@@ -662,7 +666,7 @@ public final class NoteFormVM: ComponentVMBase {
             "titleError",
             "title", "body", "starred", "tags", "tagsText",
             "tagSuggestions", "tagSuggestionsText",
-            "approveCommand", "denyCommand"
+            "approveCommand", "denyCommand",
         ]
         for prop in props {
             _notifyPropertyChanged(prop)
@@ -682,7 +686,7 @@ public final class NoteFormVM: ComponentVMBase {
     private func emitEditorModeChanges() {
         let props: [String] = [
             "editorMode", "isPreviewMode", "isEditMode",
-            "showEditModeCommand", "showPreviewModeCommand"
+            "showEditModeCommand", "showPreviewModeCommand",
         ]
         for prop in props {
             _notifyPropertyChanged(prop)
@@ -736,12 +740,16 @@ public final class NoteFormVM: ComponentVMBase {
 
         /// Sets the required VM name.
         public func name(_ value: String) -> NoteFormVMBuilder {
-            var copy = self; copy._name = value; return copy
+            var copy = self
+            copy._name = value
+            return copy
         }
 
         /// Sets the optional hint.
         public func hint(_ value: String) -> NoteFormVMBuilder {
-            var copy = self; copy._hint = value; return copy
+            var copy = self
+            copy._hint = value
+            return copy
         }
 
         /// Sets the required services (hub + dispatcher).
@@ -754,12 +762,16 @@ public final class NoteFormVM: ComponentVMBase {
 
         /// Sets the required note repository.
         public func repository(_ repo: any NoteRepository) -> NoteFormVMBuilder {
-            var copy = self; copy._repo = repo; return copy
+            var copy = self
+            copy._repo = repo
+            return copy
         }
 
         /// Sets the optional notification hub (default: silent — no notification posted).
         public func notificationHub(_ hub: NotificationHubProtocol) -> NoteFormVMBuilder {
-            var copy = self; copy._notificationHub = hub; return copy
+            var copy = self
+            copy._notificationHub = hub
+            return copy
         }
 
         /// Validates required fields and constructs a `NoteFormVM`.

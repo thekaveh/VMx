@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 private typealias ConcurrentNotification = VMx.Notification
@@ -173,8 +174,9 @@ final class NotificationHubConcurrencyTests: XCTestCase {
             receiveCompletion: { _ in lateTrace.complete() },
             receiveValue: lateTrace.append
         ).store(in: &cancellables)
-        XCTAssertEqual(lateTrace.snapshot().0, [[]],
-                       "a subscriber must replay the current resolved state")
+        XCTAssertEqual(
+            lateTrace.snapshot().0, [[]],
+            "a subscriber must replay the current resolved state")
         gate.release.signal()
 
         await fulfillment(of: [resolveReturned], timeout: hangGuard)
@@ -183,8 +185,9 @@ final class NotificationHubConcurrencyTests: XCTestCase {
         let (values, completions) = trace.snapshot()
         XCTAssertEqual(values, [[], [ObjectIdentifier(notification)], []])
         XCTAssertEqual(completions, 0)
-        XCTAssertEqual(lateTrace.snapshot().0, [[]],
-                       "a new subscriber must not receive pre-subscription history")
+        XCTAssertEqual(
+            lateTrace.snapshot().0, [[]],
+            "a new subscriber must not receive pre-subscription history")
 
         let late = expectation(description: "late snapshot")
         var replay: [ConcurrentNotification]?
@@ -324,7 +327,8 @@ final class NotificationHubConcurrencyTests: XCTestCase {
             [[ObjectIdentifier(outcome.first), second], [second]],
             "NOTIF-024: dispose publishes no snapshot, so only the delivered snapshots appear"
         )
-        XCTAssertEqual(outcome.completions, 1, "NOTIF-024: the queued terminal completes the stream")
+        XCTAssertEqual(
+            outcome.completions, 1, "NOTIF-024: the queued terminal completes the stream")
     }
 
     /// Runs the NOTIF-024 cycle. Thread A resolves `first`, so the hub's drainer delivers

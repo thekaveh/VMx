@@ -18,6 +18,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
+
 @testable import VMx
 
 // ── Decorator subclasses under test (file scope, matching the codebase test
@@ -262,7 +263,7 @@ final class ForwardingTests: XCTestCase {
             .name("inner")
             .hint("inner-hint")
             .model("m")
-            .modeledHinter { $0.uppercased() }   // inner.modeledHint == "M"
+            .modeledHinter { $0.uppercased() }  // inner.modeledHint == "M"
             .withNullServices()
             .build()
 
@@ -335,8 +336,9 @@ final class ForwardingTests: XCTestCase {
 
         let fwd = NoopForwardingComposite(composite)
 
-        XCTAssertTrue(fwd.canSelectComponent(vm1),
-                      "a constructed wrapped child is selectable through the decorator")
+        XCTAssertTrue(
+            fwd.canSelectComponent(vm1),
+            "a constructed wrapped child is selectable through the decorator")
         try fwd.selectComponent(vm1)
         XCTAssertTrue(composite.current === vm1, "selectComponent forwards to the wrapped")
         XCTAssertTrue(fwd.current === vm1)
@@ -403,7 +405,8 @@ final class ForwardingTests: XCTestCase {
     /// deselected: `canDeselect()` follows spec/05 §6 (not disposed, parented,
     /// current) and agrees with `deselect()` and `deselectCommand`.
     func testFwd001DestructedSelectedWrapperCanDeselect() throws {
-        let inner = try ComponentVMOf<String>.builder().name("w").model("").withNullServices().build()
+        let inner = try ComponentVMOf<String>.builder().name("w").model("").withNullServices()
+            .build()
         let wrapper = ForwardingComponentVM(inner)
         let parent = try CompositeVM<ForwardingComponentVM<String>>.builder()
             .name("c").withNullServices().children { [] }.build()

@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import VMx
 
 private struct BatchModel {
@@ -88,7 +89,8 @@ final class HierarchicalBatchAttachTests: XCTestCase {
 
         XCTAssertEqual(result.added.map(\.name), ["new"])
         XCTAssertEqual(result.duplicates.count, 2)
-        XCTAssertEqual(result.rejections.map(\.reason), [.duplicateExistingKey, .duplicateBatchKey])
+        XCTAssertEqual(
+            result.rejections.map(\.reason), [.duplicateExistingKey, .duplicateBatchKey])
         XCTAssertTrue(root.children[0] === existing)
         XCTAssertTrue(root.children[1] === first)
         XCTAssertEqual(attach(root, [first]).duplicates.count, 1)
@@ -186,6 +188,7 @@ final class HierarchicalBatchAttachTests: XCTestCase {
         root.dispose()
         XCTAssertEqual(root.parkedAttachCount, 0)
         root.dispose()
-        XCTAssertEqual(root.parkedAttachCount, 0, "HIER-030: repeated disposal keeps the parked count at zero")
+        XCTAssertEqual(
+            root.parkedAttachCount, 0, "HIER-030: repeated disposal keeps the parked count at zero")
     }
 }

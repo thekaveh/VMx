@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 private enum CleanupFailure: Error { case boom }
@@ -107,11 +108,12 @@ final class OwnedResourceConformanceTests: XCTestCase {
         vm.dispose()
         let baseline = received
 
-        hub.send(ConstructionStatusChangedMessage(
-            sender: vm,
-            senderName: vm.name,
-            status: vm.status
-        ))
+        hub.send(
+            ConstructionStatusChangedMessage(
+                sender: vm,
+                senderName: vm.name,
+                status: vm.status
+            ))
 
         XCTAssertEqual(received, baseline + 1)
         cancellable.cancel()

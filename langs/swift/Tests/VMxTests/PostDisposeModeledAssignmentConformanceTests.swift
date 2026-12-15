@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 private struct DisposedComponentModel: Equatable {
@@ -69,10 +70,12 @@ final class PostDisposeModeledAssignmentConformanceTests: XCTestCase {
             persister: { _ in },
             hub: formHub,
             strict: true,
-            validators: ["name": { model in
-                validatorCalls += 1
-                return model.name.isEmpty ? "required" : nil
-            }],
+            validators: [
+                "name": { model in
+                    validatorCalls += 1
+                    return model.name.isEmpty ? "required" : nil
+                }
+            ],
             equals: { left, right in
                 equalityCallsForForm += 1
                 return left == right

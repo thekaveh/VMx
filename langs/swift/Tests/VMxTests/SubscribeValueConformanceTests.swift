@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 private final class SubscribeValueProbeVM: ComponentVMBase {
@@ -77,11 +78,12 @@ final class SubscribeValueConformanceTests: XCTestCase {
         XCTAssertEqual(selectorCalls, 1, "the immediate callback runs before attachment")
 
         other.value = 1
-        hub.send(ConstructionStatusChangedMessage(
-            sender: source,
-            senderName: source.name,
-            status: .constructed
-        ))
+        hub.send(
+            ConstructionStatusChangedMessage(
+                sender: source,
+                senderName: source.name,
+                status: .constructed
+            ))
         XCTAssertEqual(selectorCalls, 1, "other senders and non-property messages are ignored")
 
         source.republishValue()
@@ -89,11 +91,13 @@ final class SubscribeValueConformanceTests: XCTestCase {
         source.value = 2
 
         XCTAssertEqual(selectorCalls, 4)
-        XCTAssertEqual(seen, [
-            SubscribeValuePair(current: 0, previous: 0),
-            SubscribeValuePair(current: 1, previous: 0),
-            SubscribeValuePair(current: 2, previous: 1),
-        ])
+        XCTAssertEqual(
+            seen,
+            [
+                SubscribeValuePair(current: 0, previous: 0),
+                SubscribeValuePair(current: 1, previous: 0),
+                SubscribeValuePair(current: 2, previous: 1),
+            ])
         subscription.cancel()
     }
 
@@ -112,10 +116,11 @@ final class SubscribeValueConformanceTests: XCTestCase {
                 return SubscribeValueSelection(rawValue: vm.value)
             },
             callback: { current, previous in
-                seen.append(SubscribeValuePair(
-                    current: current.rawValue,
-                    previous: previous.rawValue
-                ))
+                seen.append(
+                    SubscribeValuePair(
+                        current: current.rawValue,
+                        previous: previous.rawValue
+                    ))
             },
             isEqual: { current, next in
                 comparisons.append((current.rawValue, next.rawValue))
@@ -154,20 +159,24 @@ final class SubscribeValueConformanceTests: XCTestCase {
         )
 
         source.value = 1
-        XCTAssertEqual(seen, [
-            SubscribeValuePair(current: 1, previous: 0),
-            SubscribeValuePair(current: 2, previous: 1),
-        ])
+        XCTAssertEqual(
+            seen,
+            [
+                SubscribeValuePair(current: 1, previous: 0),
+                SubscribeValuePair(current: 2, previous: 1),
+            ])
 
         try hub.batch {
             source.value = 3
             source.value = 4
         }
-        XCTAssertEqual(seen, [
-            SubscribeValuePair(current: 1, previous: 0),
-            SubscribeValuePair(current: 2, previous: 1),
-            SubscribeValuePair(current: 4, previous: 2),
-        ])
+        XCTAssertEqual(
+            seen,
+            [
+                SubscribeValuePair(current: 1, previous: 0),
+                SubscribeValuePair(current: 2, previous: 1),
+                SubscribeValuePair(current: 4, previous: 2),
+            ])
 
         subscription.cancel()
         subscription.cancel()
@@ -195,8 +204,9 @@ final class SubscribeValueConformanceTests: XCTestCase {
         callbackSource.value = 3
 
         XCTAssertEqual(callbackSeen, [SubscribeValuePair(current: 1, previous: 0)])
-        XCTAssertEqual(callbackSelectorCalls, 2,
-                       "cancellation in the callback drops re-entrant and later deliveries")
+        XCTAssertEqual(
+            callbackSelectorCalls, 2,
+            "cancellation in the callback drops re-entrant and later deliveries")
     }
 
     /// SUBV-004 — setup propagation and isolated delivery failures retain the baseline.
@@ -205,14 +215,16 @@ final class SubscribeValueConformanceTests: XCTestCase {
 
         let initialSource = SubscribeValueProbeVM(name: "initial", hub: hub)
         var initialSelectorCalls = 0
-        XCTAssertThrowsError(try subscribeValue(
-            initialSource,
-            selector: { _ throws -> Int in
-                initialSelectorCalls += 1
-                throw SubscribeValueTestError.initialSelector
-            },
-            callback: { _, _ in }
-        )) { error in
+        XCTAssertThrowsError(
+            try subscribeValue(
+                initialSource,
+                selector: { _ throws -> Int in
+                    initialSelectorCalls += 1
+                    throw SubscribeValueTestError.initialSelector
+                },
+                callback: { _, _ in }
+            )
+        ) { error in
             XCTAssertEqual(error as? SubscribeValueTestError, .initialSelector)
         }
         initialSource.republishValue()
@@ -221,31 +233,35 @@ final class SubscribeValueConformanceTests: XCTestCase {
         let immediateSource = SubscribeValueProbeVM(name: "immediate", hub: hub)
         var immediateSelectorCalls = 0
         var immediateCallbackCalls = 0
-        XCTAssertThrowsError(try subscribeValue(
-            immediateSource,
-            selector: { vm in
-                immediateSelectorCalls += 1
-                return vm.value
-            },
-            callback: { _, _ in
-                immediateCallbackCalls += 1
-                throw SubscribeValueTestError.immediateCallback
-            },
-            fireImmediately: true
-        )) { error in
+        XCTAssertThrowsError(
+            try subscribeValue(
+                immediateSource,
+                selector: { vm in
+                    immediateSelectorCalls += 1
+                    return vm.value
+                },
+                callback: { _, _ in
+                    immediateCallbackCalls += 1
+                    throw SubscribeValueTestError.immediateCallback
+                },
+                fireImmediately: true
+            )
+        ) { error in
             XCTAssertEqual(error as? SubscribeValueTestError, .immediateCallback)
         }
         immediateSource.republishValue()
         XCTAssertEqual(immediateSelectorCalls, 1)
-        XCTAssertEqual(immediateCallbackCalls, 1,
-                       "a failed immediate callback attaches nothing")
+        XCTAssertEqual(
+            immediateCallbackCalls, 1,
+            "a failed immediate callback attaches nothing")
 
         let callbackSource = SubscribeValueProbeVM(name: "callback", hub: hub)
         var callbackSeen: [SubscribeValuePair] = []
         var healthyDeliveries = 0
         let healthySubscription = hub.subscribe { message in
             guard let property = message as? PropertyChangedMessage,
-                  property.senderObject === callbackSource else { return }
+                property.senderObject === callbackSource
+            else { return }
             healthyDeliveries += 1
         }
         let callbackSubscription = try subscribeValue(
@@ -262,10 +278,12 @@ final class SubscribeValueConformanceTests: XCTestCase {
         callbackSource.value = 1
         callbackSource.value = 2
 
-        XCTAssertEqual(callbackSeen, [
-            SubscribeValuePair(current: 1, previous: 0),
-            SubscribeValuePair(current: 2, previous: 1),
-        ])
+        XCTAssertEqual(
+            callbackSeen,
+            [
+                SubscribeValuePair(current: 1, previous: 0),
+                SubscribeValuePair(current: 2, previous: 1),
+            ])
         XCTAssertEqual(healthyDeliveries, 2)
 
         let selectorSource = SubscribeValueProbeVM(name: "selector", hub: hub)
@@ -292,8 +310,9 @@ final class SubscribeValueConformanceTests: XCTestCase {
         failNextSelector = true
         selectorSource.value = 1
         selectorSource.value = 2
-        XCTAssertEqual(selectorEqualityCalls, 1,
-                       "equality is skipped when delivery-time selection fails")
+        XCTAssertEqual(
+            selectorEqualityCalls, 1,
+            "equality is skipped when delivery-time selection fails")
         XCTAssertEqual(selectorSeen, [SubscribeValuePair(current: 2, previous: 0)])
 
         let equalitySource = SubscribeValueProbeVM(name: "equality", hub: hub)

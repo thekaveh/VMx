@@ -52,7 +52,7 @@ The main local check families are:
   reruns, direct `npx vitest`, and coverage runs. Generated writes do not
   trigger reruns. Rerun manually after changing spec inputs outside Vitest's
   import graph. Do not run a separate build of the package while tests run.
-- Swift: `swift build` and `swift test`
+- Swift: `swift build`, `swift test`, and `swift format lint --strict`
 - Rust: `cargo fmt --check`,
   `cargo clippy --locked --all-targets --all-features -- -D warnings`, and
   `cargo test --locked --all-features`

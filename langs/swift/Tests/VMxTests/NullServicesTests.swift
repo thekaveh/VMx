@@ -1,9 +1,10 @@
+import Combine
 //
 // Null-object service variants — NULL-001..003 (spec/03-messages.md §6,
 // spec/11-threading.md §5). Ports langs/typescript/tests/conformance/nullServices.test.ts.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class NullServicesTests: XCTestCase {
@@ -14,14 +15,17 @@ final class NullServicesTests: XCTestCase {
         let hub = NullMessageHub.shared
         var values = 0
         var completed = false
-        let c = hub.messages.sink(receiveCompletion: { _ in completed = true },
-                                  receiveValue: { _ in values += 1 })
+        let c = hub.messages.sink(
+            receiveCompletion: { _ in completed = true },
+            receiveValue: { _ in values += 1 })
         hub.send(PropertyChangedMessage(sender: NSObject(), senderName: "x", propertyName: "y"))
         var bodyRan = false
-        XCTAssertNoThrow(try hub.batch {
-            bodyRan = true
-            hub.send(PropertyChangedMessage(sender: NSObject(), senderName: "x", propertyName: "z"))
-        })
+        XCTAssertNoThrow(
+            try hub.batch {
+                bodyRan = true
+                hub.send(
+                    PropertyChangedMessage(sender: NSObject(), senderName: "x", propertyName: "z"))
+            })
         XCTAssertEqual(values, 0)
         XCTAssertTrue(completed, "empty stream completes immediately on subscribe")
         XCTAssertTrue(bodyRan, "a null transaction still executes its body")

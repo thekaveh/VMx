@@ -1,3 +1,4 @@
+import Combine
 //
 // ThreadingTests.swift — threading / scheduler-marshaling conformance.
 //
@@ -16,7 +17,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class ThreadingTests: XCTestCase {
@@ -61,8 +62,9 @@ final class ThreadingTests: XCTestCase {
 
         // The model setter publishes synchronously to the hub, but delivery is
         // marshaled onto the manual foreground scheduler — buffered until flush.
-        XCTAssertEqual(received.count, 0,
-                       "receive(on: foreground) must buffer delivery until the scheduler advances")
+        XCTAssertEqual(
+            received.count, 0,
+            "receive(on: foreground) must buffer delivery until the scheduler advances")
 
         foreground.flush()
 
@@ -98,19 +100,23 @@ final class ThreadingTests: XCTestCase {
         // Phase 1: construct() returns immediately mid-transition — only the
         // synchronous `.constructing` emission has happened. The `_onConstruct`
         // hook and the terminal `.constructed` transition are still pending.
-        XCTAssertEqual(constructRuns, 0,
-                       "construct() must not run the construct hook inline on the calling thread")
-        XCTAssertEqual(vm.status, .constructing,
-                       "background construct emits only Constructing synchronously")
+        XCTAssertEqual(
+            constructRuns, 0,
+            "construct() must not run the construct hook inline on the calling thread")
+        XCTAssertEqual(
+            vm.status, .constructing,
+            "background construct emits only Constructing synchronously")
 
         // Foreground-only step: the hook is scheduled on BACKGROUND, so flushing
         // the foreground must not run it.
         manual.flushForeground()
 
-        XCTAssertEqual(constructRuns, 0,
-                       "flushing the foreground scheduler must not run the construct hook")
-        XCTAssertEqual(vm.status, .constructing,
-                       "flushing the foreground scheduler alone must not complete the construction")
+        XCTAssertEqual(
+            constructRuns, 0,
+            "flushing the foreground scheduler must not run the construct hook")
+        XCTAssertEqual(
+            vm.status, .constructing,
+            "flushing the foreground scheduler alone must not complete the construction")
 
         // Phase 2: advancing the BACKGROUND scheduler runs the hook and queues
         // the terminal transition onto the FOREGROUND scheduler — but does NOT
@@ -118,21 +124,25 @@ final class ThreadingTests: XCTestCase {
         // foreground thread), so the VM is still Constructing.
         manual.flushBackground()
 
-        XCTAssertEqual(constructRuns, 1,
-                       "flushing the background scheduler must run the construct hook exactly once")
-        XCTAssertEqual(vm.status, .constructing,
-                       "the terminal Constructed transition is marshalled onto the foreground "
-                       + "scheduler (VMX-025); flushing only the background scheduler leaves the "
-                       + "VM in Constructing")
+        XCTAssertEqual(
+            constructRuns, 1,
+            "flushing the background scheduler must run the construct hook exactly once")
+        XCTAssertEqual(
+            vm.status, .constructing,
+            "the terminal Constructed transition is marshalled onto the foreground "
+                + "scheduler (VMX-025); flushing only the background scheduler leaves the "
+                + "VM in Constructing")
 
         // Phase 3: advancing the FOREGROUND scheduler delivers the terminal
         // transition — the VM reaches Constructed.
         manual.flushForeground()
 
-        XCTAssertEqual(vm.status, .constructed,
-                       "after the foreground scheduler advances the terminal transition completes")
-        XCTAssertEqual(constructRuns, 1,
-                       "the terminal transition must not run the construct hook a second time")
+        XCTAssertEqual(
+            vm.status, .constructed,
+            "after the foreground scheduler advances the terminal transition completes")
+        XCTAssertEqual(
+            constructRuns, 1,
+            "the terminal transition must not run the construct hook a second time")
     }
 
     // ── THR-003 ──────────────────────────────────────────────────────────
@@ -162,8 +172,9 @@ final class ThreadingTests: XCTestCase {
 
         composite.add(child)
 
-        XCTAssertEqual(received.count, 0,
-                       "receive(on: foreground) must buffer delivery until the scheduler advances")
+        XCTAssertEqual(
+            received.count, 0,
+            "receive(on: foreground) must buffer delivery until the scheduler advances")
 
         foreground.flush()
 
@@ -188,8 +199,9 @@ final class ThreadingTests: XCTestCase {
 
         hub.send(TestMessage(senderObject: sender, senderName: "test"))
 
-        XCTAssertEqual(received.count, 0,
-                       "receive(on: scheduler) must buffer delivery until the scheduler advances")
+        XCTAssertEqual(
+            received.count, 0,
+            "receive(on: scheduler) must buffer delivery until the scheduler advances")
 
         scheduler.flush()
 

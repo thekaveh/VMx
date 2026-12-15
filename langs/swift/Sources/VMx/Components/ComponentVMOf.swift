@@ -208,7 +208,8 @@ open class ComponentVMOf<Model>: ComponentVMBase {
         return b
     }
 
-    public static func create(_ options: ComponentVMOfOptions<Model>) throws -> ComponentVMOf<Model> {
+    public static func create(_ options: ComponentVMOfOptions<Model>) throws -> ComponentVMOf<Model>
+    {
         try ComponentVMOf<Model>._configuredBuilder(options).build()
     }
 }
@@ -221,7 +222,8 @@ open class ComponentVMOf<Model>: ComponentVMBase {
 // in the class body. See `ComponentVMOfBuilder` for details.
 
 extension ComponentVMOf where Model: Equatable {
-    public static func create(_ options: ComponentVMOfOptions<Model>) throws -> ComponentVMOf<Model> {
+    public static func create(_ options: ComponentVMOfOptions<Model>) throws -> ComponentVMOf<Model>
+    {
         try ComponentVMOf<Model>._configuredBuilder(options).build()
     }
 }

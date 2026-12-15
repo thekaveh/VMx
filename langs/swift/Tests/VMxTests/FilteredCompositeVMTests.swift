@@ -2,6 +2,7 @@
 // FilteredCompositeVMTests.swift — COMP-028..037, COMP-059..065.
 //
 import XCTest
+
 @testable import VMx
 
 final class FilteredCompositeVMTests: XCTestCase {
@@ -326,7 +327,8 @@ final class FilteredCompositeVMTests: XCTestCase {
         single.moveToNextVisible()
         XCTAssertTrue(single.current === single.visible[0])
         single.moveToPreviousVisible()
-        XCTAssertTrue(single.current === single.visible[0], "one visible item: previous changes nothing")
+        XCTAssertTrue(
+            single.current === single.visible[0], "one visible item: previous changes nothing")
     }
 
     /// COMP-065 — a move fires Changed once per effective change. A move that

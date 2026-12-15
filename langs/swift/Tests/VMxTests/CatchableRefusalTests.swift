@@ -9,6 +9,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class CatchableRefusalTests: XCTestCase {
@@ -35,7 +36,7 @@ final class CatchableRefusalTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> VMCollectionIndexError? {
-        guard case let .failure(.attachmentFailed(error)) = result else {
+        guard case .failure(.attachmentFailed(let error)) = result else {
             XCTFail("expected an index failure, got \(result)", file: file, line: line)
             return nil
         }
@@ -51,7 +52,7 @@ final class CatchableRefusalTests: XCTestCase {
 
         let result = sut.setCurrentResult(src.at(1))
 
-        guard case let .failure(error) = result else { return XCTFail("a hidden item must fail") }
+        guard case .failure(let error) = result else { return XCTFail("a hidden item must fail") }
         XCTAssertEqual(error.reason, .notVisible)
         XCTAssertEqual(error.memberName, "bee")
         XCTAssertEqual(sut.current?.name, "alpha")

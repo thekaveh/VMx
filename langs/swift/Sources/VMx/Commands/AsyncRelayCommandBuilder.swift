@@ -1,3 +1,4 @@
+import Combine
 //
 // AsyncRelayCommandBuilder — immutable fluent builder for `AsyncRelayCommand`.
 //
@@ -6,7 +7,6 @@
 // `.triggers(_:)` is additive: multiple calls accumulate (spec §6).
 //
 import Foundation
-import Combine
 
 public struct AsyncRelayCommandBuilder {
     private let taskClosure: (() async throws -> Void)?

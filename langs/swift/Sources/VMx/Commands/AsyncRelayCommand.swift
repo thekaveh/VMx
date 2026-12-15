@@ -1,3 +1,4 @@
+import Combine
 //
 // AsyncRelayCommand — cancellable async `Command` backed by a Swift Task body.
 //
@@ -27,7 +28,6 @@
 //   while the command is idle, and reports nil while it is disposed or in flight.
 //
 import Foundation
-import Combine
 
 // MARK: - AsyncCommand Protocol
 

@@ -37,7 +37,11 @@ public struct HierarchicalVMBuilder<TModel, TVM: AnyObject> {
     private var _childrenFactory: ((TVM) -> [TVM])?
     private var core = VMBuilderCore()
     private var _eagerChildren: Bool = false
-    private var _vmFactory: ((TModel, @escaping (TVM) -> [TVM], MessageHubProtocol, Dispatcher, String, String, Bool) -> TVM)?
+    private var _vmFactory:
+        (
+            (TModel, @escaping (TVM) -> [TVM], MessageHubProtocol, Dispatcher, String, String, Bool)
+                -> TVM
+        )?
 
     /// One-shot box to distinguish "model was set (possibly to a TModel zero
     /// value)" from "model was never set" without `Hashable` constraints or
@@ -52,7 +56,9 @@ public struct HierarchicalVMBuilder<TModel, TVM: AnyObject> {
 
     /// Set the required domain model carried by each produced node.
     public func model(_ value: TModel) -> HierarchicalVMBuilder<TModel, TVM> {
-        var c = self; c._model = ModelBox(value: value); return c
+        var c = self
+        c._model = ModelBox(value: value)
+        return c
     }
 
     /// Set the required factory that produces the node's children given the
@@ -60,25 +66,34 @@ public struct HierarchicalVMBuilder<TModel, TVM: AnyObject> {
     public func childrenFactory(
         _ factory: @escaping (TVM) -> [TVM]
     ) -> HierarchicalVMBuilder<TModel, TVM> {
-        var c = self; c._childrenFactory = factory; return c
+        var c = self
+        c._childrenFactory = factory
+        return c
     }
 
     /// Set the required message hub + dispatcher pair.
     public func services(
         hub: MessageHubProtocol, dispatcher: Dispatcher
     ) -> HierarchicalVMBuilder<TModel, TVM> {
-        var c = self; c.core.hub = hub; c.core.dispatcher = dispatcher; return c
+        var c = self
+        c.core.hub = hub
+        c.core.dispatcher = dispatcher
+        return c
     }
 
     /// Set the optional node name (default: `""` → resolved by
     /// `HierarchicalVM.init` to `String(describing: TVM.self)`).
     public func name(_ value: String) -> HierarchicalVMBuilder<TModel, TVM> {
-        var c = self; c.core.name = value; return c
+        var c = self
+        c.core.name = value
+        return c
     }
 
     /// Set the optional hint string (default: `""`).
     public func hint(_ value: String) -> HierarchicalVMBuilder<TModel, TVM> {
-        var c = self; c.core.hint = value; return c
+        var c = self
+        c.core.hint = value
+        return c
     }
 
     /// Set whether the built node materializes and constructs its children at
@@ -86,7 +101,9 @@ public struct HierarchicalVMBuilder<TModel, TVM: AnyObject> {
     /// children only. It continues deeper only through children that are
     /// eager themselves.
     public func eagerChildren(_ value: Bool) -> HierarchicalVMBuilder<TModel, TVM> {
-        var c = self; c._eagerChildren = value; return c
+        var c = self
+        c._eagerChildren = value
+        return c
     }
 
     /// Set the required factory that instantiates the concrete `TVM` subclass.
@@ -108,9 +125,13 @@ public struct HierarchicalVMBuilder<TModel, TVM: AnyObject> {
     /// allows passing `cf` to `HierarchicalVM.init(childrenFactory:)` which
     /// requires an `@escaping` closure.
     public func vmFactory(
-        _ factory: @escaping (TModel, @escaping (TVM) -> [TVM], MessageHubProtocol, Dispatcher, String, String, Bool) -> TVM
+        _ factory: @escaping (
+            TModel, @escaping (TVM) -> [TVM], MessageHubProtocol, Dispatcher, String, String, Bool
+        ) -> TVM
     ) -> HierarchicalVMBuilder<TModel, TVM> {
-        var c = self; c._vmFactory = factory; return c
+        var c = self
+        c._vmFactory = factory
+        return c
     }
 
     /// Wire a fresh `MessageHub` + `ImmediateDispatcher.shared` as the

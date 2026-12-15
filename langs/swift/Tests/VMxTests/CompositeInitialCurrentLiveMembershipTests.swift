@@ -11,6 +11,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class CompositeInitialCurrentLiveMembershipTests: XCTestCase {
@@ -44,7 +45,8 @@ final class CompositeInitialCurrentLiveMembershipTests: XCTestCase {
         let hub = MessageHub()
         let dispatcher = ImmediateDispatcher.shared
         weak var compositeRef: CompositeVM<ComponentVM>?
-        let s = try ComponentVM.builder().name("s").services(hub: hub, dispatcher: dispatcher).build()
+        let s = try ComponentVM.builder().name("s").services(hub: hub, dispatcher: dispatcher)
+            .build()
         let c1 = try ComponentVM.builder()
             .name("c1")
             .services(hub: hub, dispatcher: dispatcher)
@@ -73,7 +75,8 @@ final class CompositeInitialCurrentLiveMembershipTests: XCTestCase {
         let dispatcher = ManualDispatcher()
         let background = try ComponentVM.builder()
             .name("background").services(hub: hub, dispatcher: dispatcher).background(true).build()
-        let s = try ComponentVM.builder().name("s").services(hub: hub, dispatcher: dispatcher).build()
+        let s = try ComponentVM.builder().name("s").services(hub: hub, dispatcher: dispatcher)
+            .build()
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("composite")
             .services(hub: hub, dispatcher: dispatcher)

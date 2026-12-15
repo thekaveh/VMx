@@ -1,8 +1,8 @@
 //
 // A Combine subject that calls subscribers outside its lock (spec/06 §3.2, ADR-0174).
 
-import Foundation
 import Combine
+import Foundation
 
 /// A `Subject` whose `send(_:)` snapshots subscribers under a brief lock and
 /// invokes them OUTSIDE the lock, so a slow consumer parked in one
@@ -126,7 +126,8 @@ final class VMxConcurrentSubject<Output, Failure: Error>: Subject {
         // exists only to satisfy the Subject protocol.
     }
 
-    public func receive<S>(subscriber: S) where S: Subscriber, S.Failure == Failure, S.Input == Output {
+    public func receive<S>(subscriber: S)
+    where S: Subscriber, S.Failure == Failure, S.Input == Output {
         let token = UUID()
         // Capture subscriber strongly in the closures. `entries` holds the
         // Entry which holds the closures; removeSubscriber releases both.

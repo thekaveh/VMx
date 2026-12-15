@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class VMCollectionMoveConformanceTests: XCTestCase {
@@ -10,7 +11,8 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
     }
 
     private func composite(_ children: [ComponentVM] = [], autoConstruct: Bool = false)
-        -> CompositeVM<ComponentVM> {
+        -> CompositeVM<ComponentVM>
+    {
         try! CompositeVM<ComponentVM>.builder()
             .name("composite").withNullServices().children { children }
             .autoConstructOnAdd(autoConstruct).build()
@@ -28,7 +30,8 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
 
     /// Drives every shared VMCollection operation through the protocol only.
     private func exerciseShared<C: VMCollection>(_ value: C, _ a: C.Child, _ b: C.Child) throws
-        -> [CollectionChangedAction] {
+        -> [CollectionChangedAction]
+    {
         var actions: [CollectionChangedAction] = []
         let cancel = value.collectionChanged.sink { actions.append($0.action) }
         defer { cancel.cancel() }
@@ -37,7 +40,8 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
         value.insert(b, at: 0)
         XCTAssertEqual(value.count, 2)
         XCTAssertTrue(value.at(0) === b && value.at(1) === a)
-        XCTAssertEqual(value.map { ObjectIdentifier($0) }, [ObjectIdentifier(b), ObjectIdentifier(a)])
+        XCTAssertEqual(
+            value.map { ObjectIdentifier($0) }, [ObjectIdentifier(b), ObjectIdentifier(a)])
         try value.move(from: 0, to: 1)
         XCTAssertTrue(value.at(0) === a && value.at(1) === b)
         let batch = value.batchUpdate()
@@ -65,15 +69,19 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
         // Only the composite satisfies the selectable capability; the group
         // exposes no current-child slot.
         XCTAssertTrue((c as AnyObject) is any SelectableVMCollection)
-        XCTAssertFalse((g as AnyObject) is any SelectableVMCollection,
-                       "GroupVM must not satisfy SelectableVMCollection")
-        XCTAssertFalse(Mirror(reflecting: g).children.contains { $0.label == "current" },
-                       "GroupVM must expose no current slot")
+        XCTAssertFalse(
+            (g as AnyObject) is any SelectableVMCollection,
+            "GroupVM must not satisfy SelectableVMCollection")
+        XCTAssertFalse(
+            Mirror(reflecting: g).children.contains { $0.label == "current" },
+            "GroupVM must expose no current slot")
     }
 
     /// COL-033 — forward move emits one Move event with both indices and the same item.
     func testCol033ForwardMoveEmitsOneMoveEvent() throws {
-        let a = leaf("a"), b = leaf("b"), c = leaf("c")
+        let a = leaf("a")
+        let b = leaf("b")
+        let c = leaf("c")
         let value = composite([a, b, c])
         try value.construct()
         var events: [CollectionChangedEvent] = []
@@ -92,7 +100,9 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
 
     /// COL-034 — backward move is supported by GroupVM through the shared contract.
     func testCol034BackwardMoveWorksForGroup() throws {
-        let a = leaf("a"), b = leaf("b"), c = leaf("c")
+        let a = leaf("a")
+        let b = leaf("b")
+        let c = leaf("c")
         let value = group([a, b, c])
         try value.construct()
         var events: [CollectionChangedEvent] = []
@@ -109,7 +119,9 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
 
     /// COL-035 — same-index move is a true no-op and emits no event.
     func testCol035SameIndexIsTrueNoOp() throws {
-        let a = leaf("a"), b = leaf("b"), c = leaf("c")
+        let a = leaf("a")
+        let b = leaf("b")
+        let c = leaf("c")
         let value = composite([a, b, c])
         try value.construct()
         var events: [CollectionChangedEvent] = []
@@ -126,7 +138,9 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
 
     /// COL-036 — invalid move bounds throw without mutation or publication.
     func testCol036InvalidBoundsAreAtomic() throws {
-        let a = leaf("a"), b = leaf("b"), c = leaf("c")
+        let a = leaf("a")
+        let b = leaf("b")
+        let c = leaf("c")
         let value = composite([a, b, c])
         try value.construct()
         var events: [CollectionChangedEvent] = []

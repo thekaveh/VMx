@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class VirtualTimeSchedulerTests: XCTestCase {

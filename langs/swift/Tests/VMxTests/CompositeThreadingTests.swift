@@ -1,3 +1,5 @@
+import Combine
+import Foundation
 //
 // CompositeThreadingTests.swift — composite foreground-dispatch + async-selection.
 //
@@ -11,8 +13,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
-import Foundation
+
 @testable import VMx
 
 final class CompositeThreadingTests: XCTestCase {
@@ -189,8 +190,8 @@ final class CompositeThreadingTests: XCTestCase {
             .build()
         try composite.construct()
 
-        composite.selectChild(vmA)    // deferred onto foreground
-        _ = composite.remove(vmA)     // removed before dispatch fires
+        composite.selectChild(vmA)  // deferred onto foreground
+        _ = composite.remove(vmA)  // removed before dispatch fires
 
         dispatcher.flushForeground()  // TOCTOU guard drops the stale selection
 

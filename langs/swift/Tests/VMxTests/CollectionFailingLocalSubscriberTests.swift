@@ -16,6 +16,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class CollectionFailingLocalSubscriberTests: XCTestCase {
@@ -78,21 +79,24 @@ final class CollectionFailingLocalSubscriberTests: XCTestCase {
         var hubMessages = 0
         hub.messages.sink { _ in hubMessages += 1 }.store(in: &cancellables)
 
-        var servicedA = 0, servicedB = 0
+        var servicedA = 0
+        var servicedB = 0
         serviced.collectionChanged.sink { _ in servicedA += 1 }.store(in: &cancellables)
         serviced.collectionChanged.sink { _ in servicedB += 1 }.store(in: &cancellables)
         serviced.append("a")
         serviced.append("b")
         XCTAssertEqual([servicedA, servicedB, hubMessages], [2, 2, 2])
 
-        var keyedA = 0, keyedB = 0
+        var keyedA = 0
+        var keyedB = 0
         keyed.collectionChanged.sink { _ in keyedA += 1 }.store(in: &cancellables)
         keyed.collectionChanged.sink { _ in keyedB += 1 }.store(in: &cancellables)
         try keyed.append("c")
         try keyed.append("d")
         XCTAssertEqual([keyedA, keyedB, hubMessages], [2, 2, 4])
 
-        var addedA = 0, addedB = 0
+        var addedA = 0
+        var addedB = 0
         dictionary.itemAdded.sink { _ in addedA += 1 }.store(in: &cancellables)
         dictionary.itemAdded.sink { _ in addedB += 1 }.store(in: &cancellables)
         try dictionary.add("e", 1, "one")

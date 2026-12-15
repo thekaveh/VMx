@@ -7,6 +7,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 /// Records every container `CollectionChangedMessage` delivered on one hub.

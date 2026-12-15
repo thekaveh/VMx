@@ -13,6 +13,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class MembershipWaitStaleEdgeTests: XCTestCase {
@@ -49,7 +50,8 @@ final class MembershipWaitStaleEdgeTests: XCTestCase {
         if group {
             let g = GroupVM<ComponentVM>(
                 name: name, hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
-            return Container(vm: g, add: g.addResult, dispose: g.dispose, changes: g.collectionChanged)
+            return Container(
+                vm: g, add: g.addResult, dispose: g.dispose, changes: g.collectionChanged)
         }
         let c = composite(name)
         return Container(vm: c, add: c.addResult, dispose: c.dispose, changes: c.collectionChanged)
@@ -106,10 +108,11 @@ final class MembershipWaitStaleEdgeTests: XCTestCase {
 
         Thread.detachNewThread {
             threadB.value = ThreadWaitGraph.currentThread
-            _ = y.add(try! ComponentVM.builder()
-                .name("e")
-                .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
-                .build())
+            _ = y.add(
+                try! ComponentVM.builder()
+                    .name("e")
+                    .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
+                    .build())
             x.dispose()
             bDone.signal()
         }
@@ -121,16 +124,25 @@ final class MembershipWaitStaleEdgeTests: XCTestCase {
             aDone.signal()
         }
 
-        XCTAssertEqual(aDone.wait(timeout: .now() + hangGuard), .success, "thread A hung", file: file, line: line)
-        XCTAssertEqual(bDone.wait(timeout: .now() + hangGuard), .success, "thread B hung", file: file, line: line)
-        XCTAssertFalse(holdA.value, "thread A was held between its wake and its endWait", file: file, line: line)
-        XCTAssertEqual(heldUntilBDecided.value, .success, "B's wait on X was decided while A was held",
-                       file: file, line: line)
-        XCTAssertEqual(bAccepted.value, true, "B waited for A's transaction instead of seeing a stale cycle",
-                       file: file, line: line)
+        XCTAssertEqual(
+            aDone.wait(timeout: .now() + hangGuard), .success, "thread A hung", file: file,
+            line: line)
+        XCTAssertEqual(
+            bDone.wait(timeout: .now() + hangGuard), .success, "thread B hung", file: file,
+            line: line)
+        XCTAssertFalse(
+            holdA.value, "thread A was held between its wake and its endWait", file: file,
+            line: line)
+        XCTAssertEqual(
+            heldUntilBDecided.value, .success, "B's wait on X was decided while A was held",
+            file: file, line: line)
+        XCTAssertEqual(
+            bAccepted.value, true, "B waited for A's transaction instead of seeing a stale cycle",
+            file: file, line: line)
         XCTAssertEqual(y.vm.status, .disposed, file: file, line: line)
         XCTAssertEqual(x.vm.status, .disposed, file: file, line: line)
-        XCTAssertEqual(c.status, .disposed, "B's disposal waited for A's add", file: file, line: line)
+        XCTAssertEqual(
+            c.status, .disposed, "B's disposal waited for A's add", file: file, line: line)
     }
 
     func testCompositeDisposalAfterAReleasedTransactionWaitsAndSucceeds() throws {

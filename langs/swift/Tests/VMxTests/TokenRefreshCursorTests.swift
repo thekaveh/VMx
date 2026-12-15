@@ -1,3 +1,4 @@
+import Combine
 //
 // TokenRefreshCursorTests.swift — COL-065: a token-paged refresh keeps
 // `items` and `currentToken` describing one loaded prefix (spec 21 §6.2,
@@ -7,7 +8,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class TokenRefreshCursorTests: XCTestCase {
@@ -75,7 +76,9 @@ final class TokenRefreshCursorTests: XCTestCase {
     private func record(_ sut: TokenPagedComposition<Int, String>) -> Trace {
         let trace = Trace()
         sut.collectionChanged
-            .sink { event in trace.append(event.action == .reset ? "collection:reset" : "collection:other") }
+            .sink { event in
+                trace.append(event.action == .reset ? "collection:reset" : "collection:other")
+            }
             .store(in: &cancellables)
         sut.propertyChanged
             .sink { trace.append("property:\($0)") }
@@ -239,12 +242,14 @@ final class TokenRefreshCursorTests: XCTestCase {
 
         try await sut.refreshCommand.executeAsync()
 
-        XCTAssertEqual(trace.entries, [
-            "property:items",
-            "property:currentToken",
-            "property:hasMore",
-            "loadMore:canExecuteChanged",
-        ])
+        XCTAssertEqual(
+            trace.entries,
+            [
+                "property:items",
+                "property:currentToken",
+                "property:hasMore",
+                "loadMore:canExecuteChanged",
+            ])
     }
 
     /// COL-065 — the replacement branch publishes one reset, properties, then the command signal.
@@ -257,13 +262,15 @@ final class TokenRefreshCursorTests: XCTestCase {
 
         try await sut.refreshCommand.executeAsync()
 
-        XCTAssertEqual(trace.entries, [
-            "collection:reset",
-            "property:items",
-            "property:currentToken",
-            "property:hasMore",
-            "loadMore:canExecuteChanged",
-        ])
+        XCTAssertEqual(
+            trace.entries,
+            [
+                "collection:reset",
+                "property:items",
+                "property:currentToken",
+                "property:hasMore",
+                "loadMore:canExecuteChanged",
+            ])
     }
 
     /// COL-065 — a refresh that completes after a later load started commits and publishes nothing.
@@ -397,7 +404,8 @@ final class TokenRefreshCursorTests: XCTestCase {
         gate.withLock { refreshPage = changedHead }
         try await sut.refreshCommand.executeAsync()
 
-        XCTAssertEqual(sut.items.map { ObjectIdentifier($0) }, changedHead.map { ObjectIdentifier($0) })
+        XCTAssertEqual(
+            sut.items.map { ObjectIdentifier($0) }, changedHead.map { ObjectIdentifier($0) })
         XCTAssertTrue(changedHead.allSatisfy(\.isConstructed))
         XCTAssertTrue(loaded.allSatisfy { $0.status == .constructed })
     }

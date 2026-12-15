@@ -1,3 +1,4 @@
+import Combine
 //
 // AggregateVM conformance tests.
 //
@@ -6,7 +7,7 @@
 // plain unit tests.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class AggregateVMTests: XCTestCase {
@@ -64,8 +65,8 @@ final class AggregateVMTests: XCTestCase {
         let cancel = hub.messages
             .compactMap { msg -> String? in
                 guard let pcm = msg as? PropertyChangedMessage,
-                      pcm.sender === a,
-                      ["component1", "component2", "component3"].contains(pcm.propertyName)
+                    pcm.sender === a,
+                    ["component1", "component2", "component3"].contains(pcm.propertyName)
                 else { return nil }
                 return pcm.propertyName
             }
@@ -73,13 +74,17 @@ final class AggregateVMTests: XCTestCase {
 
         try a.construct()
 
-        XCTAssertTrue(slotChanges.contains("component1"),
+        XCTAssertTrue(
+            slotChanges.contains("component1"),
             "PropertyChangedMessage(component1) must be emitted on construct")
-        XCTAssertTrue(slotChanges.contains("component2"),
+        XCTAssertTrue(
+            slotChanges.contains("component2"),
             "PropertyChangedMessage(component2) must be emitted on construct")
-        XCTAssertTrue(slotChanges.contains("component3"),
+        XCTAssertTrue(
+            slotChanges.contains("component3"),
             "PropertyChangedMessage(component3) must be emitted on construct")
-        XCTAssertEqual(slotChanges.count, 3,
+        XCTAssertEqual(
+            slotChanges.count, 3,
             "exactly three slot PropertyChangedMessages are observed on construct")
         cancel.cancel()
     }
@@ -119,7 +124,8 @@ final class AggregateVMTests: XCTestCase {
     /// the aggregate itself is Destructed.
     func testAgg003Agg005Arity5Lifecycle() throws {
         let hub = MessageHub()
-        let a = try AggregateVM5<ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM>.builder()
+        let a = try AggregateVM5<ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM>
+            .builder()
             .name("a5")
             .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .component1 { leaf("c1") }
@@ -134,8 +140,9 @@ final class AggregateVMTests: XCTestCase {
         var childStatusesAtAggConstructed: [ConstructionStatus]?
         let cancel = hub.messages.sink { msg in
             guard let csm = msg as? ConstructionStatusChangedMessage,
-                  csm.sender === a,
-                  csm.status == .constructed else { return }
+                csm.sender === a,
+                csm.status == .constructed
+            else { return }
             childStatusesAtAggConstructed = [
                 a.component1, a.component2, a.component3, a.component4, a.component5,
             ].compactMap { $0?.status }
@@ -143,12 +150,15 @@ final class AggregateVMTests: XCTestCase {
 
         try a.construct()
 
-        let snapshot = try XCTUnwrap(childStatusesAtAggConstructed,
+        let snapshot = try XCTUnwrap(
+            childStatusesAtAggConstructed,
             "aggregate must have emitted a Constructed message")
-        XCTAssertEqual(snapshot.count, 5,
+        XCTAssertEqual(
+            snapshot.count, 5,
             "all five child statuses must be captured when the aggregate emits Constructed")
         for status in snapshot {
-            XCTAssertEqual(status, .constructed,
+            XCTAssertEqual(
+                status, .constructed,
                 "every child must be Constructed before the aggregate emits Constructed")
         }
 
@@ -209,7 +219,8 @@ final class AggregateVMTests: XCTestCase {
 
         XCTAssertThrowsError(try aggregate.construct()) { error in
             guard let ownershipError = error as? ContainerOwnershipError,
-                  case .inconsistentParent = ownershipError else {
+                case .inconsistentParent = ownershipError
+            else {
                 return XCTFail("expected inconsistentParent, got \(error)")
             }
         }
@@ -247,7 +258,8 @@ final class AggregateVMTests: XCTestCase {
 
         XCTAssertThrowsError(try aggregate.reconstruct()) { error in
             guard let ownershipError = error as? ContainerOwnershipError,
-                  case .inconsistentParent = ownershipError else {
+                case .inconsistentParent = ownershipError
+            else {
                 return XCTFail("expected inconsistentParent, got \(error)")
             }
         }
@@ -263,14 +275,17 @@ final class AggregateVMTests: XCTestCase {
             .name("inner").model("").withNullServices().build()
         let first = ForwardingComponentVM(inner)
         let second = ForwardingComponentVM(inner)
-        let aggregate = try AggregateVM2<ForwardingComponentVM<String>, ForwardingComponentVM<String>>
-            .builder()
-            .name("aggregate").withNullServices()
-            .component1 { first }.component2 { second }.build()
+        let aggregate = try AggregateVM2<
+            ForwardingComponentVM<String>, ForwardingComponentVM<String>
+        >
+        .builder()
+        .name("aggregate").withNullServices()
+        .component1 { first }.component2 { second }.build()
 
         XCTAssertThrowsError(try aggregate.construct()) { error in
             guard let ownershipError = error as? ContainerOwnershipError,
-                  case .duplicate = ownershipError else {
+                case .duplicate = ownershipError
+            else {
                 return XCTFail("expected duplicate, got \(error)")
             }
         }
@@ -293,7 +308,8 @@ final class AggregateVMTests: XCTestCase {
 
         XCTAssertThrowsError(try aggregate.construct()) { error in
             guard let ownershipError = error as? ContainerOwnershipError,
-                  case .inconsistentParent = ownershipError else {
+                case .inconsistentParent = ownershipError
+            else {
                 return XCTFail("expected inconsistentParent, got \(error)")
             }
         }

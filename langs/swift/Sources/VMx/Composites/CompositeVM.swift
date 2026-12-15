@@ -1,3 +1,4 @@
+import Combine
 //
 // CompositeVM<VM> — homogeneous-child container with a `current`
 // selection slot.
@@ -7,7 +8,6 @@
 // batch updates, async selection, and CollectionChanged events.
 //
 import Foundation
-import Combine
 
 private let compositeCurrentChangeCoordinator = NSRecursiveLock()
 
@@ -58,7 +58,8 @@ public struct CompositeVMOptions<Child: ComponentVMBase> {
 
 open class CompositeVM<Child: ComponentVMBase>:
     ComponentVMBase, ParentVM, TransactionalOwnershipParentVM, ChildDisposalObserver, _Batchable,
-    SelectableVMCollection, ObservableMembershipSource {
+    SelectableVMCollection, ObservableMembershipSource
+{
     private var children: [Child] = []
     /// The membership unit: the transaction, the deferred batch `Reset`, the
     /// member identity index (#2503) and the attach bodies (ContainerSupport.swift).
@@ -176,7 +177,7 @@ open class CompositeVM<Child: ComponentVMBase>:
         // in every flavor (spec/05 §6, ADR-0188). The commit checks
         // Constructed again under its locks (#1220).
         guard vm.status == .constructed,
-              let child = membershipGate.withLock({ membership.memberLocked(identicalTo: vm) })
+            let child = membershipGate.withLock({ membership.memberLocked(identicalTo: vm) })
         else { return }
         _ = _requestSelection(.selection(child, requireConstructed: true))
     }
@@ -201,7 +202,7 @@ open class CompositeVM<Child: ComponentVMBase>:
             return compositeCurrentChangeCoordinator.withLock {
                 return membershipGate.withLock {
                     guard !disposed, !disposeRequested, !disposeDeferred, !disposeCompleted,
-                          let current = _current, current._ownershipIdentity === identity
+                        let current = _current, current._ownershipIdentity === identity
                     else { return .unchanged }
                     return _commitSelectionLocked(
                         .clear(expectedCurrent: current),
@@ -236,9 +237,11 @@ open class CompositeVM<Child: ComponentVMBase>:
         do {
             detached = try membershipGate.withLock {
                 let identity = vm._ownershipIdentity
-                guard let index = children.firstIndex(where: {
-                    $0._ownershipIdentity === identity
-                }) else {
+                guard
+                    let index = children.firstIndex(where: {
+                        $0._ownershipIdentity === identity
+                    })
+                else {
                     throw ContainerOwnershipError.inconsistentParent
                 }
                 let child = children.remove(at: index)
@@ -383,7 +386,8 @@ open class CompositeVM<Child: ComponentVMBase>:
         // The commit checks Constructed again under its locks, so a destruct
         // on another thread after this check cannot pass it (#1220).
         if let refusal = _requestSelection(.selection(vm, requireConstructed: true)) {
-            throw CompositeMembershipError(memberName: vm.name, compositeName: name, reason: refusal)
+            throw CompositeMembershipError(
+                memberName: vm.name, compositeName: name, reason: refusal)
         }
     }
 
@@ -396,12 +400,13 @@ open class CompositeVM<Child: ComponentVMBase>:
     /// (ADR-0053): catchable throw rather than a trap.
     public func deselectComponent(_ vm: Child) throws {
         if let refusal = _requestSelection(.selection(nil, expectedCurrent: vm)) {
-            throw CompositeMembershipError(memberName: vm.name, compositeName: name, reason: refusal)
+            throw CompositeMembershipError(
+                memberName: vm.name, compositeName: name, reason: refusal)
         }
     }
 
     public func add(_ child: Child) {
-        if case let .failure(error) = addResult(child) {
+        if case .failure(let error) = addResult(child) {
             assertionFailure("CompositeVM.add failed — \(error)")
         }
     }
@@ -513,7 +518,8 @@ open class CompositeVM<Child: ComponentVMBase>:
         defer { endMembershipTransaction() }
         let childCount = membershipGate.withLock { children.count }
         guard index >= 0 && index < childCount else {
-            return .failure(.attachmentFailed(VMCollectionIndexError(index: index, count: childCount)))
+            return .failure(
+                .attachmentFailed(VMCollectionIndexError(index: index, count: childCount)))
         }
         let removal = _detachClearingCurrent { () -> (Child, Child?)? in
             let removed = children.remove(at: index)
@@ -568,7 +574,8 @@ open class CompositeVM<Child: ComponentVMBase>:
                 return index
             },
             undoLocked: { member in
-                if let attached = children.firstIndex(where: { $0 === member }), let old = replaced {
+                if let attached = children.firstIndex(where: { $0 === member }), let old = replaced
+                {
                     membership.indexRemove(children[attached])
                     children[attached] = old
                     membership.indexAdd(old)
@@ -701,17 +708,17 @@ open class CompositeVM<Child: ComponentVMBase>:
         ContainerSupport.finishLateStart(child, record, in: self, starts: lateStarts)
     }
 
-#if DEBUG
-    /// Test-only seam: runs at each `LateChildStage` of this container's
-    /// late-child start records. Production code never sets it.
-    var lateChildProbeForTesting: ((ComponentVMBase, LateChildStage) -> Void)? {
-        get { lateStarts.probeForTesting }
-        set { lateStarts.probeForTesting = newValue }
-    }
+    #if DEBUG
+        /// Test-only seam: runs at each `LateChildStage` of this container's
+        /// late-child start records. Production code never sets it.
+        var lateChildProbeForTesting: ((ComponentVMBase, LateChildStage) -> Void)? {
+            get { lateStarts.probeForTesting }
+            set { lateStarts.probeForTesting = newValue }
+        }
 
-    /// Test-only: the start records the current construct walk holds.
-    var lateStartRecordCountForTesting: Int { lateStarts.recordCountForTesting }
-#endif
+        /// Test-only: the start records the current construct walk holds.
+        var lateStartRecordCountForTesting: Int { lateStarts.recordCountForTesting }
+    #endif
 
     open override func _onConstruct() throws {
         try super._onConstruct()
@@ -857,7 +864,8 @@ open class CompositeVM<Child: ComponentVMBase>:
                         return true
                     }
                     if let owner = membership.owner,
-                       let completion = membership.completion {
+                        let completion = membership.completion
+                    {
                         // The owner already waits on this thread (#703): record
                         // the terminal intent; `endMembershipTransaction` disposes.
                         guard membership.registerMembershipWaitLocked(owner: owner) else {
@@ -910,7 +918,9 @@ open class CompositeVM<Child: ComponentVMBase>:
         if let dispatcher = options.dispatcher { b = b._optionDispatcher(dispatcher) }
         if let children = options.children { b = b.children(children) }
         if let current = options.current { b = b.current(current) }
-        if let onCurrentChanged = options.onCurrentChanged { b = b.onCurrentChanged(onCurrentChanged) }
+        if let onCurrentChanged = options.onCurrentChanged {
+            b = b.onCurrentChanged(onCurrentChanged)
+        }
         if let onConstruct = options.onConstruct { b = b.onConstruct(onConstruct) }
         if let onDestruct = options.onDestruct { b = b.onDestruct(onDestruct) }
         return try b.build()
@@ -983,8 +993,8 @@ open class CompositeVM<Child: ComponentVMBase>:
         if let refusal = _requestSelection(.selection(value)) {
             preconditionFailure(
                 "Cannot set current to '\(value?.name ?? "<nil>")': "
-                + CompositeMembershipError.explanation(for: refusal)
-                + " Use setCurrent(_:)/canSetCurrent(_:) for a catchable check."
+                    + CompositeMembershipError.explanation(for: refusal)
+                    + " Use setCurrent(_:)/canSetCurrent(_:) for a catchable check."
             )
         }
     }
@@ -1002,13 +1012,13 @@ open class CompositeVM<Child: ComponentVMBase>:
         _ request: CompositeSelectionRequest<Child>
     ) -> CompositeSelectionRefusal? {
         guard _asyncSelection else {
-            if case let .refused(refusal) = _applySelection(request) {
+            if case .refused(let refusal) = _applySelection(request) {
                 return refusal
             }
             return nil
         }
         switch _commitSelection(request.validationForm) {
-        case let .refused(refusal): return refusal
+        case .refused(let refusal): return refusal
         case .inert, .ignored: return nil
         case .committed, .unchanged: break
         }
@@ -1148,18 +1158,21 @@ open class CompositeVM<Child: ComponentVMBase>:
                 guard let detachedCurrent, _current === detachedCurrent else {
                     return (result, .unchanged)
                 }
-                return (result, _commitSelectionLocked(
-                    .clear(expectedCurrent: detachedCurrent),
-                    caller: caller,
-                    disposed: disposed
-                ))
+                return (
+                    result,
+                    _commitSelectionLocked(
+                        .clear(expectedCurrent: detachedCurrent),
+                        caller: caller,
+                        disposed: disposed
+                    )
+                )
             }
         }
     }
 
     /// Publishes a committed `outcome` (`value` is the new `Current`).
     private func _publishSelection(_ outcome: CompositeSelectionOutcome<Child>, to value: Child?) {
-        if case let .committed(previous, previousFlagChanged, valueFlagChanged) = outcome {
+        if case .committed(let previous, let previousFlagChanged, let valueFlagChanged) = outcome {
             _finishCurrentChange(
                 from: previous,
                 to: value,
@@ -1229,7 +1242,8 @@ open class CompositeVM<Child: ComponentVMBase>:
             if let lease = currentPublicationThreads.lastIndex(of: caller) {
                 currentPublicationThreads.remove(at: lease)
             }
-            shouldDispose = activeCurrentPublications == 0
+            shouldDispose =
+                activeCurrentPublications == 0
                 && !membership.isActive
                 && disposeDeferred
         }
@@ -1334,19 +1348,19 @@ private struct CompositeSelectionRequest<Child> {
     }
 
     var requiresConstructed: Bool {
-        if case let .selectionCall(requireConstructed, _) = origin { return requireConstructed }
+        if case .selectionCall(let requireConstructed, _) = origin { return requireConstructed }
         return false
     }
 
     var validatesOnly: Bool {
-        if case let .selectionCall(_, mode) = origin { return mode == .validate }
+        if case .selectionCall(_, let mode) = origin { return mode == .validate }
         return false
     }
 
     /// The validate-only form of a selection call, used for the synchronous
     /// pre-check of an asynchronous selection (rules 2 to 4 at call time).
     var validationForm: CompositeSelectionRequest {
-        guard case let .selectionCall(requireConstructed, _) = origin else {
+        guard case .selectionCall(let requireConstructed, _) = origin else {
             preconditionFailure("Only a selection call is validated before it is scheduled.")
         }
         return CompositeSelectionRequest(
@@ -1385,7 +1399,7 @@ public struct CompositeMembershipError: Error, CustomStringConvertible {
 
     public var description: String {
         "Cannot set current to '\(memberName)' in composite '\(compositeName)': "
-        + Self.explanation(for: reason)
+            + Self.explanation(for: reason)
     }
 
     static func explanation(for reason: CompositeSelectionRefusal) -> String {

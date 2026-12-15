@@ -10,8 +10,9 @@
 // NOTE: `swift test` needs full Xcode (XCTest); CI runs it on macos-15.
 //
 import Combine
-import XCTest
 import Foundation
+import XCTest
+
 @testable import VMx
 
 final class CommitStepWindowTests: XCTestCase {
@@ -85,7 +86,8 @@ final class CommitStepWindowTests: XCTestCase {
             let lateDispatcher = ManualDispatcher()
             let root = try makeRoot(kind, hub: hub, dispatcher: dispatcher)
             let late = try ComponentVM.builder()
-                .name("late").services(hub: hub, dispatcher: lateDispatcher).background(true).build()
+                .name("late").services(hub: hub, dispatcher: lateDispatcher).background(true)
+                .build()
 
             let rootLog = Locked<[ConstructionStatus]>([])
             let lateAtRootConstructed = Locked<[ConstructionStatus]>([])
@@ -120,10 +122,12 @@ final class CommitStepWindowTests: XCTestCase {
             pump(dispatcher)
 
             XCTAssertEqual(statusAtAdd.value, .constructed, "\(kind): the add reads Constructed")
-            XCTAssertEqual(predicates.value, [false, false, false], "\(kind): the transition is in flight")
+            XCTAssertEqual(
+                predicates.value, [false, false, false], "\(kind): the transition is in flight")
             XCTAssertEqual(added.value, true, kind)
             XCTAssertEqual(recordsAtAdd.value, 0, "\(kind): the add registers no start record")
-            XCTAssertEqual(rootLog.value, [.constructing, .constructed], "\(kind): one publication")
+            XCTAssertEqual(
+                rootLog.value, [.constructing, .constructed], "\(kind): one publication")
             XCTAssertEqual(lateAtRootConstructed.value, [.constructing], kind)
 
             pump(lateDispatcher)
@@ -161,7 +165,8 @@ final class CommitStepWindowTests: XCTestCase {
             pump(dispatcher)
 
             XCTAssertTrue(abandoned.value, "\(kind): the seal ran")
-            XCTAssertEqual(root.vm.status, .constructing, "\(kind): the abandoned walk wrote no status")
+            XCTAssertEqual(
+                root.vm.status, .constructing, "\(kind): the abandoned walk wrote no status")
             XCTAssertFalse(rootLog.value.contains(.constructed), "\(kind): \(rootLog.value)")
 
             root.vm.dispose()

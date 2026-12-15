@@ -16,48 +16,69 @@ public struct GroupVMBuilder<Child: ComponentVMBase> {
     public init() {}
 
     public func name(_ value: String) -> GroupVMBuilder<Child> {
-        var c = self; c.core.name = value; return c
+        var c = self
+        c.core.name = value
+        return c
     }
     public func hint(_ value: String) -> GroupVMBuilder<Child> {
-        var c = self; c.core.hint = value; return c
+        var c = self
+        c.core.hint = value
+        return c
     }
     public func services(
         hub: MessageHubProtocol, dispatcher: Dispatcher
     ) -> GroupVMBuilder<Child> {
-        var c = self; c.core.hub = hub; c.core.dispatcher = dispatcher; return c
+        var c = self
+        c.core.hub = hub
+        c.core.dispatcher = dispatcher
+        return c
     }
     func _optionHub(_ hub: MessageHubProtocol) -> GroupVMBuilder<Child> {
-        var c = self; c.core.hub = hub; return c
+        var c = self
+        c.core.hub = hub
+        return c
     }
     func _optionDispatcher(_ dispatcher: Dispatcher) -> GroupVMBuilder<Child> {
-        var c = self; c.core.dispatcher = dispatcher; return c
+        var c = self
+        c.core.dispatcher = dispatcher
+        return c
     }
     public func children(
         _ factory: @escaping () -> [Child]
     ) -> GroupVMBuilder<Child> {
-        var c = self; c._children = factory; return c
+        var c = self
+        c._children = factory
+        return c
     }
     public func onConstruct(
         _ cb: @escaping () throws -> Void
     ) -> GroupVMBuilder<Child> {
-        var c = self; c._onConstruct = cb; return c
+        var c = self
+        c._onConstruct = cb
+        return c
     }
     public func onDestruct(
         _ cb: @escaping () throws -> Void
     ) -> GroupVMBuilder<Child> {
-        var c = self; c._onDestruct = cb; return c
+        var c = self
+        c._onDestruct = cb
+        return c
     }
     /// When `true`, any child passed to `add(_:)` on an already-Constructed
     /// group is constructed immediately before the `CollectionChanged(.add)`
     /// event fires (GRP-005).
     public func autoConstructOnAdd(_ enabled: Bool = true) -> GroupVMBuilder<Child> {
-        var c = self; c._autoConstructOnAdd = enabled; return c
+        var c = self
+        c._autoConstructOnAdd = enabled
+        return c
     }
     /// Sets the order in which the group destructs and disposes its
     /// children (default `.insertion`). `.reverse` walks the last child
     /// first; construct order does not change (ADR-0161).
     public func destructOrder(_ order: ChildOrder) -> GroupVMBuilder<Child> {
-        var c = self; c._destructOrder = order; return c
+        var c = self
+        c._destructOrder = order
+        return c
     }
     public func withNullServices() -> GroupVMBuilder<Child> {
         services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)

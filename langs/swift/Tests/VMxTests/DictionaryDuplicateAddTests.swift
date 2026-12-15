@@ -10,6 +10,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class DictionaryDuplicateAddTests: XCTestCase {
@@ -42,7 +43,8 @@ final class DictionaryDuplicateAddTests: XCTestCase {
 
         XCTAssertThrowsError(try dictionary.add("a", 1, "uno")) { error in
             guard let typed = error as? ObservableDictionaryError,
-                  case .duplicateKey(key1: "a", key2: "1") = typed else {
+                case .duplicateKey(key1: "a", key2: "1") = typed
+            else {
                 return XCTFail("expected duplicateKey, got \(error)")
             }
         }

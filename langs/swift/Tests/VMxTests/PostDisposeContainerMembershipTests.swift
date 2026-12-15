@@ -5,15 +5,19 @@
 // which reports the same refusal as a value.
 //
 import XCTest
+
 @testable import VMx
 
 final class PostDisposeContainerMembershipTests: XCTestCase {
 
-    private func disposedComposite() throws -> (CompositeVM<ComponentVM>, ComponentVM, ComponentVM) {
+    private func disposedComposite() throws -> (CompositeVM<ComponentVM>, ComponentVM, ComponentVM)
+    {
         let hub = MessageHub()
         let dispatcher = ImmediateDispatcher.shared
-        let a = try ComponentVM.builder().name("a").services(hub: hub, dispatcher: dispatcher).build()
-        let b = try ComponentVM.builder().name("b").services(hub: hub, dispatcher: dispatcher).build()
+        let a = try ComponentVM.builder().name("a").services(hub: hub, dispatcher: dispatcher)
+            .build()
+        let b = try ComponentVM.builder().name("b").services(hub: hub, dispatcher: dispatcher)
+            .build()
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("p").services(hub: hub, dispatcher: dispatcher)
             .children { [a, b] }.build()
@@ -58,7 +62,8 @@ final class PostDisposeContainerMembershipTests: XCTestCase {
         guard case .failure(.attachmentFailed) = composite.insertResult(try extra(), at: 0) else {
             return XCTFail("insertResult after disposal must fail")
         }
-        guard case .failure(.attachmentFailed) = composite.replaceResult(at: 1, with: try extra()) else {
+        guard case .failure(.attachmentFailed) = composite.replaceResult(at: 1, with: try extra())
+        else {
             return XCTFail("replaceResult after disposal must fail")
         }
         composite.insert(try extra(), at: 0)
@@ -88,7 +93,8 @@ final class PostDisposeContainerMembershipTests: XCTestCase {
     func testDisposedGroupRefusesAddAndIgnoresRemoveAndClear() throws {
         let hub = MessageHub()
         let dispatcher = ImmediateDispatcher.shared
-        let a = try ComponentVM.builder().name("a").services(hub: hub, dispatcher: dispatcher).build()
+        let a = try ComponentVM.builder().name("a").services(hub: hub, dispatcher: dispatcher)
+            .build()
         let group = try GroupVM<ComponentVM>.builder()
             .name("g").services(hub: hub, dispatcher: dispatcher)
             .children { [a] }.build()
@@ -106,8 +112,10 @@ final class PostDisposeContainerMembershipTests: XCTestCase {
     func testDisposedGroupRefusesInsertReplaceAndMoveAndIgnoresRemoveAt() throws {
         let hub = MessageHub()
         let dispatcher = ImmediateDispatcher.shared
-        let a = try ComponentVM.builder().name("a").services(hub: hub, dispatcher: dispatcher).build()
-        let b = try ComponentVM.builder().name("b").services(hub: hub, dispatcher: dispatcher).build()
+        let a = try ComponentVM.builder().name("a").services(hub: hub, dispatcher: dispatcher)
+            .build()
+        let b = try ComponentVM.builder().name("b").services(hub: hub, dispatcher: dispatcher)
+            .build()
         let group = try GroupVM<ComponentVM>.builder()
             .name("g").services(hub: hub, dispatcher: dispatcher)
             .children { [a, b] }.build()
@@ -117,7 +125,8 @@ final class PostDisposeContainerMembershipTests: XCTestCase {
         guard case .failure(.attachmentFailed) = group.insertResult(try extra(), at: 0) else {
             return XCTFail("insertResult after disposal must fail")
         }
-        guard case .failure(.attachmentFailed) = group.replaceResult(at: 1, with: try extra()) else {
+        guard case .failure(.attachmentFailed) = group.replaceResult(at: 1, with: try extra())
+        else {
             return XCTFail("replaceResult after disposal must fail")
         }
         group.insert(try extra(), at: 0)

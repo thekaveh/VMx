@@ -13,6 +13,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
+
 @testable import VMx
 
 // ── Concrete CRTP node for builder tests ─────────────────────────────────────
@@ -26,7 +27,9 @@ private final class TestNode: HierarchicalVM<String, TestNode> {}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-private func makeVMFactory() -> (String, @escaping (TestNode) -> [TestNode], MessageHubProtocol, Dispatcher, String, String, Bool) -> TestNode {
+private func makeVMFactory() -> (
+    String, @escaping (TestNode) -> [TestNode], MessageHubProtocol, Dispatcher, String, String, Bool
+) -> TestNode {
     { model, cf, hub, disp, name, hint, eager in
         TestNode(
             model: model,
@@ -62,7 +65,8 @@ final class HierarchicalVMBuilderTests: XCTestCase {
                 .build()
         ) { err in
             guard let e = err as? BuilderValidationError else {
-                XCTFail("expected BuilderValidationError, got \(err)"); return
+                XCTFail("expected BuilderValidationError, got \(err)")
+                return
             }
             XCTAssertEqual(e.missingField, "model")
         }
@@ -78,7 +82,8 @@ final class HierarchicalVMBuilderTests: XCTestCase {
                 .build()
         ) { err in
             guard let e = err as? BuilderValidationError else {
-                XCTFail("expected BuilderValidationError, got \(err)"); return
+                XCTFail("expected BuilderValidationError, got \(err)")
+                return
             }
             XCTAssertEqual(e.missingField, "childrenFactory")
         }
@@ -94,7 +99,8 @@ final class HierarchicalVMBuilderTests: XCTestCase {
                 .build()
         ) { err in
             guard let e = err as? BuilderValidationError else {
-                XCTFail("expected BuilderValidationError, got \(err)"); return
+                XCTFail("expected BuilderValidationError, got \(err)")
+                return
             }
             XCTAssertEqual(e.missingField, "services")
         }
@@ -110,7 +116,8 @@ final class HierarchicalVMBuilderTests: XCTestCase {
                 .build()
         ) { err in
             guard let e = err as? BuilderValidationError else {
-                XCTFail("expected BuilderValidationError, got \(err)"); return
+                XCTFail("expected BuilderValidationError, got \(err)")
+                return
             }
             XCTAssertEqual(e.missingField, "vmFactory")
         }
@@ -127,12 +134,14 @@ final class HierarchicalVMBuilderTests: XCTestCase {
         let hub = MessageHub()
         let factory: (TestNode) -> [TestNode] = { parent in
             calls.parents.append(ObjectIdentifier(parent))
-            return [TestNode(
-                model: "child",
-                childrenFactory: { _ in [] },
-                hub: hub,
-                dispatcher: ImmediateDispatcher.shared
-            )]
+            return [
+                TestNode(
+                    model: "child",
+                    childrenFactory: { _ in [] },
+                    hub: hub,
+                    dispatcher: ImmediateDispatcher.shared
+                )
+            ]
         }
         let b = baseBuilder()
             .model("root")
@@ -160,14 +169,18 @@ final class HierarchicalVMBuilderTests: XCTestCase {
         XCTAssertTrue(calls.parents.isEmpty, "build() alone must not hydrate children")
         try n1.construct()
         try n2.construct()
-        XCTAssertEqual(calls.parents, [ObjectIdentifier(n1), ObjectIdentifier(n2)],
-                       "construct() must hydrate each node's subtree exactly once")
+        XCTAssertEqual(
+            calls.parents, [ObjectIdentifier(n1), ObjectIdentifier(n2)],
+            "construct() must hydrate each node's subtree exactly once")
         XCTAssertEqual(n1.children.count, 1)
         XCTAssertEqual(n2.children.count, 1)
         XCTAssertFalse(n1.children[0] === n2.children[0])
-        XCTAssertTrue(n1.children[0].isConstructed, "eager child must be constructed with its parent")
-        XCTAssertTrue(n2.children[0].isConstructed, "eager child must be constructed with its parent")
-        XCTAssertEqual(calls.parents.count, 2, "children access must reuse the eager materialization")
+        XCTAssertTrue(
+            n1.children[0].isConstructed, "eager child must be constructed with its parent")
+        XCTAssertTrue(
+            n2.children[0].isConstructed, "eager child must be constructed with its parent")
+        XCTAssertEqual(
+            calls.parents.count, 2, "children access must reuse the eager materialization")
         n1.dispose()
         n2.dispose()
     }

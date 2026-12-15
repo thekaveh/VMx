@@ -19,12 +19,12 @@ func canonicalSenderIdentity(_ sender: AnyObject) -> AnyObject {
     return sender
 }
 
-public extension MessageHubProtocol {
+extension MessageHubProtocol {
     /// The stream of `PropertyChangedMessage`s published by `sender` for
     /// `propertyName` — the canonical typed primitive for a cross-VM subscription
     /// (spec/03 §7.2, ADR-0050). A decorator matches the messages of its wrapped
     /// VM (ADR-0233).
-    func whenPropertyChanged(
+    public func whenPropertyChanged(
         _ sender: AnyObject,
         _ propertyName: String
     ) -> AnyPublisher<PropertyChangedMessage, Never> {
@@ -43,7 +43,7 @@ public extension MessageHubProtocol {
     /// than once. The overload takes at least two names, so a one-name call
     /// always binds to `whenPropertyChanged(_:_:)` and a call without names does
     /// not compile.
-    func whenPropertyChanged(
+    public func whenPropertyChanged(
         _ sender: AnyObject,
         _ firstPropertyName: String,
         _ secondPropertyName: String,
@@ -59,7 +59,7 @@ public extension MessageHubProtocol {
     /// The stream of `source`'s current `propertyName` value, read via `getter`
     /// each time that property changes on the hub (spec/03 §7.1, ADR-0050). The
     /// getter mirrors the C# `Func<TSource, TProperty>` / TS keyed read.
-    func propertyValueChangedMessagesFor<Property>(
+    public func propertyValueChangedMessagesFor<Property>(
         _ source: AnyObject,
         _ propertyName: String,
         getter: @escaping () -> Property

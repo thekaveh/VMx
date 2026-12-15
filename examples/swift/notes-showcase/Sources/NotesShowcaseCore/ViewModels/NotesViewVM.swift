@@ -1,3 +1,4 @@
+import Combine
 //
 // NotesViewVM — VM for the centre pane: paged, searchable, filterable list.
 //
@@ -15,7 +16,6 @@
 // `_notifyPropertyChanged` are `public` on `ComponentVMBase`.
 //
 import Foundation
-import Combine
 import VMx
 
 // MARK: - WeakBox helper
@@ -76,7 +76,6 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
     private var _loadSequence: UInt64 = 0
     /// The load whose notes are installed; a bind skips a value already installed.
     private var _appliedLoadSequence: UInt64 = 0
-
 
     // MARK: - Commands
 
@@ -227,9 +226,11 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
         // The view's predicate needs `self`, which is not available before
         // `super.init`, so it reads this VM through a weak box filled in after it.
         let owner = WeakBox<NotesViewVM>()
-        let view = FilteredCompositeVM<NoteVM>(innerRef, predicate: { [owner] note in
-            owner.value?.passesFilters(note) ?? false
-        })
+        let view = FilteredCompositeVM<NoteVM>(
+            innerRef,
+            predicate: { [owner] note in
+                owner.value?.passesFilters(note) ?? false
+            })
         _view = view
         _paged = PagedComposition<NoteVM>(sourceFiltered: view, pageSize: pageSize)
 
@@ -257,7 +258,8 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
             name: "\(name):notes-load",
             loader: { [owner, repo] in
                 guard let vm = owner.value else { throw CancellationError() }
-                let request = await vm.runOnForeground { () -> (notebookId: String, loadSequence: UInt64)? in
+                let request = await vm.runOnForeground {
+                    () -> (notebookId: String, loadSequence: UInt64)? in
                     guard let notebookId = vm._requestedNotebookId else { return nil }
                     vm._loadSequence &+= 1
                     return (notebookId, vm._loadSequence)
@@ -288,42 +290,49 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
 
         // Re-broadcast PagedComposition property changes through our own INPC + hub
         // so subscribers bound to NotesViewVM (not the inner PagedComposition) see them.
-        own(_paged.propertyChanged.sink { [weak self] propName in
-            guard let self else { return }
-            self._notifyPropertyChanged(propName)
-            // Page-index / size / count changes also update the page label and slice.
-            if propName == "currentPageIndex" || propName == "pageCount" || propName == "pageSize" {
-                self._notifyPropertyChanged("pageLabel")
-                self._notifyPropertyChanged("visibleItems")
-                self._pageLabelState.send(self.pageLabel)
-            }
-        })
+        own(
+            _paged.propertyChanged.sink { [weak self] propName in
+                guard let self else { return }
+                self._notifyPropertyChanged(propName)
+                // Page-index / size / count changes also update the page label and slice.
+                if propName == "currentPageIndex" || propName == "pageCount"
+                    || propName == "pageSize"
+                {
+                    self._notifyPropertyChanged("pageLabel")
+                    self._notifyPropertyChanged("visibleItems")
+                    self._pageLabelState.send(self.pageLabel)
+                }
+            })
 
         // The view's projection changed (after its reset): push the derived state.
-        own(_view.changed.sink { [weak self] in
-            self?.publishVisibleState()
-        })
+        own(
+            _view.changed.sink { [weak self] in
+                self?.publishVisibleState()
+            })
 
         // Re-notify `current` when the composite's selection changes.
-        own(_inner.propertyChanged.sink { [weak self] propName in
-            guard propName == "current" else { return }
-            self?._notifyPropertyChanged("current")
-        })
+        own(
+            _inner.propertyChanged.sink { [weak self] propName in
+                guard propName == "current" else { return }
+                self?._notifyPropertyChanged("current")
+            })
 
         // The load's state drives the notes status and its text. The change is
         // republished on the foreground, as the bind's commit is.
-        own(_notesLoad.propertyChanged.sink { [weak self] propName in
-            guard propName == "state", let self else { return }
-            self.dispatcher.scheduleForeground { [weak self] in
-                self?._notifyPropertyChanged("notesLoadStatus")
-                self?._notifyPropertyChanged("notesStatusText")
-            }
-        })
+        own(
+            _notesLoad.propertyChanged.sink { [weak self] propName in
+                guard propName == "state", let self else { return }
+                self.dispatcher.scheduleForeground { [weak self] in
+                    self?._notifyPropertyChanged("notesLoadStatus")
+                    self?._notifyPropertyChanged("notesStatusText")
+                }
+            })
 
         // Each debounced search term re-runs the view.
-        own(_search.filtered.sink { [weak self] _ in
-            self?.refreshView()
-        })
+        own(
+            _search.filtered.sink { [weak self] _ in
+                self?.refreshView()
+            })
     }
 
     // MARK: - Public async operations
@@ -343,10 +352,11 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
         await _notesLoad.refresh()
         await runOnForeground { [weak self] in
             guard let self,
-                  self.status == .constructed,
-                  case let .ready(loaded) = self._notesLoad.state,
-                  loaded.notebookId == self._requestedNotebookId,
-                  loaded.loadSequence != self._appliedLoadSequence else { return }
+                self.status == .constructed,
+                case .ready(let loaded) = self._notesLoad.state,
+                loaded.notebookId == self._requestedNotebookId,
+                loaded.loadSequence != self._appliedLoadSequence
+            else { return }
             self._appliedLoadSequence = loaded.loadSequence
             self.boundNotebookId = loaded.notebookId
             self.replaceItems(loaded.notes)
@@ -561,36 +571,62 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
         fileprivate init() {}
 
         public func name(_ value: String) -> NotesViewVMBuilder {
-            var c = self; c._name = value; return c
+            var c = self
+            c._name = value
+            return c
         }
         public func hint(_ value: String) -> NotesViewVMBuilder {
-            var c = self; c._hint = value; return c
+            var c = self
+            c._hint = value
+            return c
         }
-        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher) -> NotesViewVMBuilder {
-            var c = self; c._hub = hub; c._dispatcher = dispatcher; return c
+        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher) -> NotesViewVMBuilder
+        {
+            var c = self
+            c._hub = hub
+            c._dispatcher = dispatcher
+            return c
         }
         public func repository(_ repo: any NoteRepository) -> NotesViewVMBuilder {
-            var c = self; c._repo = repo; return c
+            var c = self
+            c._repo = repo
+            return c
         }
         public func pageSize(_ size: Int) -> NotesViewVMBuilder {
-            var c = self; c._pageSize = size; return c
+            var c = self
+            c._pageSize = size
+            return c
         }
-        public func searchDebounce(_ debounce: DispatchQueue.SchedulerTimeType.Stride) -> NotesViewVMBuilder {
-            var c = self; c._searchDebounce = debounce; return c
+        public func searchDebounce(_ debounce: DispatchQueue.SchedulerTimeType.Stride)
+            -> NotesViewVMBuilder
+        {
+            var c = self
+            c._searchDebounce = debounce
+            return c
         }
         public func searchScheduler(_ scheduler: DispatchQueue) -> NotesViewVMBuilder {
-            var c = self; c._searchScheduler = scheduler; return c
+            var c = self
+            c._searchScheduler = scheduler
+            return c
         }
         public func dialogService(_ service: any DialogService) -> NotesViewVMBuilder {
-            var c = self; c._dialogService = service; return c
+            var c = self
+            c._dialogService = service
+            return c
         }
         public func notificationHub(_ hub: NotificationHubProtocol) -> NotesViewVMBuilder {
-            var c = self; c._notificationHub = hub; return c
+            var c = self
+            c._notificationHub = hub
+            return c
         }
         /// Sets the optional save handler for each `NoteVM` (ADR-0201 §2.3).
         /// Without it, a note save persists the note's stored model.
-        public func saveNote(_ handler: @escaping (NoteVM) async throws -> Void) -> NotesViewVMBuilder {
-            var c = self; c._saveNote = handler; return c
+        public func saveNote(_ handler: @escaping (NoteVM) async throws -> Void)
+            -> NotesViewVMBuilder
+        {
+            var c = self
+            c._saveNote = handler
+            return c
         }
 
         /// Validates required fields and constructs a `NotesViewVM`.

@@ -25,7 +25,9 @@ public final class NullDialogService: DialogService, Sendable {
     }
 
     /// Returns `nil` — no file was selected (cancel default).
-    public func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? {
+    public func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    {
         nil
     }
 

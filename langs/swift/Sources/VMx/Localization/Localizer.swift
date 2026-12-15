@@ -6,7 +6,7 @@ public protocol Localizer {
     func localize(_ key: String, _ args: [Any]?) -> String
 }
 
-public extension Localizer {
+extension Localizer {
     /// Convenience overload for the common no-args call.
-    func localize(_ key: String) -> String { localize(key, nil) }
+    public func localize(_ key: String) -> String { localize(key, nil) }
 }

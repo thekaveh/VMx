@@ -19,6 +19,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class CompositeSelectionWithoutTransactionTests: XCTestCase {
@@ -82,13 +83,15 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let addResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
         let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
         let late = try leaf("late")
-        let first = try leaf("first", onConstruct: {
-            Thread.detachNewThread {
-                addResult.value = compositeRef.value?.addResult(late)
-                addDone.signal()
-            }
-            hookWait.value = handlerStarted.wait(timeout: .now() + hangGuard)
-        })
+        let first = try leaf(
+            "first",
+            onConstruct: {
+                Thread.detachNewThread {
+                    addResult.value = compositeRef.value?.addResult(late)
+                    addDone.signal()
+                }
+                hookWait.value = handlerStarted.wait(timeout: .now() + hangGuard)
+            })
         // `first` is added before construct(), so its hook runs outside any
         // membership transaction (a population would hold one).
         let composite = try CompositeVM<ComponentVM>.builder().name("composite")
@@ -107,7 +110,8 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
 
         XCTAssertEqual(addDone.wait(timeout: deadline()), .success)
         XCTAssertEqual(hookWait.value, .success, "the worker's add did not reach its handler")
-        XCTAssertEqual(handlerWait.value, .success, "construct() waited for the worker's transaction")
+        XCTAssertEqual(
+            handlerWait.value, .success, "construct() waited for the worker's transaction")
         XCTAssertEqual(composite.status, .constructed)
         XCTAssertTrue(composite.current === first)
         XCTAssertNoThrow(try addResult.value?.get())
@@ -131,7 +135,9 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let composite = try CompositeVM<ComponentVM>.builder().name("composite")
             .withNullServices().children { [first] }.current { $0.first }
             .onCurrentChanged { value in
-                guard value != nil, !started.value, let composite = compositeRef.value else { return }
+                guard value != nil, !started.value, let composite = compositeRef.value else {
+                    return
+                }
                 started.value = true
                 Thread.detachNewThread {
                     _ = composite.addResult(late)
@@ -169,10 +175,12 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
         let callbacks = SharedValue<[String]>([])
         let addResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
-        let late = try leaf("late", hub: hub, dispatcher: dispatcher, onConstruct: {
-            _ = releaseLate.wait(timeout: .now() + hangGuard * 2)
-            compositeRef.value?.dispose()
-        })
+        let late = try leaf(
+            "late", hub: hub, dispatcher: dispatcher,
+            onConstruct: {
+                _ = releaseLate.wait(timeout: .now() + hangGuard * 2)
+                compositeRef.value?.dispose()
+            })
         let picked = try leaf("picked", hub: hub, dispatcher: dispatcher)
         let background = try leaf("background", hub: hub, dispatcher: dispatcher, background: true)
         let composite = try CompositeVM<ComponentVM>.builder().name("composite")
@@ -200,7 +208,9 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         XCTAssertEqual(callbacks.value, [])
         XCTAssertEqual(currentChanges(), 0)
         guard case .failure = addResult.value else {
-            return XCTFail("the add must fail on the deferred disposal: \(String(describing: addResult.value))")
+            return XCTFail(
+                "the add must fail on the deferred disposal: \(String(describing: addResult.value))"
+            )
         }
         XCTAssertTrue(waitUntil { composite.status == .disposed })
     }
@@ -369,10 +379,12 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
         let added = DispatchSemaphore(value: 0)
-        let parked = try leaf(name, onConstruct: {
-            entered.signal()
-            _ = release.wait(timeout: .now() + hangGuard * 2)
-        })
+        let parked = try leaf(
+            name,
+            onConstruct: {
+                entered.signal()
+                _ = release.wait(timeout: .now() + hangGuard * 2)
+            })
         Thread.detachNewThread {
             composite.add(parked)
             added.signal()
@@ -428,16 +440,19 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
         let foreignResult = SharedValue<Bool?>(nil)
         let staged = SharedValue<ComponentVM?>(nil)
-        let first = try leaf("first", onConstruct: {
-            guard let composite = compositeRef.value, let second = staged.value else { return }
-            let done = DispatchSemaphore(value: 0)
-            Thread.detachNewThread {
-                foreignResult.value = composite.canSetCurrent(second)
-                    || (try? composite.setCurrent(second)) != nil
-                done.signal()
-            }
-            _ = done.wait(timeout: .now() + hangGuard)
-        })
+        let first = try leaf(
+            "first",
+            onConstruct: {
+                guard let composite = compositeRef.value, let second = staged.value else { return }
+                let done = DispatchSemaphore(value: 0)
+                Thread.detachNewThread {
+                    foreignResult.value =
+                        composite.canSetCurrent(second)
+                        || (try? composite.setCurrent(second)) != nil
+                    done.signal()
+                }
+                _ = done.wait(timeout: .now() + hangGuard)
+            })
         let second = try leaf("second")
         staged.value = second
         let composite = try CompositeVM<ComponentVM>.builder().name("composite")
@@ -460,22 +475,30 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let b = try leaf("b")
         let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
         let refusals = SharedValue<[String]>([])
-        let late = try leaf("late", onConstruct: {
-            guard let composite = compositeRef.value else { return }
-            var refused: [String] = []
-            if !composite.canSetCurrent(b) { refused.append("canSetCurrent(b)") }
-            if !composite.canSetCurrent(nil) { refused.append("canSetCurrent(nil)") }
-            if !composite.canSelectComponent(b) { refused.append("canSelectComponent(b)") }
-            do { try composite.setCurrent(b) } catch {
-                if "\(error)".contains("membership transaction") { refused.append("setCurrent(b)") }
-            }
-            do { try composite.setCurrent(nil) } catch { refused.append("setCurrent(nil)") }
-            do { try composite.selectComponent(b) } catch { refused.append("selectComponent(b)") }
-            do { try composite.deselectComponent(a) } catch { refused.append("deselectComponent(a)") }
-            composite.selectChild(b)
-            a.deselect()
-            refusals.value = refused
-        })
+        let late = try leaf(
+            "late",
+            onConstruct: {
+                guard let composite = compositeRef.value else { return }
+                var refused: [String] = []
+                if !composite.canSetCurrent(b) { refused.append("canSetCurrent(b)") }
+                if !composite.canSetCurrent(nil) { refused.append("canSetCurrent(nil)") }
+                if !composite.canSelectComponent(b) { refused.append("canSelectComponent(b)") }
+                do { try composite.setCurrent(b) } catch {
+                    if "\(error)".contains("membership transaction") {
+                        refused.append("setCurrent(b)")
+                    }
+                }
+                do { try composite.setCurrent(nil) } catch { refused.append("setCurrent(nil)") }
+                do { try composite.selectComponent(b) } catch {
+                    refused.append("selectComponent(b)")
+                }
+                do { try composite.deselectComponent(a) } catch {
+                    refused.append("deselectComponent(a)")
+                }
+                composite.selectChild(b)
+                a.deselect()
+                refusals.value = refused
+            })
         let composite = try CompositeVM<ComponentVM>.builder().name("composite")
             .withNullServices().autoConstructOnAdd().children { [a, b] }.build()
         compositeRef.value = composite
@@ -489,10 +512,12 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
 
         XCTAssertNoThrow(try composite.addResult(late).get())
 
-        XCTAssertEqual(refusals.value, [
-            "canSetCurrent(b)", "canSetCurrent(nil)", "canSelectComponent(b)", "setCurrent(b)",
-            "setCurrent(nil)", "selectComponent(b)", "deselectComponent(a)",
-        ])
+        XCTAssertEqual(
+            refusals.value,
+            [
+                "canSetCurrent(b)", "canSetCurrent(nil)", "canSelectComponent(b)", "setCurrent(b)",
+                "setCurrent(nil)", "selectComponent(b)", "deselectComponent(a)",
+            ])
         XCTAssertTrue(selectedInPublication.value, "the add's publication phase is committed")
         XCTAssertTrue(composite.current === late)
         XCTAssertFalse(a.isCurrent)
@@ -506,11 +531,13 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let a = try leaf("a", hub: hub)
         let b = try leaf("b", hub: hub)
         let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
-        let late = try leaf("late", hub: hub, onConstruct: {
-            try? compositeRef.value?.setCurrent(b)
-            try? compositeRef.value?.setCurrent(nil)
-            throw HookFailure()
-        })
+        let late = try leaf(
+            "late", hub: hub,
+            onConstruct: {
+                try? compositeRef.value?.setCurrent(b)
+                try? compositeRef.value?.setCurrent(nil)
+                throw HookFailure()
+            })
         let composite = try CompositeVM<ComponentVM>.builder().name("composite")
             .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .autoConstructOnAdd().children { [a, b] }.build()
@@ -539,11 +566,13 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
         let added = DispatchSemaphore(value: 0)
-        let late = try leaf("late", onConstruct: {
-            composite.dispose()
-            entered.signal()
-            _ = release.wait(timeout: .now() + hangGuard * 2)
-        })
+        let late = try leaf(
+            "late",
+            onConstruct: {
+                composite.dispose()
+                entered.signal()
+                _ = release.wait(timeout: .now() + hangGuard * 2)
+            })
         Thread.detachNewThread {
             _ = composite.addResult(late)
             added.signal()
@@ -595,11 +624,13 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let release = DispatchSemaphore(value: 0)
         let added = DispatchSemaphore(value: 0)
         let guardWait = hangGuard
-        let late = try leaf("late", onConstruct: {
-            composite.dispose()
-            entered.signal()
-            _ = release.wait(timeout: .now() + guardWait)
-        })
+        let late = try leaf(
+            "late",
+            onConstruct: {
+                composite.dispose()
+                entered.signal()
+                _ = release.wait(timeout: .now() + guardWait)
+            })
         Thread.detachNewThread {
             _ = composite.addResult(late)
             added.signal()
@@ -710,7 +741,8 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         destructReturned.signal()
 
         XCTAssertEqual(added.wait(timeout: deadline()), .success)
-        XCTAssertEqual(sinkWait.value, .success, "the destruct clear waited for the worker's transaction")
+        XCTAssertEqual(
+            sinkWait.value, .success, "the destruct clear waited for the worker's transaction")
         XCTAssertEqual(composite.status, .destructed)
         XCTAssertNil(composite.current)
         XCTAssertFalse(first.isCurrent)
@@ -836,16 +868,20 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let aRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
         let refusals = SharedValue<[String]>([])
         let y = try leaf("y")
-        let x = try leaf("x", onConstruct: {
-            guard let a = aRef.value else { return }
-            var refused: [String] = []
-            if !a.canSetCurrent(y) { refused.append("canSetCurrent(y)") }
-            if !a.canSetCurrent(nil) { refused.append("canSetCurrent(nil)") }
-            do { try a.setCurrent(y) } catch {
-                if "\(error)".contains("membership transaction") { refused.append("setCurrent(y)") }
-            }
-            refusals.value = refused
-        })
+        let x = try leaf(
+            "x",
+            onConstruct: {
+                guard let a = aRef.value else { return }
+                var refused: [String] = []
+                if !a.canSetCurrent(y) { refused.append("canSetCurrent(y)") }
+                if !a.canSetCurrent(nil) { refused.append("canSetCurrent(nil)") }
+                do { try a.setCurrent(y) } catch {
+                    if "\(error)".contains("membership transaction") {
+                        refused.append("setCurrent(y)")
+                    }
+                }
+                refusals.value = refused
+            })
         let a = try CompositeVM<ComponentVM>.builder().name("A").withNullServices()
             .children { [] }.build()
         aRef.value = a

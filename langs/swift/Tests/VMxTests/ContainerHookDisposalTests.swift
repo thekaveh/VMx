@@ -13,6 +13,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// An ordered log shared with the test threads.
@@ -41,7 +42,8 @@ private func assertAttachRefusedByDisposal(
         return XCTFail("construct() must throw the disposal refusal", file: file, line: line)
     }
     guard let ownershipError = error as? ContainerOwnershipError,
-          case .attachmentFailed = ownershipError else {
+        case .attachmentFailed = ownershipError
+    else {
         return XCTFail(
             "expected ContainerOwnershipError.attachmentFailed, got \(error)",
             file: file, line: line)
@@ -89,19 +91,21 @@ private struct Container {
         if kind == "composite" {
             let vm = CompositeVM<CleanupProbe>(
                 name: kind, hub: hub, dispatcher: NullDispatcher.shared,
-                childrenFactory: factory ? {
-                    factoryCalls?.add("factory")
-                    return []
-                } : nil,
+                childrenFactory: factory
+                    ? {
+                        factoryCalls?.add("factory")
+                        return []
+                    } : nil,
                 onConstruct: hook)
             return Container(vm: vm, add: { vm.add($0) })
         }
         let vm = GroupVM<CleanupProbe>(
             name: kind, hub: hub, dispatcher: NullDispatcher.shared,
-            childrenFactory: factory ? {
-                factoryCalls?.add("factory")
-                return []
-            } : nil,
+            childrenFactory: factory
+                ? {
+                    factoryCalls?.add("factory")
+                    return []
+                } : nil,
             onConstruct: hook)
         return Container(vm: vm, add: { vm.add($0) })
     }
@@ -241,7 +245,8 @@ final class ContainerHookDisposalTests: XCTestCase {
 
             XCTAssertEqual(done.wait(timeout: .now() + hangGuard), .success, "\(kind): no deadlock")
             XCTAssertEqual(
-                constructOutcome.all, [], "\(kind): a superseded construct returns without an error")
+                constructOutcome.all, [], "\(kind): a superseded construct returns without an error"
+            )
             for index in 0..<2 {
                 let hookExit = log.index("hook-exit:\(index)") ?? Int.max
                 for child in children[index] {
@@ -285,7 +290,8 @@ final class ContainerHookDisposalTests: XCTestCase {
             XCTAssertEqual(
                 Array(log.all.prefix(4)),
                 ["hook-enter", "cleanup:first", "cleanup:second", "dispose-returned"], kind)
-            XCTAssertEqual(factoryCalls.all, [], "\(kind): a superseded hook skips the children factory")
+            XCTAssertEqual(
+                factoryCalls.all, [], "\(kind): a superseded hook skips the children factory")
             XCTAssertEqual(container.vm.status, .disposed, kind)
             XCTAssertEqual(first.cleanups, 1, kind)
             XCTAssertEqual(second.cleanups, 1, kind)
@@ -324,7 +330,8 @@ final class ContainerHookDisposalTests: XCTestCase {
         composite.current = kept
 
         assertAttachRefusedByDisposal(constructError.error)
-        XCTAssertEqual(factoryCalls.all, ["factory"], "a deferred disposal does not skip population")
+        XCTAssertEqual(
+            factoryCalls.all, ["factory"], "a deferred disposal does not skip population")
         XCTAssertEqual(composite.count, 1)
         XCTAssertEqual(composite.status, .disposed)
         owner = nil
@@ -360,7 +367,8 @@ final class ContainerHookDisposalTests: XCTestCase {
         group.add(kept)
 
         assertAttachRefusedByDisposal(constructError.error)
-        XCTAssertEqual(factoryCalls.all, ["factory"], "a deferred disposal does not skip population")
+        XCTAssertEqual(
+            factoryCalls.all, ["factory"], "a deferred disposal does not skip population")
         XCTAssertEqual(group.count, 1)
         XCTAssertEqual(group.status, .disposed)
         subscription.cancel()
@@ -513,44 +521,71 @@ private final class AggregateSlotFactory: @unchecked Sendable {
 
 private final class GatedAggregateVM1: AggregateVM1<CleanupProbe> {
     var gate: AggregateHookGate?
-    override func _onConstruct() throws { try runGated(gate, "construct") { try super._onConstruct() } }
-    override func _onDestruct() throws { try runGated(gate, "destruct") { try super._onDestruct() } }
+    override func _onConstruct() throws {
+        try runGated(gate, "construct") { try super._onConstruct() }
+    }
+    override func _onDestruct() throws {
+        try runGated(gate, "destruct") { try super._onDestruct() }
+    }
 }
 
 private final class GatedAggregateVM2: AggregateVM2<CleanupProbe, CleanupProbe> {
     var gate: AggregateHookGate?
-    override func _onConstruct() throws { try runGated(gate, "construct") { try super._onConstruct() } }
-    override func _onDestruct() throws { try runGated(gate, "destruct") { try super._onDestruct() } }
+    override func _onConstruct() throws {
+        try runGated(gate, "construct") { try super._onConstruct() }
+    }
+    override func _onDestruct() throws {
+        try runGated(gate, "destruct") { try super._onDestruct() }
+    }
 }
 
 private final class GatedAggregateVM3: AggregateVM3<CleanupProbe, CleanupProbe, CleanupProbe> {
     var gate: AggregateHookGate?
-    override func _onConstruct() throws { try runGated(gate, "construct") { try super._onConstruct() } }
-    override func _onDestruct() throws { try runGated(gate, "destruct") { try super._onDestruct() } }
+    override func _onConstruct() throws {
+        try runGated(gate, "construct") { try super._onConstruct() }
+    }
+    override func _onDestruct() throws {
+        try runGated(gate, "destruct") { try super._onDestruct() }
+    }
 }
 
 private final class GatedAggregateVM4: AggregateVM4<
     CleanupProbe, CleanupProbe, CleanupProbe, CleanupProbe
-> {
+>
+{
     var gate: AggregateHookGate?
-    override func _onConstruct() throws { try runGated(gate, "construct") { try super._onConstruct() } }
-    override func _onDestruct() throws { try runGated(gate, "destruct") { try super._onDestruct() } }
+    override func _onConstruct() throws {
+        try runGated(gate, "construct") { try super._onConstruct() }
+    }
+    override func _onDestruct() throws {
+        try runGated(gate, "destruct") { try super._onDestruct() }
+    }
 }
 
 private final class GatedAggregateVM5: AggregateVM5<
     CleanupProbe, CleanupProbe, CleanupProbe, CleanupProbe, CleanupProbe
-> {
+>
+{
     var gate: AggregateHookGate?
-    override func _onConstruct() throws { try runGated(gate, "construct") { try super._onConstruct() } }
-    override func _onDestruct() throws { try runGated(gate, "destruct") { try super._onDestruct() } }
+    override func _onConstruct() throws {
+        try runGated(gate, "construct") { try super._onConstruct() }
+    }
+    override func _onDestruct() throws {
+        try runGated(gate, "destruct") { try super._onDestruct() }
+    }
 }
 
 private final class GatedAggregateVM6: AggregateVM6<
     CleanupProbe, CleanupProbe, CleanupProbe, CleanupProbe, CleanupProbe, CleanupProbe
-> {
+>
+{
     var gate: AggregateHookGate?
-    override func _onConstruct() throws { try runGated(gate, "construct") { try super._onConstruct() } }
-    override func _onDestruct() throws { try runGated(gate, "destruct") { try super._onDestruct() } }
+    override func _onConstruct() throws {
+        try runGated(gate, "construct") { try super._onConstruct() }
+    }
+    override func _onDestruct() throws {
+        try runGated(gate, "destruct") { try super._onDestruct() }
+    }
 }
 
 /// The aggregate under test and its current slots, in slot order.
@@ -755,16 +790,17 @@ final class AggregateHookDisposalTests: XCTestCase {
         var created: [CleanupProbe] = []
         var aggregates: [AggregateVM1<CleanupProbe>] = []
         for index in 0..<2 {
-            aggregates.append(AggregateVM1<CleanupProbe>(
-                name: "agg\(index)", hub: hub, dispatcher: NullDispatcher.shared,
-                factory1: {
-                    rendezvous.leave()
-                    _ = rendezvous.wait(timeout: .now() + hangGuard)
-                    aggregates[1 - index].dispose()
-                    let slot = CleanupProbe("slot\(index)", hub: hub, log: log)
-                    createdLock.withLock { created.append(slot) }
-                    return slot
-                }))
+            aggregates.append(
+                AggregateVM1<CleanupProbe>(
+                    name: "agg\(index)", hub: hub, dispatcher: NullDispatcher.shared,
+                    factory1: {
+                        rendezvous.leave()
+                        _ = rendezvous.wait(timeout: .now() + hangGuard)
+                        aggregates[1 - index].dispose()
+                        let slot = CleanupProbe("slot\(index)", hub: hub, log: log)
+                        createdLock.withLock { created.append(slot) }
+                        return slot
+                    }))
         }
         let done = DispatchGroup()
         let constructOutcome = EventLog()

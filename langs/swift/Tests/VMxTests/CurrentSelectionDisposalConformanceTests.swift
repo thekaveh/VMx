@@ -14,6 +14,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// Records each hub message as `"sender:status"` or `"sender.property"`, in
@@ -235,17 +236,19 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
             }
         )
         a = vm("a", hub: hub)
-        b = vm("b", hub: hub, onDestruct: {
-            do { try p.setCurrent(c) } catch { errors.append(error) }
-            p.current = c
-            c.select()
-            canSelectC.append(p.canSelectComponent(c))
-            canSetC.append(p.canSetCurrent(c))
-            do { try p.setCurrent(a) } catch { errors.append(error) }
-            p.current = a
-            do { try p.setCurrent(nil) } catch { errors.append(error) }
-            p.current = nil
-        })
+        b = vm(
+            "b", hub: hub,
+            onDestruct: {
+                do { try p.setCurrent(c) } catch { errors.append(error) }
+                p.current = c
+                c.select()
+                canSelectC.append(p.canSelectComponent(c))
+                canSetC.append(p.canSetCurrent(c))
+                do { try p.setCurrent(a) } catch { errors.append(error) }
+                p.current = a
+                do { try p.setCurrent(nil) } catch { errors.append(error) }
+                p.current = nil
+            })
         c = vm("c", hub: hub)
         p.add(a)
         p.add(b)
@@ -291,13 +294,15 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
         var b: ComponentVMBase!
         var threadError: Error?
         let done = DispatchSemaphore(value: 0)
-        let a = vm("a", hub: hub, onDestruct: {
-            DispatchQueue.global().async {
-                do { try p.setCurrent(b) } catch { threadError = error }
-                done.signal()
-            }
-            XCTAssertEqual(done.wait(timeout: .now() + hangGuard), .success)
-        })
+        let a = vm(
+            "a", hub: hub,
+            onDestruct: {
+                DispatchQueue.global().async {
+                    do { try p.setCurrent(b) } catch { threadError = error }
+                    done.signal()
+                }
+                XCTAssertEqual(done.wait(timeout: .now() + hangGuard), .success)
+            })
         b = vm("b", hub: hub)
         p = CompositeVM<ComponentVMBase>(
             name: "p", hub: hub, dispatcher: ImmediateDispatcher.shared

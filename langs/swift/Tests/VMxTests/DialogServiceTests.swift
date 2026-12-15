@@ -5,6 +5,7 @@
 // Ports langs/typescript/tests/conformance/dia-001-to-008-dialog-service.test.ts (DIA-001..005).
 //
 import XCTest
+
 @testable import VMx
 
 /// DIA-003 test double: records the title of each `confirm` call.
@@ -13,7 +14,9 @@ private final class TitleRecordingDialogService: DialogService {
     private(set) var titles: [String?] = []
 
     func pickFileToOpen(filter: FileFilter?, title: String?) async -> String? { nil }
-    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? { nil }
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    { nil }
     func notify(_ message: String, title: String?, severity: NotificationSeverity) async {}
     func confirm(_ message: String, title: String?) async -> Bool {
         titles.append(title)
@@ -26,7 +29,9 @@ private final class NotifyRecordingDialogService: DialogService {
     private(set) var notifications: [(title: String?, severity: NotificationSeverity)] = []
 
     func pickFileToOpen(filter: FileFilter?, title: String?) async -> String? { nil }
-    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? { nil }
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    { nil }
     func notify(_ message: String, title: String?, severity: NotificationSeverity) async {
         notifications.append((title, severity))
     }

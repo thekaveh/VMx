@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// A disposal that cancels a construct walk while its commit-time seal runs
@@ -20,7 +21,9 @@ final class SealAbandonTests: XCTestCase {
         func mutate(_ change: (inout T) -> Void) { lock.withLock { change(&stored) } }
     }
 
-    private func rootStatusesWhenDisposalCancelsTheSeal(_ kind: String) throws -> [ConstructionStatus] {
+    private func rootStatusesWhenDisposalCancelsTheSeal(_ kind: String) throws
+        -> [ConstructionStatus]
+    {
         let hub = MessageHub()
         let dispatcher = ManualDispatcher()
         let first = try ComponentVM.builder()
@@ -81,7 +84,8 @@ final class SealAbandonTests: XCTestCase {
             }
             pumped.signal()
         }.start()
-        XCTAssertEqual(sealing.wait(timeout: .now() + hangGuard), .success, "\(kind): the seal starts")
+        XCTAssertEqual(
+            sealing.wait(timeout: .now() + hangGuard), .success, "\(kind): the seal starts")
 
         // A disposal from another thread cancels the walk, then holds in its
         // child cascade before the container's own disposal.
@@ -91,16 +95,19 @@ final class SealAbandonTests: XCTestCase {
             disposed.signal()
         }.start()
         XCTAssertEqual(
-            childDisposing.wait(timeout: .now() + hangGuard), .success, "\(kind): the cascade starts"
+            childDisposing.wait(timeout: .now() + hangGuard), .success,
+            "\(kind): the cascade starts"
         )
         // The seal resumes and finds its walk cancelled. The cascade has
         // started, so the seal's commit is dropped and the pump finishes
         // while the cascade is still held.
         goSeal.signal()
-        XCTAssertEqual(pumped.wait(timeout: .now() + hangGuard), .success, "\(kind): the seal finishes")
+        XCTAssertEqual(
+            pumped.wait(timeout: .now() + hangGuard), .success, "\(kind): the seal finishes")
         XCTAssertEqual(root.status, .constructing, "\(kind): the seal commits no status")
         goDispose.signal()
-        XCTAssertEqual(disposed.wait(timeout: .now() + hangGuard), .success, "\(kind): the disposal ends")
+        XCTAssertEqual(
+            disposed.wait(timeout: .now() + hangGuard), .success, "\(kind): the disposal ends")
         XCTAssertEqual(root.status, .disposed, kind)
         return log.value
     }

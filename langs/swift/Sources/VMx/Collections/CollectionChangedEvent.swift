@@ -68,7 +68,8 @@ extension CollectionChangedEvent {
 
     /// A Move event for an existing item relocated without replacement.
     public static func moved(_ item: ComponentVMBase, from oldIndex: Int, to newIndex: Int)
-        -> CollectionChangedEvent {
+        -> CollectionChangedEvent
+    {
         .init(
             action: .move,
             newItems: [item],
@@ -92,7 +93,8 @@ extension CollectionChangedEvent {
     /// positions, and items, sent by the container itself. The legacy `index`
     /// follows spec/21 §2.4 (insertion/replacement/destination position, the
     /// pre-removal position for a remove, `-1` for a reset).
-    func hubMessage(sentBy container: ComponentVMBase) -> CollectionChangedMessage<ComponentVMBase> {
+    func hubMessage(sentBy container: ComponentVMBase) -> CollectionChangedMessage<ComponentVMBase>
+    {
         let index: Int
         switch action {
         case .add, .replace, .move:

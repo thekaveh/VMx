@@ -10,6 +10,7 @@
 
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class ForwardingOwnershipCycleTests: XCTestCase {

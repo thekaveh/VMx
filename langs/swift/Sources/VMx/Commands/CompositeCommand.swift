@@ -1,3 +1,4 @@
+import Combine
 //
 // CompositeCommand — aggregates N inner commands.
 //
@@ -15,7 +16,6 @@
 //   completes canExecuteChanged. The inner commands stay owned by their creator.
 //
 import Foundation
-import Combine
 
 public final class CompositeCommand: Command, ReasonedCommand {
     private let inners: [Command]

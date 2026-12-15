@@ -1,3 +1,5 @@
+import Combine
+import VMx
 //
 // WorkspaceVMTests — scenario tests for WorkspaceVM (composition root).
 //
@@ -11,8 +13,7 @@
 //     by yielding until the condition holds or a retry cap is hit.
 //
 import XCTest
-import Combine
-import VMx
+
 @testable import NotesShowcaseCore
 
 // MARK: - Test dispatcher
@@ -26,7 +27,10 @@ private final class InterleavingDispatcher: Dispatcher, @unchecked Sendable {
     private var pending: (() -> Void)?
 
     func afterForeground(count: Int, _ action: @escaping () -> Void) {
-        lock.withLock { remaining = count; pending = action }
+        lock.withLock {
+            remaining = count
+            pending = action
+        }
     }
 
     func scheduleForeground(_ work: @escaping () -> Void) {
@@ -51,7 +55,9 @@ private final class InterleavingDispatcher: Dispatcher, @unchecked Sendable {
 /// Dialog that silently accepts every confirmation and returns `nil` for files.
 private final class AlwaysAcceptDialogService: DialogService {
     func pickFileToOpen(filter: FileFilter?, title: String?) async -> String? { nil }
-    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? { nil }
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    { nil }
     func confirm(_ message: String, title: String?) async -> Bool { true }
     func notify(_ message: String, title: String?, severity: NotificationSeverity) async {}
 }
@@ -61,7 +67,9 @@ private final class SaveDialogService: DialogService {
     private let _path: String?
     init(path: String?) { _path = path }
     func pickFileToOpen(filter: FileFilter?, title: String?) async -> String? { nil }
-    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? { _path }
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    { _path }
     func confirm(_ message: String, title: String?) async -> Bool { true }
     func notify(_ message: String, title: String?, severity: NotificationSeverity) async {}
 }
@@ -70,7 +78,9 @@ private final class SaveDialogService: DialogService {
 private struct FailingRepository: NoteRepository {
     let failure: any Error
 
-    func loadAll() async throws -> (notebooks: [NotebookModel], notes: [NoteModel]) { throw failure }
+    func loadAll() async throws -> (notebooks: [NotebookModel], notes: [NoteModel]) {
+        throw failure
+    }
     func loadNotes(notebookId: String) async throws -> [NoteModel] { throw failure }
     func searchNotes(
         term: String,
@@ -80,7 +90,9 @@ private struct FailingRepository: NoteRepository {
     func saveNote(_ note: NoteModel) async throws { throw failure }
     func deleteNote(id: String) async throws { throw failure }
     func addNotebook(_ notebook: NotebookModel) async throws { throw failure }
-    func export(notebooks: [NotebookModel], notes: [NoteModel], path: String) async throws { throw failure }
+    func export(notebooks: [NotebookModel], notes: [NoteModel], path: String) async throws {
+        throw failure
+    }
 }
 
 private struct RepositoryUnavailable: Error {}
@@ -111,7 +123,9 @@ private actor CountingRepository: NoteRepository {
         try await inner.saveNote(note)
     }
     func deleteNote(id: String) async throws { try await inner.deleteNote(id: id) }
-    func addNotebook(_ notebook: NotebookModel) async throws { try await inner.addNotebook(notebook) }
+    func addNotebook(_ notebook: NotebookModel) async throws {
+        try await inner.addNotebook(notebook)
+    }
     func export(notebooks: [NotebookModel], notes: [NoteModel], path: String) async throws {
         exportCount += 1
         try await inner.export(notebooks: notebooks, notes: notes, path: path)
@@ -122,7 +136,8 @@ private actor CountingRepository: NoteRepository {
 /// `failNextNotesLoad()` throws once.
 private actor FlakyNotesRepository: NoteRepository {
     private struct LoadFailure: Error {}
-    private let inner = InMemoryNoteRepository(seed: SeedData.build(), loadAllDelay: 0, loadNotesDelay: 0)
+    private let inner = InMemoryNoteRepository(
+        seed: SeedData.build(), loadAllDelay: 0, loadNotesDelay: 0)
     private var failNext = false
 
     func failNextNotesLoad() { failNext = true }
@@ -146,7 +161,9 @@ private actor FlakyNotesRepository: NoteRepository {
     }
     func saveNote(_ note: NoteModel) async throws { try await inner.saveNote(note) }
     func deleteNote(id: String) async throws { try await inner.deleteNote(id: id) }
-    func addNotebook(_ notebook: NotebookModel) async throws { try await inner.addNotebook(notebook) }
+    func addNotebook(_ notebook: NotebookModel) async throws {
+        try await inner.addNotebook(notebook)
+    }
     func export(notebooks: [NotebookModel], notes: [NoteModel], path: String) async throws {
         try await inner.export(notebooks: notebooks, notes: notes, path: path)
     }
@@ -174,9 +191,10 @@ private final class FirstSightRecorder<Probe>: @unchecked Sendable {
         lock.withLock {
             for notification in snapshot where !seen.contains(ObjectIdentifier(notification)) {
                 seen.append(ObjectIdentifier(notification))
-                _entries.append(Entry(
-                    type: notification.type, message: notification.message, probe: probe()
-                ))
+                _entries.append(
+                    Entry(
+                        type: notification.type, message: notification.message, probe: probe()
+                    ))
             }
         }
     }
@@ -235,7 +253,7 @@ final class WorkspaceVMTests: XCTestCase {
     private func waitUntil(_ condition: @escaping () -> Bool, attempts: Int = 100) async {
         for _ in 0..<attempts {
             if condition() { return }
-            try? await Task.sleep(nanoseconds: 1_000_000)   // 1 ms per iteration
+            try? await Task.sleep(nanoseconds: 1_000_000)  // 1 ms per iteration
         }
     }
 
@@ -313,7 +331,8 @@ final class WorkspaceVMTests: XCTestCase {
 
         let firstId = ws.notesView.boundNotebookId
         guard let first = ws.notebooksRoot.roots.first(where: { $0.model.id == firstId }),
-              let other = ws.notebooksRoot.roots.first(where: { $0.model.id != firstId }) else {
+            let other = ws.notebooksRoot.roots.first(where: { $0.model.id != firstId })
+        else {
             XCTFail("Expected at least two root notebooks in seed data")
             return
         }
@@ -325,7 +344,9 @@ final class WorkspaceVMTests: XCTestCase {
         XCTAssertEqual(firstId, ws.notesView.boundNotebookId)
 
         ws.notebooksRoot.current = first
-        await waitUntil { ws.notesView.notesLoadStatus == .ready && ws.notesView.boundNotebookId == firstId }
+        await waitUntil {
+            ws.notesView.notesLoadStatus == .ready && ws.notesView.boundNotebookId == firstId
+        }
 
         // The failed notebook was not pinned by the dedup key, so it binds on reselect.
         ws.notebooksRoot.current = other
@@ -439,9 +460,13 @@ final class WorkspaceVMTests: XCTestCase {
         XCTAssertFalse(ws.newNoteCommand.canExecute())  // Before construction: no notebook yet.
 
         try await ws.constructAsync()
-        defer { ws.dispose(); sub.cancel() }
+        defer {
+            ws.dispose()
+            sub.cancel()
+        }
 
-        XCTAssertGreaterThan(changes, 0,
+        XCTAssertGreaterThan(
+            changes, 0,
             "canExecuteChanged must fire so bound UI buttons re-evaluate")
         XCTAssertTrue(ws.newNoteCommand.canExecute())
     }
@@ -509,7 +534,8 @@ final class WorkspaceVMTests: XCTestCase {
         defer { ws.dispose() }
 
         XCTAssertTrue(ws.newNotebookCommand.canExecute())
-        XCTAssertFalse(ws.newNoteCommand.canExecute(),
+        XCTAssertFalse(
+            ws.newNoteCommand.canExecute(),
             "newNote requires a current notebook — none selected yet")
     }
 
@@ -592,15 +618,16 @@ final class WorkspaceVMTests: XCTestCase {
     private func buildPolicyFixture(
         dispatcher: Dispatcher = ImmediateDispatcher.shared
     ) async throws -> PolicyFixture {
-        let repo = CountingRepository(InMemoryNoteRepository(
-            seed: SeedData.build(),
-            loadAllDelay: 0,
-            loadNotesDelay: 0,
-            saveNoteDelay: 0,
-            deleteNoteDelay: 0,
-            addNotebookDelay: 0,
-            exportDelay: 0
-        ))
+        let repo = CountingRepository(
+            InMemoryNoteRepository(
+                seed: SeedData.build(),
+                loadAllDelay: 0,
+                loadNotesDelay: 0,
+                saveNoteDelay: 0,
+                deleteNoteDelay: 0,
+                addNotebookDelay: 0,
+                exportDelay: 0
+            ))
         let hub = NotificationHub()
         let ws = try WorkspaceVM.builder()
             .repository(repo).notificationHub(hub).dispatcher(dispatcher).build()
@@ -614,12 +641,14 @@ final class WorkspaceVMTests: XCTestCase {
 
     private func storedTitle(_ repo: CountingRepository, _ note: NoteVM) async throws -> String? {
         let id = note.model.id
-        return try await repo.loadNotes(notebookId: note.model.notebookId).first { $0.id == id }?.title
+        return try await repo.loadNotes(notebookId: note.model.notebookId).first { $0.id == id }?
+            .title
     }
 
     /// The action bar's "Save" command for the focused item.
     private func actionBarSave(_ ws: WorkspaceVM) throws -> AsyncRelayCommand {
-        let action = try XCTUnwrap(try ws.capabilityActions.actions.value.first { $0.label == "Save" })
+        let action = try XCTUnwrap(
+            try ws.capabilityActions.actions.value.first { $0.label == "Save" })
         return try XCTUnwrap(action.command as? AsyncRelayCommand)
     }
 
@@ -628,7 +657,10 @@ final class WorkspaceVMTests: XCTestCase {
     @MainActor
     func testHidingTheSelectedNote_keepsCurrentAndTheDraft() async throws {
         let f = try await buildPolicyFixture()
-        defer { f.subscription.cancel(); f.ws.dispose() }
+        defer {
+            f.subscription.cancel()
+            f.ws.dispose()
+        }
         let ws = f.ws
         let note = try XCTUnwrap(ws.notesView.visibleItems.first { $0.title == "Roadmap snapshot" })
         ws.notesView.current = note
@@ -655,7 +687,10 @@ final class WorkspaceVMTests: XCTestCase {
     /// no prompt; the repository keeps the stored title.
     func testSelectingAnotherNote_discardsTheUnsavedDraft() async throws {
         let f = try await buildPolicyFixture()
-        defer { f.subscription.cancel(); f.ws.dispose() }
+        defer {
+            f.subscription.cancel()
+            f.ws.dispose()
+        }
         let ws = f.ws
         let a = ws.notesView.visibleItems[0]
         let b = ws.notesView.visibleItems[1]
@@ -681,7 +716,10 @@ final class WorkspaceVMTests: XCTestCase {
     /// editor draft and posts the editor's "Saved" notification.
     func testActionBarSave_onTheEditedNote_savesTheDraft() async throws {
         let f = try await buildPolicyFixture()
-        defer { f.subscription.cancel(); f.ws.dispose() }
+        defer {
+            f.subscription.cancel()
+            f.ws.dispose()
+        }
         let ws = f.ws
         let note = ws.notesView.visibleItems[0]
         ws.notesView.current = note
@@ -702,7 +740,10 @@ final class WorkspaceVMTests: XCTestCase {
     /// draft for that note is not valid.
     func testActionBarSave_withAnInvalidDraft_writesNothing() async throws {
         let f = try await buildPolicyFixture()
-        defer { f.subscription.cancel(); f.ws.dispose() }
+        defer {
+            f.subscription.cancel()
+            f.ws.dispose()
+        }
         let ws = f.ws
         let note = ws.notesView.visibleItems[0]
         let original = note.model.title
@@ -724,7 +765,10 @@ final class WorkspaceVMTests: XCTestCase {
     /// "Saved" notification when the editor draft for that note is clean.
     func testActionBarSave_withACleanDraft_writesNothing() async throws {
         let f = try await buildPolicyFixture()
-        defer { f.subscription.cancel(); f.ws.dispose() }
+        defer {
+            f.subscription.cancel()
+            f.ws.dispose()
+        }
         let ws = f.ws
         let note = ws.notesView.visibleItems[0]
         ws.notesView.current = note
@@ -745,7 +789,10 @@ final class WorkspaceVMTests: XCTestCase {
     func testActionBarSave_aNoteSwitchAfterTheDecision_writesNothing() async throws {
         let dispatcher = InterleavingDispatcher()
         let f = try await buildPolicyFixture(dispatcher: dispatcher)
-        defer { f.subscription.cancel(); f.ws.dispose() }
+        defer {
+            f.subscription.cancel()
+            f.ws.dispose()
+        }
         let ws = f.ws
         let edited = ws.notesView.visibleItems[0]
         let other = ws.notesView.visibleItems[1]
@@ -771,7 +818,10 @@ final class WorkspaceVMTests: XCTestCase {
     /// action-bar Save persists that note's stored model, not the draft.
     func testActionBarSave_onAnotherNote_savesItsStoredModel() async throws {
         let f = try await buildPolicyFixture()
-        defer { f.subscription.cancel(); f.ws.dispose() }
+        defer {
+            f.subscription.cancel()
+            f.ws.dispose()
+        }
         let ws = f.ws
         let edited = ws.notesView.visibleItems[0]
         let other = ws.notesView.visibleItems[1]
@@ -854,13 +904,15 @@ final class WorkspaceVMTests: XCTestCase {
         let path = (NSTemporaryDirectory() as NSString)
             .appendingPathComponent("vmx-export-\(UUID().uuidString).json")
         let ws = try WorkspaceVM.builder()
-            .repository(InMemoryNoteRepository(
-                seed: SeedData.build(),
-                loadAllDelay: 0,
-                loadNotesDelay: 0,
-                saveNoteDelay: 0,
-                exportDelay: 0
-            ))
+            .repository(
+                InMemoryNoteRepository(
+                    seed: SeedData.build(),
+                    loadAllDelay: 0,
+                    loadNotesDelay: 0,
+                    saveNoteDelay: 0,
+                    exportDelay: 0
+                )
+            )
             .dialogService(SaveDialogService(path: path))
             .build()
         try await ws.constructAsync()
@@ -887,13 +939,15 @@ final class WorkspaceVMTests: XCTestCase {
             .sink { [recorder] snapshot in recorder.record(snapshot) }
             .store(in: &recorder.cancellables)
         let ws = try WorkspaceVM.builder()
-            .repository(InMemoryNoteRepository(
-                seed: SeedData.build(),
-                loadAllDelay: 0,
-                loadNotesDelay: 0,
-                saveNoteDelay: 0,
-                exportDelay: 0
-            ))
+            .repository(
+                InMemoryNoteRepository(
+                    seed: SeedData.build(),
+                    loadAllDelay: 0,
+                    loadNotesDelay: 0,
+                    saveNoteDelay: 0,
+                    exportDelay: 0
+                )
+            )
             .dialogService(SaveDialogService(path: path))
             .notificationHub(notificationHub)
             .build()
@@ -919,13 +973,14 @@ final class WorkspaceVMTests: XCTestCase {
         notificationHub.pending
             .sink { [recorder] snapshot in recorder.record(snapshot) }
             .store(in: &recorder.cancellables)
-        let repo = CountingRepository(InMemoryNoteRepository(
-            seed: SeedData.build(),
-            loadAllDelay: 0,
-            loadNotesDelay: 0,
-            saveNoteDelay: 0,
-            exportDelay: 0
-        ))
+        let repo = CountingRepository(
+            InMemoryNoteRepository(
+                seed: SeedData.build(),
+                loadAllDelay: 0,
+                loadNotesDelay: 0,
+                saveNoteDelay: 0,
+                exportDelay: 0
+            ))
         let ws = try WorkspaceVM.builder()
             .repository(repo)
             .dialogService(SaveDialogService(path: nil))
@@ -958,9 +1013,14 @@ final class WorkspaceVMTests: XCTestCase {
         return (ws, { pending }, sub)
     }
 
-    func testConstructReportingFailure_postsAnErrorNotificationWhenConstructionFails() async throws {
-        let (ws, pending, sub) = try startWorkspace(over: FailingRepository(failure: RepositoryUnavailable()))
-        defer { sub.cancel(); ws.dispose() }
+    func testConstructReportingFailure_postsAnErrorNotificationWhenConstructionFails() async throws
+    {
+        let (ws, pending, sub) = try startWorkspace(
+            over: FailingRepository(failure: RepositoryUnavailable()))
+        defer {
+            sub.cancel()
+            ws.dispose()
+        }
 
         await ws.constructReportingFailure()
         await waitUntil { !pending().isEmpty }
@@ -970,8 +1030,12 @@ final class WorkspaceVMTests: XCTestCase {
     }
 
     func testConstructReportingFailure_postsNothingWhenConstructionIsCancelled() async throws {
-        let (ws, pending, sub) = try startWorkspace(over: FailingRepository(failure: CancellationError()))
-        defer { sub.cancel(); ws.dispose() }
+        let (ws, pending, sub) = try startWorkspace(
+            over: FailingRepository(failure: CancellationError()))
+        defer {
+            sub.cancel()
+            ws.dispose()
+        }
 
         await ws.constructReportingFailure()
         await waitUntil({ !pending().isEmpty }, attempts: 20)
@@ -987,7 +1051,10 @@ final class WorkspaceVMTests: XCTestCase {
             saveNoteDelay: 0
         )
         let (ws, pending, sub) = try startWorkspace(over: repo)
-        defer { sub.cancel(); ws.dispose() }
+        defer {
+            sub.cancel()
+            ws.dispose()
+        }
 
         await ws.constructReportingFailure()
         await waitUntil({ !pending().isEmpty }, attempts: 20)

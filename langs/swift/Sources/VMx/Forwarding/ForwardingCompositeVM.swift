@@ -1,3 +1,4 @@
+import Combine
 //
 // ForwardingCompositeVM<Child> — transparent forwarding decorator for
 // `CompositeVM<Child>`.
@@ -20,7 +21,6 @@
 // See spec/09-forwarding.md.
 //
 import Foundation
-import Combine
 
 open class ForwardingCompositeVM<Child: ComponentVMBase>: CompositeVM<Child> {
     /// The decorated composite. `public` so subclasses (and instrumentation)

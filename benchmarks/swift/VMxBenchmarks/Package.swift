@@ -14,13 +14,13 @@ let package = Package(
     name: "VMxBenchmarks",
     platforms: [.macOS(.v13)],
     dependencies: [
-        .package(path: "../../../langs/swift"),
+        .package(path: "../../../langs/swift")
     ],
     targets: [
         .executableTarget(
             name: "VMxBenchmarks",
             dependencies: [.product(name: "VMx", package: "swift")],
             path: "Sources/VMxBenchmarks"
-        ),
+        )
     ]
 )

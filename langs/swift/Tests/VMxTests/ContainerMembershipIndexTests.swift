@@ -9,6 +9,7 @@
 // Behavior tests without catalog IDs.
 //
 import XCTest
+
 @testable import VMx
 
 private enum MembershipIndexTestError: Error {
@@ -101,7 +102,8 @@ final class ContainerMembershipIndexTests: XCTestCase {
             "\(step): a refused duplicate changed the children",
             file: file, line: line
         )
-        XCTAssertFalse(sut.remove(stranger), "\(step): remove found a non-member", file: file, line: line)
+        XCTAssertFalse(
+            sut.remove(stranger), "\(step): remove found a non-member", file: file, line: line)
         XCTAssertThrowsError(
             try sut.setCurrent(stranger),
             "\(step): current accepted a non-member",
@@ -132,14 +134,19 @@ final class ContainerMembershipIndexTests: XCTestCase {
             "\(step): a refused duplicate changed the children",
             file: file, line: line
         )
-        XCTAssertFalse(sut.remove(stranger), "\(step): remove found a non-member", file: file, line: line)
+        XCTAssertFalse(
+            sut.remove(stranger), "\(step): remove found a non-member", file: file, line: line)
     }
 
     // MARK: — CompositeVM
 
     func testCompositeMembershipStaysConsistentAcrossEveryMutation() throws {
-        let a = try leaf("a"), b = try leaf("b"), c = try leaf("c")
-        let d = try leaf("d"), e = try leaf("e"), stranger = try leaf("stranger")
+        let a = try leaf("a")
+        let b = try leaf("b")
+        let c = try leaf("c")
+        let d = try leaf("d")
+        let e = try leaf("e")
+        let stranger = try leaf("stranger")
         let sut = try composite([a, b])
 
         try sut.addResult(c).get()
@@ -153,7 +160,9 @@ final class ContainerMembershipIndexTests: XCTestCase {
         try sut.replaceResult(at: 1, with: e).get()
         assertMembers(sut, [a, e, b, c], stranger: d, step: "replace")
         try sut.addResult(d).get()
-        assertMembers(sut, [a, e, b, c, d], stranger: stranger, step: "replace, then re-add the replaced child")
+        assertMembers(
+            sut, [a, e, b, c, d], stranger: stranger,
+            step: "replace, then re-add the replaced child")
 
         XCTAssertTrue(sut.remove(b))
         try sut.addResult(b).get()
@@ -191,13 +200,15 @@ final class ContainerMembershipIndexTests: XCTestCase {
         sut.clear()
         XCTAssertEqual(sut.count, 0)
         for member in all {
-            XCTAssertThrowsError(try sut.setCurrent(member), "clear: \(member.name) is still a member")
+            XCTAssertThrowsError(
+                try sut.setCurrent(member), "clear: \(member.name) is still a member")
         }
         for member in all { try sut.addResult(member).get() }
         assertMembers(sut, all, stranger: stranger, step: "clear, then re-add")
 
         // Factory population admits the children it returns.
-        let p1 = try leaf("p1"), p2 = try leaf("p2")
+        let p1 = try leaf("p1")
+        let p2 = try leaf("p2")
         let populated = try CompositeVM<ComponentVM>.builder()
             .name("populated")
             .withNullServices()
@@ -210,8 +221,12 @@ final class ContainerMembershipIndexTests: XCTestCase {
     // MARK: — GroupVM
 
     func testGroupMembershipStaysConsistentAcrossEveryMutation() throws {
-        let a = try leaf("a"), b = try leaf("b"), c = try leaf("c")
-        let d = try leaf("d"), e = try leaf("e"), stranger = try leaf("stranger")
+        let a = try leaf("a")
+        let b = try leaf("b")
+        let c = try leaf("c")
+        let d = try leaf("d")
+        let e = try leaf("e")
+        let stranger = try leaf("stranger")
         let sut = try group([a, b])
 
         try sut.addResult(c).get()
@@ -225,7 +240,9 @@ final class ContainerMembershipIndexTests: XCTestCase {
         try sut.replaceResult(at: 1, with: e).get()
         assertGroupMembers(sut, [a, e, b, c], stranger: d, step: "replace")
         try sut.addResult(d).get()
-        assertGroupMembers(sut, [a, e, b, c, d], stranger: stranger, step: "replace, then re-add the replaced child")
+        assertGroupMembers(
+            sut, [a, e, b, c, d], stranger: stranger,
+            step: "replace, then re-add the replaced child")
 
         XCTAssertTrue(sut.remove(b))
         try sut.addResult(b).get()
@@ -233,7 +250,8 @@ final class ContainerMembershipIndexTests: XCTestCase {
 
         try sut.removeAtResult(0).get()
         try sut.addResult(a).get()
-        assertGroupMembers(sut, [e, c, d, b, a], stranger: stranger, step: "remove at, then re-add")
+        assertGroupMembers(
+            sut, [e, c, d, b, a], stranger: stranger, step: "remove at, then re-add")
 
         try sut.move(from: 0, to: 4)
         assertGroupMembers(sut, [e, c, d, b, a], stranger: stranger, step: "move")
@@ -269,7 +287,8 @@ final class ContainerMembershipIndexTests: XCTestCase {
         assertGroupMembers(sut, all, stranger: stranger, step: "clear, then re-add")
 
         // Factory population admits the children it returns.
-        let p1 = try leaf("p1"), p2 = try leaf("p2")
+        let p1 = try leaf("p1")
+        let p2 = try leaf("p2")
         let populated = try GroupVM<ComponentVM>.builder()
             .name("populated")
             .withNullServices()

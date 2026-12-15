@@ -5,6 +5,7 @@
 // node stays unmaterialized so a later walk retries the factory (HIER-031).
 //
 import XCTest
+
 @testable import VMx
 
 private final class WalkNode: HierarchicalVM<String, WalkNode> {}

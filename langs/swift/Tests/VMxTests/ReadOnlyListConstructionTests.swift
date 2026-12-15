@@ -9,8 +9,8 @@
 // and the members it uses are public.
 //
 import Combine
-import XCTest
 import VMx
+import XCTest
 
 final class ReadOnlyListConstructionTests: XCTestCase {
 

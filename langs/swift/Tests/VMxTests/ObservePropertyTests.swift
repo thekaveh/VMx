@@ -4,6 +4,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 /// A probe whose `count` getter counts its reads, so a test can tell whether a
@@ -14,10 +15,8 @@ private final class PropertyProbeVM: ComponentVMBase {
     private(set) var reads = 0
 
     var count: Int {
-        get {
-            reads += 1
-            return storedCount
-        }
+        reads += 1
+        return storedCount
     }
 
     var label: String { storedLabel }

@@ -1,10 +1,11 @@
+import Combine
 //
 // ChangeSetTests.swift — COL-088..COL-092.
 //
 // See spec/21-collections.md §10, spec/12-conformance.md and ADR-0309.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class ChangeSetTests: XCTestCase {
@@ -12,12 +13,18 @@ final class ChangeSetTests: XCTestCase {
     /// COL-088 — change-set marks coalesce per key
     func testCol088MarksCoalescePerKey() {
         let set = ChangeSet<String>()
-        set.markAdded("a"); set.markChanged("a")
-        set.markAdded("b"); set.markRemoved("b")
-        set.markRemoved("c"); set.markAdded("c")
-        set.markChanged("d"); set.markRemoved("d")
-        set.markRemoved("e"); set.markChanged("e")
-        set.markChanged("f"); set.markAdded("f")
+        set.markAdded("a")
+        set.markChanged("a")
+        set.markAdded("b")
+        set.markRemoved("b")
+        set.markRemoved("c")
+        set.markAdded("c")
+        set.markChanged("d")
+        set.markRemoved("d")
+        set.markRemoved("e")
+        set.markChanged("e")
+        set.markChanged("f")
+        set.markAdded("f")
         set.markAdded("b")
 
         XCTAssertEqual(set.count, 6)

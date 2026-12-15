@@ -1,3 +1,4 @@
+import Combine
 //
 // ObservableListTests.swift — conformance tests for ObservableList<T>.
 //
@@ -7,7 +8,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class ObservableListTests: XCTestCase {
@@ -24,7 +25,7 @@ final class ObservableListTests: XCTestCase {
     /// COL-005 — ObservableList ItemAdded emits (item, index) on append.
     func testCol005AppendEmitsItemAddedWithCorrectPayload() {
         let sut = ObservableList<String>()
-        sut.append("a") // pre-populate so index is predictable
+        sut.append("a")  // pre-populate so index is predictable
 
         var received: [ItemAddedEvent<String>] = []
         sut.itemAdded
@@ -52,11 +53,11 @@ final class ObservableListTests: XCTestCase {
             .sink { received.append($0) }
             .store(in: &cancellables)
 
-        sut.removeAt(1) // remove "y" at index 1
+        sut.removeAt(1)  // remove "y" at index 1
 
         XCTAssertEqual(received.count, 1)
         XCTAssertEqual(received[0].item, "y")
-        XCTAssertEqual(received[0].index, 1) // index before removal
+        XCTAssertEqual(received[0].index, 1)  // index before removal
     }
 
     /// remove(_:) removes the first occurrence by value (Equatable convenience,
@@ -77,7 +78,7 @@ final class ObservableListTests: XCTestCase {
         XCTAssertEqual(received[0].item, "y")
         XCTAssertEqual(received[0].index, 1)
 
-        XCTAssertFalse(sut.remove("absent")) // not found -> false, no further event
+        XCTAssertFalse(sut.remove("absent"))  // not found -> false, no further event
         XCTAssertEqual(received.count, 1)
     }
 
@@ -163,7 +164,7 @@ final class ObservableListTests: XCTestCase {
     /// COL-023 — Batch with count-changing mutations emits reset then propertyChanged("Count").
     func testCol023CountChangingBatchEmitsResetThenPropertyChangedCount() {
         let sut = ObservableList<Int>()
-        sut.append(10) // pre-populate: count = 1
+        sut.append(10)  // pre-populate: count = 1
 
         var callOrder: [String] = []
         var countAtReset = -1
@@ -206,7 +207,9 @@ final class ObservableListTests: XCTestCase {
         sut.reset.sink { events.append("reset") }.store(in: &cancellables)
         sut.propertyChanged.sink { name in events.append("pc:\(name)") }.store(in: &cancellables)
 
-        sut.withBatch { /* nothing */ }
+        sut.withBatch {
+            // nothing
+        }
 
         XCTAssertEqual(events, [])
     }
@@ -298,7 +301,8 @@ final class ObservableListTests: XCTestCase {
         sut.append("old")
         var log: [String] = []
         sut.itemReplaced.sink { _ in log.append("item_replaced") }.store(in: &cancellables)
-        sut.collectionChanged.sink { _ in log.append("collection_changed") }.store(in: &cancellables)
+        sut.collectionChanged.sink { _ in log.append("collection_changed") }.store(
+            in: &cancellables)
         sut.propertyChanged.sink { log.append("property_changed:\($0)") }.store(in: &cancellables)
 
         sut.replace(at: 0, with: "new")
@@ -313,7 +317,8 @@ final class ObservableListTests: XCTestCase {
         sut.append(2)
         var log: [String] = []
         sut.reset.sink { log.append("reset") }.store(in: &cancellables)
-        sut.collectionChanged.sink { _ in log.append("collection_changed") }.store(in: &cancellables)
+        sut.collectionChanged.sink { _ in log.append("collection_changed") }.store(
+            in: &cancellables)
         sut.propertyChanged.sink { log.append("property_changed:\($0)") }.store(in: &cancellables)
 
         // Same-length replaceAll: a reset and one collectionChanged, no Count.
@@ -353,7 +358,7 @@ final class ObservableListTests: XCTestCase {
         sut.append(1)
         sut.replace(at: 0, with: 2)
         sut.clear()
-        sut.clear() // no-op: the list is already empty
+        sut.clear()  // no-op: the list is already empty
 
         XCTAssertEqual(sourceCount, 3)
         XCTAssertEqual(viewCount, sourceCount)
@@ -372,7 +377,8 @@ final class ObservableListTests: XCTestCase {
         sut.itemAdded.sink { _ in log.append("item_added") }.store(in: &cancellables)
         sut.itemRemoved.sink { _ in log.append("item_removed") }.store(in: &cancellables)
         sut.reset.sink { log.append("reset") }.store(in: &cancellables)
-        sut.collectionChanged.sink { _ in log.append("collection_changed") }.store(in: &cancellables)
+        sut.collectionChanged.sink { _ in log.append("collection_changed") }.store(
+            in: &cancellables)
         sut.propertyChanged.sink { log.append("property_changed:\($0)") }.store(in: &cancellables)
 
         sut.withBatch {

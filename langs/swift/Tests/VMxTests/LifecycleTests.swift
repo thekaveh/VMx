@@ -1,3 +1,4 @@
+import Combine
 //
 // Lifecycle conformance tests.
 //
@@ -15,7 +16,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class LifecycleTests: XCTestCase {
@@ -153,7 +154,8 @@ final class LifecycleTests: XCTestCase {
 
         try vm.construct()
 
-        XCTAssertEqual(statusInHook, .constructing, "the construct hook must run while Constructing")
+        XCTAssertEqual(
+            statusInHook, .constructing, "the construct hook must run while Constructing")
         XCTAssertEqual(vm.status, .disposed)
         XCTAssertTrue(
             seen.contains(.disposed),
@@ -320,23 +322,25 @@ final class LifecycleTests: XCTestCase {
         // .destructed
         let d = makeVM()
         XCTAssertEqual(d.status, .destructed)
-        XCTAssertTrue(d.canConstruct())       // destructed → construct    ✅
-        XCTAssertTrue(d.canDestruct())        // destructed → destruct     ✅ (idempotent)
-        XCTAssertFalse(d.canReconstruct())    // destructed → reconstruct  ❌
+        XCTAssertTrue(d.canConstruct())  // destructed → construct    ✅
+        XCTAssertTrue(d.canDestruct())  // destructed → destruct     ✅ (idempotent)
+        XCTAssertFalse(d.canReconstruct())  // destructed → reconstruct  ❌
 
         // .constructed
-        let c = makeVM(); try c.construct()
+        let c = makeVM()
+        try c.construct()
         XCTAssertEqual(c.status, .constructed)
-        XCTAssertTrue(c.canConstruct())       // constructed → construct   ✅ (idempotent)
-        XCTAssertTrue(c.canDestruct())        // constructed → destruct    ✅
-        XCTAssertTrue(c.canReconstruct())     // constructed → reconstruct ✅
+        XCTAssertTrue(c.canConstruct())  // constructed → construct   ✅ (idempotent)
+        XCTAssertTrue(c.canDestruct())  // constructed → destruct    ✅
+        XCTAssertTrue(c.canReconstruct())  // constructed → reconstruct ✅
 
         // .disposed (terminal)
-        let x = makeVM(); x.dispose()
+        let x = makeVM()
+        x.dispose()
         XCTAssertEqual(x.status, .disposed)
-        XCTAssertFalse(x.canConstruct())      // disposed → construct      ❌
-        XCTAssertFalse(x.canDestruct())       // disposed → destruct       ❌
-        XCTAssertFalse(x.canReconstruct())    // disposed → reconstruct    ❌
+        XCTAssertFalse(x.canConstruct())  // disposed → construct      ❌
+        XCTAssertFalse(x.canDestruct())  // disposed → destruct       ❌
+        XCTAssertFalse(x.canReconstruct())  // disposed → reconstruct    ❌
     }
 
     /// LIFE-012 — dispose from Disposed emits no message.
@@ -413,7 +417,8 @@ final class LifecycleTests: XCTestCase {
         // before the root.
         func idx(_ name: String) -> Int {
             guard let i = disposeOrder.firstIndex(of: name) else {
-                XCTFail("\(name) must emit a .disposed message"); return .max
+                XCTFail("\(name) must emit a .disposed message")
+                return .max
             }
             return i
         }
@@ -524,16 +529,17 @@ final class LifecycleTests: XCTestCase {
         // Put the VM into `from`. Transient rows are held parked mid-transition.
         switch from {
         case "Destructed":
-            break                                   // freshly built
+            break  // freshly built
         case "Constructed":
             try! vm.construct()
         case "Disposed":
             vm.dispose()
         case "Constructing":
-            try! vm.construct()                     // emits .constructing; parked
+            try! vm.construct()  // emits .constructing; parked
         case "Destructing":
-            try! vm.construct(); deferred.flush()   // settle to .constructed
-            try! vm.destruct()                      // emits .destructing; parked
+            try! vm.construct()
+            deferred.flush()  // settle to .constructed
+            try! vm.destruct()  // emits .destructing; parked
         default:
             XCTFail("unhandled from-state \(from)")
         }
@@ -542,10 +548,10 @@ final class LifecycleTests: XCTestCase {
         var captured: Error?
         do {
             switch via {
-            case "construct":   try vm.construct()
-            case "destruct":    try vm.destruct()
+            case "construct": try vm.construct()
+            case "destruct": try vm.destruct()
             case "reconstruct": try vm.reconstruct()
-            case "dispose":     vm.dispose()
+            case "dispose": vm.dispose()
             default: XCTFail("unhandled via \(via)")
             }
         } catch {
@@ -588,7 +594,8 @@ final class LifecycleTests: XCTestCase {
         XCTAssertEqual(onC.status, .destructed, "failed construct must roll back to Destructed")
         failConstruct = false
         try onC.construct()
-        XCTAssertEqual(onC.status, .constructed,
+        XCTAssertEqual(
+            onC.status, .constructed,
             "a retry with a non-throwing construct hook reaches Constructed")
 
         // Failed destruct → rolls back to Constructed; then a retry reaches Destructed.
@@ -602,7 +609,8 @@ final class LifecycleTests: XCTestCase {
         XCTAssertEqual(onD.status, .constructed, "failed destruct must roll back to Constructed")
         failDestruct = false
         try onD.destruct()
-        XCTAssertEqual(onD.status, .destructed,
+        XCTAssertEqual(
+            onD.status, .destructed,
             "a retry with a non-throwing destruct hook reaches Destructed")
     }
 
