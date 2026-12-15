@@ -57,7 +57,8 @@
         "types": "./dist/devtools.d.cts",
         "default": "./dist/devtools.cjs"
       }
-    }
+    },
+    "./fixtures/*": "./src/fixtures/*"
   },
   "files": [
     "dist",
