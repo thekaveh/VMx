@@ -343,6 +343,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - Internal: `ForwardingComponentVM` and `ForwardingCompositeVM` share one set of component-surface forwarders in `_ForwardingMembership`, and the new `_is_disposed` forwarder reads the wrapped VM's state instead of raising `AttributeError` on a decorator. A test fails when a base member has neither a decorator override nor an allowlist entry (#1933).
 
+- Internal: the container ownership code and child walk moved from `components/base.py` into private modules, builder and view-model modules follow one import rule, and batch-named unit tests moved to their area folders. Public API and behavior are unchanged (#1942).
+
 ### Deprecated
 
 - `from_many` is deprecated; use `from_sources` (ADR-0327, #1586). It warns with `DeprecationWarning` and is removed in the major release after the one that ships this marker.

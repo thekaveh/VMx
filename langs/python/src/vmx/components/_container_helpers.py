@@ -21,15 +21,17 @@ from vmx.collections._vm_collection_hub_message import collection_changed_messag
 from vmx.collections.batch import BatchUpdateHandle
 from vmx.collections.collection_changed import CollectionChangedEvent
 from vmx.components._late_child_starts import _LateChildStage
-from vmx.components.base import (
+from vmx.components._ownership import (
     _begin_parent_transfer,
     _commit_parent_transfer,
-    _ComponentVMBase,
-    _enter_selection_scope,
-    _leave_selection_scope,
     _ownership_reservation_batch,
     _ParentCompositeVM,
     _ParentTransfer,
+)
+from vmx.components.base import (
+    _ComponentVMBase,
+    _enter_selection_scope,
+    _leave_selection_scope,
 )
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus

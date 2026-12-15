@@ -14,12 +14,22 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable
-from typing import Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 from vmx.builders import _validation
 from vmx.builders._serviced import _ServicedBuilder
 from vmx.builders.exceptions import BuilderValidationError
 from vmx.components.protocols import ComponentVMProto
+
+if TYPE_CHECKING:
+    from vmx.aggregates.aggregate_vm import (
+        AggregateVM1,
+        AggregateVM2,
+        AggregateVM3,
+        AggregateVM4,
+        AggregateVM5,
+        AggregateVM6,
+    )
 
 V1 = TypeVar("V1", bound=ComponentVMProto)
 V2 = TypeVar("V2", bound=ComponentVMProto)
@@ -52,6 +62,8 @@ class AggregateVM1Builder(_ServicedBuilder, Generic[V1]):
         Raises :class:`~vmx.builders.exceptions.BuilderValidationError`
         if a required field is missing.
         """
+        from vmx.aggregates.aggregate_vm import AggregateVM1
+
         name = _validation.require_field(self._name, "name")
         hub, dispatcher = _validation.require_services(self._hub, self._dispatcher)
         if self._factory1 is None:
@@ -85,6 +97,8 @@ class AggregateVM2Builder(_ServicedBuilder, Generic[V1, V2]):
         return dataclasses.replace(self, _factory2=factory)
 
     def build(self) -> AggregateVM2[V1, V2]:
+        from vmx.aggregates.aggregate_vm import AggregateVM2
+
         name = _validation.require_field(self._name, "name")
         hub, dispatcher = _validation.require_services(self._hub, self._dispatcher)
         if self._factory1 is None:
@@ -125,6 +139,8 @@ class AggregateVM3Builder(_ServicedBuilder, Generic[V1, V2, V3]):
         return dataclasses.replace(self, _factory3=factory)
 
     def build(self) -> AggregateVM3[V1, V2, V3]:
+        from vmx.aggregates.aggregate_vm import AggregateVM3
+
         name = _validation.require_field(self._name, "name")
         hub, dispatcher = _validation.require_services(self._hub, self._dispatcher)
         if self._factory1 is None:
@@ -172,6 +188,8 @@ class AggregateVM4Builder(_ServicedBuilder, Generic[V1, V2, V3, V4]):
         return dataclasses.replace(self, _factory4=factory)
 
     def build(self) -> AggregateVM4[V1, V2, V3, V4]:
+        from vmx.aggregates.aggregate_vm import AggregateVM4
+
         name = _validation.require_field(self._name, "name")
         hub, dispatcher = _validation.require_services(self._hub, self._dispatcher)
         if self._factory1 is None:
@@ -226,6 +244,8 @@ class AggregateVM5Builder(_ServicedBuilder, Generic[V1, V2, V3, V4, V5]):
         return dataclasses.replace(self, _factory5=factory)
 
     def build(self) -> AggregateVM5[V1, V2, V3, V4, V5]:
+        from vmx.aggregates.aggregate_vm import AggregateVM5
+
         name = _validation.require_field(self._name, "name")
         hub, dispatcher = _validation.require_services(self._hub, self._dispatcher)
         if self._factory1 is None:
@@ -290,6 +310,8 @@ class AggregateVM6Builder(_ServicedBuilder, Generic[V1, V2, V3, V4, V5, V6]):
         return dataclasses.replace(self, _factory6=factory)
 
     def build(self) -> AggregateVM6[V1, V2, V3, V4, V5, V6]:
+        from vmx.aggregates.aggregate_vm import AggregateVM6
+
         name = _validation.require_field(self._name, "name")
         hub, dispatcher = _validation.require_services(self._hub, self._dispatcher)
         if self._factory1 is None:
@@ -318,18 +340,6 @@ class AggregateVM6Builder(_ServicedBuilder, Generic[V1, V2, V3, V4, V5, V6]):
             component_6=self._factory6,
         )
 
-
-# Forward references — the VM classes are defined in aggregate_vm.py which
-# imports from this module's dependencies only (not this file), so we import
-# here for type annotations.
-from vmx.aggregates.aggregate_vm import (  # noqa: E402
-    AggregateVM1,
-    AggregateVM2,
-    AggregateVM3,
-    AggregateVM4,
-    AggregateVM5,
-    AggregateVM6,
-)
 
 __all__ = [
     "AggregateVM1Builder",

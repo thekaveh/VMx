@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable
-from typing import Generic, TypeVar, overload
+from typing import TYPE_CHECKING, Generic, TypeVar, overload
 
 from typing_extensions import deprecated
 
@@ -17,6 +17,9 @@ from vmx.components.protocols import ViewModelType
 from vmx.messages.protocols import Message
 from vmx.services.dispatcher import Dispatcher
 from vmx.services.message_hub import MessageHubProto
+
+if TYPE_CHECKING:
+    from vmx.components.builders import ComponentVMBuilder, ComponentVMOfBuilder
 
 M = TypeVar("M")
 
@@ -67,6 +70,8 @@ class ComponentVM(_ComponentVMBase):
     @staticmethod
     def builder() -> ComponentVMBuilder:
         """Return a new immutable builder for :class:`ComponentVM`."""
+        from vmx.components.builders import ComponentVMBuilder
+
         return ComponentVMBuilder()
 
     @classmethod
@@ -88,6 +93,8 @@ class ComponentVM(_ComponentVMBase):
         (``BuilderValidationError`` on a missing ``name``/``hub``/``dispatcher``)
         and the resulting VM are identical to the fluent path.
         """
+        from vmx.components.builders import ComponentVMBuilder
+
         builder = ComponentVMBuilder().hint(hint).background(background)
         if name is not None:
             builder = builder.name(name)
@@ -260,6 +267,8 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
     @staticmethod
     def builder() -> ComponentVMOfBuilder[M]:
         """Return a new immutable builder for :class:`ComponentVMOf`."""
+        from vmx.components.builders import ComponentVMOfBuilder
+
         return ComponentVMOfBuilder()
 
     @classmethod
@@ -287,6 +296,8 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         and the resulting VM are identical to the fluent path. ``model`` is a
         required keyword.
         """
+        from vmx.components.builders import ComponentVMOfBuilder
+
         builder: ComponentVMOfBuilder[M] = ComponentVMOfBuilder()
         builder = builder.model(model).hint(hint).background(background).vm_type(vm_type)
         if name is not None:
@@ -306,7 +317,3 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         if on_destruct is not None:
             builder = builder.on_destruct(on_destruct)
         return builder.build()
-
-
-# Deferred import to avoid circular references — builders imports component_vm.
-from vmx.components.builders import ComponentVMBuilder, ComponentVMOfBuilder  # noqa: E402

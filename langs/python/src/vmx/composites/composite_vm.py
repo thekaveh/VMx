@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import partial
 from threading import Condition, Lock, RLock, get_ident
-from typing import Generic, TypeVar, overload
+from typing import TYPE_CHECKING, Generic, TypeVar, overload
 
 import reactivex as rx
 from reactivex.abc import DisposableBase, SchedulerBase
@@ -22,6 +22,7 @@ from vmx._refusals import child_is_none, transaction_in_progress
 from vmx._renamed_keywords import UNSET, _Unset, resolve_optional, resolve_required
 from vmx._subscriber_failures import FanOutSubject
 from vmx.collections import BatchUpdateHandle, CollectionChangedEvent
+from vmx.components._child_walk import transition_container_children
 from vmx.components._container_helpers import (
     attach_members,
     attach_population,
@@ -49,12 +50,11 @@ from vmx.components._late_child_starts import (
     _LateChildStarts,
     _LateWalk,
 )
+from vmx.components._ownership import _ParentCompositeVM, _ParentTransfer
 from vmx.components._unowned_candidates import dispose_unowned_candidates
 from vmx.components.base import (
     _ComponentVMBase,
     _leave_selection_scope,
-    _ParentCompositeVM,
-    _ParentTransfer,
 )
 from vmx.components.child_order import ChildOrder, _in_destruct_order, _require_child_order
 from vmx.components.protocols import ViewModelType
@@ -62,6 +62,9 @@ from vmx.lifecycle.status import ConstructionStatus
 from vmx.messages.protocols import Message
 from vmx.services.dispatcher import Dispatcher
 from vmx.services.message_hub import MessageHubProto
+
+if TYPE_CHECKING:
+    from vmx.composites.builders import CompositeVMBuilder, CompositeVMOfBuilder
 
 VM = TypeVar("VM", bound=_ComponentVMBase)
 M = TypeVar("M")
@@ -826,7 +829,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         visited: dict[int, VM] = {}
         # The commit step is bound to this hook's walk (ADR-0186, #1374).
         commit = self._construct_commit_for_running_hook()
-        walking = self._transition_container_children(
+        walking = transition_container_children(
             self._construct_walk(joined, visited, walk),
             construct=True,
             after=apply_initial_current,
@@ -1358,6 +1361,8 @@ class CompositeVM(Generic[VM], _CompositeVMBase[VM]):
     @staticmethod
     def builder() -> CompositeVMBuilder[VM]:
         """Return a new immutable builder for :class:`CompositeVM`."""
+        from vmx.composites.builders import CompositeVMBuilder
+
         return CompositeVMBuilder()
 
     @classmethod
@@ -1386,6 +1391,8 @@ class CompositeVM(Generic[VM], _CompositeVMBase[VM]):
         and the resulting VM are identical to the fluent path. ``children`` is
         required (pass ``lambda: ()`` for an initially empty composite).
         """
+        from vmx.composites.builders import CompositeVMBuilder
+
         builder: CompositeVMBuilder[VM] = CompositeVMBuilder()
         builder = (
             builder.hint(hint)
@@ -1522,6 +1529,8 @@ class CompositeVMOf(Generic[M, VM], _CompositeVMBase[VM]):
     @staticmethod
     def builder() -> CompositeVMOfBuilder[M, VM]:
         """Return a new immutable builder for :class:`CompositeVMOf`."""
+        from vmx.composites.builders import CompositeVMOfBuilder
+
         return CompositeVMOfBuilder()
 
     def _populate_children(self) -> None:
@@ -1538,7 +1547,3 @@ class CompositeVMOf(Generic[M, VM], _CompositeVMBase[VM]):
         # disposes the children nobody owns (spec/06 §6, ADR-0224); the composite
         # keeps no children.
         self._attach_population(children, dispose_refused=True)
-
-
-# Deferred import to avoid circular references.
-from vmx.composites.builders import CompositeVMBuilder, CompositeVMOfBuilder  # noqa: E402

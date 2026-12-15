@@ -30,6 +30,15 @@ from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
 from vmx._wait_for_graph import WAITS
 from vmx.commands.relay_command import RelayCommand
+
+# Four of these names exist here only as re-exports for the tests that import them.
+from vmx.components._ownership import (
+    _OWNERSHIP_TRANSACTION_GATE,  # noqa: F401
+    _hold_ownership_identity,  # noqa: F401
+    _ParentCompositeVM,
+    _ParentTransfer,  # noqa: F401
+    _release_ownership_identity,  # noqa: F401
+)
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.lifecycle.transition_validator import require
@@ -67,114 +76,6 @@ _DESTRUCT = _Transition(
 )
 
 
-# Ownership tokens retain their child reservation through construction and
-# commit/rollback. The coordinator serializes only non-blocking lock-set
-# attempts; no thread may wait for a child identity while retaining it.
-_OWNERSHIP_TRANSACTION_GATE = threading.RLock()
-
-
-def _hold_ownership_identity(identity: _ComponentVMBase) -> bool:
-    """Take one hold of *identity*'s ownership lock without waiting.
-
-    The first hold records the calling thread as the lock's holder in the
-    wait-for graph, so a thread that waits for the lock can see the cycle
-    (spec/03 §4.1, #1155). The lock is recursive, so the count keeps the
-    holder recorded until its last hold is released.
-    """
-    if not identity._ownership_lock.acquire(blocking=False):
-        return False
-    identity._ownership_holds += 1
-    if identity._ownership_holds == 1:
-        WAITS.acquire(identity._ownership_lock, threading.get_ident())
-    return True
-
-
-def _release_ownership_identity(identity: _ComponentVMBase) -> None:
-    """Release one hold; the last one clears the holder before it wakes waiters."""
-    identity._ownership_holds -= 1
-    if identity._ownership_holds == 0:
-        WAITS.release(identity._ownership_lock)
-    identity._ownership_lock.release()
-
-
-def _wait_for_ownership_identity(identity: _ComponentVMBase) -> None:
-    """Wait until another thread releases *identity*'s ownership lock.
-
-    The wait records an edge in the wait-for graph. When that edge would close
-    a cycle, raise ``RuntimeError`` before any mutation instead of waiting
-    (spec/03 §4.1, ADR-0172).
-    """
-    caller = threading.get_ident()
-    if not WAITS.try_begin_wait(identity._ownership_lock, caller):
-        raise RuntimeError(
-            "ownership transaction is in progress on a thread that waits for this "
-            "one; waiting would deadlock"
-        )
-    try:
-        identity._ownership_lock.acquire()
-        identity._ownership_lock.release()
-    finally:
-        WAITS.end_wait(caller)
-
-
-def _acquire_ownership_identities(
-    identities: Iterable[_ComponentVMBase],
-) -> list[_ComponentVMBase]:
-    """Acquire a complete identity set without hold-and-wait deadlocks."""
-    ordered = sorted({id(identity): identity for identity in identities}.values(), key=id)
-    while True:
-        acquired: list[_ComponentVMBase] = []
-        blocked: _ComponentVMBase | None = None
-        with _OWNERSHIP_TRANSACTION_GATE:
-            for identity in ordered:
-                if _hold_ownership_identity(identity):
-                    acquired.append(identity)
-                else:
-                    blocked = identity
-                    break
-            if blocked is None:
-                return acquired
-            for identity in reversed(acquired):
-                _release_ownership_identity(identity)
-
-        # Wait outside the coordinator and without retaining any child that
-        # this call acquired. Once the blocker moves, retry the complete set
-        # atomically.
-        _wait_for_ownership_identity(blocked)
-
-
-@contextmanager
-def _ownership_reservation_batch(children: Iterable[_ComponentVMBase]) -> Iterator[None]:
-    """Pre-acquire a multi-child identity set without waiting under the coordinator."""
-    identities = _acquire_ownership_identities(child._ownership_identity for child in children)
-    try:
-        yield
-    finally:
-        for identity in reversed(identities):
-            _release_ownership_identity(identity)
-
-
-@contextmanager
-def _exclusive_ownership_reservation_batch(
-    children: Iterable[_ComponentVMBase],
-) -> Iterator[None]:
-    """Reserve identities and reject same-thread nested ownership mutations."""
-    identities = _acquire_ownership_identities(child._ownership_identity for child in children)
-    if any(identity._ownership_in_progress for identity in identities):
-        for identity in reversed(identities):
-            _release_ownership_identity(identity)
-        raise RuntimeError("ownership transaction is already in progress")
-    for identity in identities:
-        identity._ownership_in_progress = True
-    try:
-        yield
-    finally:
-        for identity in identities:
-            identity._ownership_in_progress = False
-        for identity in reversed(identities):
-            _release_ownership_identity(identity)
-
-
 # Child-walk futures that ``_transition_children`` creates. Only these are
 # cancelled when a hook abandons its deferral.
 _CHILD_WALK_FUTURES: weakref.WeakSet[Future[None]] = weakref.WeakSet()
@@ -199,41 +100,6 @@ def _lifecycle_hook_owners() -> list[_ComponentVMBase]:
 def _lifecycle_hook_is_running() -> bool:
     """True while a construct or destruct hook runs on the calling thread."""
     return bool(_lifecycle_hook_owners())
-
-
-# The lock that guards every walk target (ADR-0255). It is a leaf lock: it is
-# held only to read or write ``_walk_target``, and no lifecycle lock is taken
-# while it is held, so the two cannot deadlock.
-_WALK_TARGET_LOCK = threading.Lock()
-
-
-def _claim_walk_target(owner: _ComponentVMBase, target: _ComponentVMBase) -> None:
-    """Record that the walk of ``owner`` starts or joins ``target`` (ADR-0255).
-
-    A walk cannot wait on itself. Before ``owner`` starts or joins ``target``,
-    the walk targets reached from ``target`` are followed. When that chain
-    leads back to ``owner``, the walk would wait on itself through other walks,
-    so this raises ``RuntimeError`` and leaves ``owner`` without a target. The
-    caller then starts and joins no child.
-    """
-    if target is owner:
-        raise RuntimeError(f"a walk cannot transition its own view-model '{owner.name}'")
-    with _WALK_TARGET_LOCK:
-        owner._walk_target = target
-        current: _ComponentVMBase | None = target
-        while current is not None:
-            if current is owner:
-                owner._walk_target = None
-                raise RuntimeError(
-                    f"joining '{target.name}' would close a walk cycle through '{owner.name}'"
-                )
-            current = current._walk_target
-
-
-def _release_walk_target(owner: _ComponentVMBase) -> None:
-    """Clear the walk target of ``owner`` once its walk settled or ended (ADR-0255)."""
-    with _WALK_TARGET_LOCK:
-        owner._walk_target = None
 
 
 # The per-thread selection-input scope (ADR-0242). A container membership
@@ -405,134 +271,6 @@ def _dispose_children_then_self(
 
 
 # ---------------------------------------------------------------------------
-# Internal parent interface (mirrors C# IParentCompositeVM)
-# ---------------------------------------------------------------------------
-
-
-class _ParentCompositeVM(ABC):
-    """Minimal parent interface used by a child VM for selection delegation.
-
-    Implemented by composite and group base classes. Not part of the public API.
-    """
-
-    @property
-    @abstractmethod
-    def owner(self) -> _ComponentVMBase: ...
-
-    @property
-    @abstractmethod
-    def owner_parent(self) -> _ParentCompositeVM | None: ...
-
-    @property
-    @abstractmethod
-    def current_child(self) -> object | None: ...
-
-    @property
-    def supports_child_selection(self) -> bool:
-        """Whether a child of this parent can meaningfully be selected.
-
-        ``True`` for composites (which own a Current slot); ``False`` for
-        groups, whose children are peers with no selection slot. A child uses
-        this to keep ``can_select`` honest — a group child reported
-        ``can_select == True`` while ``select()`` was an inert no-op.
-        """
-        return True
-
-    @abstractmethod
-    def select_child(self, vm: _ComponentVMBase) -> None: ...
-
-    @abstractmethod
-    def deselect_child(self, vm: _ComponentVMBase) -> None: ...
-
-    def _child_disposed(self, vm: _ComponentVMBase) -> None:  # noqa: B027
-        """Called once after *vm* published Disposed from its own ``dispose()``.
-
-        A composite clears ``current`` while *vm* is still current (spec/06
-        §4.3 rule 9, ADR-0189). Other parents keep this no-op.
-        """
-
-    @abstractmethod
-    def contains_child(self, vm: _ComponentVMBase) -> bool: ...
-
-    @abstractmethod
-    def detach_for_transfer(self, vm: _ComponentVMBase) -> _ParentTransfer: ...
-
-
-class _ParentTransfer:
-    """One-shot staged removal that can be committed or rolled back."""
-
-    def __init__(self, commit: Callable[[], None], rollback: Callable[[], None]) -> None:
-        self._commit = commit
-        self._rollback = rollback
-        self._finished = False
-
-    def commit(self) -> None:
-        if self._finished:
-            raise RuntimeError("parent transfer is already finished")
-        self._finished = True
-        self._commit()
-
-    def rollback(self) -> None:
-        if self._finished:
-            raise RuntimeError("parent transfer is already finished")
-        self._finished = True
-        self._rollback()
-
-
-def _commit_parent_transfer(transfer: _ParentTransfer | None) -> BaseException | None:
-    """Commit ownership, retaining a late failure until destination publication."""
-    if transfer is None:
-        return None
-    try:
-        transfer.commit()
-    except BaseException as error:
-        return error
-    return None
-
-
-def _begin_parent_transfer(
-    child: _ComponentVMBase, destination: _ParentCompositeVM
-) -> _ParentTransfer:
-    """Validate exclusive ownership/cycles and stage any old-parent removal."""
-    identity = child._ownership_identity
-    _acquire_ownership_identities((identity,))
-    if identity._ownership_in_progress:
-        _release_ownership_identity(identity)
-        raise RuntimeError(f"Cannot transfer {child.name!r}: ownership transaction is in progress")
-    identity._ownership_in_progress = True
-    try:
-        if destination.contains_child(child):
-            raise ValueError(
-                f"Cannot add {child.name!r}: destination already contains that identity"
-            )
-
-        cursor: _ParentCompositeVM | None = destination
-        while cursor is not None:
-            if cursor.owner._ownership_identity is identity:
-                raise ValueError(
-                    f"Cannot add {child.name!r}: operation would create a parent cycle"
-                )
-            cursor = cursor.owner_parent
-
-        ownership_parent = child._ownership_parent
-        staged = None if ownership_parent is None else ownership_parent.detach_for_transfer(child)
-    except BaseException:
-        identity._ownership_in_progress = False
-        _release_ownership_identity(identity)
-        raise
-
-    def finish(commit: bool) -> None:
-        try:
-            if staged is not None:
-                (staged.commit if commit else staged.rollback)()
-        finally:
-            identity._ownership_in_progress = False
-            _release_ownership_identity(identity)
-
-    return _ParentTransfer(lambda: finish(True), lambda: finish(False))
-
-
-# ---------------------------------------------------------------------------
 # _ComponentVMBase
 # ---------------------------------------------------------------------------
 
@@ -547,7 +285,8 @@ class ComponentVMBase(ABC, _DisposalScope):
     """
 
     # The view-model that this VM's child-transition walk is starting or
-    # joining (ADR-0255). Read and written under _WALK_TARGET_LOCK only.
+    # joining (ADR-0255). Read and written under the walk-target lock in
+    # vmx.components._child_walk only.
     _walk_target: _ComponentVMBase | None = None
 
     # ── Constructor ──────────────────────────────────────────────────────────
@@ -1581,213 +1320,9 @@ class ComponentVMBase(ABC, _DisposalScope):
             RuntimeError: When no construct or destruct hook is running on the
                 calling thread. No child is started.
         """
-        return _ComponentVMBase._transition_container_children(
-            children, construct=construct, after=after
-        )
+        from vmx.components._child_walk import transition_container_children
 
-    @staticmethod
-    def _transition_container_children(
-        children: Iterable[ComponentVMProto],
-        *,
-        construct: bool,
-        after: Callable[[], None] | None = None,
-        joined: Iterable[object] = (),
-        join: Callable[[object], Future[None] | None] | None = None,
-        seal: Callable[[], ComponentVMProto | None] | None = None,
-        is_member: Callable[[object], bool] | None = None,
-    ) -> Future[None]:
-        """Internal: the containers' variant of :meth:`_transition_children`.
-
-        Not supported API (ADR-0162 §2.1). The extra parameters serve
-        composites and groups only. A child in ``joined`` already started
-        this transition (factory population) or is a late auto-constructed
-        add: it is joined through ``join`` when that returns a future
-        (default: join only), and its settled status is final, so it is never
-        restarted once started. ``children`` is pulled lazily, one child at a
-        time, and a ``joined`` list is read live, so a container can extend
-        its walk while it runs.
-
-        After the children and ``after`` (which runs once), a container's
-        commit step ``seal`` returns a child added after the walk's last scan,
-        which the walk then joins, or commits the Constructed state and returns
-        ``None`` (spec/06 §5.1).
-
-        With ``is_member``, the walk counts members only (ADR-0186). It skips
-        a child that is no longer a member before it starts or joins it, and
-        it ignores the result of a child that left the container while the
-        walk waited on it.
-        """
-        if not _lifecycle_hook_is_running():
-            raise RuntimeError(
-                "_transition_children must be called from a construct or destruct hook"
-            )
-        # The VM whose hook drives this walk. Captured now, so a walk that
-        # resumes on another thread still reads its owner.
-        owner = _lifecycle_hook_owners()[-1]
-        result: Future[None] = Future()
-        # A walk that ends, by success or failure, waits on no child (ADR-0255).
-        result.add_done_callback(lambda _settled: _release_walk_target(owner))
-        _CHILD_WALK_FUTURES.add(result)
-        iterator = iter(children)
-        joined_live = joined if isinstance(joined, list) else list(joined)
-        joined_ids: set[int] = set()
-        joined_seen = 0
-
-        def is_joined(child: object) -> bool:
-            nonlocal joined_seen
-            for entry in joined_live[joined_seen:]:
-                joined_ids.add(id(entry))
-            joined_seen = len(joined_live)
-            return id(child) in joined_ids
-
-        expected = ConstructionStatus.CONSTRUCTED if construct else ConstructionStatus.DESTRUCTED
-        transient = ConstructionStatus.CONSTRUCTING if construct else ConstructionStatus.DESTRUCTING
-
-        walked_all = False
-
-        def fail(error: BaseException) -> None:
-            # A walk cancelled meanwhile (#745) stays cancelled.
-            if not result.done():
-                result.set_exception(error)
-
-        def stopped() -> bool:
-            # A foreign dispose() published DISPOSED while the owner's hook
-            # ran: the walk starts no further child, runs no ``after`` and
-            # does not commit. It completes without error, and the owner's
-            # commit then observes DISPOSED and publishes nothing (spec/02
-            # §2.4, LIFE-015, #1163). C#, Swift and Rust stop the same way.
-            if not owner._is_disposed():
-                return False
-            if not result.done():
-                result.set_result(None)
-            return True
-
-        def advance() -> None:
-            nonlocal walked_all
-            while not result.done():
-                if stopped():
-                    return
-                if not walked_all:
-                    try:
-                        child = next(iterator)
-                    except StopIteration:
-                        walked_all = True
-                        # The iterator may have cancelled the walk as it
-                        # ended; a cancelled walk never starts ``after``.
-                        if result.done() or stopped():
-                            return
-                        try:
-                            if after is not None:
-                                after()
-                        except BaseException as error:
-                            fail(error)
-                            return
-                if walked_all:
-                    # ``after`` may have cancelled the walk; then it does not
-                    # commit (#745).
-                    if result.done() or stopped():
-                        return
-                    try:
-                        late = seal() if seal is not None else None
-                    except BaseException as error:
-                        fail(error)
-                        return
-                    if late is None:
-                        if not result.done():
-                            result.set_result(None)
-                        return
-                    child = late
-
-                if stopped():
-                    return
-                if child.status is ConstructionStatus.DISPOSED:
-                    # No lifecycle call on a Disposed child (spec/02 §6, ADR-0189).
-                    continue
-                try:
-                    if is_member is not None and not is_member(child):
-                        continue
-                    if isinstance(child, _ComponentVMBase):
-                        # Refuse a self-walk or a walk cycle before the walk
-                        # starts or joins the child (ADR-0255).
-                        _claim_walk_target(owner, child._ownership_identity)
-                    child_joined = is_joined(child)
-                    joining = join(child) if child_joined and join is not None else None
-                    if joining is not None:
-                        pending = joining
-                    elif child_joined and isinstance(child, _ComponentVMBase):
-                        # Check and join under the child's lifecycle lock so a
-                        # child that settles meanwhile is never started again.
-                        pending = child._join_transition_future(construct=construct)
-                    elif child_joined and child.status not in (expected, transient):
-                        raise RuntimeError(f"child '{child.name}' did not reach {expected.name}")
-                    elif isinstance(child, _ComponentVMBase):
-                        pending = (
-                            child._construct_future() if construct else child._destruct_future()
-                        )
-                    else:
-                        pending = Future()
-                        if construct:
-                            child.construct()
-                        else:
-                            child.destruct()
-                        pending.set_result(None)
-                except BaseException as error:
-                    fail(error)
-                    return
-
-                def child_reached_expected(
-                    completed: Future[None],
-                    current: ComponentVMProto = child,
-                ) -> bool:
-                    # The walk no longer waits on this child (ADR-0255).
-                    _release_walk_target(owner)
-                    # A child that reached Disposed during the wait is skipped
-                    # as a success (spec/02 §6, ADR-0189).
-                    if current.status is ConstructionStatus.DISPOSED:
-                        return True
-                    try:
-                        completed.result()
-                        if current.status is not expected:
-                            raise RuntimeError(
-                                f"child '{current.name}' did not reach {expected.name}"
-                            )
-                    except BaseException as error:
-                        failure: BaseException = error
-                        try:
-                            # A child that left the container while the walk
-                            # waited on it does not fail the walk (ADR-0186).
-                            if is_member is not None and not is_member(current):
-                                return True
-                        except BaseException as member_error:
-                            failure = member_error
-                        fail(failure)
-                        return False
-                    return True
-
-                if pending.done():
-                    # Settle inline and keep this loop as the only walker. A
-                    # nested advance() here would walk the remaining children
-                    # and then let this loop complete the result early.
-                    if not child_reached_expected(pending):
-                        return
-                    continue
-
-                def child_settled(completed: Future[None]) -> None:
-                    if not child_reached_expected(completed):
-                        return
-                    # The walk waited, so it continues on its owner's
-                    # foreground, not on the thread that settled the child
-                    # (spec/02 §6, spec/11 §4, ADR-0218).
-                    try:
-                        owner._dispatcher.foreground.schedule(lambda _s, _st: advance())
-                    except BaseException as error:
-                        fail(error)
-
-                pending.add_done_callback(child_settled)
-                return
-
-        advance()
-        return result
+        return transition_container_children(children, construct=construct, after=after)
 
     def _on_dispose(self) -> None:  # intentional override hook
         """Called by dispose() after status reaches Disposed. Override for cleanup."""

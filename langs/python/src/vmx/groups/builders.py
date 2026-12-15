@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable, Iterable
-from typing import Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 from vmx.builders import _validation
 from vmx.builders._serviced import _ServicedBuilder
 from vmx.components.base import _ComponentVMBase
 from vmx.components.child_order import ChildOrder, _require_child_order
+
+if TYPE_CHECKING:
+    from vmx.groups.group_vm import GroupVM
 
 VM = TypeVar("VM", bound=_ComponentVMBase)
 
@@ -107,8 +110,5 @@ class GroupVMBuilder(_ServicedBuilder, Generic[VM]):
             destruct_order=self._destruct_order,
         )
 
-
-# Deferred import to avoid circular references.
-from vmx.groups.group_vm import GroupVM  # noqa: E402
 
 __all__ = ["GroupVMBuilder"]
