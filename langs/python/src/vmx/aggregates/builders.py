@@ -4,6 +4,9 @@ Each setter returns a NEW builder instance via ``dataclasses.replace`` (BLD-001)
 ``build()`` validates required fields and raises ``BuilderValidationError`` on failure
 (BLD-002).
 
+The ``name``, ``hint`` and ``services`` setters and their state come from
+:class:`vmx.builders._serviced._ServicedBuilder`.
+
 See spec/08-aggregate-vm.md and spec/10-builders.md (arity 6 added per ADR-0034).
 """
 
@@ -14,11 +17,9 @@ from collections.abc import Callable
 from typing import Generic, TypeVar
 
 from vmx.builders import _validation
+from vmx.builders._serviced import _ServicedBuilder
 from vmx.builders.exceptions import BuilderValidationError
 from vmx.components.protocols import ComponentVMProto
-from vmx.messages.protocols import Message
-from vmx.services.dispatcher import Dispatcher
-from vmx.services.message_hub import MessageHubProto
 
 V1 = TypeVar("V1", bound=ComponentVMProto)
 V2 = TypeVar("V2", bound=ComponentVMProto)
@@ -34,29 +35,13 @@ V6 = TypeVar("V6", bound=ComponentVMProto)
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class AggregateVM1Builder(Generic[V1]):
+class AggregateVM1Builder(_ServicedBuilder, Generic[V1]):
     """Immutable fluent builder for :class:`~vmx.aggregates.AggregateVM1`.
 
     Required fields: ``name``, ``services(hub, dispatcher)``, ``component_1(factory)``.
     """
 
-    __orig_class__: object = dataclasses.field(init=False, repr=False, compare=False)
-    _name: str | None = dataclasses.field(default=None)
-    _hint: str = dataclasses.field(default="")
-    _hub: MessageHubProto[Message] | None = dataclasses.field(default=None)
-    _dispatcher: Dispatcher | None = dataclasses.field(default=None)
     _factory1: Callable[[], V1] | None = dataclasses.field(default=None)
-
-    def name(self, value: str) -> AggregateVM1Builder[V1]:
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> AggregateVM1Builder[V1]:
-        return dataclasses.replace(self, _hint=value)
-
-    def services(
-        self, hub: MessageHubProto[Message], dispatcher: Dispatcher
-    ) -> AggregateVM1Builder[V1]:
-        return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
 
     def component_1(self, factory: Callable[[], V1]) -> AggregateVM1Builder[V1]:
         return dataclasses.replace(self, _factory1=factory)
@@ -87,27 +72,11 @@ class AggregateVM1Builder(Generic[V1]):
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class AggregateVM2Builder(Generic[V1, V2]):
+class AggregateVM2Builder(_ServicedBuilder, Generic[V1, V2]):
     """Immutable fluent builder for :class:`~vmx.aggregates.AggregateVM2`."""
 
-    __orig_class__: object = dataclasses.field(init=False, repr=False, compare=False)
-    _name: str | None = dataclasses.field(default=None)
-    _hint: str = dataclasses.field(default="")
-    _hub: MessageHubProto[Message] | None = dataclasses.field(default=None)
-    _dispatcher: Dispatcher | None = dataclasses.field(default=None)
     _factory1: Callable[[], V1] | None = dataclasses.field(default=None)
     _factory2: Callable[[], V2] | None = dataclasses.field(default=None)
-
-    def name(self, value: str) -> AggregateVM2Builder[V1, V2]:
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> AggregateVM2Builder[V1, V2]:
-        return dataclasses.replace(self, _hint=value)
-
-    def services(
-        self, hub: MessageHubProto[Message], dispatcher: Dispatcher
-    ) -> AggregateVM2Builder[V1, V2]:
-        return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
 
     def component_1(self, factory: Callable[[], V1]) -> AggregateVM2Builder[V1, V2]:
         return dataclasses.replace(self, _factory1=factory)
@@ -139,28 +108,12 @@ class AggregateVM2Builder(Generic[V1, V2]):
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class AggregateVM3Builder(Generic[V1, V2, V3]):
+class AggregateVM3Builder(_ServicedBuilder, Generic[V1, V2, V3]):
     """Immutable fluent builder for :class:`~vmx.aggregates.AggregateVM3`."""
 
-    __orig_class__: object = dataclasses.field(init=False, repr=False, compare=False)
-    _name: str | None = dataclasses.field(default=None)
-    _hint: str = dataclasses.field(default="")
-    _hub: MessageHubProto[Message] | None = dataclasses.field(default=None)
-    _dispatcher: Dispatcher | None = dataclasses.field(default=None)
     _factory1: Callable[[], V1] | None = dataclasses.field(default=None)
     _factory2: Callable[[], V2] | None = dataclasses.field(default=None)
     _factory3: Callable[[], V3] | None = dataclasses.field(default=None)
-
-    def name(self, value: str) -> AggregateVM3Builder[V1, V2, V3]:
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> AggregateVM3Builder[V1, V2, V3]:
-        return dataclasses.replace(self, _hint=value)
-
-    def services(
-        self, hub: MessageHubProto[Message], dispatcher: Dispatcher
-    ) -> AggregateVM3Builder[V1, V2, V3]:
-        return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
 
     def component_1(self, factory: Callable[[], V1]) -> AggregateVM3Builder[V1, V2, V3]:
         return dataclasses.replace(self, _factory1=factory)
@@ -198,29 +151,13 @@ class AggregateVM3Builder(Generic[V1, V2, V3]):
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class AggregateVM4Builder(Generic[V1, V2, V3, V4]):
+class AggregateVM4Builder(_ServicedBuilder, Generic[V1, V2, V3, V4]):
     """Immutable fluent builder for :class:`~vmx.aggregates.AggregateVM4`."""
 
-    __orig_class__: object = dataclasses.field(init=False, repr=False, compare=False)
-    _name: str | None = dataclasses.field(default=None)
-    _hint: str = dataclasses.field(default="")
-    _hub: MessageHubProto[Message] | None = dataclasses.field(default=None)
-    _dispatcher: Dispatcher | None = dataclasses.field(default=None)
     _factory1: Callable[[], V1] | None = dataclasses.field(default=None)
     _factory2: Callable[[], V2] | None = dataclasses.field(default=None)
     _factory3: Callable[[], V3] | None = dataclasses.field(default=None)
     _factory4: Callable[[], V4] | None = dataclasses.field(default=None)
-
-    def name(self, value: str) -> AggregateVM4Builder[V1, V2, V3, V4]:
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> AggregateVM4Builder[V1, V2, V3, V4]:
-        return dataclasses.replace(self, _hint=value)
-
-    def services(
-        self, hub: MessageHubProto[Message], dispatcher: Dispatcher
-    ) -> AggregateVM4Builder[V1, V2, V3, V4]:
-        return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
 
     def component_1(self, factory: Callable[[], V1]) -> AggregateVM4Builder[V1, V2, V3, V4]:
         return dataclasses.replace(self, _factory1=factory)
@@ -264,30 +201,14 @@ class AggregateVM4Builder(Generic[V1, V2, V3, V4]):
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class AggregateVM5Builder(Generic[V1, V2, V3, V4, V5]):
+class AggregateVM5Builder(_ServicedBuilder, Generic[V1, V2, V3, V4, V5]):
     """Immutable fluent builder for :class:`~vmx.aggregates.AggregateVM5`."""
 
-    __orig_class__: object = dataclasses.field(init=False, repr=False, compare=False)
-    _name: str | None = dataclasses.field(default=None)
-    _hint: str = dataclasses.field(default="")
-    _hub: MessageHubProto[Message] | None = dataclasses.field(default=None)
-    _dispatcher: Dispatcher | None = dataclasses.field(default=None)
     _factory1: Callable[[], V1] | None = dataclasses.field(default=None)
     _factory2: Callable[[], V2] | None = dataclasses.field(default=None)
     _factory3: Callable[[], V3] | None = dataclasses.field(default=None)
     _factory4: Callable[[], V4] | None = dataclasses.field(default=None)
     _factory5: Callable[[], V5] | None = dataclasses.field(default=None)
-
-    def name(self, value: str) -> AggregateVM5Builder[V1, V2, V3, V4, V5]:
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> AggregateVM5Builder[V1, V2, V3, V4, V5]:
-        return dataclasses.replace(self, _hint=value)
-
-    def services(
-        self, hub: MessageHubProto[Message], dispatcher: Dispatcher
-    ) -> AggregateVM5Builder[V1, V2, V3, V4, V5]:
-        return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
 
     def component_1(self, factory: Callable[[], V1]) -> AggregateVM5Builder[V1, V2, V3, V4, V5]:
         return dataclasses.replace(self, _factory1=factory)
@@ -337,34 +258,18 @@ class AggregateVM5Builder(Generic[V1, V2, V3, V4, V5]):
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class AggregateVM6Builder(Generic[V1, V2, V3, V4, V5, V6]):
+class AggregateVM6Builder(_ServicedBuilder, Generic[V1, V2, V3, V4, V5, V6]):
     """Immutable fluent builder for :class:`~vmx.aggregates.AggregateVM6`.
 
     Added in spec 2.2.0 per ADR-0034.
     """
 
-    __orig_class__: object = dataclasses.field(init=False, repr=False, compare=False)
-    _name: str | None = dataclasses.field(default=None)
-    _hint: str = dataclasses.field(default="")
-    _hub: MessageHubProto[Message] | None = dataclasses.field(default=None)
-    _dispatcher: Dispatcher | None = dataclasses.field(default=None)
     _factory1: Callable[[], V1] | None = dataclasses.field(default=None)
     _factory2: Callable[[], V2] | None = dataclasses.field(default=None)
     _factory3: Callable[[], V3] | None = dataclasses.field(default=None)
     _factory4: Callable[[], V4] | None = dataclasses.field(default=None)
     _factory5: Callable[[], V5] | None = dataclasses.field(default=None)
     _factory6: Callable[[], V6] | None = dataclasses.field(default=None)
-
-    def name(self, value: str) -> AggregateVM6Builder[V1, V2, V3, V4, V5, V6]:
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> AggregateVM6Builder[V1, V2, V3, V4, V5, V6]:
-        return dataclasses.replace(self, _hint=value)
-
-    def services(
-        self, hub: MessageHubProto[Message], dispatcher: Dispatcher
-    ) -> AggregateVM6Builder[V1, V2, V3, V4, V5, V6]:
-        return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
 
     def component_1(self, factory: Callable[[], V1]) -> AggregateVM6Builder[V1, V2, V3, V4, V5, V6]:
         return dataclasses.replace(self, _factory1=factory)
