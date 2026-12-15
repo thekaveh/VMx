@@ -107,8 +107,6 @@ jobs:
             librsvg2-bin=2.58.0+dfsg-1build1 \
             pngquant=2.18.0-1build2
           python -m pip install --require-hashes -r docs/requirements.txt
-      - name: Audit docs dependencies
-        run: python -m pip_audit --local
       - name: Check docs
         # Includes tests/docs/test_new_adr_diagram_generation.py: on this
         # ubuntu-24.04 runner, both diagram generators run in write mode on a

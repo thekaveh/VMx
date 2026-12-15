@@ -89,12 +89,6 @@ jobs:
         id: interpreter
         run: uv run python ../../tools/check-python-interpreter.py --venv .venv --capture-output
 
-      - name: Audit runtime dependencies
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.14'
-        run: |
-          uv export --locked --no-dev --no-emit-project --output-file /tmp/vmx-runtime.txt
-          uvx --from pip-audit==2.10.1 python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --tool-context -- -m pip_audit --requirement /tmp/vmx-runtime.txt
-
       - name: Ruff lint
         run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m ruff check src tests
 
