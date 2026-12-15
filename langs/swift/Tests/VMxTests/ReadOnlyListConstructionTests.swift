@@ -15,7 +15,7 @@ import VMx
 final class ReadOnlyListConstructionTests: XCTestCase {
 
     /// COL-093 — a consumer wraps its own list in a read-only facade
-    func testCOL093ConsumerWrapsItsOwnList() {
+    func testCol093ConsumerWrapsItsOwnList() {
         let list = ObservableList<String>()
         list.append("a")
         let view = ReadOnlyObservableList(list)

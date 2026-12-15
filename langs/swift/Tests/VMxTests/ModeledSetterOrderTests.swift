@@ -8,7 +8,7 @@ import XCTest
 // failure cases that the other flavors cover do not apply here.
 final class ModeledSetterOrderTests: XCTestCase {
     /// CVM-013 — A "model" observer reads the new modeled hint.
-    func testCVM013ModelObserverReadsTheNewModeledHint() throws {
+    func testCvm013ModelObserverReadsTheNewModeledHint() throws {
         let vm = try ComponentVMOf<Int>.builder()
             .name("count")
             .model(1)
@@ -32,7 +32,7 @@ final class ModeledSetterOrderTests: XCTestCase {
     }
 
     /// CVM-013 — The hint for a new model is prepared before the model commits.
-    func testCVM013HinterRunsBeforeTheModelCommits() throws {
+    func testCvm013HinterRunsBeforeTheModelCommits() throws {
         var probe: ComponentVMOf<Int>?
         var modelWhileHinting: Int?
         let vm = try ComponentVMOf<Int>.builder()
@@ -54,7 +54,7 @@ final class ModeledSetterOrderTests: XCTestCase {
     }
 
     /// CVM-013 — A nested assignment from a "model" observer supersedes the outer call.
-    func testCVM013NestedAssignmentSupersedesTheOuterCall() throws {
+    func testCvm013NestedAssignmentSupersedesTheOuterCall() throws {
         var callbacks: [Int] = []
         var trace: [String] = []
         let vm = try ComponentVMOf<Int>.builder()

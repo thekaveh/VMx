@@ -42,7 +42,7 @@ final class MessageHubTests: XCTestCase {
     /// ADR-0062 §2.4.
     /// The throwing subscriber also stays attached: its handler runs for
     /// both messages (spec v3.30, ADR-0191).
-    func testThrowingSubscriberIsIsolated() {
+    func testHub007ThrowingSubscriberIsIsolated() {
         struct SubError: Error {}
         let hub = MessageHub()
         var firstReceived = 0
@@ -90,7 +90,7 @@ final class MessageHubTests: XCTestCase {
     }
 
     /// HUB-014 — The development drain bound reports a publish cycle.
-    func testDevelopmentDrainDiagnosticNamesMessageType() {
+    func testHub014DevelopmentDrainDiagnosticNamesMessageType() {
 #if DEBUG
         var diagnostic: MessageHubOverflowError?
         let hub = MessageHub { diagnostic = $0 }
@@ -204,7 +204,7 @@ final class MessageHubTests: XCTestCase {
     }
 
     /// HUB-013 — a cross-hub dispose cycle completes without deadlock when the batch owner returns.
-    func testCyclicDisposeCompletesWhenBatchOwnerReturns() {
+    func testHub013CyclicDisposeCompletesWhenBatchOwnerReturns() {
         let batched = MessageHub()
         let source = MessageHub()
         let callbackEntered = DispatchSemaphore(value: 0)
@@ -255,7 +255,7 @@ final class MessageHubTests: XCTestCase {
     }
 
     /// HUB-013 — opposing cross-hub callbacks complete without deadlock.
-    func testOpposingHubCallbacksDoNotDeadlock() {
+    func testHub013OpposingHubCallbacksDoNotDeadlock() {
         let left = MessageHub()
         let right = MessageHub()
         let callbacksEntered = DispatchSemaphore(value: 0)
@@ -304,7 +304,7 @@ final class MessageHubTests: XCTestCase {
     }
 
     /// HUB-013 — a callback sending to a busy unrelated hub waits for it and stays synchronous.
-    func testUnrelatedHubCallbackWaitsForBusyTargetAndRemainsSynchronous() {
+    func testHub013UnrelatedHubCallbackWaitsForBusyTargetAndRemainsSynchronous() {
         let source = MessageHub()
         let target = MessageHub()
         let batchEntered = DispatchSemaphore(value: 0)
@@ -347,7 +347,7 @@ final class MessageHubTests: XCTestCase {
     }
 
     /// HUB-013 — opposing nested cross-hub batches borrow only the cycle edge.
-    func testOpposingNestedBatchesBorrowOnlyTheCycleEdge() {
+    func testHub013OpposingNestedBatchesBorrowOnlyTheCycleEdge() {
         let left = MessageHub()
         let right = MessageHub()
         let outerBatchesEntered = DispatchSemaphore(value: 0)

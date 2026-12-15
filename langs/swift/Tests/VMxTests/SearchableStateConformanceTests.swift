@@ -30,7 +30,7 @@ final class SearchableStateConformanceTests: XCTestCase {
     // MARK: — Composite context (COMP-014..018)
 
     /// COMP-014 — defaults to empty search term; filtered emits all items.
-    func testCOMP014DefaultSearchTermEmitsAllItems() {
+    func testComp014DefaultSearchTermEmitsAllItems() {
         let items = ["apple", "banana", "cherry"]
         let sut = SearchableState<String>(
             items: { items },
@@ -46,7 +46,7 @@ final class SearchableStateConformanceTests: XCTestCase {
     }
 
     /// COMP-015 — setting SearchTerm triggers recompute; filtered narrows to matching items.
-    func testCOMP015SearchTermTriggersRecompute() {
+    func testComp015SearchTermTriggersRecompute() {
         let items = ["apple", "banana", "cherry"]
         let sut = SearchableState<String>(
             items: { items },
@@ -65,7 +65,7 @@ final class SearchableStateConformanceTests: XCTestCase {
     }
 
     /// COMP-016 — search() forces immediate recompute, bypassing debounce.
-    func testCOMP016SearchBypassesDebounce() {
+    func testComp016SearchBypassesDebounce() {
         let items = ["one", "two"]
         let sut = SearchableState<String>(
             items: { items },
@@ -84,7 +84,7 @@ final class SearchableStateConformanceTests: XCTestCase {
     }
 
     /// COMP-017 — user-supplied predicate controls which items match the term.
-    func testCOMP017UserSuppliedPredicate() {
+    func testComp017UserSuppliedPredicate() {
         let items = ["a", "bb", "ccc"]
         let sut = SearchableState<String>(
             items: { items },
@@ -103,7 +103,7 @@ final class SearchableStateConformanceTests: XCTestCase {
     }
 
     /// COMP-018 — filtered does NOT auto-observe source mutations; explicit search() recomputes.
-    func testCOMP018ExplicitSearchRecomputesAfterSourceMutation() {
+    func testComp018ExplicitSearchRecomputesAfterSourceMutation() {
         var items = ["one"]
         let sut = SearchableState<String>(
             items: { items },
@@ -130,7 +130,7 @@ final class SearchableStateConformanceTests: XCTestCase {
     // MARK: — Group context (GRP-007..010)
 
     /// GRP-007 — defaults to empty search term (group context).
-    func testGRP007DefaultSearchTermGroup() {
+    func testGrp007DefaultSearchTermGroup() {
         let items = ["x", "y"]
         let sut = SearchableState<String>(
             items: { items },
@@ -141,7 +141,7 @@ final class SearchableStateConformanceTests: XCTestCase {
     }
 
     /// GRP-008 — setting SearchTerm triggers recompute (group context).
-    func testGRP008SearchTermTriggersRecomputeGroup() {
+    func testGrp008SearchTermTriggersRecomputeGroup() {
         let items = ["x", "yx", "z"]
         let sut = SearchableState<String>(
             items: { items },
@@ -172,7 +172,7 @@ final class SearchableStateConformanceTests: XCTestCase {
     }
 
     /// GRP-009 — search() forces immediate recompute, bypassing debounce (group context).
-    func testGRP009SearchBypassesDebounceGroup() {
+    func testGrp009SearchBypassesDebounceGroup() {
         let items = ["a", "b"]
         let sut = SearchableState<String>(
             items: { items },
@@ -191,7 +191,7 @@ final class SearchableStateConformanceTests: XCTestCase {
     }
 
     /// GRP-010 — user-supplied predicate over integers (item > Int(term)) (group context).
-    func testGRP010UserSuppliedPredicateIntegers() {
+    func testGrp010UserSuppliedPredicateIntegers() {
         let items = [1, 2, 3, 4]
         let sut = SearchableState<Int>(
             items: { items },

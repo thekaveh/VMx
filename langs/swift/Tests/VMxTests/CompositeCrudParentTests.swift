@@ -62,7 +62,7 @@ final class CompositeCrudParentTests: XCTestCase {
     // MARK: — Modeled CRUD (COMP-019..024)
 
     /// COMP-019 — CreateNewCommand invokes createNew action exactly once.
-    func testCOMP019CreateNewCommandInvokesCreateNew() {
+    func testComp019CreateNewCommandInvokesCreateNew() {
         let recorder = VoidRecorder()
         let crud = ModeledCrudCommands<TestVM>(
             current: { nil },
@@ -77,7 +77,7 @@ final class CompositeCrudParentTests: XCTestCase {
     }
 
     /// COMP-020 — UpdateCurrentCommand invokes updateCurrent with the current VM.
-    func testCOMP020UpdateCurrentCommandInvokesUpdateWithCurrentVM() {
+    func testComp020UpdateCurrentCommandInvokesUpdateWithCurrentVM() {
         let vm = TestVM()
         let holder = CurrentHolder(vm)
         let recorder = VMRecorder()
@@ -96,7 +96,7 @@ final class CompositeCrudParentTests: XCTestCase {
     }
 
     /// COMP-021 — UpdateCurrentCommand.canExecute() is false when current() returns nil.
-    func testCOMP021UpdateCurrentCommandCanExecuteFalseWhenCurrentNil() {
+    func testComp021UpdateCurrentCommandCanExecuteFalseWhenCurrentNil() {
         let crud = ModeledCrudCommands<TestVM>(
             current: { nil },
             createNew: { },
@@ -109,7 +109,7 @@ final class CompositeCrudParentTests: XCTestCase {
     }
 
     /// COMP-022 — DeleteCurrentCommand invokes deleteCurrent with the current VM.
-    func testCOMP022DeleteCurrentCommandInvokesDeleteWithCurrentVM() {
+    func testComp022DeleteCurrentCommandInvokesDeleteWithCurrentVM() {
         let vm = TestVM()
         let holder = CurrentHolder(vm)
         let recorder = VMRecorder()
@@ -128,7 +128,7 @@ final class CompositeCrudParentTests: XCTestCase {
     }
 
     /// COMP-023 — DeleteCurrentCommand.canExecute() is false when current() returns nil.
-    func testCOMP023DeleteCurrentCommandCanExecuteFalseWhenCurrentNil() {
+    func testComp023DeleteCurrentCommandCanExecuteFalseWhenCurrentNil() {
         let crud = ModeledCrudCommands<TestVM>(
             current: { nil },
             createNew: { },
@@ -142,7 +142,7 @@ final class CompositeCrudParentTests: XCTestCase {
 
     /// COMP-024 — DeleteCurrentCommand with confirmDelete is a ConfirmationDecoratorCommand:
     /// confirm→false records nothing; confirm→true records the VM.
-    func testCOMP024DeleteCommandConfirmGate() async throws {
+    func testComp024DeleteCommandConfirmGate() async throws {
         let vm = TestVM()
 
         // confirm→false: action must NOT be invoked.
@@ -185,7 +185,7 @@ final class CompositeCrudParentTests: XCTestCase {
     /// COMP-056 — a selection change while confirming skips the action.
     /// Update and Delete each record `a` as the prompt opens, see `b` current
     /// when the prompt is approved, and so run no action.
-    func testCOMP056SelectionChangeWhileConfirmingSkipsTheAction() async throws {
+    func testComp056SelectionChangeWhileConfirmingSkipsTheAction() async throws {
         let a = TestVM()
         let b = TestVM()
         for updateOperation in [true, false] {
@@ -242,7 +242,7 @@ final class CompositeCrudParentTests: XCTestCase {
 
     /// COMP-027 — Adding a child sets its parent (canSelect true + select delegates to composite);
     /// removing the child clears its parent (canSelect false, select is a no-op).
-    func testCOMP027AddSetsParentRemoveClearsParent() throws {
+    func testComp027AddSetsParentRemoveClearsParent() throws {
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("composite")
             .withNullServices()

@@ -220,30 +220,30 @@ final class ConstructWalkMembershipTests: XCTestCase {
 
     /// COMP-047 — a snapshot child removed before the walk reaches it is
     /// never started, and the composite reaches Constructed.
-    func testCOMP047SnapshotChildRemovedBeforeTheWalkReachesIt() throws {
+    func testComp047SnapshotChildRemovedBeforeTheWalkReachesIt() throws {
         try runSnapshotChildRemovedBeforeTheWalkReachesIt("composite")
     }
 
     /// COMP-047 — a snapshot child removed while the walk waits on it does
     /// not roll the composite back when it fails.
-    func testCOMP047SnapshotChildRemovedWhileTheWalkWaitsOnIt() throws {
+    func testComp047SnapshotChildRemovedWhileTheWalkWaitsOnIt() throws {
         try runSnapshotChildRemovedWhileTheWalkWaitsOnIt("composite")
     }
 
     /// COMP-047 — a late child removed while the walk waits on it does not
     /// roll the composite back when it fails.
-    func testCOMP047LateChildRemovedWhileTheWalkWaitsOnIt() throws {
+    func testComp047LateChildRemovedWhileTheWalkWaitsOnIt() throws {
         try runLateChildRemovedWhileTheWalkWaitsOnIt("composite")
     }
 
     /// COMP-047 — a late child removed before the walk reaches it is skipped.
-    func testCOMP047LateChildRemovedBeforeTheWalkReachesIt() throws {
+    func testComp047LateChildRemovedBeforeTheWalkReachesIt() throws {
         try runLateChildRemovedBeforeTheWalkReachesIt("composite")
     }
 
     /// COMP-047 — a late child whose add fails leaves the composite to reach
     /// Constructed.
-    func testCOMP047LateChildWhoseAddFails() throws {
+    func testComp047LateChildWhoseAddFails() throws {
         try runLateChildWhoseAddFails("composite")
     }
 
@@ -251,30 +251,30 @@ final class ConstructWalkMembershipTests: XCTestCase {
 
     /// GRP-015 — a snapshot child removed before the walk reaches it is
     /// never started, and the group reaches Constructed.
-    func testGRP015SnapshotChildRemovedBeforeTheWalkReachesIt() throws {
+    func testGrp015SnapshotChildRemovedBeforeTheWalkReachesIt() throws {
         try runSnapshotChildRemovedBeforeTheWalkReachesIt("group")
     }
 
     /// GRP-015 — a snapshot child removed while the walk waits on it does
     /// not roll the group back when it fails.
-    func testGRP015SnapshotChildRemovedWhileTheWalkWaitsOnIt() throws {
+    func testGrp015SnapshotChildRemovedWhileTheWalkWaitsOnIt() throws {
         try runSnapshotChildRemovedWhileTheWalkWaitsOnIt("group")
     }
 
     /// GRP-015 — a late child removed while the walk waits on it does not
     /// roll the group back when it fails.
-    func testGRP015LateChildRemovedWhileTheWalkWaitsOnIt() throws {
+    func testGrp015LateChildRemovedWhileTheWalkWaitsOnIt() throws {
         try runLateChildRemovedWhileTheWalkWaitsOnIt("group")
     }
 
     /// GRP-015 — a late child removed before the walk reaches it is skipped.
-    func testGRP015LateChildRemovedBeforeTheWalkReachesIt() throws {
+    func testGrp015LateChildRemovedBeforeTheWalkReachesIt() throws {
         try runLateChildRemovedBeforeTheWalkReachesIt("group")
     }
 
     /// GRP-015 — a late child whose add fails leaves the group to reach
     /// Constructed.
-    func testGRP015LateChildWhoseAddFails() throws {
+    func testGrp015LateChildWhoseAddFails() throws {
         try runLateChildWhoseAddFails("group")
     }
 }

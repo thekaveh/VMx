@@ -105,7 +105,7 @@ final class DictionaryKeyViewOrderTests: XCTestCase {
     /// COL-067 — dictionary events and the hub message follow the key-view
     /// updates on add, set insert, delete and clear, which change both views,
     /// and on mutations that change one key view or none.
-    func testCOL067DictionaryEventsAndHubMessageFollowTheKeyViews() throws {
+    func testCol067DictionaryEventsAndHubMessageFollowTheKeyViews() throws {
         let added = Snapshot(entries: "a1one,b2two,c3three", size: 3, keys1: "a,b,c", keys2: "1,2,3")
         try check("add", expected: added) { try $0.add("c", 3, "three") }
         try check("set insert", expected: added) { $0.set("c", 3, "three") }

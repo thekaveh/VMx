@@ -118,14 +118,14 @@ final class BackgroundRollbackCompensationTests: XCTestCase {
     /// COMP-054 — a failed composite change that auto-started a background
     /// child returns that child to `Destructed` once its construct settles
     /// `Constructed` with no parent; the failed change does not wait for it.
-    func testCOMP054RollbackDestructsBackgroundChildOnceItSettles() throws {
+    func testComp054RollbackDestructsBackgroundChildOnceItSettles() throws {
         try assertRollbackDestructsChild("composite", constructing: false, background: true)
         try assertRollbackDestructsChild("composite", constructing: true, background: true)
     }
 
     /// COMP-054 — control: a synchronous child is `Constructed` at the
     /// rollback, which destructs it at once.
-    func testCOMP054RollbackDestructsSynchronousChildAtOnce() throws {
+    func testComp054RollbackDestructsSynchronousChildAtOnce() throws {
         try assertRollbackDestructsChild("composite", constructing: false, background: false)
         try assertRollbackDestructsChild("composite", constructing: true, background: false)
     }
@@ -133,14 +133,14 @@ final class BackgroundRollbackCompensationTests: XCTestCase {
     /// GRP-017 — a failed group change that auto-started a background child
     /// returns that child to `Destructed` once its construct settles
     /// `Constructed` with no parent; the failed change does not wait for it.
-    func testGRP017RollbackDestructsBackgroundChildOnceItSettles() throws {
+    func testGrp017RollbackDestructsBackgroundChildOnceItSettles() throws {
         try assertRollbackDestructsChild("group", constructing: false, background: true)
         try assertRollbackDestructsChild("group", constructing: true, background: true)
     }
 
     /// GRP-017 — control: a synchronous child is `Constructed` at the
     /// rollback, which destructs it at once.
-    func testGRP017RollbackDestructsSynchronousChildAtOnce() throws {
+    func testGrp017RollbackDestructsSynchronousChildAtOnce() throws {
         try assertRollbackDestructsChild("group", constructing: false, background: false)
         try assertRollbackDestructsChild("group", constructing: true, background: false)
     }

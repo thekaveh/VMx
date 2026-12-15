@@ -182,14 +182,14 @@ final class CrossThreadMembershipTests: XCTestCase {
     /// COMP-048 — while another thread holds a composite's membership
     /// transaction, add, insert, replacement, population, transfer out,
     /// remove, removeAt and clear fail at once and change nothing.
-    func testCOMP048MembershipChangesFailAtOnceDuringAnotherThreadsTransaction() throws {
+    func testComp048MembershipChangesFailAtOnceDuringAnotherThreadsTransaction() throws {
         try runCrossThreadChanges("composite")
     }
 
     /// GRP-016 — while another thread holds a group's membership transaction,
     /// add, insert, replacement, population, transfer out, remove, removeAt
     /// and clear fail at once and change nothing.
-    func testGRP016MembershipChangesFailAtOnceDuringAnotherThreadsTransaction() throws {
+    func testGrp016MembershipChangesFailAtOnceDuringAnotherThreadsTransaction() throws {
         try runCrossThreadChanges("group")
     }
 }

@@ -22,7 +22,7 @@ final class DictionaryDuplicateAddTests: XCTestCase {
     }
 
     /// COL-071 — a duplicate `add` throws `duplicateKey` and changes nothing.
-    func testCOL071DuplicateAddThrowsDuplicateKeyAndChangesNothing() throws {
+    func testCol071DuplicateAddThrowsDuplicateKeyAndChangesNothing() throws {
         let hub = MessageHub()
         let dictionary = ObservableDictionary<String, Int, String>(hub: hub)
         try dictionary.add("a", 1, "one")

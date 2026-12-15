@@ -355,7 +355,7 @@ final class CompositeVMTests: XCTestCase {
     ///      construct phase of `reconstruct()` run it again;
     ///   3. a null-returning selector leaves `current` nil AND publishes no
     ///      `PropertyChangedMessage("current")`.
-    func testCOMP025CurrentSelectorDrivesInitialSelection() throws {
+    func testComp025CurrentSelectorDrivesInitialSelection() throws {
         let hub = MessageHub()
         let a = try ComponentVM.builder()
             .name("a").services(hub: hub, dispatcher: ImmediateDispatcher.shared).build()
@@ -442,7 +442,7 @@ final class CompositeVMTests: XCTestCase {
     /// The idiomatic `selectComponent` / `deselectComponent` surface and the
     /// child-to-parent selection path converge at the same current-change
     /// transaction, so callback ordering is identical.
-    func testCOMP026OnCurrentChangedFiresAfterEachChange() throws {
+    func testComp026OnCurrentChangedFiresAfterEachChange() throws {
         let hub1 = MessageHub()
         let a = try ComponentVM.builder()
             .name("a").services(hub: hub1, dispatcher: ImmediateDispatcher.shared).build()
@@ -532,7 +532,7 @@ final class CompositeVMTests: XCTestCase {
     /// select children in two composites complete without deadlock. The two
     /// first callbacks meet before they cross-select, so the cross-selections
     /// always overlap.
-    func testCOMP026OpposingCurrentCallbacksAcrossCompositesDoNotDeadlock() throws {
+    func testComp026OpposingCurrentCallbacksAcrossCompositesDoNotDeadlock() throws {
         let leftChild = leaf("left-child")
         let rightChild = leaf("right-child")
         let rendezvous = Rendezvous()
@@ -587,8 +587,8 @@ final class CompositeVMTests: XCTestCase {
     /// `right`. The `l2` callback runs on thread B inside `right`'s own
     /// `collectionChanged` delivery, where an add to `right` is a re-entrant
     /// mutation that every flavor rejects (ADR-0118; see
-    /// `testCOMP026AddFromTheSameCompositesCollectionCallbackChainIsRejected`).
-    func testCOMP026CollectionAndCurrentCallbacksCrossingDoNotDeadlock() throws {
+    /// `testComp026AddFromTheSameCompositesCollectionCallbackChainIsRejected`).
+    func testComp026CollectionAndCurrentCallbacksCrossingDoNotDeadlock() throws {
         let l1 = leaf("l1")
         let l2 = leaf("l2")
         let lock = NSLock()
@@ -664,7 +664,7 @@ final class CompositeVMTests: XCTestCase {
     /// nor `left`'s membership transaction). A's add starts only after B's add
     /// returned, because a membership change does not wait for another
     /// thread's transaction (ADR-0187), so it always lands second.
-    func testCOMP026CollectionAndCurrentCallbacksCrossingDeterministically() throws {
+    func testComp026CollectionAndCurrentCallbacksCrossingDeterministically() throws {
         let l1 = leaf("l1")
         let l2 = leaf("l2")
         let inCurrentCallback = DispatchSemaphore(value: 0)
@@ -732,7 +732,7 @@ final class CompositeVMTests: XCTestCase {
     /// composite's membership transaction commits at once: it neither fails
     /// nor waits (spec/06 §4.3 rule 1, #1145). The add's construct hook stays
     /// parked until the selection has returned; its wait is a hang guard only.
-    func testCOMP026SelectionFromAnotherThreadCommitsWithoutWaitingForAnOpenMembershipTransaction() throws {
+    func testComp026SelectionFromAnotherThreadCommitsWithoutWaitingForAnOpenMembershipTransaction() throws {
         let a = leaf("a")
         let b = leaf("b")
         let c = leaf("c")
@@ -786,7 +786,7 @@ final class CompositeVMTests: XCTestCase {
     /// COMP-026 — a selection made during another thread's membership
     /// transaction does not retain the shared cross-composite coordinator, so
     /// that thread's construct hook can still select in another composite.
-    func testCOMP026SelectionDuringAForeignTransactionDoesNotRetainTheCoordinator() throws {
+    func testComp026SelectionDuringAForeignTransactionDoesNotRetainTheCoordinator() throws {
         let a = leaf("a")
         let o = leaf("o")
         let other = try CompositeVM<ComponentVM>.builder().name("other")
@@ -835,7 +835,7 @@ final class CompositeVMTests: XCTestCase {
     /// add re-enters the first composite's open membership transaction on the
     /// same thread. It is rejected (as in C#, Python and TypeScript) without
     /// changing membership, and the outer add still succeeds.
-    func testCOMP026AddFromTheSameCompositesCollectionCallbackChainIsRejected() throws {
+    func testComp026AddFromTheSameCompositesCollectionCallbackChainIsRejected() throws {
         let l1 = leaf("l1")
         let l2 = leaf("l2")
         var reentrant: Result<Void, ContainerOwnershipError>?

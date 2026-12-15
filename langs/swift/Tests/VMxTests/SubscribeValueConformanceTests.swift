@@ -51,7 +51,7 @@ private enum SubscribeValueTestError: Error, Equatable {
 
 final class SubscribeValueConformanceTests: XCTestCase {
     /// SUBV-001 — fixed source, default equality, and immediate current/current.
-    func testSubscribeValueInitialAndDefaultEquality() throws {
+    func testSubv001SubscribeValueInitialAndDefaultEquality() throws {
         let hub = MessageHub()
         let source = SubscribeValueProbeVM(name: "source", hub: hub)
         let other = SubscribeValueProbeVM(name: "other", hub: hub)
@@ -98,7 +98,7 @@ final class SubscribeValueConformanceTests: XCTestCase {
     }
 
     /// SUBV-002 — custom equality and at-most-once evaluation per matching message.
-    func testSubscribeValueCustomEqualityEvaluatesOnce() throws {
+    func testSubv002SubscribeValueCustomEqualityEvaluatesOnce() throws {
         let hub = MessageHub()
         let source = SubscribeValueProbeVM(name: "source", value: 11, hub: hub)
         var selectorCalls = 0
@@ -137,7 +137,7 @@ final class SubscribeValueConformanceTests: XCTestCase {
     }
 
     /// SUBV-003 — re-entrant FIFO, batch suppression, and deterministic cancellation.
-    func testSubscribeValueReentrancyBatchAndCancellation() throws {
+    func testSubv003SubscribeValueReentrancyBatchAndCancellation() throws {
         let hub = MessageHub()
         let source = SubscribeValueProbeVM(name: "source", hub: hub)
         var seen: [SubscribeValuePair] = []
@@ -200,7 +200,7 @@ final class SubscribeValueConformanceTests: XCTestCase {
     }
 
     /// SUBV-004 — setup propagation and isolated delivery failures retain the baseline.
-    func testSubscribeValueFailureSemantics() throws {
+    func testSubv004SubscribeValueFailureSemantics() throws {
         let hub = MessageHub()
 
         let initialSource = SubscribeValueProbeVM(name: "initial", hub: hub)

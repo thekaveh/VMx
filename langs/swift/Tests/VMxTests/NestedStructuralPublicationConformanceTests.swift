@@ -149,7 +149,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// GRP-018 — a nested Remove during a group's Remove publication is refused, and the hub sees only the outer change.
-    func testGRP018NestedRemoveDuringRemoveIsRefused() throws {
+    func testGrp018NestedRemoveDuringRemoveIsRefused() throws {
         try assertNestedRemoveIsRefused(
             outer: { g, children in XCTAssertTrue(g.remove(children[0])) },
             expecting: .remove,
@@ -158,7 +158,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// GRP-018 — a nested Remove during a group's RemoveAt publication is refused, and the hub sees only the outer change.
-    func testGRP018NestedRemoveDuringRemoveAtIsRefused() throws {
+    func testGrp018NestedRemoveDuringRemoveAtIsRefused() throws {
         try assertNestedRemoveIsRefused(
             outer: { g, _ in g.removeAt(0) },
             expecting: .remove,
@@ -167,7 +167,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// GRP-018 — a nested Remove during a group's Clear publication is refused, and the hub sees only the outer change.
-    func testGRP018NestedRemoveDuringClearIsRefused() throws {
+    func testGrp018NestedRemoveDuringClearIsRefused() throws {
         try assertNestedRemoveIsRefused(
             outer: { g, _ in g.clear() },
             expecting: .reset,
@@ -176,7 +176,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// GRP-018 — a nested Remove during a group's Move publication is refused, and the hub sees only the outer change.
-    func testGRP018NestedRemoveDuringMoveIsRefused() throws {
+    func testGrp018NestedRemoveDuringMoveIsRefused() throws {
         try assertNestedRemoveIsRefused(
             outer: { g, _ in try g.move(from: 0, to: 2) },
             expecting: .move,
@@ -185,7 +185,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// GRP-018 — a batch Reset raised with no transaction open is published under one, so a nested Remove from its subscriber is refused.
-    func testGRP018BatchResetPublishesUnderTheTransactionWhenNoneIsOpen() throws {
+    func testGrp018BatchResetPublishesUnderTheTransactionWhenNoneIsOpen() throws {
         let hub = MessageHub()
         let g = GroupVM<ComponentVMBase>(
             name: "g",
@@ -230,7 +230,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// GRP-018 — a batch Reset whose batch ends inside an add's transaction is published after that add's publication, and after its hub message.
-    func testGRP018BatchResetWaitsForTheAddTransaction() throws {
+    func testGrp018BatchResetWaitsForTheAddTransaction() throws {
         let hub = MessageHub()
         let g = GroupVM<ComponentVMBase>(
             name: "g",
@@ -290,7 +290,7 @@ final class CompositeNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// COMP-055 — a nested Remove during a composite's Move publication is refused, and the hub sees only the outer change.
-    func testCOMP055NestedRemoveDuringMoveIsRefused() throws {
+    func testComp055NestedRemoveDuringMoveIsRefused() throws {
         let hub = MessageHub()
         let p = CompositeVM<ComponentVMBase>(name: "p", hub: hub, dispatcher: ImmediateDispatcher.shared)
         let x = child(hub, "x")
@@ -323,7 +323,7 @@ final class CompositeNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// COMP-055 — a batch Reset raised with no transaction open is published under one, so a nested Remove from its subscriber is refused.
-    func testCOMP055BatchResetPublishesUnderTheTransactionWhenNoneIsOpen() throws {
+    func testComp055BatchResetPublishesUnderTheTransactionWhenNoneIsOpen() throws {
         let hub = MessageHub()
         let p = CompositeVM<ComponentVMBase>(
             name: "p",
@@ -368,7 +368,7 @@ final class CompositeNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// COMP-055 — a batch Reset whose batch ends inside an add's transaction is published after that add's publication, and after its hub message.
-    func testCOMP055BatchResetWaitsForTheAddTransaction() throws {
+    func testComp055BatchResetWaitsForTheAddTransaction() throws {
         let hub = MessageHub()
         let p = CompositeVM<ComponentVMBase>(
             name: "p",

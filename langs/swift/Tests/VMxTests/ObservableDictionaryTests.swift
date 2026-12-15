@@ -20,7 +20,7 @@ final class ObservableDictionaryTests: XCTestCase {
     }
 
     /// COL-022 — the hub add index is captured before a reentrant add.
-    func testCOL022HubAddIndexIsCapturedBeforeAReentrantAdd() {
+    func testCol022HubAddIndexIsCapturedBeforeAReentrantAdd() {
         let hub = MessageHub()
         let sut = ObservableDictionary<String, String, Int>(hub: hub)
         var indices: [String: Int] = [:]
@@ -288,7 +288,7 @@ final class ObservableDictionaryTests: XCTestCase {
     // ── COL-010 ──────────────────────────────────────────────────────────────
 
     /// COL-010 — ObservableDictionary insert sets has() and get() returns value.
-    func testCOL010InsertSetsHasAndGetReturnsValue() {
+    func testCol010InsertSetsHasAndGetReturnsValue() {
         let sut = ObservableDictionary<String, Int, Double>()
         var added: [DictionaryItemAddedEvent<String, Int, Double>] = []
         sut.itemAdded.sink { added.append($0) }.store(in: &cancellables)
@@ -318,7 +318,7 @@ final class ObservableDictionaryTests: XCTestCase {
     // ── COL-011 ──────────────────────────────────────────────────────────────
 
     /// COL-011 — ObservableDictionary remove clears the entry and fires itemRemoved.
-    func testCOL011RemoveClearsEntryAndFiresItemRemoved() {
+    func testCol011RemoveClearsEntryAndFiresItemRemoved() {
         let sut = ObservableDictionary<String, Int, Double>()
         sut.set("alpha", 1, 3.14)
         sut.set("alpha", 2, 2.72) // same key1, different key2
@@ -363,7 +363,7 @@ final class ObservableDictionaryTests: XCTestCase {
     // ── COL-012 ──────────────────────────────────────────────────────────────
 
     /// COL-012 — Replacing an entry fires itemReplaced, not added/removed.
-    func testCOL012ReplaceFiresItemReplacedNotAddedOrRemoved() {
+    func testCol012ReplaceFiresItemReplacedNotAddedOrRemoved() {
         let sut = ObservableDictionary<String, Int, Double>()
         sut.set("alpha", 1, 3.14)
 
@@ -396,7 +396,7 @@ final class ObservableDictionaryTests: XCTestCase {
 
     /// COL-013 — keys1/keys2 views reflect distinct keys in first-appearance
     /// order and drop a key when its last entry is removed.
-    func testCOL013KeyViewsReflectDistinctKeysInSync() {
+    func testCol013KeyViewsReflectDistinctKeysInSync() {
         let sut = ObservableDictionary<String, Int, Double>()
 
         var keys1Added: [String] = []
@@ -453,7 +453,7 @@ final class ObservableDictionaryTests: XCTestCase {
     // ── COL-014 ──────────────────────────────────────────────────────────────
 
     /// COL-014 — Enumerating ObservableDictionary yields entries in insertion order.
-    func testCOL014EnumerationYieldsInsertionOrder() {
+    func testCol014EnumerationYieldsInsertionOrder() {
         let sut = ObservableDictionary<String, Int, Double>()
         sut.set("alpha", 1, 1.1)
         sut.set("beta", 2, 2.2)
@@ -487,7 +487,7 @@ final class ObservableDictionaryTests: XCTestCase {
     // ── COL-015 ──────────────────────────────────────────────────────────────
 
     /// COL-015 — clear() resets size to 0 and empties keys1 and keys2 views.
-    func testCOL015ClearResetsSizeAndEmptiesKeyViews() {
+    func testCol015ClearResetsSizeAndEmptiesKeyViews() {
         let sut = ObservableDictionary<String, Int, Double>()
         sut.set("alpha", 1, 1.0)
         sut.set("beta", 2, 2.0)
@@ -534,7 +534,7 @@ final class ObservableDictionaryTests: XCTestCase {
 
     /// COL-022 — mutations publish CollectionChangedMessage to the hub with
     /// keys + value in the payload, after the local granular event.
-    func testCOL022HubPublicationCarriesKeysAndValue() {
+    func testCol022HubPublicationCarriesKeysAndValue() {
         let hub = MessageHub()
         let sut = ObservableDictionary<String, Int, Double>(hub: hub)
 
@@ -599,7 +599,7 @@ final class ObservableDictionaryTests: XCTestCase {
     }
 
     /// COL-022 — no-hub construction: no errors and no publication on any mutation.
-    func testCOL022NoHubFallbackDoesNotThrow() {
+    func testCol022NoHubFallbackDoesNotThrow() {
         // Construct without a hub — must not trap on any mutation.
         let sut = ObservableDictionary<String, Int, Double>()
         sut.set("x", 1, 1.0)
@@ -614,7 +614,7 @@ final class ObservableDictionaryTests: XCTestCase {
 
     /// COL-022 — clear() on an empty dictionary changes nothing: no key-view,
     /// local or hub notification.
-    func testCOL022EmptyClearSendsNothing() {
+    func testCol022EmptyClearSendsNothing() {
         let hub = MessageHub()
         let sut = ObservableDictionary<String, Int, Double>(hub: hub)
         var log: [String] = []

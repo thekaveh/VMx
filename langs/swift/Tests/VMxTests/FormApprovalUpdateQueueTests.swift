@@ -170,7 +170,7 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
     }
 
     /// FORM-039 — a `setModel` from `resetOnApproved` replays after `onApproved`.
-    func testResetSetModelReplaysAfterOnApproved() async throws {
+    func testForm039ResetSetModelReplaysAfterOnApproved() async throws {
         let log = QueueEventLog()
         let hub = QueueLogHub<String>(log)
         weak var weakForm: FormVM<String>?
@@ -212,7 +212,7 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
     }
 
     /// FORM-039 — a deny from a settlement `canExecuteChanged` observer replays after `onApproved`.
-    func testSettlementObserverDenyReplaysAfterOnApproved() async throws {
+    func testForm039SettlementObserverDenyReplaysAfterOnApproved() async throws {
         let log = QueueEventLog()
         let hub = QueueLogHub<String>(log)
         let armed = Once(armed: false)
@@ -251,7 +251,7 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
     }
 
     /// FORM-039 — calls from `resetOnApproved` replay in call order.
-    func testResetSetModelThenDenyReplayInCallOrder() async throws {
+    func testForm039ResetSetModelThenDenyReplayInCallOrder() async throws {
         let log = QueueEventLog()
         let hub = QueueLogHub<String>(log)
         weak var weakForm: FormVM<String>?
@@ -280,7 +280,7 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
     }
 
     /// FORM-040 — a queued update prepares at call time; equality never skips the enqueue.
-    func testQueuedUpdatePreparesAtCallTimeAndReplaysInOrder() async throws {
+    func testForm040QueuedUpdatePreparesAtCallTimeAndReplaysInOrder() async throws {
         let log = QueueEventLog()
         let hub = QueueLogHub<Int>(log)
         let armed = Once(armed: false)
@@ -331,7 +331,7 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
     }
 
     /// FORM-040 — a nested update made during call-time preparation makes the outer call stale.
-    func testNestedUpdateDuringCallTimePreparationWinsOverTheOuterCall() async throws {
+    func testForm040NestedUpdateDuringCallTimePreparationWinsOverTheOuterCall() async throws {
         let log = QueueEventLog()
         let hub = QueueLogHub<Int>(log)
         let reenter = Once()

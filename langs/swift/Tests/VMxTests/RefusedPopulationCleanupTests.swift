@@ -43,7 +43,7 @@ final class RefusedPopulationCleanupTests: XCTestCase {
 
     /// AGG-008 — a refused `construct()` disposes the fresh candidate, keeps
     /// the owned candidate's status and parent, and leaves both slots empty.
-    func testRefusedConstructDisposesTheUnownedCandidates() throws {
+    func testAgg008RefusedConstructDisposesTheUnownedCandidates() throws {
         let fresh = leaf("fresh")
         let (borrowed, owner) = try owned("borrowed")
         let aggregate = try AggregateVM2<ComponentVM, ComponentVM>.builder()
@@ -60,7 +60,7 @@ final class RefusedPopulationCleanupTests: XCTestCase {
 
     /// AGG-008 — a refused `reconstruct()` keeps the old slots and parent
     /// links and disposes the fresh replacement candidate.
-    func testRefusedReconstructDisposesTheFreshCandidatesAndKeepsTheOldSlots() throws {
+    func testAgg008RefusedReconstructDisposesTheFreshCandidatesAndKeepsTheOldSlots() throws {
         let first = leaf("first")
         let second = leaf("second")
         let replacement = leaf("replacement")
@@ -96,7 +96,7 @@ final class RefusedPopulationCleanupTests: XCTestCase {
     /// COMP-058 — a `CompositeVMOf` projection refused by its duplicate-identity
     /// check disposes the fresh candidate, keeps the owned candidate's status
     /// and parent, and leaves the composite with no children.
-    func testRefusedProjectionDisposesTheUnownedCandidates() throws {
+    func testComp058RefusedProjectionDisposesTheUnownedCandidates() throws {
         let fresh = leaf("fresh")
         let (borrowed, owner) = try owned("borrowed")
         let composite = try CompositeVMOf<String, ComponentVM>.builder()
@@ -120,7 +120,7 @@ final class RefusedPopulationCleanupTests: XCTestCase {
     /// COMP-058 — a `CompositeVMOf` population whose second child hook fails
     /// after the first hook starts rolls back, disposes nothing, and stays
     /// retryable: a second `construct()` attaches and constructs both children.
-    func testHookFailureAfterStartDisposesNothingAndRetryAttachesBoth() throws {
+    func testComp058HookFailureAfterStartDisposesNothingAndRetryAttachesBoth() throws {
         struct HookFailure: Error {}
         var failSecond = true
         let first = leaf("first")

@@ -20,20 +20,20 @@ private class XLocalizer: Localizer {
 final class LocalizationTests: XCTestCase {
 
     /// LOC-001 — Localizer.localize returns a string from a custom implementation.
-    func testLocalizerReturnsLocalizedString() {
+    func testLoc001LocalizerReturnsLocalizedString() {
         let loc: any Localizer = FakeLocalizer()
         XCTAssertEqual(loc.localize("greeting", nil), "hello")
     }
 
     /// LOC-002 — NullLocalizer.localize returns the key verbatim, ignoring args.
-    func testNullLocalizerReturnsKeyVerbatim() {
+    func testLoc002NullLocalizerReturnsKeyVerbatim() {
         let loc = NullLocalizer.shared
         XCTAssertEqual(loc.localize("any.key", nil), "any.key")
         XCTAssertEqual(loc.localize("any.key", ["x"]), "any.key")
     }
 
     /// LOC-003 — Custom localizer can substitute for the null variant under the Localizer type.
-    func testCustomLocalizerSubstitutesNullVariant() {
+    func testLoc003CustomLocalizerSubstitutesNullVariant() {
         let loc: any Localizer = XLocalizer()
         XCTAssertEqual(loc.localize("k", nil), "X:k")
     }

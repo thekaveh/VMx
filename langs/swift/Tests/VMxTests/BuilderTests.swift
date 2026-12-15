@@ -198,7 +198,7 @@ final class BuilderTests: XCTestCase {
     /// composite and modeled composite builders returns a new builder, the
     /// original keeps the `.insertion` default, and the options field
     /// (default `.insertion`) reaches the built VM (ADR-0161).
-    func testDestructOrderSetterAndOptionsField() throws {
+    func testBld001DestructOrderSetterAndOptionsField() throws {
         let group = GroupVM<ComponentVM>.builder()
             .name("g").withNullServices().children { [] }
         let reversedGroup = group.destructOrder(.reverse)

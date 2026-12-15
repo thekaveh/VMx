@@ -225,7 +225,7 @@ final class HierarchicalConstructionTests: XCTestCase {
     /// as the child-transition walk does in the other flavors (spec/18 §3,
     /// ADR-0258). The parent's later `construct()` succeeds, and no lifecycle
     /// operation reaches the disposed child.
-    func testEagerConstructSkipsDisposedChild() throws {
+    func testHier045EagerConstructSkipsDisposedChild() throws {
         let hub = MessageHub()
         let a = MyNode(model: MyModel(value: "a"), childrenFactory: { _ in [] },
                        hub: hub, dispatcher: ImmediateDispatcher.shared, name: "a")
@@ -257,7 +257,7 @@ final class HierarchicalConstructionTests: XCTestCase {
     /// HIER-045 — `reconstruct()` of an eager parent also skips a disposed child:
     /// its destruct phase and its construct phase both complete (spec/18 §3,
     /// ADR-0258).
-    func testEagerReconstructSkipsDisposedChild() throws {
+    func testHier045EagerReconstructSkipsDisposedChild() throws {
         let hub = MessageHub()
         let a = MyNode(model: MyModel(value: "a"), childrenFactory: { _ in [] },
                        hub: hub, dispatcher: ImmediateDispatcher.shared, name: "a")

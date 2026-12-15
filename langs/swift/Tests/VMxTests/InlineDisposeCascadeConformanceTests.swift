@@ -197,7 +197,7 @@ final class InlineDisposeCascadeConformanceTests: XCTestCase {
     /// `Constructed`, called from a child's dispose hook during the inline
     /// cascade of a `CompositeVM`, `GroupVM`, or `AggregateVM1`, throw the
     /// Disposed error, run no hook, and publish nothing.
-    func testLifecycleCallFromChildDisposeHookFailsWithDisposedError() throws {
+    func testLife021LifecycleCallFromChildDisposeHookFailsWithDisposedError() throws {
         for kind in ["composite", "group", "aggregate"] {
             try assertCascadeRefuses(kind, .construct, from: .destructed)
             try assertCascadeRefuses(kind, .destruct, from: .constructed)
@@ -207,7 +207,7 @@ final class InlineDisposeCascadeConformanceTests: XCTestCase {
     /// LIFE-021 — the refusal runs before the idempotent no-op and the
     /// legality check: `construct()` and `reconstruct()` from `Constructed`
     /// fail in the same way.
-    func testIdempotentConstructAndReconstructDuringCascadeFailToo() throws {
+    func testLife021IdempotentConstructAndReconstructDuringCascadeFailToo() throws {
         for kind in ["composite", "group", "aggregate"] {
             try assertCascadeRefuses(kind, .construct, from: .constructed)
             try assertCascadeRefuses(kind, .reconstruct, from: .constructed)
@@ -217,7 +217,7 @@ final class InlineDisposeCascadeConformanceTests: XCTestCase {
     /// LIFE-021 — a member's dispose hook that calls `construct()` on its
     /// leaf gets the Disposed error. No leaf hook runs, and the leaf
     /// publishes only `Disposed` (spec/02 §7.1).
-    func testMemberDisposeHookConstructOfLeafFails() throws {
+    func testLife021MemberDisposeHookConstructOfLeafFails() throws {
         let hub = MessageHub()
         var hookCalls = 0
         let leaf = ComponentVM(
@@ -245,7 +245,7 @@ final class InlineDisposeCascadeConformanceTests: XCTestCase {
     /// LIFE-021 — a background leaf's `Constructed` commit, queued on a
     /// manual foreground scheduler, is dropped when the member's dispose
     /// hook drains that scheduler during the inline cascade (#1167).
-    func testQueuedBackgroundCommitDrainedDuringMemberCascadeIsDropped() throws {
+    func testLife021QueuedBackgroundCommitDrainedDuringMemberCascadeIsDropped() throws {
         let hub = MessageHub()
         let dispatcher = ManualDispatcher()
         var hookCalls = 0
@@ -276,7 +276,7 @@ final class InlineDisposeCascadeConformanceTests: XCTestCase {
     /// LIFE-021 — a synchronous transition whose hook returned before an
     /// inline cascade began on another thread commits nothing once the
     /// cascade has started (#1167). The call returns without an error.
-    func testSettledCommitAfterCascadeStartedIsDropped() throws {
+    func testLife021SettledCommitAfterCascadeStartedIsDropped() throws {
         for kind in ["composite", "group"] {
             for operation in [Operation.construct, .destruct] {
                 try assertSettledCommitIsDropped(kind, operation)
@@ -338,7 +338,7 @@ final class InlineDisposeCascadeConformanceTests: XCTestCase {
     /// LIFE-021 — a `reconstruct()` whose `Destructed` subscriber disposes the
     /// container starts no construct phase: no `Constructing`, no construct
     /// hook, no slot factory, and the call returns (ADR-0175 §2.3).
-    func testReconstructStartsNoConstructPhaseAfterCascade() throws {
+    func testLife021ReconstructStartsNoConstructPhaseAfterCascade() throws {
         for kind in ["composite", "group", "aggregate"] {
             let hub = MessageHub()
             let box = makeBox(kind, hub: hub)

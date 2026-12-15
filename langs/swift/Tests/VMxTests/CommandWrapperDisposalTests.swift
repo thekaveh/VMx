@@ -398,7 +398,7 @@ final class CommandWrapperDisposalTests: XCTestCase {
     /// CMDD-019 — Disposing a live wrapper notifies the wrapper's
     /// `canExecuteChanged` subscribers once; a second dispose and the inner
     /// command's subscribers receive nothing (ADR-0222).
-    func testWrapperDisposalNotifiesWrapperSubscribersOnce() {
+    func testCmdd019WrapperDisposalNotifiesWrapperSubscribersOnce() {
         let recorder = Recorder()
         let compositeInner = makeCommand(label: "c", into: recorder)
         let composite = CompositeCommand(compositeInner)
