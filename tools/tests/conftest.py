@@ -101,6 +101,7 @@ def _preload_scripts() -> None:
     _preload("check-python-api.py", "check_python_api")
     _preload("check-typescript-api.py", "check_typescript_api")
     _preload("check-swift-subscript-chains.py", "check_swift_subscript_chains")
+    _preload("check-swift-forwarding-overrides.py", "check_swift_forwarding_overrides")
     _preload("check-rust-api-baseline.py", "check_rust_api_baseline")
 
 

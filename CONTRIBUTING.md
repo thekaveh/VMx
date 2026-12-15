@@ -142,7 +142,7 @@ Bind the lookup first, with `if let value = dict[key] { ... }` or
 `swift` workflow runs `python3 tools/check-swift-subscript-chains.py` (#1462).
 It fails on any `]?.`, also one split over two lines, in the root
 `Package.swift` and in the Swift files under `langs/swift`, `examples/swift`
-and `starters/swift-package`.
+and `starters/swift-package`. The `swift` workflow also runs `python3 tools/check-swift-forwarding-overrides.py` (#1933).
 
 ### 2.5 Rust
 
