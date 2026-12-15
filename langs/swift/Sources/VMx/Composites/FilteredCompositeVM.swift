@@ -84,7 +84,8 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
         predicate: @escaping (Child) -> Bool = { _ in true },
         areInIncreasingOrder: @escaping (Child, Child) -> Bool
     ) {
-        self.init(source, cursorPolicy: cursorPolicy, predicate: predicate, deferInitialRecompute: true)
+        self.init(
+            source, cursorPolicy: cursorPolicy, predicate: predicate, deferInitialRecompute: true)
         order = areInIncreasingOrder
         recompute()
     }
@@ -133,9 +134,10 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
     public func setCurrentResult(_ item: Child?) -> Result<Void, CompositeMembershipError> {
         guard !disposed else { return .success(()) }
         if let item, !visibleStorage.contains(where: { $0 === item }) {
-            return .failure(CompositeMembershipError(
-                memberName: item.name, compositeName: source.name, reason: .notVisible
-            ))
+            return .failure(
+                CompositeMembershipError(
+                    memberName: item.name, compositeName: source.name, reason: .notVisible
+                ))
         }
         if currentStorage === item { return .success(()) }
         currentStorage = item
@@ -153,7 +155,9 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
             setCurrent(nil)
             return
         }
-        guard let currentStorage, let index = visibleStorage.firstIndex(where: { $0 === currentStorage }) else {
+        guard let currentStorage,
+            let index = visibleStorage.firstIndex(where: { $0 === currentStorage })
+        else {
             setCurrent(visibleStorage[0])
             return
         }
@@ -174,7 +178,9 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
             setCurrent(nil)
             return
         }
-        guard let currentStorage, let index = visibleStorage.firstIndex(where: { $0 === currentStorage }) else {
+        guard let currentStorage,
+            let index = visibleStorage.firstIndex(where: { $0 === currentStorage })
+        else {
             setCurrent(visibleStorage[0])
             return
         }

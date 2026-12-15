@@ -1,3 +1,4 @@
+import Combine
 //
 // ScheduleOnce — a cancellable one-shot action on any Combine `Scheduler`.
 //
@@ -6,7 +7,6 @@
 // notification clock and `DelayedTask` both use it.
 //
 import Foundation
-import Combine
 
 /// Runs `action` once on `scheduler` after `delay` seconds, unless the
 /// returned token is cancelled first. A negative delay counts as zero.

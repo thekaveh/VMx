@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 private final class HydrationNode: HierarchicalVM<String, HydrationNode> {}
@@ -183,7 +184,7 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
             "reparent",
             "attach",
             "invalidate-children",
-            "invalidate-subtree"
+            "invalidate-subtree",
         ] {
             let hub = MessageHub()
             var messages: [any Message] = []
@@ -205,7 +206,8 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
                         if operation == "add" {
                             _ = parent.addChild(child)
                         } else if operation == "remove" {
-                            if case .failure(.invalidFactoryOutput) = parent.removeChild(child) {} else {
+                            if case .failure(.invalidFactoryOutput) = parent.removeChild(child) {
+                            } else {
                                 XCTFail("a reentrant removeChild reports invalidFactoryOutput")
                             }
                         } else if operation == "reparent" {

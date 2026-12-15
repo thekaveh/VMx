@@ -254,8 +254,9 @@ final class SearchableSourceReactivityConformanceTests: XCTestCase {
 
         itemsLock.withLock { items.append("two") }
         expectNoFurtherValue(from: sut, within: 0.2)
-        XCTAssertEqual(events.snapshots.count, 1,
-                       "SRCH-008: construction must not start a term debounce")
+        XCTAssertEqual(
+            events.snapshots.count, 1,
+            "SRCH-008: construction must not start a term debounce")
 
         sut.search()
         XCTAssertEqual(events.snapshots.count, 2)
@@ -267,13 +268,16 @@ final class SearchableSourceReactivityConformanceTests: XCTestCase {
         wait(for: [termValue], timeout: 1)
         termWatch.cancel()
         expectNoFurtherValue(from: sut, within: 0.2)
-        XCTAssertEqual(events.snapshots.count, 3,
-                       "SRCH-008: a new term emits once after its debounce window")
+        XCTAssertEqual(
+            events.snapshots.count, 3,
+            "SRCH-008: a new term emits once after its debounce window")
         XCTAssertEqual(events.snapshots.last, ["one", "two"])
         sut.dispose()
     }
 
-    private func expectNoFurtherValue(from sut: SearchableState<String>, within seconds: TimeInterval) {
+    private func expectNoFurtherValue(
+        from sut: SearchableState<String>, within seconds: TimeInterval
+    ) {
         let further = expectation(description: "no further filtered value")
         further.isInverted = true
         let watch = sut.filtered.dropFirst().sink { _ in further.fulfill() }

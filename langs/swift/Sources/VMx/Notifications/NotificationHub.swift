@@ -1,3 +1,4 @@
+import Combine
 //
 // NotificationHub.swift — async notification / confirmation hub.
 //
@@ -23,7 +24,6 @@
 //   - resolve(_:_:) is a no-op.
 //
 import Foundation
-import Combine
 
 private enum NotificationDeliveryContext {
     private static let depthKey = "org.vmx.notification-hub.delivery-depth"
@@ -125,7 +125,8 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
     // A LIST of continuations per notification: re-posting the same still-pending
     // instance attaches another awaiter rather than overwriting (and leaking) the
     // first continuation (double-post SHOULD, ADR-0020 §2.3).
-    private var waiters: [ObjectIdentifier: [CheckedContinuation<NotificationReaction, Never>]] = [:]
+    private var waiters: [ObjectIdentifier: [CheckedContinuation<NotificationReaction, Never>]] =
+        [:]
     private var disposed = false
     private let lock = NSRecursiveLock()
     private var pendingSequence: UInt64 = 0
@@ -289,11 +290,13 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
         // critical section that makes the delivery visible to the drainer, so the drainer
         // cannot release this edge before it is recorded (ADR-0172). A refused wait does
         // not block: the drainer delivers this snapshot in order.
-        let shouldWait = wantsWait && ThreadWaitGraph.shared.beginWait(
-            caller: caller,
-            owner: drainerThread,
-            resource: ObjectIdentifier(delivery)
-        )
+        let shouldWait =
+            wantsWait
+            && ThreadWaitGraph.shared.beginWait(
+                caller: caller,
+                owner: drainerThread,
+                resource: ObjectIdentifier(delivery)
+            )
         return (delivery, false, shouldWait)
     }
 

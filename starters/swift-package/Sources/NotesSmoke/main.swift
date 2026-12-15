@@ -34,13 +34,17 @@ func eventually(_ condition: () -> Bool) async -> Bool {
 let manifest = try String(contentsOfFile: "Package.swift", encoding: .utf8)
 let pin = manifest.range(of: #"exact: "[0-9]+\.[0-9]+\.[0-9]+""#, options: .regularExpression)
     .map { String(manifest[$0].dropFirst(8).dropLast()) }
-check(pin == VMxVersion.current, "VMx \(VMxVersion.current) equals the Package.swift pin \(pin ?? "-")")
+check(
+    pin == VMxVersion.current,
+    "VMx \(VMxVersion.current) equals the Package.swift pin \(pin ?? "-")")
 
 let store = InMemoryNoteStore()
-let app = try NotebookApp(store: store, seed: [
-    NoteModel(id: "1", title: "Groceries", body: "Milk, eggs"),
-    NoteModel(id: "2", title: "Ideas", body: "Write a starter"),
-])
+let app = try NotebookApp(
+    store: store,
+    seed: [
+        NoteModel(id: "1", title: "Groceries", body: "Milk, eggs"),
+        NoteModel(id: "2", title: "Ideas", body: "Write a starter"),
+    ])
 var changes: [String] = []
 let subscription = app.hub.messages
     .compactMap { $0 as? PropertyChangedMessage }

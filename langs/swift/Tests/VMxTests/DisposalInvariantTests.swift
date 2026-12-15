@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 private final class LockedCounter: @unchecked Sendable {
@@ -61,7 +62,8 @@ final class DisposalInvariantTests: XCTestCase {
             .compactMap { $0 as? ConstructionStatusChangedMessage }
             .sink { message in
                 if message.senderName == "child", message.status == .disposed,
-                   case .failure = parent.addResult(late) {
+                    case .failure = parent.addResult(late)
+                {
                     admissionFailed = true
                 }
             }

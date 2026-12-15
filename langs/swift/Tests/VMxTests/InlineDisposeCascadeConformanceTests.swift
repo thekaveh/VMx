@@ -19,6 +19,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// A child or member whose `_onDispose()` runs a test action.
@@ -326,7 +327,8 @@ final class InlineDisposeCascadeConformanceTests: XCTestCase {
             resumedInCascade, .success,
             "\(label): the call returned inside the cascade")
         XCTAssertNil(callError, "\(label): the superseded call raises nothing")
-        let transient: ConstructionStatus = operation == .construct
+        let transient: ConstructionStatus =
+            operation == .construct
             ? .constructing : .destructing
         XCTAssertEqual(
             recorder.statuses(of: "box"), [transient, .disposed],

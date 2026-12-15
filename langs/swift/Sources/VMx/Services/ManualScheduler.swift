@@ -1,3 +1,4 @@
+import Combine
 //
 // ManualScheduler / ManualDispatcher — deterministic, manually-pumped
 // scheduling primitives for threading conformance (THR-001..004).
@@ -19,7 +20,6 @@
 // Swift threading decision at ADR-0061 §2.7.
 //
 import Foundation
-import Combine
 
 /// A Combine `Scheduler` that buffers every scheduled action and runs it
 /// only when `flush()` is called. A `publisher.receive(on: manual)`
@@ -42,7 +42,8 @@ public final class ManualScheduler: Combine.Scheduler {
         /// conform to `SignedNumeric` + `Comparable` (Strideable) AND
         /// `SchedulerTimeIntervalConvertible` (Combine `Scheduler`).
         public struct Stride: SchedulerTimeIntervalConvertible,
-                              Comparable, SignedNumeric {
+            Comparable, SignedNumeric
+        {
 
             public var magnitudeValue: Int
 

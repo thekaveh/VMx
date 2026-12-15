@@ -10,6 +10,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 private enum ApprovalTestError: Error, Equatable {
@@ -87,7 +88,8 @@ private final class GatedPersister: @unchecked Sendable {
     }
 
     func persist(_ model: String) async throws {
-        let failure = await withCheckedContinuation { (continuation: CheckedContinuation<Error?, Never>) in
+        let failure = await withCheckedContinuation {
+            (continuation: CheckedContinuation<Error?, Never>) in
             lock.lock()
             models.append(model)
             parked.append(continuation)
@@ -320,8 +322,9 @@ final class FormApprovalAdmissionTests: XCTestCase {
         form.setModel("saved")
         let success = ApprovalRun(form, "successful approval")
         await fulfillment(of: [probe.arrivals(1)], timeout: hangGuard)
-        XCTAssertEqual(atEntry.events, ["1 change(s), canExecute false"],
-                       "admission notifies exactly once before the persister runs")
+        XCTAssertEqual(
+            atEntry.events, ["1 change(s), canExecute false"],
+            "admission notifies exactly once before the persister runs")
         XCTAssertFalse(form.approveCommand.canExecute())
         probe.release()
         await fulfillment(of: [success.finished], timeout: hangGuard)
@@ -360,7 +363,8 @@ final class FormApprovalAdmissionTests: XCTestCase {
         resetProbe.release()
         await fulfillment(of: [resetRun.finished], timeout: hangGuard)
         XCTAssertEqual(resetRun.error as? ApprovalTestError, ApprovalTestError.reset)
-        XCTAssertEqual(resetChanges.value, 2, "a failed reset settles with exactly one notification")
+        XCTAssertEqual(
+            resetChanges.value, 2, "a failed reset settles with exactly one notification")
         XCTAssertTrue(resetting.approveCommand.canExecute())
         XCTAssertEqual(resetting.snapshot, "initial")
 
@@ -393,7 +397,8 @@ final class FormApprovalAdmissionTests: XCTestCase {
         await fulfillment(of: [strictSettled], timeout: hangGuard)
         XCTAssertEqual(strictChanges.value, 3)
         XCTAssertEqual(strictProbe.calls, ["edited"], "the second execute() was refused")
-        XCTAssertFalse(strictForm.approveCommand.canExecute(), "a pristine strict form stays disabled")
+        XCTAssertFalse(
+            strictForm.approveCommand.canExecute(), "a pristine strict form stays disabled")
         strictForm.setModel("next")
         XCTAssertTrue(strictForm.approveCommand.canExecute())
     }
@@ -421,7 +426,8 @@ final class FormApprovalAdmissionTests: XCTestCase {
             log.append("canExecuteChanged, canExecute \(boxed.value.approveCommand.canExecute())")
         }.store(in: &cancellables)
         form.onApproved.sink { approved in
-            log.append("approved \(approved), canExecute \(boxed.value.approveCommand.canExecute())")
+            log.append(
+                "approved \(approved), canExecute \(boxed.value.approveCommand.canExecute())")
         }.store(in: &cancellables)
 
         let run = ApprovalRun(form, "approval")
@@ -432,14 +438,16 @@ final class FormApprovalAdmissionTests: XCTestCase {
         await fulfillment(of: [run.finished], timeout: hangGuard)
 
         XCTAssertNil(run.error)
-        XCTAssertEqual(log.events, [
-            "canExecuteChanged, canExecute false",  // admission
-            "errors set, canExecute false",         // the racing edit
-            "canExecuteChanged, canExecute false",  // its validity change
-            "errors cleared, canExecute true",      // settlement: errors
-            "canExecuteChanged, canExecute true",   // settlement: exactly one
-            "approved first, canExecute true",      // settlement: outcome
-        ])
+        XCTAssertEqual(
+            log.events,
+            [
+                "canExecuteChanged, canExecute false",  // admission
+                "errors set, canExecute false",  // the racing edit
+                "canExecuteChanged, canExecute false",  // its validity change
+                "errors cleared, canExecute true",  // settlement: errors
+                "canExecuteChanged, canExecute true",  // settlement: exactly one
+                "approved first, canExecute true",  // settlement: outcome
+            ])
         XCTAssertEqual(form.model, "reset:first")
         XCTAssertEqual(form.snapshot, "reset:first")
         XCTAssertTrue(form.isValid)
@@ -484,10 +492,12 @@ final class FormApprovalAdmissionTests: XCTestCase {
         probe.release()
         await fulfillment(of: [observerApproval], timeout: hangGuard)
 
-        XCTAssertEqual(observed.events, [
-            "approved first, canExecute true",
-            "observer approval returned",
-        ])
+        XCTAssertEqual(
+            observed.events,
+            [
+                "approved first, canExecute true",
+                "observer approval returned",
+            ])
         XCTAssertEqual(form.model, "reset:reset:first")
         XCTAssertEqual(form.snapshot, "reset:reset:first")
     }
@@ -504,7 +514,8 @@ final class FormApprovalAdmissionTests: XCTestCase {
         let boxed = UncheckedSendableBox(form)
         let failures = ApprovalEventLog()
         let fromObserver = ApprovalOneShot()
-        let observerApproval = XCTestExpectation(description: "approveErrors observer approval finished")
+        let observerApproval = XCTestExpectation(
+            description: "approveErrors observer approval finished")
         form.approveErrors.sink { error in
             let state = boxed.value
             failures.append(
@@ -531,10 +542,12 @@ final class FormApprovalAdmissionTests: XCTestCase {
         XCTAssertEqual(probe.calls, ["first", "first"], "the observer's approval was admitted")
         probe.release()
         await fulfillment(of: [observerApproval], timeout: hangGuard)
-        XCTAssertEqual(failures.events, [
-            "persist: model first, snapshot initial, 0 error(s), canExecute true",
-            "observer approval returned",
-        ])
+        XCTAssertEqual(
+            failures.events,
+            [
+                "persist: model first, snapshot initial, 0 error(s), canExecute true",
+                "observer approval returned",
+            ])
         XCTAssertEqual(form.snapshot, "first")
 
         // Awaitable path: only the awaiter observes the failure, and its retry is admitted.
@@ -565,7 +578,8 @@ final class FormApprovalAdmissionTests: XCTestCase {
         await fulfillment(of: [retried], timeout: hangGuard)
 
         XCTAssertEqual(retryLog.events, ["caught persist, canExecute true", "retry returned"])
-        XCTAssertEqual(failures.events.count, 2, "the awaited failure is not emitted on approveErrors")
+        XCTAssertEqual(
+            failures.events.count, 2, "the awaited failure is not emitted on approveErrors")
         XCTAssertEqual(form.snapshot, "second")
         XCTAssertFalse(form.isDirty)
     }
@@ -682,7 +696,8 @@ final class FormApprovalAdmissionTests: XCTestCase {
         await fulfillment(of: [afterDisposal.finished], timeout: hangGuard)
         XCTAssertNil(afterDisposal.error)
         form.approveCommand.execute()
-        XCTAssertEqual(probe.calls, ["captured"], "a disposed form never invokes the persister again")
+        XCTAssertEqual(
+            probe.calls, ["captured"], "a disposed form never invokes the persister again")
 
         // Command path: a failure that lands after disposal is dropped.
         let commandProbe = GatedPersister()
@@ -728,13 +743,15 @@ final class FormApprovalAdmissionTests: XCTestCase {
         let run = ApprovalRun(form, "approval")
         await fulfillment(of: [probe.arrivals(1)], timeout: hangGuard)
         XCTAssertTrue(form.isApproving, "FORM-051: true while the persister is blocked")
-        XCTAssertEqual(notified.events, ["true"], "FORM-051: admission notifies while the mark is set")
+        XCTAssertEqual(
+            notified.events, ["true"], "FORM-051: admission notifies while the mark is set")
 
         probe.release()
         await fulfillment(of: [run.finished], timeout: hangGuard)
         XCTAssertNil(run.error)
         XCTAssertFalse(form.isApproving, "FORM-051: false after settlement")
-        XCTAssertEqual(notified.events, ["true", "false"], "FORM-051: settlement notifies once more")
+        XCTAssertEqual(
+            notified.events, ["true", "false"], "FORM-051: settlement notifies once more")
 
         form.dispose()
         XCTAssertFalse(form.isApproving, "FORM-051: false after dispose")
@@ -779,7 +796,8 @@ final class FormApprovalAdmissionTests: XCTestCase {
         let saved = try await form.tryApproveAsync()
         XCTAssertTrue(saved, "FORM-052: a committed save returns true")
         XCTAssertEqual(persisted.events, ["saved"])
-        XCTAssertEqual(approved.events, ["saved"], "FORM-052: onApproved delivered the persisted model")
+        XCTAssertEqual(
+            approved.events, ["saved"], "FORM-052: onApproved delivered the persisted model")
         XCTAssertEqual(form.snapshot, "saved")
         XCTAssertFalse(form.isDirty)
     }
@@ -846,7 +864,9 @@ final class FormApprovalAdmissionTests: XCTestCase {
             let saved = try await form.tryApproveAsync()
             XCTFail("FORM-052: a failed persist throws, but returned \(saved)")
         } catch {
-            XCTAssertEqual(error as? ApprovalTestError, .persist, "FORM-052: the persister's error is rethrown")
+            XCTAssertEqual(
+                error as? ApprovalTestError, .persist, "FORM-052: the persister's error is rethrown"
+            )
         }
         XCTAssertEqual(form.snapshot, "initial", "FORM-052: nothing is committed")
         XCTAssertFalse(form.isApproving, "FORM-052: the failed approval settled")
@@ -872,7 +892,8 @@ final class FormApprovalAdmissionTests: XCTestCase {
         await fulfillment(of: [run.finished], timeout: hangGuard)
         XCTAssertNil(run.error)
         XCTAssertEqual(run.result, false, "FORM-052: a superseded commit is not applied")
-        XCTAssertEqual(approved.events, ["first"], "FORM-052: the approval still publishes onApproved")
+        XCTAssertEqual(
+            approved.events, ["first"], "FORM-052: the approval still publishes onApproved")
         XCTAssertEqual(form.model, "reset")
         XCTAssertEqual(form.snapshot, "reset")
     }

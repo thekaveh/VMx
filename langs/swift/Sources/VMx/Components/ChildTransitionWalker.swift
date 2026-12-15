@@ -397,10 +397,15 @@ final class ChildTransitionWalker {
                 return true
             }
             if status != target && status != transient
-                && !joined.contains(ObjectIdentifier(child)) {
+                && !joined.contains(ObjectIdentifier(child))
+            {
                 beforeStart(child)
                 do {
-                    if target == .constructed { try child.construct() } else { try child.destruct() }
+                    if target == .constructed {
+                        try child.construct()
+                    } else {
+                        try child.destruct()
+                    }
                 } catch let error as StatusTransitionError {
                     // Another thread started the same transition after the
                     // status read: join it instead (ADR-0218 rule 6).
@@ -419,9 +424,12 @@ final class ChildTransitionWalker {
                 }
                 // Register under `lock` so a settle racing in from another
                 // thread observes `waiting` before it resumes the walk.
-                if let id = child._awaitSettle(from: transient, { [self] in
-                    self.childSettled(child)
-                }) {
+                if let id = child._awaitSettle(
+                    from: transient,
+                    { [self] in
+                        self.childSettled(child)
+                    })
+                {
                     waiting = (child, id)
                     lock.unlock()
                     return true

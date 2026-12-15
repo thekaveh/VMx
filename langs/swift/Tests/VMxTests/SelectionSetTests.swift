@@ -1,10 +1,11 @@
+import Combine
 //
 // SelectionSetTests.swift — COL-095..COL-097.
 //
 // See spec/21-collections.md §11, spec/12-conformance.md and ADR-0324.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class SelectionSetTests: XCTestCase {

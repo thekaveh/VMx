@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 /// A presenter that keeps the open modals, the shape of a host modal stack.
@@ -40,7 +41,8 @@ final class ModalDismissalSignalTests: XCTestCase {
         XCTAssertEqual(deliveries, ["accepted"])
         XCTAssertEqual(dismissedDuringDelivery, [true])
         XCTAssertEqual(resultsDuringDelivery, ["accepted"])
-        XCTAssertTrue(presenter.openModals.isEmpty, "the presenter drops the modal before dismiss returns")
+        XCTAssertTrue(
+            presenter.openModals.isEmpty, "the presenter drops the modal before dismiss returns")
     }
 
     /// DIA-014 — The signal completes after its one result, and a later Dismiss or Dispose delivers nothing.

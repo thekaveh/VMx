@@ -14,11 +14,15 @@ public struct ComponentVMOfBuilder<Model> {
     public init() {}
 
     public func name(_ value: String) -> ComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.core.name = value; return copy
+        var copy = self
+        copy.state.core.name = value
+        return copy
     }
 
     public func hint(_ value: String) -> ComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.core.hint = value; return copy
+        var copy = self
+        copy.state.core.hint = value
+        return copy
     }
 
     public func model(_ value: Model) -> ComponentVMOfBuilder<Model> {
@@ -37,45 +41,61 @@ public struct ComponentVMOfBuilder<Model> {
     }
 
     func _optionHub(_ hub: MessageHubProtocol) -> ComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.core.hub = hub; return copy
+        var copy = self
+        copy.state.core.hub = hub
+        return copy
     }
 
     func _optionDispatcher(_ dispatcher: Dispatcher) -> ComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.core.dispatcher = dispatcher; return copy
+        var copy = self
+        copy.state.core.dispatcher = dispatcher
+        return copy
     }
 
     public func modeledHinter(
         _ fn: @escaping (Model) -> String
     ) -> ComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.modeledHinter = fn; return copy
+        var copy = self
+        copy.state.modeledHinter = fn
+        return copy
     }
 
     public func modelEquals(
         _ fn: @escaping (Model, Model) -> Bool
     ) -> ComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.modelEquals = fn; return copy
+        var copy = self
+        copy.state.modelEquals = fn
+        return copy
     }
 
     public func onModelChanged(
         _ cb: @escaping (Model) -> Void
     ) -> ComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.onModelChanged = cb; return copy
+        var copy = self
+        copy.state.onModelChanged = cb
+        return copy
     }
 
     public func onConstruct(
         _ cb: @escaping () throws -> Void
     ) -> ComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.onConstruct = cb; return copy
+        var copy = self
+        copy.state.onConstruct = cb
+        return copy
     }
 
     public func onDestruct(
         _ cb: @escaping () throws -> Void
     ) -> ComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.onDestruct = cb; return copy
+        var copy = self
+        copy.state.onDestruct = cb
+        return copy
     }
 
     public func background(_ value: Bool) -> ComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.background = value; return copy
+        var copy = self
+        copy.state.background = value
+        return copy
     }
 
     public func withNullServices() -> ComponentVMOfBuilder<Model> {

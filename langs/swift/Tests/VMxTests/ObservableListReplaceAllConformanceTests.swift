@@ -1,6 +1,7 @@
 // ObservableListReplaceAllConformanceTests.swift — COL-040..047.
 import Combine
 import XCTest
+
 @testable import VMx
 
 private struct NonEquatableItem {}
@@ -95,10 +96,11 @@ final class ObservableListReplaceAllConformanceTests: XCTestCase {
     func testCol046ExceptionalBatchExit() {
         enum Failure: Error { case boom }
         let (sut, events) = observed([1])
-        XCTAssertThrowsError(try sut.withBatch {
-            sut.replaceAll([2, 3])
-            throw Failure.boom
-        })
+        XCTAssertThrowsError(
+            try sut.withBatch {
+                sut.replaceAll([2, 3])
+                throw Failure.boom
+            })
         XCTAssertEqual(events(), ["reset", "property:Count"])
         sut.replaceAll([4, 5])
         XCTAssertEqual(events(), ["reset", "property:Count", "reset"])

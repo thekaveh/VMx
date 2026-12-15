@@ -9,6 +9,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
+
 @testable import VMx
 
 /// A leaf whose next `status` read, once armed, destructs it and still
@@ -82,7 +83,9 @@ final class CompositeSelectionTests: XCTestCase {
 
     /// A Constructed composite holding the Constructed `vm`, armed so that it
     /// reaches Destructed after the next status read.
-    private func armedScenario() throws -> (CompositeVM<DestructAfterStatusRead>, DestructAfterStatusRead) {
+    private func armedScenario() throws -> (
+        CompositeVM<DestructAfterStatusRead>, DestructAfterStatusRead
+    ) {
         let vm = DestructAfterStatusRead("vm")
         let composite = try CompositeVM<DestructAfterStatusRead>.builder()
             .name("c")

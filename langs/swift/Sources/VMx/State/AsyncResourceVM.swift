@@ -234,8 +234,9 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     public func reset() {
         resourceLock.lock()
         guard !resourceDisposed,
-              status != .disposed,
-              currentState.status != .idle else {
+            status != .disposed,
+            currentState.status != .idle
+        else {
             resourceLock.unlock()
             return
         }
@@ -328,7 +329,8 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         // while `_onDispose` sets `resourceDisposed` only afterwards. Checking
         // both closes that window, so an intent from such an observer starts
         // no loader (ARES-011, ADR-0244).
-        let allowed = !resourceDisposed
+        let allowed =
+            !resourceDisposed
             && status != .disposed
             && admits(intent, from: currentState.status)
         guard allowed else {
@@ -441,7 +443,8 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
 
         replaced.map(cleanup)
         resourceLock.lock()
-        let shouldNotify = !resourceDisposed
+        let shouldNotify =
+            !resourceDisposed
             && operationID == committedID
             && operation == nil
         resourceLock.unlock()

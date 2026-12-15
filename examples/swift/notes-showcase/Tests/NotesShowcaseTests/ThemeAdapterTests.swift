@@ -1,6 +1,7 @@
-import XCTest
 import SwiftUI
 import VMx
+import XCTest
+
 @testable import NotesShowcase
 @testable import NotesShowcaseCore
 

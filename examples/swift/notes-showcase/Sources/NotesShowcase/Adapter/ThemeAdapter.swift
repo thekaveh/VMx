@@ -9,9 +9,9 @@
 // Mirrors the C# Avalonia ThemeAdapter (spec/proposals/2026-06-02-theme-vm-scenario.md §5).
 //
 import Combine
+import NotesShowcaseCore
 import SwiftUI
 import VMx
-import NotesShowcaseCore
 
 /// Combine → SwiftUI bridge that exposes `ThemeVM` state as SwiftUI `Color`
 /// tokens and a `fontScale` factor via `@Published` properties.
@@ -63,12 +63,12 @@ final class ThemeAdapter: ObservableObject {
         switch model.name {
         case "light":
             background = Color(hex: "#F7F9FC") ?? .white
-            pane       = Color(hex: "#FFFFFF") ?? .white
-            textDim    = Color(hex: "#5C6378") ?? .secondary
-        default: // dark + high-contrast-with-adjustment-off + system fallback
+            pane = Color(hex: "#FFFFFF") ?? .white
+            textDim = Color(hex: "#5C6378") ?? .secondary
+        default:  // dark + high-contrast-with-adjustment-off + system fallback
             background = Color(hex: "#0E1320") ?? .black
-            pane       = Color(hex: "#141B2D") ?? .black
-            textDim    = Color(hex: "#9AA3B8") ?? .gray
+            pane = Color(hex: "#141B2D") ?? .black
+            textDim = Color(hex: "#9AA3B8") ?? .gray
         }
     }
 }
@@ -79,7 +79,8 @@ extension Color {
     /// Creates a `Color` from a 6-digit hex string (with or without `#` prefix).
     /// Returns `nil` when the string cannot be parsed.
     init?(hex: String) {
-        let h = hex
+        let h =
+            hex
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         guard h.count == 6 else { return nil }
@@ -87,9 +88,9 @@ extension Color {
         guard Scanner(string: h).scanHexInt64(&rgb) else { return nil }
         self.init(
             .sRGB,
-            red:   Double((rgb >> 16) & 0xFF) / 255.0,
-            green: Double((rgb >>  8) & 0xFF) / 255.0,
-            blue:  Double( rgb        & 0xFF) / 255.0,
+            red: Double((rgb >> 16) & 0xFF) / 255.0,
+            green: Double((rgb >> 8) & 0xFF) / 255.0,
+            blue: Double(rgb & 0xFF) / 255.0,
             opacity: 1.0
         )
     }

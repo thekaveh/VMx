@@ -1,4 +1,5 @@
 import Foundation
+
 @testable import VMx
 
 /// A value shared with a worker thread, guarded by a lock.

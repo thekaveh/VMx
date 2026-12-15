@@ -1,3 +1,4 @@
+import Combine
 //
 // GroupVM<Child> — homogeneous peer-child container (no selection slot).
 //
@@ -5,7 +6,6 @@
 // lifecycle / batch updates (`batchUpdate()`, GRP-006).
 //
 import Foundation
-import Combine
 
 public struct GroupVMOptions<Child: ComponentVMBase> {
     public var name: String?
@@ -55,8 +55,8 @@ private final class GroupParent<Child: ComponentVMBase>: ParentVM, Transactional
 
     var supportsChildSelection: Bool { false }
     var currentChild: ComponentVMBase? { nil }
-    func selectChild(_ vm: ComponentVMBase) { /* no-op */ }
-    func deselectChild(_ vm: ComponentVMBase) { /* no-op */ }
+    func selectChild(_ vm: ComponentVMBase) { /* no-op */  }
+    func deselectChild(_ vm: ComponentVMBase) { /* no-op */  }
 
     var ownershipOwner: ComponentVMBase { group! }
     var ownershipOwnerParent: OwnershipParentVM? { group?._transferOwnershipParent }
@@ -77,7 +77,8 @@ private final class GroupParent<Child: ComponentVMBase>: ParentVM, Transactional
 }
 
 open class GroupVM<Child: ComponentVMBase>:
-    ComponentVMBase, _Batchable, VMCollection, ObservableMembershipSource {
+    ComponentVMBase, _Batchable, VMCollection, ObservableMembershipSource
+{
     private var children: [Child] = []
     /// The membership unit: the transaction, the deferred batch `Reset`, the
     /// member identity index (#2503) and the attach bodies (ContainerSupport.swift).
@@ -190,9 +191,11 @@ open class GroupVM<Child: ComponentVMBase>:
         do {
             detached = try membershipGate.withLock {
                 let identity = vm._ownershipIdentity
-                guard let index = children.firstIndex(where: {
-                    $0._ownershipIdentity === identity
-                }) else {
+                guard
+                    let index = children.firstIndex(where: {
+                        $0._ownershipIdentity === identity
+                    })
+                else {
                     throw ContainerOwnershipError.inconsistentParent
                 }
                 let removed = children.remove(at: index)
@@ -339,7 +342,8 @@ open class GroupVM<Child: ComponentVMBase>:
         defer { endMembershipTransaction() }
         let childCount = membershipGate.withLock { children.count }
         guard index >= 0 && index < childCount else {
-            return .failure(.attachmentFailed(VMCollectionIndexError(index: index, count: childCount)))
+            return .failure(
+                .attachmentFailed(VMCollectionIndexError(index: index, count: childCount)))
         }
         let child: Child = membershipGate.withLock {
             let removed = children.remove(at: index)
@@ -388,7 +392,8 @@ open class GroupVM<Child: ComponentVMBase>:
                 return index
             },
             undoLocked: { member in
-                if let attached = children.firstIndex(where: { $0 === member }), let old = replaced {
+                if let attached = children.firstIndex(where: { $0 === member }), let old = replaced
+                {
                     membership.indexRemove(children[attached])
                     children[attached] = old
                     membership.indexAdd(old)
@@ -509,17 +514,17 @@ open class GroupVM<Child: ComponentVMBase>:
         ContainerSupport.finishLateStart(child, record, in: self, starts: lateStarts)
     }
 
-#if DEBUG
-    /// Test-only seam: runs at each `LateChildStage` of this container's
-    /// late-child start records. Production code never sets it.
-    var lateChildProbeForTesting: ((ComponentVMBase, LateChildStage) -> Void)? {
-        get { lateStarts.probeForTesting }
-        set { lateStarts.probeForTesting = newValue }
-    }
+    #if DEBUG
+        /// Test-only seam: runs at each `LateChildStage` of this container's
+        /// late-child start records. Production code never sets it.
+        var lateChildProbeForTesting: ((ComponentVMBase, LateChildStage) -> Void)? {
+            get { lateStarts.probeForTesting }
+            set { lateStarts.probeForTesting = newValue }
+        }
 
-    /// Test-only: the start records the current construct walk holds.
-    var lateStartRecordCountForTesting: Int { lateStarts.recordCountForTesting }
-#endif
+        /// Test-only: the start records the current construct walk holds.
+        var lateStartRecordCountForTesting: Int { lateStarts.recordCountForTesting }
+    #endif
 
     open override func _onConstruct() throws {
         try super._onConstruct()
@@ -636,7 +641,8 @@ open class GroupVM<Child: ComponentVMBase>:
                         return true
                     }
                     if let owner = membership.owner,
-                       let completion = membership.completion {
+                        let completion = membership.completion
+                    {
                         // The owner already waits on this thread (#703): record
                         // the terminal intent; `endMembershipTransaction` disposes.
                         guard membership.registerMembershipWaitLocked(owner: owner) else {

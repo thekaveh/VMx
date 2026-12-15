@@ -12,6 +12,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class DictionaryKeyViewsReadOnlyTests: XCTestCase {
@@ -66,11 +67,13 @@ final class DictionaryKeyViewsReadOnlyTests: XCTestCase {
         sut.delete("a", 1)
         sut.clear()
 
-        XCTAssertEqual(events, [
-            "add:a:0", "prop:Count",
-            "add:b:1", "prop:Count",
-            "remove:a:0", "prop:Count",
-            "reset", "prop:Count",
-        ])
+        XCTAssertEqual(
+            events,
+            [
+                "add:a:0", "prop:Count",
+                "add:b:1", "prop:Count",
+                "remove:a:0", "prop:Count",
+                "reset", "prop:Count",
+            ])
     }
 }

@@ -1,3 +1,4 @@
+import Combine
 //
 // PropertyChanged conformance tests.
 //
@@ -7,7 +8,7 @@
 // setting it to an equal value publishes none.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 private struct Item: Equatable {
@@ -24,7 +25,7 @@ final class PropertyChangedTests: XCTestCase {
             .name("vm1")
             .model(initial)
             .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
-            .build()   // Equatable overload — defaults modelEquals to ==
+            .build()  // Equatable overload — defaults modelEquals to ==
     }
 
     // MARK: - tests
@@ -32,7 +33,7 @@ final class PropertyChangedTests: XCTestCase {
     /// PROP-001 — Setting model to a different value publishes exactly one PropertyChangedMessage for "model".
     func testProp001DifferentValuePublishesExactlyOne() throws {
         let hub = MessageHub()
-        let vm  = try makeVM(hub: hub, initial: Item(id: 1, label: "Alice"))
+        let vm = try makeVM(hub: hub, initial: Item(id: 1, label: "Alice"))
 
         var modelMsgs: [PropertyChangedMessage] = []
         let cancel = hub.messages
@@ -42,16 +43,17 @@ final class PropertyChangedTests: XCTestCase {
 
         vm.model = Item(id: 2, label: "Bob")
 
-        XCTAssertEqual(modelMsgs.count, 1,
-                       "exactly one PropertyChangedMessage for 'model' must be emitted")
+        XCTAssertEqual(
+            modelMsgs.count, 1,
+            "exactly one PropertyChangedMessage for 'model' must be emitted")
         cancel.cancel()
     }
 
     /// PROP-002 — Setting model to the same value publishes zero PropertyChangedMessages.
     func testProp002SameValuePublishesNothing() throws {
-        let hub     = MessageHub()
+        let hub = MessageHub()
         let initial = Item(id: 1, label: "Alice")
-        let vm      = try makeVM(hub: hub, initial: initial)
+        let vm = try makeVM(hub: hub, initial: initial)
 
         // Catalog: zero PropertyChangedMessage emissions of ANY name.
         var modelMsgs: [PropertyChangedMessage] = []
@@ -59,17 +61,18 @@ final class PropertyChangedTests: XCTestCase {
             .compactMap { $0 as? PropertyChangedMessage }
             .sink { modelMsgs.append($0) }
 
-        vm.model = initial   // equal value — modelEquals(==) returns true → no emit
+        vm.model = initial  // equal value — modelEquals(==) returns true → no emit
 
-        XCTAssertEqual(modelMsgs.count, 0,
-                       "equal value must not publish any PropertyChangedMessage")
+        XCTAssertEqual(
+            modelMsgs.count, 0,
+            "equal value must not publish any PropertyChangedMessage")
         cancel.cancel()
     }
 
     /// PROP-003 — message.sender is identity-equal (===) to the emitting VM instance.
     func testProp003SenderIdentityEqualsVM() throws {
         let hub = MessageHub()
-        let vm  = try makeVM(hub: hub, initial: Item(id: 1, label: "Alice"))
+        let vm = try makeVM(hub: hub, initial: Item(id: 1, label: "Alice"))
 
         var captured: AnyObject?
         let cancel = hub.messages
@@ -79,15 +82,16 @@ final class PropertyChangedTests: XCTestCase {
 
         vm.model = Item(id: 2, label: "Bob")
 
-        XCTAssertTrue(captured === vm,
-                      "sender must be the same object as the emitting VM (identity equality)")
+        XCTAssertTrue(
+            captured === vm,
+            "sender must be the same object as the emitting VM (identity equality)")
         cancel.cancel()
     }
 
     /// PROP-004 — propertyName equals "model" (camelCase per ADR-0006) and senderName equals vm.name.
     func testProp004PropertyNameAndSenderName() throws {
         let hub = MessageHub()
-        let vm  = try makeVM(hub: hub, initial: Item(id: 1, label: "Alice"))
+        let vm = try makeVM(hub: hub, initial: Item(id: 1, label: "Alice"))
 
         var propertyName: String?
         var senderName: String?
@@ -96,15 +100,17 @@ final class PropertyChangedTests: XCTestCase {
             .filter { $0.propertyName == "model" }
             .sink {
                 propertyName = $0.propertyName
-                senderName   = $0.senderName
+                senderName = $0.senderName
             }
 
         vm.model = Item(id: 2, label: "Bob")
 
-        XCTAssertEqual(propertyName, "model",
-                       "propertyName must be \"model\" (camelCase)")
-        XCTAssertEqual(senderName, "vm1",
-                       "senderName must equal the VM's name")
+        XCTAssertEqual(
+            propertyName, "model",
+            "propertyName must be \"model\" (camelCase)")
+        XCTAssertEqual(
+            senderName, "vm1",
+            "senderName must equal the VM's name")
         cancel.cancel()
     }
 
@@ -118,7 +124,7 @@ final class PropertyChangedTests: XCTestCase {
         var seen: [String] = []
         let cancel = hub.whenPropertyChanged(vm, "model").sink { seen.append($0.propertyName) }
 
-        vm.model = Item(id: 2, label: "b")     // vm → PropertyChanged("model")
+        vm.model = Item(id: 2, label: "b")  // vm → PropertyChanged("model")
         other.model = Item(id: 3, label: "c")  // other → must NOT match vm's filter
 
         XCTAssertEqual(seen, ["model"])
@@ -167,7 +173,9 @@ final class PropertyChangedTests: XCTestCase {
         let sender = NSObject()
 
         var seen: [String] = []
-        let cancel = hub.whenPropertyChanged(sender, "foo", "bar").sink { seen.append($0.propertyName) }
+        let cancel = hub.whenPropertyChanged(sender, "foo", "bar").sink {
+            seen.append($0.propertyName)
+        }
         XCTAssertEqual(hub.subscriptions, 1)
 
         hub.send(PropertyChangedMessage(sender: sender, senderName: "S", propertyName: "foo"))
@@ -185,7 +193,8 @@ final class PropertyChangedTests: XCTestCase {
         let vm = try makeVM(hub: hub, initial: Item(id: 1, label: "a"))
 
         var labels: [String] = []
-        let cancel = hub
+        let cancel =
+            hub
             .propertyValueChangedMessagesFor(vm, "model", getter: { vm.model.label })
             .sink { labels.append($0) }
 
@@ -204,16 +213,28 @@ final class PropertyChangedTests: XCTestCase {
         let sender = NSObject()
         var count = 0
         let helpers: [(String, AnyPublisher<Void, Never>)] = [
-            ("values", hub.propertyValueChangedMessagesFor(sender, "count", getter: { count })
-                .map { _ in () }.eraseToAnyPublisher()),
-            ("one-name", hub.whenPropertyChanged(sender, "count")
-                .map { _ in () }.eraseToAnyPublisher()),
-            ("many-names", hub.whenPropertyChanged(sender, "count", "other")
-                .map { _ in () }.eraseToAnyPublisher()),
+            (
+                "values",
+                hub.propertyValueChangedMessagesFor(sender, "count", getter: { count })
+                    .map { _ in () }.eraseToAnyPublisher()
+            ),
+            (
+                "one-name",
+                hub.whenPropertyChanged(sender, "count")
+                    .map { _ in () }.eraseToAnyPublisher()
+            ),
+            (
+                "many-names",
+                hub.whenPropertyChanged(sender, "count", "other")
+                    .map { _ in () }.eraseToAnyPublisher()
+            ),
         ]
-        XCTAssertTrue(failureType(of: hub.propertyValueChangedMessagesFor(sender, "count", getter: { count })) == Never.self)
+        XCTAssertTrue(
+            failureType(of: hub.propertyValueChangedMessagesFor(sender, "count", getter: { count }))
+                == Never.self)
         XCTAssertTrue(failureType(of: hub.whenPropertyChanged(sender, "count")) == Never.self)
-        XCTAssertTrue(failureType(of: hub.whenPropertyChanged(sender, "count", "other")) == Never.self)
+        XCTAssertTrue(
+            failureType(of: hub.whenPropertyChanged(sender, "count", "other")) == Never.self)
 
         for (name, helper) in helpers {
             var first = 0
@@ -222,7 +243,8 @@ final class PropertyChangedTests: XCTestCase {
             let b = helper.sink { second += 1 }
             for value in [1, 2] {
                 count = value
-                hub.send(PropertyChangedMessage(sender: sender, senderName: "S", propertyName: "count"))
+                hub.send(
+                    PropertyChangedMessage(sender: sender, senderName: "S", propertyName: "count"))
             }
             XCTAssertEqual(first, 2, name)
             XCTAssertEqual(second, 2, name)

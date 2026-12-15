@@ -1,3 +1,4 @@
+import Combine
 //
 // RelayCore — the state that `RelayCommand` and `RelayCommandOf<T>` share (#1932).
 //
@@ -9,7 +10,6 @@
 // - `dispose()` is idempotent and notifies once, then completes the stream.
 //
 import Foundation
-import Combine
 
 final class RelayCore<Parameter> {
     private let task: ((Parameter) -> Void)?

@@ -1,3 +1,4 @@
+import Combine
 //
 // ModeledCrudCommands — Create / UpdateCurrent / DeleteCurrent helper.
 //
@@ -8,7 +9,6 @@
 // is parameterised only on VM (the view-model type).
 //
 import Foundation
-import Combine
 
 /// Packages the three canonical CRUD commands — `createNewCommand`,
 /// `updateCurrentCommand`, `deleteCurrentCommand` — over a "currently
@@ -77,12 +77,14 @@ public final class ModeledCrudCommands<VM: AnyObject> {
         }
 
         createNewCommand = create
-        updateCurrentCommand = confirmUpdate.map { gate in
-            ConfirmationDecoratorCommand(update, confirm: bind(gate))
-        } ?? update
-        deleteCurrentCommand = confirmDelete.map { gate in
-            ConfirmationDecoratorCommand(remove, confirm: bind(gate))
-        } ?? remove
+        updateCurrentCommand =
+            confirmUpdate.map { gate in
+                ConfirmationDecoratorCommand(update, confirm: bind(gate))
+            } ?? update
+        deleteCurrentCommand =
+            confirmDelete.map { gate in
+                ConfirmationDecoratorCommand(remove, confirm: bind(gate))
+            } ?? remove
     }
 
     /// Dispose the inner RelayCommands and any confirmation wrappers. Idempotent.

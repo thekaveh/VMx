@@ -1,3 +1,4 @@
+import Combine
 //
 // HierarchicalVM capability composition conformance tests — HIER-012, HIER-013, HIER-014.
 //
@@ -13,7 +14,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 // ── Shared test model ────────────────────────────────────────────────────────
@@ -99,18 +100,21 @@ final class HierarchicalCompositionTests: XCTestCase {
         let hub = MessageHub()
         let childLeaf = ExpandableHierNode(children: [], initiallyExpanded: true, hub: hub)
         let root = ExpandableHierNode(children: [childLeaf], initiallyExpanded: false, hub: hub)
-        _ = root.children // force materialization so parent back-pointer is wired
+        _ = root.children  // force materialization so parent back-pointer is wired
 
         // Collapsed root: walkExpanded yields only root; child is pruned.
         let walkedCollapsed = try walkExpanded(root)
-        XCTAssertEqual(walkedCollapsed.count, 1,
+        XCTAssertEqual(
+            walkedCollapsed.count, 1,
             "Collapsed root must yield only itself")
-        XCTAssertTrue(walkedCollapsed[0] === root,
+        XCTAssertTrue(
+            walkedCollapsed[0] === root,
             "The single yielded node must be root")
 
         root.expand()
         let walkedExpanded = try walkExpanded(root)
-        XCTAssertEqual(walkedExpanded.count, 2,
+        XCTAssertEqual(
+            walkedExpanded.count, 2,
             "After expand(), root + childLeaf must be yielded")
     }
 
@@ -154,12 +158,14 @@ final class HierarchicalCompositionTests: XCTestCase {
         search.filtered.sink { result = $0 }.store(in: &bag)
 
         search.searchTerm = "an"
-        search.search() // force immediate recompute, bypassing debounce
+        search.search()  // force immediate recompute, bypassing debounce
 
         XCTAssertEqual(result.map { $0.model.value }, ["pecan", "banana", "mango"])
-        XCTAssertFalse(result.contains { $0 === bandana },
+        XCTAssertFalse(
+            result.contains { $0 === bandana },
             "Un-materialized lazy child must not be included")
-        XCTAssertEqual(lazyFactoryCalls, 0,
+        XCTAssertEqual(
+            lazyFactoryCalls, 0,
             "Searching must not materialize cherry's lazy children")
 
         // Non-vacuity: the walk reaches the collapsed node, and its lazy child
@@ -169,7 +175,8 @@ final class HierarchicalCompositionTests: XCTestCase {
         XCTAssertTrue(try walk(root).contains { $0 === bandana })
         XCTAssertEqual(lazyFactoryCalls, 1)
         search.search()
-        XCTAssertEqual(result.map { $0.model.value }, ["pecan", "banana", "mango"],
+        XCTAssertEqual(
+            result.map { $0.model.value }, ["pecan", "banana", "mango"],
             "A collapsed boundary still hides the lazy child")
 
         search.dispose()
@@ -217,13 +224,16 @@ final class HierarchicalCompositionTests: XCTestCase {
 
         // Create: createNewCommand adds a child and sets current.
         crud.createNewCommand.execute()
-        XCTAssertEqual(root.children.count, 1,
+        XCTAssertEqual(
+            root.children.count, 1,
             "createNewCommand must append a child to root")
-        XCTAssertNotNil(currentHolder.value,
+        XCTAssertNotNil(
+            currentHolder.value,
             "current must be set after createNewCommand")
         let created = try XCTUnwrap(currentHolder.value)
         XCTAssertTrue(root.children[0] === created)
-        XCTAssertEqual(treeMsgs.map(\.change), [.added],
+        XCTAssertEqual(
+            treeMsgs.map(\.change), [.added],
             "createNewCommand must publish one TreeStructureChangedMessage(.added)")
         XCTAssertTrue(treeMsgs.first?.sender === root)
         XCTAssertTrue(treeMsgs.first?.affected === created)
@@ -231,11 +241,14 @@ final class HierarchicalCompositionTests: XCTestCase {
 
         // Delete: deleteCurrentCommand removes current child and clears selection.
         crud.deleteCurrentCommand.execute()
-        XCTAssertEqual(root.children.count, 0,
+        XCTAssertEqual(
+            root.children.count, 0,
             "deleteCurrentCommand must remove the child from root")
-        XCTAssertNil(currentHolder.value,
+        XCTAssertNil(
+            currentHolder.value,
             "current must be cleared after deleteCurrentCommand")
-        XCTAssertEqual(treeMsgs.map(\.change), [.removed],
+        XCTAssertEqual(
+            treeMsgs.map(\.change), [.removed],
             "deleteCurrentCommand must publish one TreeStructureChangedMessage(.removed)")
         XCTAssertTrue(treeMsgs.first?.sender === root)
         XCTAssertTrue(treeMsgs.first?.affected === created)

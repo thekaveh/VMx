@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import VMx
 
 private struct InvalidationModel {
@@ -88,8 +89,9 @@ final class HierarchicalInvalidationTests: XCTestCase {
         let reloadedChild = root.children[0]
         let secondGrandchild = reloadedChild.children[0]
 
-        XCTAssertEqual(rootCalls, 2,
-                       "HIER-021: the root's cached child list is dropped, so its factory runs again")
+        XCTAssertEqual(
+            rootCalls, 2,
+            "HIER-021: the root's cached child list is dropped, so its factory runs again")
         XCTAssertEqual(grandchildCalls, 2)
         XCTAssertFalse(secondGrandchild === firstGrandchild)
     }

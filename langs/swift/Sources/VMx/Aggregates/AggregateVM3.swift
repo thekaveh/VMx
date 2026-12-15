@@ -38,21 +38,25 @@ open class AggregateVM3<
 
     open override func _onConstruct() throws {
         try aggregateParent.withTransaction {
-        try super._onConstruct()
-        let c1 = factory1()
-        let c2 = factory2()
-        let c3 = factory3()
-        let previous: [ComponentVMBase?] = [component1, component2, component3]
-        guard try replaceAggregateSlots(parent: aggregateParent, previous: previous, next: [c1, c2, c3], assign: {
-            component1 = c1
-            component2 = c2
-            component3 = c3
-        }) else { return }
-        _notifyPropertyChanged("component1")
-        _notifyPropertyChanged("component2")
-        _notifyPropertyChanged("component3")
-        // Background components defer Constructed until each is (spec/02 §6).
-        try _transitionContainerChildren([c1, c2, c3] as [ComponentVMBase], construct: true)
+            try super._onConstruct()
+            let c1 = factory1()
+            let c2 = factory2()
+            let c3 = factory3()
+            let previous: [ComponentVMBase?] = [component1, component2, component3]
+            guard
+                try replaceAggregateSlots(
+                    parent: aggregateParent, previous: previous, next: [c1, c2, c3],
+                    assign: {
+                        component1 = c1
+                        component2 = c2
+                        component3 = c3
+                    })
+            else { return }
+            _notifyPropertyChanged("component1")
+            _notifyPropertyChanged("component2")
+            _notifyPropertyChanged("component3")
+            // Background components defer Constructed until each is (spec/02 §6).
+            try _transitionContainerChildren([c1, c2, c3] as [ComponentVMBase], construct: true)
         }
     }
 

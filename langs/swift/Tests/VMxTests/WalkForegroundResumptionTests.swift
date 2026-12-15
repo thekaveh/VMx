@@ -11,6 +11,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class WalkForegroundResumptionTests: XCTestCase {
@@ -131,7 +132,8 @@ final class WalkForegroundResumptionTests: XCTestCase {
             if let status = message as? ConstructionStatusChangedMessage {
                 log.append("\(status.senderName):\(status.status)")
             } else if let change = message as? PropertyChangedMessage,
-                      change.propertyName == "isCurrent" || change.propertyName == "current" {
+                change.propertyName == "isCurrent" || change.propertyName == "current"
+            {
                 log.append("\(change.senderName).\(change.propertyName)")
             }
         }
@@ -139,7 +141,8 @@ final class WalkForegroundResumptionTests: XCTestCase {
         // starts them.
         try composite.addResult(b).get()
         try composite.addResult(x).get()
-        return Fixture(d1: d1, d2: d2, log: log, x: x, composite: composite, subscription: subscription)
+        return Fixture(
+            d1: d1, d2: d2, log: log, x: x, composite: composite, subscription: subscription)
     }
 
     /// Waits until the composite reaches `status` and the D1 foreground
@@ -176,7 +179,8 @@ final class WalkForegroundResumptionTests: XCTestCase {
         XCTAssertTrue(f.composite.current === f.x)
         let constructLog = f.log.all
         for entry in Self.constructEntries {
-            XCTAssertTrue(constructLog.contains("\(entry)@d1-fg"), "\(entry) on d1: \(constructLog)")
+            XCTAssertTrue(
+                constructLog.contains("\(entry)@d1-fg"), "\(entry) on d1: \(constructLog)")
         }
         XCTAssertTrue(constructLog.contains("b:constructed@d2-fg"), "\(constructLog)")
 
@@ -216,7 +220,8 @@ final class WalkForegroundResumptionTests: XCTestCase {
         XCTAssertTrue(waitForCommit(f, .constructed))
         let constructLog = f.log.all
         for entry in Self.constructEntries {
-            XCTAssertTrue(constructLog.contains("\(entry)@d1-fg"), "\(entry) on d1: \(constructLog)")
+            XCTAssertTrue(
+                constructLog.contains("\(entry)@d1-fg"), "\(entry) on d1: \(constructLog)")
         }
 
         holdCallerUntilTheWalkEnds("c.onDestruct@d1-fg")

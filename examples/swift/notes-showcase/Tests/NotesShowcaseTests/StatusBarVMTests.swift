@@ -1,3 +1,5 @@
+import Combine
+import VMx
 //
 // StatusBarVMTests — scenario tests for StatusBarVM.
 //
@@ -9,8 +11,7 @@
 // wiring without importing SwiftUI into the test target.
 //
 import XCTest
-import Combine
-import VMx
+
 @testable import NotesShowcaseCore
 
 // MARK: - StatusBarVMTests
@@ -65,7 +66,8 @@ final class StatusBarVMTests: XCTestCase {
         try notebooks.construct()
         try form.construct()
         try bar.construct()
-        return Fixture(hub: hub, bar: bar, notes: notes, notebooks: notebooks, form: form, repo: repo)
+        return Fixture(
+            hub: hub, bar: bar, notes: notes, notebooks: notebooks, form: form, repo: repo)
     }
 
     private func sampleNote(title: String = "Title") -> NoteModel {
@@ -106,20 +108,22 @@ final class StatusBarVMTests: XCTestCase {
 
         let editing = try f.bar.editingText.value
         XCTAssertTrue(editing.contains("Editing:"), "Expected 'Editing:' in '\(editing)'")
-        XCTAssertTrue(editing.contains("Title"),    "Expected 'Title' in '\(editing)'")
+        XCTAssertTrue(editing.contains("Title"), "Expected 'Title' in '\(editing)'")
     }
 
     func testEditingText_dirtyMarkerAppearsOnMutation() throws {
         let f = try build()
         f.form.bindTo(sampleNote(title: "Title"))
 
-        XCTAssertFalse((try f.bar.editingText.value).contains(" *"),
-                       "Expected no ' *' marker before mutation")
+        XCTAssertFalse(
+            (try f.bar.editingText.value).contains(" *"),
+            "Expected no ' *' marker before mutation")
 
         f.form.draft = f.form.draft.with(title: "Title v2")
 
-        XCTAssertTrue((try f.bar.editingText.value).contains(" *"),
-                      "Expected ' *' dirty marker after draft mutation")
+        XCTAssertTrue(
+            (try f.bar.editingText.value).contains(" *"),
+            "Expected ' *' dirty marker after draft mutation")
     }
 
     // MARK: - Distinct-until-changed
@@ -139,7 +143,8 @@ final class StatusBarVMTests: XCTestCase {
         f.notes.filter = nil
         f.notes.showStarredOnly = false
 
-        XCTAssertEqual(0, emitCount,
-                       "Expected zero emissions for no-op filter mutations (distinct-until-changed)")
+        XCTAssertEqual(
+            0, emitCount,
+            "Expected zero emissions for no-op filter mutations (distinct-until-changed)")
     }
 }

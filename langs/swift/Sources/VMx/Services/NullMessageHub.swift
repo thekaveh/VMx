@@ -1,10 +1,10 @@
+import Combine
 //
 // NullMessageHub — null-object variant of `MessageHubProtocol`.
 //
 // See spec/03-messages.md §"Null variant" and ADR-0017.
 //
 import Foundation
-import Combine
 
 public final class NullMessageHub: TransactionalMessageHubProtocol, @unchecked Sendable {
     /// The shared instance (ADR-0348). The hub is stateless.
@@ -17,7 +17,7 @@ public final class NullMessageHub: TransactionalMessageHubProtocol, @unchecked S
     /// Empty publisher — completes immediately upon subscribe.
     public let messages: AnyPublisher<any Message, Never> =
         Empty<any Message, Never>(completeImmediately: true)
-            .eraseToAnyPublisher()
+        .eraseToAnyPublisher()
 
     /// No-op send per ADR-0017.
     public func send(_ message: any Message) {

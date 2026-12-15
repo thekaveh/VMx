@@ -13,6 +13,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// Records values; requests `initial` on subscription and returns `more`
@@ -97,7 +98,8 @@ final class VMxConcurrentSubjectDemandTests: XCTestCase {
         form.setModel(1)
         form.setModel(2)
         form.setModel(3)
-        XCTAssertEqual(subscriber.received, [["value": "odd"]], "maps sent with no demand are dropped")
+        XCTAssertEqual(
+            subscriber.received, [["value": "odd"]], "maps sent with no demand are dropped")
         subscriber.subscription?.cancel()
         form.dispose()
     }

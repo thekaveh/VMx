@@ -1,3 +1,4 @@
+import Combine
 //
 // ObservableDictionary<TKey1, TKey2, TValue> — two-key observable dictionary.
 //
@@ -34,7 +35,6 @@
 // catalogued cross-flavor divergence per ADR-0009 / ADR-0037.
 //
 import Foundation
-import Combine
 
 // MARK: — Event payload shapes
 
@@ -183,7 +183,8 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
 
     /// Emits when an existing entry's value is replaced. Payload:
     /// `{ key1, key2, newValue, oldValue }`.
-    public var itemReplaced: AnyPublisher<DictionaryItemReplacedEvent<TKey1, TKey2, TValue>, Never> {
+    public var itemReplaced: AnyPublisher<DictionaryItemReplacedEvent<TKey1, TKey2, TValue>, Never>
+    {
         itemReplacedSubject.eraseToAnyPublisher()
     }
 
@@ -234,8 +235,9 @@ public final class ObservableDictionary<TKey1: Hashable, TKey2: Hashable, TValue
             data[key] = value
             // 1. Local granular event first (COL-022 ordering).
             itemReplacedSubject.send(
-                DictionaryItemReplacedEvent(key1: key1, key2: key2,
-                                            newValue: value, oldValue: oldValue))
+                DictionaryItemReplacedEvent(
+                    key1: key1, key2: key2,
+                    newValue: value, oldValue: oldValue))
             // 2. Hub publication (no-op when hub is nil). The position is read
             //    now, as for an Add: a local subscriber may have moved or
             //    removed the entry (COL-068, ADR-0193).

@@ -134,10 +134,13 @@ func observerCase(mode: String, messages: Int) -> Case {
 }
 
 func batchCase(batchSize: Int, messages: Int) -> Case {
-    let batches = max(1, Int((Double(messages) / Double(batchSize)).rounded(.toNearestOrAwayFromZero)))
+    let batches = max(
+        1, Int((Double(messages) / Double(batchSize)).rounded(.toNearestOrAwayFromZero)))
     return Case(
         id: "hub.batch/size=\(batchSize)",
-        params: [("batch_size", .int(batchSize)), ("batches", .int(batches)), ("subscribers", .int(1))],
+        params: [
+            ("batch_size", .int(batchSize)), ("batches", .int(batches)), ("subscribers", .int(1)),
+        ],
         ops: batches * batchSize
     ) { iterations in
         let hub = MessageHub()
@@ -199,11 +202,15 @@ func propertyCase(assignments: Int, seed: Int, idleComponents: Int = 0) -> Case 
 /// Creating and filling the list is the workload, so the list is created
 /// inside the timed region.
 func collectionCase(operation: String, length: Int, totalOps: Int) -> Case {
-    let repetitions = max(1, Int((Double(totalOps) / Double(length)).rounded(.toNearestOrAwayFromZero)))
+    let repetitions = max(
+        1, Int((Double(totalOps) / Double(length)).rounded(.toNearestOrAwayFromZero)))
     let push = operation == "push"
     return Case(
         id: "collection.\(operation)/size=\(length)",
-        params: [("operation", .string(operation)), ("size", .int(length)), ("repetitions", .int(repetitions))],
+        params: [
+            ("operation", .string(operation)), ("size", .int(length)),
+            ("repetitions", .int(repetitions)),
+        ],
         ops: repetitions * length
     ) { iterations in
         Round(
@@ -255,7 +262,10 @@ func viewModelBatchCase(subscribers: Int, batches: Int) -> Case {
     let viewModels = 1_000
     return Case(
         id: "vm.batch_set/subscribers=\(subscribers)",
-        params: [("view_models", .int(viewModels)), ("batches", .int(batches)), ("subscribers", .int(subscribers))],
+        params: [
+            ("view_models", .int(viewModels)), ("batches", .int(batches)),
+            ("subscribers", .int(subscribers)),
+        ],
         ops: viewModels * batches
     ) { iterations in
         let hub = MessageHub()
@@ -338,7 +348,9 @@ func hierarchicalBuildCase(nodes: Int, chains: Int) -> Case {
                     spin(iterations)
                 }
                 for node in built { try node.construct() }
-                for index in stride(from: built.count - 1, through: 0, by: -1) { built[index].dispose() }
+                for index in stride(from: built.count - 1, through: 0, by: -1) {
+                    built[index].dispose()
+                }
                 kept.nodes = built
             },
             teardown: {
@@ -358,7 +370,8 @@ func hierarchicalAttachManyCase(order: String, nodes: Int, chains: Int) -> Case 
     return Case(
         id: "hierarchical.attach_many/order=\(order)",
         params: [
-            ("nodes", .int(nodes)), ("chains", .int(chains)), ("depth", .int(depth)), ("order", .string(order)),
+            ("nodes", .int(nodes)), ("chains", .int(chains)), ("depth", .int(depth)),
+            ("order", .string(order)),
         ],
         ops: nodes
     ) { iterations in
@@ -374,7 +387,8 @@ func hierarchicalAttachManyCase(order: String, nodes: Int, chains: Int) -> Case 
                     parentKeyOf: { chainParentKey($0.model, depth) }
                 )
                 if result.added.count != nodes || !result.rejections.isEmpty {
-                    throw HarnessError(description: "the batch attach did not attach \(nodes) nodes cleanly")
+                    throw HarnessError(
+                        description: "the batch attach did not attach \(nodes) nodes cleanly")
                 }
                 for _ in 0..<nodes { spin(iterations) }
             },
@@ -403,8 +417,9 @@ private final class Army {
         let hub = MessageHub()
         self.hub = hub
         subscriptions = subscribe(hub, 1)
-        army = try CompositeVM<ComponentVMOf<Int>>.create(CompositeVMOptions(
-            name: "army", hub: hub, dispatcher: NullDispatcher.shared, children: { [] }))
+        army = try CompositeVM<ComponentVMOf<Int>>.create(
+            CompositeVMOptions(
+                name: "army", hub: hub, dispatcher: NullDispatcher.shared, children: { [] }))
         try army.construct()
         hubs = (0..<children).map { _ in MessageHub() }
         members = try hubs.enumerated().map { index, childHub in
@@ -459,7 +474,10 @@ func compositeAddCase(children: Int) -> Case {
 func compositeSetCurrentCase(children: Int, selections: Int, seed: Int) -> Case {
     Case(
         id: "composite.set_current/children=\(children)",
-        params: [("children", .int(children)), ("selections", .int(selections)), ("subscribers", .int(1))],
+        params: [
+            ("children", .int(children)), ("selections", .int(selections)),
+            ("subscribers", .int(1)),
+        ],
         ops: selections
     ) { iterations in
         let state = try Army(children: children, addAll: true)
@@ -660,7 +678,9 @@ private enum RtsRow {
     case player
 }
 
-private func rowComponent<Row: Equatable>(_ name: String, _ hub: MessageHub, _ row: Row) throws -> ComponentVMOf<Row> {
+private func rowComponent<Row: Equatable>(_ name: String, _ hub: MessageHub, _ row: Row) throws
+    -> ComponentVMOf<Row>
+{
     try ComponentVMOf<Row>.builder()
         .name(name)
         .services(hub: hub, dispatcher: NullDispatcher.shared)
@@ -672,7 +692,9 @@ private func rowComponent<Row: Equatable>(_ name: String, _ hub: MessageHub, _ r
 /// changed model into the view buffer; equal rows publish nothing. Each tick
 /// steps the whole world. With every row visible this is design (a), with
 /// units 0 to 199 and structures 0 to 19 only design (b).
-func rtsViewModelCase(family: String, units: Int, ticks: Int, visibleUnits: Int, visibleStructures: Int) -> Case {
+func rtsViewModelCase(
+    family: String, units: Int, ticks: Int, visibleUnits: Int, visibleStructures: Int
+) -> Case {
     let unitViewModels = min(units, visibleUnits)
     var params = rtsParams(units: units, ticks: ticks)
     params.append(("view_models", .int(unitViewModels + visibleStructures + 1)))
@@ -693,14 +715,16 @@ func rtsViewModelCase(family: String, units: Int, ticks: Int, visibleUnits: Int,
         let playerVm = try rowComponent("player", hub, world.player)
         var rows: [ObjectIdentifier: RtsRow] = [:]
         for (index, vm) in unitVms.enumerated() { rows[ObjectIdentifier(vm)] = .unit(index) }
-        for (index, vm) in structureVms.enumerated() { rows[ObjectIdentifier(vm)] = .structure(index) }
+        for (index, vm) in structureVms.enumerated() {
+            rows[ObjectIdentifier(vm)] = .structure(index)
+        }
         rows[ObjectIdentifier(playerVm)] = .player
         let vms: [ComponentVMBase] = unitVms + structureVms + [playerVm]
         for vm in vms { try vm.construct() }
         let rowOf = rows
         let subscription = hub.messages.sink { message in
             guard let changed = message as? PropertyChangedMessage, changed.propertyName == "model",
-                  let row = rowOf[ObjectIdentifier(changed.senderObject)]
+                let row = rowOf[ObjectIdentifier(changed.senderObject)]
             else { return }
             switch row {
             case let .unit(index): view.units[index] = unitVms[index].model
@@ -713,7 +737,9 @@ func rtsViewModelCase(family: String, units: Int, ticks: Int, visibleUnits: Int,
                 for tick in 1...ticks {
                     rtsStep(&world, tick)
                     for index in unitVms.indices { unitVms[index].model = world.units[index] }
-                    for index in structureVms.indices { structureVms[index].model = world.structures[index] }
+                    for index in structureVms.indices {
+                        structureVms[index].model = world.structures[index]
+                    }
                     playerVm.model = world.player
                     spin(iterations)
                 }
@@ -776,7 +802,8 @@ func rtsStoreChangeSetCase(units: Int, ticks: Int) -> Case {
         changes.structures.reserveCapacity(rtsProducing)
         let hub = MessageHub()
         let subscription = hub.messages.sink { message in
-            guard let changed = message as? PropertyChangedMessage, changed.propertyName == "tick" else { return }
+            guard let changed = message as? PropertyChangedMessage, changed.propertyName == "tick"
+            else { return }
             applyChanges(changes.units, to: &view.units)
             applyChanges(changes.structures, to: &view.structures)
         }

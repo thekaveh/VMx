@@ -3,6 +3,7 @@
 // Ports langs/typescript/tests/conformance/localization.test.ts.
 //
 import XCTest
+
 @testable import VMx
 
 private class FakeLocalizer: Localizer {

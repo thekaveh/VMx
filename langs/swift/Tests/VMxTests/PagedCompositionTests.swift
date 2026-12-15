@@ -1,3 +1,4 @@
+import Combine
 //
 // PagedCompositionTests.swift — conformance tests for PagedComposition<TVM>.
 //
@@ -10,7 +11,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class PagedCompositionTests: XCTestCase {
@@ -39,8 +40,8 @@ final class PagedCompositionTests: XCTestCase {
         let smaller = (0..<4).map { "item\($0)" }
         sut.setSource(smaller)
 
-        XCTAssertEqual(sut.pageCount, 2) // ceil(4/3)
-        XCTAssertEqual(sut.currentPageIndex, 1) // clamped from 2 to pageCount-1=1
+        XCTAssertEqual(sut.pageCount, 2)  // ceil(4/3)
+        XCTAssertEqual(sut.currentPageIndex, 1)  // clamped from 2 to pageCount-1=1
     }
 
     // ── COL-017 ──────────────────────────────────────────────────────────────
@@ -191,7 +192,7 @@ final class PagedCompositionTests: XCTestCase {
         // Update the paged composition source to the filtered result
         sut.setSource(filteredSnapshot)
 
-        XCTAssertEqual(sut.pageCount, 2) // ceil(4/3)
+        XCTAssertEqual(sut.pageCount, 2)  // ceil(4/3)
 
         // Page 0 should yield the first 3 filtered items
         sut.currentPageIndex = 0
@@ -346,7 +347,8 @@ final class PagedCompositionTests: XCTestCase {
         XCTAssertEqual(names, [])
 
         sut.pageSize = 3
-        XCTAssertEqual(names, ["pageSize", "isPagingEnabled", "pageCount", "currentPageIndex", "items"])
+        XCTAssertEqual(
+            names, ["pageSize", "isPagingEnabled", "pageCount", "currentPageIndex", "items"])
         names.removeAll()
 
         sut.moveToNextPage()
@@ -399,7 +401,8 @@ final class PagedCompositionTests: XCTestCase {
 
         // A Current change alone: Changed only, no Reset.
         sut.setCurrent(sut.visible[1])
-        XCTAssertEqual(events, ["reset", "changed", "reset", "changed", "changed"], "Current change")
+        XCTAssertEqual(
+            events, ["reset", "changed", "reset", "changed", "changed"], "Current change")
 
         // A scored RefreshScores: one Reset, before Changed.
         let scored = ScoredFilteredCompositeVM(src) { Double($0.name.count) }

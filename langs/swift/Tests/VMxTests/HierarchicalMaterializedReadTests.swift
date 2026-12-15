@@ -8,6 +8,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 private final class MaterializedNode: HierarchicalVM<String, MaterializedNode> {}

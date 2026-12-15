@@ -17,16 +17,47 @@ public struct AggregateVM5Builder<
 
     public init() {}
 
-    public func name(_ v: String) -> Self { var c = self; c.core.name = v; return c }
-    public func hint(_ v: String) -> Self { var c = self; c.core.hint = v; return c }
-    public func services(hub: MessageHubProtocol, dispatcher: Dispatcher) -> Self {
-        var c = self; c.core.hub = hub; c.core.dispatcher = dispatcher; return c
+    public func name(_ v: String) -> Self {
+        var c = self
+        c.core.name = v
+        return c
     }
-    public func component1(_ f: @escaping () -> C1) -> Self { var c = self; c._factory1 = f; return c }
-    public func component2(_ f: @escaping () -> C2) -> Self { var c = self; c._factory2 = f; return c }
-    public func component3(_ f: @escaping () -> C3) -> Self { var c = self; c._factory3 = f; return c }
-    public func component4(_ f: @escaping () -> C4) -> Self { var c = self; c._factory4 = f; return c }
-    public func component5(_ f: @escaping () -> C5) -> Self { var c = self; c._factory5 = f; return c }
+    public func hint(_ v: String) -> Self {
+        var c = self
+        c.core.hint = v
+        return c
+    }
+    public func services(hub: MessageHubProtocol, dispatcher: Dispatcher) -> Self {
+        var c = self
+        c.core.hub = hub
+        c.core.dispatcher = dispatcher
+        return c
+    }
+    public func component1(_ f: @escaping () -> C1) -> Self {
+        var c = self
+        c._factory1 = f
+        return c
+    }
+    public func component2(_ f: @escaping () -> C2) -> Self {
+        var c = self
+        c._factory2 = f
+        return c
+    }
+    public func component3(_ f: @escaping () -> C3) -> Self {
+        var c = self
+        c._factory3 = f
+        return c
+    }
+    public func component4(_ f: @escaping () -> C4) -> Self {
+        var c = self
+        c._factory4 = f
+        return c
+    }
+    public func component5(_ f: @escaping () -> C5) -> Self {
+        var c = self
+        c._factory5 = f
+        return c
+    }
     public func withNullServices() -> Self {
         services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
     }

@@ -1,3 +1,4 @@
+import Combine
 //
 // ContainerSupport — the collection-change delivery, late-child source and
 // auto-construct-on-add helpers shared by `CompositeVM` and `GroupVM`
@@ -7,7 +8,6 @@
 // its members only forward here.
 //
 import Foundation
-import Combine
 
 /// Helpers shared by composites and groups. Each container passes the
 /// private state a helper reads: its membership gate, its start records, its
@@ -55,9 +55,11 @@ enum ContainerSupport {
         let pullLocked: () -> (child: ComponentVMBase, record: LateChildStarts.Record)? = {
             [unowned container] in
             while true {
-                guard let late = children(container).first(where: {
-                    !visited.contains(ObjectIdentifier($0))
-                }) else { return nil }
+                guard
+                    let late = children(container).first(where: {
+                        !visited.contains(ObjectIdentifier($0))
+                    })
+                else { return nil }
                 visited.insert(ObjectIdentifier(late))
                 if let record = starts.take(late, from: scope) { return (late, record) }
             }
@@ -175,7 +177,8 @@ enum ContainerSupport {
         guard originalStatus == .destructed else { return nil }
         let deferred = child._awaitSettle(from: .constructing) { [weak child] in
             guard let child, child.status == .constructed,
-                  child._transferOwnershipParent == nil else { return }
+                child._transferOwnershipParent == nil
+            else { return }
             // A background child reports a destruct hook failure through its
             // own background path; nobody waits for this call.
             try? child.destruct()
@@ -260,7 +263,8 @@ final class MembershipTransaction<Child: ComponentVMBase> {
         }
         if isActive {
             guard allowJoin, token === transaction else {
-                throw ContainerOwnershipError.attachmentFailed(ContainerMembershipTransactionError())
+                throw ContainerOwnershipError.attachmentFailed(
+                    ContainerMembershipTransactionError())
             }
             depth += 1
             // The join is a selection-input scope too; each end closes one (ADR-0242).
@@ -286,7 +290,9 @@ final class MembershipTransaction<Child: ComponentVMBase> {
     }
 
     /// Joins the open transaction that `transaction` names.
-    func joinTransaction(_ transaction: ContainerOwnershipTransaction, hooks: MembershipHooks) throws {
+    func joinTransaction(_ transaction: ContainerOwnershipTransaction, hooks: MembershipHooks)
+        throws
+    {
         try enterTransaction(transaction, allowJoin: true, hooks: hooks)
     }
 
@@ -515,9 +521,11 @@ final class MembershipTransaction<Child: ComponentVMBase> {
             )
             transfer?.rollback()
             if let compensationError {
-                return .failure(.attachmentFailed(ContainerRollbackError(
-                    originalError: error, compensationError: compensationError
-                )))
+                return .failure(
+                    .attachmentFailed(
+                        ContainerRollbackError(
+                            originalError: error, compensationError: compensationError
+                        )))
             }
             return .failure(.attachmentFailed(error))
         }
@@ -548,9 +556,11 @@ final class MembershipTransaction<Child: ComponentVMBase> {
         publish: (Int) -> Void
     ) -> (result: Result<Void, ContainerOwnershipError>, refused: Bool) {
         var identities = Set<ObjectIdentifier>()
-        guard candidates.allSatisfy({
-            identities.insert(ObjectIdentifier($0._ownershipIdentity)).inserted
-        }) else {
+        guard
+            candidates.allSatisfy({
+                identities.insert(ObjectIdentifier($0._ownershipIdentity)).inserted
+            })
+        else {
             return (.failure(.duplicate), true)
         }
         let transaction: ContainerOwnershipTransaction
@@ -609,9 +619,13 @@ final class MembershipTransaction<Child: ComponentVMBase> {
             }
             for transfer in transfers.reversed() { transfer.rollback() }
             if let compensationError {
-                return (.failure(.attachmentFailed(ContainerRollbackError(
-                    originalError: attachmentError, compensationError: compensationError
-                ))), refused)
+                return (
+                    .failure(
+                        .attachmentFailed(
+                            ContainerRollbackError(
+                                originalError: attachmentError, compensationError: compensationError
+                            ))), refused
+                )
             }
             if let ownershipError = attachmentError as? ContainerOwnershipError {
                 return (.failure(ownershipError), refused)

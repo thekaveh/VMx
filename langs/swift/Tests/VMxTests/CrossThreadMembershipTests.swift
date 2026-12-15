@@ -13,8 +13,9 @@
 // NOTE: `swift test` needs full Xcode (XCTest); CI runs it on macos-15.
 //
 import Combine
-import XCTest
 import Foundation
+import XCTest
+
 @testable import VMx
 
 final class CrossThreadMembershipTests: XCTestCase {
@@ -115,7 +116,8 @@ final class CrossThreadMembershipTests: XCTestCase {
             opened.signal()
             _ = release.wait(timeout: .now() + bound)
         }.store(in: &subscriptions)
-        q.changes.sink { event in qEvents.mutate { $0.append("\(event)") } }.store(in: &subscriptions)
+        q.changes.sink { event in qEvents.mutate { $0.append("\(event)") } }.store(
+            in: &subscriptions)
 
         // Thread A holds p's membership transaction inside its add.
         let aDone = DispatchSemaphore(value: 0)
@@ -124,7 +126,8 @@ final class CrossThreadMembershipTests: XCTestCase {
             aResult.value = p.add(x)
             aDone.signal()
         }.start()
-        XCTAssertEqual(opened.wait(timeout: .now() + bound), .success, "\(kind): A holds the transaction")
+        XCTAssertEqual(
+            opened.wait(timeout: .now() + bound), .success, "\(kind): A holds the transaction")
         let heldSnapshot = p.snapshot()
 
         // Thread B tries every membership change while A holds the transaction.
@@ -153,11 +156,14 @@ final class CrossThreadMembershipTests: XCTestCase {
 
         XCTAssertEqual(
             outcomes.value,
-            ["add": true, "insert": true, "replace": true, "population": true,
-             "transfer": true, "remove": true],
+            [
+                "add": true, "insert": true, "replace": true, "population": true,
+                "transfer": true, "remove": true,
+            ],
             "\(kind): each change fails with the in-progress error"
         )
-        XCTAssertTrue(p.snapshot().elementsEqual(heldSnapshot, by: ===), "\(kind): membership unchanged")
+        XCTAssertTrue(
+            p.snapshot().elementsEqual(heldSnapshot, by: ===), "\(kind): membership unchanged")
         XCTAssertEqual(p.vm.status, .destructed, "\(kind): the refused population rolled back")
         XCTAssertTrue(k._parent === kParent, "\(kind): k keeps its parent link")
         XCTAssertNil(y._parent, kind)

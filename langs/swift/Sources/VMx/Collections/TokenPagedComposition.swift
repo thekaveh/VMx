@@ -1,8 +1,8 @@
+import Combine
 //
 // TokenPagedComposition.swift — accumulated, forward-only token pagination.
 //
 import Foundation
-import Combine
 
 /// The caller owns the items: the composition never disposes an item (spec 21 §6.2, ADR-0273).
 /// The optional `cleanupItem` callback is the caller's release for each item the composition

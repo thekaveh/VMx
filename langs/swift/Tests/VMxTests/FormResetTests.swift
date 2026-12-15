@@ -12,6 +12,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// Thread-safe ordered record of observed events.
@@ -147,7 +148,9 @@ private func logResetNotifications(
             guard let form, message.senderObject === form else { return }
             if message is FormRevertedMessage {
                 log.append("FormRevertedMessage")
-            } else if let changed = message as? PropertyChangedMessage, changed.propertyName == "model" {
+            } else if let changed = message as? PropertyChangedMessage,
+                changed.propertyName == "model"
+            {
                 log.append("model message")
             }
         }
@@ -196,7 +199,9 @@ final class FormResetTests: XCTestCase {
         log.clear()
         form.reset("good")
 
-        XCTAssertEqual(log.events, ["model message"], "FORM-047: an equal reset publishes only the model message")
+        XCTAssertEqual(
+            log.events, ["model message"],
+            "FORM-047: an equal reset publishes only the model message")
         XCTAssertEqual(form.model, "good")
         XCTAssertEqual(persisted.value, 0)
     }
@@ -220,10 +225,12 @@ final class FormResetTests: XCTestCase {
                 snapshotted.increment()
                 return value
             },
-            validators: ["name": { _ in
-                validated.increment()
-                return nil
-            }]
+            validators: [
+                "name": { _ in
+                    validated.increment()
+                    return nil
+                }
+            ]
         )
         logResetNotifications(of: form, hub: hub, into: log, &cancellables)
         form.dispose()
@@ -232,11 +239,15 @@ final class FormResetTests: XCTestCase {
 
         form.reset("v")
 
-        XCTAssertEqual(validated.value, callbacksBefore.0, "FORM-048: no validator runs after disposal")
-        XCTAssertEqual(snapshotted.value, callbacksBefore.1, "FORM-048: no snapshotter runs after disposal")
-        XCTAssertEqual(log.events, eventsBefore, "FORM-048: a reset after disposal publishes nothing")
+        XCTAssertEqual(
+            validated.value, callbacksBefore.0, "FORM-048: no validator runs after disposal")
+        XCTAssertEqual(
+            snapshotted.value, callbacksBefore.1, "FORM-048: no snapshotter runs after disposal")
+        XCTAssertEqual(
+            log.events, eventsBefore, "FORM-048: a reset after disposal publishes nothing")
         XCTAssertEqual(form.model, "initial", "FORM-048: the model is unchanged after disposal")
-        XCTAssertEqual(form.snapshot, "initial", "FORM-048: the snapshot is unchanged after disposal")
+        XCTAssertEqual(
+            form.snapshot, "initial", "FORM-048: the snapshot is unchanged after disposal")
     }
 
     // ── FORM-049 ──────────────────────────────────────────────────────────────
@@ -257,7 +268,8 @@ final class FormResetTests: XCTestCase {
         let resetCalls = ResetCounter()
         var cancellables = Set<AnyCancellable>()
         let approved = ResetEventLog()
-        let resetOnApproved: ((String) throws -> String)? = resetConfigured
+        let resetOnApproved: ((String) throws -> String)? =
+            resetConfigured
             ? { (_: String) throws -> String in
                 resetCalls.increment()
                 return "resetValue"
@@ -274,10 +286,12 @@ final class FormResetTests: XCTestCase {
         let approval = ResetRun(form, "approval of a \(label)")
         await fulfillment(of: [gate.started], timeout: hangGuard)
         XCTAssertEqual(gate.calls, ["a"], "FORM-049 \(label): the persister received a")
-        XCTAssertFalse(form.approveCommand.canExecute(), "FORM-049 \(label): the approval is in flight")
+        XCTAssertFalse(
+            form.approveCommand.canExecute(), "FORM-049 \(label): the approval is in flight")
 
         form.reset("b")
-        XCTAssertEqual(form.model, "b", "FORM-049 \(label): the reset commits while the persister is parked")
+        XCTAssertEqual(
+            form.model, "b", "FORM-049 \(label): the reset commits while the persister is parked")
         XCTAssertEqual(form.snapshot, "b")
 
         gate.release()
@@ -289,7 +303,8 @@ final class FormResetTests: XCTestCase {
         XCTAssertFalse(form.isDirty, "FORM-049 \(label): the form is clean")
         XCTAssertEqual(resetCalls.value, 0, "FORM-049 \(label): resetOnApproved is not called")
         XCTAssertEqual(approved.events, ["a"], "FORM-049 \(label): onApproved delivers a once")
-        XCTAssertTrue(form.approveCommand.canExecute(), "FORM-049 \(label): approveCommand is enabled again")
+        XCTAssertTrue(
+            form.approveCommand.canExecute(), "FORM-049 \(label): approveCommand is enabled again")
     }
 
     // ── FORM-050 ──────────────────────────────────────────────────────────────
@@ -324,7 +339,8 @@ final class FormResetTests: XCTestCase {
             ["resetOnApproved state: r/r", "after subscriber reset: d/d"],
             "FORM-050: onApproved sees the resetOnApproved state, and a subscriber's reset commits at once"
         )
-        XCTAssertEqual(form.model, "c", "FORM-050: the queued reset commits after onApproved returns")
+        XCTAssertEqual(
+            form.model, "c", "FORM-050: the queued reset commits after onApproved returns")
         XCTAssertEqual(form.snapshot, "c", "FORM-050: the queued reset replaces the snapshot too")
         XCTAssertFalse(form.isDirty)
     }

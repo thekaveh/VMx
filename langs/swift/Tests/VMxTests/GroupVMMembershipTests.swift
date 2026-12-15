@@ -10,6 +10,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 private enum MembershipTestError: Error {
@@ -94,7 +95,9 @@ final class GroupVMMembershipTests: XCTestCase {
     // MARK: — insert
 
     func testInsertPlacesTheChildAtItsIndexAndAnnouncesIt() throws {
-        let a = try leaf("a"), b = try leaf("b"), c = try leaf("c")
+        let a = try leaf("a")
+        let b = try leaf("b")
+        let c = try leaf("c")
         let g = try group("g")
         try g.addResult(a).get()
         try g.addResult(c).get()
@@ -108,7 +111,8 @@ final class GroupVMMembershipTests: XCTestCase {
     }
 
     func testInsertOutsideTheMembersIsRejectedAndChangesNothing() throws {
-        let a = try leaf("a"), stray = try leaf("stray")
+        let a = try leaf("a")
+        let stray = try leaf("stray")
         let g = try group("g")
         try g.addResult(a).get()
         let events = record(g)
@@ -161,7 +165,9 @@ final class GroupVMMembershipTests: XCTestCase {
     // MARK: — replace
 
     func testReplaceMovesTheChildFromItsPreviousGroupAndFreesTheOldOne() throws {
-        let a = try leaf("a"), b = try leaf("b"), moved = try leaf("moved")
+        let a = try leaf("a")
+        let b = try leaf("b")
+        let moved = try leaf("moved")
         let previous = try group("previous")
         try previous.addResult(moved).get()
         let g = try group("g")
@@ -181,7 +187,8 @@ final class GroupVMMembershipTests: XCTestCase {
     }
 
     func testReplaceOutsideTheMembersIsRejectedAndChangesNothing() throws {
-        let a = try leaf("a"), stray = try leaf("stray")
+        let a = try leaf("a")
+        let stray = try leaf("stray")
         let g = try group("g")
         try g.addResult(a).get()
         let events = record(g)
@@ -195,7 +202,8 @@ final class GroupVMMembershipTests: XCTestCase {
     }
 
     func testAFailedConstructOnReplaceRestoresTheOldChild() throws {
-        let kept = try leaf("kept"), failing = try leaf("failing", failConstruct: true)
+        let kept = try leaf("kept")
+        let failing = try leaf("failing", failConstruct: true)
         let g = try group("g", autoConstructOnAdd: true)
         try g.addResult(kept).get()
         try g.construct()
@@ -216,7 +224,9 @@ final class GroupVMMembershipTests: XCTestCase {
     // MARK: — remove and clear
 
     func testRemoveAtAndClearFreeTheirChildrenAndAnnounceIt() throws {
-        let a = try leaf("a"), b = try leaf("b"), c = try leaf("c")
+        let a = try leaf("a")
+        let b = try leaf("b")
+        let c = try leaf("c")
         let g = try group("g")
         for child in [a, b, c] { try g.addResult(child).get() }
         let events = record(g)
@@ -237,7 +247,9 @@ final class GroupVMMembershipTests: XCTestCase {
     // MARK: — population and re-entrant admission
 
     func testPopulationMovesSeveralChildrenOutOfOneGroupInOneTransaction() throws {
-        let first = try leaf("first"), second = try leaf("second"), later = try leaf("later")
+        let first = try leaf("first")
+        let second = try leaf("second")
+        let later = try leaf("later")
         let source = try group("source")
         try source.addResult(first).get()
         try source.addResult(second).get()
@@ -270,7 +282,8 @@ final class GroupVMMembershipTests: XCTestCase {
     }
 
     func testAnAddFromInsideAnotherAddsNotificationIsRejected() throws {
-        let a = try leaf("a"), late = try leaf("late")
+        let a = try leaf("a")
+        let late = try leaf("late")
         let g = try group("g")
         var reentrant: Result<Void, ContainerOwnershipError>?
         g.collectionChanged

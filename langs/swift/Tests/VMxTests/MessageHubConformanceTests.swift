@@ -1,3 +1,4 @@
+import Combine
 //
 // MessageHubConformanceTests.swift — HUB-001..006 conformance.
 //
@@ -15,7 +16,7 @@
 // value-capture semantics on var arrays.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 // MARK: - Helpers
@@ -184,7 +185,7 @@ final class MessageHubConformanceTests: XCTestCase {
             if let pc = message as? PropertyChangedMessage {
                 recorder.entries.append(pc.senderName)
             }
-            box.cancellable?.cancel()   // cancel self inside delivery
+            box.cancellable?.cancel()  // cancel self inside delivery
         }
 
         hub.send(makeMsg("A"))
@@ -254,7 +255,9 @@ final class MessageHubConformanceTests: XCTestCase {
                 let recorder = Recorder()
                 var cancellables = Set<AnyCancellable>()
                 hub.messages.sink { [recorder] m in
-                    if let pc = m as? PropertyChangedMessage { recorder.entries.append(pc.senderName) }
+                    if let pc = m as? PropertyChangedMessage {
+                        recorder.entries.append(pc.senderName)
+                    }
                 }.store(in: &cancellables)
                 for id in scenario.producerSends ?? [] { hub.send(makeMsg(id)) }
                 XCTAssertEqual(
@@ -268,7 +271,9 @@ final class MessageHubConformanceTests: XCTestCase {
                 let recorder = Recorder()
                 var cancellables = Set<AnyCancellable>()
                 hub.messages.sink { [recorder] m in
-                    if let pc = m as? PropertyChangedMessage { recorder.entries.append(pc.senderName) }
+                    if let pc = m as? PropertyChangedMessage {
+                        recorder.entries.append(pc.senderName)
+                    }
                 }.store(in: &cancellables)
                 for id in scenario.producerSendsAfterSubscribe ?? [] { hub.send(makeMsg(id)) }
                 XCTAssertEqual(
@@ -282,7 +287,9 @@ final class MessageHubConformanceTests: XCTestCase {
                 var cancellables = Set<AnyCancellable>()
                 for rec in recorders {
                     hub.messages.sink { [rec] m in
-                        if let pc = m as? PropertyChangedMessage { rec.entries.append(pc.senderName) }
+                        if let pc = m as? PropertyChangedMessage {
+                            rec.entries.append(pc.senderName)
+                        }
                     }.store(in: &cancellables)
                 }
                 for id in scenario.producerSends ?? [] { hub.send(makeMsg(id)) }
@@ -298,7 +305,9 @@ final class MessageHubConformanceTests: XCTestCase {
                 let box = CancelBox()
                 let shouldUnsub = scenario.unsubscribeAfterFirst ?? false
                 box.cancellable = hub.messages.sink { [recorder, box] m in
-                    if let pc = m as? PropertyChangedMessage { recorder.entries.append(pc.senderName) }
+                    if let pc = m as? PropertyChangedMessage {
+                        recorder.entries.append(pc.senderName)
+                    }
                     if shouldUnsub { box.cancellable?.cancel() }
                 }
                 for id in scenario.producerSends ?? [] { hub.send(makeMsg(id)) }
@@ -308,7 +317,8 @@ final class MessageHubConformanceTests: XCTestCase {
                 )
 
             default:
-                XCTFail("HUB-006: unrecognised scenario '\(scenario.id)' — fixture may have drifted")
+                XCTFail(
+                    "HUB-006: unrecognised scenario '\(scenario.id)' — fixture may have drifted")
             }
         }
     }
@@ -535,7 +545,9 @@ final class MessageHubConformanceTests: XCTestCase {
         let late = Recorder()
         var lateSubscription: AnyCancellable?
         let first = hub.messages(from: alpha).sink { message in
-            guard let pc = message as? PropertyChangedMessage, pc.propertyName == "a1" else { return }
+            guard let pc = message as? PropertyChangedMessage, pc.propertyName == "a1" else {
+                return
+            }
             lateSubscription = hub.messages(from: alpha).sink { message in
                 guard let pc = message as? PropertyChangedMessage else { return }
                 late.entries.append(pc.propertyName)
@@ -559,7 +571,9 @@ final class MessageHubConformanceTests: XCTestCase {
         let late = Recorder()
         var lateSubscription: AnyCancellable?
         let plain = hub.messages.sink { message in
-            guard let pc = message as? PropertyChangedMessage, pc.propertyName == "a1" else { return }
+            guard let pc = message as? PropertyChangedMessage, pc.propertyName == "a1" else {
+                return
+            }
             lateSubscription = hub.messages(from: alpha).sink { message in
                 guard let pc = message as? PropertyChangedMessage else { return }
                 late.entries.append(pc.propertyName)
@@ -628,8 +642,9 @@ final class MessageHubConformanceTests: XCTestCase {
         XCTAssertTrue(hub.isRouteAttachedForTesting)
 
         alphaOne.cancel()
-        XCTAssertEqual(hub.keyedSenderCountForTesting, 2,
-                       "alpha keeps its entry while one of its subscriptions remains")
+        XCTAssertEqual(
+            hub.keyedSenderCountForTesting, 2,
+            "alpha keeps its entry while one of its subscriptions remains")
         alphaTwo.cancel()
         XCTAssertEqual(hub.keyedSenderCountForTesting, 1)
         XCTAssertTrue(hub.isRouteAttachedForTesting)
@@ -702,8 +717,9 @@ final class MessageHubConformanceTests: XCTestCase {
         XCTAssertEqual(hub.keyedSenderCountForTesting, 1_000)
         XCTAssertTrue(hub.isRouteAttachedForTesting)
 
-        hub.send(PropertyChangedMessage(
-            sender: senders[7], senderName: "seven", propertyName: "value"))
+        hub.send(
+            PropertyChangedMessage(
+                sender: senders[7], senderName: "seven", propertyName: "value"))
         XCTAssertEqual(calls.entries, ["7"])
 
         for subscription in subscriptions {

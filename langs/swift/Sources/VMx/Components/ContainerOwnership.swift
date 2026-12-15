@@ -167,10 +167,12 @@ private func acquireOwnershipIdentities(_ children: [ComponentVMBase]) throws ->
         // this one (spec/03 §4.1). Once this blocker moves, retry the complete
         // identity set atomically.
         let caller = ThreadWaitGraph.currentThread
-        guard ThreadWaitGraph.shared.beginResourceWait(
-            caller: caller,
-            resource: ObjectIdentifier(blocked.ownershipGate)
-        ) else {
+        guard
+            ThreadWaitGraph.shared.beginResourceWait(
+                caller: caller,
+                resource: ObjectIdentifier(blocked.ownershipGate)
+            )
+        else {
             throw ContainerOwnershipTransactionError()
         }
         blocked.ownershipGate.lock()
@@ -284,9 +286,9 @@ func beginMembershipWait(owner: UInt64, container: AnyObject) -> Bool {
 /// Waits for a transaction recorded by `beginMembershipWait` to end.
 func awaitMembershipTransaction(_ completion: DispatchGroup) {
     completion.wait()
-#if DEBUG
-    ThreadWaitGraph.shared.onMembershipWaitWokeForTesting?()
-#endif
+    #if DEBUG
+        ThreadWaitGraph.shared.onMembershipWaitWokeForTesting?()
+    #endif
     ThreadWaitGraph.shared.endWait(caller: ThreadWaitGraph.currentThread)
 }
 

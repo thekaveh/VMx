@@ -37,19 +37,25 @@ public struct FormVMBuilder<Model> {
 
     /// Set the required initial domain model (also becomes the initial snapshot).
     public func initial(_ value: Model) -> FormVMBuilder<Model> {
-        var copy = self; copy._initial = InitialBox(value: value); return copy
+        var copy = self
+        copy._initial = InitialBox(value: value)
+        return copy
     }
 
     /// Set the required async persister `(Model) async throws -> Void`.
     public func persister(
         _ fn: @escaping (Model) async throws -> Void
     ) -> FormVMBuilder<Model> {
-        var copy = self; copy._persister = fn; return copy
+        var copy = self
+        copy._persister = fn
+        return copy
     }
 
     /// Set the optional message hub. Default: `NullMessageHub.shared`.
     public func hub(_ value: MessageHubProtocol) -> FormVMBuilder<Model> {
-        var copy = self; copy._hub = value; return copy
+        var copy = self
+        copy._hub = value
+        return copy
     }
 
     /// Enable strict mode. Default: `false`.
@@ -57,7 +63,9 @@ public struct FormVMBuilder<Model> {
     /// When `true`, `approveCommand.canExecute()` returns `false` while
     /// `isDirty == false`.
     public func strict(_ value: Bool) -> FormVMBuilder<Model> {
-        var copy = self; copy._strict = value; return copy
+        var copy = self
+        copy._strict = value
+        return copy
     }
 
     /// Set a custom snapshot function.
@@ -65,7 +73,9 @@ public struct FormVMBuilder<Model> {
     public func snapshotter(
         _ fn: @escaping (Model) -> Model
     ) -> FormVMBuilder<Model> {
-        var copy = self; copy._snapshotter = fn; return copy
+        var copy = self
+        copy._snapshotter = fn
+        return copy
     }
 
     /// Set a custom dirty-tracking equality predicate.
@@ -75,7 +85,9 @@ public struct FormVMBuilder<Model> {
     public func equals(
         _ fn: @escaping (Model, Model) -> Bool
     ) -> FormVMBuilder<Model> {
-        var copy = self; copy._equals = fn; return copy
+        var copy = self
+        copy._equals = fn
+        return copy
     }
 
     /// Register a field validator. The returned builder is a new instance.
@@ -108,7 +120,11 @@ public struct FormVMBuilder<Model> {
 
     /// Pre-wire the hub to `NullMessageHub.shared`.
     /// Equivalent to `.hub(NullMessageHub.shared)`.
-    @available(*, deprecated, message: "build() already uses NullMessageHub.shared; omit this call or use .hub(NullMessageHub.shared). Removed in 5.0.0 (#1586).")
+    @available(
+        *, deprecated,
+        message:
+            "build() already uses NullMessageHub.shared; omit this call or use .hub(NullMessageHub.shared). Removed in 5.0.0 (#1586)."
+    )
     public func withDefaultServices() -> FormVMBuilder<Model> {
         hub(NullMessageHub.shared)
     }

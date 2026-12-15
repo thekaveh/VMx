@@ -225,20 +225,23 @@ public final class GlobalSearchVM: ComponentVMBase {
             self?.dispatcher.scheduleForeground { [weak self] in self?.searchAgainIfDiscarded() }
         }
 
-        own(paged.collectionChanged
-            .sink { [weak self] _ in self?.notifyResults() })
+        own(
+            paged.collectionChanged
+                .sink { [weak self] _ in self?.notifyResults() })
         // Re-run a search refused during a fetch once the refresh command is
         // idle again. The command reports that through `canExecuteChanged`.
         // The sink also checks for a refresh that a load discarded.
-        own(paged.refreshCommand.canExecuteChanged
-            .sink { [weak self] in
-                self?.runPendingSearch()
-                self?.searchRequests.rerun()
-            })
-        own(paged.propertyChanged
-            .sink { [weak self] name in
-                if name == "hasMore" { self?.notifyHasMore() }
-            })
+        own(
+            paged.refreshCommand.canExecuteChanged
+                .sink { [weak self] in
+                    self?.runPendingSearch()
+                    self?.searchRequests.rerun()
+                })
+        own(
+            paged.propertyChanged
+                .sink { [weak self] name in
+                    if name == "hasMore" { self?.notifyHasMore() }
+                })
         own { [paged = self.paged] in paged.dispose() }
         own { [loadMoreCommand = self.loadMoreCommand] in loadMoreCommand.dispose() }
     }
@@ -278,9 +281,11 @@ public final class GlobalSearchVM: ComponentVMBase {
         guard !refreshCommand.isExecuting, !paged.loadMoreCommand.isExecuting else { return }
         guard searchRequests.takeOverlap() else { return }
         guard !searchRequests.lastFirstPageFetchFailed,
-              let firstPage = searchRequests.latestFirstPage else { return }
+            let firstPage = searchRequests.latestFirstPage
+        else { return }
         let shown = paged.items
-        let startsWithFirstPage = shown.count >= firstPage.ids.count
+        let startsWithFirstPage =
+            shown.count >= firstPage.ids.count
             && zip(shown, firstPage.ids).allSatisfy { result, id in
                 result.model.id == id && resultOwner.term(of: result) == firstPage.term
             }
@@ -346,29 +351,44 @@ public final class GlobalSearchVM: ComponentVMBase {
         fileprivate init() {}
 
         public func name(_ value: String) -> GlobalSearchVMBuilder {
-            var c = self; c._name = value; return c
+            var c = self
+            c._name = value
+            return c
         }
 
         public func hint(_ value: String) -> GlobalSearchVMBuilder {
-            var c = self; c._hint = value; return c
+            var c = self
+            c._hint = value
+            return c
         }
 
-        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher) -> GlobalSearchVMBuilder {
-            var c = self; c._hub = hub; c._dispatcher = dispatcher; return c
+        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher)
+            -> GlobalSearchVMBuilder
+        {
+            var c = self
+            c._hub = hub
+            c._dispatcher = dispatcher
+            return c
         }
 
         public func repository(_ value: any NoteRepository) -> GlobalSearchVMBuilder {
-            var c = self; c._repo = value; return c
+            var c = self
+            c._repo = value
+            return c
         }
 
         public func pageSize(_ value: Int) -> GlobalSearchVMBuilder {
-            var c = self; c._pageSize = value; return c
+            var c = self
+            c._pageSize = value
+            return c
         }
 
         public func build() throws -> GlobalSearchVM {
             guard let name = _name else { throw BuilderValidationError(missingField: "name") }
             guard let hub = _hub else { throw BuilderValidationError(missingField: "hub") }
-            guard let dispatcher = _dispatcher else { throw BuilderValidationError(missingField: "dispatcher") }
+            guard let dispatcher = _dispatcher else {
+                throw BuilderValidationError(missingField: "dispatcher")
+            }
             guard let repo = _repo else { throw BuilderValidationError(missingField: "repository") }
             return GlobalSearchVM(
                 name: name,

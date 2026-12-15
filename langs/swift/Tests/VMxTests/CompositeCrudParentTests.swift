@@ -9,6 +9,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
+
 @testable import VMx
 
 // ── Private test helpers ──────────────────────────────────────────────────────
@@ -71,7 +72,8 @@ final class CompositeCrudParentTests: XCTestCase {
             deleteCurrent: { _ in }
         )
         crud.createNewCommand.execute()
-        XCTAssertEqual(recorder.callCount, 1,
+        XCTAssertEqual(
+            recorder.callCount, 1,
             "createNewCommand.execute() must invoke createNew exactly once")
         crud.dispose()
     }
@@ -83,14 +85,16 @@ final class CompositeCrudParentTests: XCTestCase {
         let recorder = VMRecorder()
         let crud = ModeledCrudCommands<TestVM>(
             current: { holder.value },
-            createNew: { },
+            createNew: {},
             updateCurrent: { recorder.record($0) },
             deleteCurrent: { _ in }
         )
         crud.updateCurrentCommand.execute()
-        XCTAssertEqual(recorder.calls.count, 1,
+        XCTAssertEqual(
+            recorder.calls.count, 1,
             "updateCurrent must be invoked exactly once")
-        XCTAssertTrue(recorder.calls.first === vm,
+        XCTAssertTrue(
+            recorder.calls.first === vm,
             "updateCurrent must receive the current() VM")
         crud.dispose()
     }
@@ -99,11 +103,12 @@ final class CompositeCrudParentTests: XCTestCase {
     func testComp021UpdateCurrentCommandCanExecuteFalseWhenCurrentNil() {
         let crud = ModeledCrudCommands<TestVM>(
             current: { nil },
-            createNew: { },
+            createNew: {},
             updateCurrent: { _ in },
             deleteCurrent: { _ in }
         )
-        XCTAssertFalse(crud.updateCurrentCommand.canExecute(),
+        XCTAssertFalse(
+            crud.updateCurrentCommand.canExecute(),
             "updateCurrentCommand.canExecute() must be false when current() == nil")
         crud.dispose()
     }
@@ -115,14 +120,16 @@ final class CompositeCrudParentTests: XCTestCase {
         let recorder = VMRecorder()
         let crud = ModeledCrudCommands<TestVM>(
             current: { holder.value },
-            createNew: { },
+            createNew: {},
             updateCurrent: { _ in },
             deleteCurrent: { recorder.record($0) }
         )
         crud.deleteCurrentCommand.execute()
-        XCTAssertEqual(recorder.calls.count, 1,
+        XCTAssertEqual(
+            recorder.calls.count, 1,
             "deleteCurrent must be invoked exactly once")
-        XCTAssertTrue(recorder.calls.first === vm,
+        XCTAssertTrue(
+            recorder.calls.first === vm,
             "deleteCurrent must receive the current() VM")
         crud.dispose()
     }
@@ -131,11 +138,12 @@ final class CompositeCrudParentTests: XCTestCase {
     func testComp023DeleteCurrentCommandCanExecuteFalseWhenCurrentNil() {
         let crud = ModeledCrudCommands<TestVM>(
             current: { nil },
-            createNew: { },
+            createNew: {},
             updateCurrent: { _ in },
             deleteCurrent: { _ in }
         )
-        XCTAssertFalse(crud.deleteCurrentCommand.canExecute(),
+        XCTAssertFalse(
+            crud.deleteCurrentCommand.canExecute(),
             "deleteCurrentCommand.canExecute() must be false when current() == nil")
         crud.dispose()
     }
@@ -149,16 +157,19 @@ final class CompositeCrudParentTests: XCTestCase {
         let recorderNo = VMRecorder()
         let crudNo = ModeledCrudCommands<TestVM>(
             current: { vm },
-            createNew: { },
+            createNew: {},
             updateCurrent: { _ in },
             deleteCurrent: { recorderNo.record($0) },
             confirmDelete: { false }
         )
-        XCTAssertTrue(crudNo.deleteCurrentCommand is ConfirmationDecoratorCommand,
-            "deleteCurrentCommand must be a ConfirmationDecoratorCommand when confirmDelete is supplied")
+        XCTAssertTrue(
+            crudNo.deleteCurrentCommand is ConfirmationDecoratorCommand,
+            "deleteCurrentCommand must be a ConfirmationDecoratorCommand when confirmDelete is supplied"
+        )
         let decoratorNo = crudNo.deleteCurrentCommand as! ConfirmationDecoratorCommand
         try await decoratorNo.executeAsync()
-        XCTAssertEqual(recorderNo.calls.count, 0,
+        XCTAssertEqual(
+            recorderNo.calls.count, 0,
             "confirm→false: deleteCurrent must NOT be invoked")
         crudNo.dispose()
 
@@ -166,16 +177,18 @@ final class CompositeCrudParentTests: XCTestCase {
         let recorderYes = VMRecorder()
         let crudYes = ModeledCrudCommands<TestVM>(
             current: { vm },
-            createNew: { },
+            createNew: {},
             updateCurrent: { _ in },
             deleteCurrent: { recorderYes.record($0) },
             confirmDelete: { true }
         )
         let decoratorYes = crudYes.deleteCurrentCommand as! ConfirmationDecoratorCommand
         try await decoratorYes.executeAsync()
-        XCTAssertEqual(recorderYes.calls.count, 1,
+        XCTAssertEqual(
+            recorderYes.calls.count, 1,
             "confirm→true: deleteCurrent must be invoked exactly once")
-        XCTAssertTrue(recorderYes.calls.first === vm,
+        XCTAssertTrue(
+            recorderYes.calls.first === vm,
             "confirm→true: deleteCurrent must receive the current() VM")
         crudYes.dispose()
     }
@@ -192,12 +205,16 @@ final class CompositeCrudParentTests: XCTestCase {
             let operation = updateOperation ? "Update" : "Delete"
             let result = try await runSelectionChangeWhileConfirming(
                 updateOperation: updateOperation, from: a, to: b)
-            XCTAssertEqual(result.asked.count, 1,
+            XCTAssertEqual(
+                result.asked.count, 1,
                 "\(operation): the prompt must record the item current when it opened")
-            XCTAssertTrue(result.asked.first === a,
+            XCTAssertTrue(
+                result.asked.first === a,
                 "\(operation): the prompt must record A, the item current when it opened")
-            XCTAssertTrue(result.acted.isEmpty,
-                "\(operation): the selection changed while the prompt was open, so no action must run")
+            XCTAssertTrue(
+                result.acted.isEmpty,
+                "\(operation): the selection changed while the prompt was open, so no action must run"
+            )
         }
     }
 
@@ -219,7 +236,7 @@ final class CompositeCrudParentTests: XCTestCase {
         }
         let crud = ModeledCrudCommands<TestVM>(
             current: { holder.value },
-            createNew: { },
+            createNew: {},
             updateCurrent: { acted.record($0) },
             deleteCurrent: { acted.record($0) },
             confirmUpdate: updateOperation ? confirm : nil,
@@ -230,9 +247,9 @@ final class CompositeCrudParentTests: XCTestCase {
 
         let running = Task { try await decorator.executeAsync() }
         var opened = prompt.opened.makeAsyncIterator()
-        _ = await opened.next()          // the prompt is open and has recorded `from`
-        holder.value = b                 // the selection moves while the prompt is open
-        prompt.answerSink.yield(true)    // the user approves
+        _ = await opened.next()  // the prompt is open and has recorded `from`
+        holder.value = b  // the selection moves while the prompt is open
+        prompt.answerSink.yield(true)  // the user approves
         try await running.value
         crud.dispose()
         return (asked.calls, acted.calls)
@@ -257,31 +274,39 @@ final class CompositeCrudParentTests: XCTestCase {
         try child.construct()
 
         // Before add: no parent → not selectable.
-        XCTAssertFalse(child.canSelect(),
+        XCTAssertFalse(
+            child.canSelect(),
             "child.canSelect() must be false before add (no parent)")
 
         // add() wires parent → selectable; select() delegates through parent.
         composite.add(child)
-        XCTAssertTrue(child.canSelect(),
+        XCTAssertTrue(
+            child.canSelect(),
             "child.canSelect() must be true after add (parent set)")
         child.select()
-        XCTAssertTrue(composite.current === child,
+        XCTAssertTrue(
+            composite.current === child,
             "composite.current must be child after child.select()")
-        XCTAssertTrue(child.isCurrent,
+        XCTAssertTrue(
+            child.isCurrent,
             "child.isCurrent must be true after select()")
 
         // Deselect first, then remove: parent cleared → not selectable; select() is a no-op.
         child.deselect()
-        XCTAssertNil(composite.current,
+        XCTAssertNil(
+            composite.current,
             "composite.current must be nil after child.deselect()")
 
         let removed = composite.remove(child)
-        XCTAssertTrue(removed,
+        XCTAssertTrue(
+            removed,
             "composite.remove(child) must return true")
-        XCTAssertFalse(child.canSelect(),
+        XCTAssertFalse(
+            child.canSelect(),
             "child.canSelect() must be false after remove (parent cleared)")
-        child.select() // no-op: _parent is nil
-        XCTAssertNil(composite.current,
+        child.select()  // no-op: _parent is nil
+        XCTAssertNil(
+            composite.current,
             "composite.current must remain nil after select() with no parent")
     }
 }

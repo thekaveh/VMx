@@ -1,3 +1,5 @@
+import Combine
+import VMx
 //
 // NoteFormVMTests — scenario tests for NoteFormVM.
 //
@@ -5,8 +7,7 @@
 // No conformance-ID markers (scenario IDs live in THEME-00x only).
 //
 import XCTest
-import Combine
-import VMx
+
 @testable import NotesShowcaseCore
 
 // MARK: - Recorders
@@ -29,13 +30,15 @@ private final class NotificationMessageRecorder {
 
     /// Replace the recorded messages with the latest `pending` snapshot.
     func record(_ snapshot: [VMx.Notification]) {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         _messages = snapshot.map(\.message)
     }
 
     /// Snapshot copy of the recorded messages.
     var messages: [String] {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
+        defer { lock.unlock() }
         return _messages
     }
 }
@@ -97,7 +100,9 @@ private actor PendingSaveRepository: NoteRepository {
     }
 
     func deleteNote(id: String) async throws { try await store.deleteNote(id: id) }
-    func addNotebook(_ notebook: NotebookModel) async throws { try await store.addNotebook(notebook) }
+    func addNotebook(_ notebook: NotebookModel) async throws {
+        try await store.addNotebook(notebook)
+    }
     func export(
         notebooks: [NotebookModel],
         notes: [NoteModel],
@@ -157,7 +162,9 @@ private actor WriteFirstRepository: NoteRepository {
     }
 
     func deleteNote(id: String) async throws { try await store.deleteNote(id: id) }
-    func addNotebook(_ notebook: NotebookModel) async throws { try await store.addNotebook(notebook) }
+    func addNotebook(_ notebook: NotebookModel) async throws {
+        try await store.addNotebook(notebook)
+    }
     func export(
         notebooks: [NotebookModel],
         notes: [NoteModel],
@@ -270,11 +277,12 @@ final class NoteFormVMTests: XCTestCase {
 
     func testTagSuggestions_deduplicateMixedCaseCatalogEntries() async throws {
         let (form, repo) = try build()
-        try await repo.saveNote(NoteModel(
-            id: "mixed-tags", notebookId: "nb-work", title: "Tags",
-            tags: ["Security", "security"], body: "", starred: false,
-            createdAt: Date(), updatedAt: Date()
-        ))
+        try await repo.saveNote(
+            NoteModel(
+                id: "mixed-tags", notebookId: "nb-work", title: "Tags",
+                tags: ["Security", "security"], body: "", starred: false,
+                createdAt: Date(), updatedAt: Date()
+            ))
         form.bindTo(sampleNote())
         await form.refreshTagSuggestions()
 
@@ -288,11 +296,12 @@ final class NoteFormVMTests: XCTestCase {
         // computed for an earlier term can land after the current term's
         // search has applied its result (#550).
         let (form, repo) = try build()
-        try await repo.saveNote(NoteModel(
-            id: "tagged", notebookId: "nb-work", title: "Tags",
-            tags: ["security"], body: "", starred: false,
-            createdAt: Date(), updatedAt: Date()
-        ))
+        try await repo.saveNote(
+            NoteModel(
+                id: "tagged", notebookId: "nb-work", title: "Tags",
+                tags: ["security"], body: "", starred: false,
+                createdAt: Date(), updatedAt: Date()
+            ))
         form.bindTo(sampleNote())
         await form.refreshTagSuggestions()
         form.tagDraft = "sec"
@@ -396,17 +405,19 @@ final class NoteFormVMTests: XCTestCase {
 
         let pendingSave = Task { try await form.approveAsync() }
         await repo.waitForPendingSave()
-        form.bindTo(NoteModel(
-            id: "note-02", notebookId: "nb-reviews", title: "Next note",
-            tags: [], body: "", starred: false,
-            createdAt: Date(), updatedAt: Date()
-        ))
+        form.bindTo(
+            NoteModel(
+                id: "note-02", notebookId: "nb-reviews", title: "Next note",
+                tags: [], body: "", starred: false,
+                createdAt: Date(), updatedAt: Date()
+            ))
         await repo.releasePendingSave()
         try await pendingSave.value
 
         let persistedTitles = await repo.savedTitles
         XCTAssertEqual(persistedTitles, ["Edited"])
-        XCTAssertEqual(savedLock.withLock { savedTitles }, ["Edited"], "the save emitted no onSaved")
+        XCTAssertEqual(
+            savedLock.withLock { savedTitles }, ["Edited"], "the save emitted no onSaved")
         let refreshes = await repo.loadAllCalls
         XCTAssertEqual(refreshes, 1, "the save refreshed no tag suggestions")
         XCTAssertEqual("Next note", form.snapshot.title)
@@ -427,7 +438,8 @@ final class NoteFormVMTests: XCTestCase {
     ) async throws -> (WorkspaceVM, NoteVM, Task<Void, Error>) {
         let ws = try WorkspaceVM.builder().repository(repo).build()
         try await ws.constructAsync()
-        let note = try XCTUnwrap(ws.notesView.visibleItems.first { $0.model.title == "Standup notes" })
+        let note = try XCTUnwrap(
+            ws.notesView.visibleItems.first { $0.model.title == "Standup notes" })
         let other = try XCTUnwrap(ws.notesView.visibleItems.first { $0 !== note })
         ws.notesView.current = note
         XCTAssertEqual("Standup notes", ws.noteForm.title)
@@ -532,7 +544,8 @@ final class NoteFormVMTests: XCTestCase {
         // orders. The list row shows the older save's values, which the
         // repository keeps.
         for olderSettlesFirst in [true, false] {
-            try await assertAnOlderSaveShowsWhenTheNewerSaveFails(olderSettlesFirst: olderSettlesFirst)
+            try await assertAnOlderSaveShowsWhenTheNewerSaveFails(
+                olderSettlesFirst: olderSettlesFirst)
         }
     }
 
@@ -896,7 +909,8 @@ final class NoteFormVMTests: XCTestCase {
         // The saved notification posts via a detached Task (awaiting
         // NotificationHub.post would suspend until the toast resolves), so
         // poll briefly for its arrival.
-        for _ in 0..<50 where !observed.contains(where: {
+        for _ in 0..<50
+        where !observed.contains(where: {
             $0.message.contains("Saved") && $0.message.contains("Edited title")
         }) {
             try? await Task.sleep(nanoseconds: 1_000_000)

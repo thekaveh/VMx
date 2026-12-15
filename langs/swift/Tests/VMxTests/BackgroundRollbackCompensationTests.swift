@@ -10,6 +10,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class BackgroundRollbackCompensationTests: XCTestCase {
@@ -49,25 +50,29 @@ final class BackgroundRollbackCompensationTests: XCTestCase {
                 name: kind, hub: hub, dispatcher: dispatcher,
                 childrenFactory: { [member] }, autoConstructOnAdd: true
             )
-            return Container(vm: vm, change: { child in
+            return Container(
+                vm: vm,
+                change: { child in
+                    switch operation {
+                    case .add: return vm.addResult(child)
+                    case .insert: return vm.insertResult(child, at: 0)
+                    case .replace: return vm.replaceResult(at: 0, with: child)
+                    }
+                })
+        }
+        let vm = GroupVM<ComponentVM>(
+            name: kind, hub: hub, dispatcher: dispatcher,
+            childrenFactory: { [member] }, autoConstructOnAdd: true
+        )
+        return Container(
+            vm: vm,
+            change: { child in
                 switch operation {
                 case .add: return vm.addResult(child)
                 case .insert: return vm.insertResult(child, at: 0)
                 case .replace: return vm.replaceResult(at: 0, with: child)
                 }
             })
-        }
-        let vm = GroupVM<ComponentVM>(
-            name: kind, hub: hub, dispatcher: dispatcher,
-            childrenFactory: { [member] }, autoConstructOnAdd: true
-        )
-        return Container(vm: vm, change: { child in
-            switch operation {
-            case .add: return vm.addResult(child)
-            case .insert: return vm.insertResult(child, at: 0)
-            case .replace: return vm.replaceResult(at: 0, with: child)
-            }
-        })
     }
 
     /// The child's `Constructing` publication disposes the container, so the

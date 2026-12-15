@@ -1,3 +1,5 @@
+import Combine
+import NotesShowcaseCore
 //
 // ThemeControlsView — preset picker + high-contrast + font-scale controls.
 //
@@ -6,9 +8,7 @@
 // the ThemeAdapter environment object which re-renders the whole app on change.
 //
 import SwiftUI
-import Combine
 import VMx
-import NotesShowcaseCore
 
 struct ThemeControlsView: View {
     private let themeVM: ThemeVM

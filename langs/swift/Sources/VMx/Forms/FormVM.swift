@@ -109,11 +109,11 @@ public final class FormVM<Model> {
     // entry.
     private var scopedDeliveryThreads = Set<UInt64>()
     private var scopedNotices: [UInt64: Notices] = [:]
-#if DEBUG
-    // Test seam: the update scopes that `setModel` and deny have opened
-    // (§5.5, #1426).
-    internal private(set) var updateScopesOpenedForTesting = 0
-#endif
+    #if DEBUG
+        // Test seam: the update scopes that `setModel` and deny have opened
+        // (§5.5, #1426).
+        internal private(set) var updateScopesOpenedForTesting = 0
+    #endif
 
     private let persister: (Model) async throws -> Void
     private let hub: MessageHubProtocol
@@ -503,7 +503,9 @@ public final class FormVM<Model> {
     /// whose candidate equals the live model; a queued call is never skipped
     /// for equality, because earlier queued calls can change the live model
     /// before it replays (§5.3).
-    private func prepare(_ update: DeferredUpdate, against base: UpdateBase, queued: Bool) -> PreparedUpdate? {
+    private func prepare(_ update: DeferredUpdate, against base: UpdateBase, queued: Bool)
+        -> PreparedUpdate?
+    {
         let nextModel: Model
         let nextErrors: [String: String]
         var nextSnapshot: Model?
@@ -513,12 +515,14 @@ public final class FormVM<Model> {
         case .setModel(let candidate):
             guard !equals(base.model, candidate) || queued else { return nil }
             if strict { wasDirty = !equals(base.model, base.snapshot) }
-            nextErrors = Self.validate(candidate, validators: validators, modelValidator: modelValidator)
+            nextErrors = Self.validate(
+                candidate, validators: validators, modelValidator: modelValidator)
             if strict { nextDirty = !equals(candidate, base.snapshot) }
             nextModel = candidate
         case .deny:
             nextModel = snapshotter(base.snapshot)
-            nextErrors = Self.validate(nextModel, validators: validators, modelValidator: modelValidator)
+            nextErrors = Self.validate(
+                nextModel, validators: validators, modelValidator: modelValidator)
             if strict {
                 wasDirty = !equals(base.model, base.snapshot)
                 nextDirty = !equals(nextModel, base.snapshot)
@@ -528,7 +532,8 @@ public final class FormVM<Model> {
             nextModel = snapshotter(initial)
             let snapshot = snapshotter(initial)
             nextSnapshot = snapshot
-            nextErrors = Self.validate(nextModel, validators: validators, modelValidator: modelValidator)
+            nextErrors = Self.validate(
+                nextModel, validators: validators, modelValidator: modelValidator)
             if strict {
                 wasDirty = !equals(base.model, base.snapshot)
                 nextDirty = !equals(nextModel, snapshot)
@@ -557,9 +562,9 @@ public final class FormVM<Model> {
     ) -> Bool {
         let caller = ThreadWaitGraph.currentThread
         guard !_disposed,
-              let frame = frames[caller],
-              frame.commits == base.ownCommits,
-              frame.queued == base.ownQueued
+            let frame = frames[caller],
+            frame.commits == base.ownCommits,
+            frame.queued == base.ownQueued
         else { return false }
 
         if let queueOwner {
@@ -586,9 +591,9 @@ public final class FormVM<Model> {
         // Only an error-map change opens an update scope (§5.5, ADR-0215).
         if errorsChanged {
             enterPublicationLocked()
-#if DEBUG
-            updateScopesOpenedForTesting += 1
-#endif
+            #if DEBUG
+                updateScopesOpenedForTesting += 1
+            #endif
             notices.scopes += 1
             notices.errors.append(Queued(prepared.errors))
         }
@@ -597,16 +602,23 @@ public final class FormVM<Model> {
             if prepared.canExecuteChanged {
                 notices.afterScope.append(Queued(.canExecuteChanged))
             }
-            notices.afterScope.append(Queued(.message(PropertyChangedMessage(
-                sender: self,
-                senderName: "FormVM",
-                propertyName: "model"
-            ))))
+            notices.afterScope.append(
+                Queued(
+                    .message(
+                        PropertyChangedMessage(
+                            sender: self,
+                            senderName: "FormVM",
+                            propertyName: "model"
+                        ))))
         case .deny:
-            notices.afterScope.append(Queued(.message(FormRevertedMessage(senderObject: self, senderName: "FormVM"))))
-            notices.afterScope.append(Queued(.message(
-                PropertyChangedMessage(sender: self, senderName: "FormVM", propertyName: "model")
-            )))
+            notices.afterScope.append(
+                Queued(.message(FormRevertedMessage(senderObject: self, senderName: "FormVM"))))
+            notices.afterScope.append(
+                Queued(
+                    .message(
+                        PropertyChangedMessage(
+                            sender: self, senderName: "FormVM", propertyName: "model")
+                    )))
             if prepared.canExecuteChanged {
                 notices.afterScope.append(Queued(.canExecuteChanged))
             }
@@ -706,9 +718,10 @@ public final class FormVM<Model> {
                     // An `errorsChanged` sink may have updated the form on
                     // this thread. Its queued error maps go out inside the
                     // scopes that are still open.
-                    notices.append(withStateGate {
-                        scopedNotices.removeValue(forKey: caller) ?? Notices()
-                    })
+                    notices.append(
+                        withStateGate {
+                            scopedNotices.removeValue(forKey: caller) ?? Notices()
+                        })
                 }
             }
             withStateGate { _ = scopedDeliveryThreads.remove(caller) }
@@ -850,7 +863,8 @@ public final class FormVM<Model> {
 
     /// Starts the task of a command-path approval. Tests replace it to hold
     /// the start back until `dispose()` returns (FORM-042).
-    internal var commandApprovalTaskStarter: (@escaping @Sendable () async -> Void) -> Void = { operation in
+    internal var commandApprovalTaskStarter: (@escaping @Sendable () async -> Void) -> Void = {
+        operation in
         Task { await operation() }
     }
 
@@ -1014,7 +1028,8 @@ public final class FormVM<Model> {
             guard resetCommits == admission.resetCommits, let snapshot = prepared.snapshot else {
                 approvalInFlight = false
                 enterPublicationLocked()
-                return .published(ApprovalPublication(approved: captured, errors: nil, committed: false))
+                return .published(
+                    ApprovalPublication(approved: captured, errors: nil, committed: false))
             }
             let committedErrors = prepared.errors ?? _errors
             let errorsChanged = committedErrors != _errors
@@ -1030,11 +1045,12 @@ public final class FormVM<Model> {
             // below sees an idle form and may start the next approval (§5.3).
             approvalInFlight = false
             enterPublicationLocked()
-            return .published(ApprovalPublication(
-                approved: captured,
-                errors: errorsChanged ? committedErrors : nil,
-                committed: true
-            ))
+            return .published(
+                ApprovalPublication(
+                    approved: captured,
+                    errors: errorsChanged ? committedErrors : nil,
+                    committed: true
+                ))
         }
     }
 
@@ -1128,7 +1144,8 @@ public final class FormVM<Model> {
         let caller = ThreadWaitGraph.currentThread
         while !_disposed, let owner = scopeDepths.keys.first(where: { $0 != caller }) {
             guard frameDepthLocked(caller) == 0,
-                  ThreadWaitGraph.shared.beginWait(caller: caller, owner: owner, resource: scopeResource)
+                ThreadWaitGraph.shared.beginWait(
+                    caller: caller, owner: owner, resource: scopeResource)
             else { return owner }
             scopeWaitsRecorded = true
             scopeFinished.lock()
@@ -1148,7 +1165,8 @@ public final class FormVM<Model> {
     /// one (§5.5, §10). The caller holds `stateGate`.
     private func takeTeardownLocked() -> Bool {
         let caller = ThreadWaitGraph.currentThread
-        let scopesEnded = teardownAfterScopes
+        let scopesEnded =
+            teardownAfterScopes
             ? scopeDepths.isEmpty
             : scopeDepths.keys.allSatisfy { $0 == caller }
         guard teardownPending, activeMutations == 0, scopesEnded else { return false }

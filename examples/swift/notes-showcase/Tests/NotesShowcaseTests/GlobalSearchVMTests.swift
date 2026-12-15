@@ -9,8 +9,9 @@
 // terms (issue #1070).
 //
 import Combine
-import XCTest
 import VMx
+import XCTest
+
 @testable import NotesShowcaseCore
 
 /// Repository whose `searchNotes` calls wait while the test holds them.
@@ -114,7 +115,9 @@ private final class HeldSearchRepository: NoteRepository, @unchecked Sendable {
 
     func saveNote(_ note: NoteModel) async throws { try await store.saveNote(note) }
     func deleteNote(id: String) async throws { try await store.deleteNote(id: id) }
-    func addNotebook(_ notebook: NotebookModel) async throws { try await store.addNotebook(notebook) }
+    func addNotebook(_ notebook: NotebookModel) async throws {
+        try await store.addNotebook(notebook)
+    }
     func export(
         notebooks: [NotebookModel],
         notes: [NoteModel],
@@ -318,7 +321,9 @@ final class GlobalSearchVMTests: XCTestCase {
         try await runLoadMoreThenSearchRace(emptyLaterPages: false)
     }
 
-    func testLoadMore_ofAnEmptyPage_thenASearchBeforeItsTaskStarts_endsOnTheCurrentTerm() async throws {
+    func testLoadMore_ofAnEmptyPage_thenASearchBeforeItsTaskStarts_endsOnTheCurrentTerm()
+        async throws
+    {
         try await runLoadMoreThenSearchRace(emptyLaterPages: true)
     }
 
@@ -430,7 +435,12 @@ final class GlobalSearchVMTests: XCTestCase {
     private final class EventCounter: @unchecked Sendable {
         private let lock = NSLock()
         private var count = 0
-        func next() -> Int { lock.withLock { count += 1; return count } }
+        func next() -> Int {
+            lock.withLock {
+                count += 1
+                return count
+            }
+        }
     }
 
     /// Runs the order in which the load discards the refresh. The second

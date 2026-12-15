@@ -1,3 +1,5 @@
+import Combine
+import VMx
 //
 // API tests for the child-transition helper and `ownMember` (spec/02 §6.1 and
 // §7.1, ADR-0162). The file imports VMx without @testable, so the consumer
@@ -11,8 +13,6 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
-import VMx
 
 /// A consumer leaf VM that keeps its members in fields, registers them with
 /// `ownMember`, and transitions them through the helper.
@@ -73,17 +73,20 @@ final class ChildTransitionHelperAPITests: XCTestCase {
         let vm = DashboardVM(hub: hub, dispatcher: dispatcher)
 
         try vm.construct()
-        XCTAssertEqual([vm.status, vm.chart.status, vm.table.status],
-                       [.constructed, .constructed, .constructed])
+        XCTAssertEqual(
+            [vm.status, vm.chart.status, vm.table.status],
+            [.constructed, .constructed, .constructed])
 
         log.clear()
         try vm.destruct()
-        XCTAssertEqual(log.entries, [
-            "dashboard:destructing",
-            "table:destructing", "table:destructed",
-            "chart:destructing", "chart:destructed",
-            "dashboard:destructed",
-        ])
+        XCTAssertEqual(
+            log.entries,
+            [
+                "dashboard:destructing",
+                "table:destructing", "table:destructed",
+                "chart:destructing", "chart:destructed",
+                "dashboard:destructed",
+            ])
 
         vm.dispose()
         XCTAssertEqual(log.disposedSenders, ["chart", "table", "dashboard"])
@@ -97,8 +100,9 @@ final class ChildTransitionHelperAPITests: XCTestCase {
         XCTAssertEqual(vm.table.status, .destructed)
 
         pump()
-        XCTAssertEqual([vm.status, vm.chart.status, vm.table.status],
-                       [.constructed, .constructed, .constructed])
+        XCTAssertEqual(
+            [vm.status, vm.chart.status, vm.table.status],
+            [.constructed, .constructed, .constructed])
     }
 
     // ── Usage guard ─────────────────────────────────────────────────────
@@ -138,7 +142,8 @@ final class ChildTransitionHelperAPITests: XCTestCase {
     }
 
     func testHelperFromABackgroundHook() throws {
-        let a = child("a"), b = child("b", background: true)
+        let a = child("a")
+        let b = child("b", background: true)
         let parent = HelperPanelVM(hub: hub, dispatcher: dispatcher, background: true)
         parent.constructChildren = [a, b]
 
@@ -146,7 +151,8 @@ final class ChildTransitionHelperAPITests: XCTestCase {
         XCTAssertEqual(parent.status, .constructing)
         pump()
 
-        XCTAssertEqual([parent.status, a.status, b.status], [.constructed, .constructed, .constructed])
+        XCTAssertEqual(
+            [parent.status, a.status, b.status], [.constructed, .constructed, .constructed])
     }
 
     func testThrowingAfterRollsTheParentBack() throws {
@@ -199,7 +205,8 @@ final class ChildTransitionHelperAPITests: XCTestCase {
     // ── Reconstruct ─────────────────────────────────────────────────────
 
     func testReconstructRunsBothPhasesThroughTheHelper() throws {
-        let a = child("a"), b = child("b")
+        let a = child("a")
+        let b = child("b")
         let parent = HelperPanelVM(hub: hub, dispatcher: dispatcher)
         parent.constructChildren = [a, b]
         parent.destructChildren = [b, a]
@@ -208,16 +215,18 @@ final class ChildTransitionHelperAPITests: XCTestCase {
 
         try parent.reconstruct()
 
-        XCTAssertEqual(log.entries, [
-            "parent:destructing",
-            "b:destructing", "b:destructed",
-            "a:destructing", "a:destructed",
-            "parent:destructed",
-            "parent:constructing",
-            "a:constructing", "a:constructed",
-            "b:constructing", "b:constructed",
-            "parent:constructed",
-        ])
+        XCTAssertEqual(
+            log.entries,
+            [
+                "parent:destructing",
+                "b:destructing", "b:destructed",
+                "a:destructing", "a:destructed",
+                "parent:destructed",
+                "parent:constructing",
+                "a:constructing", "a:constructed",
+                "b:constructing", "b:constructed",
+                "parent:constructed",
+            ])
     }
 
     func testReconstructWaitsForBackgroundChildInBothPhases() throws {

@@ -21,6 +21,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 private struct Ping: Message {
@@ -91,8 +92,16 @@ private final class Observations: @unchecked Sendable {
     }
 
     var drainer: UInt64 {
-        get { lock.lock(); defer { lock.unlock() }; return drainerThread }
-        set { lock.lock(); drainerThread = newValue; lock.unlock() }
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return drainerThread
+        }
+        set {
+            lock.lock()
+            drainerThread = newValue
+            lock.unlock()
+        }
     }
 }
 
@@ -212,10 +221,16 @@ final class FormVMPublicationWaitGraphTests: XCTestCase {
             }
             .store(in: &cancellables)
         form.onApproved
-            .sink(receiveCompletion: { _ in observations.finish("onApproved") }, receiveValue: { _ in })
+            .sink(
+                receiveCompletion: { _ in observations.finish("onApproved") },
+                receiveValue: { _ in }
+            )
             .store(in: &cancellables)
         form.errorsChanged
-            .sink(receiveCompletion: { _ in observations.finish("errorsChanged") }, receiveValue: { _ in })
+            .sink(
+                receiveCompletion: { _ in observations.finish("errorsChanged") },
+                receiveValue: { _ in }
+            )
             .store(in: &cancellables)
 
         // X's sink: release Y, then send on `H` while X's scope is open.
@@ -233,7 +248,8 @@ final class FormVMPublicationWaitGraphTests: XCTestCase {
         }
         switch sink {
         case .errorsChanged, .reset:
-            form.errorsChanged.sink { _ in if once.isCall(1) { publish() } }.store(in: &cancellables)
+            form.errorsChanged.sink { _ in if once.isCall(1) { publish() } }.store(
+                in: &cancellables)
         case .onApproved, .onApprovedSetModel:
             form.onApproved.sink { _ in if once.isCall(1) { publish() } }.store(in: &cancellables)
         case .settlement:
@@ -266,7 +282,7 @@ final class FormVMPublicationWaitGraphTests: XCTestCase {
         // A stalled pair leaves both threads blocked, so return before
         // reading the form.
         guard wait(publisherDone, "thread X stalled", file: file, line: line),
-              wait(drainerDone, "thread Y stalled", file: file, line: line)
+            wait(drainerDone, "thread Y stalled", file: file, line: line)
         else { return }
 
         // Y's call is not lost.
@@ -282,8 +298,10 @@ final class FormVMPublicationWaitGraphTests: XCTestCase {
         // Each X send reaches every subscriber exactly once. With the nested
         // update, Y's `setModel("y")` publishes the second model message.
         let expected = sink == .onApprovedSetModel ? 2 : 1
-        XCTAssertEqual(observations.deliveries(to: "drainer subscriber"), expected, file: file, line: line)
-        XCTAssertEqual(observations.deliveries(to: "second subscriber"), expected, file: file, line: line)
+        XCTAssertEqual(
+            observations.deliveries(to: "drainer subscriber"), expected, file: file, line: line)
+        XCTAssertEqual(
+            observations.deliveries(to: "second subscriber"), expected, file: file, line: line)
     }
 
     // ── errorsChanged ─────────────────────────────────────────────────────────
@@ -402,22 +420,26 @@ final class FormVMPublicationWaitGraphTests: XCTestCase {
             try? await boxedForm.value.approveAsync()
             approvalDone.signal()
         }
-        guard wait(publisherEntered, "the publisher sink never ran", file: file, line: line) else { return }
+        guard wait(publisherEntered, "the publisher sink never ran", file: file, line: line) else {
+            return
+        }
         Thread {
             call(boxedForm.value)
             record("call returned")
             callDone.signal()
         }.start()
         let early = callDone.wait(timeout: .now() + 0.2)
-        XCTAssertEqual(early, .timedOut, "the call waits for the publication scope", file: file, line: line)
+        XCTAssertEqual(
+            early, .timedOut, "the call waits for the publication scope", file: file, line: line)
         releasePublisher.signal()
         guard wait(approvalDone, "the approval stalled", file: file, line: line),
-              early == .success || wait(callDone, "the call stalled", file: file, line: line)
+            early == .success || wait(callDone, "the call stalled", file: file, line: line)
         else { return }
         orderLock.lock()
         let observed = order
         orderLock.unlock()
-        XCTAssertEqual(observed, ["publisher sink returned", "call returned"], file: file, line: line)
+        XCTAssertEqual(
+            observed, ["publisher sink returned", "call returned"], file: file, line: line)
     }
 
     /// Another thread's approval admission waits for a settlement scope, as
@@ -479,20 +501,22 @@ final class FormVMPublicationWaitGraphTests: XCTestCase {
             initial: "initial",
             persister: { _ in },
             hub: formHub,
-            validators: ["value": { value in
-                if value == "outer" && ThreadWaitGraph.currentThread == run.drainer {
-                    run.nestedCall {
-                        guard let form = run.target else { return }
-                        if dispose {
-                            form.dispose()
-                        } else {
-                            form.setModel("nested")
-                            run.modelAfterNestedCall = form.model
+            validators: [
+                "value": { value in
+                    if value == "outer" && ThreadWaitGraph.currentThread == run.drainer {
+                        run.nestedCall {
+                            guard let form = run.target else { return }
+                            if dispose {
+                                form.dispose()
+                            } else {
+                                form.setModel("nested")
+                                run.modelAfterNestedCall = form.model
+                            }
                         }
                     }
+                    return value == "bad" ? "rejected" : nil
                 }
-                return value == "bad" ? "rejected" : nil
-            }]
+            ]
         )
         run.target = form
         let boxedForm = UncheckedSendableBox(form)
@@ -515,7 +539,7 @@ final class FormVMPublicationWaitGraphTests: XCTestCase {
         formHub.messages
             .sink { message in
                 guard (message as? PropertyChangedMessage)?.propertyName == "model",
-                      ThreadWaitGraph.currentThread == run.publisher
+                    ThreadWaitGraph.currentThread == run.publisher
                 else { return }
                 run.publisherScopeClosed()
             }
@@ -546,7 +570,9 @@ final class FormVMPublicationWaitGraphTests: XCTestCase {
             boxedHub.value.send(Ping(senderObject: NSObject(), senderName: "drainer"))
             drainerDone.signal()
         }.start()
-        guard wait(drainerEntered, "Y never took the drain", file: file, line: line) else { return nil }
+        guard wait(drainerEntered, "Y never took the drain", file: file, line: line) else {
+            return nil
+        }
         Thread {
             run.publisher = ThreadWaitGraph.currentThread
             boxedForm.value.setModel("bad")
@@ -555,15 +581,18 @@ final class FormVMPublicationWaitGraphTests: XCTestCase {
 
         // Both threads return within the fixed bound.
         guard wait(publisherDone, "thread X did not return: deadlock", file: file, line: line),
-              wait(drainerDone, "thread Y did not return: deadlock", file: file, line: line)
+            wait(drainerDone, "thread Y did not return: deadlock", file: file, line: line)
         else { return nil }
         ThreadWaitGraph.shared.onWaitDecidedForTesting = nil
 
-        XCTAssertTrue(run.requests.contains(false), "Y's outer wait is refused", file: file, line: line)
+        XCTAssertTrue(
+            run.requests.contains(false), "Y's outer wait is refused", file: file, line: line)
         XCTAssertEqual(run.nestedCalls, 1, file: file, line: line)
-        XCTAssertEqual(run.publisherScopeOpenAfterNestedCall, true,
+        XCTAssertEqual(
+            run.publisherScopeOpenAfterNestedCall, true,
             "the nested call returns while X holds its scope", file: file, line: line)
-        XCTAssertEqual(run.requestsDuringNestedCall, [],
+        XCTAssertEqual(
+            run.requestsDuringNestedCall, [],
             "a nested call makes no wait request", file: file, line: line)
         return (run, form)
     }
@@ -573,7 +602,8 @@ final class FormVMPublicationWaitGraphTests: XCTestCase {
         guard let (run, form) = runNestedCall(dispose: false) else { return }
 
         XCTAssertNotNil(run.modelAfterNestedCall)
-        XCTAssertNotEqual(run.modelAfterNestedCall, "nested",
+        XCTAssertNotEqual(
+            run.modelAfterNestedCall, "nested",
             "the nested call returns before it takes effect")
         XCTAssertEqual(form.model, "nested", "the nested call replays after X's scope ends")
         XCTAssertTrue(form.isValid)
@@ -584,8 +614,10 @@ final class FormVMPublicationWaitGraphTests: XCTestCase {
     func testANestedDisposeNeverWaitsForAnotherThreadsScope() {
         guard let (run, _) = runNestedCall(dispose: true) else { return }
 
-        XCTAssertEqual(run.approvedCompletions, [true],
-            "onApproved completes once, after X's outermost scope closed and X sent its model message")
+        XCTAssertEqual(
+            run.approvedCompletions, [true],
+            "onApproved completes once, after X's outermost scope closed and X sent its model message"
+        )
     }
 }
 

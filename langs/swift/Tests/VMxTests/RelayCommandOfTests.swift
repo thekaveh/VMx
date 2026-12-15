@@ -1,10 +1,11 @@
+import Combine
 //
 // RelayCommandOf<T> conformance tests.
 //
 // Claimed IDs: CMD-005, CMD-016, CMD-017, CMD-027, CMD-028.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class RelayCommandOfTests: XCTestCase {
@@ -153,7 +154,8 @@ final class RelayCommandOfTests: XCTestCase {
         XCTAssertTrue(cmd.canExecute(3))
         XCTAssertNil(cmd.blockedReason(3))
         XCTAssertEqual(predicateSeen, [7, 3], "the predicate sees each canExecute parameter")
-        XCTAssertEqual(reasonSeen, [7, 7, 3, 3], "the reason sees each parameter it is asked about")
+        XCTAssertEqual(
+            reasonSeen, [7, 7, 3, 3], "the reason sees each parameter it is asked about")
     }
 
     /// CMD-028 — a disposed parameterized command reports no reason, and its reason function is not called.

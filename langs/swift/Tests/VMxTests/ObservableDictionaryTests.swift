@@ -1,3 +1,4 @@
+import Combine
 //
 // ObservableDictionaryTests.swift — conformance tests for ObservableDictionary.
 //
@@ -7,7 +8,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class ObservableDictionaryTests: XCTestCase {
@@ -60,7 +61,8 @@ final class ObservableDictionaryTests: XCTestCase {
             let sut = ObservableDictionary<String, String, Int>(hub: hub)
             let adds = hubAddIndices(hub)
             var nested = false
-            let keyAdded = view == "keys1"
+            let keyAdded =
+                view == "keys1"
                 ? sut.keys1.itemAdded.map { _ in () }.eraseToAnyPublisher()
                 : sut.keys2.itemAdded.map { _ in () }.eraseToAnyPublisher()
             keyAdded.sink {
@@ -102,7 +104,8 @@ final class ObservableDictionaryTests: XCTestCase {
         for view in ["keys1", "keys2"] {
             let sut = ObservableDictionary<String, Int, String>()
             var nested = false
-            let keyAdded = view == "keys1"
+            let keyAdded =
+                view == "keys1"
                 ? sut.keys1.itemAdded.map { _ in () }.eraseToAnyPublisher()
                 : sut.keys2.itemAdded.map { _ in () }.eraseToAnyPublisher()
             keyAdded.sink {
@@ -224,7 +227,8 @@ final class ObservableDictionaryTests: XCTestCase {
             sut.set("b", "y", "kept")
             sut.set("c", "z", "kept")
             var done = false
-            let itemRemoved = view == "keys1"
+            let itemRemoved =
+                view == "keys1"
                 ? sut.keys1.itemRemoved.map { _ in () }.eraseToAnyPublisher()
                 : sut.keys2.itemRemoved.map { _ in () }.eraseToAnyPublisher()
             itemRemoved.sink {
@@ -321,7 +325,7 @@ final class ObservableDictionaryTests: XCTestCase {
     func testCol011RemoveClearsEntryAndFiresItemRemoved() {
         let sut = ObservableDictionary<String, Int, Double>()
         sut.set("alpha", 1, 3.14)
-        sut.set("alpha", 2, 2.72) // same key1, different key2
+        sut.set("alpha", 2, 2.72)  // same key1, different key2
         sut.set("beta", 1, 1.41)  // different key1, same key2
 
         var removed: [DictionaryItemRemovedEvent<String, Int, Double>] = []
@@ -590,7 +594,7 @@ final class ObservableDictionaryTests: XCTestCase {
 
         // Clear — publishes a single "reset" message (no items).
         sut.set("beta", 2, 2.72)
-        received.removeAll() // discard the Add above
+        received.removeAll()  // discard the Add above
         sut.clear()
         XCTAssertEqual(received.count, 1)
         XCTAssertEqual(received[0].action, .reset)
@@ -603,7 +607,7 @@ final class ObservableDictionaryTests: XCTestCase {
         // Construct without a hub — must not trap on any mutation.
         let sut = ObservableDictionary<String, Int, Double>()
         sut.set("x", 1, 1.0)
-        sut.set("x", 1, 2.0) // replace
+        sut.set("x", 1, 2.0)  // replace
         sut.delete("x", 1)
         sut.set("y", 2, 3.0)
         sut.clear()

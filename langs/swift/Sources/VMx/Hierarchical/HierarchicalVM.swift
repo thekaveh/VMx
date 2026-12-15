@@ -1,3 +1,4 @@
+import Combine
 //
 // HierarchicalVM<TModel, TVM> — first-class recursive tree ViewModel.
 //
@@ -31,7 +32,6 @@
 // See spec/18-hierarchical-vm.md and ADR-0028.
 //
 import Foundation
-import Combine
 
 /// Errors from `HierarchicalVM` structural changes.
 ///
@@ -53,7 +53,8 @@ extension HierarchyError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .invalidReparent:
-            return "Reparenting would create a cycle: the child is this node or one of its ancestors."
+            return
+                "Reparenting would create a cycle: the child is this node or one of its ancestors."
         case .invalidFactoryOutput:
             return "The children factory returned invalid output, or a structural change "
                 + "re-entered while children were loading."
@@ -290,8 +291,9 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         for child in materialized {
             let identity = ObjectIdentifier(child)
             guard seen.insert(identity).inserted,
-                  child !== top,
-                  node(child).parent == nil else {
+                child !== top,
+                node(child).parent == nil
+            else {
                 return .failure(.invalidFactoryOutput)
             }
         }
@@ -407,16 +409,17 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         guard let idx = current.firstIndex(where: { $0 === child }) else { return .success(()) }
         _children!.remove(at: idx)
         setHierarchicalParent(of: child, to: nil, notify: false)
-        hub.send(TreeStructureChangedMessage(
-            sender: selfNode,
-            senderName: name,
-            change: .removed,
-            affected: node(child),
-            index: idx
-        ))
+        hub.send(
+            TreeStructureChangedMessage(
+                sender: selfNode,
+                senderName: name,
+                change: .removed,
+                affected: node(child),
+                index: idx
+            ))
         // The structure message goes first; the child's Parent message follows,
         // so a change made by a Parent subscriber is published after it (ADR-0284).
-        notifyParentChanged(of: child) // → PropertyChangedMessage
+        notifyParentChanged(of: child)  // → PropertyChangedMessage
         return .success(())
     }
 
@@ -466,7 +469,8 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         }
         let oldParent = node(child).parent
         if let oldParent, node(oldParent)._children == nil,
-           case .failure(let error) = node(oldParent).tryChildren() {
+            case .failure(let error) = node(oldParent).tryChildren()
+        {
             return .failure(error)
         }
         let oldIndex = oldParent.flatMap { parent in
@@ -485,16 +489,17 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             node(child).parkedAttachItems.removeAll()
         }
         let reparented = explicitReparent || oldParent != nil
-        hub.send(TreeStructureChangedMessage(
-            sender: selfNode,
-            senderName: name,
-            change: reparented ? .reparented : .added,
-            affected: node(child),
-            index: reparented ? -1 : newIndex
-        ))
+        hub.send(
+            TreeStructureChangedMessage(
+                sender: selfNode,
+                senderName: name,
+                change: reparented ? .reparented : .added,
+                affected: node(child),
+                index: reparented ? -1 : newIndex
+            ))
         // The structure message goes first; the child's Parent message follows,
         // so a change made by a Parent subscriber is published after it (ADR-0284).
-        notifyParentChanged(of: child) // → PropertyChangedMessage
+        notifyParentChanged(of: child)  // → PropertyChangedMessage
         return .success(())
     }
 
@@ -626,13 +631,14 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
                 }
             } catch {
                 root.parkedAttachItems.append(contentsOf: parked)
-                rejections.append(contentsOf: (parked + items).map {
-                    BatchAttachRejection(
-                        item: $0,
-                        reason: .selectorFailed,
-                        detail: String(describing: error)
-                    )
-                })
+                rejections.append(
+                    contentsOf: (parked + items).map {
+                        BatchAttachRejection(
+                            item: $0,
+                            reason: .selectorFailed,
+                            detail: String(describing: error)
+                        )
+                    })
                 return false
             }
             return true
@@ -653,17 +659,19 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
                     parentKey = try parentKeyOf(item)
                 } catch {
                     if wasParked { root.parkedAttachItems.append(item) }
-                    rejections.append(BatchAttachRejection(
-                        item: item,
-                        reason: .selectorFailed,
-                        detail: String(describing: error)
-                    ))
+                    rejections.append(
+                        BatchAttachRejection(
+                            item: item,
+                            reason: .selectorFailed,
+                            detail: String(describing: error)
+                        ))
                     continue
                 }
 
                 if existing[key] != nil {
                     duplicates.append(item)
-                    rejections.append(BatchAttachRejection(item: item, reason: .duplicateExistingKey))
+                    rejections.append(
+                        BatchAttachRejection(item: item, reason: .duplicateExistingKey))
                     continue
                 }
                 if let claimHolder = descendantClaims[key], claimHolder === item {
@@ -707,7 +715,8 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
                         break
                     }
                     if candidateKeys.contains(descendantKey)
-                        || !claimed.insert(descendantKey).inserted {
+                        || !claimed.insert(descendantKey).inserted
+                    {
                         subtreeRejection = .duplicateBatchKey
                         break
                     }
@@ -715,11 +724,12 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
                 }
                 if subtreeRejection == .selectorFailed {
                     if wasParked { root.parkedAttachItems.append(item) }
-                    rejections.append(BatchAttachRejection(
-                        item: item,
-                        reason: .selectorFailed,
-                        detail: subtreeDetail
-                    ))
+                    rejections.append(
+                        BatchAttachRejection(
+                            item: item,
+                            reason: .selectorFailed,
+                            detail: subtreeDetail
+                        ))
                     continue
                 }
                 if let duplicateReason = subtreeRejection {
@@ -731,13 +741,14 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
                 candidateKeys.formUnion(claimed)
                 candidateOwnKeys[key] = item
                 for claim in subtree { descendantClaims[claim.key] = claim.node }
-                candidates.append(BatchAttachCandidate(
-                    item: item,
-                    key: key,
-                    parentKey: parentKey,
-                    retainIfMissing: wasParked || onMissingParent == .park,
-                    subtree: subtree
-                ))
+                candidates.append(
+                    BatchAttachCandidate(
+                        item: item,
+                        key: key,
+                        parentKey: parentKey,
+                        retainIfMissing: wasParked || onMissingParent == .park,
+                        subtree: subtree
+                    ))
             }
         }
 
@@ -764,10 +775,11 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
                     // addChild validates before mutating, so a failure leaves the
                     // links unchanged; record it and continue the batch (spec/18 §6).
                     if case .failure = node(parent).addChild(candidate.item) {
-                        rejections.append(BatchAttachRejection(
-                            item: candidate.item,
-                            reason: .attachmentFailed
-                        ))
+                        rejections.append(
+                            BatchAttachRejection(
+                                item: candidate.item,
+                                reason: .attachmentFailed
+                            ))
                         progressed = true
                         continue
                     }
@@ -823,11 +835,12 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
             restampSubtree(child, root: child)
         }
         _children = nil
-        hub.send(PropertyChangedMessage(
-            sender: selfNode,
-            senderName: name,
-            propertyName: "children"
-        ))
+        hub.send(
+            PropertyChangedMessage(
+                sender: selfNode,
+                senderName: name,
+                propertyName: "children"
+            ))
     }
 
     /// Drops cached children for this node and all materialized descendants.
@@ -982,11 +995,12 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
     /// child's hub.
     private func notifyParentChanged(of child: TVM) {
         let childNode = node(child)
-        childNode.hub.send(PropertyChangedMessage(
-            sender: child,
-            senderName: childNode.name,
-            propertyName: "parent"
-        ))
+        childNode.hub.send(
+            PropertyChangedMessage(
+                sender: child,
+                senderName: childNode.name,
+                propertyName: "parent"
+            ))
     }
 
     /// Stamps `vm` and every materialized descendant with `root` and clears

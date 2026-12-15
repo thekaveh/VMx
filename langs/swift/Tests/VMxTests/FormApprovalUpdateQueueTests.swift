@@ -14,6 +14,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// Thread-safe event log shared by sinks, the hub, and callbacks.
@@ -62,7 +63,8 @@ private final class QueueLogHub<Model>: MessageHubProtocol {
     func send(_ message: any Message) {
         if message is FormRevertedMessage {
             log.append("reverted")
-        } else if let changed = message as? PropertyChangedMessage, changed.propertyName == "model" {
+        } else if let changed = message as? PropertyChangedMessage, changed.propertyName == "model"
+        {
             log.append("model=\(form.map { "\($0.model)" } ?? "?")")
         }
         subject.send(message)
@@ -205,7 +207,8 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
         XCTAssertEqual(seen?.dirty, false)
         XCTAssertEqual(seen?.valid, true)
         // The replay publishes its own notifications after `onApproved`.
-        XCTAssertEqual(log.events(after: "approved"), ["errors=[\"value\"]", "canExecute", "model=x"])
+        XCTAssertEqual(
+            log.events(after: "approved"), ["errors=[\"value\"]", "canExecute", "model=x"])
         XCTAssertEqual(form.model, "x")
         XCTAssertEqual(form.errors, ["value": "rejected"])
         XCTAssertEqual(lastErrors, form.errors)
@@ -291,10 +294,12 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
                 armed.arm()
             },
             hub: hub,
-            validators: ["value": { candidate in
-                log.append("validate=\(candidate)")
-                return nil
-            }]
+            validators: [
+                "value": { candidate in
+                    log.append("validate=\(candidate)")
+                    return nil
+                }
+            ]
         )
         hub.form = form
         form.setModel(2)
@@ -340,10 +345,12 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
             initial: 1,
             persister: { _ in },
             hub: hub,
-            validators: ["value": { candidate in
-                if candidate == 7, reenter.claim() { weakForm?.setModel(8) }
-                return nil
-            }],
+            validators: [
+                "value": { candidate in
+                    if candidate == 7, reenter.claim() { weakForm?.setModel(8) }
+                    return nil
+                }
+            ],
             resetOnApproved: { _ in
                 weakForm?.setModel(7)
                 return 0

@@ -1,3 +1,4 @@
+import Combine
 //
 // ComponentVM conformance tests.
 //
@@ -6,7 +7,7 @@
 // readonly builder and internal update path).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 private struct Tab: Equatable {
@@ -142,7 +143,7 @@ final class ComponentVMTests: XCTestCase {
         XCTAssertEqual(vm.type, .readOnlyComponent)
         XCTAssertEqual(vm.model.title, "fixed")
 
-        vm._setModel(Tab(title: "service-updated")) // @testable internal path
+        vm._setModel(Tab(title: "service-updated"))  // @testable internal path
         XCTAssertEqual(vm.model.title, "service-updated")
     }
 
@@ -165,7 +166,8 @@ final class ComponentVMTests: XCTestCase {
         let cancel = hub.messages
             .compactMap { msg -> String? in
                 guard let pcm = msg as? PropertyChangedMessage, pcm.sender === vm,
-                      pcm.propertyName == "modeledHint" else { return nil }
+                    pcm.propertyName == "modeledHint"
+                else { return nil }
                 return pcm.propertyName
             }
             .sink { hintMessages.append($0) }
@@ -173,7 +175,8 @@ final class ComponentVMTests: XCTestCase {
         vm.model = Tab(title: "settings")
 
         XCTAssertEqual(vm.modeledHint, "SETTINGS")
-        XCTAssertEqual(hintMessages.count, 1,
+        XCTAssertEqual(
+            hintMessages.count, 1,
             "exactly one PropertyChangedMessage(modeledHint) on model change")
         cancel.cancel()
     }
@@ -273,7 +276,8 @@ final class ComponentVMTests: XCTestCase {
         var trace: [String] = []
         let hubCancel = hub.messages.sink { message in
             if let change = message as? PropertyChangedMessage,
-               change.propertyName == "value" {
+                change.propertyName == "value"
+            {
                 trace.append("hub:\(vm.value)")
             }
         }
@@ -297,7 +301,8 @@ final class ComponentVMTests: XCTestCase {
         var batchedTrace: [String] = []
         let batchedHubCancel = batchedHub.messages.sink { message in
             if let change = message as? PropertyChangedMessage,
-               change.propertyName == "value" {
+                change.propertyName == "value"
+            {
                 batchedTrace.append("hub")
             }
         }
@@ -318,7 +323,8 @@ final class ComponentVMTests: XCTestCase {
         var disposingTrace: [String] = []
         let disposingHubCancel = disposingHub.messages.sink { message in
             if let change = message as? PropertyChangedMessage,
-               change.propertyName == "value" {
+                change.propertyName == "value"
+            {
                 disposingTrace.append("hub")
                 disposingVM.dispose()
             }
@@ -410,7 +416,8 @@ final class ComponentVMTests: XCTestCase {
         var trace: [String] = []
         let hubCancel = hub.messages.sink { message in
             if let change = message as? PropertyChangedMessage,
-               change.propertyName == "model", change.senderObject === vm {
+                change.propertyName == "model", change.senderObject === vm
+            {
                 trace.append("hub:model")
             }
         }
@@ -453,7 +460,8 @@ final class ComponentVMTests: XCTestCase {
         var readonlyTrace: [String] = []
         let readonlyHubCancel = readonlyHub.messages.sink { message in
             if let change = message as? PropertyChangedMessage,
-               change.propertyName == "model" {
+                change.propertyName == "model"
+            {
                 readonlyTrace.append("hub:model")
             }
         }
@@ -479,7 +487,8 @@ final class ComponentVMTests: XCTestCase {
         var forwardedLocal: [String] = []
         let forwardedHubCancel = wrappedHub.messages.sink { message in
             if let change = message as? PropertyChangedMessage,
-               change.propertyName == "model" {
+                change.propertyName == "model"
+            {
                 forwardedSenders.append(change.senderObject)
             }
         }
@@ -541,7 +550,8 @@ final class ComponentVMTests: XCTestCase {
         var reentrantTrace: [String] = []
         let reentrantHubCancel = reentrantHub.messages.sink { message in
             guard let change = message as? PropertyChangedMessage,
-                  change.propertyName == "model" else { return }
+                change.propertyName == "model"
+            else { return }
             reentrantTrace.append("hub:model")
             guard !reentered else { return }
             reentered = true
@@ -659,10 +669,10 @@ final class ComponentVMTests: XCTestCase {
             .compactMap { ($0 as? PropertyChangedMessage)?.propertyName }
             .sink { seen.append($0) }
 
-        vm.model = Tab(title: "home") // equal — suppressed by the == default
+        vm.model = Tab(title: "home")  // equal — suppressed by the == default
         XCTAssertFalse(seen.contains("model"))
 
-        vm.model = Tab(title: "settings") // different — fires
+        vm.model = Tab(title: "settings")  // different — fires
         XCTAssertTrue(seen.contains("model"))
         cancel.cancel()
     }
@@ -717,10 +727,10 @@ final class ComponentVMTests: XCTestCase {
             .compactMap { ($0 as? PropertyChangedMessage)?.propertyName }
             .sink { seen.append($0) }
 
-        vm.model = first            // same instance — suppressed (HUB-005)
+        vm.model = first  // same instance — suppressed (HUB-005)
         XCTAssertFalse(seen.contains("model"), "identity-equal set must not publish")
 
-        vm.model = RefModel(2)      // different instance — publishes
+        vm.model = RefModel(2)  // different instance — publishes
         XCTAssertTrue(seen.contains("model"), "a different instance must publish")
         cancel.cancel()
     }
@@ -809,7 +819,8 @@ final class ComponentVMTests: XCTestCase {
         cancelledStream.cancel()
 
         vm.dispose()
-        XCTAssertEqual(constructed, [true, false], "disposal raises IsConstructed false before completion")
+        XCTAssertEqual(
+            constructed, [true, false], "disposal raises IsConstructed false before completion")
         XCTAssertEqual(constructedCompletions, 1)
 
         var late: [Int] = []

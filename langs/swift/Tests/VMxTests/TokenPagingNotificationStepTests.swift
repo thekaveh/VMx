@@ -1,3 +1,4 @@
+import Combine
 //
 // TokenPagingNotificationStepTests.swift — COL-073 structural and ordering coverage.
 //
@@ -15,7 +16,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class TokenPagingNotificationStepTests: XCTestCase {
@@ -62,10 +63,13 @@ final class TokenPagingNotificationStepTests: XCTestCase {
     /// Observes the collection, property and one command's eligibility signals. A
     /// command raises its own canExecuteChanged when it starts and finishes, so the
     /// trace observes the command that the test does not execute.
-    private func record(_ sut: TokenPagedComposition<Int, String>, observingRefresh: Bool) -> Trace {
+    private func record(_ sut: TokenPagedComposition<Int, String>, observingRefresh: Bool) -> Trace
+    {
         let trace = Trace()
         sut.collectionChanged
-            .sink { event in trace.append(event.action == .reset ? "collection:reset" : "collection:other") }
+            .sink { event in
+                trace.append(event.action == .reset ? "collection:reset" : "collection:other")
+            }
             .store(in: &cancellables)
         sut.propertyChanged
             .sink { trace.append("property:\($0)") }

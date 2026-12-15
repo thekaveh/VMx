@@ -29,8 +29,10 @@ open class AggregateVM4<
         factory3: @escaping () -> C3,
         factory4: @escaping () -> C4
     ) {
-        self.factory1 = factory1; self.factory2 = factory2
-        self.factory3 = factory3; self.factory4 = factory4
+        self.factory1 = factory1
+        self.factory2 = factory2
+        self.factory3 = factory3
+        self.factory4 = factory4
         super.init(name: name, hint: hint, hub: hub, dispatcher: dispatcher)
         aggregateParent = AggregateParent(owner: self) { [unowned self] in
             self.childComponents
@@ -41,20 +43,29 @@ open class AggregateVM4<
 
     open override func _onConstruct() throws {
         try aggregateParent.withTransaction {
-        try super._onConstruct()
-        let c1 = factory1(); let c2 = factory2()
-        let c3 = factory3(); let c4 = factory4()
-        let previous: [ComponentVMBase?] = [component1, component2, component3, component4]
-        guard try replaceAggregateSlots(
-            parent: aggregateParent, previous: previous, next: [c1, c2, c3, c4], assign: {
-            component1 = c1; component2 = c2; component3 = c3; component4 = c4
-        }) else { return }
-        _notifyPropertyChanged("component1")
-        _notifyPropertyChanged("component2")
-        _notifyPropertyChanged("component3")
-        _notifyPropertyChanged("component4")
-        // Background components defer Constructed until each is (spec/02 §6).
-        try _transitionContainerChildren([c1, c2, c3, c4] as [ComponentVMBase], construct: true)
+            try super._onConstruct()
+            let c1 = factory1()
+            let c2 = factory2()
+            let c3 = factory3()
+            let c4 = factory4()
+            let previous: [ComponentVMBase?] = [component1, component2, component3, component4]
+            guard
+                try replaceAggregateSlots(
+                    parent: aggregateParent, previous: previous, next: [c1, c2, c3, c4],
+                    assign: {
+                        component1 = c1
+                        component2 = c2
+                        component3 = c3
+                        component4 = c4
+                    })
+            else { return }
+            _notifyPropertyChanged("component1")
+            _notifyPropertyChanged("component2")
+            _notifyPropertyChanged("component3")
+            _notifyPropertyChanged("component4")
+            // Background components defer Constructed until each is (spec/02 §6).
+            try _transitionContainerChildren(
+                [c1, c2, c3, c4] as [ComponentVMBase], construct: true)
         }
     }
 

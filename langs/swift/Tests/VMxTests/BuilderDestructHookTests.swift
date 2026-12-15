@@ -7,6 +7,7 @@
 // `LifecycleTests.testLife014ThrowingHookRollsBackStatus`).
 //
 import XCTest
+
 @testable import VMx
 
 final class BuilderDestructHookTests: XCTestCase {
@@ -42,7 +43,8 @@ final class BuilderDestructHookTests: XCTestCase {
             .withNullServices()
             .childrenModels { [] }
             .childModelToChildViewModel { _ in
-                ComponentVM(name: "child", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
+                ComponentVM(
+                    name: "child", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             }
             .onDestruct { throw HookError() }
             .build()
@@ -53,25 +55,31 @@ final class BuilderDestructHookTests: XCTestCase {
             .build()
 
         // Options structs, through their factories (four).
-        _ = try ComponentVM.create(ComponentVMOptions(
-            name: "options-component", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
-            onDestruct: { throw HookError() }
-        ))
-        _ = try ComponentVMOf<Box>.create(ComponentVMOfOptions<Box>(
-            name: "options-component-of", model: Box(value: 1),
-            hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
-            onDestruct: { throw HookError() }
-        ))
-        _ = try CompositeVM<ComponentVM>.create(CompositeVMOptions<ComponentVM>(
-            name: "options-composite", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
-            children: { [] },
-            onDestruct: { throw HookError() }
-        ))
-        _ = try GroupVM<ComponentVM>.create(GroupVMOptions<ComponentVM>(
-            name: "options-group", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
-            children: { [] },
-            onDestruct: { throw HookError() }
-        ))
+        _ = try ComponentVM.create(
+            ComponentVMOptions(
+                name: "options-component", hub: MessageHub(),
+                dispatcher: ImmediateDispatcher.shared,
+                onDestruct: { throw HookError() }
+            ))
+        _ = try ComponentVMOf<Box>.create(
+            ComponentVMOfOptions<Box>(
+                name: "options-component-of", model: Box(value: 1),
+                hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
+                onDestruct: { throw HookError() }
+            ))
+        _ = try CompositeVM<ComponentVM>.create(
+            CompositeVMOptions<ComponentVM>(
+                name: "options-composite", hub: MessageHub(),
+                dispatcher: ImmediateDispatcher.shared,
+                children: { [] },
+                onDestruct: { throw HookError() }
+            ))
+        _ = try GroupVM<ComponentVM>.create(
+            GroupVMOptions<ComponentVM>(
+                name: "options-group", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
+                children: { [] },
+                onDestruct: { throw HookError() }
+            ))
 
         // Designated and constrained initializers (five).
         _ = ComponentVMOf<Box>(
@@ -95,7 +103,8 @@ final class BuilderDestructHookTests: XCTestCase {
             hub: MessageHub(), dispatcher: ImmediateDispatcher.shared,
             childrenModels: { [] },
             childModelToChildViewModel: { _ in
-                ComponentVM(name: "child", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
+                ComponentVM(
+                    name: "child", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             },
             onDestruct: { throw HookError() }
         )
@@ -121,7 +130,8 @@ final class BuilderDestructHookTests: XCTestCase {
 
         failDestruct = false
         try vm.destruct()
-        XCTAssertEqual(vm.status, .destructed,
+        XCTAssertEqual(
+            vm.status, .destructed,
             "a retry with a non-throwing destruct hook reaches Destructed")
     }
 
@@ -140,7 +150,8 @@ final class BuilderDestructHookTests: XCTestCase {
 
         failDestruct = false
         try vm.destruct()
-        XCTAssertEqual(vm.status, .destructed,
+        XCTAssertEqual(
+            vm.status, .destructed,
             "a retry with a non-throwing destruct hook reaches Destructed")
     }
 

@@ -1,3 +1,4 @@
+import Combine
 //
 // DelayedTaskConformanceTests.swift — DLY-001..DLY-005.
 //
@@ -6,7 +7,7 @@
 // time with `advance(by:)`.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class DelayedTaskConformanceTests: XCTestCase {

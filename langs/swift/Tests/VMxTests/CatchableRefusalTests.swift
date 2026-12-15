@@ -9,6 +9,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class CatchableRefusalTests: XCTestCase {

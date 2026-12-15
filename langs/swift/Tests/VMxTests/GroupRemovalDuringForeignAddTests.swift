@@ -10,6 +10,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class GroupRemovalDuringForeignAddTests: XCTestCase {
@@ -74,9 +75,14 @@ final class GroupRemovalDuringForeignAddTests: XCTestCase {
             bDone.signal()
         }
 
-        XCTAssertEqual(aDone.wait(timeout: .now() + hangGuard * 2), .success, "the add hung", file: file, line: line)
-        XCTAssertEqual(bDone.wait(timeout: .now() + hangGuard), .success, "the removal hung", file: file, line: line)
-        XCTAssertTrue(bReturnedEarly.value, "the removal waited for the add", file: file, line: line)
+        XCTAssertEqual(
+            aDone.wait(timeout: .now() + hangGuard * 2), .success, "the add hung", file: file,
+            line: line)
+        XCTAssertEqual(
+            bDone.wait(timeout: .now() + hangGuard), .success, "the removal hung", file: file,
+            line: line)
+        XCTAssertTrue(
+            bReturnedEarly.value, "the removal waited for the add", file: file, line: line)
         return group
     }
 
@@ -113,13 +119,15 @@ final class GroupRemovalDuringForeignAddTests: XCTestCase {
 
         let done = DispatchSemaphore(value: 0)
         Thread.detachNewThread {
-            _ = group.addResult(try! ComponentVM.builder()
-                .name("c1")
-                .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
-                .build())
+            _ = group.addResult(
+                try! ComponentVM.builder()
+                    .name("c1")
+                    .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
+                    .build())
             done.signal()
         }
-        XCTAssertEqual(done.wait(timeout: .now() + hangGuard), .success, "the same-thread removal waited")
+        XCTAssertEqual(
+            done.wait(timeout: .now() + hangGuard), .success, "the same-thread removal waited")
         XCTAssertEqual(result.value, false)
         XCTAssertEqual(names(group), ["existing", "c1"])
     }

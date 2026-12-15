@@ -17,11 +17,15 @@ public struct ReadonlyComponentVMOfBuilder<Model> {
     public init() {}
 
     public func name(_ value: String) -> ReadonlyComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.core.name = value; return copy
+        var copy = self
+        copy.state.core.name = value
+        return copy
     }
 
     public func hint(_ value: String) -> ReadonlyComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.core.hint = value; return copy
+        var copy = self
+        copy.state.core.hint = value
+        return copy
     }
 
     public func model(_ value: Model) -> ReadonlyComponentVMOfBuilder<Model> {
@@ -42,35 +46,47 @@ public struct ReadonlyComponentVMOfBuilder<Model> {
     public func modeledHinter(
         _ fn: @escaping (Model) -> String
     ) -> ReadonlyComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.modeledHinter = fn; return copy
+        var copy = self
+        copy.state.modeledHinter = fn
+        return copy
     }
 
     public func modelEquals(
         _ fn: @escaping (Model, Model) -> Bool
     ) -> ReadonlyComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.modelEquals = fn; return copy
+        var copy = self
+        copy.state.modelEquals = fn
+        return copy
     }
 
     public func onModelChanged(
         _ cb: @escaping (Model) -> Void
     ) -> ReadonlyComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.onModelChanged = cb; return copy
+        var copy = self
+        copy.state.onModelChanged = cb
+        return copy
     }
 
     public func onConstruct(
         _ cb: @escaping () throws -> Void
     ) -> ReadonlyComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.onConstruct = cb; return copy
+        var copy = self
+        copy.state.onConstruct = cb
+        return copy
     }
 
     public func onDestruct(
         _ cb: @escaping () throws -> Void
     ) -> ReadonlyComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.onDestruct = cb; return copy
+        var copy = self
+        copy.state.onDestruct = cb
+        return copy
     }
 
     public func background(_ value: Bool) -> ReadonlyComponentVMOfBuilder<Model> {
-        var copy = self; copy.state.background = value; return copy
+        var copy = self
+        copy.state.background = value
+        return copy
     }
 
     public func withNullServices() -> ReadonlyComponentVMOfBuilder<Model> {

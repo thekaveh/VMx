@@ -1,3 +1,5 @@
+import Combine
+import NotesShowcaseCore
 //
 // NoteFormView — right-pane note editor.
 //
@@ -11,9 +13,7 @@
 // state is reactive. Mirrors C# Avalonia NoteFormView.
 //
 import SwiftUI
-import Combine
 import VMx
-import NotesShowcaseCore
 
 struct NoteFormView: View {
     @StateObject private var bound: BindableVM<NoteFormVM>
@@ -24,9 +24,9 @@ struct NoteFormView: View {
     @EnvironmentObject private var theme: ThemeAdapter
 
     init(vm: NoteFormVM) {
-        _bound     = StateObject(wrappedValue: BindableVM(vm))
+        _bound = StateObject(wrappedValue: BindableVM(vm))
         _approveCmd = StateObject(wrappedValue: BindableCommand(vm.approveCommand))
-        _addTagCmd  = StateObject(wrappedValue: BindableCommand(vm.addTagCommand))
+        _addTagCmd = StateObject(wrappedValue: BindableCommand(vm.addTagCommand))
         _showEditCmd = StateObject(wrappedValue: BindableCommand(vm.showEditModeCommand))
         _showPreviewCmd = StateObject(wrappedValue: BindableCommand(vm.showPreviewModeCommand))
     }
@@ -60,10 +60,13 @@ struct NoteFormView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         // Title
-                        TextField("Title", text: Binding(
-                            get: { bound.vm.title },
-                            set: { bound.vm.title = $0 }
-                        ))
+                        TextField(
+                            "Title",
+                            text: Binding(
+                                get: { bound.vm.title },
+                                set: { bound.vm.title = $0 }
+                            )
+                        )
                         .textFieldStyle(.roundedBorder)
                         if let titleError = bound.vm.titleError {
                             Text(titleError)
@@ -91,10 +94,13 @@ struct NoteFormView: View {
                             }
                             // Tag input
                             HStack(spacing: 4) {
-                                TextField("Add tag…", text: Binding(
-                                    get: { bound.vm.tagDraft },
-                                    set: { bound.vm.tagDraft = $0 }
-                                ))
+                                TextField(
+                                    "Add tag…",
+                                    text: Binding(
+                                        get: { bound.vm.tagDraft },
+                                        set: { bound.vm.tagDraft = $0 }
+                                    )
+                                )
                                 .textFieldStyle(.roundedBorder)
                                 .frame(maxWidth: 160)
                                 Button("+") { addTagCmd.execute() }
@@ -109,10 +115,12 @@ struct NoteFormView: View {
                         }
 
                         // Starred toggle
-                        Toggle("Starred", isOn: Binding(
-                            get: { bound.vm.starred },
-                            set: { bound.vm.starred = $0 }
-                        ))
+                        Toggle(
+                            "Starred",
+                            isOn: Binding(
+                                get: { bound.vm.starred },
+                                set: { bound.vm.starred = $0 }
+                            ))
 
                         // Body editor / preview
                         HStack(spacing: 8) {
@@ -137,10 +145,12 @@ struct NoteFormView: View {
                                 )
                                 .accessibilityLabel("Body preview")
                         } else {
-                            TextEditor(text: Binding(
-                                get: { bound.vm.body },
-                                set: { bound.vm.body = $0 }
-                            ))
+                            TextEditor(
+                                text: Binding(
+                                    get: { bound.vm.body },
+                                    set: { bound.vm.body = $0 }
+                                )
+                            )
                             .font(.body)
                             .frame(minHeight: 160)
                             .accessibilityLabel("Body")

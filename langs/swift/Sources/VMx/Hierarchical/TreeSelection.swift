@@ -1,3 +1,4 @@
+import Combine
 //
 // TreeSelection<TModel, TVM> — opt-in "one current node per tree" helper.
 //
@@ -23,7 +24,6 @@
 // See spec/18-hierarchical-vm.md §10 and ADR-0164.
 //
 import Foundation
-import Combine
 
 /// Errors from `TreeSelection`.
 ///
@@ -179,7 +179,8 @@ public final class TreeSelection<TModel, TVM: AnyObject> {
             // Every TVM is a HierarchicalVM<TModel, TVM> (see HierarchicalVM's
             // header); the conditional cast keeps a foreign object non-fatal.
             guard let treeNode = vm as? Node,
-                  treeNode.status != .disposed else { return nil }
+                treeNode.status != .disposed
+            else { return nil }
             path.append(treeNode)
             if treeNode === root { return path }
             cursor = treeNode.parent

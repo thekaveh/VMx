@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 private enum AsyncResourceTestError: Error { case failed }
@@ -165,10 +166,11 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
             .filter { $0.propertyName == "state" }
             .sink { stateNotifications.append($0.propertyName) }
         let calls = LockedCount()
-        let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(loader: {
-            calls.increment()
-            return 1
-        }, hub: hub)
+        let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(
+            loader: {
+                calls.increment()
+                return 1
+            }, hub: hub)
 
         XCTAssertEqual(vm.state.status, .idle)
         XCTAssertNil(vm.state.value)
@@ -451,9 +453,12 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
         let cleaned = LockedValues<Int>()
         let vm = makeAsyncResourceVM(loader: queue.load) { cleaned.append($0) }
         let notifications = LockedCount()
-        let cancellables = [vm.propertyChanged.sink { _ in notifications.increment() }]
-            + [vm.loadCommand.canExecuteChanged, vm.reloadCommand.canExecuteChanged,
-               vm.cancelCommand.canExecuteChanged]
+        let cancellables =
+            [vm.propertyChanged.sink { _ in notifications.increment() }]
+            + [
+                vm.loadCommand.canExecuteChanged, vm.reloadCommand.canExecuteChanged,
+                vm.cancelCommand.canExecuteChanged,
+            ]
             .map { $0.sink { notifications.increment() } }
         let older = Task { await vm.load() }
         await fulfillment(of: [first.parked], timeout: hangGuard)
@@ -497,9 +502,12 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
         let cleaned = LockedValues<Int>()
         let vm = makeAsyncResourceVM(loader: queue.load) { cleaned.append($0) }
         let notifications = LockedCount()
-        let cancellables = [vm.propertyChanged.sink { _ in notifications.increment() }]
-            + [vm.loadCommand.canExecuteChanged, vm.reloadCommand.canExecuteChanged,
-               vm.cancelCommand.canExecuteChanged]
+        let cancellables =
+            [vm.propertyChanged.sink { _ in notifications.increment() }]
+            + [
+                vm.loadCommand.canExecuteChanged, vm.reloadCommand.canExecuteChanged,
+                vm.cancelCommand.canExecuteChanged,
+            ]
             .map { $0.sink { notifications.increment() } }
         let older = Task { await vm.load() }
         await fulfillment(of: [first.parked], timeout: hangGuard)
@@ -580,13 +588,14 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
     func testAres010WithoutCleanupNoValueIsDisposed() async {
         let hub = MessageHub()
         let produced = LockedValues<ComponentVMBase>()
-        let vm = makeAsyncResourceVM(loader: {
-            let value = ComponentVMBase(
-                name: "value", hub: hub, dispatcher: ImmediateDispatcher.shared
-            )
-            produced.append(value)
-            return value
-        }, retention: .retainPrevious)
+        let vm = makeAsyncResourceVM(
+            loader: {
+                let value = ComponentVMBase(
+                    name: "value", hub: hub, dispatcher: ImmediateDispatcher.shared
+                )
+                produced.append(value)
+                return value
+            }, retention: .retainPrevious)
 
         await vm.load()
         await vm.reload()
@@ -964,9 +973,12 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
         let newer = Task { await vm.reload() }
         await fulfillment(of: [second.parked], timeout: hangGuard)
         let notifications = LockedCount()
-        let cancellables = [vm.propertyChanged.sink { _ in notifications.increment() }]
-            + [vm.loadCommand.canExecuteChanged, vm.reloadCommand.canExecuteChanged,
-               vm.cancelCommand.canExecuteChanged]
+        let cancellables =
+            [vm.propertyChanged.sink { _ in notifications.increment() }]
+            + [
+                vm.loadCommand.canExecuteChanged, vm.reloadCommand.canExecuteChanged,
+                vm.cancelCommand.canExecuteChanged,
+            ]
             .map { $0.sink { notifications.increment() } }
         let commandErrors = LockedCount()
         let errorCancellables = [vm.loadCommand.errors, vm.reloadCommand.errors]
@@ -1056,7 +1068,9 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
             { await second.get() },
         ])
         let cleaned = LockedValues<Int>()
-        let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(loader: queue.load) { cleaned.append($0) }
+        let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(loader: queue.load) {
+            cleaned.append($0)
+        }
         let older = Task { await vm.load() }
         await fulfillment(of: [first.parked], timeout: hangGuard)
         XCTAssertEqual(vm.state.status, .loading)
@@ -1157,9 +1171,12 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
         XCTAssertEqual(vm.state.status, .ready)
 
         let notifications = LockedCount()
-        let cancellables = [vm.propertyChanged.sink { _ in notifications.increment() }]
-            + [vm.loadCommand.canExecuteChanged, vm.reloadCommand.canExecuteChanged,
-               vm.cancelCommand.canExecuteChanged]
+        let cancellables =
+            [vm.propertyChanged.sink { _ in notifications.increment() }]
+            + [
+                vm.loadCommand.canExecuteChanged, vm.reloadCommand.canExecuteChanged,
+                vm.cancelCommand.canExecuteChanged,
+            ]
             .map { $0.sink { notifications.increment() } }
 
         await vm.ensureLoaded()
@@ -1235,10 +1252,11 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
     func testAres016ResetFromReadyReturnsToIdle() async {
         for retention in [AsyncResourceRetention.discardPrevious, .retainPrevious] {
             let calls = LockedCount()
-            let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(loader: {
-                calls.increment()
-                return 1
-            }, retention: retention)
+            let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(
+                loader: {
+                    calls.increment()
+                    return 1
+                }, retention: retention)
             await vm.load()
             XCTAssertEqual(vm.state.status, .ready, "\(retention)")
 
@@ -1335,9 +1353,10 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
     func testAres016ResetWhileLoadingReturnsToIdle() async {
         for retention in [AsyncResourceRetention.discardPrevious, .retainPrevious] {
             let deferred = DeferredValue<Int>()
-            let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(loader: {
-                await deferred.get()
-            }, retention: retention)
+            let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(
+                loader: {
+                    await deferred.get()
+                }, retention: retention)
             let intent = Task { await vm.load() }
             await fulfillment(of: [deferred.parked], timeout: hangGuard)
             XCTAssertEqual(vm.state.status, .loading, "\(retention)")

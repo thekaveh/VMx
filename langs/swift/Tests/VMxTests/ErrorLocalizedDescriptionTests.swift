@@ -10,6 +10,7 @@
 // missing builder field.
 //
 import XCTest
+
 @testable import VMx
 
 final class ErrorLocalizedDescriptionTests: XCTestCase {
@@ -98,15 +99,21 @@ final class ErrorLocalizedDescriptionTests: XCTestCase {
     /// #2327 — each case of the seven remaining error types has a message.
     func testRemainingErrorTypesHaveLocalizedMessages() {
         let expected: [(Error, String)] = [
-            (DerivedPropertyError.noValueYet,
-             "The derived property has no value yet: no source has emitted."),
+            (
+                DerivedPropertyError.noValueYet,
+                "The derived property has no value yet: no source has emitted."
+            ),
             (DerivedPropertySourcesError.noSources, "At least one source is required."),
             (HierarchyError.disposed, "The structural operation reached a disposed node."),
             (ContainerOwnershipError.cycle, "The operation would create a parent cycle."),
-            (KeyedServicedCollectionError.duplicateKey,
-             "A membership with the same key already exists."),
-            (VMCollectionIndexError(index: 5, count: 2),
-             "Index 5 is out of range for 2 children."),
+            (
+                KeyedServicedCollectionError.duplicateKey,
+                "A membership with the same key already exists."
+            ),
+            (
+                VMCollectionIndexError(index: 5, count: 2),
+                "Index 5 is out of range for 2 children."
+            ),
         ]
         for (error, message) in expected {
             XCTAssertEqual(error.localizedDescription, message, "\(error)")

@@ -117,8 +117,9 @@ final class SearchableStateConformanceTests: XCTestCase {
         items.append("two")
         // The "does NOT auto-observe" half: mutating the source must NOT emit a
         // new filtered snapshot on its own.
-        XCTAssertEqual(snap.count, countAfterSubscribe,
-                       "source mutation must not auto-trigger a filtered emission")
+        XCTAssertEqual(
+            snap.count, countAfterSubscribe,
+            "source mutation must not auto-trigger a filtered emission")
 
         sut.search()
         // The recompute half: an explicit search() re-reads the source.
@@ -221,8 +222,8 @@ final class SearchableStateConformanceTests: XCTestCase {
         sut.dispose()
 
         XCTAssertEqual(sut.searchTerm, "", "getter reads empty after dispose")
-        sut.searchTerm = "xyz" // inert
+        sut.searchTerm = "xyz"  // inert
         XCTAssertEqual(sut.searchTerm, "", "setter is a no-op after dispose")
-        sut.search() // inert, no crash
+        sut.search()  // inert, no crash
     }
 }

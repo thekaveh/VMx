@@ -3,6 +3,7 @@
 // cannot throw, so a refused preflight is the only failed population.
 
 import XCTest
+
 @testable import VMx
 
 final class RefusedPopulationCleanupTests: XCTestCase {
@@ -31,7 +32,8 @@ final class RefusedPopulationCleanupTests: XCTestCase {
     ) {
         XCTAssertThrowsError(try body(), file: file, line: line) { error in
             guard let ownershipError = error as? ContainerOwnershipError,
-                  case .inconsistentParent = ownershipError else {
+                case .inconsistentParent = ownershipError
+            else {
                 return XCTFail("expected inconsistentParent, got \(error)", file: file, line: line)
             }
         }
@@ -103,7 +105,8 @@ final class RefusedPopulationCleanupTests: XCTestCase {
 
         XCTAssertThrowsError(try composite.construct()) { error in
             guard let ownershipError = error as? ContainerOwnershipError,
-                  case .duplicate = ownershipError else {
+                case .duplicate = ownershipError
+            else {
                 return XCTFail("expected duplicate, got \(error)")
             }
         }

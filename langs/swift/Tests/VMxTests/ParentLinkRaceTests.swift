@@ -11,6 +11,7 @@
 
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class ParentLinkRaceTests: XCTestCase {
@@ -47,12 +48,14 @@ final class ParentLinkRaceTests: XCTestCase {
                 name: "group", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared
             )
             let child = try leaf("child-\(round)")
-            race({
-                _ = group.addResult(child)
-                _ = group.remove(child)
-            }, {
-                child.dispose()
-            })
+            race(
+                {
+                    _ = group.addResult(child)
+                    _ = group.remove(child)
+                },
+                {
+                    child.dispose()
+                })
             group.dispose()
         }
     }
@@ -60,17 +63,20 @@ final class ParentLinkRaceTests: XCTestCase {
     func testCompositeAddAndRemoveDoNotRaceChildSelection() throws {
         for round in 0..<rounds {
             let composite = CompositeVM<ComponentVM>(
-                name: "composite", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared
+                name: "composite", hub: NullMessageHub.shared,
+                dispatcher: ImmediateDispatcher.shared
             )
             let child = try leaf("child-\(round)")
-            race({
-                _ = composite.addResult(child)
-                _ = composite.remove(child)
-            }, {
-                _ = child.canSelect()
-                _ = child.canDeselect()
-                child.dispose()
-            })
+            race(
+                {
+                    _ = composite.addResult(child)
+                    _ = composite.remove(child)
+                },
+                {
+                    _ = child.canSelect()
+                    _ = child.canDeselect()
+                    child.dispose()
+                })
             composite.dispose()
         }
     }
@@ -83,13 +89,15 @@ final class ParentLinkRaceTests: XCTestCase {
             let wrapped = try ComponentVMOf<String>.builder()
                 .name("wrapped-\(round)").model("").withNullServices().build()
             let decorator = ForwardingComponentVM(wrapped)
-            race({
-                _ = group.addResult(decorator)
-                _ = group.remove(decorator)
-            }, {
-                _ = wrapped.canSelect()
-                wrapped.dispose()
-            })
+            race(
+                {
+                    _ = group.addResult(decorator)
+                    _ = group.remove(decorator)
+                },
+                {
+                    _ = wrapped.canSelect()
+                    wrapped.dispose()
+                })
             group.dispose()
         }
     }

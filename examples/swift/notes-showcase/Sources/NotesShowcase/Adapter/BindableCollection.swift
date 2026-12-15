@@ -23,7 +23,8 @@ final class BindableCollection<T>: ObservableObject {
         snapshot: @escaping () -> [T]
     ) where P.Output == Void, P.Failure == Never {
         items = snapshot()
-        cancellable = publisher
+        cancellable =
+            publisher
             .receive(on: RunLoop.main)
             .sink { [weak self] in
                 self?.items = snapshot()

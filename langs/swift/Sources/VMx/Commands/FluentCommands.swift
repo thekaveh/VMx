@@ -58,7 +58,8 @@ public func confirmWithDialogService(
     _ dialog: any DialogService,
     _ prompt: String
 ) -> Command {
-    return ConfirmationDecoratorCommand(command, confirm: { await dialog.confirm(prompt, title: nil) })
+    return ConfirmationDecoratorCommand(
+        command, confirm: { await dialog.confirm(prompt, title: nil) })
 }
 
 // MARK: - CMD-011
