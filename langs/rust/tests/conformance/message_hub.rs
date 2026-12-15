@@ -754,20 +754,11 @@ fn unrelated_hub_callback_send_waits_for_target_batch_and_delivery() {
 #[cfg(feature = "test-seams")]
 #[test]
 fn a_live_cross_hub_cycle_borrows_the_hub_and_delivers_once() {
+    use super::support::eventually;
     use std::sync::atomic::AtomicBool;
     use std::time::Instant;
 
     const BOUND: Duration = Duration::from_secs(5);
-    fn eventually(condition: &dyn Fn() -> bool) -> bool {
-        let deadline = Instant::now() + BOUND;
-        while !condition() {
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        true
-    }
     let h = MessageHub::new();
     let h2 = MessageHub::new();
     let p1_deliveries = Arc::new(AtomicUsize::new(0));
@@ -790,7 +781,7 @@ fn a_live_cross_hub_cycle_borrows_the_hub_and_delivers_once() {
     let q = std::thread::spawn({
         let (h, p_in_h2) = (h.clone(), p_in_h2.clone());
         move || {
-            assert!(eventually(&|| p_in_h2.load(Ordering::SeqCst)));
+            assert!(eventually(BOUND, || p_in_h2.load(Ordering::SeqCst)));
             h.send(make_msg("q0"));
         }
     });
@@ -802,7 +793,7 @@ fn a_live_cross_hub_cycle_borrows_the_hub_and_delivers_once() {
             h2.batch(|| {
                 p_in_h2.store(true, Ordering::SeqCst);
                 assert!(
-                    eventually(&|| vmx::wait_registered_for_testing(q_id)),
+                    eventually(BOUND, || vmx::wait_registered_for_testing(q_id)),
                     "Q never waited for P's h2 batch"
                 );
                 h.batch(|| {
@@ -833,20 +824,11 @@ fn a_live_cross_hub_cycle_borrows_the_hub_and_delivers_once() {
 #[cfg(feature = "test-seams")]
 #[test]
 fn a_borrowers_dispose_is_finished_by_the_batch_owner_that_exits_last() {
+    use super::support::eventually;
     use std::sync::atomic::AtomicBool;
     use std::time::Instant;
 
     const BOUND: Duration = Duration::from_secs(5);
-    fn eventually(condition: &dyn Fn() -> bool) -> bool {
-        let deadline = Instant::now() + BOUND;
-        while !condition() {
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        true
-    }
     let h = MessageHub::new();
     let h2 = MessageHub::new();
     let completed_on = Arc::new(Mutex::new(Vec::new()));
@@ -863,7 +845,7 @@ fn a_borrowers_dispose_is_finished_by_the_batch_owner_that_exits_last() {
     let o = std::thread::spawn({
         let (h, h2, b_in_h2) = (h.clone(), h2.clone(), b_in_h2.clone());
         move || {
-            assert!(eventually(&|| b_in_h2.load(Ordering::SeqCst)));
+            assert!(eventually(BOUND, || b_in_h2.load(Ordering::SeqCst)));
             h.batch(|| h2.send(make_msg("x")));
         }
     });
@@ -874,7 +856,7 @@ fn a_borrowers_dispose_is_finished_by_the_batch_owner_that_exits_last() {
             h2.batch(|| {
                 b_in_h2.store(true, Ordering::SeqCst);
                 assert!(
-                    eventually(&|| vmx::wait_registered_for_testing(o_id)),
+                    eventually(BOUND, || vmx::wait_registered_for_testing(o_id)),
                     "O never waited for B's h2 batch"
                 );
                 h.batch(|| h.dispose());
@@ -907,20 +889,11 @@ fn a_borrowers_dispose_is_finished_by_the_batch_owner_that_exits_last() {
 #[cfg(feature = "test-seams")]
 #[test]
 fn a_borrowers_dispose_is_finished_by_the_drainer_that_is_still_delivering() {
+    use super::support::eventually;
     use std::sync::atomic::AtomicBool;
     use std::time::Instant;
 
     const BOUND: Duration = Duration::from_secs(5);
-    fn eventually(condition: &dyn Fn() -> bool) -> bool {
-        let deadline = Instant::now() + BOUND;
-        while !condition() {
-            if Instant::now() >= deadline {
-                return false;
-            }
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        true
-    }
     let h = MessageHub::new();
     let h2 = MessageHub::new();
     let in_handler = Arc::new(AtomicBool::new(false));
@@ -948,7 +921,7 @@ fn a_borrowers_dispose_is_finished_by_the_drainer_that_is_still_delivering() {
     let d = std::thread::spawn({
         let (h, b_in_h2) = (h.clone(), b_in_h2.clone());
         move || {
-            assert!(eventually(&|| b_in_h2.load(Ordering::SeqCst)));
+            assert!(eventually(BOUND, || b_in_h2.load(Ordering::SeqCst)));
             h.send(make_msg("m"));
         }
     });
@@ -959,7 +932,7 @@ fn a_borrowers_dispose_is_finished_by_the_drainer_that_is_still_delivering() {
             h2.batch(|| {
                 b_in_h2.store(true, Ordering::SeqCst);
                 assert!(
-                    eventually(&|| vmx::wait_registered_for_testing(d_id)),
+                    eventually(BOUND, || vmx::wait_registered_for_testing(d_id)),
                     "D never waited for B's h2 batch"
                 );
                 h.batch(|| h.dispose());

@@ -1,9 +1,10 @@
+use super::support::wait_until;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use vmx::{
     AsyncResourceRetention, AsyncResourceState, AsyncResourceStatus, AsyncResourceVm, CompositeVm,
     ConstructionStatus, ManualDispatcher, Message, MessageHub, NullDispatcher, TreeNode, VmNode,
@@ -14,14 +15,6 @@ type ResultChannel = (Sender<VmxResult<i32>>, Receiver<VmxResult<i32>>);
 
 fn channel() -> ResultChannel {
     mpsc::channel()
-}
-
-fn wait_until(predicate: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while !predicate() {
-        assert!(Instant::now() < deadline, "condition did not settle");
-        thread::sleep(Duration::from_millis(1));
-    }
 }
 
 fn controlled_vm(
@@ -224,7 +217,9 @@ fn async_resource_success_notifies_loading_and_ready() {
     });
 
     let load = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     assert_eq!(
         hub_state_count(&recorder, &vm),
         1,
@@ -359,7 +354,9 @@ fn async_resource_command_failure_becomes_state_not_command_error() {
     });
 
     vm.load_command().execute();
-    wait_until(|| vm.resource_status() == AsyncResourceStatus::Error);
+    wait_until(Duration::from_secs(2), || {
+        vm.resource_status() == AsyncResourceStatus::Error
+    });
 
     match vm.state() {
         AsyncResourceState::Error {
@@ -368,7 +365,9 @@ fn async_resource_command_failure_becomes_state_not_command_error() {
         } => assert_eq!(error.to_string(), "offline"),
         other => panic!("expected Error with no value, got {other:?}"),
     }
-    wait_until(|| vm.load_command().can_execute() || vm.reload_command().can_execute());
+    wait_until(Duration::from_secs(2), || {
+        vm.load_command().can_execute() || vm.reload_command().can_execute()
+    });
     assert_eq!(command_errors.load(Ordering::SeqCst), 0);
     assert!(vm.reload_command().can_execute());
 }
@@ -407,7 +406,9 @@ fn async_resource_retry_replaces_error() {
         None,
     );
     let first = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send1.send(Err(VmxError::Other("first".into()))).unwrap();
     first.join().unwrap().unwrap();
     assert!(matches!(
@@ -416,7 +417,9 @@ fn async_resource_retry_replaces_error() {
     ));
 
     let reload = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
     assert_eq!(vm.error(), None);
     send2.send(Ok(7)).unwrap();
@@ -441,10 +444,10 @@ fn async_resource_cancel_restores_idle() {
         thread::sleep(Duration::from_millis(1));
     });
     let load = vm.load_async();
-    wait_until(|| started.load(Ordering::SeqCst));
+    wait_until(Duration::from_secs(2), || started.load(Ordering::SeqCst));
     vm.cancel_command().execute();
     load.join().unwrap().unwrap();
-    wait_until(|| cancelled.load(Ordering::SeqCst));
+    wait_until(Duration::from_secs(2), || cancelled.load(Ordering::SeqCst));
     assert_eq!(vm.state(), AsyncResourceState::Idle);
     vm.cancel();
     assert_eq!(vm.state(), AsyncResourceState::Idle);
@@ -473,10 +476,12 @@ fn async_resource_cancel_command_load_emits_no_command_error() {
     });
 
     vm.load_command().execute();
-    wait_until(|| started.load(Ordering::SeqCst));
+    wait_until(Duration::from_secs(2), || started.load(Ordering::SeqCst));
     vm.cancel_command().execute();
-    wait_until(|| cancelled.load(Ordering::SeqCst));
-    wait_until(|| vm.state() == AsyncResourceState::Idle);
+    wait_until(Duration::from_secs(2), || cancelled.load(Ordering::SeqCst));
+    wait_until(Duration::from_secs(2), || {
+        vm.state() == AsyncResourceState::Idle
+    });
     thread::sleep(Duration::from_millis(20));
 
     assert_eq!(vm.state(), AsyncResourceState::Idle);
@@ -496,12 +501,16 @@ fn async_resource_retains_previous_through_cancel_and_failure() {
         Some(cleaned.clone()),
     );
     let first = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send1.send(Ok(3)).unwrap();
     first.join().unwrap().unwrap();
 
     let cancelled = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     assert_eq!(
         vm.state(),
         AsyncResourceState::Loading { previous: Some(3) }
@@ -516,7 +525,9 @@ fn async_resource_retains_previous_through_cancel_and_failure() {
     );
 
     let failed = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 3);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 3
+    });
     send3.send(Err(VmxError::Other("refresh".into()))).unwrap();
     failed.join().unwrap().unwrap();
     assert_eq!(
@@ -542,7 +553,9 @@ fn async_resource_discard_cleans_at_reload_start() {
         Some(cleaned.clone()),
     );
     let first = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send1.send(Ok(5)).unwrap();
     first.join().unwrap().unwrap();
 
@@ -561,7 +574,9 @@ fn async_resource_discard_cleans_at_reload_start() {
     });
 
     let reload = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     assert_eq!(*loading_snapshots.lock().unwrap(), vec![vec![5]]);
     assert_eq!(*cleaned.lock().unwrap(), vec![5]);
     assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
@@ -570,7 +585,9 @@ fn async_resource_discard_cleans_at_reload_start() {
     reload.join().unwrap().unwrap();
     assert_eq!(vm.state(), AsyncResourceState::Idle);
     let failed = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 3);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 3
+    });
     send3.send(Err(VmxError::Other("offline".into()))).unwrap();
     failed.join().unwrap().unwrap();
     assert!(matches!(
@@ -627,9 +644,13 @@ fn async_resource_latest_start_wins() {
         None,
     );
     let older = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     let newer = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     older.join().unwrap().unwrap();
     send1.send(Ok(1)).unwrap();
     thread::sleep(Duration::from_millis(5));
@@ -649,10 +670,14 @@ fn async_resource_older_loader_cancelled_and_its_completion_is_silent() {
         let (send2, receive2) = channel();
         let (vm, starts, tokens) = token_vm(vec![receive1, receive2], None);
         let older = vm.load_async();
-        wait_until(|| starts.load(Ordering::SeqCst) == 1);
+        wait_until(Duration::from_secs(2), || {
+            starts.load(Ordering::SeqCst) == 1
+        });
         assert!(!tokens.lock().unwrap()[0].is_cancelled());
         let newer = vm.reload_async();
-        wait_until(|| starts.load(Ordering::SeqCst) == 2);
+        wait_until(Duration::from_secs(2), || {
+            starts.load(Ordering::SeqCst) == 2
+        });
         assert!(tokens.lock().unwrap()[0].is_cancelled());
         assert!(!tokens.lock().unwrap()[1].is_cancelled());
         older.join().unwrap().unwrap();
@@ -699,15 +724,21 @@ fn async_resource_stale_success_cleans_silently() {
         count.fetch_add(1, Ordering::SeqCst);
     });
     let older = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     let newer = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     older.join().unwrap().unwrap();
     send2.send(Ok(2)).unwrap();
     newer.join().unwrap().unwrap();
     let notifications = changes.load(Ordering::SeqCst);
     send1.send(Ok(1)).unwrap();
-    wait_until(|| cleaned.lock().unwrap().as_slice() == [1]);
+    wait_until(Duration::from_secs(2), || {
+        cleaned.lock().unwrap().as_slice() == [1]
+    });
     assert_eq!(changes.load(Ordering::SeqCst), notifications);
     assert_eq!(vm.value(), Some(2));
 }
@@ -898,7 +929,9 @@ fn async_resource_dispose_cancels_and_late_completion_is_inert() {
         count.fetch_add(1, Ordering::SeqCst);
     });
     let load = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     vm.dispose().unwrap();
     vm.dispose().unwrap();
     let notifications = changes.load(Ordering::SeqCst);
@@ -907,7 +940,9 @@ fn async_resource_dispose_cancels_and_late_completion_is_inert() {
     assert!(!vm.cancel_command().can_execute());
     load.join().unwrap().unwrap();
     send.send(Ok(9)).unwrap();
-    wait_until(|| cleaned.lock().unwrap().as_slice() == [9]);
+    wait_until(Duration::from_secs(2), || {
+        cleaned.lock().unwrap().as_slice() == [9]
+    });
     vm.load_async().join().unwrap().unwrap();
     vm.reload_async().join().unwrap().unwrap();
     vm.cancel();
@@ -966,7 +1001,9 @@ fn async_resource_dispose_cancels_current_loader_token() {
         let cleaned = Arc::new(Mutex::new(Vec::new()));
         let (vm, starts, tokens) = token_vm(vec![receive], Some(cleaned.clone()));
         let load = vm.load_async();
-        wait_until(|| starts.load(Ordering::SeqCst) == 1);
+        wait_until(Duration::from_secs(2), || {
+            starts.load(Ordering::SeqCst) == 1
+        });
         let counter = NotificationCounter::new(&vm);
         assert!(!tokens.lock().unwrap()[0].is_cancelled());
         vm.dispose().unwrap();
@@ -977,7 +1014,9 @@ fn async_resource_dispose_cancels_current_loader_token() {
         load.join().unwrap().unwrap();
         if late_success {
             send.send(Ok(9)).unwrap();
-            wait_until(|| cleaned.lock().unwrap().as_slice() == [9]);
+            wait_until(Duration::from_secs(2), || {
+                cleaned.lock().unwrap().as_slice() == [9]
+            });
         } else {
             send.send(Err(VmxError::Other("late".into()))).unwrap();
         }
@@ -1043,7 +1082,9 @@ fn async_resource_loader_cancellation_restores_idle_after_initial_load() {
         } else {
             Some(vm.load_async())
         };
-        wait_until(|| starts.load(Ordering::SeqCst) == 1);
+        wait_until(Duration::from_secs(2), || {
+            starts.load(Ordering::SeqCst) == 1
+        });
         assert!(!tokens.lock().unwrap()[0].is_cancelled());
         send.send(Err(VmxError::Cancelled)).unwrap();
         if let Some(load) = load {
@@ -1055,8 +1096,10 @@ fn async_resource_loader_cancellation_restores_idle_after_initial_load() {
             );
             assert_eq!(cancel_changes.load(Ordering::SeqCst), 2);
         } else {
-            wait_until(|| delivered.load(Ordering::SeqCst) == 2);
-            wait_until(|| vm.load_command().can_execute());
+            wait_until(Duration::from_secs(2), || {
+                delivered.load(Ordering::SeqCst) == 2
+            });
+            wait_until(Duration::from_secs(2), || vm.load_command().can_execute());
         }
 
         assert_eq!(vm.state(), AsyncResourceState::Idle);
@@ -1078,14 +1121,18 @@ fn async_resource_loader_cancellation_on_discard_reload_restores_idle() {
     let cleaned = Arc::new(Mutex::new(Vec::new()));
     let (vm, starts, tokens) = token_vm(vec![receive1, receive2], Some(cleaned.clone()));
     let first = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send1.send(Ok(5)).unwrap();
     first.join().unwrap().unwrap();
 
     let (command_errors, _error_subscriptions) = reload_command_errors(&vm);
 
     let reload = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     assert!(!tokens.lock().unwrap()[1].is_cancelled());
     send2.send(Err(VmxError::Cancelled)).unwrap();
     reload.join().unwrap().unwrap();
@@ -1112,14 +1159,18 @@ fn async_resource_loader_cancellation_on_retained_reload_restores_ready() {
         Some(cleaned.clone()),
     );
     let first = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send1.send(Ok(3)).unwrap();
     first.join().unwrap().unwrap();
 
     let (command_errors, _error_subscriptions) = reload_command_errors(&vm);
 
     let reload = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     send2.send(Err(VmxError::Cancelled)).unwrap();
     reload.join().unwrap().unwrap();
 
@@ -1141,9 +1192,13 @@ fn async_resource_superseded_loader_cancellation_is_stale() {
     let (send2, receive2) = channel();
     let (vm, starts, _tokens) = token_vm(vec![receive1, receive2], None);
     let older = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     let newer = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     older.join().unwrap().unwrap();
     let counter = NotificationCounter::new(&vm);
 
@@ -1283,7 +1338,9 @@ fn async_resource_discard_retry_cancel_from_error_restores_error() {
         Some(cleaned.clone()),
     );
     let first = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send1.send(Err(VmxError::Other("offline".into()))).unwrap();
     first.join().unwrap().unwrap();
     assert!(matches!(
@@ -1301,7 +1358,9 @@ fn async_resource_discard_retry_cancel_from_error_restores_error() {
         }
     });
     let reload = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
     vm.cancel();
     reload.join().unwrap().unwrap();
@@ -1330,7 +1389,9 @@ fn async_resource_ares_014_refresh_from_idle_loads_once() {
     let (vm, starts) = controlled_vm(vec![receive], AsyncResourceRetention::DiscardPrevious, None);
 
     let refresh = vm.refresh_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
     send.send(Ok(7)).unwrap();
     refresh.join().unwrap().unwrap();
@@ -1353,13 +1414,17 @@ fn async_resource_ares_014_refresh_from_ready_and_error_reloads() {
         None,
     );
     let first = vm.refresh_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send1.send(Ok(1)).unwrap();
     first.join().unwrap().unwrap();
     assert_eq!(vm.state(), AsyncResourceState::Ready { value: 1 });
 
     let in_ready = vm.refresh_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
     send2.send(Err(VmxError::Other("offline".into()))).unwrap();
     in_ready.join().unwrap().unwrap();
@@ -1370,7 +1435,9 @@ fn async_resource_ares_014_refresh_from_ready_and_error_reloads() {
     assert_command_predicates(&vm);
 
     let in_error = vm.refresh_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 3);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 3
+    });
     assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
     send3.send(Ok(3)).unwrap();
     in_error.join().unwrap().unwrap();
@@ -1388,9 +1455,13 @@ fn async_resource_ares_014_refresh_while_loading_supersedes_current() {
     let (send2, receive2) = channel();
     let (vm, starts, tokens) = token_vm(vec![receive1, receive2], None);
     let older = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     let newer = vm.refresh_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     assert!(tokens.lock().unwrap()[0].is_cancelled());
     assert!(!tokens.lock().unwrap()[1].is_cancelled());
 
@@ -1431,7 +1502,9 @@ fn async_resource_ares_015_ensure_loaded_from_idle_loads_once() {
     let (vm, starts) = controlled_vm(vec![receive], AsyncResourceRetention::DiscardPrevious, None);
 
     let ensure = vm.ensure_loaded_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
     send.send(Ok(4)).unwrap();
     ensure.join().unwrap().unwrap();
@@ -1452,7 +1525,9 @@ fn async_resource_ares_015_ensure_loaded_from_error_retries_once() {
         None,
     );
     let first = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send1.send(Err(VmxError::Other("offline".into()))).unwrap();
     first.join().unwrap().unwrap();
     assert!(matches!(
@@ -1461,7 +1536,9 @@ fn async_resource_ares_015_ensure_loaded_from_error_retries_once() {
     ));
 
     let retry = vm.ensure_loaded_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
     send2.send(Ok(5)).unwrap();
     retry.join().unwrap().unwrap();
@@ -1478,7 +1555,9 @@ fn async_resource_ares_015_ensure_loaded_in_ready_is_silent() {
     let (send, receive) = channel();
     let (vm, starts) = controlled_vm(vec![receive], AsyncResourceRetention::DiscardPrevious, None);
     let load = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send.send(Ok(6)).unwrap();
     load.join().unwrap().unwrap();
     let counter = NotificationCounter::new(&vm);
@@ -1498,12 +1577,14 @@ fn async_resource_ares_015_ensure_loaded_while_loading_completes_before_settle()
     let (send, receive) = channel();
     let (vm, starts, tokens) = token_vm(vec![receive], None);
     let load = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     let counter = NotificationCounter::new(&vm);
 
     let ensure = vm.ensure_loaded_async();
     // Bounded wait: a call that joined the load would never finish here.
-    wait_until(|| ensure.is_finished());
+    wait_until(Duration::from_secs(2), || ensure.is_finished());
     ensure.join().unwrap().unwrap();
 
     assert_eq!(starts.load(Ordering::SeqCst), 1);
@@ -1547,7 +1628,9 @@ fn async_resource_ares_016_reset_from_ready_publishes_one_idle_state() {
         let (send, receive) = channel();
         let (vm, starts) = controlled_vm(vec![receive], retention, None);
         let load = vm.load_async();
-        wait_until(|| starts.load(Ordering::SeqCst) == 1);
+        wait_until(Duration::from_secs(2), || {
+            starts.load(Ordering::SeqCst) == 1
+        });
         send.send(Ok(1)).unwrap();
         load.join().unwrap().unwrap();
         let recorder = vm.hub().record(1024);
@@ -1569,7 +1652,9 @@ fn async_resource_ares_016_reset_from_error_publishes_one_idle_state() {
     let (send, receive) = channel();
     let (vm, starts) = controlled_vm(vec![receive], AsyncResourceRetention::DiscardPrevious, None);
     let load = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send.send(Err(VmxError::Other("offline".into()))).unwrap();
     load.join().unwrap().unwrap();
     assert!(matches!(
@@ -1593,11 +1678,15 @@ fn async_resource_ares_016_reset_from_error_publishes_one_idle_state() {
         None,
     );
     let first = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send1.send(Ok(1)).unwrap();
     first.join().unwrap().unwrap();
     let reload = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     send2.send(Err(VmxError::Other("offline".into()))).unwrap();
     reload.join().unwrap().unwrap();
     assert!(matches!(
@@ -1623,7 +1712,9 @@ fn async_resource_ares_016_reset_while_loading_publishes_one_idle_state() {
     let (send, receive) = channel();
     let (vm, starts, tokens) = token_vm(vec![receive], None);
     let load = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     let recorder = vm.hub().record(1024);
 
     vm.reset();
@@ -1633,7 +1724,7 @@ fn async_resource_ares_016_reset_while_loading_publishes_one_idle_state() {
     assert_eq!(hub_state_count(&recorder, &vm), 1);
     assert_command_predicates(&vm);
     // Bounded wait: the awaited load returns while its loader is still blocked.
-    wait_until(|| load.is_finished());
+    wait_until(Duration::from_secs(2), || load.is_finished());
     load.join().unwrap().unwrap();
     assert_eq!(vm.state(), AsyncResourceState::Idle);
 
@@ -1678,7 +1769,9 @@ fn async_resource_ares_016_load_after_reset_runs_the_loader_again() {
         None,
     );
     let first = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send1.send(Ok(1)).unwrap();
     first.join().unwrap().unwrap();
 
@@ -1687,7 +1780,9 @@ fn async_resource_ares_016_load_after_reset_runs_the_loader_again() {
     assert_eq!(vm.state(), AsyncResourceState::Idle);
 
     let second = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     send2.send(Ok(2)).unwrap();
     second.join().unwrap().unwrap();
 
@@ -1707,7 +1802,9 @@ fn async_resource_ares_017_reset_releases_ready_value_once() {
         let cleaned = Arc::new(Mutex::new(Vec::new()));
         let (vm, starts) = controlled_vm(vec![receive], retention, Some(cleaned.clone()));
         let load = vm.load_async();
-        wait_until(|| starts.load(Ordering::SeqCst) == 1);
+        wait_until(Duration::from_secs(2), || {
+            starts.load(Ordering::SeqCst) == 1
+        });
         send.send(Ok(1)).unwrap();
         load.join().unwrap().unwrap();
 
@@ -1733,11 +1830,15 @@ fn async_resource_ares_017_reset_releases_retained_value_of_error_once() {
         Some(cleaned.clone()),
     );
     let first = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send1.send(Ok(1)).unwrap();
     first.join().unwrap().unwrap();
     let reload = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     send2.send(Err(VmxError::Other("offline".into()))).unwrap();
     reload.join().unwrap().unwrap();
     assert!(matches!(
@@ -1771,12 +1872,16 @@ fn async_resource_ares_017_reset_makes_in_flight_reload_stale() {
         Some(cleaned.clone()),
     );
     let first = vm.load_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send1.send(Ok(1)).unwrap();
     first.join().unwrap().unwrap();
     let (command_errors, _error_subscriptions) = reload_command_errors(&vm);
     let reload = vm.reload_command().execute_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     assert_eq!(
         vm.state(),
         AsyncResourceState::Loading { previous: Some(1) }
@@ -1791,7 +1896,9 @@ fn async_resource_ares_017_reset_makes_in_flight_reload_stale() {
 
     send2.send(Ok(2)).unwrap();
     reload.join().unwrap().unwrap();
-    wait_until(|| cleaned.lock().unwrap().as_slice() == [1, 2]);
+    wait_until(Duration::from_secs(2), || {
+        cleaned.lock().unwrap().as_slice() == [1, 2]
+    });
     assert_eq!(vm.state(), AsyncResourceState::Idle);
     assert_eq!(hub_state_count(&recorder, &vm), 1);
     assert_eq!(command_errors.load(Ordering::SeqCst), 0);
@@ -1868,7 +1975,9 @@ fn async_resource_ares_018_seeded_vm_starts_ready_without_loading() {
     assert!(recorder.messages().is_empty());
 
     let refresh = vm.refresh_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
     send.send(Ok(8)).unwrap();
     refresh.join().unwrap().unwrap();
@@ -1920,7 +2029,9 @@ fn async_resource_ares_019_seed_is_an_accepted_value() {
         cleaned.clone(),
     );
     let reload = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     assert_eq!(vm.state(), AsyncResourceState::Loading { previous: None });
     assert_eq!(cleaned.lock().unwrap().as_slice(), &[1]);
     vm.cancel();
@@ -1943,7 +2054,9 @@ fn async_resource_ares_019_seed_is_an_accepted_value() {
         cleaned.clone(),
     );
     let reload = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     assert_eq!(
         vm.state(),
         AsyncResourceState::Loading { previous: Some(1) }
@@ -1955,7 +2068,9 @@ fn async_resource_ares_019_seed_is_an_accepted_value() {
     assert!(cleaned.lock().unwrap().is_empty());
 
     let reload = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 2);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 2
+    });
     send2.send(Err(VmxError::Other("offline".into()))).unwrap();
     reload.join().unwrap().unwrap();
     assert!(matches!(
@@ -1983,7 +2098,9 @@ fn async_resource_ares_019_seed_is_an_accepted_value() {
         cleaned.clone(),
     );
     let reload = vm.reload_async();
-    wait_until(|| starts.load(Ordering::SeqCst) == 1);
+    wait_until(Duration::from_secs(2), || {
+        starts.load(Ordering::SeqCst) == 1
+    });
     send.send(Ok(2)).unwrap();
     reload.join().unwrap().unwrap();
     assert_eq!(vm.state(), AsyncResourceState::Ready { value: 2 });

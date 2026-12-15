@@ -1,3 +1,4 @@
+use super::support::eventually;
 use vmx::{
     CollectionChangeAction, ComponentVm, ConstructionStatus, FilteredCompositeVm,
     KeyedServicedObservableCollection, Message, MessageHub, ObservableDictionary, ObservableList,
@@ -2364,17 +2365,6 @@ fn token_auto_construct_constructs_before_reset_event() {
     );
 }
 
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while std::time::Instant::now() < deadline {
-        if condition() {
-            return true;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    condition()
-}
-
 /// COL-075 — a failed auto-construct load rolls the page back and publishes nothing.
 /// Catalog: the second of three construct hooks fails, so the load fails. The first
 /// item, which the load constructed, is Destructed and the third never constructs.
@@ -2577,7 +2567,10 @@ fn token_failed_rollback_returns_the_rollback_failure_once() {
         .subscribe(move |error| observed.lock().unwrap().push(error));
     by_execute.load_more_command().execute();
 
-    assert!(eventually(|| !errors.lock().unwrap().is_empty()));
+    assert!(eventually(std::time::Duration::from_secs(5), || !errors
+        .lock()
+        .unwrap()
+        .is_empty()));
     std::thread::sleep(std::time::Duration::from_millis(50));
     assert_eq!(*errors.lock().unwrap(), vec![expected]);
 }

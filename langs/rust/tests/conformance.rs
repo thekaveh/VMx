@@ -131,6 +131,7 @@ mod conformance {
     mod serviced_collection_wait_cycle;
     mod stream_wait_cycle;
     mod subscribe_value;
+    mod support;
     mod threading;
     mod token_clone_reentry;
     mod token_fetch_failure;
