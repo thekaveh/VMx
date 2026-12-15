@@ -99,7 +99,7 @@ public enum ObservableDictionaryError: Error, CustomStringConvertible {
 
     public var description: String {
         switch self {
-        case let .duplicateKey(key1, key2):
+        case .duplicateKey(let key1, let key2):
             return "ObservableDictionary: key (\(key1), \(key2)) already exists."
         }
     }

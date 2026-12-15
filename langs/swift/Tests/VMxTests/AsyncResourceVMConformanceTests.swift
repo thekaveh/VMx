@@ -646,9 +646,10 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
         let deferred = DeferredValue<Int>()
         let cleaned = LockedValues<Int>()
         let cancellations = LockedCount()
-        let vm = makeAsyncResourceVM(loader: {
-            await recordingCancellation(cancellations) { await deferred.get() }
-        }) { cleaned.append($0) }
+        let vm = makeAsyncResourceVM(
+            loader: {
+                await recordingCancellation(cancellations) { await deferred.get() }
+            }, cleanup: { cleaned.append($0) })
         let intent = Task { await vm.load() }
         await fulfillment(of: [deferred.parked], timeout: hangGuard)
         XCTAssertEqual(vm.state.status, .loading)
@@ -1414,7 +1415,10 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
     /// or disposal cleans nothing more.
     func testAres017ResetCleansAcceptedValueOnce() async {
         let cleaned = LockedValues<Int>()
-        let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(loader: { 1 }) { cleaned.append($0) }
+        let vm: AsyncResourceVM<Int> = makeAsyncResourceVM(
+            loader: { 1 },
+            cleanup: { cleaned.append($0) }
+        )
         await vm.load()
 
         vm.reset()
@@ -1536,7 +1540,7 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
             hub: MessageHub(),
             dispatcher: ImmediateDispatcher.shared
         )
-        guard case let .ready(seed) = nullable.state else {
+        guard case .ready(let seed) = nullable.state else {
             XCTFail("a null seed starts in Ready")
             return
         }

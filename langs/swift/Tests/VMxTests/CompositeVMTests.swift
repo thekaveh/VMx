@@ -873,7 +873,7 @@ final class CompositeVMTests: XCTestCase {
         try right.addResult(leaf("from-thread")).get()
 
         XCTAssertTrue(left.current === l2)
-        guard case let .failure(.attachmentFailed(error))? = reentrant else {
+        guard case .failure(.attachmentFailed(let error))? = reentrant else {
             return XCTFail("expected a rejection, got \(String(describing: reentrant))")
         }
         XCTAssertTrue("\(error)".contains("MembershipTransaction"), "got \(error)")

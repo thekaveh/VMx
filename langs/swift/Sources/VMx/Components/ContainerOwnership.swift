@@ -38,7 +38,7 @@ extension ContainerOwnershipError: LocalizedError {
         case .inconsistentParent:
             return "The child's parent link is inconsistent: it already has another parent, "
                 + "or its recorded parent does not hold it."
-        case let .attachmentFailed(inner):
+        case .attachmentFailed(let inner):
             let message = (inner as? LocalizedError)?.errorDescription ?? String(describing: inner)
             return "Child attachment failed: \(message)"
         }

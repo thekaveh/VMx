@@ -21,12 +21,6 @@ public struct ChangeSetDiff<Key: Hashable>: Equatable {
     public let changed: [Key]
     /// Keys that were removed and are still pending as removed.
     public let removed: [Key]
-
-    init(added: [Key], changed: [Key], removed: [Key]) {
-        self.added = added
-        self.changed = changed
-        self.removed = removed
-    }
 }
 
 /// Collects keyed change marks between two `take()` calls.

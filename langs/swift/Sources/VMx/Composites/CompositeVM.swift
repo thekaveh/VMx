@@ -406,7 +406,7 @@ open class CompositeVM<Child: ComponentVMBase>:
     }
 
     public func add(_ child: Child) {
-        if case let .failure(error) = addResult(child) {
+        if case .failure(let error) = addResult(child) {
             assertionFailure("CompositeVM.add failed — \(error)")
         }
     }
@@ -1012,13 +1012,13 @@ open class CompositeVM<Child: ComponentVMBase>:
         _ request: CompositeSelectionRequest<Child>
     ) -> CompositeSelectionRefusal? {
         guard _asyncSelection else {
-            if case let .refused(refusal) = _applySelection(request) {
+            if case .refused(let refusal) = _applySelection(request) {
                 return refusal
             }
             return nil
         }
         switch _commitSelection(request.validationForm) {
-        case let .refused(refusal): return refusal
+        case .refused(let refusal): return refusal
         case .inert, .ignored: return nil
         case .committed, .unchanged: break
         }
@@ -1172,7 +1172,7 @@ open class CompositeVM<Child: ComponentVMBase>:
 
     /// Publishes a committed `outcome` (`value` is the new `Current`).
     private func _publishSelection(_ outcome: CompositeSelectionOutcome<Child>, to value: Child?) {
-        if case let .committed(previous, previousFlagChanged, valueFlagChanged) = outcome {
+        if case .committed(let previous, let previousFlagChanged, let valueFlagChanged) = outcome {
             _finishCurrentChange(
                 from: previous,
                 to: value,
@@ -1348,19 +1348,19 @@ private struct CompositeSelectionRequest<Child> {
     }
 
     var requiresConstructed: Bool {
-        if case let .selectionCall(requireConstructed, _) = origin { return requireConstructed }
+        if case .selectionCall(let requireConstructed, _) = origin { return requireConstructed }
         return false
     }
 
     var validatesOnly: Bool {
-        if case let .selectionCall(_, mode) = origin { return mode == .validate }
+        if case .selectionCall(_, let mode) = origin { return mode == .validate }
         return false
     }
 
     /// The validate-only form of a selection call, used for the synchronous
     /// pre-check of an asynchronous selection (rules 2 to 4 at call time).
     var validationForm: CompositeSelectionRequest {
-        guard case let .selectionCall(requireConstructed, _) = origin else {
+        guard case .selectionCall(let requireConstructed, _) = origin else {
             preconditionFailure("Only a selection call is validated before it is scheduled.")
         }
         return CompositeSelectionRequest(

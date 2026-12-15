@@ -55,8 +55,12 @@ private final class GroupParent<Child: ComponentVMBase>: ParentVM, Transactional
 
     var supportsChildSelection: Bool { false }
     var currentChild: ComponentVMBase? { nil }
-    func selectChild(_ vm: ComponentVMBase) { /* no-op */  }
-    func deselectChild(_ vm: ComponentVMBase) { /* no-op */  }
+    func selectChild(_ vm: ComponentVMBase) {
+        // no-op
+    }
+    func deselectChild(_ vm: ComponentVMBase) {
+        // no-op
+    }
 
     var ownershipOwner: ComponentVMBase { group! }
     var ownershipOwnerParent: OwnershipParentVM? { group?._transferOwnershipParent }
@@ -229,7 +233,7 @@ open class GroupVM<Child: ComponentVMBase>:
     }
 
     public func add(_ child: Child) {
-        if case let .failure(error) = addResult(child) {
+        if case .failure(let error) = addResult(child) {
             assertionFailure("GroupVM.add failed — \(error)")
         }
     }

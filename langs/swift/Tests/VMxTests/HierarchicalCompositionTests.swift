@@ -209,7 +209,9 @@ final class HierarchicalCompositionTests: XCTestCase {
                 root.addChild(child)
                 currentHolder.value = child
             },
-            updateCurrent: { _ in /* no-op for this test */ },
+            updateCurrent: { _ in
+                // no-op for this test
+            },
             deleteCurrent: { vm in
                 root.removeChild(vm)
                 currentHolder.value = nil

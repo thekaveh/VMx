@@ -81,7 +81,7 @@ final class GroupVMMembershipTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        guard case let .failure(.attachmentFailed(error)) = result else {
+        guard case .failure(.attachmentFailed(let error)) = result else {
             return XCTFail("expected an index rejection, got \(result)", file: file, line: line)
         }
         XCTAssertEqual(
@@ -151,7 +151,7 @@ final class GroupVMMembershipTests: XCTestCase {
 
         let result = destination.insertResult(child, at: 0)
 
-        guard case let .failure(.attachmentFailed(error)) = result else {
+        guard case .failure(.attachmentFailed(let error)) = result else {
             return XCTFail("expected the construct failure, got \(result)")
         }
         XCTAssertEqual(error as? MembershipTestError, .constructFailed)
@@ -211,7 +211,7 @@ final class GroupVMMembershipTests: XCTestCase {
 
         let result = g.replaceResult(at: 0, with: failing)
 
-        guard case let .failure(.attachmentFailed(error)) = result else {
+        guard case .failure(.attachmentFailed(let error)) = result else {
             return XCTFail("expected the construct failure, got \(result)")
         }
         XCTAssertEqual(error as? MembershipTestError, .constructFailed)
@@ -294,7 +294,7 @@ final class GroupVMMembershipTests: XCTestCase {
 
         try g.addResult(a).get()
 
-        guard case let .failure(.attachmentFailed(error))? = reentrant else {
+        guard case .failure(.attachmentFailed(let error))? = reentrant else {
             return XCTFail("expected a rejection, got \(String(describing: reentrant))")
         }
         XCTAssertTrue("\(error)".contains("MembershipTransaction"), "got \(error)")

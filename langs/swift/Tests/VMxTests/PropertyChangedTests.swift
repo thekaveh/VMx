@@ -142,10 +142,13 @@ final class PropertyChangedTests: XCTestCase {
         let cancel = hub.whenPropertyChanged(a, "foo", "bar").sink { seen.append($0.propertyName) }
 
         hub.send(PropertyChangedMessage(sender: a, senderName: "A", propertyName: "bar"))  // match
-        hub.send(PropertyChangedMessage(sender: a, senderName: "A", propertyName: "baz"))  // not listed
-        hub.send(PropertyChangedMessage(sender: b, senderName: "B", propertyName: "foo"))  // wrong sender
+        // not listed
+        hub.send(PropertyChangedMessage(sender: a, senderName: "A", propertyName: "baz"))
+        // wrong sender
+        hub.send(PropertyChangedMessage(sender: b, senderName: "B", propertyName: "foo"))
         hub.send(PropertyChangedMessage(sender: a, senderName: "A", propertyName: "foo"))  // match
-        hub.send(PropertyChangedMessage(sender: a, senderName: "A", propertyName: "Foo"))  // exact match only
+        // exact match only
+        hub.send(PropertyChangedMessage(sender: a, senderName: "A", propertyName: "Foo"))
         hub.send(PropertyChangedMessage(sender: a, senderName: "A", propertyName: "bar"))  // match
 
         XCTAssertEqual(seen, ["bar", "foo", "bar"])

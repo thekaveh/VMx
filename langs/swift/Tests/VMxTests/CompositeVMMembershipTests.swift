@@ -95,7 +95,7 @@ final class CompositeVMMembershipTests: XCTestCase {
         let events = record(sut)
 
         for result in [sut.insertResult(stray, at: 2), sut.replaceResult(at: 1, with: stray)] {
-            guard case let .failure(.attachmentFailed(error)) = result else {
+            guard case .failure(.attachmentFailed(let error)) = result else {
                 XCTFail("expected an index rejection, got \(result)")
                 continue
             }
@@ -116,7 +116,7 @@ final class CompositeVMMembershipTests: XCTestCase {
 
         let result = sut.insertResult(failing, at: 0)
 
-        guard case let .failure(.attachmentFailed(error)) = result else {
+        guard case .failure(.attachmentFailed(let error)) = result else {
             return XCTFail("expected the construct failure, got \(result)")
         }
         XCTAssertEqual(error as? MembershipTestError, .constructFailed)
@@ -229,7 +229,7 @@ final class CompositeVMMembershipTests: XCTestCase {
 
         let result = sut.replaceResult(at: 0, with: replacement)
 
-        guard case let .failure(.attachmentFailed(error)) = result else {
+        guard case .failure(.attachmentFailed(let error)) = result else {
             return XCTFail("expected the hook failure, got \(result)")
         }
         XCTAssertEqual(error as? MembershipTestError, .hookFailed)

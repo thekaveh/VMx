@@ -120,7 +120,7 @@ open class FilteredCompositeVM<Child: ComponentVMBase> {
     /// does (ADR-0009). `setCurrentResult(_:)` is the catchable form
     /// (ADR-0217).
     public func setCurrent(_ item: Child?) {
-        if case let .failure(error) = setCurrentResult(item) {
+        if case .failure(let error) = setCurrentResult(item) {
             preconditionFailure("current must be nil or a visible item: \(error)")
         }
     }

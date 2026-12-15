@@ -978,7 +978,7 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         let alreadySame: Bool = {
             switch (childNode.parent, newParent) {
             case (.none, .none): return true
-            case let (.some(a), .some(b)): return a === b
+            case (.some(let a), .some(let b)): return a === b
             default: return false
             }
         }()

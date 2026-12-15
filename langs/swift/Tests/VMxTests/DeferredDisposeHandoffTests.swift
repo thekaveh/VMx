@@ -89,7 +89,7 @@ final class DeferredDisposeHandoffTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        guard case let .failure(.attachmentFailed(error))? = result else {
+        guard case .failure(.attachmentFailed(let error))? = result else {
             return XCTFail(
                 "the foreign add during the handoff was not refused: \(String(describing: result))",
                 file: file, line: line

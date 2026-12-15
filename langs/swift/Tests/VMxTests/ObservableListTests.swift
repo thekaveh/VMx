@@ -207,7 +207,9 @@ final class ObservableListTests: XCTestCase {
         sut.reset.sink { events.append("reset") }.store(in: &cancellables)
         sut.propertyChanged.sink { name in events.append("pc:\(name)") }.store(in: &cancellables)
 
-        sut.withBatch { /* nothing */  }
+        sut.withBatch {
+            // nothing
+        }
 
         XCTAssertEqual(events, [])
     }

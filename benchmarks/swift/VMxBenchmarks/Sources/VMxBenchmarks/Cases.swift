@@ -727,8 +727,8 @@ func rtsViewModelCase(
                 let row = rowOf[ObjectIdentifier(changed.senderObject)]
             else { return }
             switch row {
-            case let .unit(index): view.units[index] = unitVms[index].model
-            case let .structure(index): view.structures[index] = structureVms[index].model
+            case .unit(let index): view.units[index] = unitVms[index].model
+            case .structure(let index): view.structures[index] = structureVms[index].model
             case .player: view.credits = playerVm.model.credits
             }
         }

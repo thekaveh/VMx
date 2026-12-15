@@ -353,7 +353,7 @@ public final class NotesViewVM: ComponentVMBase, Searchable, Pageable, Filterabl
         await runOnForeground { [weak self] in
             guard let self,
                 self.status == .constructed,
-                case let .ready(loaded) = self._notesLoad.state,
+                case .ready(let loaded) = self._notesLoad.state,
                 loaded.notebookId == self._requestedNotebookId,
                 loaded.loadSequence != self._appliedLoadSequence
             else { return }

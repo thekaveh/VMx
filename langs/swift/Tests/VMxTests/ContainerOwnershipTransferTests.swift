@@ -1399,7 +1399,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
 
             XCTAssertThrowsError(try destination.construct(), kind) { error in
                 guard let ownershipError = error as? ContainerOwnershipError,
-                    case let .attachmentFailed(underlying) = ownershipError,
+                    case .attachmentFailed(let underlying) = ownershipError,
                     let rollback = underlying as? ContainerRollbackError
                 else {
                     return XCTFail("\(kind): expected ContainerRollbackError, got \(error)")

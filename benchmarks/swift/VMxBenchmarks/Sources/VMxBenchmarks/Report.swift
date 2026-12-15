@@ -20,15 +20,15 @@ enum JSON {
         let inner = indent + "  "
         switch self {
         case .null: return "null"
-        case let .bool(value): return value ? "true" : "false"
-        case let .int(value): return String(value)
-        case let .double(value): return value.isFinite ? "\(value)" : "null"
-        case let .string(value): return JSON.quoted(value)
-        case let .array(values):
+        case .bool(let value): return value ? "true" : "false"
+        case .int(let value): return String(value)
+        case .double(let value): return value.isFinite ? "\(value)" : "null"
+        case .string(let value): return JSON.quoted(value)
+        case .array(let values):
             if values.isEmpty { return "[]" }
             let items = values.map { inner + $0.encoded(indent: inner) }
             return "[\n" + items.joined(separator: ",\n") + "\n" + indent + "]"
-        case let .object(fields):
+        case .object(let fields):
             if fields.isEmpty { return "{}" }
             let items = fields.map { key, value in
                 inner + JSON.quoted(key) + ": " + value.encoded(indent: inner)
