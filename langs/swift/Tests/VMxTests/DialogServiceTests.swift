@@ -21,6 +21,18 @@ private final class TitleRecordingDialogService: DialogService {
     }
 }
 
+/// DIA-004 test double: records the title and severity of each `notify` call.
+private final class NotifyRecordingDialogService: DialogService {
+    private(set) var notifications: [(title: String?, severity: NotificationSeverity)] = []
+
+    func pickFileToOpen(filter: FileFilter?, title: String?) async -> String? { nil }
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? { nil }
+    func notify(_ message: String, title: String?, severity: NotificationSeverity) async {
+        notifications.append((title, severity))
+    }
+    func confirm(_ message: String, title: String?) async -> Bool { false }
+}
+
 final class DialogServiceTests: XCTestCase {
 
     // MARK: - DIA-001
@@ -107,6 +119,13 @@ final class DialogServiceTests: XCTestCase {
             await sut.notify("msg", title: "title", severity: sev)
         }
         // Reaching here without trap/throw satisfies the contract.
+
+        // The default severity must be .info: check what a recording service receives.
+        let recorder = NotifyRecordingDialogService()
+        await recorder.notify("m")
+        await recorder.notify("m", title: "t")
+        XCTAssertEqual(recorder.notifications.map(\.severity), [.info, .info])
+        XCTAssertEqual(recorder.notifications.map(\.title), [nil, "t"])
     }
 
     // MARK: - DIA-005
