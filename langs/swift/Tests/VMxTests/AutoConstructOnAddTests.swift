@@ -22,7 +22,7 @@ final class AutoConstructOnAddTests: XCTestCase {
     // ── COMP-012 ──────────────────────────────────────────────────────────
 
     /// COMP-012 — autoConstructOnAdd(true) constructs child before CollectionChanged(.add) fires on CompositeVM.
-    func testCOMP012CompositeAutoConstructsChildBeforeAddEvent() throws {
+    func testComp012CompositeAutoConstructsChildBeforeAddEvent() throws {
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("c").withNullServices()
             .children { [] }
@@ -49,7 +49,7 @@ final class AutoConstructOnAddTests: XCTestCase {
     // ── GRP-005 ───────────────────────────────────────────────────────────
 
     /// GRP-005 — autoConstructOnAdd(true) constructs child before CollectionChanged(.add) fires on GroupVM.
-    func testGRP005GroupAutoConstructsChildBeforeAddEvent() throws {
+    func testGrp005GroupAutoConstructsChildBeforeAddEvent() throws {
         let group = try GroupVM<ComponentVM>.builder()
             .name("g").withNullServices()
             .children { [] }

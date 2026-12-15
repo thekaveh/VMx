@@ -73,7 +73,7 @@ final class ForeignDisposePopulationTests: XCTestCase {
     /// LIFE-015 — a foreign `dispose()` while the construct hook blocks: the
     /// factory is never called, `construct()` returns without an error, and
     /// the container ends `Disposed` with no children.
-    func testForeignDisposeSkipsPopulationAndConstructReturns() throws {
+    func testLife015ForeignDisposeSkipsPopulationAndConstructReturns() throws {
         for kind in ["composite", "compositeOf", "group"] {
             for withChild in [false, true] {
                 let label = "\(kind) withChild=\(withChild)"
@@ -123,7 +123,7 @@ final class ForeignDisposePopulationTests: XCTestCase {
     }
 
     /// LIFE-015 — an `add()` during disposal still fails.
-    func testAddDuringDisposalStillFails() throws {
+    func testLife015AddDuringDisposalStillFails() throws {
         for kind in ["composite", "group"] {
             let hub = MessageHub()
             let child = try ComponentVM.builder()

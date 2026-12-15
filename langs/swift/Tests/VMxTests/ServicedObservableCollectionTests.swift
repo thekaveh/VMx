@@ -23,7 +23,7 @@ final class ServicedObservableCollectionTests: XCTestCase {
     // ── COL-001 ──────────────────────────────────────────────────────────────
 
     /// COL-001 — ServicedObservableCollection publishes to hub after local CollectionChanged on add.
-    func testCOL001AppendPublishesToHubAfterLocalEvent() {
+    func testCol001AppendPublishesToHubAfterLocalEvent() {
         let hub = MessageHub()
         let sut = ServicedObservableCollection<String>(hub: hub)
 
@@ -72,7 +72,7 @@ final class ServicedObservableCollectionTests: XCTestCase {
     // ── COL-002 ──────────────────────────────────────────────────────────────
 
     /// COL-002 — ServicedObservableCollection publishes correct messages on remove and replace.
-    func testCOL002RemoveAndReplacePublishCorrectMessages() {
+    func testCol002RemoveAndReplacePublishCorrectMessages() {
         let hub = MessageHub()
         let sut = ServicedObservableCollection<String>(hub: hub)
         sut.append("a")
@@ -133,7 +133,7 @@ final class ServicedObservableCollectionTests: XCTestCase {
     // ── COL-003 ──────────────────────────────────────────────────────────────
 
     /// COL-003 — Null-hub fallback: no hub means no publication, no error on any mutation.
-    func testCOL003NullHubFiresLocalEventsWithoutError() {
+    func testCol003NullHubFiresLocalEventsWithoutError() {
         let sut = ServicedObservableCollection<Int>() // no hub
 
         var localEvents: [CollectionChangedMessage<Int>] = []
@@ -155,7 +155,7 @@ final class ServicedObservableCollectionTests: XCTestCase {
     // ── COL-004 ──────────────────────────────────────────────────────────────
 
     /// COL-004 — ServicedObservableCollection fires hub message synchronously on the caller thread.
-    func testCOL004HubMessageDeliveredSynchronously() {
+    func testCol004HubMessageDeliveredSynchronously() {
         let hub = MessageHub()
         let sut = ServicedObservableCollection<Int>(hub: hub)
 

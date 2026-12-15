@@ -29,7 +29,7 @@ final class DictionaryKeyViewsReadOnlyTests: XCTestCase {
     /// type. Swift cannot check at run time that a member is absent, so the
     /// evidence for "no mutator or batch member" is the declaration of
     /// `ReadOnlyObservableList`.
-    func testCOL070KeyViewsAreReadOnlyObservableLists() {
+    func testCol070KeyViewsAreReadOnlyObservableLists() {
         let sut = ObservableDictionary<String, Int, String>()
         sut.set("a", 1, "x")
         sut.set("b", 2, "y")

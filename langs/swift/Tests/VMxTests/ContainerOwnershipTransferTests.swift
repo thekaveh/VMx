@@ -364,7 +364,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     }
 
     /// AGG-007 — fixed-slot reconstruction is transactional under concurrent disposal.
-    func testAggregateReconstructSerializesConcurrentParentDisposal() throws {
+    func testAgg007AggregateReconstructSerializesConcurrentParentDisposal() throws {
         let candidate = try leaf("candidate")
         let disposalEntered = DispatchSemaphore(value: 0)
         let releaseDisposal = DispatchSemaphore(value: 0)
@@ -423,7 +423,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     /// `Constructed` child keeps its status, its parent link (and therefore
     /// parent-derived selection) denotes only the destination, and a stale
     /// removal against the old parent cannot clear the new link.
-    func testCOMP038AddingOwnedChildTransfersMembership() throws {
+    func testComp038AddingOwnedChildTransfersMembership() throws {
         // Composite source → group destination.
         let child = try leaf("child")
         try child.construct()
@@ -483,7 +483,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     /// Every rejection (duplicate, self-attach, cycle beneath a descendant)
     /// leaves membership, parent link, selection, lifecycle state, and
     /// collection notifications unchanged.
-    func testCOMP039DuplicateAndCycleAreRejected() throws {
+    func testComp039DuplicateAndCycleAreRejected() throws {
         let child = try leaf("child")
         try child.construct()
         let parent = try CompositeVM<ComponentVM>.builder()
@@ -589,7 +589,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     }
 
     /// COMP-040 — A failed destination attach restores exact old membership/current state.
-    func testCOMP040FailedAttachRollsBackOldParentState() throws {
+    func testComp040FailedAttachRollsBackOldParentState() throws {
         var destination: CompositeVM<ThrowingOwnershipChild>!
         var child: ThrowingOwnershipChild!
         var reentrantRemovalAccepted = true
@@ -630,7 +630,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
 
     /// COMP-040 — successful factory child construction followed by destination
     /// disposal restores the child's original destructed state and empty membership.
-    func testCOMP040PopulationDisposalRollsBackConstructedChild() throws {
+    func testComp040PopulationDisposalRollsBackConstructedChild() throws {
         var destination: CompositeVM<ComponentVM>!
         let child = try ComponentVM.builder()
             .name("population-child")
@@ -651,7 +651,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     }
 
     /// COMP-040 — old-parent disposal waits until successful transfer commit.
-    func testCOMP040DefersOldCompositeDisposalUntilTransferCommits() throws {
+    func testComp040DefersOldCompositeDisposalUntilTransferCommits() throws {
         var oldParent: CompositeVM<ThrowingOwnershipChild>!
         let child = ThrowingOwnershipChild("child", shouldFail: {
             oldParent.dispose()
@@ -682,7 +682,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     }
 
     /// COMP-040 — rollback restores membership before deferred old-parent disposal.
-    func testCOMP040RollsBackBeforeDeferredOldGroupDisposal() throws {
+    func testComp040RollsBackBeforeDeferredOldGroupDisposal() throws {
         var oldParent: GroupVM<ThrowingOwnershipChild>!
         let child = ThrowingOwnershipChild("child", shouldFail: {
             oldParent.dispose()
@@ -717,7 +717,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     }
 
     /// COMP-040 — Lazy population rollback restores earlier transfers and is retryable.
-    func testCOMP040LazyPopulationRollsBackAsOneTransaction() throws {
+    func testComp040LazyPopulationRollsBackAsOneTransaction() throws {
         let first = ThrowingOwnershipChild("first", shouldFail: { false })
         let blocker = ThrowingOwnershipChild("bulk-failing")
         let oldParent = CompositeVM<ThrowingOwnershipChild>(
@@ -759,7 +759,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     }
 
     /// COMP-040 — A reservation failure cannot remove an existing destination child.
-    func testCOMP040ReservationFailurePreservesPreexistingDestinationChildren() throws {
+    func testComp040ReservationFailurePreservesPreexistingDestinationChildren() throws {
         let compositeMoving = ThrowingOwnershipChild("composite-moving", shouldFail: { false })
         let compositeBlocker = ThrowingOwnershipChild("composite-blocker", shouldFail: { false })
         let compositeOld = CompositeVM<ThrowingOwnershipChild>(
@@ -818,7 +818,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     /// cleanups are best-effort), so the failure has no surfacing channel; the
     /// observable guarantee is that the failing disposal neither precedes the
     /// committed removal nor turns the committed transfer into a failure.
-    func testCOMP040DeferredDisposalFailureFollowsCommittedTransfer() throws {
+    func testComp040DeferredDisposalFailureFollowsCommittedTransfer() throws {
         var oldParent: CompositeVM<ThrowingOwnershipChild>!
         var log: [String] = []
         let child = ThrowingOwnershipChild("child", shouldFail: {
@@ -878,7 +878,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     /// COMP-040 — a committed lazy population stays materialized and is not
     /// evaluated again after a deferred old-parent disposal (with a failing
     /// cleanup) requested from the transfer hook.
-    func testCOMP040CommittedPopulationIsNotReevaluatedAfterDeferredDisposal() throws {
+    func testComp040CommittedPopulationIsNotReevaluatedAfterDeferredDisposal() throws {
         var oldParent: CompositeVM<ThrowingOwnershipChild>!
         var hookCalls = 0
         let child = ThrowingOwnershipChild("child", shouldFail: {
@@ -922,7 +922,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     /// COMP-040 — when attachment has already failed, that original
     /// construction error is retained after the deferred old-parent disposal
     /// completes, even though the disposal's cleanup also fails.
-    func testCOMP040AttachFailureTakesPrecedenceOverDeferredDisposalFailure() throws {
+    func testComp040AttachFailureTakesPrecedenceOverDeferredDisposalFailure() throws {
         var oldParent: GroupVM<ThrowingOwnershipChild>!
         let child = ThrowingOwnershipChild("child", shouldFail: {
             oldParent.dispose()
@@ -964,7 +964,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     ///
     /// Each callback observes committed membership and the new parent link; a
     /// failed destination construction publishes no membership event at all.
-    func testCOMP041TransferPublishesRemoveBeforeAdd() throws {
+    func testComp041TransferPublishesRemoveBeforeAdd() throws {
         let child = try leaf("child")
         let oldParent = try GroupVM<ComponentVM>.builder()
             .name("old").withNullServices().children { [] }.build()
@@ -1148,7 +1148,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
 
     /// COMP-040 — re-entrant structural mutation of either protected container is
     /// rejected before mutation, in both the composite and the group.
-    func testPopulationRejectsReentrantMutationInBothContainers() throws {
+    func testComp040PopulationRejectsReentrantMutationInBothContainers() throws {
         var composite: CompositeVM<ThrowingOwnershipChild>!
         var compositeClearAttempted = false
         let compositeChild = ThrowingOwnershipChild("composite-child", shouldFail: {
@@ -1346,7 +1346,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     /// COMP-040 — a population whose compensation also fails reports both
     /// failures: the original construct failure and the first destruct
     /// failure of the compensation (ADR-0218 rule 1, #1305).
-    func testPopulationSurfacesLifecycleCompensationFailure() {
+    func testComp040PopulationSurfacesLifecycleCompensationFailure() {
         for kind in ["composite", "group"] {
             let first = CompensatingOwnershipChild("first", failDestruct: true)
             let blocker = CompensatingOwnershipChild("blocker", failConstruct: true)
@@ -1384,7 +1384,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     /// also fails reports both failures (ADR-0218 rule 1, #1305). The
     /// child's construct hook disposes the destination, so the change fails
     /// after the child is `Constructed`; the compensating destruct fails.
-    func testCOMP040RollbackErrorCarriesOriginalAndCompensationFailures() throws {
+    func testComp040RollbackErrorCarriesOriginalAndCompensationFailures() throws {
         for kind in ["composite", "group"] {
             for operation in ["add", "insert", "replace"] {
                 let label = "\(kind) \(operation)"
@@ -1456,7 +1456,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
     /// After disposal, `add`, `remove`, `clear` and `move` are refused: no
     /// member, order, parent link or current child changes, and no
     /// collection message reaches the hub.
-    func testCOMP057DisposedContainerRefusesMembershipChanges() throws {
+    func testComp057DisposedContainerRefusesMembershipChanges() throws {
         let hub = MessageHub()
         func child(_ name: String) -> ComponentVM {
             ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)

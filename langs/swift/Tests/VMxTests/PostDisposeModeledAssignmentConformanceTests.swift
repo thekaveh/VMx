@@ -12,7 +12,7 @@ private struct DisposedFormModel: Equatable {
 
 final class PostDisposeModeledAssignmentConformanceTests: XCTestCase {
     /// DISP-014 — Modeled assignment after disposal is inert.
-    func testDISP014ModeledAssignmentAfterDisposalIsInert() throws {
+    func testDisp014ModeledAssignmentAfterDisposalIsInert() throws {
         let componentHub = MessageHub()
         var equalityCalls = 0
         var hinterCalls = 0

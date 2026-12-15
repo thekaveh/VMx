@@ -150,7 +150,7 @@ final class BackgroundChildLifecycleTests: XCTestCase {
     }
 
     /// COMP-025 — the selector runs once every child is Constructed.
-    func testCompositeSelectorRunsAfterBackgroundChildrenConstruct() throws {
+    func testComp025CompositeSelectorRunsAfterBackgroundChildrenConstruct() throws {
         let t1 = background("t1"), t2 = background("t2")
         let composite = CompositeVM<ComponentVM>(
             name: "comp", hub: hub, dispatcher: dispatcher,

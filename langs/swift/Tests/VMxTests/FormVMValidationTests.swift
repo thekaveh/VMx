@@ -16,7 +16,7 @@ final class FormVMValidationTests: XCTestCase {
     }
 
     /// FORM-016 — field validator populates field error.
-    func testFORM016FieldValidatorPopulatesFieldError() {
+    func testForm016FieldValidatorPopulatesFieldError() {
         let sut = FormVM(
             initial: ValidationModel(name: "", value: 1),
             persister: { _ in },
@@ -28,7 +28,7 @@ final class FormVMValidationTests: XCTestCase {
     }
 
     /// FORM-017 — model validator populates errors.
-    func testFORM017ModelValidatorPopulatesErrors() {
+    func testForm017ModelValidatorPopulatesErrors() {
         let sut = FormVM(
             initial: ValidationModel(name: "x", value: -1),
             persister: { _ in },
@@ -49,7 +49,7 @@ final class FormVMValidationTests: XCTestCase {
     }
 
     /// FORM-018 — isValid reflects errors.
-    func testFORM018IsValidReflectsErrors() {
+    func testForm018IsValidReflectsErrors() {
         let sut = FormVM(
             initial: ValidationModel(name: "", value: 1),
             persister: { _ in },
@@ -69,7 +69,7 @@ final class FormVMValidationTests: XCTestCase {
     }
 
     /// FORM-019 — invalid form blocks approval.
-    func testFORM019InvalidFormBlocksApproval() async throws {
+    func testForm019InvalidFormBlocksApproval() async throws {
         var calls = 0
         let sut = FormVM(
             initial: ValidationModel(name: "", value: 1),
@@ -82,7 +82,7 @@ final class FormVMValidationTests: XCTestCase {
     }
 
     /// FORM-020 — validation reruns after model mutation.
-    func testFORM020ValidationRerunsAfterMutation() {
+    func testForm020ValidationRerunsAfterMutation() {
         let sut = FormVM(
             initial: ValidationModel(name: "", value: 1),
             persister: { _ in },
@@ -94,7 +94,7 @@ final class FormVMValidationTests: XCTestCase {
     }
 
     /// FORM-021 — errorsChanged fires only on effective changes.
-    func testFORM021ErrorsChangedFiresOnlyOnEffectiveChanges() {
+    func testForm021ErrorsChangedFiresOnlyOnEffectiveChanges() {
         let sut = FormVM(
             initial: ValidationModel(name: "", value: 1),
             persister: { _ in },
@@ -108,7 +108,7 @@ final class FormVMValidationTests: XCTestCase {
     }
 
     /// FORM-022 — builder registers validators immutably.
-    func testFORM022BuilderRegistersValidatorsImmutably() throws {
+    func testForm022BuilderRegistersValidatorsImmutably() throws {
         let base = FormVM<ValidationModel>.builder()
             .initial(ValidationModel(name: "", value: 1))
             .persister { _ in }
@@ -122,7 +122,7 @@ final class FormVMValidationTests: XCTestCase {
     }
 
     /// FORM-023 — clearing errors enables approval when other gates pass.
-    func testFORM023ClearingErrorsEnablesApproval() {
+    func testForm023ClearingErrorsEnablesApproval() {
         let sut = FormVM(
             initial: ValidationModel(name: "", value: 1),
             persister: { _ in },

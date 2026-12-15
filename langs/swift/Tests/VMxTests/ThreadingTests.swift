@@ -39,7 +39,7 @@ final class ThreadingTests: XCTestCase {
 
     /// THR-001 — PropertyChanged observed on the foreground scheduler buffers
     /// until the scheduler advances.
-    func testTHR001PropertyChangedBuffersUntilForegroundAdvances() throws {
+    func testThr001PropertyChangedBuffersUntilForegroundAdvances() throws {
         let hub = MessageHub()
         let foreground = ManualScheduler()
 
@@ -80,7 +80,7 @@ final class ThreadingTests: XCTestCase {
     ///   3. the TERMINAL `.constructed` transition is marshalled onto
     ///      `IDispatcher.Foreground` — so it lands only after the FOREGROUND
     ///      scheduler advances, not the background one.
-    func testTHR002BackgroundConstructDefersConstructedUntilForegroundFlush() throws {
+    func testThr002BackgroundConstructDefersConstructedUntilForegroundFlush() throws {
         let hub = MessageHub()
         let manual = ManualDispatcher()
         var constructRuns = 0
@@ -139,7 +139,7 @@ final class ThreadingTests: XCTestCase {
 
     /// THR-003 — CollectionChanged observed on the foreground scheduler buffers
     /// until the scheduler advances.
-    func testTHR003CollectionChangedBuffersUntilForegroundAdvances() throws {
+    func testThr003CollectionChangedBuffersUntilForegroundAdvances() throws {
         let hub = MessageHub()
         let foreground = ManualScheduler()
 
@@ -175,7 +175,7 @@ final class ThreadingTests: XCTestCase {
 
     /// THR-004 — A subscriber observing the hub on a chosen scheduler via
     /// `receive(on:)` sees a sent message only after the scheduler advances.
-    func testTHR004HubMessageBuffersUntilSchedulerAdvances() throws {
+    func testThr004HubMessageBuffersUntilSchedulerAdvances() throws {
         let hub = MessageHub()
         let scheduler = ManualScheduler()
         let sender = NSObject()

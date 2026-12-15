@@ -27,7 +27,7 @@ final class BatchUpdateTests: XCTestCase {
 
     /// COMP-013 — batchUpdate suppresses per-mutation CollectionChanged events
     /// and emits exactly one .reset when the handle is disposed (if dirty).
-    func testCOMP013BatchUpdateSuppressesMutationEventsAndEmitsReset() throws {
+    func testComp013BatchUpdateSuppressesMutationEventsAndEmitsReset() throws {
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("c").withNullServices().children { [] }.build()
         try composite.construct()
@@ -61,7 +61,7 @@ final class BatchUpdateTests: XCTestCase {
     }
 
     /// COMP-013 — A batch with no mutations emits nothing on dispose.
-    func testCOMP013EmptyBatchEmitsNothing() throws {
+    func testComp013EmptyBatchEmitsNothing() throws {
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("c").withNullServices().children { [] }.build()
         try composite.construct()
@@ -78,7 +78,7 @@ final class BatchUpdateTests: XCTestCase {
     }
 
     /// COMP-013 — dispose() is idempotent; a second call does not emit again.
-    func testCOMP013DisposeIsIdempotent() throws {
+    func testComp013DisposeIsIdempotent() throws {
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("c").withNullServices().children { [] }.build()
         try composite.construct()
@@ -100,7 +100,7 @@ final class BatchUpdateTests: XCTestCase {
 
     /// GRP-006 — GroupVM batchUpdate suppresses per-mutation CollectionChanged
     /// events and emits exactly one .reset when the handle is disposed (if dirty).
-    func testGRP006BatchUpdateSuppressesMutationEventsAndEmitsReset() throws {
+    func testGrp006BatchUpdateSuppressesMutationEventsAndEmitsReset() throws {
         let group = try GroupVM<ComponentVM>.builder()
             .name("g").withNullServices().children { [] }.build()
         try group.construct()
@@ -125,7 +125,7 @@ final class BatchUpdateTests: XCTestCase {
     }
 
     /// GRP-006 — A GroupVM batch with no mutations emits nothing on dispose.
-    func testGRP006EmptyBatchEmitsNothing() throws {
+    func testGrp006EmptyBatchEmitsNothing() throws {
         let group = try GroupVM<ComponentVM>.builder()
             .name("g").withNullServices().children { [] }.build()
         try group.construct()

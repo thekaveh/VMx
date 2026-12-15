@@ -26,7 +26,7 @@ final class ObservableListReplaceAllConformanceTests: XCTestCase {
     }
 
     /// COL-040 — growth emits one Reset and Count.
-    func testCOL040Growth() {
+    func testCol040Growth() {
         let (sut, events) = observed([1])
         sut.replaceAll([2, 3, 4])
         XCTAssertEqual(sut.toArray(), [2, 3, 4])
@@ -34,7 +34,7 @@ final class ObservableListReplaceAllConformanceTests: XCTestCase {
     }
 
     /// COL-041 — shrink emits one Reset and Count.
-    func testCOL041Shrink() {
+    func testCol041Shrink() {
         let (sut, events) = observed([1, 2, 3])
         sut.replaceAll([9])
         XCTAssertEqual(sut.toArray(), [9])
@@ -42,7 +42,7 @@ final class ObservableListReplaceAllConformanceTests: XCTestCase {
     }
 
     /// COL-042 — equal count and identical non-empty contents emit Reset without Count.
-    func testCOL042EqualCountAndIdentical() {
+    func testCol042EqualCountAndIdentical() {
         let (sut, events) = observed([1, 2])
         sut.replaceAll([3, 4])
         sut.replaceAll([3, 4])
@@ -55,7 +55,7 @@ final class ObservableListReplaceAllConformanceTests: XCTestCase {
     }
 
     /// COL-043 — empty-to-empty is silent; non-empty-to-empty is effective.
-    func testCOL043EmptyCases() {
+    func testCol043EmptyCases() {
         let (empty, emptyEvents) = observed([])
         empty.replaceAll([Int]())
         XCTAssertEqual(emptyEvents(), [])
@@ -65,7 +65,7 @@ final class ObservableListReplaceAllConformanceTests: XCTestCase {
     }
 
     /// COL-044 — input is materialized before the backing array mutates.
-    func testCOL044SnapshotInput() {
+    func testCol044SnapshotInput() {
         let (sut, events) = observed([1, 2, 3])
         sut.replaceAll(AnySequence { sut.toArray().makeIterator() })
         XCTAssertEqual(sut.toArray(), [1, 2, 3])
@@ -73,7 +73,7 @@ final class ObservableListReplaceAllConformanceTests: XCTestCase {
     }
 
     /// COL-045 — nested replacement emits only the outermost Reset.
-    func testCOL045NestedBatch() {
+    func testCol045NestedBatch() {
         let (sut, events) = observed([1])
         sut.withBatch {
             sut.replaceAll([2, 3])
@@ -92,7 +92,7 @@ final class ObservableListReplaceAllConformanceTests: XCTestCase {
     }
 
     /// COL-046 — throwing batch exit restores depth and publishes the mutation.
-    func testCOL046ExceptionalBatchExit() {
+    func testCol046ExceptionalBatchExit() {
         enum Failure: Error { case boom }
         let (sut, events) = observed([1])
         XCTAssertThrowsError(try sut.withBatch {
@@ -105,7 +105,7 @@ final class ObservableListReplaceAllConformanceTests: XCTestCase {
     }
 
     /// COL-047 — Reset precedes Count and both observe final state.
-    func testCOL047OrderingAndFinalState() {
+    func testCol047OrderingAndFinalState() {
         let sut = ObservableList<Int>()
         sut.append(1)
         var observations: [String] = []

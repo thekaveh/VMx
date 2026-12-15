@@ -127,7 +127,7 @@ final class HierarchicalDisposedNodeTests: XCTestCase {
 
     /// HIER-041 — every structural call on a disposed node refuses, also a
     /// call that would do nothing, and changes or publishes nothing.
-    func testHIER041DisposedNodeRefusesEveryStructuralCall() throws {
+    func testHier041DisposedNodeRefusesEveryStructuralCall() throws {
         let tree = try makeTree()
         let (a, aa, d) = (tree.a, tree.aa, tree.d)
         a.dispose()
@@ -156,7 +156,7 @@ final class HierarchicalDisposedNodeTests: XCTestCase {
     }
 
     /// HIER-041 — a live node cannot take a child out of a disposed parent.
-    func testHIER041TransferOutOfDisposedParentRefuses() throws {
+    func testHier041TransferOutOfDisposedParentRefuses() throws {
         let tree = try makeTree()
         let (a, b, aa) = (tree.a, tree.b, tree.aa)
         a.dispose()
@@ -174,7 +174,7 @@ final class HierarchicalDisposedNodeTests: XCTestCase {
 
     /// HIER-041 — on a live root, a candidate under a disposed parent gets
     /// `attachmentFailed`; it is neither an orphan nor parked.
-    func testHIER041AttachManyRejectsCandidateUnderDisposedParent() throws {
+    func testHier041AttachManyRejectsCandidateUnderDisposedParent() throws {
         let tree = try makeTree()
         let (r, a, d) = (tree.r, tree.a, tree.d)
         a.dispose()
@@ -191,7 +191,7 @@ final class HierarchicalDisposedNodeTests: XCTestCase {
 
     /// HIER-041 — `invalidateSubtree` on a live node skips a disposed
     /// descendant's own drop and still visits that node's children.
-    func testHIER041InvalidateSubtreeSkipsDisposedDescendant() throws {
+    func testHier041InvalidateSubtreeSkipsDisposedDescendant() throws {
         let tree = try makeTree()
         let (r, a, aa) = (tree.r, tree.a, tree.aa)
         a.dispose()
@@ -209,7 +209,7 @@ final class HierarchicalDisposedNodeTests: XCTestCase {
 
     /// HIER-041 — `attachMany` on a live node refuses when the structural
     /// root is disposed; nothing is parked.
-    func testHIER041AttachManyRefusesUnderDisposedRoot() throws {
+    func testHier041AttachManyRefusesUnderDisposedRoot() throws {
         let hub = MessageHub()
         let c = node(hub, "c")
         let root = node(hub, "root") { _ in [c] }
@@ -227,7 +227,7 @@ final class HierarchicalDisposedNodeTests: XCTestCase {
     }
 
     /// HIER-041 — a live node can still remove and invalidate a disposed child.
-    func testHIER041LiveNodeStillManagesDisposedChild() throws {
+    func testHier041LiveNodeStillManagesDisposedChild() throws {
         let tree = try makeTree()
         let (r, a) = (tree.r, tree.a)
         a.dispose()

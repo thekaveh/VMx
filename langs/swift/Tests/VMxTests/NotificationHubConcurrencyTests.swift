@@ -296,7 +296,7 @@ final class NotificationHubConcurrencyTests: XCTestCase {
     /// NOTIF-024 — A Resolve on a second thread that waits for the hub's drainer records its wait
     /// in the wait-for graph, so a cycle through a message hub batch is refused: the Resolve
     /// returns, both threads finish, and the snapshots are delivered in order.
-    func testResolveWaitingOnDrainerThroughMessageBatchCycleIsRefused() async {
+    func testNotif024ResolveWaitingOnDrainerThroughMessageBatchCycleIsRefused() async {
         let outcome = await runDrainerBatchCycle { hub, second in
             hub.resolve(second, .approve)
         }
@@ -313,7 +313,7 @@ final class NotificationHubConcurrencyTests: XCTestCase {
     /// NOTIF-024 — A Dispose on a second thread that waits for the hub's drainer records its wait,
     /// so a cycle through a message hub batch is refused: the Dispose returns, and the queued
     /// terminal completes the stream after the snapshot already being delivered.
-    func testDisposeWaitingOnDrainerThroughMessageBatchCycleIsRefused() async {
+    func testNotif024DisposeWaitingOnDrainerThroughMessageBatchCycleIsRefused() async {
         let outcome = await runDrainerBatchCycle { hub, _ in
             hub.dispose()
         }

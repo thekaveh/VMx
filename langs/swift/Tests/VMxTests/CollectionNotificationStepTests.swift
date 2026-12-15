@@ -38,7 +38,7 @@ final class CollectionNotificationStepTests: XCTestCase {
 
     /// COL-072 — structural: no `ObservableList` or key-view subscriber can
     /// fail, so no notification step can be skipped by a failing subscriber.
-    func testCOL072ListAndKeyViewPublishersCannotFail() {
+    func testCol072ListAndKeyViewPublishersCannotFail() {
         let list = ObservableList<Int>()
         let dictionary = ObservableDictionary<String, Int, String>()
 
@@ -53,7 +53,7 @@ final class CollectionNotificationStepTests: XCTestCase {
 
     /// COL-072 — each list mutation reaches two subscribers of its event once,
     /// then sends `Count` once.
-    func testCOL072ListMutationRunsEveryStepOnce() {
+    func testCol072ListMutationRunsEveryStepOnce() {
         let cases: [(String, Int, (ObservableList<Int>) -> AnyPublisher<Void, Never>, (ObservableList<Int>) -> Void, Int)] = [
             ("append", 0, { $0.itemAdded.map { _ in () }.eraseToAnyPublisher() }, { $0.append(1) }, 1),
             ("insert", 0, { $0.itemAdded.map { _ in () }.eraseToAnyPublisher() }, { $0.insert(1, at: 0) }, 1),
@@ -81,7 +81,7 @@ final class CollectionNotificationStepTests: XCTestCase {
 
     /// COL-072 — a key-view notification is followed by the dictionary event
     /// and one hub message, and both views match the entries.
-    func testCOL072KeyViewNotificationPrecedesEveryDictionaryStep() throws {
+    func testCol072KeyViewNotificationPrecedesEveryDictionaryStep() throws {
         let cases: [(String, (ObservableDictionary<String, Int, String>) throws -> Void)] = [
             ("add", { try $0.add("b", 2, "x") }),
             ("set", { $0.set("b", 2, "x") }),

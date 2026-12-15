@@ -102,7 +102,7 @@ final class MessageHubConformanceTests: XCTestCase {
     /// HUB-001 — Send delivers to current subscribers synchronously before
     /// `send` returns; the received message carries the original sender object
     /// (reference identity preserved across the hub).
-    func testSynchronousDeliveryAndIdentity() {
+    func testHub001SynchronousDeliveryAndIdentity() {
         let hub = MessageHub()
         let recorder = Recorder()
         let senderBox = ObjectBox()
@@ -127,7 +127,7 @@ final class MessageHubConformanceTests: XCTestCase {
 
     /// HUB-002 — Late subscribers do not see prior messages (PassthroughSubject
     /// is hot; there is no replay buffer).
-    func testLateSubscriberNoReplay() {
+    func testHub002LateSubscriberNoReplay() {
         let hub = MessageHub()
         let recorder = Recorder()
         var cancellables = Set<AnyCancellable>()
@@ -153,7 +153,7 @@ final class MessageHubConformanceTests: XCTestCase {
 
     /// HUB-003 — Single-producer FIFO order: messages are delivered in the
     /// exact order they were sent.
-    func testSingleProducerFIFOOrder() {
+    func testHub003SingleProducerFIFOOrder() {
         let hub = MessageHub()
         let recorder = Recorder()
         var cancellables = Set<AnyCancellable>()
@@ -175,7 +175,7 @@ final class MessageHubConformanceTests: XCTestCase {
 
     /// HUB-004 — A subscriber that cancels its AnyCancellable inside its own
     /// handler observes only the first message; a subsequent send does not crash.
-    func testCancelInHandlerIsSafe() {
+    func testHub004CancelInHandlerIsSafe() {
         let hub = MessageHub()
         let recorder = Recorder()
         let box = CancelBox()
@@ -200,7 +200,7 @@ final class MessageHubConformanceTests: XCTestCase {
 
     /// HUB-005 — N≥2 subscribers each observe every post-subscribe message
     /// exactly once.
-    func testMultipleSubscribersEachObserveEveryMessage() {
+    func testHub005MultipleSubscribersEachObserveEveryMessage() {
         let hub = MessageHub()
         let r1 = Recorder()
         let r2 = Recorder()
@@ -235,7 +235,7 @@ final class MessageHubConformanceTests: XCTestCase {
     /// The fixture is loaded from `Bundle.module` (the VMx library bundle).
     /// No resources are declared on the test target so the library's bundle
     /// is not shadowed (see Package.swift comment).
-    func testMessageOrderingFixture() throws {
+    func testHub006MessageOrderingFixture() throws {
         let url = try XCTUnwrap(
             Bundle.module.url(forResource: "message-ordering", withExtension: "json"),
             "message-ordering.json not found in Bundle.module"
@@ -314,7 +314,7 @@ final class MessageHubConformanceTests: XCTestCase {
     }
 
     /// HUB-008 — Nested batches defer and preserve every message in FIFO order.
-    func testNestedBatchesDeferAndPreserveFIFO() throws {
+    func testHub008NestedBatchesDeferAndPreserveFIFO() throws {
         let hub = MessageHub()
         let recorder = Recorder()
         var cancellables = Set<AnyCancellable>()
@@ -335,7 +335,7 @@ final class MessageHubConformanceTests: XCTestCase {
     }
 
     /// HUB-009 — A batch error drains queued messages before the same error is rethrown.
-    func testBatchErrorDrainsThenRethrowsOriginal() {
+    func testHub009BatchErrorDrainsThenRethrowsOriginal() {
         let hub = MessageHub()
         let recorder = Recorder()
         let sentinel = SentinelError()
@@ -361,7 +361,7 @@ final class MessageHubConformanceTests: XCTestCase {
     }
 
     /// HUB-010 — Re-entrant sends join an iterative message-level FIFO drain.
-    func testReentrantSendJoinsIterativeFIFO() {
+    func testHub010ReentrantSendJoinsIterativeFIFO() {
         let hub = MessageHub()
         let trace = Recorder()
         var cancellables = Set<AnyCancellable>()
@@ -384,7 +384,7 @@ final class MessageHubConformanceTests: XCTestCase {
     }
 
     /// HUB-011 — A throwing subscriber does not abort a transaction drain.
-    func testSubscriberFailureDoesNotAbortBatchDrain() throws {
+    func testHub011SubscriberFailureDoesNotAbortBatchDrain() throws {
         let hub = MessageHub()
         let recorder = Recorder()
         let bad = hub.subscribe { _ in throw SentinelError() }
@@ -405,7 +405,7 @@ final class MessageHubConformanceTests: XCTestCase {
     }
 
     /// HUB-012 — Disposing during a transaction drops its queued messages.
-    func testDisposeDuringBatchDropsQueuedMessages() throws {
+    func testHub012DisposeDuringBatchDropsQueuedMessages() throws {
         let hub = MessageHub()
         let recorder = Recorder()
         let completed = BoolBox()
@@ -431,7 +431,7 @@ final class MessageHubConformanceTests: XCTestCase {
     }
 
     /// HUB-013 — Ordinary sends remain synchronous outside a transaction.
-    func testOrdinarySendRemainsSynchronous() {
+    func testHub013OrdinarySendRemainsSynchronous() {
         let hub = MessageHub()
         let delivered = BoolBox()
         let cancellable = hub.messages.sink { _ in delivered.value = true }
@@ -443,7 +443,7 @@ final class MessageHubConformanceTests: XCTestCase {
     }
 
     /// HUB-015 — A hub with development diagnostics off delivers a long finite drain.
-    func testDisabledDevelopmentDiagnosticsDeliverALongFiniteDrain() throws {
+    func testHub015DisabledDevelopmentDiagnosticsDeliverALongFiniteDrain() throws {
         let hub = MessageHub(developmentDiagnostics: false)
         let recorder = Recorder()
         let cancellable = hub.messages.sink { [recorder] _ in
@@ -463,7 +463,7 @@ final class MessageHubConformanceTests: XCTestCase {
     /// HUB-016 — A sender-keyed subscriber receives each message of its sender
     /// once, in hub order, and no message of another sender. A `messages`
     /// subscriber still receives every message.
-    func testSenderKeyedSubscribersReceiveOnlyTheirSenderOnce() {
+    func testHub016SenderKeyedSubscribersReceiveOnlyTheirSenderOnce() {
         let hub = MessageHub()
         let alpha = NSObject()
         let beta = NSObject()
@@ -504,7 +504,7 @@ final class MessageHubConformanceTests: XCTestCase {
 
     /// HUB-016 — A throwing sender-keyed subscriber does not stop a second
     /// subscriber of the same sender, and the throwing one stays attached.
-    func testThrowingSenderKeyedSubscriberDoesNotStopTheSecond() {
+    func testHub016ThrowingSenderKeyedSubscriberDoesNotStopTheSecond() {
         let hub = MessageHub()
         let sender = NSObject()
         let attempts = Recorder()
@@ -529,7 +529,7 @@ final class MessageHubConformanceTests: XCTestCase {
     /// HUB-016 — A sender-keyed subscriber added by a keyed subscriber during a
     /// delivery does not get the message being delivered, and gets the next one
     /// (spec/03 §3.7 rule 4).
-    func testKeyedSubscriberAddedDuringKeyedDeliveryMissesThatMessage() {
+    func testHub016KeyedSubscriberAddedDuringKeyedDeliveryMissesThatMessage() {
         let hub = MessageHub()
         let alpha = NSObject()
         let late = Recorder()
@@ -553,7 +553,7 @@ final class MessageHubConformanceTests: XCTestCase {
 
     /// HUB-016 — A `messages` subscriber that adds a sender-keyed subscriber during
     /// a delivery does not add it to that message (spec/03 §3.7 rule 4).
-    func testKeyedSubscriberAddedByMessagesSubscriberMissesTheCurrentMessage() {
+    func testHub016KeyedSubscriberAddedByMessagesSubscriberMissesTheCurrentMessage() {
         let hub = MessageHub()
         let alpha = NSObject()
         let late = Recorder()
@@ -576,7 +576,7 @@ final class MessageHubConformanceTests: XCTestCase {
     }
 
     /// HUB-016 — The null hub's sender-keyed stream emits nothing and completes.
-    func testNullHubSenderKeyedStreamEmitsNothing() {
+    func testHub016NullHubSenderKeyedStreamEmitsNothing() {
         let sender = NSObject()
         let emitted = Recorder()
         let completed = BoolBox()
@@ -595,7 +595,7 @@ final class MessageHubConformanceTests: XCTestCase {
 
     /// HUB-016 — `subscribeValue` joins its source's keyed route while it is
     /// subscribed, and cancelling it releases the entry.
-    func testSubscribeValueJoinsTheSourceRoute() throws {
+    func testHub016SubscribeValueJoinsTheSourceRoute() throws {
         let hub = MessageHub()
         let source = try ComponentVM.builder()
             .name("source")
@@ -614,7 +614,7 @@ final class MessageHubConformanceTests: XCTestCase {
     /// HUB-017 — Cancelling a sender's last keyed subscription removes its
     /// entry, and the route detaches with the last entry. The next call attaches
     /// it again.
-    func testCancellingTheLastKeyedSubscriptionRemovesTheEntryAndDetaches() {
+    func testHub017CancellingTheLastKeyedSubscriptionRemovesTheEntryAndDetaches() {
         let hub = MessageHub()
         let alpha = NSObject()
         let beta = NSObject()
@@ -647,7 +647,7 @@ final class MessageHubConformanceTests: XCTestCase {
     /// HUB-017 — Disposing the hub completes every keyed subscriber, as it
     /// completes the `messages` subscribers. The route then holds no entry and is
     /// detached, and a call on the disposed hub completes at once.
-    func testDisposingTheHubCompletesKeyedSubscribersAndDetachesTheRoute() {
+    func testHub017DisposingTheHubCompletesKeyedSubscribersAndDetachesTheRoute() {
         let hub = MessageHub()
         let sender = NSObject()
         let log = Recorder()
@@ -690,7 +690,7 @@ final class MessageHubConformanceTests: XCTestCase {
     /// one route: a keyed count of 1,000 and an attached route. A send from sender
     /// 7 calls only sender 7's callback. Disposing them all gives a keyed count of
     /// 0 and a detached route.
-    func testThousandSenderHelpersShareOneRoute() {
+    func testHub017ThousandSenderHelpersShareOneRoute() {
         let hub = MessageHub()
         let senders = (0..<1_000).map { _ in NSObject() }
         let calls = Recorder()

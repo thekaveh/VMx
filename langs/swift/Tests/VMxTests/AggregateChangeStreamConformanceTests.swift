@@ -821,7 +821,7 @@ extension AggregateChangeStreamConformanceTests {
     }
 
     /// AGCH-012 — setup does not deadlock with a source that notifies under its lock.
-    func testAGCH012SetupDoesNotDeadlockWithASourceThatNotifiesUnderItsLock() {
+    func testAgch012SetupDoesNotDeadlockWithASourceThatNotifiesUnderItsLock() {
         let source = LockingSource()
         let first = LockedItem("first")
         let second = LockedItem("second")
@@ -848,7 +848,7 @@ extension AggregateChangeStreamConformanceTests {
     }
 
     /// AGCH-012 — a draining reconciliation does not deadlock with a source that notifies under its lock.
-    func testAGCH012DrainDoesNotDeadlockWithASourceThatNotifiesUnderItsLock() {
+    func testAgch012DrainDoesNotDeadlockWithASourceThatNotifiesUnderItsLock() {
         let source = LockingSource()
         let trigger = LockedItem("trigger")
         let second = LockedItem("second")
@@ -873,7 +873,7 @@ extension AggregateChangeStreamConformanceTests {
     }
 
     /// AGCH-012 — dispose does not deadlock with a source that notifies under its lock.
-    func testAGCH012DisposeDoesNotDeadlockWithASourceThatNotifiesUnderItsLock() {
+    func testAgch012DisposeDoesNotDeadlockWithASourceThatNotifiesUnderItsLock() {
         let source = LockingSource()
         source.addThenNotify(LockedItem("first"))
         let aggregate = AggregateChangeStream(source: source) { $0.changes.eraseToAnyPublisher() }

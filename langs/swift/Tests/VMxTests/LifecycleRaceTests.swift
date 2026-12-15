@@ -126,7 +126,7 @@ final class LifecycleRaceTests: XCTestCase {
     /// LIFE-015 — opposing admitted construct hooks that each dispose the other
     /// VM (a foreign hook wait in both directions) complete without deadlock, and
     /// each VM's terminal cleanup runs exactly once.
-    func testOpposingActiveLifecycleHooksCrossDisposeWithoutDeadlock() throws {
+    func testLife015OpposingActiveLifecycleHooksCrossDisposeWithoutDeadlock() throws {
         let rendezvous = DispatchGroup()
         rendezvous.enter()
         rendezvous.enter()
@@ -262,7 +262,7 @@ final class LifecycleRaceTests: XCTestCase {
 
     /// LIFE-015 — disposal waits for an admitted lifecycle hook and suppresses
     /// post-hook work after terminal supersession.
-    func testDisposeDuringReconstructDestructHookSkipsConstructPhase() throws {
+    func testLife015DisposeDuringReconstructDestructHookSkipsConstructPhase() throws {
         let hub = MessageHub()
         let destructEntered = DispatchSemaphore(value: 0)
         let releaseDestruct = DispatchSemaphore(value: 0)

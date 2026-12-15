@@ -121,7 +121,7 @@ final class AggregateVMTests: XCTestCase {
     /// all five child statuses at the instant the aggregate's Constructed fires.
     /// AGG-005 — destruction cascades to (waits for) all five components before
     /// the aggregate itself is Destructed.
-    func testAgg003And005Arity5Lifecycle() throws {
+    func testAgg003Agg005Arity5Lifecycle() throws {
         let hub = MessageHub()
         let a = try AggregateVM5<ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM>.builder()
             .name("a5")
@@ -243,7 +243,7 @@ final class AggregateVMTests: XCTestCase {
     }
 
     /// AGG-007 — a current slot that already has a parent is refused without disposal.
-    func testReconstructRejectsCurrentSlotWithoutDisposingIt() throws {
+    func testAgg007ReconstructRejectsCurrentSlotWithoutDisposingIt() throws {
         let child = leaf("child")
         let aggregate = try AggregateVM1<ComponentVM>.builder()
             .name("aggregate").withNullServices().component1 { child }.build()

@@ -3,7 +3,7 @@ import XCTest
 
 final class ModalPresentationTests: XCTestCase {
     /// DIA-009 — present returns modal result.
-    func testDIA009PresentReturnsModalResult() async {
+    func testDia009PresentReturnsModalResult() async {
         let modal = BasicModalVM(cancellationResult: "cancel")
         let service = HostDialogService()
 
@@ -14,7 +14,7 @@ final class ModalPresentationTests: XCTestCase {
     }
 
     /// DIA-010 — null present uses cancellation result.
-    func testDIA010NullPresentUsesCancellationResult() async {
+    func testDia010NullPresentUsesCancellationResult() async {
         let modal = BasicModalVM(cancellationResult: "cancel")
 
         let result = await NullDialogService.shared.present(modal)
@@ -25,7 +25,7 @@ final class ModalPresentationTests: XCTestCase {
     }
 
     /// DIA-010 — null present keeps an earlier result.
-    func testDIA010NullPresentKeepsAnEarlierResult() async {
+    func testDia010NullPresentKeepsAnEarlierResult() async {
         let modal = BasicModalVM(cancellationResult: "cancel")
         modal.dismiss("chosen")
 
@@ -36,7 +36,7 @@ final class ModalPresentationTests: XCTestCase {
     }
 
     /// DIA-011 — modal dispose completes with cancellation result.
-    func testDIA011ModalDisposeCompletesWithCancellationResult() async {
+    func testDia011ModalDisposeCompletesWithCancellationResult() async {
         let modal = BasicModalVM(cancellationResult: "cancel")
 
         modal.dispose()
@@ -47,7 +47,7 @@ final class ModalPresentationTests: XCTestCase {
     }
 
     /// DIA-012 — modal dismiss is idempotent.
-    func testDIA012ModalDismissIsIdempotent() async {
+    func testDia012ModalDismissIsIdempotent() async {
         let modal = BasicModalVM(cancellationResult: "cancel")
 
         modal.dismiss("first")
@@ -88,7 +88,7 @@ final class ModalPresentationTests: XCTestCase {
     }
 
     /// DIA-013 — existing dialog methods remain source-compatible.
-    func testDIA013ExistingDialogMethodsRemainSourceCompatible() async {
+    func testDia013ExistingDialogMethodsRemainSourceCompatible() async {
         let sut: any DialogService = NullDialogService.shared
 
         let openPath = await sut.pickFileToOpen()

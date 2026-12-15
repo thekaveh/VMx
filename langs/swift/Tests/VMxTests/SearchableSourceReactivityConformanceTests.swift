@@ -42,7 +42,7 @@ final class SearchableSourceReactivityConformanceTests: XCTestCase {
     }
 
     /// SRCH-001 — an unchanged term refreshes from one source signal.
-    func testSRCH001SourceSignalRefreshesUnchangedTerm() {
+    func testSrch001SourceSignalRefreshesUnchangedTerm() {
         var items = ["one"]
         let sourceChanges = PassthroughSubject<Void, Never>()
         let sut = SearchableState<String>(
@@ -64,7 +64,7 @@ final class SearchableSourceReactivityConformanceTests: XCTestCase {
     }
 
     /// SRCH-002 — remove, replace, reset, and reorder read the latest source.
-    func testSRCH002MutationsReadLatestOrderedSnapshot() {
+    func testSrch002MutationsReadLatestOrderedSnapshot() {
         var items = ["a", "b", "c"]
         let sourceChanges = PassthroughSubject<Void, Never>()
         let sut = SearchableState<String>(
@@ -95,7 +95,7 @@ final class SearchableSourceReactivityConformanceTests: XCTestCase {
     }
 
     /// SRCH-003 — equal pulses and an upstream-coalesced pulse stay transparent.
-    func testSRCH003PulsesPreserveEqualityAndUpstreamCoalescing() {
+    func testSrch003PulsesPreserveEqualityAndUpstreamCoalescing() {
         var items = ["same"]
         let sourceChanges = PassthroughSubject<Void, Never>()
         let sut = SearchableState<String>(
@@ -120,7 +120,7 @@ final class SearchableSourceReactivityConformanceTests: XCTestCase {
     }
 
     /// SRCH-004 — source refresh does not consume pending debounced term work.
-    func testSRCH004SourceRefreshDoesNotCancelPendingTermDebounce() {
+    func testSrch004SourceRefreshDoesNotCancelPendingTermDebounce() {
         var items = ["alpha", "beta"]
         let sourceChanges = PassthroughSubject<Void, Never>()
         let scheduler = DispatchQueue(label: "vmx.search-source-reactivity")
@@ -155,7 +155,7 @@ final class SearchableSourceReactivityConformanceTests: XCTestCase {
     }
 
     /// SRCH-005 — source completion is isolated from explicit search.
-    func testSRCH005SourceCompletionIsIsolatedFromManualSearch() {
+    func testSrch005SourceCompletionIsIsolatedFromManualSearch() {
         var items = ["one"]
         let sourceChanges = PassthroughSubject<Void, Never>()
         let sut = SearchableState<String>(
@@ -181,7 +181,7 @@ final class SearchableSourceReactivityConformanceTests: XCTestCase {
     }
 
     /// SRCH-006 — disposal cancels once and does not own the source signal.
-    func testSRCH006DisposeCancelsOnceWithoutOwningSignal() {
+    func testSrch006DisposeCancelsOnceWithoutOwningSignal() {
         var subscribeCount = 0
         var cancelCount = 0
         let sourceChanges = PassthroughSubject<Void, Never>()
@@ -213,7 +213,7 @@ final class SearchableSourceReactivityConformanceTests: XCTestCase {
     }
 
     /// SRCH-007 — omitting the signal preserves explicit refresh and ownership.
-    func testSRCH007OmittedSignalPreservesExplicitRefreshAndOwnership() {
+    func testSrch007OmittedSignalPreservesExplicitRefreshAndOwnership() {
         let first = OwnedSearchItem("one")
         let second = OwnedSearchItem("two")
         var items = [first]
@@ -238,7 +238,7 @@ final class SearchableSourceReactivityConformanceTests: XCTestCase {
     }
 
     /// SRCH-008 — construction starts no term debounce (ADR-0198).
-    func testSRCH008ConstructionStartsNoTermDebounce() {
+    func testSrch008ConstructionStartsNoTermDebounce() {
         let itemsLock = NSLock()
         var items = ["one"]
         let scheduler = DispatchQueue(label: "vmx.search-construction-debounce")
@@ -306,7 +306,7 @@ final class SearchableSourceReactivityConformanceTests: XCTestCase {
     /// SRCH-009 — structural: the predicate and item supplier are
     /// non-throwing closures, and `filtered` has the failure type `Never`, so
     /// neither can fail. Two subscribers each receive every snapshot once.
-    func testSRCH009PredicateAndSubscribersCannotFailAndAllReceive() {
+    func testSrch009PredicateAndSubscribersCannotFailAndAllReceive() {
         let predicate: (String, String) -> Bool = searchMatches
         let items: () -> [String] = { ["apple", "banana"] }
         let sut = SearchableState<String>(
@@ -345,7 +345,7 @@ final class SearchableSourceReactivityConformanceTests: XCTestCase {
     /// closures, so it has no failure path that could leave the signal attached.
     /// A released helper cancels its source-change subscription, and a later
     /// signal reads nothing.
-    func testSRCH010ReleasedHelperDetachesFromSourceSignal() {
+    func testSrch010ReleasedHelperDetachesFromSourceSignal() {
         let reads = SearchEvents()
         let signal = PassthroughSubject<Void, Never>()
         var sut: SearchableState<String>? = SearchableState<String>(

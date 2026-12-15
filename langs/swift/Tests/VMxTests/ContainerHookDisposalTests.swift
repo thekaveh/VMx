@@ -186,7 +186,7 @@ final class ContainerHookDisposalTests: XCTestCase {
     /// for the admitted construct hook before its child cascade (#1062). The
     /// variants without a factory and after a reconstruct also run the
     /// post-hook child walk, which a disposed container must stop.
-    func testForeignDisposeWaitsForAdmittedConstructHookBeforeChildCascade() {
+    func testLife015ForeignDisposeWaitsForAdmittedConstructHookBeforeChildCascade() {
         for kind in ["composite", "group"] {
             assertChildCascadeWaitsForTheHook(kind, factory: true, reconstructFirst: false)
             assertChildCascadeWaitsForTheHook(kind, factory: false, reconstructFirst: false)
@@ -197,7 +197,7 @@ final class ContainerHookDisposalTests: XCTestCase {
     /// LIFE-015 — two containers whose construct hooks dispose each other
     /// finish without deadlock, and each child cascade follows its own
     /// container's hook.
-    func testOpposingContainerHooksDeferTheChildCascade() {
+    func testLife015OpposingContainerHooksDeferTheChildCascade() {
         for kind in ["composite", "group"] {
             let log = EventLog()
             let rendezvous = DispatchGroup()
@@ -257,7 +257,7 @@ final class ContainerHookDisposalTests: XCTestCase {
 
     /// LIFE-015 — a `dispose()` from the container's own construct hook
     /// disposes the children at once.
-    func testSameThreadDisposeInsideOwnHookCascadesImmediately() {
+    func testLife015SameThreadDisposeInsideOwnHookCascadesImmediately() {
         for kind in ["composite", "group"] {
             let hub = MessageHub()
             let log = EventLog()
@@ -298,7 +298,7 @@ final class ContainerHookDisposalTests: XCTestCase {
     /// still runs: the factory is called once and its attach is refused with the
     /// disposing error, which construct() throws. Nothing attaches, and the
     /// deferred disposal completes when the publication ends.
-    func testDeferredDisposeInsideOwnHookRefusesPopulationAttach() throws {
+    func testLife015DeferredDisposeInsideOwnHookRefusesPopulationAttach() throws {
         let hub = MessageHub()
         let factoryCalls = EventLog()
         let publications = EventLog()
@@ -336,7 +336,7 @@ final class ContainerHookDisposalTests: XCTestCase {
     /// its attach is refused with `ContainerOwnershipError.attachmentFailed`.
     /// Nothing attaches, and the deferred disposal completes when the
     /// transaction ends.
-    func testDeferredGroupDisposeInsideOwnHookRefusesPopulationAttach() {
+    func testLife015DeferredGroupDisposeInsideOwnHookRefusesPopulationAttach() {
         let hub = MessageHub()
         let factoryCalls = EventLog()
         let notifications = EventLog()
@@ -370,7 +370,7 @@ final class ContainerHookDisposalTests: XCTestCase {
     /// LIFE-015 — no hook of the container is admitted while its child cascade
     /// runs. A `construct()` from a child's `_onDispose()` runs no
     /// `onConstruct`, and the container ends `.disposed`.
-    func testNoContainerHookIsAdmittedDuringItsChildCascade() {
+    func testLife015NoContainerHookIsAdmittedDuringItsChildCascade() {
         for kind in ["composite", "group"] {
             let hub = MessageHub()
             let log = EventLog()
@@ -404,7 +404,7 @@ final class ContainerHookDisposalTests: XCTestCase {
 
     /// LIFE-015 — the members a leaf registered with `ownMember` also wait for
     /// its admitted construct hook (spec/02 §7.1).
-    func testMemberCascadeWaitsForAdmittedForeignHook() throws {
+    func testLife015MemberCascadeWaitsForAdmittedForeignHook() throws {
         let hub = MessageHub()
         let log = EventLog()
         let entered = DispatchSemaphore(value: 0)
@@ -671,25 +671,25 @@ final class AggregateHookDisposalTests: XCTestCase {
     /// LIFE-015 — a foreign `dispose()` of an `AggregateVM1` waits for the
     /// admitted construct hook before its slot cascade, and neither thread
     /// deadlocks (#1063).
-    func testForeignDisposeWaitsForAdmittedAggregateVM1ConstructHook() {
+    func testLife015ForeignDisposeWaitsForAdmittedAggregateVM1ConstructHook() {
         assertSlotCascadeWaitsForTheHook(arity: 1, phase: "construct")
     }
 
     /// LIFE-015 — the same for `AggregateVM2`…`AggregateVM6` (#1063).
-    func testForeignDisposeWaitsForAdmittedAggregateConstructHookAtEveryArity() {
+    func testLife015ForeignDisposeWaitsForAdmittedAggregateConstructHookAtEveryArity() {
         for arity in 2...6 { assertSlotCascadeWaitsForTheHook(arity: arity, phase: "construct") }
     }
 
     /// LIFE-015 — a foreign `dispose()` waits for the admitted destruct hook
     /// before the slot cascade, at every arity (#1063).
-    func testForeignDisposeWaitsForAdmittedAggregateDestructHookAtEveryArity() {
+    func testLife015ForeignDisposeWaitsForAdmittedAggregateDestructHookAtEveryArity() {
         for arity in 1...6 { assertSlotCascadeWaitsForTheHook(arity: arity, phase: "destruct") }
     }
 
     /// LIFE-015 — no hook of the aggregate is admitted while its slot cascade
     /// runs. A `construct()` from a slot's `_onDispose()` creates no slot, and
     /// the aggregate ends `.disposed`.
-    func testNoAggregateHookIsAdmittedDuringItsSlotCascade() {
+    func testLife015NoAggregateHookIsAdmittedDuringItsSlotCascade() {
         for arity in 1...6 {
             let label = "AggregateVM\(arity)"
             let hub = MessageHub()
@@ -720,7 +720,7 @@ final class AggregateHookDisposalTests: XCTestCase {
 
     /// LIFE-013 — with no hook running, every slot is disposed in slot order
     /// before the aggregate publishes `.disposed`.
-    func testSlotsAreDisposedInSlotOrderBeforeTheAggregate() {
+    func testLife013SlotsAreDisposedInSlotOrderBeforeTheAggregate() {
         for arity in 1...6 {
             let label = "AggregateVM\(arity)"
             let hub = MessageHub()
@@ -745,7 +745,7 @@ final class AggregateHookDisposalTests: XCTestCase {
     /// LIFE-015 — two aggregates whose slot factories each dispose the other
     /// aggregate, from inside their admitted construct hooks, both finish.
     /// Each ends `.disposed`, and every slot is disposed (#1063).
-    func testOpposingAggregateFactoriesDisposeEachOtherWithoutDeadlock() {
+    func testLife015OpposingAggregateFactoriesDisposeEachOtherWithoutDeadlock() {
         let hub = MessageHub()
         let log = EventLog()
         let rendezvous = DispatchGroup()

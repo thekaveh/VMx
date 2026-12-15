@@ -25,7 +25,7 @@ final class PagedCompositionTests: XCTestCase {
     // ── COL-016 ──────────────────────────────────────────────────────────────
 
     /// COL-016 — PagedComposition clamps currentPageIndex to [0, pageCount-1] when source shrinks via setSource.
-    func testCOL016CurrentPageIndexReclampedOnSourceShrink() {
+    func testCol016CurrentPageIndexReclampedOnSourceShrink() {
         // Given: 10-item source, pageSize=3 → pageCount=4 (ceil(10/3))
         let source = (0..<10).map { "item\($0)" }
         let sut = PagedComposition<String>(source: source, pageSize: 3)
@@ -46,7 +46,7 @@ final class PagedCompositionTests: XCTestCase {
     // ── COL-017 ──────────────────────────────────────────────────────────────
 
     /// COL-017 — PagedComposition pageCount equals ceil(sourceCount / pageSize) and updates via setSource.
-    func testCOL017PageCountDerivedFromSourceCountAndPageSize() {
+    func testCol017PageCountDerivedFromSourceCountAndPageSize() {
         // Given: pageSize=5, empty source → pageCount=0 (spec §5.4)
         let sut = PagedComposition<Int>(source: [], pageSize: 5)
         XCTAssertEqual(sut.pageCount, 0)
@@ -67,7 +67,7 @@ final class PagedCompositionTests: XCTestCase {
     // ── COL-018 ──────────────────────────────────────────────────────────────
 
     /// COL-018 — PagedComposition moveToFirstPage / moveToLastPage are no-ops when already at bounds.
-    func testCOL018NavigationNoOpsAtBounds() {
+    func testCol018NavigationNoOpsAtBounds() {
         // Given: pageSize=3, 8 items → pageCount=3
         let sut = PagedComposition<Int>(source: Array(0..<8), pageSize: 3)
         XCTAssertEqual(sut.pageCount, 3)
@@ -97,7 +97,7 @@ final class PagedCompositionTests: XCTestCase {
     // ── COL-074 ──────────────────────────────────────────────────────────────
 
     /// COL-074 — PagedComposition page moves stay in range after the stored copy shrinks via setSource.
-    func testCOL074PageMovesStayInRangeAfterSourceShrink() {
+    func testCol074PageMovesStayInRangeAfterSourceShrink() {
         let moves: [(String, (PagedComposition<Int>) -> Void, Int)] = [
             ("moveToFirstPage", { $0.moveToFirstPage() }, 0),
             ("moveToPreviousPage", { $0.moveToPreviousPage() }, 0),
@@ -123,7 +123,7 @@ final class PagedCompositionTests: XCTestCase {
     // ── COL-019 ──────────────────────────────────────────────────────────────
 
     /// COL-019 — PagedComposition pageSize==0 disables paging and items yields the full source.
-    func testCOL019PageSizeZeroDisablesPagingAndYieldsAllItems() {
+    func testCol019PageSizeZeroDisablesPagingAndYieldsAllItems() {
         // Given: 7-item source with pageSize=0
         let sut = PagedComposition<Int>(source: Array(0..<7), pageSize: 0)
 
@@ -136,7 +136,7 @@ final class PagedCompositionTests: XCTestCase {
     // ── COL-020 ──────────────────────────────────────────────────────────────
 
     /// COL-020 — PagedComposition on empty source: pageCount==0, items empty, navigation is a no-op.
-    func testCOL020EmptySourceYieldsZeroPageCountAndNoNavigation() {
+    func testCol020EmptySourceYieldsZeroPageCountAndNoNavigation() {
         // Given: empty source with pageSize=5
         let sut = PagedComposition<String>(source: [], pageSize: 5)
 
@@ -156,7 +156,7 @@ final class PagedCompositionTests: XCTestCase {
     // ── COL-021 ──────────────────────────────────────────────────────────────
 
     /// COL-021 — PagedComposition wrapping SearchableState filtered view pages the filtered count.
-    func testCOL021FilterThenPageComposition() {
+    func testCol021FilterThenPageComposition() {
         // Source: 10 items — 4 Alpha items, 6 Zeta items
         let allItems: [String] =
             (0..<4).map { "Alpha\($0)" } + (0..<6).map { "Zeta\($0)" }
@@ -335,7 +335,7 @@ final class PagedCompositionTests: XCTestCase {
     }
 
     /// COL-076 — each paging trigger publishes its sequence in order
-    func testCOL076EachTriggerPublishesItsSequence() {
+    func testCol076EachTriggerPublishesItsSequence() {
         let sut = PagedComposition(source: Array(0..<6), pageSize: 2)
         var names: [String] = []
         var cancellables = Set<AnyCancellable>()
@@ -375,7 +375,7 @@ final class PagedCompositionTests: XCTestCase {
     }
 
     /// COL-084 — a filtered view publishes one collection Reset after each recompute, before Changed; a Current change alone publishes none; Dispose completes the Reset stream.
-    func testCOL084FilteredViewPublishesOneResetPerRecompute() throws {
+    func testCol084FilteredViewPublishesOneResetPerRecompute() throws {
         let src = try makeSource(["alpha", "bee"])
         let sut = FilteredCompositeVM(src) { $0.name.contains("a") }
         var events: [String] = []
@@ -418,7 +418,7 @@ final class PagedCompositionTests: XCTestCase {
     }
 
     /// COL-085 — a pager over a filtered view pages Visible, clamps on each Reset, never moves Current, and keeps its last Visible after the view is disposed.
-    func testCOL085PagerOverFilteredViewFollowsVisible() throws {
+    func testCol085PagerOverFilteredViewFollowsVisible() throws {
         // Given: 10 items (4 "keep", then 6 "drop"), page size 3, on page index 3
         let src = try makeSource((0..<4).map { "keep\($0)" } + (0..<6).map { "drop\($0)" })
         let view = FilteredCompositeVM(src) { _ in true }
@@ -448,7 +448,7 @@ final class PagedCompositionTests: XCTestCase {
     // ── Page commands (COL-086) ──────────────────────────────────────────────
 
     /// COL-086 — each page command is cached, its canExecute follows its predicate after a move and a pageSize change, and its task runs the matching move.
-    func testCOL086CommandPredicatesFollowPageIndexAndPageCount() {
+    func testCol086CommandPredicatesFollowPageIndexAndPageCount() {
         // Given: 10 items, pageSize 3 → pageCount 4, index 0
         let sut = PagedComposition<Int>(source: Array(0..<10), pageSize: 3)
         let first = sut.moveToFirstPageCommand
@@ -499,7 +499,7 @@ final class PagedCompositionTests: XCTestCase {
     }
 
     /// COL-086 — canExecuteChanged fires after a move, a pageSize change and a source change that alter the index or page count, and not after a no-op.
-    func testCOL086CanExecuteChangedFollowsPageIndexAndPageCount() {
+    func testCol086CanExecuteChangedFollowsPageIndexAndPageCount() {
         let sut = PagedComposition<Int>(source: Array(0..<10), pageSize: 3)
         let first = sut.moveToFirstPageCommand
         let next = sut.moveToNextPageCommand
@@ -536,7 +536,7 @@ final class PagedCompositionTests: XCTestCase {
     }
 
     /// COL-086 — an observed source change (a filtered view's reset) re-evaluates the page commands after the pager clamps its index.
-    func testCOL086ObservedSourceChangeReevaluatesCommands() throws {
+    func testCol086ObservedSourceChangeReevaluatesCommands() throws {
         // Given: 10 items (4 keep, 6 drop), pageSize 3, on the last page (index 3)
         let src = try makeSource((0..<4).map { "keep\($0)" } + (0..<6).map { "drop\($0)" })
         let view = FilteredCompositeVM(src) { _ in true }
@@ -563,7 +563,7 @@ final class PagedCompositionTests: XCTestCase {
     }
 
     /// COL-086 — after dispose every page command is inert: canExecute is false, execute moves nothing, a command built before dispose completes its canExecuteChanged, and a command read after dispose is inert too.
-    func testCOL086CommandsAreInertAfterDispose() {
+    func testCol086CommandsAreInertAfterDispose() {
         let sut = PagedComposition<Int>(source: Array(0..<10), pageSize: 3)
         let next = sut.moveToNextPageCommand
         next.execute()
@@ -592,7 +592,7 @@ final class PagedCompositionTests: XCTestCase {
     // ── Refresh by source change (COL-087) ───────────────────────────────────
 
     /// COL-087 — after the stored copy shrinks through setSource, the pager clamps the index and publishes pageCount, currentPageIndex and items, in that order.
-    func testCOL087SetSourceShrinkClampsAndPublishesPageCountIndexAndItems() {
+    func testCol087SetSourceShrinkClampsAndPublishesPageCountIndexAndItems() {
         // Given: 10 items, pageSize 3, on the last page (index 3)
         let sut = PagedComposition<Int>(source: Array(0..<10), pageSize: 3)
         sut.moveToLastPage()
@@ -611,7 +611,7 @@ final class PagedCompositionTests: XCTestCase {
     }
 
     /// COL-087 — a source shrink that leaves the index in range publishes pageCount and items, but not currentPageIndex.
-    func testCOL087ShrinkWithinRangePublishesNoIndex() {
+    func testCol087ShrinkWithinRangePublishesNoIndex() {
         // Given: 10 items, pageSize 3, on the first page
         let sut = PagedComposition<Int>(source: Array(0..<10), pageSize: 3)
         var names: [String] = []
@@ -626,7 +626,7 @@ final class PagedCompositionTests: XCTestCase {
     }
 
     /// COL-087 — after dispose, setSource changes no state and publishes nothing; the propertyChanged stream completes.
-    func testCOL087SetSourceAfterDisposeChangesNothing() {
+    func testCol087SetSourceAfterDisposeChangesNothing() {
         let sut = PagedComposition<Int>(source: Array(0..<10), pageSize: 3)
         sut.moveToLastPage()
         var events: [String] = []
