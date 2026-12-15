@@ -13,7 +13,6 @@ import { CollectionChangedMessage } from "../messages/collectionChanged.js";
 import type { ObservableMembershipSource } from "./observableMembership.js";
 import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
 import { resolveSpliceStart } from "./spliceStart.js";
-import { itemAt } from "./itemAt.js";
 
 export interface KeyedServicedObservableCollectionOptions<TKey, TItem> {
   readonly keyOf: (item: TItem) => TKey;
@@ -44,7 +43,7 @@ export class KeyedServicedObservableCollection<TKey, TItem>
   }
 
   at(index: number): TItem | undefined {
-    return itemAt(this.#items, index);
+    return this.#items.at(index);
   }
 
   toArray(): TItem[] {

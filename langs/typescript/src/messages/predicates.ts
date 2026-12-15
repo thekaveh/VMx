@@ -12,7 +12,7 @@ import {
 import type { IMessage } from "./types.js";
 
 function hasOwn(value: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  return Object.hasOwn(value, key);
 }
 
 /**

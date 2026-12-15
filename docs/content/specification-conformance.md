@@ -200,6 +200,11 @@ cause.
 fixture without changing it. The adapter does not replace the `CMD-007` test or
 the five-flavor conformance suites.
 
+The fixture ships with the package: load it with
+`require("@thekaveh/vmx/fixtures/command-truthtable.json")`, or with
+`import fixture from "@thekaveh/vmx/fixtures/command-truthtable.json" with { type: "json" }`
+on Node 20.10 or later.
+
 ### 10.5.3. Non-Goals And Follow-Up Gate
 
 Adapter v1 does not parse YAML, define a VMx viewmodel dialect, generate tests,

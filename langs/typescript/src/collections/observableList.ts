@@ -24,7 +24,6 @@ import { Observable, Subject } from "rxjs";
 
 import { type CollectionChangedEvent, makeCollectionChangedEvent } from "./collectionChangedEvent.js";
 import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
-import { itemAt } from "./itemAt.js";
 
 // ── Payload shapes ────────────────────────────────────────────────────────────
 
@@ -110,7 +109,7 @@ export class ObservableList<T> {
   }
 
   at(index: number): T | undefined {
-    return itemAt(this.#items, index);
+    return this.#items.at(index);
   }
 
   toArray(): T[] {

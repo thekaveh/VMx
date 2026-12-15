@@ -263,7 +263,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `AsyncResourceVMOptions<T>` takes an optional `initialValue` (spec 23 §3, ADR-0336, #2178, `ARES-018`, `ARES-019`). When the key is present, even with `undefined` or `null`, the resource starts in `Ready` with that value, calls no loader and publishes nothing. Presence decides, not the value. Under `cleanupValue` the seed is cleaned exactly once: when a reload discards it, when a newer success replaces it, when `reset()` releases it, or at disposal. A construction that throws does not clean it. Without the option, behavior is unchanged.
 
+- `@thekaveh/vmx/fixtures/*` exports the four spec fixtures, for example the command truth table that `adaptCommandTruthTableFixture` adapts (#1885).
+
 ### Changed
+
+- The bundle targets ES2022: class private fields are native, with no `WeakMap` helpers. Public class fields keep assignment semantics (`useDefineForClassFields: false`). The Node floor stays 20.5.0 (#1885).
 
 - Every index refusal of the collections and containers now reads `Index N out of range`. The six `ObservableList`, `ServicedObservableCollection` and `KeyedServicedObservableCollection` guards said `out of bounds`, and the two `move` guards said `Move index N out of range`. The error type stays `RangeError` (#1892).
 
