@@ -78,3 +78,15 @@ open class AggregateVM3<
         AggregateVM3Builder<C1, C2, C3>()
     }
 }
+
+// MARK: - _TreeContainer (nil slots skipped, UTIL-002)
+
+extension AggregateVM3: _TreeContainer {
+    var childComponents: [ComponentVMBase] {
+        var out: [ComponentVMBase] = []
+        if let c = component1 { out.append(c) }
+        if let c = component2 { out.append(c) }
+        if let c = component3 { out.append(c) }
+        return out
+    }
+}

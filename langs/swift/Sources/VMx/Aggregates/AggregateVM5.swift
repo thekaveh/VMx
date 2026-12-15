@@ -87,3 +87,17 @@ open class AggregateVM5<
         AggregateVM5Builder<C1, C2, C3, C4, C5>()
     }
 }
+
+// MARK: - _TreeContainer (nil slots skipped, UTIL-002)
+
+extension AggregateVM5: _TreeContainer {
+    var childComponents: [ComponentVMBase] {
+        var out: [ComponentVMBase] = []
+        if let c = component1 { out.append(c) }
+        if let c = component2 { out.append(c) }
+        if let c = component3 { out.append(c) }
+        if let c = component4 { out.append(c) }
+        if let c = component5 { out.append(c) }
+        return out
+    }
+}

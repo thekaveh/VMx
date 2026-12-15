@@ -23,7 +23,7 @@
 /// The requirement is an effectful (`get throws`) property so that the
 /// `HierarchicalVM` conformance can report invalid lazy factory output
 /// (ADR-0170). The non-throwing conformances below, including the
-/// `childComponents` members that `AggregateVM1..6` already declare, satisfy
+/// `childComponents` members that `AggregateVM1..6` declare in their own files, satisfy
 /// it unchanged.
 protocol _TreeContainer {
     var childComponents: [ComponentVMBase] { get throws }
@@ -66,71 +66,6 @@ extension HierarchicalVM: _TreeContainer {
         get throws {
             try tryChildren().get().compactMap { $0 as? ComponentVMBase }
         }
-    }
-}
-
-// MARK: - AggregateVM1..6 conformances (nil slots skipped — UTIL-002)
-
-extension AggregateVM1: _TreeContainer {
-    var childComponents: [ComponentVMBase] {
-        var out: [ComponentVMBase] = []
-        if let c = component1 { out.append(c) }
-        return out
-    }
-}
-
-extension AggregateVM2: _TreeContainer {
-    var childComponents: [ComponentVMBase] {
-        var out: [ComponentVMBase] = []
-        if let c = component1 { out.append(c) }
-        if let c = component2 { out.append(c) }
-        return out
-    }
-}
-
-extension AggregateVM3: _TreeContainer {
-    var childComponents: [ComponentVMBase] {
-        var out: [ComponentVMBase] = []
-        if let c = component1 { out.append(c) }
-        if let c = component2 { out.append(c) }
-        if let c = component3 { out.append(c) }
-        return out
-    }
-}
-
-extension AggregateVM4: _TreeContainer {
-    var childComponents: [ComponentVMBase] {
-        var out: [ComponentVMBase] = []
-        if let c = component1 { out.append(c) }
-        if let c = component2 { out.append(c) }
-        if let c = component3 { out.append(c) }
-        if let c = component4 { out.append(c) }
-        return out
-    }
-}
-
-extension AggregateVM5: _TreeContainer {
-    var childComponents: [ComponentVMBase] {
-        var out: [ComponentVMBase] = []
-        if let c = component1 { out.append(c) }
-        if let c = component2 { out.append(c) }
-        if let c = component3 { out.append(c) }
-        if let c = component4 { out.append(c) }
-        if let c = component5 { out.append(c) }
-        return out
-    }
-}
-
-extension AggregateVM6: _TreeContainer {
-    var childComponents: [ComponentVMBase] {
-        var out: [ComponentVMBase] = []
-        if let c = component1 { out.append(c) }
-        if let c = component2 { out.append(c) }
-        if let c = component3 { out.append(c) }
-        if let c = component4 { out.append(c) }
-        if let c = component5 { out.append(c) }
-        if let c = component6 { out.append(c) }
-        return out
     }
 }
 
