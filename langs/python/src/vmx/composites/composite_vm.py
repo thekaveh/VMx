@@ -49,12 +49,11 @@ from vmx.components._late_child_starts import (
     _LateChildStarts,
     _LateWalk,
 )
+from vmx.components._ownership import _ParentCompositeVM, _ParentTransfer
 from vmx.components._unowned_candidates import dispose_unowned_candidates
 from vmx.components.base import (
     _ComponentVMBase,
     _leave_selection_scope,
-    _ParentCompositeVM,
-    _ParentTransfer,
 )
 from vmx.components.child_order import ChildOrder, _in_destruct_order, _require_child_order
 from vmx.components.protocols import ViewModelType

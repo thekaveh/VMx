@@ -16,7 +16,8 @@ from threading import RLock
 import reactivex as rx
 
 from vmx.commands.relay_command import RelayCommand
-from vmx.components.base import _ComponentVMBase, _ParentCompositeVM, _ParentTransfer
+from vmx.components._ownership import _ParentCompositeVM, _ParentTransfer
+from vmx.components.base import _ComponentVMBase
 from vmx.components.protocols import ViewModelType
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.messages.protocols import Message
