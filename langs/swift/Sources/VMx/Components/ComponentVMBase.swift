@@ -973,7 +973,7 @@ open class ComponentVMBase {
         after: (() throws -> Void)? = nil
     ) throws {
         lifecycleLock.lock()
-        let inOwnHook = activeHookLease?.threadID == Self.currentThreadID
+        let inOwnHook = activeHookLease?.threadID == ThreadWaitGraph.currentThread
         lifecycleLock.unlock()
         guard inOwnHook else {
             throw ChildTransitionError(
@@ -1174,7 +1174,7 @@ open class ComponentVMBase {
             : { (children?() ?? []) + members }
         let lease = activeHookLease
         if let cascade,
-           lease == nil || lease?.threadID == Self.currentThreadID {
+           lease == nil || lease?.threadID == ThreadWaitGraph.currentThread {
             hookAdmissionClosed = true
             lifecycleLock.unlock()
             // A child reaching Disposed must not roll this VM back ahead of
@@ -1426,7 +1426,7 @@ open class ComponentVMBase {
               _status == status,
               activeHookLease == nil,
               !hookAdmissionClosed else { return nil }
-        let lease = LifecycleHookLease(threadID: Self.currentThreadID)
+        let lease = LifecycleHookLease(threadID: ThreadWaitGraph.currentThread)
         activeHookLease = lease
         return lease
     }
@@ -1544,7 +1544,7 @@ open class ComponentVMBase {
         isDisposal: Bool = false,
         afterDelivery: @escaping () -> Void = {}
     ) -> LifecyclePublicationPlan {
-        let caller = Self.currentThreadID
+        let caller = ThreadWaitGraph.currentThread
         let mayBeAdopted = lifecycleDrainerThread == caller
         let publication = LifecyclePublication(
             status: status,
@@ -1592,7 +1592,7 @@ open class ComponentVMBase {
         } else if plan.shouldDrain {
             _drainLifecyclePublications()
         } else if plan.shouldAwaitTurn {
-            let caller = Self.currentThreadID
+            let caller = ThreadWaitGraph.currentThread
             // Recorded under `lifecycleLock`, which orders it against the
             // hand-off that releases it. A turn already handed over needs no edge.
             lifecycleLock.lock()
@@ -1622,7 +1622,7 @@ open class ComponentVMBase {
     }
 
     private func _drainLifecyclePublications() {
-        let caller = Self.currentThreadID
+        let caller = ThreadWaitGraph.currentThread
         while true {
             lifecycleLock.lock()
             guard lifecyclePublicationHead < lifecyclePublications.count else {
@@ -1731,7 +1731,7 @@ open class ComponentVMBase {
         waitingFor lease: LifecycleHookLease?
     ) {
         if let lease {
-            if lease.threadID == Self.currentThreadID {
+            if lease.threadID == ThreadWaitGraph.currentThread {
                 lifecycleLock.lock()
                 if activeHookLease === lease {
                     disposalCleanupPendingForHook = true
@@ -1740,7 +1740,7 @@ open class ComponentVMBase {
                 }
                 lifecycleLock.unlock()
             } else {
-                let caller = Self.currentThreadID
+                let caller = ThreadWaitGraph.currentThread
                 // Recorded under `lifecycleLock`, which orders it against
                 // `_finishHook` releasing it.
                 lifecycleLock.lock()
@@ -1810,10 +1810,6 @@ open class ComponentVMBase {
         for command in builtCommands {
             command.dispose()
         }
-    }
-
-    private static var currentThreadID: UInt64 {
-        ThreadWaitGraph.currentThread
     }
 
     // ── Transition table (fixture-driven, LIFE-011) ─────────────────────

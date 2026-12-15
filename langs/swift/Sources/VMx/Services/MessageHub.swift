@@ -207,7 +207,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
     }
 
     public func send(_ message: any Message) {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         var shouldDrain = false
         gate.lock()
         // A borrower's own send enqueues for the drain at its borrowed scope's
@@ -244,7 +244,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
     }
 
     public func batch(_ transaction: () throws -> Void) throws {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         var entered = false
         var borrowed = false
         gate.lock()
@@ -354,7 +354,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
             // to the last borrowed-scope exit when that wait would close a
             // cycle (rule 5).
             while !disposed && borrowedBatchDepth > 0 && pendingHead < pending.count {
-                let caller = Self.currentThread
+                let caller = ThreadWaitGraph.currentThread
                 guard let owner = foreignOwner(for: caller),
                       registerWaitLocked(caller: caller, owner: owner) else {
                     drainerThread = nil
@@ -450,10 +450,6 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
         if let owner = drainerThread, owner != caller { return owner }
         if let owner = borrowedBatchOwners.keys.first(where: { $0 != caller }) { return owner }
         return nil
-    }
-
-    private static var currentThread: UInt64 {
-        ThreadWaitGraph.currentThread
     }
 
     private func completeSubject() {
@@ -570,7 +566,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
     /// Complete the underlying subject and stop accepting new sends.
     /// Idempotent.
     public func dispose() {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         var shouldComplete = false
         gate.lock()
         while !disposed, let owner = foreignOwner(for: caller) {

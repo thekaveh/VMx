@@ -463,7 +463,7 @@ public final class FormVM<Model> {
     /// committed during the preparation: the caller then runs the update
     /// again as a new call.
     private func runUpdate(_ update: DeferredUpdate) -> Bool {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         stateGate.lock()
         let queueOwner = admitUpdateLocked()
         guard !_disposed else {
@@ -555,7 +555,7 @@ public final class FormVM<Model> {
         queueOwner: UInt64?,
         notices: inout Notices
     ) -> Bool {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         guard !_disposed,
               let frame = frames[caller],
               frame.commits == base.ownCommits,
@@ -667,7 +667,7 @@ public final class FormVM<Model> {
     /// frame queues that queue for the delivery instead. Both cases mark the
     /// queued notices as nested.
     private func takeNoticesLocked(_ notices: Notices) -> Notices {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         if frameDepthLocked(caller) > 0 {
             updateFrameLocked(caller) { $0.pending.append(notices.markedNested()) }
             return Notices()
@@ -692,7 +692,7 @@ public final class FormVM<Model> {
     /// silently and never calls the persister (§10).
     private func deliver(_ notices: Notices) {
         var notices = notices
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         if !notices.errors.isEmpty {
             withStateGate { _ = scopedDeliveryThreads.insert(caller) }
             var sent = 0
@@ -786,7 +786,7 @@ public final class FormVM<Model> {
     /// refused wait returns the publisher its edge named. The caller holds
     /// `stateGate`.
     private func admitUpdateLocked() -> UInt64? {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         if prePublishingThreads.contains(caller) { return caller }
         return awaitForeignScopesLocked()
     }
@@ -926,7 +926,7 @@ public final class FormVM<Model> {
         approvalInFlight = false
         guard !_disposed else {
             // A replay after disposal does nothing.
-            deferredUpdates.removeValue(forKey: Self.currentThread)
+            deferredUpdates.removeValue(forKey: ThreadWaitGraph.currentThread)
             return false
         }
         enterPublicationLocked()
@@ -984,7 +984,7 @@ public final class FormVM<Model> {
     /// `onApproved`, and it commits nothing.
     private func commitApproval(_ admission: ApprovalAdmission) -> ApprovalCommit {
         let captured = admission.captured
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         withStateGate { _ = prePublishingThreads.insert(caller) }
         let prepared: PreparedApproval?
         do {
@@ -1054,7 +1054,7 @@ public final class FormVM<Model> {
         guard !isDisposed else { return }
         // The window ends when `onApproved` delivery starts: an update from
         // an `onApproved` sink is an ordinary update.
-        withStateGate { _ = prePublishingThreads.remove(Self.currentThread) }
+        withStateGate { _ = prePublishingThreads.remove(ThreadWaitGraph.currentThread) }
         _onApproved.send(publication.approved)
     }
 
@@ -1064,7 +1064,7 @@ public final class FormVM<Model> {
     /// its own task after awaiting the persister, so its scope never nests in
     /// another scope on this thread.
     private func finishApprovalPublication() {
-        withStateGate { _ = prePublishingThreads.remove(Self.currentThread) }
+        withStateGate { _ = prePublishingThreads.remove(ThreadWaitGraph.currentThread) }
         replay(exitPublication())
     }
 
@@ -1072,7 +1072,7 @@ public final class FormVM<Model> {
     /// after its scope wait, so no other thread holds a scope unless that
     /// wait was refused (§5.5). A same-thread scope nests.
     private func enterPublicationLocked() {
-        scopeDepths[Self.currentThread, default: 0] += 1
+        scopeDepths[ThreadWaitGraph.currentThread, default: 0] += 1
     }
 
     /// Closes one scope on this thread. When it was the thread's outermost
@@ -1081,7 +1081,7 @@ public final class FormVM<Model> {
     /// waited for the scopes, and returns this thread's queue for the caller
     /// to replay (§5.5).
     private func exitPublication() -> [DeferredUpdate] {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         let closed = withStateGate { () -> (deferred: [DeferredUpdate], tearDown: Bool)? in
             let depth = (scopeDepths[caller] ?? 1) - 1
             guard depth == 0 else {
@@ -1125,7 +1125,7 @@ public final class FormVM<Model> {
     /// Otherwise the caller holds `stateGate` exactly once: a scope opens
     /// only under the gate, so no other thread can be inside it.
     private func awaitForeignScopesLocked() -> UInt64? {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         while !_disposed, let owner = scopeDepths.keys.first(where: { $0 != caller }) {
             guard frameDepthLocked(caller) == 0,
                   ThreadWaitGraph.shared.beginWait(caller: caller, owner: owner, resource: scopeResource)
@@ -1147,7 +1147,7 @@ public final class FormVM<Model> {
     /// publication scope. After a refused disposal wait, no thread may hold
     /// one (§5.5, §10). The caller holds `stateGate`.
     private func takeTeardownLocked() -> Bool {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         let scopesEnded = teardownAfterScopes
             ? scopeDepths.isEmpty
             : scopeDepths.keys.allSatisfy { $0 == caller }
@@ -1157,10 +1157,6 @@ public final class FormVM<Model> {
     }
 
     private var isDisposed: Bool { withStateGate { _disposed } }
-
-    private static var currentThread: UInt64 {
-        UInt64(pthread_mach_thread_np(pthread_self()))
-    }
 
     /// The state a successful approval commits. `model` and `errors` are
     /// `nil` without a reset. `snapshot` is `nil` only when the approval was

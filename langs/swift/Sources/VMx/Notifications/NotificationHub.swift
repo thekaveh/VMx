@@ -279,7 +279,7 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             afterDelivery: afterDelivery
         )
         deliveries.append(delivery)
-        let caller = Self.currentThreadID
+        let caller = ThreadWaitGraph.currentThread
         if drainerThread == 0 {
             drainerThread = caller
             return (delivery, true, false)
@@ -303,7 +303,7 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             drainDeliveries()
         } else if plan.shouldWait {
             plan.delivery.completed.wait()
-            ThreadWaitGraph.shared.endWait(caller: Self.currentThreadID)
+            ThreadWaitGraph.shared.endWait(caller: ThreadWaitGraph.currentThread)
         }
     }
 
@@ -339,10 +339,6 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             ThreadWaitGraph.shared.release(resource: ObjectIdentifier(delivery))
             delivery.completed.signal()
         }
-    }
-
-    private static var currentThreadID: UInt64 {
-        UInt64(pthread_mach_thread_np(pthread_self()))
     }
 
     private func attachPendingSubscriber<S>(_ subscriber: S)
