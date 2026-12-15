@@ -14,13 +14,16 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable, Iterable
-from typing import Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 from vmx.builders import _validation
 from vmx.builders._serviced import _ServicedBuilder
 from vmx.builders.exceptions import BuilderValidationError
 from vmx.components.base import _ComponentVMBase
 from vmx.components.child_order import ChildOrder, _require_child_order
+
+if TYPE_CHECKING:
+    from vmx.composites.composite_vm import CompositeVM, CompositeVMOf
 
 VM = TypeVar("VM", bound=_ComponentVMBase)
 M = TypeVar("M")
@@ -258,9 +261,6 @@ class CompositeVMOfBuilder(_ServicedBuilder, Generic[M, VM]):
             destruct_order=self._destruct_order,
         )
 
-
-# Forward references
-from vmx.composites.composite_vm import CompositeVM, CompositeVMOf  # noqa: E402
 
 __all__ = [
     "CompositeVMBuilder",

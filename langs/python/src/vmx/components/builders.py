@@ -14,12 +14,16 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable
-from typing import Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 from vmx.builders import _validation
 from vmx.builders._serviced import _ServicedBuilder
 from vmx.builders.exceptions import BuilderValidationError
 from vmx.components.protocols import ViewModelType
+
+if TYPE_CHECKING:
+    from vmx.components.component_vm import ComponentVM, ComponentVMOf
+    from vmx.components.readonly_component_vm import ReadonlyComponentVMOf
 
 M = TypeVar("M")
 
@@ -287,11 +291,6 @@ class ReadonlyComponentVMOfBuilder(_ServicedBuilder, Generic[M]):
             background=self._background,
         )
 
-
-# Forward references — these classes are defined in separate modules
-# that import from this module, so we import here for type annotations only.
-from vmx.components.component_vm import ComponentVM, ComponentVMOf  # noqa: E402
-from vmx.components.readonly_component_vm import ReadonlyComponentVMOf  # noqa: E402
 
 __all__ = [
     "ComponentVMBuilder",
