@@ -191,6 +191,10 @@ enum ContainerSupport {
 /// progress, on this thread (ADR-0118) or on another thread (ADR-0187).
 struct ContainerMembershipTransactionError: Error {}
 
+/// The inner error of `ContainerOwnershipError.attachmentFailed` when a
+/// membership change arrives after the container's disposal started.
+struct ContainerDisposalAdmissionError: Error {}
+
 /// The container state that a membership step reads under the membership gate
 /// and the deliveries it makes after the gate is released. Each container builds
 /// it per call from its own members, so the membership unit holds no reference

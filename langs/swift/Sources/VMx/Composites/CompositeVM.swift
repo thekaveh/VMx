@@ -9,7 +9,6 @@
 import Foundation
 import Combine
 
-private struct ContainerDisposalAdmissionError: Error {}
 private let compositeCurrentChangeCoordinator = NSRecursiveLock()
 
 public struct CompositeVMOptions<Child: ComponentVMBase> {

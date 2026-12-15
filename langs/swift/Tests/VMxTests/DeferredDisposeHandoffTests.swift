@@ -102,7 +102,7 @@ final class DeferredDisposeHandoffTests: XCTestCase {
             )
         }
         XCTAssertTrue(
-            String(describing: type(of: error)).hasSuffix("DisposalAdmissionError"),
+            error is ContainerDisposalAdmissionError,
             "expected a disposal-in-progress refusal, got \(error)",
             file: file, line: line
         )
