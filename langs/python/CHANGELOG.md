@@ -341,6 +341,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - Internal: the builders of the component, composite, group, aggregate and hierarchical view models share one private base, `vmx.builders._serviced._ServicedBuilder`, for their `name`, `hint` and `services` setters and state (#1931). Public setter names, signatures and build validation do not change. The private `__init__` parameters of `ComponentVMOfBuilder`, `ReadonlyComponentVMOfBuilder` and `HierarchicalVMBuilder` now list the common fields first; keyword calls and `Builder()` work as before.
 
+- Internal: `ForwardingComponentVM` and `ForwardingCompositeVM` share one set of component-surface forwarders in `_ForwardingMembership`, and the new `_is_disposed` forwarder reads the wrapped VM's state instead of raising `AttributeError` on a decorator. A test fails when a base member has neither a decorator override nor an allowlist entry (#1933).
+
 ### Deprecated
 
 - `from_many` is deprecated; use `from_sources` (ADR-0327, #1586). It warns with `DeprecationWarning` and is removed in the major release after the one that ships this marker.
