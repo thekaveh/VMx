@@ -12,10 +12,6 @@ import XCTest
 
 final class GroupVMTests: XCTestCase {
 
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder().name(name).withNullServices().build()
-    }
-
     /// Group reports the Group kind.
     func testGroupType() throws {
         let g = try GroupVM<ComponentVM>.builder()

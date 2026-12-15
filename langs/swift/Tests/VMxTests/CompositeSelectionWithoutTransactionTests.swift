@@ -21,16 +21,6 @@ import Foundation
 import XCTest
 @testable import VMx
 
-private final class Shared<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: T
-    init(_ value: T) { stored = value }
-    var value: T {
-        get { lock.withLock { stored } }
-        set { lock.withLock { stored = newValue } }
-    }
-}
-
 final class CompositeSelectionWithoutTransactionTests: XCTestCase {
     private var cancellables = Set<AnyCancellable>()
 
@@ -56,7 +46,7 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
 
     /// Counts the composite's `"current"` property messages on `hub`.
     private func currentMessages(from composite: AnyObject, on hub: MessageHub) -> () -> Int {
-        let count = Shared(0)
+        let count = SharedValue(0)
         hub.messages
             .compactMap { $0 as? PropertyChangedMessage }
             .filter { $0.sender === composite && $0.propertyName == "current" }
@@ -87,10 +77,10 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let handlerStarted = DispatchSemaphore(value: 0)
         let constructReturned = DispatchSemaphore(value: 0)
         let addDone = DispatchSemaphore(value: 0)
-        let handlerWait = Shared<DispatchTimeoutResult?>(nil)
-        let hookWait = Shared<DispatchTimeoutResult?>(nil)
-        let addResult = Shared<Result<Void, ContainerOwnershipError>?>(nil)
-        let compositeRef = Shared<CompositeVM<ComponentVM>?>(nil)
+        let handlerWait = SharedValue<DispatchTimeoutResult?>(nil)
+        let hookWait = SharedValue<DispatchTimeoutResult?>(nil)
+        let addResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
         let late = try leaf("late")
         let first = try leaf("first", onConstruct: {
             Thread.detachNewThread {
@@ -132,10 +122,10 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let handlerStarted = DispatchSemaphore(value: 0)
         let disposeReturned = DispatchSemaphore(value: 0)
         let addDone = DispatchSemaphore(value: 0)
-        let handlerWait = Shared<DispatchTimeoutResult?>(nil)
-        let statusAfterDispose = Shared<ConstructionStatus?>(nil)
-        let compositeRef = Shared<CompositeVM<ComponentVM>?>(nil)
-        let started = Shared(false)
+        let handlerWait = SharedValue<DispatchTimeoutResult?>(nil)
+        let statusAfterDispose = SharedValue<ConstructionStatus?>(nil)
+        let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
+        let started = SharedValue(false)
         let late = try leaf("late")
         let first = try leaf("first")
         let composite = try CompositeVM<ComponentVM>.builder().name("composite")
@@ -176,9 +166,9 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let dispatcher = ManualDispatcher()
         let releaseLate = DispatchSemaphore(value: 0)
         let addFinished = DispatchSemaphore(value: 0)
-        let compositeRef = Shared<CompositeVM<ComponentVM>?>(nil)
-        let callbacks = Shared<[String]>([])
-        let addResult = Shared<Result<Void, ContainerOwnershipError>?>(nil)
+        let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
+        let callbacks = SharedValue<[String]>([])
+        let addResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
         let late = try leaf("late", hub: hub, dispatcher: dispatcher, onConstruct: {
             _ = releaseLate.wait(timeout: .now() + hangGuard * 2)
             compositeRef.value?.dispose()
@@ -224,7 +214,7 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let inSink = DispatchSemaphore(value: 0)
         let walkDone = DispatchSemaphore(value: 0)
         let addFinished = DispatchSemaphore(value: 0)
-        let sinkWait = Shared<DispatchTimeoutResult?>(nil)
+        let sinkWait = SharedValue<DispatchTimeoutResult?>(nil)
         let picked = try leaf("picked", hub: hub, dispatcher: dispatcher)
         let background = try leaf("background", hub: hub, dispatcher: dispatcher, background: true)
         let late = try leaf("late", hub: hub, dispatcher: dispatcher)
@@ -275,8 +265,8 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         try composite.construct()
         XCTAssertEqual(composite.status, .constructing)
         XCTAssertTrue(composite.remove(picked))
-        let probed = Shared(false)
-        let statusInProbe = Shared<ConstructionStatus?>(nil)
+        let probed = SharedValue(false)
+        let statusInProbe = SharedValue<ConstructionStatus?>(nil)
         composite.lateChildProbeForTesting = { [unowned self] child, stage in
             guard child === picked, stage == .attached, !probed.value else { return }
             probed.value = true
@@ -299,7 +289,7 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
     /// not clear a selection that another thread made after the detach.
     func testTransferDetachKeepsASelectionMadeAfterTheDetach() throws {
         let dispatcher = ManualDispatcher()
-        let callbacks = Shared<[String]>([])
+        let callbacks = SharedValue<[String]>([])
         let x = try leaf("x")
         let y = try leaf("y")
         let a = try CompositeVM<ComponentVM>.builder().name("A").withNullServices()
@@ -314,9 +304,9 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
             .autoConstructOnAdd().children { [background] }.build()
         try b.construct()
         XCTAssertEqual(b.status, .constructing)
-        let probed = Shared(false)
-        let selection = Shared<DispatchTimeoutResult?>(nil)
-        let selectionError = Shared<Error?>(nil)
+        let probed = SharedValue(false)
+        let selection = SharedValue<DispatchTimeoutResult?>(nil)
+        let selectionError = SharedValue<Error?>(nil)
         b.lateChildProbeForTesting = { child, stage in
             guard child === x, stage == .attached, !probed.value else { return }
             probed.value = true
@@ -435,9 +425,9 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
     /// that a population hook observes before the population is admitted, and
     /// another thread cannot select it either.
     func testStagedPopulationChildIsNotSelectableBeforeAdmission() throws {
-        let compositeRef = Shared<CompositeVM<ComponentVM>?>(nil)
-        let foreignResult = Shared<Bool?>(nil)
-        let staged = Shared<ComponentVM?>(nil)
+        let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
+        let foreignResult = SharedValue<Bool?>(nil)
+        let staged = SharedValue<ComponentVM?>(nil)
         let first = try leaf("first", onConstruct: {
             guard let composite = compositeRef.value, let second = staged.value else { return }
             let done = DispatchSemaphore(value: 0)
@@ -468,8 +458,8 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
     func testOwnerThreadSelectionIsRefusedUntilItsAddCommits() throws {
         let a = try leaf("a")
         let b = try leaf("b")
-        let compositeRef = Shared<CompositeVM<ComponentVM>?>(nil)
-        let refusals = Shared<[String]>([])
+        let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
+        let refusals = SharedValue<[String]>([])
         let late = try leaf("late", onConstruct: {
             guard let composite = compositeRef.value else { return }
             var refused: [String] = []
@@ -491,7 +481,7 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         compositeRef.value = composite
         try composite.construct()
         try composite.setCurrent(a)
-        let selectedInPublication = Shared(false)
+        let selectedInPublication = SharedValue(false)
         composite.collectionChanged.sink { event in
             guard case .add = event.action else { return }
             selectedInPublication.value = (try? composite.setCurrent(late)) != nil
@@ -515,7 +505,7 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let hub = MessageHub()
         let a = try leaf("a", hub: hub)
         let b = try leaf("b", hub: hub)
-        let compositeRef = Shared<CompositeVM<ComponentVM>?>(nil)
+        let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
         let late = try leaf("late", hub: hub, onConstruct: {
             try? compositeRef.value?.setCurrent(b)
             try? compositeRef.value?.setCurrent(nil)
@@ -680,7 +670,7 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
             .withNullServices().children { [first] }.current { $0.first }.build()
         try composite.construct()
         XCTAssertTrue(composite.current === first)
-        let destructError = Shared<Error?>(nil)
+        let destructError = SharedValue<Error?>(nil)
         composite.collectionChanged.sink { _ in
             do { try composite.destruct() } catch { destructError.value = error }
         }.store(in: &cancellables)
@@ -705,7 +695,7 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
         let inSink = DispatchSemaphore(value: 0)
         let destructReturned = DispatchSemaphore(value: 0)
         let added = DispatchSemaphore(value: 0)
-        let sinkWait = Shared<DispatchTimeoutResult?>(nil)
+        let sinkWait = SharedValue<DispatchTimeoutResult?>(nil)
         composite.collectionChanged.sink { _ in
             inSink.signal()
             sinkWait.value = destructReturned.wait(timeout: .now() + hangGuard)
@@ -730,9 +720,9 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
     /// `Current`, and the deferred disposal then runs.
     func testDestructWhileDisposalIsDeferredClearsCurrent() throws {
         let first = try leaf("first")
-        let compositeRef = Shared<CompositeVM<ComponentVM>?>(nil)
-        let destructError = Shared<Error?>(nil)
-        let clearedByDestruct = Shared<Bool?>(nil)
+        let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
+        let destructError = SharedValue<Error?>(nil)
+        let clearedByDestruct = SharedValue<Bool?>(nil)
         let composite = try CompositeVM<ComponentVM>.builder().name("root")
             .withNullServices().children { [first] }
             .onCurrentChanged { value in
@@ -756,8 +746,8 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
     /// is deferred through the clear's lease.
     func testDisposeFromTheDestructClearsCallbackIsDeferred() throws {
         let first = try leaf("first")
-        let compositeRef = Shared<CompositeVM<ComponentVM>?>(nil)
-        let statusInCallback = Shared<ConstructionStatus?>(nil)
+        let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
+        let statusInCallback = SharedValue<ConstructionStatus?>(nil)
         let composite = try CompositeVM<ComponentVM>.builder().name("root")
             .withNullServices().children { [first] }.current { $0.first }
             .onCurrentChanged { value in
@@ -815,7 +805,7 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
             try b.construct()
             let started = DispatchSemaphore(value: 0)
             let done = DispatchSemaphore(value: 0)
-            let stop = Shared(false)
+            let stop = SharedValue(false)
             Thread.detachNewThread {
                 started.signal()
                 let end = Date().addingTimeInterval(hangGuard)
@@ -843,8 +833,8 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
     /// commit, the adding thread owns the old parent's uncommitted transaction,
     /// so a selection call there is refused, and the predicate says so.
     func testSelectionOnTheOldParentDuringATransferIsRefusedOnTheAddingThread() throws {
-        let aRef = Shared<CompositeVM<ComponentVM>?>(nil)
-        let refusals = Shared<[String]>([])
+        let aRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
+        let refusals = SharedValue<[String]>([])
         let y = try leaf("y")
         let x = try leaf("x", onConstruct: {
             guard let a = aRef.value else { return }
@@ -882,10 +872,10 @@ final class CompositeSelectionWithoutTransactionTests: XCTestCase {
     /// "disposal in progress".
     func testSelectionAfterDisposedInsideTheCompositesOwnHookIsInert() throws {
         let member = try leaf("member")
-        let compositeRef = Shared<CompositeVM<ComponentVM>?>(nil)
-        let statusInHook = Shared<ConstructionStatus?>(nil)
-        let errorInHook = Shared<Error?>(nil)
-        let canSetInHook = Shared<Bool?>(nil)
+        let compositeRef = SharedValue<CompositeVM<ComponentVM>?>(nil)
+        let statusInHook = SharedValue<ConstructionStatus?>(nil)
+        let errorInHook = SharedValue<Error?>(nil)
+        let canSetInHook = SharedValue<Bool?>(nil)
         let composite = try CompositeVM<ComponentVM>.builder().name("composite")
             .withNullServices().children { [] }
             .onConstruct {

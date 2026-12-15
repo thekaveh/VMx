@@ -19,10 +19,6 @@ final class CompositeCollectionChangedTests: XCTestCase {
         super.tearDown()
     }
 
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder().name(name).withNullServices().build()
-    }
-
     // ── COMP-001 ─────────────────────────────────────────────────────────
 
     /// Disposing a composite or group completes collectionChanged

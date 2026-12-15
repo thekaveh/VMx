@@ -6,10 +6,6 @@ import XCTest
 @testable import VMx
 
 final class RefusedPopulationCleanupTests: XCTestCase {
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder().name(name).withNullServices().build()
-    }
-
     /// A component that a constructed composite owns.
     private func owned(_ name: String) throws -> (ComponentVM, CompositeVM<ComponentVM>) {
         let component = leaf(name)

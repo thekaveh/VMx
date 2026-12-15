@@ -37,13 +37,6 @@ private final class DestructAfterStatusRead: ComponentVM {
 
 final class CompositeSelectionTests: XCTestCase {
 
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder()
-            .name(name)
-            .withNullServices()
-            .build()
-    }
-
     /// COMP-008 — canSelectComponent returns false for non-children, and
     /// selectComponent throws CompositeMembershipError on a non-member.
     func testComp008CanSelectComponentReturnsFalseForNonChild() throws {
