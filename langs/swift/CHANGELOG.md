@@ -427,6 +427,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 - Container membership checks use an identity index (#2503).
 
+- Internal: the 13 view-model builders share one internal core for the name, hint, hub and dispatcher settings and their checks, and `ReadonlyComponentVMOfBuilder` reuses the writable builder's state. No public member changes (#1931).
+
 ### Deprecated
 
 - `FormVMBuilder.withDefaultServices()` is deprecated; `build()` already defaults the hub to `NullMessageHub.INSTANCE` (ADR-0327, #1586). 5.0.0 removes it.

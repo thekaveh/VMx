@@ -339,6 +339,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 - A property-change notification no longer allocates a closure and two lambdas per change: `_notify_property_changed` runs the hub send and the local `property_changed` notification in inline `try` blocks. The hub message, the order of the two halves, and the rethrow of the first error are unchanged (#2501).
 
+- Internal: the builders of the component, composite, group, aggregate and hierarchical view models share one private base, `vmx.builders._serviced._ServicedBuilder`, for their `name`, `hint` and `services` setters and state (#1931). Public setter names, signatures and build validation do not change. The private `__init__` parameters of `ComponentVMOfBuilder`, `ReadonlyComponentVMOfBuilder` and `HierarchicalVMBuilder` now list the common fields first; keyword calls and `Builder()` work as before.
+
 ### Deprecated
 
 - `from_many` is deprecated; use `from_sources` (ADR-0327, #1586). It warns with `DeprecationWarning` and is removed in the major release after the one that ships this marker.

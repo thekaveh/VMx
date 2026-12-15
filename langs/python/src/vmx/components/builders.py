@@ -4,6 +4,9 @@ Each setter returns a NEW builder instance via ``dataclasses.replace`` (BLD-001)
 ``build()`` validates required fields and raises ``BuilderValidationError`` on failure
 (BLD-002).
 
+The ``name``, ``hint`` and ``services`` setters and their state come from
+:class:`vmx.builders._serviced._ServicedBuilder`.
+
 See spec/10-builders.md.
 """
 
@@ -14,11 +17,9 @@ from collections.abc import Callable
 from typing import Generic, TypeVar
 
 from vmx.builders import _validation
+from vmx.builders._serviced import _ServicedBuilder
 from vmx.builders.exceptions import BuilderValidationError
 from vmx.components.protocols import ViewModelType
-from vmx.messages.protocols import Message
-from vmx.services.dispatcher import Dispatcher
-from vmx.services.message_hub import MessageHubProto
 
 M = TypeVar("M")
 
@@ -31,41 +32,17 @@ _SENTINEL = object()  # marker for "model not set"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class ComponentVMBuilder:
+class ComponentVMBuilder(_ServicedBuilder):
     """Immutable fluent builder for :class:`ComponentVM`.
 
     Required fields: ``name``, ``services(hub, dispatcher)``.
     """
 
-    _name: str | None = dataclasses.field(default=None)
-    _hint: str = dataclasses.field(default="")
-    _hub: MessageHubProto[Message] | None = dataclasses.field(default=None)
-    _dispatcher: Dispatcher | None = dataclasses.field(default=None)
     _on_construct: Callable[[], None] | None = dataclasses.field(default=None)
     _on_destruct: Callable[[], None] | None = dataclasses.field(default=None)
     _background: bool = dataclasses.field(default=False)
 
     # ── Fluent setters ───────────────────────────────────────────────────────
-
-    def name(self, value: str) -> ComponentVMBuilder:
-        """Set the required ``name`` field."""
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> ComponentVMBuilder:
-        """Set the optional ``hint`` field (default: empty string)."""
-        return dataclasses.replace(self, _hint=value)
-
-    def services(self, hub: MessageHubProto[Message], dispatcher: Dispatcher) -> ComponentVMBuilder:
-        """Set the required hub and dispatcher."""
-        return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
-
-    def _option_hub(self, hub: MessageHubProto[Message]) -> ComponentVMBuilder:
-        """Retain a hub supplied through the options factory until build validation."""
-        return dataclasses.replace(self, _hub=hub)
-
-    def _option_dispatcher(self, dispatcher: Dispatcher) -> ComponentVMBuilder:
-        """Retain a dispatcher supplied through the options factory until build validation."""
-        return dataclasses.replace(self, _dispatcher=dispatcher)
 
     def on_construct(self, callback: Callable[[], None]) -> ComponentVMBuilder:
         """Set the optional on_construct lifecycle callback."""
@@ -126,19 +103,14 @@ class ComponentVMBuilder:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class ComponentVMOfBuilder(Generic[M]):
+class ComponentVMOfBuilder(_ServicedBuilder, Generic[M]):
     """Immutable fluent builder for :class:`ComponentVMOf`.
 
     Required fields: ``name``, ``model``, ``services(hub, dispatcher)``.
     """
 
-    __orig_class__: object = dataclasses.field(init=False, repr=False, compare=False)
-    _name: str | None = dataclasses.field(default=None)
-    _hint: str = dataclasses.field(default="")
     _model: object = dataclasses.field(default=_SENTINEL)
     _model_set: bool = dataclasses.field(default=False)
-    _hub: MessageHubProto[Message] | None = dataclasses.field(default=None)
-    _dispatcher: Dispatcher | None = dataclasses.field(default=None)
     _modeled_hinter: Callable[[M], str] | None = dataclasses.field(default=None)
     _on_model_changed: Callable[[M], None] | None = dataclasses.field(default=None)
     _on_construct: Callable[[], None] | None = dataclasses.field(default=None)
@@ -149,27 +121,8 @@ class ComponentVMOfBuilder(Generic[M]):
 
     # ── Fluent setters ───────────────────────────────────────────────────────
 
-    def name(self, value: str) -> ComponentVMOfBuilder[M]:
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> ComponentVMOfBuilder[M]:
-        return dataclasses.replace(self, _hint=value)
-
     def model(self, value: M) -> ComponentVMOfBuilder[M]:
         return dataclasses.replace(self, _model=value, _model_set=True)
-
-    def services(
-        self, hub: MessageHubProto[Message], dispatcher: Dispatcher
-    ) -> ComponentVMOfBuilder[M]:
-        return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
-
-    def _option_hub(self, hub: MessageHubProto[Message]) -> ComponentVMOfBuilder[M]:
-        """Retain a hub supplied through the options factory until build validation."""
-        return dataclasses.replace(self, _hub=hub)
-
-    def _option_dispatcher(self, dispatcher: Dispatcher) -> ComponentVMOfBuilder[M]:
-        """Retain a dispatcher supplied through the options factory until build validation."""
-        return dataclasses.replace(self, _dispatcher=dispatcher)
 
     def modeled_hinter(self, hinter: Callable[[M], str]) -> ComponentVMOfBuilder[M]:
         """Set the optional modeled_hinter function (default: ``lambda m: ""``)."""
@@ -257,20 +210,15 @@ class ComponentVMOfBuilder(Generic[M]):
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class ReadonlyComponentVMOfBuilder(Generic[M]):
+class ReadonlyComponentVMOfBuilder(_ServicedBuilder, Generic[M]):
     """Immutable fluent builder for :class:`ReadonlyComponentVMOf`.
 
     Required fields: ``name``, ``model``, ``services(hub, dispatcher)``.
     Model is frozen at build time — there is no setter on the VM.
     """
 
-    __orig_class__: object = dataclasses.field(init=False, repr=False, compare=False)
-    _name: str | None = dataclasses.field(default=None)
-    _hint: str = dataclasses.field(default="")
     _model: object = dataclasses.field(default=_SENTINEL)
     _model_set: bool = dataclasses.field(default=False)
-    _hub: MessageHubProto[Message] | None = dataclasses.field(default=None)
-    _dispatcher: Dispatcher | None = dataclasses.field(default=None)
     _modeled_hinter: Callable[[M], str] | None = dataclasses.field(default=None)
     _on_construct: Callable[[], None] | None = dataclasses.field(default=None)
     _on_destruct: Callable[[], None] | None = dataclasses.field(default=None)
@@ -278,19 +226,8 @@ class ReadonlyComponentVMOfBuilder(Generic[M]):
 
     # ── Fluent setters ───────────────────────────────────────────────────────
 
-    def name(self, value: str) -> ReadonlyComponentVMOfBuilder[M]:
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> ReadonlyComponentVMOfBuilder[M]:
-        return dataclasses.replace(self, _hint=value)
-
     def model(self, value: M) -> ReadonlyComponentVMOfBuilder[M]:
         return dataclasses.replace(self, _model=value, _model_set=True)
-
-    def services(
-        self, hub: MessageHubProto[Message], dispatcher: Dispatcher
-    ) -> ReadonlyComponentVMOfBuilder[M]:
-        return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
 
     def modeled_hinter(self, hinter: Callable[[M], str]) -> ReadonlyComponentVMOfBuilder[M]:
         return dataclasses.replace(self, _modeled_hinter=hinter)

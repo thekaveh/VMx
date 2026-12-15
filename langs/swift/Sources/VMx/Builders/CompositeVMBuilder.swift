@@ -7,10 +7,7 @@
 import Foundation
 
 public struct CompositeVMBuilder<Child: ComponentVMBase> {
-    private var _name: String?
-    private var _hint: String = ""
-    private var _hub: MessageHubProtocol?
-    private var _dispatcher: Dispatcher?
+    private var core = VMBuilderCore()
     private var _children: (() -> [Child])?
     private var _onConstruct: (() throws -> Void)?
     private var _onDestruct: (() throws -> Void)?
@@ -23,21 +20,21 @@ public struct CompositeVMBuilder<Child: ComponentVMBase> {
     public init() {}
 
     public func name(_ value: String) -> CompositeVMBuilder<Child> {
-        var c = self; c._name = value; return c
+        var c = self; c.core.name = value; return c
     }
     public func hint(_ value: String) -> CompositeVMBuilder<Child> {
-        var c = self; c._hint = value; return c
+        var c = self; c.core.hint = value; return c
     }
     public func services(
         hub: MessageHubProtocol, dispatcher: Dispatcher
     ) -> CompositeVMBuilder<Child> {
-        var c = self; c._hub = hub; c._dispatcher = dispatcher; return c
+        var c = self; c.core.hub = hub; c.core.dispatcher = dispatcher; return c
     }
     func _optionHub(_ hub: MessageHubProtocol) -> CompositeVMBuilder<Child> {
-        var c = self; c._hub = hub; return c
+        var c = self; c.core.hub = hub; return c
     }
     func _optionDispatcher(_ dispatcher: Dispatcher) -> CompositeVMBuilder<Child> {
-        var c = self; c._dispatcher = dispatcher; return c
+        var c = self; c.core.dispatcher = dispatcher; return c
     }
     public func children(
         _ factory: @escaping () -> [Child]
@@ -88,17 +85,13 @@ public struct CompositeVMBuilder<Child: ComponentVMBase> {
     }
 
     public func build() throws -> CompositeVM<Child> {
-        guard let name = _name else {
-            throw BuilderValidationError(missingField: "name")
-        }
-        guard let hub = _hub, let dispatcher = _dispatcher else {
-            throw BuilderValidationError(missingField: "services")
-        }
+        let name = try core.requireName()
+        let (hub, dispatcher) = try core.requireServices()
         guard let factory = _children else {
             throw BuilderValidationError(missingField: "children")
         }
         return CompositeVM<Child>(
-            name: name, hint: _hint,
+            name: name, hint: core.hint,
             hub: hub, dispatcher: dispatcher,
             childrenFactory: factory,
             onConstruct: _onConstruct, onDestruct: _onDestruct,

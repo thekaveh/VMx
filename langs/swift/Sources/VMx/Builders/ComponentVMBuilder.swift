@@ -6,10 +6,7 @@
 import Foundation
 
 public struct ComponentVMBuilder {
-    private var _name: String?
-    private var _hint: String = ""
-    private var _hub: MessageHubProtocol?
-    private var _dispatcher: Dispatcher?
+    private var core = VMBuilderCore()
     private var _onConstruct: (() throws -> Void)?
     private var _onDestruct: (() throws -> Void)?
     private var _background: Bool = false
@@ -18,13 +15,13 @@ public struct ComponentVMBuilder {
 
     public func name(_ value: String) -> ComponentVMBuilder {
         var copy = self
-        copy._name = value
+        copy.core.name = value
         return copy
     }
 
     public func hint(_ value: String) -> ComponentVMBuilder {
         var copy = self
-        copy._hint = value
+        copy.core.hint = value
         return copy
     }
 
@@ -33,20 +30,20 @@ public struct ComponentVMBuilder {
         dispatcher: Dispatcher
     ) -> ComponentVMBuilder {
         var copy = self
-        copy._hub = hub
-        copy._dispatcher = dispatcher
+        copy.core.hub = hub
+        copy.core.dispatcher = dispatcher
         return copy
     }
 
     func _optionHub(_ hub: MessageHubProtocol) -> ComponentVMBuilder {
         var copy = self
-        copy._hub = hub
+        copy.core.hub = hub
         return copy
     }
 
     func _optionDispatcher(_ dispatcher: Dispatcher) -> ComponentVMBuilder {
         var copy = self
-        copy._dispatcher = dispatcher
+        copy.core.dispatcher = dispatcher
         return copy
     }
 
@@ -77,15 +74,11 @@ public struct ComponentVMBuilder {
     }
 
     public func build() throws -> ComponentVM {
-        guard let name = _name else {
-            throw BuilderValidationError(missingField: "name")
-        }
-        guard let hub = _hub, let dispatcher = _dispatcher else {
-            throw BuilderValidationError(missingField: "services")
-        }
+        let name = try core.requireName()
+        let (hub, dispatcher) = try core.requireServices()
         return ComponentVM(
             name: name,
-            hint: _hint,
+            hint: core.hint,
             hub: hub,
             dispatcher: dispatcher,
             onConstruct: _onConstruct,
