@@ -141,9 +141,9 @@ public final class ManualScheduler: Combine.Scheduler {
     }
 
     private func enqueue(_ action: @escaping () -> Void) {
-        lock.lock()
-        defer { lock.unlock() }
-        buffer.append(action)
+        lock.withLock {
+            buffer.append(action)
+        }
     }
 
     /// Drain and run every buffered action in FIFO order. Re-entrancy safe:
@@ -185,35 +185,35 @@ public final class ManualDispatcher: Dispatcher {
 
     /// Number of foreground closures waiting for `flushForeground()`.
     public var foregroundQueuedCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return foregroundBuffer.count
+        return lock.withLock {
+            return foregroundBuffer.count
+        }
     }
 
     /// Number of background closures waiting for `flushBackground()`.
     public var backgroundQueuedCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return backgroundBuffer.count
+        return lock.withLock {
+            return backgroundBuffer.count
+        }
     }
 
     /// Number of closures waiting in both queues.
     public var queuedCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return foregroundBuffer.count + backgroundBuffer.count
+        return lock.withLock {
+            return foregroundBuffer.count + backgroundBuffer.count
+        }
     }
 
     public func scheduleForeground(_ work: @escaping () -> Void) {
-        lock.lock()
-        defer { lock.unlock() }
-        foregroundBuffer.append(work)
+        lock.withLock {
+            foregroundBuffer.append(work)
+        }
     }
 
     public func scheduleBackground(_ work: @escaping () -> Void) {
-        lock.lock()
-        defer { lock.unlock() }
-        backgroundBuffer.append(work)
+        lock.withLock {
+            backgroundBuffer.append(work)
+        }
     }
 
     /// Drain and run every buffered foreground closure in FIFO order.

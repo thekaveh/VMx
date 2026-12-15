@@ -174,9 +174,9 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
 
     /// Test-only seam: the number of open borrowed batch scopes on this hub.
     internal var borrowedScopeDepthForTesting: Int {
-        gate.lock()
-        defer { gate.unlock() }
-        return borrowedBatchDepth
+        return gate.withLock {
+            return borrowedBatchDepth
+        }
     }
 #endif
 
@@ -207,7 +207,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
     }
 
     public func send(_ message: any Message) {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         var shouldDrain = false
         gate.lock()
         // A borrower's own send enqueues for the drain at its borrowed scope's
@@ -244,7 +244,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
     }
 
     public func batch(_ transaction: () throws -> Void) throws {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         var entered = false
         var borrowed = false
         gate.lock()
@@ -354,7 +354,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
             // to the last borrowed-scope exit when that wait would close a
             // cycle (rule 5).
             while !disposed && borrowedBatchDepth > 0 && pendingHead < pending.count {
-                let caller = Self.currentThread
+                let caller = ThreadWaitGraph.currentThread
                 guard let owner = foreignOwner(for: caller),
                       registerWaitLocked(caller: caller, owner: owner) else {
                     drainerThread = nil
@@ -452,10 +452,6 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
         return nil
     }
 
-    private static var currentThread: UInt64 {
-        ThreadWaitGraph.currentThread
-    }
-
     private func completeSubject() {
         let keyed = endSenderRoutes()
         subject.send(completion: .finished)
@@ -467,16 +463,16 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
 #if DEBUG
     /// Test-only seam: the number of senders with at least one keyed subscription.
     internal var keyedSenderCountForTesting: Int {
-        routeLock.lock()
-        defer { routeLock.unlock() }
-        return routes.count
+        return routeLock.withLock {
+            return routes.count
+        }
     }
 
     /// Test-only seam: whether the route is attached to `subject`.
     internal var isRouteAttachedForTesting: Bool {
-        routeLock.lock()
-        defer { routeLock.unlock() }
-        return routeCancellable != nil
+        return routeLock.withLock {
+            return routeCancellable != nil
+        }
     }
 #endif
 
@@ -570,7 +566,7 @@ public final class MessageHub: TransactionalMessageHubProtocol, SenderRoutedMess
     /// Complete the underlying subject and stop accepting new sends.
     /// Idempotent.
     public func dispose() {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         var shouldComplete = false
         gate.lock()
         while !disposed, let owner = foreignOwner(for: caller) {

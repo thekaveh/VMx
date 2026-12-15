@@ -7,8 +7,6 @@
 import Foundation
 import Combine
 
-private struct GroupDisposalAdmissionError: Error {}
-
 public struct GroupVMOptions<Child: ComponentVMBase> {
     public var name: String?
     public var hint: String
@@ -84,7 +82,7 @@ open class GroupVM<Child: ComponentVMBase>:
     /// The membership unit: the transaction, the deferred batch `Reset`, the
     /// member identity index (#2503) and the attach bodies (ContainerSupport.swift).
     private let membership = MembershipTransaction<Child>(
-        disposalRefusal: GroupDisposalAdmissionError()
+        disposalRefusal: ContainerDisposalAdmissionError()
     )
     private var membershipGate: NSRecursiveLock { membership.gate }
     private let childrenFactory: (() -> [Child])?

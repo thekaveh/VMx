@@ -157,9 +157,9 @@ public final class VirtualTimeScheduler: Combine.Scheduler {
     // MARK: - Scheduler conformance
 
     public var now: SchedulerTimeType {
-        lock.lock()
-        defer { lock.unlock() }
-        return SchedulerTimeType(currentSeconds)
+        return lock.withLock {
+            return SchedulerTimeType(currentSeconds)
+        }
     }
 
     public var minimumTolerance: SchedulerTimeType.Stride { SchedulerTimeType.Stride(0) }

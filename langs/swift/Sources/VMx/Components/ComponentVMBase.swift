@@ -402,9 +402,9 @@ open class ComponentVMBase {
     // ── isCurrent ───────────────────────────────────────────────────────
 
     public var isCurrent: Bool {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        return _isCurrent
+        return lifecycleLock.withLock {
+            return _isCurrent
+        }
     }
 
     /// Commits the flag and reserves its paired notification without invoking
@@ -501,14 +501,14 @@ open class ComponentVMBase {
     }
 
     private func _beginPropertyPublication(allowDisposed: Bool = false) -> Bool {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        guard (allowDisposed || (!disposalRequested && _status != .disposed)),
-              !triggersDisposed else {
-            return false
+        return lifecycleLock.withLock {
+            guard (allowDisposed || (!disposalRequested && _status != .disposed)),
+                  !triggersDisposed else {
+                return false
+            }
+            activePropertyNotifications += 1
+            return true
         }
-        activePropertyNotifications += 1
-        return true
     }
 
     private func _endPropertyPublication() {
@@ -526,23 +526,23 @@ open class ComponentVMBase {
     // ── Lifecycle predicates ────────────────────────────────────────────
 
     public func canConstruct() -> Bool {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        return !disposalRequested && !commitPending &&
-            (_status == .destructed || _status == .constructed)
+        return lifecycleLock.withLock {
+            return !disposalRequested && !commitPending &&
+                (_status == .destructed || _status == .constructed)
+        }
     }
 
     public func canDestruct() -> Bool {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        return !disposalRequested && !commitPending &&
-            (_status == .constructed || _status == .destructed)
+        return lifecycleLock.withLock {
+            return !disposalRequested && !commitPending &&
+                (_status == .constructed || _status == .destructed)
+        }
     }
 
     public func canReconstruct() -> Bool {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        return !disposalRequested && !commitPending && _status == .constructed
+        return lifecycleLock.withLock {
+            return !disposalRequested && !commitPending && _status == .constructed
+        }
     }
 
     // ── Lifecycle operations ────────────────────────────────────────────
@@ -579,33 +579,33 @@ open class ComponentVMBase {
         transient: ConstructionStatus,
         idempotent: ConstructionStatus?
     ) throws -> _Admission? {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        // During the inline dispose cascade the call fails as it fails from
-        // `.disposed`, before the idempotent, legality and in-flight checks
-        // (spec/02 §7.2, LIFE-021).
-        if hookAdmissionClosed {
-            throw StatusTransitionError(
-                currentStatus: .disposed, attemptedOperation: operation
-            )
+        return try lifecycleLock.withLock {
+            // During the inline dispose cascade the call fails as it fails from
+            // `.disposed`, before the idempotent, legality and in-flight checks
+            // (spec/02 §7.2, LIFE-021).
+            if hookAdmissionClosed {
+                throw StatusTransitionError(
+                    currentStatus: .disposed, attemptedOperation: operation
+                )
+            }
+            let current = _status
+            if disposalRequested || inFlight {
+                throw StatusTransitionError(
+                    currentStatus: current, attemptedOperation: operation
+                )
+            }
+            if current == idempotent { return nil }
+            guard _isLegalTransition(from: current, operation: operation) else {
+                throw StatusTransitionError(
+                    currentStatus: current, attemptedOperation: operation
+                )
+            }
+            inFlight = true
+            transitionGeneration &+= 1
+            let generation = transitionGeneration
+            let plan = _enqueueStatusLocked(transient, generation: generation)
+            return _Admission(current: current, generation: generation, plan: plan)
         }
-        let current = _status
-        if disposalRequested || inFlight {
-            throw StatusTransitionError(
-                currentStatus: current, attemptedOperation: operation
-            )
-        }
-        if current == idempotent { return nil }
-        guard _isLegalTransition(from: current, operation: operation) else {
-            throw StatusTransitionError(
-                currentStatus: current, attemptedOperation: operation
-            )
-        }
-        inFlight = true
-        transitionGeneration &+= 1
-        let generation = transitionGeneration
-        let plan = _enqueueStatusLocked(transient, generation: generation)
-        return _Admission(current: current, generation: generation, plan: plan)
     }
 
     public func construct() throws {
@@ -846,21 +846,21 @@ open class ComponentVMBase {
         from transient: ConstructionStatus,
         _ callback: @escaping () -> Void
     ) -> UInt64? {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        guard _isInTransitionLocked(transient) else { return nil }
-        nextSettleWaiterID &+= 1
-        settleWaiters.append((nextSettleWaiterID, callback))
-        return nextSettleWaiterID
+        return lifecycleLock.withLock {
+            guard _isInTransitionLocked(transient) else { return nil }
+            nextSettleWaiterID &+= 1
+            settleWaiters.append((nextSettleWaiterID, callback))
+            return nextSettleWaiterID
+        }
     }
 
     /// Whether this VM's `transient` transition is in flight: its status is
     /// `transient`, or a container seal already flipped it to `.constructed`
     /// while the commit is still in flight.
     func _isInTransition(_ transient: ConstructionStatus) -> Bool {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        return _isInTransitionLocked(transient)
+        return lifecycleLock.withLock {
+            return _isInTransitionLocked(transient)
+        }
     }
 
     private func _isInTransitionLocked(_ transient: ConstructionStatus) -> Bool {
@@ -876,22 +876,22 @@ open class ComponentVMBase {
     /// the status write, and an abandon takes the seal walker under the same
     /// lock (ADR-0186).
     func _flipConstructedForSeal() -> Bool {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        guard inFlight, !disposalRequested, !hookAdmissionClosed,
-              _status == .constructing,
-              let sealWalker, sealWalker.generation == transitionGeneration else { return false }
-        _status = .constructed
-        commitPending = true
-        return true
+        return lifecycleLock.withLock {
+            guard inFlight, !disposalRequested, !hookAdmissionClosed,
+                  _status == .constructing,
+                  let sealWalker, sealWalker.generation == transitionGeneration else { return false }
+            _status = .constructed
+            commitPending = true
+            return true
+        }
     }
 
     private func _sealWalker(_ generation: UInt64) -> ChildTransitionWalker? {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        guard let sealWalker, sealWalker.generation == generation,
-              transitionGeneration == generation else { return nil }
-        return sealWalker.walker
+        return lifecycleLock.withLock {
+            guard let sealWalker, sealWalker.generation == generation,
+                  transitionGeneration == generation else { return nil }
+            return sealWalker.walker
+        }
     }
 
     private func _clearSealWalker(_ walker: ChildTransitionWalker) {
@@ -973,7 +973,7 @@ open class ComponentVMBase {
         after: (() throws -> Void)? = nil
     ) throws {
         lifecycleLock.lock()
-        let inOwnHook = activeHookLease?.threadID == Self.currentThreadID
+        let inOwnHook = activeHookLease?.threadID == ThreadWaitGraph.currentThread
         lifecycleLock.unlock()
         guard inOwnHook else {
             throw ChildTransitionError(
@@ -1072,19 +1072,19 @@ open class ComponentVMBase {
                 reason: "a walk cannot transition its own view-model '\(name)' (ADR-0255)"
             )
         }
-        ComponentVMBase.walkTargetLock.lock()
-        defer { ComponentVMBase.walkTargetLock.unlock() }
-        owner.walkTarget = target
-        var current: ComponentVMBase? = target
-        while let vm = current {
-            if vm === owner {
-                owner.walkTarget = nil
-                throw ChildTransitionError(
-                    childName: child.name,
-                    reason: "would close a walk cycle through '\(owner.name)' (ADR-0255)"
-                )
+        try ComponentVMBase.walkTargetLock.withLock {
+            owner.walkTarget = target
+            var current: ComponentVMBase? = target
+            while let vm = current {
+                if vm === owner {
+                    owner.walkTarget = nil
+                    throw ChildTransitionError(
+                        childName: child.name,
+                        reason: "would close a walk cycle through '\(owner.name)' (ADR-0255)"
+                    )
+                }
+                current = vm.walkTarget
             }
-            current = vm.walkTarget
         }
     }
 
@@ -1111,11 +1111,11 @@ open class ComponentVMBase {
     }
 
     private func _takeLifecycleDeferral() -> LifecycleDeferral? {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        let deferral = pendingLifecycleDeferral
-        pendingLifecycleDeferral = nil
-        return deferral
+        return lifecycleLock.withLock {
+            let deferral = pendingLifecycleDeferral
+            pendingLifecycleDeferral = nil
+            return deferral
+        }
     }
 
     /// Idempotent terminal transition. From any non-Disposed state,
@@ -1174,7 +1174,7 @@ open class ComponentVMBase {
             : { (children?() ?? []) + members }
         let lease = activeHookLease
         if let cascade,
-           lease == nil || lease?.threadID == Self.currentThreadID {
+           lease == nil || lease?.threadID == ThreadWaitGraph.currentThread {
             hookAdmissionClosed = true
             lifecycleLock.unlock()
             // A child reaching Disposed must not roll this VM back ahead of
@@ -1386,27 +1386,27 @@ open class ComponentVMBase {
     /// barrier (Swift has no `volatile`). Reentrant — safe to call while a
     /// lifecycle method already holds the lock.
     private func _statusSnapshot() -> ConstructionStatus {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        return _status
+        return lifecycleLock.withLock {
+            return _status
+        }
     }
 
     /// True once this VM's terminal disposal is requested.
     func _isDisposalRequested() -> Bool {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        return disposalRequested || _status == .disposed
+        return lifecycleLock.withLock {
+            return disposalRequested || _status == .disposed
+        }
     }
 
     /// Runs `commit` and returns `true`, unless this VM's terminal disposal is
     /// requested. The check and `commit` run under `lifecycleLock`, so no
     /// disposal request lands between them. `commit` must only store values.
     func _commitUnlessDisposalRequested(_ commit: () -> Void) -> Bool {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        guard !disposalRequested, _status != .disposed else { return false }
-        commit()
-        return true
+        return lifecycleLock.withLock {
+            guard !disposalRequested, _status != .disposed else { return false }
+            commit()
+            return true
+        }
     }
 
     private typealias LifecyclePublicationPlan = (
@@ -1420,15 +1420,15 @@ open class ComponentVMBase {
         _ generation: UInt64,
         status: ConstructionStatus
     ) -> LifecycleHookLease? {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        guard transitionGeneration == generation,
-              _status == status,
-              activeHookLease == nil,
-              !hookAdmissionClosed else { return nil }
-        let lease = LifecycleHookLease(threadID: Self.currentThreadID)
-        activeHookLease = lease
-        return lease
+        return lifecycleLock.withLock {
+            guard transitionGeneration == generation,
+                  _status == status,
+                  activeHookLease == nil,
+                  !hookAdmissionClosed else { return nil }
+            let lease = LifecycleHookLease(threadID: ThreadWaitGraph.currentThread)
+            activeHookLease = lease
+            return lease
+        }
     }
 
     private func _finishHook(_ lease: LifecycleHookLease) {
@@ -1489,9 +1489,9 @@ open class ComponentVMBase {
     /// transition commits, so a test can start a disposal in that window.
     var afterHookReleaseForTesting: (() -> Void)? {
         get {
-            lifecycleLock.lock()
-            defer { lifecycleLock.unlock() }
-            return _afterHookReleaseForTesting
+            return lifecycleLock.withLock {
+                return _afterHookReleaseForTesting
+            }
         }
         set {
             lifecycleLock.lock()
@@ -1505,9 +1505,9 @@ open class ComponentVMBase {
     /// start the same child on another thread in that window.
     var childStartProbeForTesting: ((ComponentVMBase) -> Void)? {
         get {
-            lifecycleLock.lock()
-            defer { lifecycleLock.unlock() }
-            return _childStartProbeForTesting
+            return lifecycleLock.withLock {
+                return _childStartProbeForTesting
+            }
         }
         set {
             lifecycleLock.lock()
@@ -1544,7 +1544,7 @@ open class ComponentVMBase {
         isDisposal: Bool = false,
         afterDelivery: @escaping () -> Void = {}
     ) -> LifecyclePublicationPlan {
-        let caller = Self.currentThreadID
+        let caller = ThreadWaitGraph.currentThread
         let mayBeAdopted = lifecycleDrainerThread == caller
         let publication = LifecyclePublication(
             status: status,
@@ -1592,7 +1592,7 @@ open class ComponentVMBase {
         } else if plan.shouldDrain {
             _drainLifecyclePublications()
         } else if plan.shouldAwaitTurn {
-            let caller = Self.currentThreadID
+            let caller = ThreadWaitGraph.currentThread
             // Recorded under `lifecycleLock`, which orders it against the
             // hand-off that releases it. A turn already handed over needs no edge.
             lifecycleLock.lock()
@@ -1622,7 +1622,7 @@ open class ComponentVMBase {
     }
 
     private func _drainLifecyclePublications() {
-        let caller = Self.currentThreadID
+        let caller = ThreadWaitGraph.currentThread
         while true {
             lifecycleLock.lock()
             guard lifecyclePublicationHead < lifecyclePublications.count else {
@@ -1710,15 +1710,15 @@ open class ComponentVMBase {
     private func _publicationIsCurrent(
         _ publication: LifecyclePublication
     ) -> Bool {
-        lifecycleLock.lock()
-        defer { lifecycleLock.unlock() }
-        if publication.isDisposal {
-            return publication.succeeded && disposalRequested && _status == .disposed
+        return lifecycleLock.withLock {
+            if publication.isDisposal {
+                return publication.succeeded && disposalRequested && _status == .disposed
+            }
+            return publication.succeeded &&
+                !disposalRequested &&
+                transitionGeneration == publication.generation &&
+                _status == publication.status
         }
-        return publication.succeeded &&
-            !disposalRequested &&
-            transitionGeneration == publication.generation &&
-            _status == publication.status
     }
 
     private func _publishStatusProperty(_ propertyName: String) {
@@ -1731,7 +1731,7 @@ open class ComponentVMBase {
         waitingFor lease: LifecycleHookLease?
     ) {
         if let lease {
-            if lease.threadID == Self.currentThreadID {
+            if lease.threadID == ThreadWaitGraph.currentThread {
                 lifecycleLock.lock()
                 if activeHookLease === lease {
                     disposalCleanupPendingForHook = true
@@ -1740,7 +1740,7 @@ open class ComponentVMBase {
                 }
                 lifecycleLock.unlock()
             } else {
-                let caller = Self.currentThreadID
+                let caller = ThreadWaitGraph.currentThread
                 // Recorded under `lifecycleLock`, which orders it against
                 // `_finishHook` releasing it.
                 lifecycleLock.lock()
@@ -1810,10 +1810,6 @@ open class ComponentVMBase {
         for command in builtCommands {
             command.dispose()
         }
-    }
-
-    private static var currentThreadID: UInt64 {
-        ThreadWaitGraph.currentThread
     }
 
     // ── Transition table (fixture-driven, LIFE-011) ─────────────────────

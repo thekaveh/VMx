@@ -1441,7 +1441,7 @@ final class ContainerOwnershipTransferTests: XCTestCase {
                 }
                 // The original failure is the container's private disposal
                 // admission error, not the compensation failure.
-                XCTAssertTrue(String(describing: type(of: original)).contains("DisposalAdmissionError"), label)
+                XCTAssertTrue(original is ContainerDisposalAdmissionError, label)
                 XCTAssertEqual(
                     rollback.compensationError as? OwnershipTestError, .destructFailed, label
                 )

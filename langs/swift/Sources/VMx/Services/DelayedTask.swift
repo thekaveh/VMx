@@ -42,9 +42,9 @@ public final class DelayedTask: @unchecked Sendable {
     /// `true` from `schedule(after:_:)` until the action starts, `cancel()`
     /// or `dispose()`.
     public var isPending: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return pending
+        return lock.withLock {
+            return pending
+        }
     }
 
     /// Cancels the pending action, if any, and runs `action` once after

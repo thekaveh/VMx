@@ -64,19 +64,19 @@ public final class AggregateChangeStream<Item: AnyObject> {
         func routeEmission(
             stage: (EmissionClassification) -> Void
         ) -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            switch phase {
-            case .stagingSetup:
-                stage(.setup)
-                return false
-            case .stagingMembership:
-                stage(.membership)
-                return false
-            case .admitted:
-                return true
-            case .terminal:
-                return false
+            return lock.withLock {
+                switch phase {
+                case .stagingSetup:
+                    stage(.setup)
+                    return false
+                case .stagingMembership:
+                    stage(.membership)
+                    return false
+                case .admitted:
+                    return true
+                case .terminal:
+                    return false
+                }
             }
         }
 
@@ -113,18 +113,18 @@ public final class AggregateChangeStream<Item: AnyObject> {
         /// Ends the epoch and hands back the subscription for the caller to
         /// cancel after it leaves the aggregate gate (ADR-0214).
         func detach() -> AnyCancellable? {
-            lock.lock()
-            defer { lock.unlock() }
-            phase = .terminal
-            let current = subscription
-            subscription = nil
-            return current
+            return lock.withLock {
+                phase = .terminal
+                let current = subscription
+                subscription = nil
+                return current
+            }
         }
 
         var isActive: Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return phase == .admitted
+            return lock.withLock {
+                return phase == .admitted
+            }
         }
     }
 

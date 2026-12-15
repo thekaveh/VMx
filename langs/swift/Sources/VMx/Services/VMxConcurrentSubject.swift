@@ -82,18 +82,18 @@ final class VMxConcurrentSubject<Output, Failure: Error>: Subject {
     /// `false`, so the value is dropped for that entry, when it was cancelled
     /// or has no outstanding demand, as `PassthroughSubject` does.
     private func claimDemand(_ entry: Entry) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !entry.cancelled, entry.demand > .none else { return false }
-        if entry.demand != .unlimited { entry.demand -= 1 }
-        return true
+        return lock.withLock {
+            guard !entry.cancelled, entry.demand > .none else { return false }
+            if entry.demand != .unlimited { entry.demand -= 1 }
+            return true
+        }
     }
 
     /// Reads `cancelled` under `lock`; `removeSubscriber` sets it there.
     private func isLive(_ entry: Entry) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return !entry.cancelled
+        return lock.withLock {
+            return !entry.cancelled
+        }
     }
 
     /// Adds demand that a subscriber requested through its subscription.
