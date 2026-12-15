@@ -11,6 +11,7 @@ import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
 import { patchState } from "../builders/builderState.js";
 import { ComponentVMBase } from "../components/componentVMBase.js";
+import { requireChild } from "../components/requireChild.js";
 import { ViewModelType } from "../components/types.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
 import { PropertyChangedMessage } from "../messages/propertyChanged.js";
@@ -331,7 +332,7 @@ export abstract class HierarchicalVM<
   addChild(child: TVM): void {
     this.#rejectStructuralReentry();
     // Runtime guard: callers may pass null/undefined from untyped contexts.
-    if ((child as unknown) == null) throw new Error("child must not be null");
+    requireChild(child);
     this.#rejectIfDisposed();
     this.#attachChild(child, false);
   }
@@ -343,7 +344,7 @@ export abstract class HierarchicalVM<
   removeChild(child: TVM): void {
     this.#rejectStructuralReentry();
     // Runtime guard: callers may pass null/undefined from untyped contexts.
-    if ((child as unknown) == null) throw new Error("child must not be null");
+    requireChild(child);
     this.#rejectIfDisposed();
     const list = this.#requireChildren();
     const index = list.indexOf(child);
@@ -371,7 +372,7 @@ export abstract class HierarchicalVM<
   reparentChild(child: TVM): void {
     this.#rejectStructuralReentry();
     // Runtime guard: callers may pass null/undefined from untyped contexts.
-    if ((child as unknown) == null) throw new Error("child must not be null");
+    requireChild(child);
     this.#rejectIfDisposed();
     this.#attachChild(child, true);
   }
