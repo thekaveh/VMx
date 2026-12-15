@@ -176,6 +176,11 @@ Swift implements every library conformance ID. The
 [`spec/HISTORY.md`](../../spec/HISTORY.md) for the release that added each
 group of IDs.
 
+Each test function that carries a conformance marker names every marked ID in
+title case without the hyphen, for example `testLife015…` for `LIFE-015`;
+`tools/check-conformance-coverage.py --require swift` enforces it. Run one ID's
+tests with `swift test --filter Life015` in this directory.
+
 Known Swift divergences:
 
 - A Swift setter cannot throw, so some operations trap on input that the
