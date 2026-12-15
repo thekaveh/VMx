@@ -25,7 +25,8 @@ import {
 } from "../components/membershipTransaction.js";
 import { disposeBestEffort } from "../components/disposal.js";
 import { disposeUnownedCandidates } from "../components/unownedCandidates.js";
-import { emittedIndex } from "../collections/emittedIndex.js";
+import { requireChild } from "../components/requireChild.js";
+import { emittedIndex, indexOutOfRange } from "../collections/emittedIndex.js";
 import {
   constructWalk,
   ContainerBatch,
@@ -331,24 +332,24 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
 
   at(index: number): VM {
     const item = this._children[index];
-    if (item === undefined) throw new RangeError(`Index ${String(index)} out of range`);
+    if (item === undefined) throw indexOutOfRange(index);
     return item;
   }
 
   add(item: VM): void {
-    if ((item as unknown) == null) throw new Error("child must not be null");
+    requireChild(item);
     this.#membership.begin();
     this.#attachAt(item, this._children.length);
   }
 
   insert(index: number, item: VM): void {
-    if ((item as unknown) == null) throw new Error("child must not be null");
+    requireChild(item);
     this.#membership.begin();
     // splice would silently normalize/clamp while the emitted newIndex
     // carried the raw argument (spec/21 §3.2); `length` appends.
     if (!Number.isInteger(index) || index < 0 || index > this._children.length) {
       this.#membership.end();
-      throw new RangeError(`Index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     this.#attachAt(item, emittedIndex(index));
   }
@@ -366,7 +367,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     let item: VM;
     try {
       if (!Number.isInteger(index) || index < 0 || index >= this._children.length) {
-        throw new RangeError(`Index ${String(index)} out of range`);
+        throw indexOutOfRange(index);
       }
       index = emittedIndex(index);
       item = this._children[index] as VM;
@@ -435,11 +436,11 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
 
   /** Replace the child at *index*. Emits a Remove followed by an Add (per spec). */
   setAt(index: number, value: VM): void {
-    if ((value as unknown) == null) throw new Error("child must not be null");
+    requireChild(value);
     this.#membership.begin();
     if (!Number.isInteger(index) || index < 0 || index >= this._children.length) {
       this.#membership.end();
-      throw new RangeError(`Index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     const slot = emittedIndex(index);
     const old = this._children[slot] as VM;
@@ -563,7 +564,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   /** Rejects an index outside the children; returns it with -0 as +0 (#769). */
   private _validateMoveIndex(index: number): number {
     if (!Number.isInteger(index) || index < 0 || index >= this._children.length) {
-      throw new RangeError(`Move index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     return emittedIndex(index);
   }
@@ -710,9 +711,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       if (disposeRefused) disposeUnownedCandidates(this, candidates);
     };
     try {
-      if (candidates.some((child) => (child as unknown) == null)) {
-        throw new Error("child must not be null");
-      }
+      for (const child of candidates) requireChild(child);
       if (new Set(candidates.map((child) => child._ownershipIdentity)).size !== candidates.length) {
         throw new Error(
           "Factory population contains a duplicate child identity (duplicate canonical child identity)",

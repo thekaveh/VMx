@@ -15,7 +15,7 @@ import type { Subscription } from "rxjs";
 import type { IMessageHub } from "../services/messageHub.js";
 import { CollectionChangedMessage } from "../messages/collectionChanged.js";
 import type { ObservableMembershipSource } from "./observableMembership.js";
-import { emittedIndex } from "./emittedIndex.js";
+import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
 import { resolveSpliceStart } from "./spliceStart.js";
 import { itemAt } from "./itemAt.js";
 
@@ -191,7 +191,7 @@ export class ServicedObservableCollection<T>
       index < 0 ||
       index >= this.#items.length
     ) {
-      throw new RangeError(`Index ${String(index)} out of bounds`);
+      throw indexOutOfRange(index);
     }
     return emittedIndex(index);
   }

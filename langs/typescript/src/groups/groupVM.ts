@@ -15,7 +15,8 @@ import {
   MembershipTransaction,
 } from "../components/membershipTransaction.js";
 import { disposeBestEffort } from "../components/disposal.js";
-import { emittedIndex } from "../collections/emittedIndex.js";
+import { requireChild } from "../components/requireChild.js";
+import { emittedIndex, indexOutOfRange } from "../collections/emittedIndex.js";
 import {
   constructWalk,
   ContainerBatch,
@@ -159,24 +160,24 @@ export class GroupVM<VM extends ComponentVMBase>
 
   at(index: number): VM {
     const item = this._children[index];
-    if (item === undefined) throw new RangeError(`Index ${String(index)} out of range`);
+    if (item === undefined) throw indexOutOfRange(index);
     return item;
   }
 
   add(item: VM): void {
-    if ((item as unknown) == null) throw new Error("child must not be null");
+    requireChild(item);
     this.#membership.begin();
     this.#attachAt(item, this._children.length);
   }
 
   insert(index: number, item: VM): void {
-    if ((item as unknown) == null) throw new Error("child must not be null");
+    requireChild(item);
     this.#membership.begin();
     // splice would silently normalize/clamp while the emitted newIndex
     // carried the raw argument (spec/21 §3.2); `length` appends.
     if (!Number.isInteger(index) || index < 0 || index > this._children.length) {
       this.#membership.end();
-      throw new RangeError(`Index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     this.#attachAt(item, emittedIndex(index));
   }
@@ -194,7 +195,7 @@ export class GroupVM<VM extends ComponentVMBase>
     const item = Number.isInteger(index) ? this._children[index] : undefined;
     if (item === undefined) {
       this.#membership.end(false);
-      throw new RangeError(`Index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     index = emittedIndex(index);
     this._children.splice(index, 1);
@@ -209,12 +210,12 @@ export class GroupVM<VM extends ComponentVMBase>
 
   /** Replace the child at *index*. Emits a Remove followed by an Add (per spec). */
   setAt(index: number, value: VM): void {
-    if ((value as unknown) == null) throw new Error("child must not be null");
+    requireChild(value);
     this.#membership.begin();
     const old = Number.isInteger(index) ? this._children[index] : undefined;
     if (old === undefined) {
       this.#membership.end();
-      throw new RangeError(`Index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     const slot = emittedIndex(index);
     const commitError = attachChild(this.#membership, value, {
@@ -379,7 +380,7 @@ export class GroupVM<VM extends ComponentVMBase>
   /** Rejects an index outside the children; returns it with -0 as +0 (#769). */
   private _validateMoveIndex(index: number): number {
     if (!Number.isInteger(index) || index < 0 || index >= this._children.length) {
-      throw new RangeError(`Move index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     return emittedIndex(index);
   }

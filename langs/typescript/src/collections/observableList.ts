@@ -23,7 +23,7 @@
 import { Observable, Subject } from "rxjs";
 
 import { type CollectionChangedEvent, makeCollectionChangedEvent } from "./collectionChangedEvent.js";
-import { emittedIndex } from "./emittedIndex.js";
+import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
 import { itemAt } from "./itemAt.js";
 
 // ── Payload shapes ────────────────────────────────────────────────────────────
@@ -132,13 +132,13 @@ export class ObservableList<T> {
 
   /**
    * Insert an item at the given index (`length` appends).
-   * Throws RangeError if index is out of bounds — `splice` would otherwise
+   * Throws RangeError if index is out of range — `splice` would otherwise
    * silently normalize/clamp while the emitted payload carried the raw index.
    */
   insert(index: number, item: T): void {
     index = this.#integralIndex(index);
     if (index < 0 || index > this.#items.length) {
-      throw new RangeError(`Index ${String(index)} out of bounds`);
+      throw indexOutOfRange(index);
     }
     this.#items.splice(index, 0, item);
     this.#onAdded(item, index);
@@ -156,12 +156,12 @@ export class ObservableList<T> {
 
   /**
    * Remove the item at *index*.
-   * Throws RangeError if index is out of bounds.
+   * Throws RangeError if index is out of range.
    */
   removeAt(index: number): void {
     index = this.#integralIndex(index);
     if (index < 0 || index >= this.#items.length) {
-      throw new RangeError(`Index ${String(index)} out of bounds`);
+      throw indexOutOfRange(index);
     }
     const item = this.#itemAt(index);
     this.#items.splice(index, 1);
@@ -182,12 +182,12 @@ export class ObservableList<T> {
 
   /**
    * Replace the item at *index* with *newItem*.
-   * Throws RangeError if index is out of bounds.
+   * Throws RangeError if index is out of range.
    */
   replace(index: number, newItem: T): void {
     index = this.#integralIndex(index);
     if (index < 0 || index >= this.#items.length) {
-      throw new RangeError(`Index ${String(index)} out of bounds`);
+      throw indexOutOfRange(index);
     }
     const oldItem = this.#itemAt(index);
     this.#items[index] = newItem;
@@ -275,7 +275,7 @@ export class ObservableList<T> {
   #itemAt(index: number): T {
     const item = this.#items[index];
     if (item === undefined && (index < 0 || index >= this.#items.length)) {
-      throw new RangeError(`Index ${String(index)} out of bounds`);
+      throw indexOutOfRange(index);
     }
     return item as T;
   }
