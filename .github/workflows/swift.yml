@@ -16,6 +16,7 @@ on:
       - "spec/**"
       - "tools/check-swift-package-sync.py"
       - "tools/check-swift-subscript-chains.py"
+      - "tools/check-swift-forwarding-overrides.py"
       - "starters/swift-package/**"
       - "tools/swift-test-watchdog.py"
       - ".github/workflows/swift.yml"
@@ -73,6 +74,10 @@ jobs:
         # (#1462, CONTRIBUTING.md). The check is textual and covers every
         # Swift file of the repository's packages.
         run: python3 tools/check-swift-subscript-chains.py
+      - name: Check forwarding decorator overrides
+        # Each Swift base view-model member is overridden by the forwarding
+        # decorators or listed in the reviewed ALLOWLIST (#1933).
+        run: python3 tools/check-swift-forwarding-overrides.py
       - name: Build root package
         run: swift build -c release
       - name: Enforce strict concurrency boundaries
