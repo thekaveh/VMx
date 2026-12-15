@@ -18,6 +18,7 @@ import pytest
 from reactivex.scheduler import ImmediateScheduler
 
 from tests.liveness import HANG_GUARD, join_thread, wait_event
+from tests.schedulers import QueueScheduler
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder
@@ -29,36 +30,16 @@ from vmx.services.message_hub import MessageHub
 S = ConstructionStatus
 
 
-class _QueueScheduler:
-    """Queues work so a test decides when each item runs."""
-
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-        self._lock = threading.Lock()
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        with self._lock:
-            self.actions.append(action)
-
-    def run_all(self) -> None:
-        while True:
-            with self._lock:
-                if not self.actions:
-                    return
-                action = self.actions.pop(0)
-            action(self, None)
-
-
 def _immediate() -> RxDispatcher:
     return RxDispatcher(ImmediateScheduler(), ImmediateScheduler())
 
 
-def _queued(*, foreground: bool = False) -> tuple[_QueueScheduler, _QueueScheduler, RxDispatcher]:
-    fg = _QueueScheduler()
-    bg = _QueueScheduler()
+def _queued(*, foreground: bool = False) -> tuple[QueueScheduler, QueueScheduler, RxDispatcher]:
+    fg = QueueScheduler()
+    bg = QueueScheduler()
     dispatcher = RxDispatcher(
-        fg if foreground else ImmediateScheduler(),  # type: ignore[arg-type]
-        bg,  # type: ignore[arg-type]
+        fg if foreground else ImmediateScheduler(),
+        bg,
     )
     return fg, bg, dispatcher
 

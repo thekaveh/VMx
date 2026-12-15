@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from tests.liveness import HANG_GUARD, join_thread, wait_event
+from tests.schedulers import QueueScheduler
 from vmx.components._late_child_starts import _LateChildStage
 from vmx.components.base import _ComponentVMBase
 from vmx.components.builders import ComponentVMBuilder
@@ -33,34 +34,10 @@ from vmx.services.message_hub import MessageHub
 S = ConstructionStatus
 
 
-class _Queue:
-    """Queues scheduled work until the test runs it."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._actions: list[Any] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        with self._lock:
-            self._actions.append(action)
-
-    def run_one(self) -> bool:
-        with self._lock:
-            if not self._actions:
-                return False
-            action = self._actions.pop(0)
-        action(self, None)
-        return True
-
-    def run_all(self) -> None:
-        while self.run_one():
-            pass
-
-
 @dataclass
 class _Harness:
-    fg: _Queue
-    bg: _Queue
+    fg: QueueScheduler
+    bg: QueueScheduler
     hub: MessageHub
     dispatcher: RxDispatcher
     root: Any
@@ -72,8 +49,8 @@ class _Harness:
 
 
 def _create(kind: str, select: Callable[[_Harness], None] | None = None) -> _Harness:
-    fg, bg = _Queue(), _Queue()
-    dispatcher = RxDispatcher(fg, bg)  # type: ignore[arg-type]
+    fg, bg = QueueScheduler(), QueueScheduler()
+    dispatcher = RxDispatcher(fg, bg)
     hub: MessageHub = MessageHub()
     anchor = ComponentVMBuilder().name("anchor").services(hub, dispatcher).background(True).build()
     holder: list[_Harness] = []
@@ -323,8 +300,8 @@ def test_lifecycle_predicates_are_false_while_the_commit_is_unpublished(kind: st
 @pytest.mark.parametrize("kind", ["component", "composite", "group"])
 def test_a_constructed_subscriber_sees_a_completed_construct(kind: str) -> None:
     hub: MessageHub = MessageHub()
-    fg, bg = _Queue(), _Queue()
-    dispatcher = RxDispatcher(fg, bg)  # type: ignore[arg-type]
+    fg, bg = QueueScheduler(), QueueScheduler()
+    dispatcher = RxDispatcher(fg, bg)
 
     def member() -> ComponentVM:
         return ComponentVMBuilder().name("member").services(hub, dispatcher).build()
