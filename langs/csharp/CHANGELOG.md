@@ -398,6 +398,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 - A cancelled `DialogServiceModalExtensions.Present` dismisses the modal with its cancellation result (ADR-0312, #1841).
 
+- Internal: `ComponentVMBase` keeps its five test-only lifecycle probes in one lazily created holder, null until a test sets one, instead of five fields on every instance. The test-only members keep their names and behavior (#1934).
+
 ### Deprecated
 
 - `DerivedProperty.FromMany`: use `FromSources` (ADR-0327, #1586).

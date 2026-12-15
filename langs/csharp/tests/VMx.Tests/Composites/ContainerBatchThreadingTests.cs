@@ -146,7 +146,7 @@ public class ContainerBatchThreadingTests
         var handle = batch.Enter();
         using var closed = new ManualResetEventSlim();
         Thread? closer = null;
-        batch.RaiseProbe = () =>
+        batch.BeforeMarkDirtyForTesting = () =>
         {
             closer = new Thread(() =>
             {
@@ -158,7 +158,7 @@ public class ContainerBatchThreadingTests
         };
 
         batch.Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, "a", 0));
-        batch.RaiseProbe = null;
+        batch.BeforeMarkDirtyForTesting = null;
         closer!.Join();
 
         lock (delivered) delivered.Should().Equal(NotifyCollectionChangedAction.Reset);
