@@ -265,6 +265,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Every index refusal of the collections and containers now reads `Index N out of range`. The six `ObservableList`, `ServicedObservableCollection` and `KeyedServicedObservableCollection` guards said `out of bounds`, and the two `move` guards said `Move index N out of range`. The error type stays `RangeError` (#1892).
+
 - `isPropertyChanged`, `isCollectionChanged` and `isConstructionStatusChanged` also match a message from a second copy of the package by its exact own fields; `whenPropertyChanged`, `propertyValueChangedMessagesFor`, the testing recorders and the DevTools classifier classify through them (ADR-0342, #1666).
 
 - Container membership checks use an identity index (#2503).
