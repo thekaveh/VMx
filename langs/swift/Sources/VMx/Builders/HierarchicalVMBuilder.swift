@@ -35,10 +35,7 @@ public struct HierarchicalVMBuilder<TModel, TVM: AnyObject> {
 
     private var _model: ModelBox?
     private var _childrenFactory: ((TVM) -> [TVM])?
-    private var _hub: MessageHubProtocol?
-    private var _dispatcher: Dispatcher?
-    private var _name: String = ""
-    private var _hint: String = ""
+    private var core = VMBuilderCore()
     private var _eagerChildren: Bool = false
     private var _vmFactory: ((TModel, @escaping (TVM) -> [TVM], MessageHubProtocol, Dispatcher, String, String, Bool) -> TVM)?
 
@@ -70,18 +67,18 @@ public struct HierarchicalVMBuilder<TModel, TVM: AnyObject> {
     public func services(
         hub: MessageHubProtocol, dispatcher: Dispatcher
     ) -> HierarchicalVMBuilder<TModel, TVM> {
-        var c = self; c._hub = hub; c._dispatcher = dispatcher; return c
+        var c = self; c.core.hub = hub; c.core.dispatcher = dispatcher; return c
     }
 
     /// Set the optional node name (default: `""` → resolved by
     /// `HierarchicalVM.init` to `String(describing: TVM.self)`).
     public func name(_ value: String) -> HierarchicalVMBuilder<TModel, TVM> {
-        var c = self; c._name = value; return c
+        var c = self; c.core.name = value; return c
     }
 
     /// Set the optional hint string (default: `""`).
     public func hint(_ value: String) -> HierarchicalVMBuilder<TModel, TVM> {
-        var c = self; c._hint = value; return c
+        var c = self; c.core.hint = value; return c
     }
 
     /// Set whether the built node materializes and constructs its children at
@@ -142,9 +139,7 @@ public struct HierarchicalVMBuilder<TModel, TVM: AnyObject> {
         guard let childrenFactory = _childrenFactory else {
             throw BuilderValidationError(missingField: "childrenFactory")
         }
-        guard let hub = _hub, let dispatcher = _dispatcher else {
-            throw BuilderValidationError(missingField: "services")
-        }
+        let (hub, dispatcher) = try core.requireServices()
         guard let vmFactory = _vmFactory else {
             throw BuilderValidationError(missingField: "vmFactory")
         }
@@ -153,8 +148,8 @@ public struct HierarchicalVMBuilder<TModel, TVM: AnyObject> {
             childrenFactory,
             hub,
             dispatcher,
-            _name,
-            _hint,
+            core.name ?? "",
+            core.hint,
             _eagerChildren
         )
     }

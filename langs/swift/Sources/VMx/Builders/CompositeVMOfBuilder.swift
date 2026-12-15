@@ -8,10 +8,7 @@
 import Foundation
 
 public struct CompositeVMOfBuilder<Model, VM: ComponentVMBase> {
-    private var _name: String?
-    private var _hint: String = ""
-    private var _hub: MessageHubProtocol?
-    private var _dispatcher: Dispatcher?
+    private var core = VMBuilderCore()
     private var _childrenModels: (() -> [Model])?
     private var _childModelToChildViewModel: ((Model) -> VM)?
     private var _onConstruct: (() throws -> Void)?
@@ -25,15 +22,15 @@ public struct CompositeVMOfBuilder<Model, VM: ComponentVMBase> {
     public init() {}
 
     public func name(_ value: String) -> CompositeVMOfBuilder<Model, VM> {
-        var c = self; c._name = value; return c
+        var c = self; c.core.name = value; return c
     }
     public func hint(_ value: String) -> CompositeVMOfBuilder<Model, VM> {
-        var c = self; c._hint = value; return c
+        var c = self; c.core.hint = value; return c
     }
     public func services(
         hub: MessageHubProtocol, dispatcher: Dispatcher
     ) -> CompositeVMOfBuilder<Model, VM> {
-        var c = self; c._hub = hub; c._dispatcher = dispatcher; return c
+        var c = self; c.core.hub = hub; c.core.dispatcher = dispatcher; return c
     }
     public func childrenModels(
         _ factory: @escaping () -> [Model]
@@ -88,12 +85,8 @@ public struct CompositeVMOfBuilder<Model, VM: ComponentVMBase> {
     }
 
     public func build() throws -> CompositeVMOf<Model, VM> {
-        guard let name = _name else {
-            throw BuilderValidationError(missingField: "name")
-        }
-        guard let hub = _hub, let dispatcher = _dispatcher else {
-            throw BuilderValidationError(missingField: "services")
-        }
+        let name = try core.requireName()
+        let (hub, dispatcher) = try core.requireServices()
         guard let childrenModels = _childrenModels else {
             throw BuilderValidationError(missingField: "childrenModels")
         }
@@ -101,7 +94,7 @@ public struct CompositeVMOfBuilder<Model, VM: ComponentVMBase> {
             throw BuilderValidationError(missingField: "childModelToChildViewModel")
         }
         return CompositeVMOf<Model, VM>(
-            name: name, hint: _hint,
+            name: name, hint: core.hint,
             hub: hub, dispatcher: dispatcher,
             childrenModels: childrenModels,
             childModelToChildViewModel: childModelToChildViewModel,

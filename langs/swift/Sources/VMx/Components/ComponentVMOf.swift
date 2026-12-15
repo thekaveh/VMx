@@ -188,7 +188,11 @@ open class ComponentVMOf<Model>: ComponentVMBase {
         ComponentVMOfBuilder<Model>()
     }
 
-    public static func create(_ options: ComponentVMOfOptions<Model>) throws -> ComponentVMOf<Model> {
+    /// The builder that `create(_:)` configures from `options`. Each
+    /// `create(_:)` overload calls its own `build()` on the result.
+    static func _configuredBuilder(
+        _ options: ComponentVMOfOptions<Model>
+    ) -> ComponentVMOfBuilder<Model> {
         var b = ComponentVMOf<Model>.builder()
             .hint(options.hint)
             .model(options.model)
@@ -201,7 +205,11 @@ open class ComponentVMOf<Model>: ComponentVMBase {
         if let onModelChanged = options.onModelChanged { b = b.onModelChanged(onModelChanged) }
         if let onConstruct = options.onConstruct { b = b.onConstruct(onConstruct) }
         if let onDestruct = options.onDestruct { b = b.onDestruct(onDestruct) }
-        return try b.build()
+        return b
+    }
+
+    public static func create(_ options: ComponentVMOfOptions<Model>) throws -> ComponentVMOf<Model> {
+        try ComponentVMOf<Model>._configuredBuilder(options).build()
     }
 }
 
@@ -214,18 +222,6 @@ open class ComponentVMOf<Model>: ComponentVMBase {
 
 extension ComponentVMOf where Model: Equatable {
     public static func create(_ options: ComponentVMOfOptions<Model>) throws -> ComponentVMOf<Model> {
-        var b = ComponentVMOf<Model>.builder()
-            .hint(options.hint)
-            .model(options.model)
-            .background(options.background)
-        if let name = options.name { b = b.name(name) }
-        if let hub = options.hub { b = b._optionHub(hub) }
-        if let dispatcher = options.dispatcher { b = b._optionDispatcher(dispatcher) }
-        if let modeledHinter = options.modeledHinter { b = b.modeledHinter(modeledHinter) }
-        if let modelEquals = options.modelEquals { b = b.modelEquals(modelEquals) }
-        if let onModelChanged = options.onModelChanged { b = b.onModelChanged(onModelChanged) }
-        if let onConstruct = options.onConstruct { b = b.onConstruct(onConstruct) }
-        if let onDestruct = options.onDestruct { b = b.onDestruct(onDestruct) }
-        return try b.build()
+        try ComponentVMOf<Model>._configuredBuilder(options).build()
     }
 }
