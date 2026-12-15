@@ -438,6 +438,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
   already open when the batch closes, the `Reset` waits for that transaction to end.
   A structural call from another thread during these publications now fails at once.
 
+- A batch that closes while another thread ends a `CompositeVM` or `GroupVM` membership transaction delivers its `Reset` before the transaction is released (ADR-0266, #2735). The end step checks for the deferred `Reset` and releases the transaction under one lock. Before, a `Reset` that closed between the check and the release was lost until a later change.
+
 - `TokenPagedComposition`: a load or refresh whose auto-construct fails throws the
   construct failure and destructs the items it constructed, in reverse order
   (spec/21 §6.2, ADR-0261, #1907, `COL-075`). A failed compensation throws an

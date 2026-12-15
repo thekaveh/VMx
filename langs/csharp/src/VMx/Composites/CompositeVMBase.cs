@@ -31,10 +31,6 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
 
     // ── Children backing store ────────────────────────────────────────────────
     private readonly List<VM> _children = new();
-    // Membership index (#2503): one entry per child, keyed by its ownership
-    // identity. Written only with _children, under _membershipGate.
-    private readonly Dictionary<IComponentVM, VM> _memberIndex =
-        new(ComponentVMBase.ChildReferenceComparer.Instance);
 
     // ── Current selection ─────────────────────────────────────────────────────
     private VM? _current;
@@ -44,17 +40,11 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
 
     // Collects the children population started constructing (see OnConstruct).
     private HashSet<IComponentVM>? _populationJoined;
-    private int _disposeRequested;
-    private bool _disposeDeferred;
-    // A batch close's Reset that found the transaction open (ADR-0266).
-    private bool _batchResetPending;
     private int _activeCurrentPublications;
     // The threads that publish a current change under the lease above. A
     // Dispose from one of them defers to the lease: waiting there for another
     // thread's transaction could deadlock the selection (spec/06 §3.2, #1064).
     private readonly List<int> _currentPublicationThreads = new();
-    private bool _membershipTransactionActive;
-    private int _membershipTransactionOwnerThreadId;
     // The child an in-flight Add, Insert or replacement attached and has not
     // admitted yet; its rollback may still remove it (#1064). Such a child is
     // not a member for selection (spec/06 §4.3 rule 2, ADR-0173).
@@ -68,6 +58,9 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     // rule 4, ADR-0173). Cleared at the commit and when the transaction ends.
     private bool _transactionStaged;
     private readonly object _membershipGate = new();
+    // The membership transaction, the deferred batch Reset and the member index,
+    // shared with GroupVM (MembershipTransaction).
+    private readonly MembershipTransaction<CompositeVMBase<VM>, VM> _membership;
     // Start records of the children an auto-construct add attaches while
     // Constructing; the construct walk waits on them (spec/06 §5.1).
     private readonly LateChildStarts _lateStarts = new();
@@ -78,7 +71,17 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// <summary>Whether a thread holds this container's membership transaction.</summary>
     internal bool MembershipTransactionActiveForTesting
     {
-        get { lock (_membershipGate) return _membershipTransactionActive; }
+        get { lock (_membershipGate) return _membership.ActiveLocked; }
+    }
+
+    /// <summary>
+    /// Test-only seam: runs in EndMembershipTransaction before each locked step
+    /// that can release the transaction. Production code never sets it.
+    /// </summary>
+    internal Action? EndTransactionProbeForTesting
+    {
+        get => _membership.EndTransactionProbeForTesting;
+        set => _membership.EndTransactionProbeForTesting = value;
     }
 
     // ── INotifyCollectionChanged ──────────────────────────────────────────────
@@ -143,22 +146,22 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
             transfer = ComponentOwnership.BeginTransfer(value, this);
             lock (_membershipGate)
             {
-                EnsureTransactionCanContinueLocked();
+                _membership.EnsureTransactionCanContinueLocked();
                 // old keeps this composite as its parent until the commit,
                 // which frees it and clears Current in one locked section.
                 // No other container can adopt it while it is still
                 // current here (COMP-006), and a rollback can always put
                 // it back (#1219).
                 old = _children[index];
-                IndexAdd(value);
-                IndexRemove(old);
+                _membership.IndexAdd(value);
+                _membership.IndexRemove(old);
                 _children[index] = value;
                 value.SetParent(this);
                 StageAdmissionLocked(value);
-                record = AttachLateStartLocked(value);
+                record = _membership.AttachLateStartLocked(value);
             }
-            AutoConstructAttached(value, record);
-            lock (_membershipGate) EnsureTransactionCanContinueLocked();
+            _membership.AutoConstructAttached(value, record);
+            lock (_membershipGate) _membership.EnsureTransactionCanContinueLocked();
             admissionComplete = true;
             ComponentOwnership.CommitThenPublish(transfer, () =>
             {
@@ -180,19 +183,19 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
             var rollbackFailures = new List<Exception>();
             lock (_membershipGate)
             {
-                if (old is not null && IsIndexedMemberLocked(value))
+                if (old is not null && _membership.IsIndexedMemberLocked(value))
                 {
                     var actualIndex = _children.FindIndex(
                         child => ReferenceEquals(child, value));
-                    IndexAdd(old);
-                    IndexRemove(value);
+                    _membership.IndexAdd(old);
+                    _membership.IndexRemove(value);
                     _children[actualIndex] = old;
                     value.SetParent(null);
                 }
                 _pendingAdmission = null;
                 _lateStarts.Remove(value, record);
             }
-            ContainerMembership.Compensate(value, originalStatus, rollbackFailures);
+            _membership.CompensateAttempt(value, originalStatus, rollbackFailures);
             try { transfer?.Rollback(); }
             catch (Exception error) { rollbackFailures.Add(error); }
             if (rollbackFailures.Count > 0)
@@ -249,12 +252,17 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
         ChildOrder destructOrder)
         : base(name, hint, hub, dispatcher, onConstruct, onDestruct)
     {
-        _batch = new ContainerBatch(DeliverCollectionChanged, DeliverBatchReset);
         _asyncSelection = asyncSelection;
         _autoConstructOnAdd = autoConstructOnAdd;
         _destructOrder = destructOrder;
         _currentSelector = currentSelector;
         _onCurrentChanged = onCurrentChanged;
+        _membership = new MembershipTransaction<CompositeVMBase<VM>, VM>(
+            this, _membershipGate, _children, _lateStarts, autoConstructOnAdd,
+            () => IsDisposed(), DeliverCollectionChanged, RaiseCollectionChanged,
+            onRelease: () => _transactionStaged = false,
+            canRunDeferredDispose: () => _activeCurrentPublications == 0);
+        _batch = new ContainerBatch(DeliverCollectionChanged, _membership.DeliverBatchReset);
     }
 
     /// <summary>
@@ -342,7 +350,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     {
         var identity = vm.GetOwnershipIdentity();
         lock (_membershipGate)
-            return HasIdentityLocked(identity);
+            return _membership.HasIdentityLocked(identity);
     }
 
     ParentTransferToken IParentCompositeVM.DetachForTransfer(IComponentVM vm)
@@ -352,14 +360,11 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
         bool wasCurrent;
         lock (_membershipGate)
         {
-            BeginMembershipTransactionLocked();
+            _membership.BeginMembershipTransactionLocked();
             index = _children.FindIndex(candidate => ReferenceEquals(candidate, vm));
             if (index < 0 || vm is not VM typed)
             {
-                _membershipTransactionActive = false;
-                _membershipTransactionOwnerThreadId = 0;
-                WaitForGraph.Shared.Release(_membershipGate);
-                Monitor.PulseAll(_membershipGate);
+                _membership.ReleaseMembershipTransactionLocked();
                 // No link was written, so this close queues nothing (ADR-0242).
                 SelectionInputScope.Leave();
                 throw new InvalidOperationException("The recorded parent does not contain the child identity.");
@@ -367,7 +372,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
             child = typed;
             wasCurrent = ReferenceEquals(_current, child);
             _children.RemoveAt(index);
-            IndexRemove(child);
+            _membership.IndexRemove(child);
             // The detach is staged until the transfer commits or rolls back
             // (spec/06 §4.3 rule 4).
             _transactionStaged = true;
@@ -397,12 +402,12 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                 {
                     lock (_membershipGate)
                     {
-                        if (_disposeRequested != 0)
+                        if (_membership.DisposeRequested)
                         {
                             child.SetParent(null);
                             return;
                         }
-                        IndexAdd(child);
+                        _membership.IndexAdd(child);
                         _children.Insert(Math.Min(index, _children.Count), child);
                         child.SetParent(this);
                     }
@@ -471,83 +476,23 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     // ── IList<VM>: mutation ───────────────────────────────────────────────────
 
     /// <inheritdoc/>
-    public void Add(VM item)
+    public void Add(VM item) => Attach(item, () =>
     {
-        // The start record ends after the transaction (ADR-0218 rule 4).
-        LateChildStarts.Record? record = null;
-        try { AddItem(item, ref record); }
-        finally { LateChildStarts.Finish(record); }
-    }
+        _membership.IndexAdd(item);
+        _children.Add(item);
+        item.SetParent(this);
+        return _children.Count - 1;
+    });
 
-    private void AddItem(VM item, ref LateChildStarts.Record? record)
-    {
-        ThrowHelper.ThrowIfNull(item, nameof(item));
-        BeginMembershipTransaction();
-        ParentTransferToken? transfer = null;
-        var attached = false;
-        var originalStatus = item.Status;
-        int idx;
-        try
-        {
-            transfer = ComponentOwnership.BeginTransfer(item, this);
-            lock (_membershipGate)
-            {
-                EnsureTransactionCanContinueLocked();
-                IndexAdd(item);
-                _children.Add(item);
-                item.SetParent(this);
-                idx = _children.Count - 1;
-                attached = true;
-                StageAdmissionLocked(item);
-                record = AttachLateStartLocked(item);
-            }
-            AutoConstructAttached(item, record);
-            lock (_membershipGate) EnsureTransactionCanContinueLocked();
-        }
-        catch (Exception originalError)
-        {
-            var rollbackFailures = new List<Exception>();
-            lock (_membershipGate)
-            {
-                var attachedIndex = attached
-                    ? _children.FindIndex(child => ReferenceEquals(child, item))
-                    : -1;
-                if (attachedIndex >= 0)
-                {
-                    _children.RemoveAt(attachedIndex);
-                    IndexRemove(item);
-                    item.SetParent(null);
-                }
-                _pendingAdmission = null;
-                _lateStarts.Remove(item, record);
-            }
-            ContainerMembership.Compensate(item, originalStatus, rollbackFailures);
-            try { transfer?.Rollback(); }
-            catch (Exception error) { rollbackFailures.Add(error); }
-            EndMembershipTransaction(propagateDisposeFailure: false);
-            if (rollbackFailures.Count > 0)
-                throw new AggregateException(
-                    "Container attachment failed and rollback could not restore lifecycle state.",
-                    new[] { originalError }.Concat(rollbackFailures));
-            throw;
-        }
-        try
-        {
-            ComponentOwnership.CommitThenPublish(transfer, () =>
-            {
-                // Admitted after the old parent's detach commit (COMP-006).
-                AdmitAfterTransferCommit();
-                RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
-                    NotifyCollectionChangedAction.Add, item, idx));
-            });
-        }
-        catch
-        {
-            EndMembershipTransaction(propagateDisposeFailure: false);
-            throw;
-        }
-        EndMembershipTransaction();
-    }
+    // The attach body of Add and Insert is shared with GroupVM (MembershipTransaction).
+    // The composite's admission steps are its callbacks.
+    private void Attach(VM item, Func<int> placeLocked) => _membership.Attach(
+        item,
+        placeLocked,
+        stageLocked: StageAdmissionLocked,
+        unstageLocked: () => _pendingAdmission = null,
+        admitAfterCommit: AdmitAfterTransferCommit,
+        failureMessage: "Container attachment failed and rollback could not restore lifecycle state.");
 
     /// <inheritdoc/>
     public bool Remove(VM item)
@@ -593,83 +538,15 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     }
 
     /// <inheritdoc/>
-    public void Insert(int index, VM item)
+    public void Insert(int index, VM item) => Attach(item, () =>
     {
-        // The start record ends after the transaction (ADR-0218 rule 4).
-        LateChildStarts.Record? record = null;
-        try { InsertItem(index, item, ref record); }
-        finally { LateChildStarts.Finish(record); }
-    }
-
-    private void InsertItem(int index, VM item, ref LateChildStarts.Record? record)
-    {
-        ThrowHelper.ThrowIfNull(item, nameof(item));
-        BeginMembershipTransaction();
-        ParentTransferToken? transfer = null;
-        var attached = false;
-        var originalStatus = item.Status;
-        try
-        {
-            transfer = ComponentOwnership.BeginTransfer(item, this);
-            lock (_membershipGate)
-            {
-                EnsureTransactionCanContinueLocked();
-                if (index < 0 || index > _children.Count)
-                    throw new ArgumentOutOfRangeException(nameof(index));
-                IndexAdd(item);
-                _children.Insert(index, item);
-                item.SetParent(this);
-                attached = true;
-                StageAdmissionLocked(item);
-                record = AttachLateStartLocked(item);
-            }
-            AutoConstructAttached(item, record);
-            lock (_membershipGate) EnsureTransactionCanContinueLocked();
-        }
-        catch (Exception originalError)
-        {
-            var rollbackFailures = new List<Exception>();
-            lock (_membershipGate)
-            {
-                var attachedIndex = attached
-                    ? _children.FindIndex(child => ReferenceEquals(child, item))
-                    : -1;
-                if (attachedIndex >= 0)
-                {
-                    _children.RemoveAt(attachedIndex);
-                    IndexRemove(item);
-                    item.SetParent(null);
-                }
-                _pendingAdmission = null;
-                _lateStarts.Remove(item, record);
-            }
-            ContainerMembership.Compensate(item, originalStatus, rollbackFailures);
-            try { transfer?.Rollback(); }
-            catch (Exception error) { rollbackFailures.Add(error); }
-            EndMembershipTransaction(propagateDisposeFailure: false);
-            if (rollbackFailures.Count > 0)
-                throw new AggregateException(
-                    "Container attachment failed and rollback could not restore lifecycle state.",
-                    new[] { originalError }.Concat(rollbackFailures));
-            throw;
-        }
-        try
-        {
-            ComponentOwnership.CommitThenPublish(transfer, () =>
-            {
-                // Admitted after the old parent's detach commit (COMP-006).
-                AdmitAfterTransferCommit();
-                RaiseCollectionChanged(new NotifyCollectionChangedEventArgs(
-                    NotifyCollectionChangedAction.Add, item, index));
-            });
-        }
-        catch
-        {
-            EndMembershipTransaction(propagateDisposeFailure: false);
-            throw;
-        }
-        EndMembershipTransaction();
-    }
+        if (index < 0 || index > _children.Count)
+            throw new ArgumentOutOfRangeException(nameof(index));
+        _membership.IndexAdd(item);
+        _children.Insert(index, item);
+        item.SetParent(this);
+        return index;
+    });
 
     /// <inheritdoc/>
     public void Move(int fromIndex, int toIndex)
@@ -767,7 +644,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                         if (ReferenceEquals(child.GetParent(), this))
                             child.SetParent(null);
                     _children.Clear();
-                    IndexClear();
+                    _membership.IndexClear();
                 }
                 if (previous is not null)
                     previousFlagChanged = previous.CommitIsCurrent(false);
@@ -820,58 +697,8 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// </summary>
     private bool CanPublishCollectionChange()
     {
-        lock (_membershipGate) return CanPublishCollectionChangeLocked();
+        lock (_membershipGate) return _membership.CanPublishLocked();
     }
-
-    private bool CanPublishCollectionChangeLocked() => !DisposalPendingLocked() && !IsDisposed();
-
-    /// <summary>
-    /// Delivers the outermost batch close's <c>Reset</c> while the membership
-    /// transaction is held through its publication (spec/06 §4.1, ADR-0266). With a
-    /// transaction already open, the <c>Reset</c> waits: that transaction delivers
-    /// it before it ends. A composite whose disposal is requested or deferred
-    /// delivers nothing.
-    /// </summary>
-    private void DeliverBatchReset(NotifyCollectionChangedEventArgs args)
-    {
-        lock (_membershipGate)
-        {
-            if (!CanPublishCollectionChangeLocked()) return;
-            if (_membershipTransactionActive)
-            {
-                _batchResetPending = true;
-                return;
-            }
-            BeginMembershipTransactionLocked();
-        }
-        try { DeliverCollectionChanged(args); }
-        catch
-        {
-            EndMembershipTransaction(propagateDisposeFailure: false);
-            throw;
-        }
-        EndMembershipTransaction();
-    }
-
-    /// <summary>Takes a deferred batch <c>Reset</c>; false when none remains to deliver.</summary>
-    private bool TakeDeferredBatchReset()
-    {
-        lock (_membershipGate)
-        {
-            if (!_batchResetPending) return false;
-            _batchResetPending = false;
-            return CanPublishCollectionChangeLocked();
-        }
-    }
-
-    private LateChildStarts.Record? AttachLateStartLocked(VM item)
-        => ContainerMembership.AttachLateStartLocked(this, _lateStarts, _autoConstructOnAdd, item);
-
-    private void AutoConstructAttached(VM item, LateChildStarts.Record? record)
-        => ContainerMembership.AutoConstructAttached(this, _lateStarts, _autoConstructOnAdd, item, record);
-
-    private void MaybeAutoConstruct(VM item)
-        => ContainerMembership.MaybeAutoConstruct(this, _autoConstructOnAdd, item);
 
     private void ValidateMoveIndex(int index, string parameterName)
     {
@@ -958,7 +785,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// <summary>Whether <paramref name="child"/> is a member now (the construct walk's check).</summary>
     private bool IsMember(IComponentVM child)
     {
-        lock (_membershipGate) return IsIndexedMemberLocked(child);
+        lock (_membershipGate) return _membership.IsIndexedMemberLocked(child);
     }
 
     /// <summary>Constructs all current children sequentially.</summary>
@@ -1025,10 +852,10 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
             }
             lock (_membershipGate)
             {
-                EnsureTransactionCanContinueLocked();
+                _membership.EnsureTransactionCanContinueLocked();
                 foreach (var child in candidates)
                 {
-                    IndexAdd(child);
+                    _membership.IndexAdd(child);
                     _children.Add(child);
                     child.SetParent(this);
                 }
@@ -1050,9 +877,9 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                         _populationJoined?.Add(child);
                 }
                 else
-                    MaybeAutoConstruct(child);
+                    _membership.MaybeAutoConstruct(child);
             }
-            lock (_membershipGate) EnsureTransactionCanContinueLocked();
+            lock (_membershipGate) _membership.EnsureTransactionCanContinueLocked();
         }
         catch (Exception originalError)
         {
@@ -1067,14 +894,11 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
                     if (attached >= 0)
                     {
                         _children.RemoveAt(attached);
-                        IndexRemove(child);
+                        _membership.IndexRemove(child);
                     }
                 }
                 var originalStatus = originalStatuses[candidateIndex];
-                // Detached first: a deferred compensation destructs only a
-                // child with no parent (ADR-0218 rule 7).
-                if (ReferenceEquals(child.GetParent(), this)) child.SetParent(null);
-                ContainerMembership.Compensate(child, originalStatus, rollbackFailures);
+                _membership.CompensateAttempt(child, originalStatus, rollbackFailures, detachFromOwner: true);
             }
             // Every candidate is detached: none is left to select (spec/06 §4.3 rule 2).
             lock (_membershipGate) _stagedPopulation = null;
@@ -1145,19 +969,19 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
         VM[] snapshot;
         lock (_membershipGate)
         {
-            if (_disposeRequested != 0) return;
+            if (_membership.DisposeRequested) return;
             if (_currentPublicationThreads.Contains(Environment.CurrentManagedThreadId))
             {
-                _disposeDeferred = true;
+                _membership.DeferDisposeLocked();
                 return;
             }
-            if (!WaitForForeignTransactionLocked()) return;
-            if (_membershipTransactionActive || _activeCurrentPublications > 0)
+            if (!_membership.WaitForForeignTransactionLocked()) return;
+            if (_membership.ActiveLocked || _activeCurrentPublications > 0)
             {
-                _disposeDeferred = true;
+                _membership.DeferDisposeLocked();
                 return;
             }
-            _disposeRequested = 1;
+            _membership.RequestDisposeLocked();
             // Depth-first, in the configured destruct order (ADR-0161).
             snapshot = _children.ToArray().InDestructOrder(_destructOrder);
         }
@@ -1172,99 +996,10 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Composite;
 
-    private void EnsureChildAdmission()
-    {
-        if (Volatile.Read(ref _disposeRequested) != 0 || _disposeDeferred)
-            throw new ObjectDisposedException(GetType().Name,
-                "Cannot attach a child while the container is disposing.");
-        if (_membershipTransactionActive)
-            throw new InvalidOperationException(
-                "A container membership transaction is already in progress.");
-    }
+    private void BeginMembershipTransaction() => _membership.BeginMembershipTransaction();
 
-    /// <summary>
-    /// Waits, under <c>_membershipGate</c>, until no other thread holds this
-    /// container's membership transaction (ADR-0122). A wait that would close a
-    /// wait-for cycle records the disposal for the transaction owner instead,
-    /// which disposes this container when its transaction ends (#717). Returns
-    /// <c>false</c> when the caller has nothing left to do.
-    /// </summary>
-    private bool WaitForForeignTransactionLocked()
-    {
-        var caller = Environment.CurrentManagedThreadId;
-        var waits = WaitForGraph.Shared;
-        while (_membershipTransactionActive && _membershipTransactionOwnerThreadId != caller)
-        {
-            if (!waits.TryBeginWait(_membershipGate, caller))
-            {
-                _disposeDeferred = true;
-                return false;
-            }
-            try { Monitor.Wait(_membershipGate); }
-            finally { waits.EndWait(caller); }
-            if (_disposeRequested != 0) return false;
-        }
-        return true;
-    }
-
-    private void BeginMembershipTransactionLocked()
-    {
-        EnsureChildAdmission();
-        _membershipTransactionActive = true;
-        _membershipTransactionOwnerThreadId = Environment.CurrentManagedThreadId;
-        // Recorded so a group transfer or a disposal that waits for this
-        // transaction can see a wait-for cycle (#717).
-        WaitForGraph.Shared.Acquire(_membershipGate, _membershipTransactionOwnerThreadId);
-        // The transaction is a selection-input scope (ADR-0242). Its end closes it.
-        SelectionInputScope.Enter();
-    }
-
-    private void BeginMembershipTransaction()
-    {
-        lock (_membershipGate) BeginMembershipTransactionLocked();
-    }
-
-    private void EnsureTransactionCanContinueLocked()
-    {
-        if (_disposeRequested != 0 || _disposeDeferred)
-            throw new ObjectDisposedException(GetType().Name,
-                "Cannot attach a child while the container is disposing.");
-    }
-
-    private void EndMembershipTransaction(bool propagateDisposeFailure = true)
-    {
-        // A batch Reset that completed while this transaction was open is
-        // published before the transaction is released (ADR-0266).
-        ExceptionDispatchInfo? resetFailure = null;
-        while (TakeDeferredBatchReset())
-            FirstFailure.Capture(ref resetFailure,
-                () => DeliverCollectionChanged(new NotifyCollectionChangedEventArgs(
-                    NotifyCollectionChangedAction.Reset)));
-        bool dispose;
-        lock (_membershipGate)
-        {
-            _membershipTransactionActive = false;
-            _membershipTransactionOwnerThreadId = 0;
-            _transactionStaged = false;
-            WaitForGraph.Shared.Release(_membershipGate);
-            // The deferral stays set until Dispose admits it, so no transaction
-            // or selection starts between this release and Dispose (#1064).
-            dispose = _disposeDeferred && _activeCurrentPublications == 0;
-            Monitor.PulseAll(_membershipGate);
-        }
-        // Closes the scope after the gate is released: a queued Select and
-        // Deselect notification runs with no container lock held (ADR-0242).
-        try { SelectionInputScope.Leave(); }
-        finally
-        {
-            if (dispose)
-            {
-                try { Dispose(); }
-                catch when (!propagateDisposeFailure) { }
-            }
-        }
-        if (propagateDisposeFailure) resetFailure?.Throw();
-    }
+    private void EndMembershipTransaction(bool propagateDisposeFailure = true) =>
+        _membership.EndMembershipTransaction(propagateDisposeFailure);
 
     private void EndCurrentPublication(bool propagateDisposeFailure)
     {
@@ -1275,7 +1010,7 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
             _currentPublicationThreads.Remove(Environment.CurrentManagedThreadId);
             // The deferral stays set until Dispose admits it (#1064).
             dispose = _activeCurrentPublications == 0 &&
-                !_membershipTransactionActive && _disposeDeferred;
+                !_membership.ActiveLocked && _membership.DisposeDeferredLocked;
             Monitor.PulseAll(_membershipGate);
         }
         if (dispose)
@@ -1347,10 +1082,10 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
     }
 
     private bool DisposalPendingLocked()
-        => Volatile.Read(ref _disposeRequested) != 0 || _disposeDeferred;
+        => _membership.DisposalPendingLocked;
 
     /// <summary>Whether this composite's disposal started or ended.</summary>
-    private bool DisposalStarted() => Volatile.Read(ref _disposeRequested) != 0 || IsDisposed();
+    private bool DisposalStarted() => _membership.DisposeRequested || IsDisposed();
 
     /// <summary>
     /// Contained, not Disposed, and not staged by an add or population
@@ -1360,12 +1095,12 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
         => value.Status != ConstructionStatus.Disposed &&
             !ReferenceEquals(value, _pendingAdmission) &&
             (_stagedPopulation is not { } staged || !Array.Exists(staged, child => ReferenceEquals(child, value))) &&
-            IsIndexedMemberLocked(value);
+            _membership.IsIndexedMemberLocked(value);
 
     /// <summary>The caller owns this composite's uncommitted transaction (rule 4).</summary>
     private bool CallerOwnsUncommittedTransactionLocked()
-        => _transactionStaged && _membershipTransactionActive &&
-            _membershipTransactionOwnerThreadId == Environment.CurrentManagedThreadId;
+        => _transactionStaged && _membership.ActiveLocked &&
+            _membership.OwnerThreadIdLocked == Environment.CurrentManagedThreadId;
 
     /// <summary>
     /// The refusal of a selection of <paramref name="value"/>, or null
@@ -1588,41 +1323,11 @@ public abstract class CompositeVMBase<VM> : ComponentVMBase, ICompositeVM<VM>,
             return _children.FindIndex(candidate => ReferenceEquals(candidate, item));
     }
 
-    // ── Membership index (#2503) ──────────────────────────────────────────────
-    // Every write to _children calls one of these under _membershipGate, in the
-    // same locked section. An add indexes the child before the list changes, so
-    // a refused duplicate key leaves the list unchanged.
-
-    private void IndexAdd(VM child) => _memberIndex.Add(child.GetOwnershipIdentity(), child);
-
-    // Removes only this child's own entry, never another member's.
-    private void IndexRemove(VM child)
-    {
-        var identity = child.GetOwnershipIdentity();
-        if (_memberIndex.TryGetValue(identity, out var stored) && ReferenceEquals(stored, child))
-            _memberIndex.Remove(identity);
-    }
-
-    private void IndexClear() => _memberIndex.Clear();
-
-    // Whether a member has this ownership identity.
-    private bool HasIdentityLocked(IComponentVM? identity)
-        => identity is not null && _memberIndex.ContainsKey(identity);
-
-    // Whether this exact VM is a member: its identity finds the entry, and the
-    // entry is this VM (the reference check of the list scan it replaces).
-    private bool IsIndexedMemberLocked(IComponentVM? child)
-    {
-        if (child is null) return false;
-        var identity = child.GetOwnershipIdentity();
-        return _memberIndex.TryGetValue(identity, out var stored) && ReferenceEquals(stored, child);
-    }
-
     private (VM Item, bool WasCurrent) RemoveAtLocked(int index)
     {
         var item = _children[index];
         _children.RemoveAt(index);
-        IndexRemove(item);
+        _membership.IndexRemove(item);
         if (ReferenceEquals(item.GetParent(), this)) item.SetParent(null);
         var wasCurrent = ReferenceEquals(_current, item);
         if (wasCurrent) _current = null;
