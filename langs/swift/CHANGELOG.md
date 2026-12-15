@@ -433,6 +433,12 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 - Internal: the test-only seams compile only in debug builds (`#if DEBUG`), so a release build stores no seam state and takes no lock to read one (#1934).
 
+- Internal: `ComponentVMBase.swift` is split into the base class, container
+  ownership, the child walk, `ViewModelType` and `VMxConcurrentSubject`, and the
+  base class, the builders, `ChildOrder`, `CollectionChangedMessage` and the
+  aggregate child enumeration moved to the same areas as in the other flavors.
+  No public API or behavior changes (#1945).
+
 ### Deprecated
 
 - `FormVMBuilder.withDefaultServices()` is deprecated; `build()` already defaults the hub to `NullMessageHub.INSTANCE` (ADR-0327, #1586). 5.0.0 removes it.
