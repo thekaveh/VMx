@@ -72,59 +72,33 @@ private enum StableAsyncResourceState<Value> {
 
 private final class AsyncResourceOperation {
     let id: UInt64
-    private let lock = NSLock()
+    private let latch = OneShotLatch<Void>()
+    /// Read and written only inside latch bodies.
     private var task: Task<Void, Never>?
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var finished = false
 
     init(id: UInt64) {
         self.id = id
     }
 
     func install(_ task: Task<Void, Never>) {
-        lock.lock()
-        if finished {
-            lock.unlock()
+        if !latch.whilePending({ self.task = task }) {
             task.cancel()
-            return
         }
-        self.task = task
-        lock.unlock()
     }
 
     func cancel() {
-        lock.lock()
-        let task = self.task
-        lock.unlock()
-        task?.cancel()
+        var current: Task<Void, Never>?
+        _ = latch.whilePending { current = self.task }
+        current?.cancel()
         finish()
     }
 
     func wait() async {
-        await withCheckedContinuation { continuation in
-            lock.lock()
-            if finished {
-                lock.unlock()
-                continuation.resume()
-                return
-            }
-            waiters.append(continuation)
-            lock.unlock()
-        }
+        await latch.wait()
     }
 
     func finish() {
-        lock.lock()
-        guard !finished else {
-            lock.unlock()
-            return
-        }
-        finished = true
-        task = nil
-        let continuations = waiters
-        waiters.removeAll()
-        lock.unlock()
-        continuations.forEach { $0.resume() }
+        latch.resolve((), { self.task = nil })
     }
 }
 
