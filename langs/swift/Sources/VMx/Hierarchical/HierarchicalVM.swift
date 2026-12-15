@@ -545,36 +545,37 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         if isDisposedNode || root.isDisposedNode {
             return rejectAll(items, detail: "disposed")
         }
-        let parked = root.parkedAttachItems
-        root.parkedAttachItems.removeAll()
+        var batch = BatchAttach<Key>(
+            owner: self,
+            root: root,
+            rootNode: rootNode,
+            items: items,
+            onMissingParent: onMissingParent
+        )
+        if batch.indexExisting(keyOf: keyOf) {
+            batch.classify(keyOf: keyOf, parentKeyOf: parentKeyOf)
+            batch.resolveParents()
+            batch.classifyUnresolved()
+        }
+        return batch.result
+    }
+
+    /// The state of one `attachMany` call. `attachMany` runs the four phase
+    /// methods in order, and each phase moves the batch one step on. The phase
+    /// bodies are the batch rules of spec/18 §6 (ADR-0088, ADR-0212, ADR-0281).
+    private struct BatchAttach<Key: Hashable> {
+        let owner: HierarchicalVM<TModel, TVM>
+        let root: HierarchicalVM<TModel, TVM>
+        let rootNode: TVM
+        let items: [TVM]
+        let onMissingParent: MissingParentPolicy
+        /// The root's parked items, taken before phase 1.
+        let parked: [TVM]
         var added: [TVM] = []
         var duplicates: [TVM] = []
         var orphans: [TVM] = []
         var rejections: [BatchAttachRejection<TVM>] = []
         var existing: [Key: TVM] = [:]
-
-        do {
-            for materialized in root.materializedSubtree() {
-                let key = try keyOf(materialized)
-                if existing[key] == nil { existing[key] = materialized }
-            }
-        } catch {
-            root.parkedAttachItems.append(contentsOf: parked)
-            rejections.append(contentsOf: (parked + items).map {
-                BatchAttachRejection(
-                    item: $0,
-                    reason: .selectorFailed,
-                    detail: String(describing: error)
-                )
-            })
-            return BatchAttachResult(
-                added: added,
-                duplicates: duplicates,
-                orphans: orphans,
-                rejections: rejections
-            )
-        }
-
         var candidates: [BatchAttachCandidate<TVM, Key>] = []
         var candidateKeys = Set<Key>()
         // Each accepted candidate's own key, by key (HIER-048). The subtree claims
@@ -582,164 +583,228 @@ open class HierarchicalVM<TModel, TVM: AnyObject>: ComponentVMBase {
         var candidateOwnKeys: [Key: TVM] = [:]
         // The descendant claims of accepted candidates, by key (ADR-0212).
         var descendantClaims: [Key: TVM] = [:]
-        let active = parked.map { ($0, true) } + items.map { ($0, false) }
-        for (item, wasParked) in active {
-            let key: Key
-            let parentKey: Key?
+        var unresolved: [BatchAttachCandidate<TVM, Key>] = []
+
+        init(
+            owner: HierarchicalVM<TModel, TVM>,
+            root: HierarchicalVM<TModel, TVM>,
+            rootNode: TVM,
+            items: [TVM],
+            onMissingParent: MissingParentPolicy
+        ) {
+            self.owner = owner
+            self.root = root
+            self.rootNode = rootNode
+            self.items = items
+            self.onMissingParent = onMissingParent
+            parked = root.parkedAttachItems
+            root.parkedAttachItems.removeAll()
+        }
+
+        /// The batch result, built from the lists as they stand.
+        var result: BatchAttachResult<TVM> {
+            BatchAttachResult(
+                added: added,
+                duplicates: duplicates,
+                orphans: orphans,
+                rejections: rejections
+            )
+        }
+
+        private func node(_ vm: TVM) -> HierarchicalVM<TModel, TVM> {
+            owner.node(vm)
+        }
+
+        /// Phase 1: indexes the keys of the existing tree. A selector failure
+        /// keeps the parked items on the root, rejects every item and returns
+        /// `false`, so the caller stops.
+        mutating func indexExisting(keyOf: (TVM) throws -> Key) -> Bool {
             do {
-                key = try keyOf(item)
-                parentKey = try parentKeyOf(item)
+                for materialized in root.materializedSubtree() {
+                    let key = try keyOf(materialized)
+                    if existing[key] == nil { existing[key] = materialized }
+                }
             } catch {
-                if wasParked { root.parkedAttachItems.append(item) }
-                rejections.append(BatchAttachRejection(
-                    item: item,
-                    reason: .selectorFailed,
-                    detail: String(describing: error)
-                ))
-                continue
+                root.parkedAttachItems.append(contentsOf: parked)
+                rejections.append(contentsOf: (parked + items).map {
+                    BatchAttachRejection(
+                        item: $0,
+                        reason: .selectorFailed,
+                        detail: String(describing: error)
+                    )
+                })
+                return false
             }
+            return true
+        }
 
-            if existing[key] != nil {
-                duplicates.append(item)
-                rejections.append(BatchAttachRejection(item: item, reason: .duplicateExistingKey))
-                continue
-            }
-            if let claimHolder = descendantClaims[key], claimHolder === item {
-                // The item is a descendant of an earlier candidate, so it is
-                // attached outside the indexed tree (spec/18 §6, ADR-0212).
-                rejections.append(BatchAttachRejection(item: item, reason: .alreadyAttached))
-                continue
-            }
-            if let holder = candidateOwnKeys[key], holder === item {
-                // HIER-048: the same instance as the candidate that holds its key is
-                // one entry, so a parked item sent again is neither reported nor attached twice.
-                continue
-            }
-            if candidateKeys.contains(key) {
-                duplicates.append(item)
-                rejections.append(BatchAttachRejection(item: item, reason: .duplicateBatchKey))
-                continue
-            }
-            if node(item).parent != nil {
-                rejections.append(BatchAttachRejection(item: item, reason: .alreadyAttached))
-                continue
-            }
-            // The candidate also claims every key of its materialized subtree
-            // (spec/18 §6, ADR-0212); the first claim of a key stays
-            // authoritative.
-            var subtree: [(key: Key, node: TVM)] = []
-            var claimed: Set<Key> = [key]
-            var subtreeRejection: BatchAttachRejectionReason?
-            var subtreeDetail: String?
-            for descendant in node(item).materializedSubtree().dropFirst() {
-                let descendantKey: Key
+        /// Phase 2: classifies each parked and incoming candidate, and claims
+        /// the keys of its materialized subtree (ADR-0212).
+        mutating func classify(
+            keyOf: (TVM) throws -> Key,
+            parentKeyOf: (TVM) throws -> Key?
+        ) {
+            let active = parked.map { ($0, true) } + items.map { ($0, false) }
+            for (item, wasParked) in active {
+                let key: Key
+                let parentKey: Key?
                 do {
-                    descendantKey = try keyOf(descendant)
+                    key = try keyOf(item)
+                    parentKey = try parentKeyOf(item)
                 } catch {
-                    subtreeRejection = .selectorFailed
-                    subtreeDetail = String(describing: error)
-                    break
-                }
-                if existing[descendantKey] != nil {
-                    subtreeRejection = .duplicateExistingKey
-                    break
-                }
-                if candidateKeys.contains(descendantKey)
-                    || !claimed.insert(descendantKey).inserted {
-                    subtreeRejection = .duplicateBatchKey
-                    break
-                }
-                subtree.append((key: descendantKey, node: descendant))
-            }
-            if subtreeRejection == .selectorFailed {
-                if wasParked { root.parkedAttachItems.append(item) }
-                rejections.append(BatchAttachRejection(
-                    item: item,
-                    reason: .selectorFailed,
-                    detail: subtreeDetail
-                ))
-                continue
-            }
-            if let duplicateReason = subtreeRejection {
-                duplicates.append(item)
-                rejections.append(BatchAttachRejection(item: item, reason: duplicateReason))
-                continue
-            }
-
-            candidateKeys.formUnion(claimed)
-            candidateOwnKeys[key] = item
-            for claim in subtree { descendantClaims[claim.key] = claim.node }
-            candidates.append(BatchAttachCandidate(
-                item: item,
-                key: key,
-                parentKey: parentKey,
-                retainIfMissing: wasParked || onMissingParent == .park,
-                subtree: subtree
-            ))
-        }
-
-        var unresolved = candidates
-        while !unresolved.isEmpty {
-            var next: [BatchAttachCandidate<TVM, Key>] = []
-            var progressed = false
-            for candidate in unresolved {
-                let parent: TVM?
-                if let parentKey = candidate.parentKey {
-                    parent = existing[parentKey]
-                } else {
-                    parent = rootNode
-                }
-                guard let parent = parent else {
-                    next.append(candidate)
-                    continue
-                }
-
-                // addChild validates before mutating, so a failure leaves the
-                // links unchanged; record it and continue the batch (spec/18 §6).
-                if case .failure = node(parent).addChild(candidate.item) {
+                    if wasParked { root.parkedAttachItems.append(item) }
                     rejections.append(BatchAttachRejection(
-                        item: candidate.item,
-                        reason: .attachmentFailed
+                        item: item,
+                        reason: .selectorFailed,
+                        detail: String(describing: error)
                     ))
-                    progressed = true
                     continue
                 }
-                existing[candidate.key] = candidate.item
-                for claim in candidate.subtree { existing[claim.key] = claim.node }
-                added.append(candidate.item)
-                progressed = true
+
+                if existing[key] != nil {
+                    duplicates.append(item)
+                    rejections.append(BatchAttachRejection(item: item, reason: .duplicateExistingKey))
+                    continue
+                }
+                if let claimHolder = descendantClaims[key], claimHolder === item {
+                    // The item is a descendant of an earlier candidate, so it is
+                    // attached outside the indexed tree (spec/18 §6, ADR-0212).
+                    rejections.append(BatchAttachRejection(item: item, reason: .alreadyAttached))
+                    continue
+                }
+                if let holder = candidateOwnKeys[key], holder === item {
+                    // HIER-048: the same instance as the candidate that holds its key is
+                    // one entry, so a parked item sent again is neither reported nor attached twice.
+                    continue
+                }
+                if candidateKeys.contains(key) {
+                    duplicates.append(item)
+                    rejections.append(BatchAttachRejection(item: item, reason: .duplicateBatchKey))
+                    continue
+                }
+                if node(item).parent != nil {
+                    rejections.append(BatchAttachRejection(item: item, reason: .alreadyAttached))
+                    continue
+                }
+                // The candidate also claims every key of its materialized subtree
+                // (spec/18 §6, ADR-0212); the first claim of a key stays
+                // authoritative.
+                var subtree: [(key: Key, node: TVM)] = []
+                var claimed: Set<Key> = [key]
+                var subtreeRejection: BatchAttachRejectionReason?
+                var subtreeDetail: String?
+                for descendant in node(item).materializedSubtree().dropFirst() {
+                    let descendantKey: Key
+                    do {
+                        descendantKey = try keyOf(descendant)
+                    } catch {
+                        subtreeRejection = .selectorFailed
+                        subtreeDetail = String(describing: error)
+                        break
+                    }
+                    if existing[descendantKey] != nil {
+                        subtreeRejection = .duplicateExistingKey
+                        break
+                    }
+                    if candidateKeys.contains(descendantKey)
+                        || !claimed.insert(descendantKey).inserted {
+                        subtreeRejection = .duplicateBatchKey
+                        break
+                    }
+                    subtree.append((key: descendantKey, node: descendant))
+                }
+                if subtreeRejection == .selectorFailed {
+                    if wasParked { root.parkedAttachItems.append(item) }
+                    rejections.append(BatchAttachRejection(
+                        item: item,
+                        reason: .selectorFailed,
+                        detail: subtreeDetail
+                    ))
+                    continue
+                }
+                if let duplicateReason = subtreeRejection {
+                    duplicates.append(item)
+                    rejections.append(BatchAttachRejection(item: item, reason: duplicateReason))
+                    continue
+                }
+
+                candidateKeys.formUnion(claimed)
+                candidateOwnKeys[key] = item
+                for claim in subtree { descendantClaims[claim.key] = claim.node }
+                candidates.append(BatchAttachCandidate(
+                    item: item,
+                    key: key,
+                    parentKey: parentKey,
+                    retainIfMissing: wasParked || onMissingParent == .park,
+                    subtree: subtree
+                ))
             }
-            unresolved = next
-            if !progressed { break }
         }
 
-        // An item this batch attached is in the tree now, so an earlier move of its parked
-        // copy onto the root's list is stale and is dropped (ADR-0281).
-        root.parkedAttachItems.removeAll { item in added.contains { $0 === item } }
+        /// Phase 3: attaches candidates in rounds until no candidate makes
+        /// progress. Then drops the parked copies that this batch attached
+        /// (ADR-0281).
+        mutating func resolveParents() {
+            unresolved = candidates
+            while !unresolved.isEmpty {
+                var next: [BatchAttachCandidate<TVM, Key>] = []
+                var progressed = false
+                for candidate in unresolved {
+                    let parent: TVM?
+                    if let parentKey = candidate.parentKey {
+                        parent = existing[parentKey]
+                    } else {
+                        parent = rootNode
+                    }
+                    guard let parent = parent else {
+                        next.append(candidate)
+                        continue
+                    }
 
-        // A subtree key maps to the candidate that claims it, so a parent key
-        // that names the candidate's own descendant is a cycle (ADR-0212).
-        var unresolvedByKey: [Key: BatchAttachCandidate<TVM, Key>] = [:]
-        for candidate in unresolved {
-            unresolvedByKey[candidate.key] = candidate
-            for claim in candidate.subtree { unresolvedByKey[claim.key] = candidate }
+                    // addChild validates before mutating, so a failure leaves the
+                    // links unchanged; record it and continue the batch (spec/18 §6).
+                    if case .failure = node(parent).addChild(candidate.item) {
+                        rejections.append(BatchAttachRejection(
+                            item: candidate.item,
+                            reason: .attachmentFailed
+                        ))
+                        progressed = true
+                        continue
+                    }
+                    existing[candidate.key] = candidate.item
+                    for claim in candidate.subtree { existing[claim.key] = claim.node }
+                    added.append(candidate.item)
+                    progressed = true
+                }
+                unresolved = next
+                if !progressed { break }
+            }
+
+            // An item this batch attached is in the tree now, so an earlier move of its parked
+            // copy onto the root's list is stale and is dropped (ADR-0281).
+            root.parkedAttachItems.removeAll { item in added.contains { $0 === item } }
         }
-        for candidate in unresolved {
-            let isCycle = batchParentChainCycles(candidate, unresolved: unresolvedByKey)
-            let reason: BatchAttachRejectionReason = isCycle ? .cycle : .missingParent
-            rejections.append(BatchAttachRejection(item: candidate.item, reason: reason))
-            if !isCycle {
-                orphans.append(candidate.item)
-                if candidate.retainIfMissing { root.parkedAttachItems.append(candidate.item) }
+
+        /// Phase 4: classifies each unresolved candidate as a cycle, an orphan
+        /// or a parked item.
+        mutating func classifyUnresolved() {
+            // A subtree key maps to the candidate that claims it, so a parent key
+            // that names the candidate's own descendant is a cycle (ADR-0212).
+            var unresolvedByKey: [Key: BatchAttachCandidate<TVM, Key>] = [:]
+            for candidate in unresolved {
+                unresolvedByKey[candidate.key] = candidate
+                for claim in candidate.subtree { unresolvedByKey[claim.key] = candidate }
+            }
+            for candidate in unresolved {
+                let isCycle = owner.batchParentChainCycles(candidate, unresolved: unresolvedByKey)
+                let reason: BatchAttachRejectionReason = isCycle ? .cycle : .missingParent
+                rejections.append(BatchAttachRejection(item: candidate.item, reason: reason))
+                if !isCycle {
+                    orphans.append(candidate.item)
+                    if candidate.retainIfMissing { root.parkedAttachItems.append(candidate.item) }
+                }
             }
         }
-
-        return BatchAttachResult(
-            added: added,
-            duplicates: duplicates,
-            orphans: orphans,
-            rejections: rejections
-        )
     }
 
     /// Drops this node's materialized child cache. The next `children` access

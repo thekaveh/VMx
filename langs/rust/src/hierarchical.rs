@@ -676,274 +676,13 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
                     .collect(),
             };
         }
-        let root = self.tree_root();
-        let parked = std::mem::take(&mut *lock(&root.inner.parked_attach_items));
-        let mut added = Vec::new();
-        let mut duplicates = Vec::new();
-        let mut orphans = Vec::new();
-        let mut rejections = Vec::new();
-        let mut existing = HashMap::<K, Self>::new();
-
-        for materialized in root.materialized_subtree() {
-            let key = match key_of(&materialized) {
-                Ok(key) => key,
-                Err(error) => {
-                    for item in parked {
-                        rejections.push(Self::selector_rejection(
-                            &root,
-                            item,
-                            true,
-                            Some(error.to_string()),
-                        ));
-                    }
-                    rejections.extend(items.into_iter().map(|item| BatchAttachRejection {
-                        item,
-                        reason: BatchAttachRejectionReason::SelectorFailed,
-                        detail: Some(error.to_string()),
-                    }));
-                    return BatchAttachResult {
-                        added,
-                        duplicates,
-                        orphans,
-                        rejections,
-                    };
-                }
-            };
-            existing.entry(key).or_insert(materialized);
+        let mut batch = BatchAttach::<M, N, K>::new(self.tree_root(), items, on_missing_parent);
+        if batch.index_existing(&key_of) {
+            batch.classify(&key_of, &parent_key_of);
+            batch.resolve_parents();
+            batch.classify_unresolved();
         }
-
-        let mut candidates = Vec::<BatchAttachCandidate<Self, K>>::new();
-        let mut candidate_keys = HashSet::<K>::new();
-        // Each accepted candidate's own key, by key (HIER-048). The subtree claims
-        // stay in candidate_keys only.
-        let mut candidate_own_keys = HashMap::<K, Self>::new();
-        // The descendant claims of accepted candidates, by key (ADR-0212).
-        let mut descendant_claims = HashMap::<K, Self>::new();
-        let active = parked
-            .into_iter()
-            .map(|item| (item, true))
-            .chain(items.into_iter().map(|item| (item, false)));
-        for (item, was_parked) in active {
-            let key = match key_of(&item) {
-                Ok(key) => key,
-                Err(error) => {
-                    rejections.push(Self::selector_rejection(
-                        &root,
-                        item,
-                        was_parked,
-                        Some(error.to_string()),
-                    ));
-                    continue;
-                }
-            };
-            let parent_key = match parent_key_of(&item) {
-                Ok(parent_key) => parent_key,
-                Err(error) => {
-                    rejections.push(Self::selector_rejection(
-                        &root,
-                        item,
-                        was_parked,
-                        Some(error.to_string()),
-                    ));
-                    continue;
-                }
-            };
-
-            if existing.contains_key(&key) {
-                duplicates.push(item.clone());
-                rejections.push(BatchAttachRejection {
-                    item,
-                    reason: BatchAttachRejectionReason::DuplicateExistingKey,
-                    detail: None,
-                });
-                continue;
-            }
-            if descendant_claims.get(&key) == Some(&item) {
-                // The item is a descendant of an earlier candidate, so it is
-                // attached outside the indexed tree (spec/18 §6, ADR-0212).
-                rejections.push(BatchAttachRejection {
-                    item,
-                    reason: BatchAttachRejectionReason::AlreadyAttached,
-                    detail: None,
-                });
-                continue;
-            }
-            if candidate_own_keys
-                .get(&key)
-                .is_some_and(|holder| holder.id() == item.id())
-            {
-                // HIER-048: the same instance as the candidate that holds its key is
-                // one entry, so a parked item sent again is neither reported nor attached twice.
-                continue;
-            }
-            if candidate_keys.contains(&key) {
-                duplicates.push(item.clone());
-                rejections.push(BatchAttachRejection {
-                    item,
-                    reason: BatchAttachRejectionReason::DuplicateBatchKey,
-                    detail: None,
-                });
-                continue;
-            }
-            if item.parent().is_some() {
-                rejections.push(BatchAttachRejection {
-                    item,
-                    reason: BatchAttachRejectionReason::AlreadyAttached,
-                    detail: None,
-                });
-                continue;
-            }
-            // The candidate also claims every key of its materialized subtree
-            // (spec/18 §6, ADR-0212); the first claim of a key stays
-            // authoritative.
-            let mut subtree = Vec::new();
-            let mut claimed = HashSet::from([key.clone()]);
-            let mut subtree_rejection = None;
-            for descendant in item.materialized_subtree().into_iter().skip(1) {
-                let descendant_key = match key_of(&descendant) {
-                    Ok(descendant_key) => descendant_key,
-                    Err(error) => {
-                        subtree_rejection = Some((
-                            BatchAttachRejectionReason::SelectorFailed,
-                            Some(error.to_string()),
-                        ));
-                        break;
-                    }
-                };
-                if existing.contains_key(&descendant_key) {
-                    subtree_rejection =
-                        Some((BatchAttachRejectionReason::DuplicateExistingKey, None));
-                    break;
-                }
-                if candidate_keys.contains(&descendant_key)
-                    || !claimed.insert(descendant_key.clone())
-                {
-                    subtree_rejection = Some((BatchAttachRejectionReason::DuplicateBatchKey, None));
-                    break;
-                }
-                subtree.push((descendant_key, descendant));
-            }
-            match subtree_rejection {
-                Some((BatchAttachRejectionReason::SelectorFailed, detail)) => {
-                    rejections.push(Self::selector_rejection(&root, item, was_parked, detail));
-                    continue;
-                }
-                Some((reason, detail)) => {
-                    duplicates.push(item.clone());
-                    rejections.push(BatchAttachRejection {
-                        item,
-                        reason,
-                        detail,
-                    });
-                    continue;
-                }
-                None => {}
-            }
-
-            candidate_keys.extend(claimed);
-            candidate_own_keys.insert(key.clone(), item.clone());
-            descendant_claims.extend(subtree.iter().cloned());
-            candidates.push(BatchAttachCandidate {
-                item,
-                key,
-                parent_key,
-                retain_if_missing: was_parked || on_missing_parent == MissingParentPolicy::Park,
-                subtree,
-            });
-        }
-
-        let mut unresolved = candidates;
-        loop {
-            if unresolved.is_empty() {
-                break;
-            }
-            let mut next = Vec::new();
-            let mut progressed = false;
-            for candidate in unresolved {
-                let parent = candidate
-                    .parent_key
-                    .as_ref()
-                    .and_then(|key| existing.get(key).cloned())
-                    .or_else(|| candidate.parent_key.is_none().then(|| root.clone()));
-                let Some(parent) = parent else {
-                    next.push(candidate);
-                    continue;
-                };
-                // HIER-047: the candidate's parked items, read before its attach.
-                let carried = lock(&candidate.item.inner.parked_attach_items).clone();
-                if let Err(error) = parent.add_child(candidate.item.clone()) {
-                    Self::rollback_batch_attach(&parent, &candidate.item);
-                    if !carried.is_empty() {
-                        // A rolled-back attach returns the moved items to the candidate.
-                        lock(&root.inner.parked_attach_items).retain(|pending| {
-                            !carried.iter().any(|item| item.id() == pending.id())
-                        });
-                        *lock(&candidate.item.inner.parked_attach_items) = carried;
-                    }
-                    rejections.push(BatchAttachRejection {
-                        item: candidate.item,
-                        reason: BatchAttachRejectionReason::AttachmentFailed,
-                        detail: Some(error.to_string()),
-                    });
-                    continue;
-                }
-                existing.insert(candidate.key, candidate.item.clone());
-                existing.extend(candidate.subtree);
-                added.push(candidate.item);
-                progressed = true;
-            }
-            unresolved = next;
-            if !progressed {
-                break;
-            }
-        }
-
-        // An item this batch attached is in the tree now, so an earlier move of its parked
-        // copy onto the root's list is stale and is dropped (ADR-0281).
-        lock(&root.inner.parked_attach_items)
-            .retain(|pending| !added.iter().any(|attached| attached.id() == pending.id()));
-
-        // A subtree key leads to the candidate that claims it, so a parent key
-        // that names the candidate's own descendant is a cycle (ADR-0212).
-        let mut unresolved_by_key = HashMap::new();
-        for candidate in &unresolved {
-            unresolved_by_key.insert(candidate.key.clone(), candidate.parent_key.clone());
-            for (subtree_key, _) in &candidate.subtree {
-                unresolved_by_key.insert(subtree_key.clone(), Some(candidate.key.clone()));
-            }
-        }
-        for candidate in unresolved {
-            let is_cycle = Self::batch_parent_chain_cycles(&candidate, &unresolved_by_key);
-            if is_cycle {
-                rejections.push(BatchAttachRejection {
-                    item: candidate.item,
-                    reason: BatchAttachRejectionReason::Cycle,
-                    detail: None,
-                });
-                continue;
-            }
-            if candidate.retain_if_missing && !Self::keep_pending(&root, &candidate.item) {
-                rejections.push(BatchAttachRejection {
-                    item: candidate.item,
-                    reason: BatchAttachRejectionReason::AttachmentFailed,
-                    detail: Some(VmxError::Disposed.to_string()),
-                });
-                continue;
-            }
-            orphans.push(candidate.item.clone());
-            rejections.push(BatchAttachRejection {
-                item: candidate.item,
-                reason: BatchAttachRejectionReason::MissingParent,
-                detail: None,
-            });
-        }
-
-        BatchAttachResult {
-            added,
-            duplicates,
-            orphans,
-            rejections,
-        }
+        batch.into_result()
     }
 
     /// Materializes and returns this node's ordered children.
@@ -1615,6 +1354,352 @@ impl<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static> Hie
             ));
         }
         Ok(())
+    }
+}
+
+/// The state of one `attach_many` call. Its four phases run in order on this
+/// state, and `into_result` turns it into the batch outcome.
+struct BatchAttach<M: Clone + PartialEq + Send + Sync + 'static, N: Send + Sync + 'static, K> {
+    root: HierarchicalVm<M, N>,
+    on_missing_parent: MissingParentPolicy,
+    /// The parked items, until `classify` takes them.
+    parked: Vec<HierarchicalVm<M, N>>,
+    /// The incoming items, until `classify` takes them.
+    items: Vec<HierarchicalVm<M, N>>,
+    added: Vec<HierarchicalVm<M, N>>,
+    duplicates: Vec<HierarchicalVm<M, N>>,
+    orphans: Vec<HierarchicalVm<M, N>>,
+    rejections: Vec<BatchAttachRejection<HierarchicalVm<M, N>>>,
+    /// The keys of the existing tree, and of each attached candidate and its subtree.
+    existing: HashMap<K, HierarchicalVm<M, N>>,
+    /// The candidates that wait for a parent, set by `classify` and drained by `resolve_parents`.
+    unresolved: Vec<BatchAttachCandidate<HierarchicalVm<M, N>, K>>,
+}
+
+impl<
+        M: Clone + PartialEq + Send + Sync + 'static,
+        N: Send + Sync + 'static,
+        K: Clone + Eq + Hash,
+    > BatchAttach<M, N, K>
+{
+    /// Takes the parked items from the root and starts an empty batch.
+    fn new(
+        root: HierarchicalVm<M, N>,
+        items: Vec<HierarchicalVm<M, N>>,
+        on_missing_parent: MissingParentPolicy,
+    ) -> Self {
+        let parked = std::mem::take(&mut *lock(&root.inner.parked_attach_items));
+        Self {
+            root,
+            on_missing_parent,
+            parked,
+            items,
+            added: Vec::new(),
+            duplicates: Vec::new(),
+            orphans: Vec::new(),
+            rejections: Vec::new(),
+            existing: HashMap::new(),
+            unresolved: Vec::new(),
+        }
+    }
+
+    /// Phase 1: indexes the keys of the existing tree. When a key selector fails,
+    /// it rejects every parked and incoming item and returns false.
+    fn index_existing<FKey>(&mut self, key_of: &FKey) -> bool
+    where
+        FKey: Fn(&HierarchicalVm<M, N>) -> VmxResult<K>,
+    {
+        for materialized in self.root.materialized_subtree() {
+            let key = match key_of(&materialized) {
+                Ok(key) => key,
+                Err(error) => {
+                    for item in std::mem::take(&mut self.parked) {
+                        self.rejections.push(HierarchicalVm::selector_rejection(
+                            &self.root,
+                            item,
+                            true,
+                            Some(error.to_string()),
+                        ));
+                    }
+                    let items = std::mem::take(&mut self.items);
+                    self.rejections
+                        .extend(items.into_iter().map(|item| BatchAttachRejection {
+                            item,
+                            reason: BatchAttachRejectionReason::SelectorFailed,
+                            detail: Some(error.to_string()),
+                        }));
+                    return false;
+                }
+            };
+            self.existing.entry(key).or_insert(materialized);
+        }
+        true
+    }
+
+    /// Phase 2: classifies each parked and incoming candidate, and claims the keys
+    /// of its materialized subtree.
+    fn classify<FKey, FParent>(&mut self, key_of: &FKey, parent_key_of: &FParent)
+    where
+        FKey: Fn(&HierarchicalVm<M, N>) -> VmxResult<K>,
+        FParent: Fn(&HierarchicalVm<M, N>) -> VmxResult<Option<K>>,
+    {
+        let parked = std::mem::take(&mut self.parked);
+        let items = std::mem::take(&mut self.items);
+        let mut candidates = Vec::<BatchAttachCandidate<HierarchicalVm<M, N>, K>>::new();
+        let mut candidate_keys = HashSet::<K>::new();
+        // Each accepted candidate's own key, by key (HIER-048). The subtree claims
+        // stay in candidate_keys only.
+        let mut candidate_own_keys = HashMap::<K, HierarchicalVm<M, N>>::new();
+        // The descendant claims of accepted candidates, by key (ADR-0212).
+        let mut descendant_claims = HashMap::<K, HierarchicalVm<M, N>>::new();
+        let active = parked
+            .into_iter()
+            .map(|item| (item, true))
+            .chain(items.into_iter().map(|item| (item, false)));
+        for (item, was_parked) in active {
+            let key = match key_of(&item) {
+                Ok(key) => key,
+                Err(error) => {
+                    self.rejections.push(HierarchicalVm::selector_rejection(
+                        &self.root,
+                        item,
+                        was_parked,
+                        Some(error.to_string()),
+                    ));
+                    continue;
+                }
+            };
+            let parent_key = match parent_key_of(&item) {
+                Ok(parent_key) => parent_key,
+                Err(error) => {
+                    self.rejections.push(HierarchicalVm::selector_rejection(
+                        &self.root,
+                        item,
+                        was_parked,
+                        Some(error.to_string()),
+                    ));
+                    continue;
+                }
+            };
+
+            if self.existing.contains_key(&key) {
+                self.duplicates.push(item.clone());
+                self.rejections.push(BatchAttachRejection {
+                    item,
+                    reason: BatchAttachRejectionReason::DuplicateExistingKey,
+                    detail: None,
+                });
+                continue;
+            }
+            if descendant_claims.get(&key) == Some(&item) {
+                // The item is a descendant of an earlier candidate, so it is
+                // attached outside the indexed tree (spec/18 §6, ADR-0212).
+                self.rejections.push(BatchAttachRejection {
+                    item,
+                    reason: BatchAttachRejectionReason::AlreadyAttached,
+                    detail: None,
+                });
+                continue;
+            }
+            if candidate_own_keys
+                .get(&key)
+                .is_some_and(|holder| holder.id() == item.id())
+            {
+                // HIER-048: the same instance as the candidate that holds its key is
+                // one entry, so a parked item sent again is neither reported nor attached twice.
+                continue;
+            }
+            if candidate_keys.contains(&key) {
+                self.duplicates.push(item.clone());
+                self.rejections.push(BatchAttachRejection {
+                    item,
+                    reason: BatchAttachRejectionReason::DuplicateBatchKey,
+                    detail: None,
+                });
+                continue;
+            }
+            if item.parent().is_some() {
+                self.rejections.push(BatchAttachRejection {
+                    item,
+                    reason: BatchAttachRejectionReason::AlreadyAttached,
+                    detail: None,
+                });
+                continue;
+            }
+            // The candidate also claims every key of its materialized subtree
+            // (spec/18 §6, ADR-0212); the first claim of a key stays
+            // authoritative.
+            let mut subtree = Vec::new();
+            let mut claimed = HashSet::from([key.clone()]);
+            let mut subtree_rejection = None;
+            for descendant in item.materialized_subtree().into_iter().skip(1) {
+                let descendant_key = match key_of(&descendant) {
+                    Ok(descendant_key) => descendant_key,
+                    Err(error) => {
+                        subtree_rejection = Some((
+                            BatchAttachRejectionReason::SelectorFailed,
+                            Some(error.to_string()),
+                        ));
+                        break;
+                    }
+                };
+                if self.existing.contains_key(&descendant_key) {
+                    subtree_rejection =
+                        Some((BatchAttachRejectionReason::DuplicateExistingKey, None));
+                    break;
+                }
+                if candidate_keys.contains(&descendant_key)
+                    || !claimed.insert(descendant_key.clone())
+                {
+                    subtree_rejection = Some((BatchAttachRejectionReason::DuplicateBatchKey, None));
+                    break;
+                }
+                subtree.push((descendant_key, descendant));
+            }
+            match subtree_rejection {
+                Some((BatchAttachRejectionReason::SelectorFailed, detail)) => {
+                    self.rejections.push(HierarchicalVm::selector_rejection(
+                        &self.root, item, was_parked, detail,
+                    ));
+                    continue;
+                }
+                Some((reason, detail)) => {
+                    self.duplicates.push(item.clone());
+                    self.rejections.push(BatchAttachRejection {
+                        item,
+                        reason,
+                        detail,
+                    });
+                    continue;
+                }
+                None => {}
+            }
+
+            candidate_keys.extend(claimed);
+            candidate_own_keys.insert(key.clone(), item.clone());
+            descendant_claims.extend(subtree.iter().cloned());
+            candidates.push(BatchAttachCandidate {
+                item,
+                key,
+                parent_key,
+                retain_if_missing: was_parked
+                    || self.on_missing_parent == MissingParentPolicy::Park,
+                subtree,
+            });
+        }
+        self.unresolved = candidates;
+    }
+
+    /// Phase 3: attaches the candidates in rounds, each under its parent, until a
+    /// round makes no progress. Then drops the parked copies of the items it attached.
+    fn resolve_parents(&mut self) {
+        let mut unresolved = std::mem::take(&mut self.unresolved);
+        loop {
+            if unresolved.is_empty() {
+                break;
+            }
+            let mut next = Vec::new();
+            let mut progressed = false;
+            for candidate in unresolved {
+                let parent = candidate
+                    .parent_key
+                    .as_ref()
+                    .and_then(|key| self.existing.get(key).cloned())
+                    .or_else(|| candidate.parent_key.is_none().then(|| self.root.clone()));
+                let Some(parent) = parent else {
+                    next.push(candidate);
+                    continue;
+                };
+                // HIER-047: the candidate's parked items, read before its attach.
+                let carried = lock(&candidate.item.inner.parked_attach_items).clone();
+                if let Err(error) = parent.add_child(candidate.item.clone()) {
+                    HierarchicalVm::rollback_batch_attach(&parent, &candidate.item);
+                    if !carried.is_empty() {
+                        // A rolled-back attach returns the moved items to the candidate.
+                        lock(&self.root.inner.parked_attach_items).retain(|pending| {
+                            !carried.iter().any(|item| item.id() == pending.id())
+                        });
+                        *lock(&candidate.item.inner.parked_attach_items) = carried;
+                    }
+                    self.rejections.push(BatchAttachRejection {
+                        item: candidate.item,
+                        reason: BatchAttachRejectionReason::AttachmentFailed,
+                        detail: Some(error.to_string()),
+                    });
+                    continue;
+                }
+                self.existing.insert(candidate.key, candidate.item.clone());
+                self.existing.extend(candidate.subtree);
+                self.added.push(candidate.item);
+                progressed = true;
+            }
+            unresolved = next;
+            if !progressed {
+                break;
+            }
+        }
+
+        // An item this batch attached is in the tree now, so an earlier move of its parked
+        // copy onto the root's list is stale and is dropped (ADR-0281).
+        lock(&self.root.inner.parked_attach_items).retain(|pending| {
+            !self
+                .added
+                .iter()
+                .any(|attached| attached.id() == pending.id())
+        });
+        self.unresolved = unresolved;
+    }
+
+    /// Phase 4: classifies each candidate that found no parent as a cycle, an
+    /// orphan, or a parked item.
+    fn classify_unresolved(&mut self) {
+        let unresolved = std::mem::take(&mut self.unresolved);
+        // A subtree key leads to the candidate that claims it, so a parent key
+        // that names the candidate's own descendant is a cycle (ADR-0212).
+        let mut unresolved_by_key = HashMap::new();
+        for candidate in &unresolved {
+            unresolved_by_key.insert(candidate.key.clone(), candidate.parent_key.clone());
+            for (subtree_key, _) in &candidate.subtree {
+                unresolved_by_key.insert(subtree_key.clone(), Some(candidate.key.clone()));
+            }
+        }
+        for candidate in unresolved {
+            let is_cycle =
+                HierarchicalVm::batch_parent_chain_cycles(&candidate, &unresolved_by_key);
+            if is_cycle {
+                self.rejections.push(BatchAttachRejection {
+                    item: candidate.item,
+                    reason: BatchAttachRejectionReason::Cycle,
+                    detail: None,
+                });
+                continue;
+            }
+            if candidate.retain_if_missing
+                && !HierarchicalVm::keep_pending(&self.root, &candidate.item)
+            {
+                self.rejections.push(BatchAttachRejection {
+                    item: candidate.item,
+                    reason: BatchAttachRejectionReason::AttachmentFailed,
+                    detail: Some(VmxError::Disposed.to_string()),
+                });
+                continue;
+            }
+            self.orphans.push(candidate.item.clone());
+            self.rejections.push(BatchAttachRejection {
+                item: candidate.item,
+                reason: BatchAttachRejectionReason::MissingParent,
+                detail: None,
+            });
+        }
+    }
+
+    fn into_result(self) -> BatchAttachResult<HierarchicalVm<M, N>> {
+        BatchAttachResult {
+            added: self.added,
+            duplicates: self.duplicates,
+            orphans: self.orphans,
+            rejections: self.rejections,
+        }
     }
 }
 
