@@ -297,7 +297,9 @@ func beginMembershipWait(owner: UInt64, container: AnyObject) -> Bool {
 /// Waits for a transaction recorded by `beginMembershipWait` to end.
 func awaitMembershipTransaction(_ completion: DispatchGroup) {
     completion.wait()
+#if DEBUG
     ThreadWaitGraph.shared.onMembershipWaitWokeForTesting?()
+#endif
     ThreadWaitGraph.shared.endWait(caller: ThreadWaitGraph.currentThread)
 }
 
@@ -1216,10 +1218,12 @@ open class ComponentVMBase {
     /// The child and member cascade of a disposal that found a foreign hook
     /// admitted; `_finishDisposalNow` runs it after the lease (LIFE-015).
     private var deferredDisposalCascade: (() -> [ComponentVMBase])?
+#if DEBUG
     /// Test-only seam (#1167); see `afterHookReleaseForTesting`.
     private var _afterHookReleaseForTesting: (() -> Void)?
     /// Test-only seam (#1370); see `childStartProbeForTesting`.
     private var _childStartProbeForTesting: ((ComponentVMBase) -> Void)?
+#endif
 
     // ── Deferred child transitions (spec/02 §6, LIFE-014) ───────────────
 
@@ -1622,7 +1626,9 @@ open class ComponentVMBase {
                 throw error
             }
             _finishHook(lease)
+#if DEBUG
             _runAfterHookReleaseForTesting()
+#endif
             _completeTransitionAfterChildren(
                 success: transition.settled,
                 rollback: current,
@@ -1976,6 +1982,12 @@ open class ComponentVMBase {
         membership: ChildMembership? = nil,
         after: (() throws -> Void)? = nil
     ) throws {
+        let beforeStart: (ComponentVMBase) -> Void
+#if DEBUG
+        beforeStart = { [weak self] child in self?.childStartProbeForTesting?(child) }
+#else
+        beforeStart = { _ in }
+#endif
         let walker = ChildTransitionWalker(
             children: children,
             construct: construct,
@@ -1984,7 +1996,7 @@ open class ComponentVMBase {
             lateChild: lateChild,
             superseded: { [weak self] in self?._isDisposalRequested() ?? true },
             membership: construct ? membership : nil,
-            beforeStart: { [weak self] child in self?.childStartProbeForTesting?(child) },
+            beforeStart: beforeStart,
             resume: { [weak self] work in self?.dispatcher.scheduleForeground(work) },
             claim: { [weak self] child in try self?.claimWalkTarget(child) },
             release: { [weak self] in self?.releaseWalkTarget() }
@@ -2443,6 +2455,7 @@ open class ComponentVMBase {
         return succeeded
     }
 
+#if DEBUG
     /// Test-only seam (#1167): runs on the calling thread after a synchronous
     /// `construct()` or `destruct()` hook released its lease and before the
     /// transition commits, so a test can start a disposal in that window.
@@ -2493,6 +2506,7 @@ open class ComponentVMBase {
         lifecycleLock.unlock()
         return _commitStatus(status, generation: generation)
     }
+#endif
 
     /// Mutate status and enqueue its immutable publication record while
     /// `lifecycleLock` is held. Callbacks are drained only after unlocking.

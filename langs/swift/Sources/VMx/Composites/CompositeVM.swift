@@ -702,6 +702,7 @@ open class CompositeVM<Child: ComponentVMBase>:
         ContainerSupport.finishLateStart(child, record, in: self, starts: lateStarts)
     }
 
+#if DEBUG
     /// Test-only seam: runs at each `LateChildStage` of this container's
     /// late-child start records. Production code never sets it.
     var lateChildProbeForTesting: ((ComponentVMBase, LateChildStage) -> Void)? {
@@ -711,6 +712,7 @@ open class CompositeVM<Child: ComponentVMBase>:
 
     /// Test-only: the start records the current construct walk holds.
     var lateStartRecordCountForTesting: Int { lateStarts.recordCountForTesting }
+#endif
 
     open override func _onConstruct() throws {
         try super._onConstruct()

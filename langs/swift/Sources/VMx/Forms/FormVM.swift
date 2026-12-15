@@ -109,9 +109,11 @@ public final class FormVM<Model> {
     // entry.
     private var scopedDeliveryThreads = Set<UInt64>()
     private var scopedNotices: [UInt64: Notices] = [:]
+#if DEBUG
     // Test seam: the update scopes that `setModel` and deny have opened
     // (§5.5, #1426).
     internal private(set) var updateScopesOpenedForTesting = 0
+#endif
 
     private let persister: (Model) async throws -> Void
     private let hub: MessageHubProtocol
@@ -584,7 +586,9 @@ public final class FormVM<Model> {
         // Only an error-map change opens an update scope (§5.5, ADR-0215).
         if errorsChanged {
             enterPublicationLocked()
+#if DEBUG
             updateScopesOpenedForTesting += 1
+#endif
             notices.scopes += 1
             notices.errors.append(Queued(prepared.errors))
         }

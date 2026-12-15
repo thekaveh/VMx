@@ -47,9 +47,11 @@ public final class ConfirmationDecoratorCommand: Command, ReasonedCommand {
     private let errorsSubject = PassthroughSubject<Error, Never>()
     private let disposal = DisposalFlag()
 
+#if DEBUG
     // Test-only seam: called when the flow that a fire-and-forget `execute()`
     // starts has ended, so a test can check what it did not do.
     var onExecuteSettledForTesting: (@Sendable () -> Void)?
+#endif
     private let changes: WrapperChangeStream
 
     public init(_ inner: Command, confirm: @escaping () async throws -> Bool) {
@@ -85,10 +87,14 @@ public final class ConfirmationDecoratorCommand: Command, ReasonedCommand {
     /// neither awaits the inner operation nor re-emits its failures (CMDD-015).
     public func execute() {
         let command = UncheckedSendableBox(self)
+#if DEBUG
         let settled = onExecuteSettledForTesting
+#endif
         Task { [command] in
             await command.value.confirmThenStartInner()
+#if DEBUG
             settled?()
+#endif
         }
     }
 

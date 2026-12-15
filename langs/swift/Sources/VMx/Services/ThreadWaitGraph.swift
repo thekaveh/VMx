@@ -54,9 +54,12 @@ final class ThreadWaitGraph: @unchecked Sendable {
     private var waitingOn: [UInt64: Edge] = [:]
     // The holder thread of each resource that resource-named edges wait on.
     private var holders: [ObjectIdentifier: UInt64] = [:]
+#if DEBUG
     private var waitDecidedHook: ((UInt64, Bool) -> Void)?
     private var membershipWaitWokeHook: (() -> Void)?
+#endif
 
+#if DEBUG
     // Test-only seam: called with the caller and the decision after each
     // `beginWait` and `beginResourceWait`, outside the graph lock.
     var onWaitDecidedForTesting: ((UInt64, Bool) -> Void)? {
@@ -70,6 +73,7 @@ final class ThreadWaitGraph: @unchecked Sendable {
         get { lock.withLock { membershipWaitWokeHook } }
         set { lock.withLock { membershipWaitWokeHook = newValue } }
     }
+#endif
 
     /// Records that `caller` waits for `owner` to free `resource`. Returns
     /// `false`, and records nothing, when the edge would close a cycle.
@@ -77,9 +81,13 @@ final class ThreadWaitGraph: @unchecked Sendable {
         lock.lock()
         let accepted = !reaches(caller, from: owner)
         if accepted { waitingOn[caller] = Edge(owner: owner, resource: resource) }
+#if DEBUG
         let hook = waitDecidedHook
+#endif
         lock.unlock()
+#if DEBUG
         hook?(caller, accepted)
+#endif
         return accepted
     }
 
@@ -92,9 +100,13 @@ final class ThreadWaitGraph: @unchecked Sendable {
         lock.lock()
         let accepted = holders[resource].map { !reaches(caller, from: $0) } ?? true
         if accepted { waitingOn[caller] = Edge(owner: nil, resource: resource) }
+#if DEBUG
         let hook = waitDecidedHook
+#endif
         lock.unlock()
+#if DEBUG
         hook?(caller, accepted)
+#endif
         return accepted
     }
 
