@@ -8,6 +8,7 @@ on:
     branches: [main, develop]
     paths:
       - "Package.swift"
+      - ".swift-format"
       - "langs/swift/**"
       - "examples/swift/**"
       - "benchmarks/swift/**"
@@ -78,6 +79,26 @@ jobs:
         # Each Swift base view-model member is overridden by the forwarding
         # decorators or listed in the reviewed ALLOWLIST (#1933).
         run: python3 tools/check-swift-forwarding-overrides.py
+      - name: Check Swift formatting
+        # #1823: the swift-format of Xcode 16.0 (Swift 6.0) is the reference, so
+        # a change of the image's default Xcode cannot change the result. On a
+        # difference, the next step uploads the patch that formats the tree.
+        if: matrix.xcode == 'default'
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_16.0.app/Contents/Developer
+        run: |
+          swift format --version
+          swift format format --in-place --recursive --parallel Package.swift langs/swift examples/swift starters/swift-package benchmarks/swift
+          git diff > "$RUNNER_TEMP/swift-format.patch"
+          git diff --stat --exit-code
+          swift format lint --strict --recursive --parallel Package.swift langs/swift examples/swift starters/swift-package benchmarks/swift
+      - name: Publish the Swift formatting patch
+        if: failure() && matrix.xcode == 'default'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: swift-format-patch
+          path: ${{ runner.temp }}/swift-format.patch
+          if-no-files-found: ignore
       - name: Build root package
         run: swift build -c release
       - name: Enforce strict concurrency boundaries

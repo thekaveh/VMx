@@ -123,6 +123,7 @@ while tests run.
 cd langs/swift
 swift build -c release
 swift test --parallel
+swift format lint --strict --recursive --parallel .
 ```
 
 Swift requires the toolchain of a current Xcode (CI uses Swift 6.0 and later;
@@ -130,6 +131,22 @@ the manifest declares tools version 5.9) and a macOS / iOS / tvOS / watchOS
 host — the flavor depends on Combine, which
 is not available on Linux. See `langs/swift/README.md` §5 for the conformance
 summary and the Swift-specific divergences.
+
+Swift formatting follows the root `.swift-format` file. The `swift` workflow
+formats the root `Package.swift` and the Swift files under `langs/swift`,
+`examples/swift`, `starters/swift-package` and `benchmarks/swift` with the
+swift-format of Xcode 16.0 (Swift 6.0), then runs `swift format lint --strict`. It fails when a file
+changes or a rule reports. From the repository root, with Swift 6.0 or later:
+
+```bash
+swift format format --in-place --recursive --parallel Package.swift langs/swift examples/swift starters/swift-package benchmarks/swift
+swift format lint --strict --recursive --parallel Package.swift langs/swift examples/swift starters/swift-package benchmarks/swift
+```
+
+A newer swift-format can lay out some code differently. When the check fails
+on a pull request, download the patch it made and apply it:
+`gh run download <run-id> -n swift-format-patch`, then
+`git apply swift-format.patch`.
 
 Do not chain a member access onto a dictionary lookup, as in
 `dict[key]?.field`. Apple Swift 6.4 (swiftlang-6.4.0.34.1) at `-Onone` can

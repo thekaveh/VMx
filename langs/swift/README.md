@@ -207,6 +207,7 @@ Known Swift divergences:
 # From this directory
 swift build -c release
 swift test --parallel
+swift format lint --strict --recursive --parallel .
 ```
 
 See [`CONTRIBUTING.md`](../../CONTRIBUTING.md) for the contributor workflow,
