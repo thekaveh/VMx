@@ -427,6 +427,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 - Container membership checks use an identity index (#2503).
 
+- Internal: `ForwardingComponentVM` and `ForwardingCompositeVM` share the four selection rules in one internal `ForwardingSelection`, and `tools/check-swift-forwarding-overrides.py` fails when a base view-model member has no override in a decorator and no reviewed allowlist entry (#1933).
+
 - Internal: the 13 view-model builders share one internal core for the name, hint, hub and dispatcher settings and their checks, and `ReadonlyComponentVMOfBuilder` reuses the writable builder's state. No public member changes (#1931).
 
 ### Deprecated
