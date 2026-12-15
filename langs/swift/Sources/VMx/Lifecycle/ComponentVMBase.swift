@@ -1515,130 +1515,106 @@ open class ComponentVMBase {
 
     // ── Lifecycle operations ────────────────────────────────────────────
 
-    public func construct() throws {
+    /// The statuses of one lifecycle direction (spec/02 §2.4, §2.5). The rollback
+    /// status is the status the transition admitted from, so it is not carried here.
+    private struct _Transition {
+        let operation: String
+        let transient: ConstructionStatus
+        let settled: ConstructionStatus
+
+        static let construct = _Transition(
+            operation: "construct", transient: .constructing, settled: .constructed
+        )
+        static let destruct = _Transition(
+            operation: "destruct", transient: .destructing, settled: .destructed
+        )
+    }
+
+    /// An admitted lifecycle transition: the status it started from, its
+    /// generation and the publication of its transient status.
+    private struct _Admission {
+        let current: ConstructionStatus
+        let generation: UInt64
+        let plan: LifecyclePublicationPlan
+    }
+
+    /// Admits one lifecycle transition under the lifecycle lock (spec/02 §2.4,
+    /// §7.2). Returns `nil` for an idempotent no-op, when the VM already has the
+    /// status the transition settles at. Construct and destruct pass that status;
+    /// reconstruct passes `nil`.
+    private func _admit(
+        _ operation: String,
+        transient: ConstructionStatus,
+        idempotent: ConstructionStatus?
+    ) throws -> _Admission? {
         lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
         // During the inline dispose cascade the call fails as it fails from
         // `.disposed`, before the idempotent, legality and in-flight checks
         // (spec/02 §7.2, LIFE-021).
         if hookAdmissionClosed {
-            lifecycleLock.unlock()
             throw StatusTransitionError(
-                currentStatus: .disposed, attemptedOperation: "construct"
+                currentStatus: .disposed, attemptedOperation: operation
             )
         }
         let current = _status
         if disposalRequested || inFlight {
-            lifecycleLock.unlock()
             throw StatusTransitionError(
-                currentStatus: current, attemptedOperation: "construct"
+                currentStatus: current, attemptedOperation: operation
             )
         }
-        if current == .constructed {
-            lifecycleLock.unlock()
-            return
-        }
-        guard _isLegalTransition(from: current, operation: "construct") else {
-            lifecycleLock.unlock()
+        if current == idempotent { return nil }
+        guard _isLegalTransition(from: current, operation: operation) else {
             throw StatusTransitionError(
-                currentStatus: current, attemptedOperation: "construct"
+                currentStatus: current, attemptedOperation: operation
             )
         }
         inFlight = true
         transitionGeneration &+= 1
         let generation = transitionGeneration
-        let publication = _enqueueStatusLocked(
-            .constructing,
-            generation: generation
-        )
-        lifecycleLock.unlock()
-        _publishLifecycle(publication)
+        let plan = _enqueueStatusLocked(transient, generation: generation)
+        return _Admission(current: current, generation: generation, plan: plan)
+    }
 
-        if background {
-            dispatcher.scheduleBackground { [weak self] in
-                self?._runBackgroundHook(
-                    generation: generation,
-                    status: .constructing,
-                    success: .constructed,
-                    rollback: current
-                ) { try $0._onConstruct() }
-            }
-        } else {
-            guard let lease = _claimHook(
-                generation,
-                status: .constructing
-            ) else { return }
-            do {
-                try _onConstruct()
-            } catch {
-                _abandonChildTransition()
-                _finishHook(lease)
-                _completeTransition(current, generation: generation)
-                throw error
-            }
-            _finishHook(lease)
-            _runAfterHookReleaseForTesting()
-            _completeTransitionAfterChildren(
-                success: .constructed,
-                rollback: current,
-                generation: generation
-            )
-        }
+    public func construct() throws {
+        try _runTransition(.construct, hook: { try $0._onConstruct() })
     }
 
     public func destruct() throws {
-        lifecycleLock.lock()
-        // During the inline dispose cascade the call fails as it fails from
-        // `.disposed`, before the idempotent, legality and in-flight checks
-        // (spec/02 §7.2, LIFE-021).
-        if hookAdmissionClosed {
-            lifecycleLock.unlock()
-            throw StatusTransitionError(
-                currentStatus: .disposed, attemptedOperation: "destruct"
-            )
-        }
-        let current = _status
-        if disposalRequested || inFlight {
-            lifecycleLock.unlock()
-            throw StatusTransitionError(
-                currentStatus: current, attemptedOperation: "destruct"
-            )
-        }
-        if current == .destructed {
-            lifecycleLock.unlock()
-            return
-        }
-        guard _isLegalTransition(from: current, operation: "destruct") else {
-            lifecycleLock.unlock()
-            throw StatusTransitionError(
-                currentStatus: current, attemptedOperation: "destruct"
-            )
-        }
-        inFlight = true
-        transitionGeneration &+= 1
-        let generation = transitionGeneration
-        let publication = _enqueueStatusLocked(
-            .destructing,
-            generation: generation
-        )
-        lifecycleLock.unlock()
-        _publishLifecycle(publication)
+        try _runTransition(.destruct, hook: { try $0._onDestruct() })
+    }
+
+    /// The one body of construct and destruct, run for one direction value.
+    private func _runTransition(
+        _ transition: _Transition,
+        hook: @escaping (ComponentVMBase) throws -> Void
+    ) throws {
+        guard let admission = try _admit(
+            transition.operation,
+            transient: transition.transient,
+            idempotent: transition.settled
+        ) else { return }
+        _publishLifecycle(admission.plan)
+        let generation = admission.generation
+        let current = admission.current
 
         if background {
             dispatcher.scheduleBackground { [weak self] in
                 self?._runBackgroundHook(
                     generation: generation,
-                    status: .destructing,
-                    success: .destructed,
-                    rollback: current
-                ) { try $0._onDestruct() }
+                    status: transition.transient,
+                    success: transition.settled,
+                    rollback: current,
+                    hook
+                )
             }
         } else {
             guard let lease = _claimHook(
                 generation,
-                status: .destructing
+                status: transition.transient
             ) else { return }
             do {
-                try _onDestruct()
+                try hook(self)
             } catch {
                 _abandonChildTransition()
                 _finishHook(lease)
@@ -1648,7 +1624,7 @@ open class ComponentVMBase {
             _finishHook(lease)
             _runAfterHookReleaseForTesting()
             _completeTransitionAfterChildren(
-                success: .destructed,
+                success: transition.settled,
                 rollback: current,
                 generation: generation
             )
@@ -1656,38 +1632,13 @@ open class ComponentVMBase {
     }
 
     public func reconstruct() throws {
-        lifecycleLock.lock()
-        // During the inline dispose cascade the call fails as it fails from
-        // `.disposed`, before the idempotent, legality and in-flight checks
-        // (spec/02 §7.2, LIFE-021).
-        if hookAdmissionClosed {
-            lifecycleLock.unlock()
-            throw StatusTransitionError(
-                currentStatus: .disposed, attemptedOperation: "reconstruct"
-            )
-        }
-        let current = _status
-        if disposalRequested || inFlight {
-            lifecycleLock.unlock()
-            throw StatusTransitionError(
-                currentStatus: current, attemptedOperation: "reconstruct"
-            )
-        }
-        guard _isLegalTransition(from: current, operation: "reconstruct") else {
-            lifecycleLock.unlock()
-            throw StatusTransitionError(
-                currentStatus: current, attemptedOperation: "reconstruct"
-            )
-        }
-        inFlight = true
-        transitionGeneration &+= 1
-        let generation = transitionGeneration
-        let publication = _enqueueStatusLocked(
-            .destructing,
-            generation: generation
-        )
-        lifecycleLock.unlock()
-        _publishLifecycle(publication)
+        guard let admission = try _admit(
+            "reconstruct",
+            transient: .destructing,
+            idempotent: nil
+        ) else { return }
+        _publishLifecycle(admission.plan)
+        let generation = admission.generation
 
         guard let destructLease = _claimHook(
             generation,
