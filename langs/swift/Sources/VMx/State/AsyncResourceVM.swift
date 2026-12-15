@@ -317,6 +317,11 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         }
     }
 
+    /// Caller holds resourceLock.
+    private func isCurrentLocked(_ admitted: AsyncResourceOperation) -> Bool {
+        !resourceDisposed && operation?.id == admitted.id && operationID == admitted.id
+    }
+
     private func admit(_ intent: StartIntent) -> AsyncResourceOperation? {
         resourceLock.lock()
         // `status` turns Disposed before observers of that publication run,
@@ -351,9 +356,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         discarded.map(cleanup)
 
         resourceLock.lock()
-        let shouldNotify = !resourceDisposed
-            && operation?.id == admitted.id
-            && operationID == admitted.id
+        let shouldNotify = isCurrentLocked(admitted)
         resourceLock.unlock()
         guard shouldNotify else {
             admitted.finish()
@@ -362,9 +365,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         notifyStateChanged()
 
         resourceLock.lock()
-        let shouldStart = !resourceDisposed
-            && operation?.id == admitted.id
-            && operationID == admitted.id
+        let shouldStart = isCurrentLocked(admitted)
         resourceLock.unlock()
         guard shouldStart else {
             admitted.finish()
@@ -426,9 +427,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
 
     private func completeSuccess(_ value: Value, operation admitted: AsyncResourceOperation) {
         resourceLock.lock()
-        guard !resourceDisposed,
-              operation?.id == admitted.id,
-              operationID == admitted.id else {
+        guard isCurrentLocked(admitted) else {
             resourceLock.unlock()
             cleanup(value)
             return
@@ -451,9 +450,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
 
     private func completeFailure(_ error: any Error, operation admitted: AsyncResourceOperation) {
         resourceLock.lock()
-        guard !resourceDisposed,
-              operation?.id == admitted.id,
-              operationID == admitted.id else {
+        guard isCurrentLocked(admitted) else {
             resourceLock.unlock()
             return
         }
