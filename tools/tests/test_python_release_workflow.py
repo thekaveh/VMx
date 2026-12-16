@@ -156,6 +156,7 @@ def test_every_uv_setup_selects_python() -> None:
             for setup in re.findall(r"uses: astral-sh/setup-uv@.*?(?=\n      -|\Z)", job, re.S):
                 assert (
                     'python-version: "3.12"' in setup
+                    or 'python-version: "3.14t"' in setup  # #1867: the advisory free-threaded job
                     or "python-version: ${{ matrix.python-version }}" in setup
                 )
 

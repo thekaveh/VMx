@@ -823,3 +823,19 @@ def test_github_glob_matches_the_way_github_path_filters_do() -> None:
     assert _github_glob("*.md").match("README.md")
     assert not _github_glob("*.md").match("docs/guide.md")
     assert not _github_glob("packages/*/x").match("packages/a/b/x")
+
+
+def test_python_free_threaded_job_is_advisory_and_asserts_the_gil() -> None:
+    # #1867: the free-threaded job runs on 3.14t, asserts the GIL is off, and stays out
+    # of required.needs until the reconstruct race is fixed (#2850).
+    workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/python.yml").read_text(
+        encoding="utf-8"
+    )
+    job = workflow_job(workflow, "free-threaded")
+    commands = "\n".join(run_commands(job))
+    assert 'python-version: "3.14t"' in job
+    assert "Py_GIL_DISABLED" in commands
+    assert "check-conformance-execution.py" in commands
+    assert "test_lifecycle_race.py" in commands
+    required = workflow_job(workflow, "required")
+    assert "free-threaded" not in required
