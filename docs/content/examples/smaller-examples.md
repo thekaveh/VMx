@@ -42,10 +42,16 @@ Source index:
 
 ## 8.9.4. Swift
 
-Swift has the flagship Notes Workspace example and no separate small demo. Use
-the flavor README and SwiftUI integration recipe as the minimum entry points:
-[langs/swift/README.md](../../../langs/swift/README.md),
-[SwiftUI Integration](../integration/swiftui.md)
+- `examples/swift/console/hello-vmx/`:
+  SwiftPM console demo using `ComponentVMOf`, `CompositeVM`,
+  `FilteredCompositeVM`, and `RelayCommand`
+
+Run it from its folder with `swift run`. The flavor README and the
+[SwiftUI Integration](../integration/swiftui.md) recipe are the next entry
+points: [langs/swift/README.md](../../../langs/swift/README.md).
+
+Source index:
+[examples/swift/README.md](../../../examples/swift/README.md)
 
 ## 8.9.5. Rust
 
