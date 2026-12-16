@@ -49,12 +49,12 @@ Cross-cutting scripts that operate across `spec/` and `langs/`.
   Unit tests live in `tools/tests/`. Run with:
 
   ```bash
-  uv --project langs/python sync --locked --all-extras
+  uv --project langs/python sync --locked --all-groups
   uv --project langs/python run python -m pytest tools/tests/
   ```
 
-  The sync installs the `test` and `tools` extras. The tests stop with a usage
-  error when the installed `markdown-it-py` differs from the `tools` extra pin.
+  The sync installs the `test` and `tools` dependency groups. The tests stop with a usage
+  error when the installed `markdown-it-py` differs from the `tools` group pin.
 
 - `check-fixture-sync.py` — verifies every tracked copy of `spec/fixtures/*.json` is
   byte-identical to its source: the Python runtime and sdist conformance copies, the

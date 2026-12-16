@@ -26,7 +26,7 @@ def test_python_release_jobs_use_the_tracked_lockfile() -> None:
     )
 
     assert "langs/python/uv.lock" in python_jobs
-    assert "uv sync --locked --all-extras" in "\n".join(run_commands(python_jobs))
+    assert "uv sync --locked --all-groups" in "\n".join(run_commands(python_jobs))
     assert "uv.lock is gitignored" not in python_jobs
 
 
@@ -69,7 +69,7 @@ def test_python_ci_and_release_test_the_extracted_sdist() -> None:
 
     for workflow in (ci, release):
         assert "tar -xzf" in workflow
-        assert 'uv sync --project "$sdist_root" --locked --all-extras' in workflow
+        assert 'uv sync --project "$sdist_root" --locked --all-groups' in workflow
         assert (
             'uv run --project "$sdist_root" python tools/check-python-interpreter.py '
             '--venv "$sdist_root/.venv" -- -m pytest "$sdist_root/tests/conformance" -q' in workflow
@@ -94,8 +94,8 @@ def test_python_ci_and_release_verify_exact_archives_and_ci_smokes_wheel() -> No
 def test_conformance_job_uses_the_tracked_python_lockfile() -> None:
     workflow = _workflow("conformance.yml")
 
-    assert "uv --project langs/python sync --locked --all-extras" in workflow
-    assert "uv --project langs/python run --locked --extra tools" in workflow
+    assert "uv --project langs/python sync --locked --all-groups" in workflow
+    assert "uv --project langs/python run --locked --no-default-groups --group tools" in workflow
 
 
 def test_python_ci_and_release_cover_314_and_audit_runtime_dependencies() -> None:
@@ -127,8 +127,8 @@ def test_release_metadata_is_validated_before_python_publication() -> None:
     publish = workflow.index("pypa/gh-action-pypi-publish@", publish_job)
 
     assert "needs: [python-build, release-metadata]" in workflow
-    assert "uv --project langs/python sync --locked --extra tools" in workflow
-    assert "uv --project langs/python run --locked --extra tools" in workflow
+    assert "uv --project langs/python sync --locked --no-default-groups --group tools" in workflow
+    assert "uv --project langs/python run --locked --no-default-groups --group tools" in workflow
     assert (
         'tools/check-version-consistency.py\n          --release-tag "$GITHUB_REF_NAME"' in workflow
     )
@@ -255,7 +255,7 @@ def test_matrix_shapes_and_quality_gates_remain_intact() -> None:
     assert "runs-on: ubuntu-latest" in release
     for job in (ci, release):
         assert "python-version: ${{ matrix.python-version }}" in job
-        assert "uv sync --locked --all-extras" in job
+        assert "uv sync --locked --all-groups" in job
         assert 'version: "0.11.28"' in job
         assert "continue-on-error" not in job
     assert "-m pytest --cov=vmx --cov-report=xml -v" in ci
