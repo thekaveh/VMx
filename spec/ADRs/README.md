@@ -6,10 +6,12 @@ self-contained markdown file numbered `NNNN-kebab-title.md`.
 ADRs capture the *why* behind every normative spec change. Per the spec
 discipline rule (CONTRIBUTING §3), any modification to a `spec/NN-*.md`
 chapter requires a new ADR in the same PR. Exempt paths — `spec/README.md`,
-`spec/VERSION`, `spec/HISTORY.md`, `spec/ADRs/**`, `spec/fixtures/**`,
+`spec/VERSION`, `spec/HISTORY.md`, `spec/ADRs/**`,
+`spec/fixtures/**` except `spec/fixtures/lifecycle-transitions.json`,
 `spec/proposals/**`, and `spec/12-conformance.md` — are enforced by
 `.github/workflows/spec-discipline.yml`; typo-only chapter changes can be
-waived by a maintainer via the `no-adr-needed` label.
+waived by a maintainer via the `no-adr-needed` label. The lifecycle table is
+normative runtime data, so a change to it needs an ADR.
 
 ## 1. Index
 
@@ -169,7 +171,7 @@ cross-references each ADR carries.
 | [0148](0148-spec-prose-corrections-maintenance.md)                                  | Spec prose corrections from maintenance review                                                                        | 3.30.0       | Accepted                                                                                                                                                         |
 | [0149](0149-spec-prose-corrections-chapters-02-23.md)                               | Spec prose corrections for chapters 02 to 23                                                                          | 3.30.0       | Accepted (clarified by 0211)                                                                                                                                     |
 | [0150](0150-hierarchical-expansion-and-rust-default-hub-prose.md)                   | Hierarchical expansion prose and Rust default hubs                                                                    | 3.30.0       | Accepted                                                                                                                                                         |
-| [0151](0151-forwarding-decorators-own-resources-on-the-wrapped-component.md)        | Forwarding decorators register owned resources on the wrapped component                                               | 3.30.0       | Accepted (amended by 0213; extended by 0221)                                                                                                                     |
+| [0151](0151-forwarding-decorators-own-resources-on-the-wrapped-component.md)        | Forwarding decorators register owned resources on the wrapped component                                               | 3.30.0       | Accepted (Decision rule 3 superseded by 0213; extended by 0221)                                                                                                  |
 | [0152](0152-typescript-domexception-structural-equality.md)                         | Compare TypeScript `DOMException` form values by name and message                                                     | 3.30.0       | Accepted (clarified by 0253)                                                                                                                                     |
 | [0153](0153-cyclic-cross-thread-container-disposal-defers-to-the-owner.md)          | A cross-thread container disposal that would close a wait cycle defers to the owner                                   | 3.30.0       | Accepted (§3 extended by 0166, 0167)                                                                                                                             |
 | [0154](0154-spec04-executeasync-invokes-inner-per-8-3-2.md)                         | Chapter 04 §8.3.1 defers the awaited inner invocation to §8.3.2                                                       | 3.30.0       | Accepted                                                                                                                                                         |
@@ -364,6 +366,7 @@ cross-references each ADR carries.
 | [0347](0347-python-typed-message-stream.md)                                         | Python typed stream of one message class                                                                              | 3.30.0       | Accepted                                                                                                                                                         |
 | [0348](0348-swift-shared-singleton-accessor.md)                                     | Swift shared-instance accessor for the null-object and dispatcher values                                              | 3.30.0       | Accepted                                                                                                                                                         |
 | [0349](0349-typescript-conformance-validator-compiled-at-build-time.md)             | TypeScript conformance validator compiled at build time                                                               | 3.30.0       | Accepted                                                                                                                                                         |
+| [0350](0350-lifecycle-fixture-needs-an-adr.md)                                      | A change to the lifecycle transition table needs an ADR                                                               | 3.30.0       | Accepted                                                                                                                                                         |
 
 ### 1.1 Consolidation opportunities (informative — VMX-120)
 

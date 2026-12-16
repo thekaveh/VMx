@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlparse, urlsplit
 import yaml
 from markdown_it import MarkdownIt
 
-from scripts.docs import build_docs
+from scripts.docs import build_docs, naming
 from scripts.docs.links import (
     find_html_link_attributes,
     find_links,
@@ -1086,6 +1086,7 @@ def check(repo_root: Path) -> list[Finding]:
     findings.extend(check_table_code_pipes(repo_root))
     findings.extend(check_placeholders(repo_root))
     findings.extend(check_checked_snippets(repo_root))
+    findings.extend(Finding("error", problem) for problem in naming.check(repo_root))
     return findings
 
 
