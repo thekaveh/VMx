@@ -771,6 +771,11 @@ poster. `README.md` and `docs/content/index.md` each keep a copy, and
 `make docs-check` fails when a copy differs from `docs/opener.yaml`. To change
 the opener, edit `docs/opener.yaml` and both copies in the same PR.
 
+The cross-language naming tables are generated from `docs/naming.yaml`. Edit that
+file and run `python -m scripts.docs.naming --write`; `make docs-check` fails when a
+table differs from it or when a symbol named in a cell is missing from that
+flavor's public API.
+
 Run these checks before you open a documentation PR. Use a Python with
 `docs/requirements.txt` installed:
 
