@@ -240,7 +240,7 @@ the conformance suite with the unit tests.
 
 ```bash
 # From this directory; run the sync once in every new git worktree
-uv sync --locked --all-extras
+uv sync --locked --all-groups
 uv run python -m pytest
 uv run ruff check
 uv run ruff format --check

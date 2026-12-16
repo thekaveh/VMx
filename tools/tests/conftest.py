@@ -21,7 +21,7 @@ PYTHON_PROJECT = TOOLS_DIR.parent / "langs" / "python" / "pyproject.toml"
 
 
 def _require_pinned_markdown_it() -> None:
-    """Stop the run when markdown-it-py differs from the `tools` extra pin.
+    """Stop the run when markdown-it-py differs from the `tools` group pin.
 
     The release gate parses CHANGELOG blocks with the CommonMark HTML-block tag
     list of the pinned parser. Another version gives assertion diffs that do not
@@ -38,9 +38,9 @@ def _require_pinned_markdown_it() -> None:
         installed = None
     if installed != pinned:
         raise pytest.UsageError(
-            f"tools/tests needs markdown-it-py {pinned} (the `tools` extra pin), "
+            f"tools/tests needs markdown-it-py {pinned} (the `tools` group pin), "
             f"but {sys.executable} has {installed or 'no markdown-it-py'}. Run "
-            "`uv sync --locked --all-extras` in langs/python, then run "
+            "`uv sync --locked --all-groups` in langs/python, then run "
             "`uv --project langs/python run python -m pytest tools/tests/`."
         )
 

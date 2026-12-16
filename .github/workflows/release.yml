@@ -46,13 +46,13 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
       - name: Sync release metadata dependencies
-        run: uv --project langs/python sync --locked --extra tools
+        run: uv --project langs/python sync --locked --no-default-groups --group tools
       - name: Assert tools Python identity
         id: interpreter
         run: uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv --capture-output
       - name: Validate versions, tags, and substantive release notes
         run: >-
-          uv --project langs/python run --locked --extra tools
+          uv --project langs/python run --locked --no-default-groups --group tools
           python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-version-consistency.py
           --release-tag "$GITHUB_REF_NAME"
 
@@ -339,7 +339,7 @@ jobs:
 
       - name: Sync dependencies
         working-directory: langs/python
-        run: uv sync --locked --all-extras
+        run: uv sync --locked --all-groups
 
       - name: Assert selected Python identity
         id: interpreter
@@ -392,7 +392,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Sync source package environment
-        run: uv sync --project langs/python --locked --all-extras
+        run: uv sync --project langs/python --locked --all-groups
       - name: Assert source package Python identity
         id: interpreter
         run: uv run --project langs/python python tools/check-python-interpreter.py --venv langs/python/.venv --capture-output
@@ -432,7 +432,7 @@ jobs:
           tar -xzf dist/*.tar.gz -C "$extract_dir"
           sdist_root="$(find "$extract_dir" -mindepth 1 -maxdepth 1 -type d -print -quit)"
           test -n "$sdist_root"
-          uv sync --project "$sdist_root" --locked --all-extras
+          uv sync --project "$sdist_root" --locked --all-groups
           uv run --project "$sdist_root" python tools/check-python-interpreter.py --venv "$sdist_root/.venv" -- -m pytest "$sdist_root/tests/conformance" -q
 
       - name: Verify exact local wheel in a fresh environment
@@ -1033,7 +1033,7 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
       - name: Sync tool dependencies
-        run: uv --project langs/python sync --locked --all-extras
+        run: uv --project langs/python sync --locked --all-groups
       - name: Assert tools Python identity
         id: interpreter
         run: uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv --capture-output

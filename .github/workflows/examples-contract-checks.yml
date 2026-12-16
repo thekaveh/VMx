@@ -111,7 +111,7 @@ jobs:
       # The accessibility test runs in the locked environment that required: conformance
       # also uses, so its pytest and markdown-it-py come from langs/python/uv.lock (#1838).
       - name: sync Python dependencies (locked)
-        run: uv --project langs/python sync --locked --all-extras
+        run: uv --project langs/python sync --locked --all-groups
 
       - name: source accessibility contracts
         run: >-

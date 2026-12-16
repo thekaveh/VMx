@@ -604,7 +604,7 @@ executes the synchronous launch plus caller-thread cancellation and disposal:
 
 ```bash
 cd langs/python
-uv sync --locked --all-extras
+uv sync --locked --all-groups
 PYTHONASYNCIODEBUG=1 uv run python -m pytest \
   tests/unit/state/test_async_resource_threading.py::test_no_loop_command_caller_cancels_on_operation_loop \
   -q

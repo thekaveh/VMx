@@ -78,7 +78,7 @@ CHECK_COMMANDS: dict[str, tuple[str, ...]] = {
         _tool("tools/check-dependency-locks.py"),
     ),
     "Check version consistency": (
-        "uv --project langs/python run --locked --extra tools python "
+        "uv --project langs/python run --locked --no-default-groups --group tools python "
         "tools/check-python-interpreter.py --venv langs/python/.venv -- "
         "tools/check-version-consistency.py",
     ),

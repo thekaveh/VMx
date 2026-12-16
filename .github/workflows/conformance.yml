@@ -47,7 +47,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Sync Python dependencies (for pytest)
-        run: uv --project langs/python sync --locked --all-extras
+        run: uv --project langs/python sync --locked --all-groups
       - name: Assert tools Python identity
         id: interpreter
         run: uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv --capture-output
@@ -101,7 +101,7 @@ jobs:
         # are mutually consistent, and that every matrix-row version has a matching
         # git tag (pre-v2.0 rows are informational-only; the tool exits 0).
         run: >-
-          uv --project langs/python run --locked --extra tools
+          uv --project langs/python run --locked --no-default-groups --group tools
           python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-version-consistency.py
 
       - name: Validate canonical fixture contracts

@@ -27,7 +27,7 @@ INLINE_VERSIONS: dict[str, re.Pattern[str]] = {
 }
 MDFORMAT_PACKAGES = ("mdformat", "mdformat-gfm", "mdformat-tables")
 ACCESSIBILITY_TEST = "tools/tests/test_example_accessibility.py"
-LOCKED_SYNC = "uv --project langs/python sync --locked --all-extras"
+LOCKED_SYNC = "uv --project langs/python sync --locked --all-groups"
 
 
 def inline_versions(root: Path) -> dict[str, list[tuple[str, str]]]:

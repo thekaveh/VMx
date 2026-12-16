@@ -83,7 +83,7 @@ jobs:
           .venv/bin/python ../../tools/check-python-interpreter.py --expected-version 3.14 --venv .venv
 
       - name: Sync dependencies
-        run: uv sync --locked --all-extras
+        run: uv sync --locked --all-groups
 
       - name: Assert selected Python identity
         id: interpreter
@@ -188,7 +188,7 @@ jobs:
         run: uv python install 3.14t
 
       - name: Sync dependencies
-        run: uv sync --locked --all-extras
+        run: uv sync --locked --all-groups
 
       - name: Assert selected Python identity
         id: interpreter
@@ -456,7 +456,7 @@ jobs:
       - name: Set up Python
         run: uv python install 3.12
       - name: Sync source package environment
-        run: uv sync --project langs/python --locked --all-extras
+        run: uv sync --project langs/python --locked --all-groups
       - name: Assert source package Python identity
         id: interpreter
         run: uv run --project langs/python python tools/check-python-interpreter.py --venv langs/python/.venv --capture-output
@@ -479,7 +479,7 @@ jobs:
           tar -xzf dist/*.tar.gz -C "$extract_dir"
           sdist_root="$(find "$extract_dir" -mindepth 1 -maxdepth 1 -type d -print -quit)"
           test -n "$sdist_root"
-          uv sync --project "$sdist_root" --locked --all-extras
+          uv sync --project "$sdist_root" --locked --all-groups
           uv run --project "$sdist_root" python tools/check-python-interpreter.py --venv "$sdist_root/.venv" -- -m pytest "$sdist_root/tests/conformance" -q
 
   required:

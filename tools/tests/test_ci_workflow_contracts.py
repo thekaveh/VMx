@@ -468,7 +468,7 @@ def test_oidc_job_check_rejects_each_forbidden_command() -> None:
     for command in (
         "npm ci",
         "npm test --prefix packages/react",
-        "uv sync --project langs/python --locked --all-extras",
+        "uv sync --project langs/python --locked --all-groups",
         "uv build --project langs/python --out-dir dist",
         "uv run python -m pytest",
         "python3 tools/smoke-rust-consumer.py --package-dir langs/rust",

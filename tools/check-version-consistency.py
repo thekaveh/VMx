@@ -39,16 +39,16 @@ Exit codes:
        compatibility-matrix.md).
 
 Usage:
-    uv --project langs/python run --locked --extra tools \
+    uv --project langs/python run --locked --no-default-groups --group tools \
         python tools/check-version-consistency.py [--repo-root PATH]
 
 Examples:
     # Default: discover repo root automatically, report, and exit 1 on issues.
-    uv --project langs/python run --locked --extra tools \
+    uv --project langs/python run --locked --no-default-groups --group tools \
         python tools/check-version-consistency.py
 
     # Explicit root (useful in CI when cwd differs):
-    uv --project langs/python run --locked --extra tools \
+    uv --project langs/python run --locked --no-default-groups --group tools \
         python tools/check-version-consistency.py --repo-root /workspace
 """
 

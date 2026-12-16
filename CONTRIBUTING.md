@@ -72,7 +72,7 @@ Name a C# conformance test file `<PREFIX>_<NNN>…_Tests.cs` when it tests confo
 cd langs/python
 export UV_PYTHON=3.12
 uv python install "$UV_PYTHON"
-uv sync --locked --all-extras
+uv sync --locked --all-groups
 uv run python ../../tools/check-python-interpreter.py --venv .venv
 uv run python -m pytest
 uv run ruff check
@@ -82,9 +82,9 @@ uv run mypy --config-file mypy-tests.ini tests
 ```
 
 Each new git worktree has its own `langs/python/.venv`, so run
-`uv sync --locked --all-extras` once in every new worktree before the first
-test. `pytest` is only in the `test` extra, and the `tools/tests` parser pin
-`markdown-it-py` is only in the `tools` extra.
+`uv sync --locked --all-groups` once in every new worktree before the first
+test. `pytest` is only in the `test` dependency group, and the `tools/tests` parser pin
+`markdown-it-py` is only in the `tools` dependency group.
 
 Always run `uv run python -m pytest`, never a bare `pytest` command through `uv run`.
 Before the sync, a bare `pytest` command falls back to the next `pytest` on
@@ -217,7 +217,7 @@ Before the first command:
 
 - Export `UV_PYTHON=3.12`, as §2.2 does. The interpreter wrapper compares the interpreter's
   version with `UV_PYTHON`, and it fails when the variable is unset.
-- Sync the Python environment once: `uv --project langs/python sync --locked --all-extras`.
+- Sync the Python environment once: `uv --project langs/python sync --locked --all-groups`.
 - Use a clone with all tags. `tools/check-version-consistency.py` reads `git tag --list`,
   and in a shallow clone every released version reads as MISSING. Run `git fetch --tags`
   first if the clone is shallow.
@@ -242,7 +242,7 @@ uv --project langs/python run python tools/check-python-interpreter.py --venv la
 # Uv and docs locks against their regeneration commands.
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-dependency-locks.py
 # spec/VERSION, the flavor manifests and compatibility-matrix.md are consistent, and each matrix version has a git tag.
-uv --project langs/python run --locked --extra tools python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-version-consistency.py
+uv --project langs/python run --locked --no-default-groups --group tools python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-version-consistency.py
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-fixture-contracts.py
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-workflow-pins.py
 # Every tracked fixture copy and schema copy listed in §3.4.
@@ -272,7 +272,7 @@ before pushing:
 ```bash
 # Executed conformance evidence for one flavor, from its runner's own report.
 # Each flavor workflow runs this after its tests; for example, Python:
-(cd langs/python && uv sync --locked --all-extras && \
+(cd langs/python && uv sync --locked --all-groups && \
     uv run python -m pytest --junitxml=conformance-results.xml \
     -o junit_family=xunit1)
 python3 tools/check-conformance-execution.py --flavor python \
@@ -703,7 +703,7 @@ tag that implements it, and before `spec/VERSION` moves past it. The earlier
    `uv --project langs/python run python -m pytest tools/tests/test_adr_release_records.py`
    passes, and `tools/tests/adr_release_records_allowlist.json` has no key that
    starts with `"B X.Y.Z `.
-3. `uv --project langs/python run --locked --extra tools python tools/check-version-consistency.py`
+3. `uv --project langs/python run --locked --no-default-groups --group tools python tools/check-version-consistency.py`
    exits 0.
 
 Then create and push the tag as **Tags** in §4.3 describes:
