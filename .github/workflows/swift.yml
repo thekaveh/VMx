@@ -319,6 +319,12 @@ jobs:
         run: >-
           python3 ../../../tools/swift-test-watchdog.py --per-test-timeout 120
           -- swift test --parallel
+      - name: Run console example
+        working-directory: examples/swift/console/hello-vmx
+        run: |
+          swift build
+          swift run --skip-build HelloVMx > "$RUNNER_TEMP/hello-vmx.txt"
+          printf 'Hello from VMx Swift\nnotes constructed with 3 notes\ncurrent: rust-roadmap\nrust search matches: 1\n' | diff -u - "$RUNNER_TEMP/hello-vmx.txt"
       - name: Smoke benchmark harness
         run: swift run -c release --package-path benchmarks/swift/VMxBenchmarks VMxBenchmarks --quick --out "$RUNNER_TEMP/bench-swift.json"
 
