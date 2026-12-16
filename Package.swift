@@ -18,7 +18,7 @@ let package = Package(
         .watchOS(.v9),
     ],
     products: [
-        .library(name: "VMx", targets: ["VMx"]),
+        .library(name: "VMx", targets: ["VMx"])
     ],
     targets: [
         // Resources stay in the library target so Bundle.module resolves to

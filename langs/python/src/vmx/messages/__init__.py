@@ -13,6 +13,7 @@ Public API
 - :func:`property_value_changed_messages_for` — convenience helper returning an
   ``Observable[Any]`` of property values rather than full message envelopes (ADR-0032)
 - :func:`subscribe_value` — imperative selected-state bridge over one fixed VM
+- :func:`messages_of` — typed ``Observable`` of one message class on a hub (spec 03 §7.5)
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from __future__ import annotations
 from vmx.messages.collection_changed import CollectionChangedMessage
 from vmx.messages.construction_status_changed import ConstructionStatusChangedMessage
 from vmx.messages.form_reverted import FormRevertedMessage
+from vmx.messages.messages_of import messages_of
 from vmx.messages.property_changed import PropertyChangedMessage
 from vmx.messages.property_value_changed import property_value_changed_messages_for
 from vmx.messages.protocols import (
@@ -43,6 +45,7 @@ __all__ = [
     "TreeStructureChange",
     "TreeStructureChangedMessage",
     "TypedMessage",
+    "messages_of",
     "property_value_changed_messages_for",
     "subscribe_value",
     "when_property_changed",

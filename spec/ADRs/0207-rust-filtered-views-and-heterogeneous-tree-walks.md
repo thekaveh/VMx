@@ -1,6 +1,6 @@
 # ADR 0207 — Rust filtered views and heterogeneous tree walks
 
-- **Status:** Accepted
+- **Status:** Accepted (extended by ADR-0333)
 - **Date:** 2026-11-09
 - **Spec version:** 3.30.0 (amends chapter 06 §9, chapter 13 §4 and §6, and
   chapter 18 §9; supersedes the `TreeNode` signature in ADR-0170 §2)

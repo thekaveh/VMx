@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from vmx import ChildOrder
+from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder, CompositeVMOfBuilder
 from vmx.composites.composite_vm import CompositeVM, CompositeVMOf
 from vmx.groups.builders import GroupVMBuilder
@@ -20,7 +21,7 @@ from vmx.groups.group_vm import GroupVM
 from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
 
-HUB: MessageHub[object] = MessageHub()
+HUB: MessageHub = MessageHub()
 DISPATCHER = RxDispatcher.immediate()
 UNKNOWN: Any = "reverse"
 
@@ -66,12 +67,12 @@ def test_composite_of_constructor_rejects_unknown_order() -> None:
             hub=HUB,
             dispatcher=DISPATCHER,
             children_models=lambda: [],
-            child_model_to_child_vm=lambda model: model,
+            child_model_to_child_view_model=lambda model: model,
             destruct_order=UNKNOWN,
         )
 
 
 @pytest.mark.parametrize("order", list(ChildOrder))
 def test_members_are_accepted(order: ChildOrder) -> None:
-    group = GroupVMBuilder().destruct_order(order)
+    group = GroupVMBuilder[ComponentVM]().destruct_order(order)
     assert group is not None

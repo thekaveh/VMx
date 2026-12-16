@@ -5,7 +5,9 @@
  * matching `keydown` events on `window`. "Mod" matches Cmd or Ctrl on every
  * platform. A final `KeyA`..`KeyZ` token is a `KeyboardEvent.code` name and
  * matches the physical key, so Option on macOS does not change it. Other
- * final tokens match `KeyboardEvent.key`.
+ * final tokens match `KeyboardEvent.key`. A press with AltGr active
+ * (`getModifierState("AltGraph")`) matches only when Cmd is down, so AltGr+N
+ * types its character on Windows (#2435).
  *
  * No external dependency. The `keydown` listener is bound once. Each render
  * stores the latest map in a ref, so a keydown calls the handlers of the most
@@ -19,6 +21,11 @@ export type Keymap = Record<string, () => void>;
 const CODE_TOKEN = /^Key[A-Z]$/;
 
 function matchesHotkey(e: KeyboardEvent, hotkey: string): boolean {
+  // AltGr on Windows reports ctrlKey and altKey together. A Ctrl-based press
+  // with AltGraph active types a character (ñ, ń, €), so it is not a shortcut
+  // (#2435). A Cmd-based press still matches, so Cmd+Option on macOS works in
+  // a browser that reports Option as AltGraph.
+  if (!e.metaKey && e.getModifierState("AltGraph")) return false;
   const parts = hotkey.split("+").map((p) => p.trim());
   const token = parts[parts.length - 1] ?? "";
   const wantMod = parts.includes("Mod");

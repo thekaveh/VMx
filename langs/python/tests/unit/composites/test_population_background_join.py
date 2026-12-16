@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from reactivex.scheduler import ImmediateScheduler
 
+from tests.schedulers import QueueScheduler
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder
@@ -22,30 +23,11 @@ from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
 
 
-class _LifoScheduler:
-    """Runs the newest background work first and collects its failures."""
-
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-        self.errors: list[BaseException] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        self.actions.append(action)
-
-    def run_all(self) -> None:
-        while self.actions:
-            action = self.actions.pop()
-            try:
-                action(self, None)
-            except Exception as error:
-                self.errors.append(error)
-
-
 @pytest.mark.parametrize("kind", ["composite", "group"])
 def test_later_failing_child_is_joined_and_rolls_the_container_back(kind: str) -> None:
-    bg = _LifoScheduler()
-    dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    bg = QueueScheduler(lifo=True, collect_errors=True)
+    dispatcher = RxDispatcher(ImmediateScheduler(), bg)
+    hub: MessageHub = MessageHub()
     bad_hook_runs: list[None] = []
 
     def fail() -> None:
@@ -111,9 +93,9 @@ class _SettleAfterJoinRead:
 @pytest.mark.parametrize("kind", ["composite", "group"])
 def test_joined_child_that_settles_during_the_join_check_is_never_restarted(kind: str) -> None:
     """A joined child that settles right after the join reads its status stays final."""
-    bg = _LifoScheduler()
-    dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    bg = QueueScheduler(lifo=True, collect_errors=True)
+    dispatcher = RxDispatcher(ImmediateScheduler(), bg)
+    hub: MessageHub = MessageHub()
     bad_hook_runs: list[None] = []
 
     def fail() -> None:

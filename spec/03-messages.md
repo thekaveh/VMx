@@ -101,6 +101,12 @@ ITransactionalMessageHub : IMessageHub:
     Batch(transaction) : void
 ```
 
+Rust has no message-hub trait: view-models and builders take the concrete
+`MessageHub` (ADR-0318). A Rust consumer does not substitute its own hub
+implementation; it records messages with `MessageHub::record` and observes or
+forwards them with `subscribe`. The custom implementations that §3.3 mentions
+exist in C#, Python, TypeScript and Swift.
+
 ### 3.1 Hot stream semantics
 
 The hub is a **hot** stream (Rx in C#, Python, and TypeScript; Combine in
@@ -161,10 +167,13 @@ synchronous: it drains its message (and any finite re-entrant descendants)
 before returning. A re-entrant `Send` itself returns after enqueueing; the
 outermost `Send` does not return until the shared queue is empty.
 
-Development builds MUST bound a single drain cycle and emit a loud overflow
-diagnostic that names the message types involved. This is a cycle detector,
+Development builds MUST bound a single drain cycle at 10,000 deliveries. When
+a drain cycle has delivered 10,000 messages and messages are still pending, the
+hub abandons the pending queue and emits a loud overflow diagnostic that names
+the queued message types (ADR-0082 §2.4, `HUB-014`). This is a cycle detector,
 not a production limit: optimized/release configurations MUST disable or
-compile out the bound and continue the correctness-preserving iterative drain
+compile out the bound by default, unless a hub is built with development
+diagnostics on (below), and continue the correctness-preserving iterative drain
 without dropping a finite message sequence. The Swift flavor reports through its development
 diagnostic hook because its established `send` surface is non-throwing; the
 other flavors raise/panic idiomatically.
@@ -182,14 +191,18 @@ built with `development_diagnostics=True` enables the bound, and one built with
 `development_diagnostics=False` disables it, under any interpreter mode
 (ADR-0256).
 
+C#, Swift and Rust apply the bound in a development build by default (C#
+`DEBUG`, Swift `DEBUG`, Rust `debug_assertions`). A hub built with development
+diagnostics on applies the bound in any build, and one built with them off
+applies no bound in any build (ADR-0317). Swift traps, in every build, when an
+enabled bound overflows on a hub without a diagnostic handler.
+
 ### 3.4 Subscriber resilience
 
-If a subscriber's handler raises, the hub MUST swallow the exception (the stream
-continues for other subscribers and for future `Send` calls). Raising subscribers
-are a contributor concern, not a hub concern. The raising subscriber stays
-attached and receives later messages. The same holds for a subscription to the
-§7.1 and §7.2 helpers. Section 3.6 extends these rules to the other library
-channels (ADR-0191).
+A subscriber whose handler raises follows §3.6: the delivery still reaches the
+other subscribers, the raising subscriber stays attached and receives later
+messages, and the failure takes the stream-fed route of §3.6, so it never
+reaches the caller of `Send` (ADR-0191, ADR-0268).
 
 If a subscriber disposes its subscription during the delivery of a message (e.g.,
 the handler calls `subscription.Dispose()`), the in-flight dispatch of *that* message
@@ -210,6 +223,7 @@ These rules apply to the hub and to the library channels below (ADR-0191):
 - the hub `Messages` stream and the §7.1 and §7.2 helpers;
 - `DerivedProperty.ValueChanged` (chapter 15 §4.1);
 - `SearchableState.Filtered` and its recompute (chapter 06 §8.2);
+- `ExpandableState.IsExpandedChanged` (chapter 05 §8);
 - command `CanExecuteChanged` and the trigger subscriptions (chapter 04 §4);
 - the local collection-change channels of the hub-publishing collections and
   of `CompositeVM` and `GroupVM`, and the dictionary's granular events
@@ -220,19 +234,34 @@ These rules apply to the hub and to the library channels below (ADR-0191):
   ADR-0220);
 - the `Reset` event, the `Items`, `CurrentToken` and `HasMore` property
   notifications, and the command re-signal of `TokenPagedComposition`, including
-  its `PropertyChanged` handlers (chapter 21 §6.2, ADR-0239).
+  its `PropertyChanged` handlers (chapter 21 §6.2, ADR-0239);
+- `NotificationHub.Pending` (chapter 16 §2.3, ADR-0274).
+- `TreeSelection.CurrentChanged` (chapter 18 §10.3, ADR-0277).
 
 Only these deliveries are *call-fed*:
 
 - a mutation or disposal of a collection or container;
-- the disposal of a `DerivedProperty` or `SearchableState`;
+- the disposal of a `DerivedProperty`, `SearchableState` or `TreeSelection`;
 - a `RaiseCanExecuteChanged` call;
+- a `TreeSelection` `Select` or `Clear` call;
+- a command disposal, with its final `CanExecuteChanged` (chapter 04 §5, §8.4);
+- a `NotificationHub` `Post`, `Resolve` or `Dispose` call (chapter 16 §2.3);
 - a token-paging load or refresh, with all of its notification steps (chapter
   21 §6.2).
 
+`ExpandableState` disposal follows its own rule (chapter 05 §8.1).
+
 Every other delivery is *stream-fed*. This includes a hub `Send`, a source or
-trigger emission, a debounce timer, a `SearchableState` term change and a
-`search()` call (chapter 06 §8.2).
+trigger emission, a debounce timer, a `SearchableState` term change, a
+`search()` call (chapter 06 §8.2), and an `ExpandableState` verb call (`Expand`,
+`Collapse`, `ToggleExpansion`; chapter 05 §8.1).
+
+The notifications that a run raises for itself when it starts are stream-fed too:
+the `AsyncRelayCommand` execution-start `CanExecuteChanged` (chapter 04 §10.2), the
+`AsyncResourceVM` `Loading` publication (chapter 23), and the `CanExecuteChanged` of
+an outermost `FormVM` approval admission (chapter 20 §5.3). A failure there does not
+stop the run, load or persister (ADR-0276). The call-fed `RaiseCanExecuteChanged`
+call stays a consumer's call.
 
 1. **Every subscriber.** A delivery MUST reach each subscriber that is attached
    when it starts, once, even when an earlier subscriber fails. Completion
@@ -247,7 +276,10 @@ trigger emission, a debounce timer, a `SearchableState` term change and a
    before it delivers. A failure does not roll that state back.
 1. **Stream-fed route.** A stream-fed failure MUST NOT reach the upstream
    publisher. C# discards it, as the hub does. Python logs it with
-   `logger.exception`. TypeScript reports it through rxjs
+   `logger.exception`, at level `ERROR` with `exc_info`, on a logger under the
+   `vmx` namespace. The record carries the attribute `vmx_channel`, a stable name
+   of the failing channel (ADR-0279). The message text is not a stable interface.
+   TypeScript reports it through rxjs
    `config.onUnhandledError`. Rust catches the panic for each subscriber.
    Swift subscribers on these channels cannot fail.
 1. **Call-fed route.** After the delivery and any hub send, C# and Python
@@ -263,6 +295,60 @@ These rules do not fix the order among the subscribers of one delivery. Only
 `PropertyChanged` handlers, except the token-paging handlers named above.
 They do not cover `AggregateChangeStream` subscriber failures (chapter 21
 §9.5), or a failing `DerivedProperty` transform or source.
+
+### 3.7 Sender-keyed route (spec v3.30)
+
+A library hub also offers a sender-keyed route (ADR-0323). For each message it
+delivers the message only to the keyed subscribers of the message's sender, once,
+with the same no-replay and failure rules as `Messages`. A subscription made through
+the route is a *keyed subscription* of its sender, and its subscriber is a *keyed
+subscriber*. A keyed subscriber added during a delivery does not receive that
+message, as with `Messages`. An implementation may use one internal router on
+`Messages`, in which case rule 5's attach and detach refer to it, or a per-sender lookup in
+the hub's delivery, in which case rule 5's detach is the removal of the entry. Both give
+the same observable behavior.
+The route adds an entry point beside `Messages`; it changes neither the content
+nor the order of `Messages`.
+
+The entry point of each flavor is:
+
+| Flavor     | Entry point                                                                                |
+| ---------- | ------------------------------------------------------------------------------------------ |
+| C#         | `MessagesFrom(this IMessageHub hub, object sender)`, an extension method                   |
+| Python     | `MessageHub.messages_from(sender)`; `NullMessageHub.messages_from` returns an empty stream |
+| TypeScript | optional `messagesFrom(sender)` on `IMessageHub`; `NullMessageHub` returns an empty stream |
+| Swift      | `messages(from:)`, an extension method on `MessageHubProtocol`                             |
+| Rust       | `subscribe_sender(sender_id, handler)` on `MessageHub`                                     |
+
+A hub without the entry point keeps its contract. When a helper of §7 finds no
+route on the hub, it filters `Messages` by the same sender rule. No hub interface
+gains a required member.
+
+1. **Delivery.** A keyed subscriber MUST receive each message whose sender is the
+   identity it was keyed by, once, in the hub's order (§3.2). A message from
+   another sender MUST run none of the subscriber's code.
+1. **Identity.** The entry point MUST resolve the canonical ownership identity
+   (chapter 09 §1, ADR-0233) once, when it is called. The router compares that
+   identity with the sender of each message: `SenderObject` (C#), `sender_object`
+   (Python), `sender` (TypeScript), `senderObject` (Swift) or `sender_id` (Rust).
+   The Rust `sender_id` is already canonical.
+1. **Order.** The order between keyed and unkeyed subscribers of one delivery is
+   not fixed, as §3.6 already states for all subscribers.
+1. **Hot and failure rules.** The route does not replay (§3.1): a subscriber added
+   during a delivery does not receive that message. The route is a library channel
+   of §3.6, and its failures take the stream-fed route of §3.6: a failing keyed
+   subscriber stays attached and does not stop the others.
+1. **Release.** When the last keyed subscription of a sender is disposed, the entry
+   of that sender is removed. When no entry remains, the router detaches from the
+   hub. A later keyed subscription attaches the router again.
+1. **Completion.** When the hub is disposed, each keyed subscriber completes, as a
+   `Messages` subscriber does. An entry-point call on a disposed hub behaves as a
+   `Messages` subscription does on a disposed hub (in Rust, as `subscribe` does).
+1. **Null hub.** A `NullMessageHub` route emits nothing.
+1. **Helpers.** The helpers of §7.1, §7.2 and §7.4 subscribe through the route:
+   `PropertyValueChangedMessagesFor`, each form of `whenPropertyChanged`, and
+   `subscribeValue` (Rust `subscribe_value`). They keep their message-type and
+   property-name filters. `Messages` and its order are unchanged.
 
 ## 4. Threading
 
@@ -315,6 +401,7 @@ column instead of blocking.
 | A `FormVM` call, settlement, or `Dispose()` waits for a form publication scope          | A thread that holds a scope on that form     | `SetModel` and deny are queued for the publisher, an approve call is admitted, a settlement opens its own scope, and `Dispose()` leaves the teardown to the publisher (chapter 20 §5.5, ADR-0176)                |
 | A Rust `ObservableMultiDictionary` mutation waits for another thread's delivery         | The thread that delivers the changes         | The mutation commits and queues its change for that thread, which delivers it in commit order (chapter 21 §4.2, ADR-0208)                                                                                        |
 | A Rust `ValueStream` send or `dispose()` waits for another thread's delivery            | The thread that drains the stream            | The call returns without waiting. The value or terminal stays queued, and the drainer delivers it in order (ADR-0209)                                                                                            |
+| A notification-hub `Post`, `Resolve` or `Dispose` waits for a snapshot                  | The hub's drainer                            | The call returns without waiting. Its snapshot stays queued, and the drainer delivers it in order (ADR-0280)                                                                                                     |
 | A Rust `DerivedProperty::recompute` waits for another thread's recompute gate           | The thread that holds the gate               | The call runs its transform at once, without the gate. Its result is discarded if another commit lands after its snapshot (ADR-0209)                                                                             |
 | A Rust serviced collection mutation waits for another thread's delivery                 | The thread that delivers the changes         | The mutation commits and queues its change for that thread, which delivers it in commit order (chapter 21 §2.13, ADR-0260). A panic that escapes the drain can leave the change unnotified.                      |
 | A Rust `TokenPagedComposition` load or refresh waits for another commit                 | The thread that holds the commit             | The commit is discarded: nothing is stored or published, and the call returns (chapter 21 §6, ADR-0260)                                                                                                          |
@@ -328,7 +415,8 @@ column instead of blocking.
    a hub send, so the hub row covers it.
 1. **Edges per resource instance.** An edge names the waiting thread, the
    resource instance it waits for, and the thread that owns that resource. The
-   resource instance is one hub, one lifecycle delivery, one hook lease, one
+   resource instance is one hub, one notification-hub snapshot delivery, one
+   lifecycle delivery, one hook lease, one
    container's membership transaction, one ownership gate or lock object, one
    form's publication scope, one Rust dictionary's delivery, one Rust stream
    value or terminal delivery, one Rust recompute gate, one Rust serviced
@@ -348,7 +436,8 @@ column instead of blocking.
    the ownership records, that name it as the owner of that resource before it
    wakes the waiters. This applies when a thread finishes a hook, delivers a
    publication, ends a membership transaction, releases an ownership gate,
-   ends a batch, releases a drain, closes its outermost form publication
+   ends a batch, releases a drain, delivers a notification-hub snapshot, closes
+   its outermost form publication
    scope, ends a Rust dictionary delivery, delivers a Rust stream value or
    terminal, releases a Rust recompute gate, ends a Rust serviced delivery,
    ends a Rust token pager commit or disposal, ends a Rust children
@@ -441,11 +530,14 @@ subscription pattern — observing one property of one *specific* sender. Both a
 underlying `Messages` stream (§3) is the conformance-tested contract (ADR-0032). The
 one exception is the sender rule of §7.1 and §7.2, which `FWD-007` tests (ADR-0233).
 They differ only in what they emit — the property *value* versus the matching
-*message*.
+*message*. The helpers of §7.1, §7.2 and §7.4 subscribe through the sender-keyed
+route of §3.7 (ADR-0323). For a value stream of one VM's property that does not use
+the hub, see chapter 05 §2.4.
 
-Sections 7.1–7.3 are informative convenience APIs, apart from the sender rule that
-§7.1 and §7.2 state. Section 7.4 defines the normative cross-flavor `subscribeValue`
-behavior.
+Sections 7.1–7.3 and 7.5 are informative convenience APIs, apart from the sender
+rule that §7.1 and §7.2 state. Section 7.4 defines the normative cross-flavor
+`subscribeValue` behavior. Section 7.5 filters the hub by message class instead of
+by sender and property.
 
 ### 7.1 `PropertyValueChangedMessagesFor` — project the value (spec v2.1)
 
@@ -513,12 +605,12 @@ addition:
 
 Per-flavor names and shapes:
 
-| Flavor     | Name                    | Entry point                             | Multi-name form                                             | No names                       |
-| ---------- | ----------------------- | --------------------------------------- | ----------------------------------------------------------- | ------------------------------ |
-| C#         | `WhenPropertyChanged`   | Extension method on `IMessageHub`       | `params string[] propertyNames` overload                    | `ArgumentException`            |
-| Python     | `when_property_changed` | Module-level function in `vmx.messages` | `property_name, *property_names` (pass `*names` for a list) | `TypeError` (missing argument) |
-| TypeScript | `whenPropertyChanged`   | Named export from `src/messages`        | `propertyName: string \| readonly string[]`                 | `RangeError`                   |
-| Swift      | `whenPropertyChanged`   | Method on `MessageHubProtocol`          | `String, String, String...` overload (two or more names)    | Does not compile               |
+| Flavor     | Name                    | Entry point                             | Multi-name form                                                                              | No names                       |
+| ---------- | ----------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------ |
+| C#         | `WhenPropertyChanged`   | Extension method on `IMessageHub`       | `params string[] propertyNames` overload                                                     | `ArgumentException`            |
+| Python     | `when_property_changed` | Module-level function in `vmx.messages` | `property_name, *property_names` (pass `*names` for a list)                                  | `TypeError` (missing argument) |
+| TypeScript | `whenPropertyChanged`   | Named export from `src/messages`        | `propertyName: string \| readonly string[]`; a first overload takes `keyof` names (ADR-0344) | `RangeError`                   |
+| Swift      | `whenPropertyChanged`   | Method on `MessageHubProtocol`          | `String, String, String...` overload (two or more names)                                     | Does not compile               |
 
 Like §7.1 the helper is informative, and so is its multi-name form, apart from the
 sender rule of rule 1, which `FWD-007` tests (ADR-0233). The four flavors that ship
@@ -533,8 +625,14 @@ for the rationale and ADR-0160 for the multi-name form.
 TypeScript additionally exports `isPropertyChanged`, `isCollectionChanged`,
 `isConstructionStatusChanged` and `isTreeStructureChanged` for narrowing mixed
 raw `IMessage` arrays or streams to the corresponding existing concrete message
-classes. `isTreeStructureChanged` classifies by class, then by shape, so a tree
-message from a second copy of the package still matches. Optional
+classes. Each predicate classifies by class, then by shape, so a message from a
+second copy of the package still matches. `isTreeStructureChanged` matches the
+shape of ADR-0163. The other three match an object whose own enumerable keys are
+exactly the fields of their class, with a string `senderName`: `isPropertyChanged`
+needs a string `propertyName`; `isCollectionChanged` needs an `action` of `add`,
+`remove`, `replace`, `move` or `reset`, array `newItems` and `oldItems`, and integer
+`index`, `oldIndex` and `newIndex`; `isConstructionStatusChanged` needs a `status`
+that is a `ConstructionStatus` value. Optional
 constraint objects select the existing sender/source and family-specific fields;
 the unary forms can be passed directly to `Array.filter` or RxJS `filter`.
 Generic sender narrowing requires a supplied sender that is checked by identity;
@@ -549,8 +647,8 @@ semantics, delivery, ordering, lifecycle, or payloads. They are TypeScript-only
 type ergonomics under ADR-0006, add no conformance ID, and create no API
 requirement for the other flavors. Existing §7.1 and §7.2 helpers remain the
 higher-level choices when the hub, sender, and property are already known. See
-ADR-0094 for the exact matching and overload decisions, and ADR-0163 for the
-tree predicate.
+ADR-0094 for the exact matching and overload decisions, ADR-0163 for the tree
+predicate, and ADR-0342 for the shape rules of the other three.
 
 ### 7.4 `subscribeValue` — imperative selected-state bridge
 
@@ -649,6 +747,25 @@ The bridge does not perform dependency tracking, dynamic collection-member
 fan-in, or automatic resubscription. Use `AggregateChangeStream` (ADR-0098) for
 dynamic membership; see ADR-0095 for the fixed-source bridge.
 
+### 7.5 Python `messages_of` — typed stream of one message class (informative, spec v3.30)
+
+Python additionally exports `messages_of(hub, message_type)` from `vmx.messages`
+and `vmx`. It returns the hub's `messages` stream filtered to the instances of
+`message_type`, including subclasses, in hub order, typed as
+`Observable[message_type]`. It changes no message semantics, delivery, ordering or
+lifecycle, adds no conformance ID, and creates no API requirement for the other
+flavors, which narrow the stream with their own idiom:
+
+| Flavor     | Stream of one message class                        |
+| ---------- | -------------------------------------------------- |
+| C#         | `hub.Messages.OfType<T>()`                         |
+| Python     | `messages_of(hub, T)`                              |
+| TypeScript | a type guard in RxJS `filter`                      |
+| Swift      | `hub.messages.compactMap { $0 as? T }`             |
+| Rust       | none; `Message::Custom` carries only a name (#673) |
+
+See ADR-0347.
+
 ## 8. Conformance
 
 Chapter 12 §4 holds the `HUB` IDs, §5 the `PROP` and `SUBV` IDs, §11 the `FWD` IDs,
@@ -659,9 +776,13 @@ chapter 12 states the behavior of each ID.
 | ------------------------------- | --------------------------------------------- |
 | `HUB-001`, `HUB-002`, `HUB-005` | §3.1 hot stream semantics                     |
 | `HUB-003`                       | §3.2 ordering                                 |
-| `HUB-004`, `HUB-007`            | §3.4 subscriber resilience (ADR-0191)         |
+| `HUB-004`                       | §3.4 subscriber resilience                    |
+| `HUB-007`                       | §3.6 subscriber failures (ADR-0191)           |
 | `HUB-006`                       | §5 fixture (`fixtures/message-ordering.json`) |
 | `HUB-008`..`HUB-013`            | §3.3 hub transactions and re-entrant delivery |
+| `HUB-014`                       | §3.3 development drain bound (ADR-0268)       |
+| `HUB-015`                       | §3.3 per-hub development drain bound switch   |
+| `HUB-016`, `HUB-017`            | §3.7 sender-keyed route (ADR-0323)            |
 | `PROP-001`..`PROP-004`          | §2.1 `PropertyChangedMessage<TSender>`        |
 | `SUBV-001`..`SUBV-004`          | §7.4 `subscribeValue`                         |
 | `FWD-007`                       | §7.1, §7.2 sender rule and §7.4 (ADR-0233)    |

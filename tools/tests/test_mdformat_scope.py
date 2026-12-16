@@ -66,3 +66,37 @@ def test_each_excluded_page_has_tab_content_or_a_reason() -> None:
     for page in sorted(excluded - set(OTHER_REASONS)):
         text = (ROOT / page).read_text(encoding="utf-8")
         assert TAB_MARKER.search(text), f"{page} is excluded but has no tab marker"
+
+
+# Markdown the hook does not check (#2388). The hook's comment states this scope,
+# and this test asserts it.
+OUT_OF_SCOPE = (
+    "AGENTS.md",
+    "README.md",
+    "langs/typescript/README.md",
+    "tools/README.md",
+    "packages/react/README.md",
+)
+
+
+def _hook_files() -> re.Pattern[str]:
+    text = PRE_COMMIT.read_text(encoding="utf-8")
+    mdformat_hook = text.split("- id: mdformat\n", 1)[1]
+    line = next(
+        candidate
+        for candidate in mdformat_hook.splitlines()
+        if candidate.strip().startswith("files:")
+    )
+    return re.compile(line.split("files:", 1)[1].strip())
+
+
+def test_hook_scope_is_spec_docs_and_changelogs_and_the_comment_says_so() -> None:
+    files = _hook_files()
+    assert files.match("spec/ADRs/0001-example.md")
+    assert files.match("docs/content/index.md")
+    assert files.match("langs/csharp/CHANGELOG.md")
+    assert files.match("packages/react/CHANGELOG.md")
+    for page in OUT_OF_SCOPE:
+        assert not files.match(page), f"{page} is out of the hook's scope"
+    text = PRE_COMMIT.read_text(encoding="utf-8")
+    assert "Scope (#2388): other Markdown" in text

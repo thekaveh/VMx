@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use super::bounded_wait::within_timeout;
 use vmx::{
-    Command, ComponentVm, CompositeVm, ConstructionStatus, DefaultDispatcher, Dispatcher,
-    ManualDispatcher, Message, MessageHub, ReadonlyComponentVm,
+    ComponentVm, CompositeVm, ConstructionStatus, DefaultDispatcher, Dispatcher, ManualDispatcher,
+    Message, MessageHub, ReadonlyComponentVm,
 };
 
 /// The bound on every drain wait in this file.
@@ -654,7 +654,7 @@ fn subscriber_can_observe_on_chosen_dispatcher() {
 
     hub.send(Message::Custom {
         sender_id: 1,
-        sender_name: "sender".to_string(),
+        sender_name: "sender".into(),
         name: "tick".to_string(),
     });
     assert!(!*observed.lock().unwrap());

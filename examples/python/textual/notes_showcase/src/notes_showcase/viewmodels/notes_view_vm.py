@@ -4,12 +4,14 @@ VMx-API adaptation: the spec calls for ``PagedComposition[NoteVM]`` as a base
 class, but :class:`vmx.PagedComposition` is a read-only decorator, not a
 subclass-able VM. Composition instead:
 
-* inner storage: :class:`vmx.ObservableList` ``[NoteVM]``
-  (mutable, hub-observable),
-* filtered view: an :class:`~vmx.ObservableList` mirror recomputed on every
-  collection / filter / search change,
-* paged view: :class:`vmx.PagedComposition` over the filtered list,
+* store: :class:`vmx.CompositeVM` ``[NoteVM]``, built with auto-construct on
+  add. It is a member of this VM and owns the selection (``current``).
+* visible notes: :class:`vmx.FilteredCompositeVM` over the store. Its
+  predicate is the starred flag, then the custom filter, then the search term.
+* paged view: :class:`vmx.PagedComposition` over the visible notes.
 * search: :class:`vmx.SearchableState` (debounced 150 ms).
+* notes load: one :class:`vmx.AsyncResourceVM` of :class:`NotebookNotes`
+  (spec/23). A newer bind cancels an older load.
 """
 
 from __future__ import annotations
@@ -23,15 +25,19 @@ from reactivex.abc import SchedulerBase
 from reactivex.scheduler import ImmediateScheduler, TimeoutScheduler
 from reactivex.scheduler.eventloop import AsyncIOThreadSafeScheduler
 from vmx import (
+    AsyncResourceReady,
+    AsyncResourceStatus,
+    AsyncResourceVM,
     ComponentVM,
+    CompositeVM,
     ConstructionStatus,
     DerivedProperty,
     Filterable,
+    FilteredCompositeVM,
     IReconstructable,
     ISearchable,
     MessageHub,
     MessageHubProto,
-    ObservableList,
     Pageable,
     PagedComposition,
     RelayCommand,
@@ -72,6 +78,14 @@ def default_timer_scheduler(dispatcher: Dispatcher) -> SchedulerBase:
     except RuntimeError:
         return TimeoutScheduler()
     return AsyncIOThreadSafeScheduler(loop)
+
+
+@dataclasses.dataclass(frozen=True)
+class NotebookNotes:
+    """The notes that one notebook load produced: the value of the notes resource."""
+
+    notebook_id: str
+    notes: tuple[NoteModel, ...]
 
 
 def default_search_scheduler(dispatcher: Dispatcher, debounce_seconds: float) -> SchedulerBase:
@@ -124,24 +138,53 @@ class NotesViewVM(
             dispatcher, search_debounce_seconds
         )
 
-        self._inner: ObservableList[NoteVM] = ObservableList()
-        self._filtered: list[NoteVM] = []
+        self._show_starred_only: bool = False
+        self._filter: Callable[[NoteVM], bool] | None = None
+        self._bound_notebook_id: str | None = None
+
+        # Store: the notes are children of this composite, which owns the
+        # selection. It is constructed and destructed with this VM (the hooks
+        # below), and auto-construct covers the notes added after that. It is
+        # owned, not a member: a member is disposed before this VM's dispose
+        # hook, which must still clear the store (see _on_dispose).
+        self._inner: CompositeVM[NoteVM] = self._own(
+            CompositeVM.builder()
+            .name(f"{name}-notes")
+            .services(hub, dispatcher)
+            .children(lambda: ())
+            .auto_construct_on_add(True)
+            .build()
+        )
+        # Visible notes: the store filtered by the starred flag, the custom
+        # filter and the search term. It never reads or writes the selection.
+        self._view: FilteredCompositeVM[NoteVM] = self._own(
+            FilteredCompositeVM(self._inner, predicate=self._build_predicate())
+        )
         self._paged: PagedComposition[NoteVM] = PagedComposition(
-            source=lambda: self._filtered,
+            self._view,
             page_size=page_size,
         )
         # Re-broadcast paged property changes through our own hub.
         self._paged.on_property_changed.subscribe(on_next=self._on_paged_changed)
-
-        self._show_starred_only: bool = False
-        self._filter: Callable[[NoteVM], bool] | None = None
-        self._current: NoteVM | None = None
-        self._bound_notebook_id: str | None = None
-        # Edge-case backfill (rapid-selection concurrency): bind_to_async
-        # increments this token before awaiting; on resume a stale token is
-        # discarded so the most-recent select wins. Parity with TS
-        # NotesViewVM #activeBindingToken.
-        self._active_binding_token: int = 0
+        # The notebook of the newest bind request. The notes load reads it when
+        # it starts; a newer bind cancels an older load (spec/23 §6), so the
+        # latest selection wins.
+        self._requested_notebook_id: str | None = None
+        # The notes last installed in the items. A load result that is already
+        # installed is not applied again, which would dispose the live notes.
+        self._applied_notes: NotebookNotes | None = None
+        # Owned: disposed with this VM, and cancelled on destruct and dispose.
+        self._notes_load: AsyncResourceVM[NotebookNotes] = self._own(
+            AsyncResourceVM(
+                name=f"{name}:notes-load",
+                loader=self._load_requested_notes,
+                hub=hub,
+                dispatcher=dispatcher,
+            )
+        )
+        self._notes_load_changed = self._own(
+            self._notes_load.property_changed.subscribe(on_next=self._on_notes_load_changed)
+        )
         # Edge-case backfill (readonly notebook gating): mirrors the readonly
         # flag of the currently-bound notebook. Set by the WorkspaceVM when
         # the user changes notebook selection; consulted by
@@ -149,58 +192,36 @@ class NotesViewVM(
         self._current_notebook_is_readonly: bool = False
 
         # Derived properties (replayed via a self-subject so derived recomputes
-        # are triggered explicitly by `_recompute_filtered` even when no source
+        # are triggered explicitly by `_on_view_changed` even when no source
         # identity changed). Must be initialised BEFORE SearchableState below,
-        # which fires `_recompute_filtered` synchronously during subscribe.
+        # which refreshes the view synchronously during subscribe.
         from reactivex.subject import BehaviorSubject
 
         self._self_subject: BehaviorSubject[NotesViewVM] = BehaviorSubject(self)
         self._is_empty: DerivedProperty[bool] = from_sources(
             self._self_subject,
-            transform=lambda nv: len(cast(NotesViewVM, nv)._filtered) == 0,
+            transform=lambda nv: cast(NotesViewVM, nv)._view.visible_count == 0,
         )
         self._page_label: DerivedProperty[str] = from_sources(
             self._self_subject,
             transform=lambda nv: cast(NotesViewVM, nv)._build_page_label(),
         )
+        # Each projection recompute re-notifies the derived state.
+        self._view_changed = self._own(
+            self._view.on_changed.subscribe(on_next=lambda _: self._on_view_changed())
+        )
 
         self._search: SearchableState[NoteVM] = SearchableState(
             items=lambda: list(self._inner),
-            predicate=lambda _item, _term: True,
+            predicate=lambda note, term: note_matches(note.model, term),
             debounce_seconds=search_debounce_seconds,
             scheduler=self._search_scheduler,
         )
-        # Re-run our combined filter on every debounced term update.
-        self._search.filtered.subscribe(on_next=lambda _: self._recompute_filtered())
-
-        # Paging commands (wrap PagedComposition's methods for view binding).
-        self._move_to_first_page_command = (
-            RelayCommand.builder()
-            .predicate(lambda: self.current_page_index > 0)
-            .task(self.move_to_first_page)
-            .triggers(self._self_subject)
-            .build()
-        )
-        self._move_to_previous_page_command = (
-            RelayCommand.builder()
-            .predicate(lambda: self.current_page_index > 0)
-            .task(self.move_to_previous_page)
-            .triggers(self._self_subject)
-            .build()
-        )
-        self._move_to_next_page_command = (
-            RelayCommand.builder()
-            .predicate(lambda: self.current_page_index < self.page_count - 1)
-            .task(self.move_to_next_page)
-            .triggers(self._self_subject)
-            .build()
-        )
-        self._move_to_last_page_command = (
-            RelayCommand.builder()
-            .predicate(lambda: self.current_page_index < self.page_count - 1)
-            .task(self.move_to_last_page)
-            .triggers(self._self_subject)
-            .build()
+        # Re-run the view on every debounced term update.
+        self._search.filtered.subscribe(on_next=lambda _: self._refresh_view())
+        # The selection lives in the store; re-publish its "current" change here.
+        self._selection_changed = self._own(
+            self._inner.property_changed.subscribe(on_next=self._on_inner_property_changed)
         )
 
     # ── Convenience hub accessor ───────────────────────────────────────────
@@ -209,12 +230,12 @@ class NotesViewVM(
         return self._hub
 
     @property
-    def inner(self) -> ObservableList[NoteVM]:
+    def inner(self) -> CompositeVM[NoteVM]:
         return self._inner
 
     @property
     def filtered_items(self) -> list[NoteVM]:
-        return list(self._filtered)
+        return list(self._view.visible)
 
     @property
     def visible_items(self) -> list[NoteVM]:
@@ -223,6 +244,21 @@ class NotesViewVM(
     @property
     def bound_notebook_id(self) -> str | None:
         return self._bound_notebook_id
+
+    @property
+    def notes_load_status(self) -> AsyncResourceStatus:
+        """Status of the notes load: Idle, Loading, Ready or Error."""
+        return self._notes_load.state.status
+
+    @property
+    def notes_status_text(self) -> str:
+        """Status line for the notes list: loading, a load failure, or empty."""
+        status = self._notes_load.state.status
+        if status is AsyncResourceStatus.LOADING:
+            return "Loading notes…"
+        if status is AsyncResourceStatus.ERROR:
+            return "Could not load notes."
+        return ""
 
     @property
     def current_notebook_is_readonly(self) -> bool:
@@ -260,14 +296,11 @@ class NotesViewVM(
 
     @property
     def current(self) -> NoteVM | None:
-        return self._current
+        return self._inner.current
 
     @current.setter
     def current(self, value: NoteVM | None) -> None:
-        if self._current is value:
-            return
-        self._current = value
-        self._notify_property_changed("current")
+        self._inner.current = value
 
     # ── ISearchable ────────────────────────────────────────────────────────
     @property
@@ -301,7 +334,7 @@ class NotesViewVM(
         if value is self._filter:
             return
         self._filter = value
-        self._recompute_filtered()
+        self._refresh_view()
 
     def can_filter(self) -> bool:
         return self._status == ConstructionStatus.CONSTRUCTED
@@ -316,7 +349,7 @@ class NotesViewVM(
             return
         self._show_starred_only = value
         self._notify_property_changed("show_starred_only")
-        self._recompute_filtered()
+        self._refresh_view()
 
     # ── Pageable ───────────────────────────────────────────────────────────
     @property
@@ -355,57 +388,66 @@ class NotesViewVM(
     def move_to_last_page(self) -> None:
         self._paged.move_to_last_page()
 
+    # The pager owns these commands and disposes them with itself.
     @property
     def move_to_first_page_command(self) -> RelayCommand:
-        return self._move_to_first_page_command
+        return self._paged.move_to_first_page_command
 
     @property
     def move_to_previous_page_command(self) -> RelayCommand:
-        return self._move_to_previous_page_command
+        return self._paged.move_to_previous_page_command
 
     @property
     def move_to_next_page_command(self) -> RelayCommand:
-        return self._move_to_next_page_command
+        return self._paged.move_to_next_page_command
 
     @property
     def move_to_last_page_command(self) -> RelayCommand:
-        return self._move_to_last_page_command
+        return self._paged.move_to_last_page_command
 
     # ── Bind-to (async fetch) ──────────────────────────────────────────────
     async def bind_to_async(self, notebook_id: str) -> None:
-        """Cancel any in-flight fetch, load notes for *notebook_id*, replace items.
+        """Load the notes of *notebook_id* and show them, unless a newer bind supersedes.
 
-        Edge-case backfill (rapid-selection concurrency): increments a
-        per-call token before awaiting; on resume a stale token is discarded
-        so the most-recent select wins. Parity with TS
-        ``NotesViewVM.bindToAsync`` (``#activeBindingToken``).
+        The load is the notes :class:`vmx.AsyncResourceVM` (spec/23). A newer
+        bind cancels it, so the latest selection wins. A failed load leaves the
+        items unchanged and sets :attr:`notes_load_status` to ``Error``. The
+        call returns after the items change.
         """
-        self._active_binding_token += 1
-        my_token = self._active_binding_token
+        self._requested_notebook_id = notebook_id
+        await self._notes_load.refresh()
+        self._commit_loaded_notes()
+
+    async def _load_requested_notes(self) -> NotebookNotes:
+        # Zero-argument loader. bind_to_async sets the id just before it starts
+        # the load, and a newer bind cancels a load that has not yet begun.
+        notebook_id = self._requested_notebook_id
+        assert notebook_id is not None
         notes = await self._repo.load_notes(notebook_id)
-        if my_token != self._active_binding_token:
-            return  # superseded by a newer bind_to_async
-        self._bound_notebook_id = notebook_id
-        self._replace_items(notes)
+        return NotebookNotes(notebook_id, tuple(notes))
+
+    def _commit_loaded_notes(self) -> None:
+        # Install only the newest successful load for the requested notebook,
+        # and each loaded value once.
+        if self.status is not ConstructionStatus.CONSTRUCTED:
+            return
+        state = self._notes_load.state
+        if not isinstance(state, AsyncResourceReady):
+            return
+        loaded = state.value
+        if loaded.notebook_id != self._requested_notebook_id or loaded is self._applied_notes:
+            return
+        self._applied_notes = loaded
+        self._bound_notebook_id = loaded.notebook_id
+        self._replace_items(list(loaded.notes))
 
     def _replace_items(self, notes: list[NoteModel]) -> None:
-        # Dispose existing children.
-        for prev in list(self._inner):
-            prev.dispose()
+        # A clear does not dispose a child: copy the previous notes, clear the
+        # store (which also clears the selection), then dispose each copy.
+        previous = list(self._inner)
         with self._inner.batch_update():
-            while self._inner.count > 0:
-                self._inner.remove_at(0)
+            self._inner.clear()
             for n in notes:
-                builder = (
-                    NoteVM.builder()
-                    .name(f"note:{n.id}")
-                    .services(self.hub, self._dispatcher)
-                    .model(n)
-                    .on_close(self._close_note)
-                    .on_delete(self._delete_note)
-                    .on_save(self._save_note)
-                )
-
                 # Read the dialog service at confirm time, not at NoteVM
                 # build time: the composition root late-binds the real
                 # TextualDialogService after the App exists, and a
@@ -423,15 +465,20 @@ class NotesViewVM(
                         title="Delete note",
                     )
 
-                builder = builder.confirm_delete(_confirm)
-                if self._notification_hub is not None:
-                    builder = builder.notification_hub(self._notification_hub)
-                vm = builder.build()
-                vm.construct()
+                vm = NoteVM(
+                    name=f"note:{n.id}",
+                    hub=self.hub,
+                    dispatcher=self._dispatcher,
+                    model=n,
+                    on_close=self._close_note,
+                    on_delete=self._delete_note,
+                    on_save=self._save_note,
+                    confirm_delete=_confirm,
+                    notification_hub=self._notification_hub,
+                )
                 self._inner.append(vm)
-        self._current = None
-        self._notify_property_changed("current")
-        self._recompute_filtered()
+        for prev in previous:
+            prev.dispose()
         self._paged.move_to_first_page()
 
     def refresh_note(self, note: NoteModel) -> None:
@@ -448,7 +495,7 @@ class NotesViewVM(
                 break
         else:
             return
-        self._recompute_filtered()
+        self._refresh_view()
 
     def _clear_current(self) -> None:
         self.current = None
@@ -456,15 +503,9 @@ class NotesViewVM(
     async def _delete_note(self, note: NoteVM) -> None:
         """Persist the deletion before mutating the live list mirror."""
         await self._repo.delete_note(note.model.id)
-        for i in range(self._inner.count):
-            if self._inner[i] is note:
-                with self._inner.batch_update():
-                    self._inner.remove_at(i)
-                break
-        if self._current is note:
-            self._current = None
-            self._notify_property_changed("current")
-        self._recompute_filtered()
+        # The store clears the selection when the removed note is current. A
+        # removal does not dispose the note, so dispose it after the removal.
+        self._inner.remove(note)
         note.dispose()
 
     async def _save_note(self, note: NoteVM) -> None:
@@ -480,32 +521,49 @@ class NotesViewVM(
     def _close_note(self, closed: NoteVM) -> None:
         # Closing a note clears the selection only when that note is current,
         # as in the other flavors.
-        if self._current is closed:
+        if self.current is closed:
             self._clear_current()
 
     # ── Combined filter pipeline ───────────────────────────────────────────
-    def _recompute_filtered(self) -> None:
-        term = self._search.search_term
-        result: list[NoteVM] = []
-        for n in self._inner:
-            if self._show_starred_only and not n.model.starred:
-                continue
-            if self._filter is not None and not self._filter(n):
-                continue
-            if not note_matches(n.model, term):
-                continue
-            result.append(n)
-        self._filtered = result
-        # The paged view reads ``_filtered`` through a factory, so it gets no
-        # mutation signal; re-clamp the page so a shrunken list never shows
-        # "Page 2 of 1" (spec/21 §5.2).
-        self._paged.current_page_index = self._paged.current_page_index
+    def _build_predicate(self) -> Callable[[NoteVM], bool]:
+        """Visibility rule of the view: starred flag, custom filter, then term.
+
+        Read at each refresh, so the starred flag, the filter and the search
+        term take effect when the view is refreshed.
+        """
+
+        def visible(note: NoteVM) -> bool:
+            if self._show_starred_only and not note.model.starred:
+                return False
+            if self._filter is not None and not self._filter(note):
+                return False
+            return note_matches(note.model, self._search.search_term)
+
+        return visible
+
+    def _refresh_view(self) -> None:
+        # Reruns the predicate. The selection is never read or changed here
+        # (ADR-0201 §2.1); the pager re-clamps its page on the view's reset.
+        self._view.refresh()
+
+    def _on_view_changed(self) -> None:
         # Re-push self into the subject so DerivedProperties recompute.
         self._self_subject.on_next(self)
         self._notify_property_changed("filtered_items")
         self._notify_property_changed("is_empty")
         self._notify_property_changed("visible_items")
         self._notify_property_changed("page_label")
+
+    def _on_inner_property_changed(self, property_name: str) -> None:
+        # The store publishes the selection change; this VM re-publishes it.
+        if property_name == "current":
+            self._notify_property_changed("current")
+
+    def _on_notes_load_changed(self, property_name: str) -> None:
+        # Every notes-load transition publishes "state"; the status and its text derive from it.
+        if property_name == "state":
+            self._notify_property_changed("notes_load_status")
+            self._notify_property_changed("notes_status_text")
 
     def _build_page_label(self) -> str:
         pages = max(1, self._paged.page_count)
@@ -521,33 +579,40 @@ class NotesViewVM(
 
     # ── Lifecycle override ─────────────────────────────────────────────────
     def _release_children(self) -> None:
-        for prev in list(self._inner):
-            prev.dispose()
+        # A clear does not dispose a child: copy, clear, then dispose each copy.
+        previous = list(self._inner)
         self._inner.clear()
-        self._filtered = []
-        self._current = None
+        for prev in previous:
+            prev.dispose()
         self._bound_notebook_id = None
+        self._applied_notes = None
+
+    def _on_construct(self) -> None:
+        self._complete_lifecycle_hook_after(
+            self._transition_children([self._inner], construct=True)
+        )
+        super()._on_construct()
 
     def _on_destruct(self) -> None:
-        # Invalidate a load still in flight so it cannot repopulate this VM.
-        self._active_binding_token += 1
+        # Cancel a load still in flight so it cannot repopulate this VM.
+        self._notes_load.cancel()
         self._release_children()
+        self._complete_lifecycle_hook_after(
+            self._transition_children([self._inner], construct=False)
+        )
         super()._on_destruct()
 
     def _on_dispose(self) -> None:
-        # Invalidate a load still in flight so it cannot repopulate this VM.
-        self._active_binding_token += 1
+        # Cancel a load still in flight so it cannot repopulate this VM.
+        self._notes_load.cancel()
         self._release_children()
+        # kept in the hook: children, paged and search release in this order.
         self._paged.dispose()
         self._search.dispose()
         self._is_empty.dispose()
         self._page_label.dispose()
         self._self_subject.on_completed()
         self._self_subject.dispose()
-        self._move_to_first_page_command.dispose()
-        self._move_to_previous_page_command.dispose()
-        self._move_to_next_page_command.dispose()
-        self._move_to_last_page_command.dispose()
         super()._on_dispose()
 
     # ── Builder entry-point ────────────────────────────────────────────────

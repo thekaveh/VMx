@@ -1,6 +1,6 @@
 # ADR 0256 — The Python development drain bound is opt-in
 
-- **Status:** Accepted
+- **Status:** Accepted (§2.3 amended by ADR-0317)
 - **Date:** 2026-11-26
 - **Spec version:** 3.30.0 (chapter 03 §3.3, a Python rule; no conformance ID)
 - **Extends:** [ADR-0082](0082-message-hub-transactions.md) (adds a Python switch to §2.4 and keeps its rules). Related: issues #1910 and #1761.

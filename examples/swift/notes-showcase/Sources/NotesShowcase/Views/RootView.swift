@@ -1,3 +1,5 @@
+import Combine
+import NotesShowcaseCore
 //
 // RootView — three-pane shell with toolbar, status bar, capability bar, and
 //            toast overlay. Mirrors C# Avalonia MainWindow.axaml layout.
@@ -13,9 +15,7 @@
 // RootView just passes the stable VM references from appState.workspace.
 //
 import SwiftUI
-import Combine
 import VMx
-import NotesShowcaseCore
 
 struct RootView: View {
     @EnvironmentObject private var appState: AppState
@@ -94,8 +94,8 @@ private struct ToolbarView: View {
     init(workspace: WorkspaceVM) {
         self.workspace = workspace
         _newNotebookCmd = StateObject(wrappedValue: BindableCommand(workspace.newNotebookCommand))
-        _newNoteCmd     = StateObject(wrappedValue: BindableCommand(workspace.newNoteCommand))
-        _exportCmd      = StateObject(wrappedValue: BindableCommand(workspace.exportCommand))
+        _newNoteCmd = StateObject(wrappedValue: BindableCommand(workspace.newNoteCommand))
+        _exportCmd = StateObject(wrappedValue: BindableCommand(workspace.exportCommand))
     }
 
     var body: some View {

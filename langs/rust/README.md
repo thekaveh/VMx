@@ -85,8 +85,9 @@ complete their two-phase transition synchronously.
 Containers stay Constructing or Destructing until their background children
 settle, so a container call can return `Ok` while the container is transient.
 A child failure rolls the container back and arrives on its
-`background_errors()` stream. Wrapper nodes should forward
-`VmNode::when_lifecycle_settled`.
+`background_errors()` stream. Wrapper nodes implement `VmNode` with
+`vmx::delegate_vm_node!(Wrapper => field)`, which forwards every method, including
+`when_lifecycle_settled`.
 
 Without background children, reconstruct remains a synchronous
 destruct/construct operation. A rejected background or foreground scheduling
@@ -159,7 +160,7 @@ The crate uses idiomatic Rust naming and error handling:
 - UI integrations belong in examples or adapter crates, not in the core crate.
 
 See the
-[Rust flavor guide](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/rust.md)
+[Rust flavor guide](https://thekaveh.github.io/VMx/flavors/rust/)
 for runtime behavior, threading, and nested command execution.
 
 ## 5. Fixed aggregates
@@ -167,7 +168,7 @@ for runtime behavior, threading, and nested command execution.
 `AggregateVm1` through `AggregateVm6` use immutable builders and populate typed
 slots from factories at construct time. Accessors return `None` before
 construction. A failed candidate leaves previous slots intact. See
-[Rust fixed aggregates](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/rust.md#764-fixed-aggregates).
+[Rust fixed aggregates](https://thekaveh.github.io/VMx/flavors/rust/#764-fixed-aggregates).
 
 ## 6. Serviced collections
 
@@ -176,7 +177,7 @@ an always-present local stream and can also publish to an external hub.
 `KeyedServicedObservableCollection<K, T>` adds captured-key lookup
 (`get_by_key`), upsert, and deletion; keys need `Eq + Hash + Send`, not
 `Clone`. Neither type batches or owns stored-item lifecycle. See
-[Rust serviced collections](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/rust.md#765-serviced-collections).
+[Rust serviced collections](https://thekaveh.github.io/VMx/flavors/rust/#765-serviced-collections).
 
 ## 7. Imperative engine bridge
 
@@ -184,7 +185,7 @@ an always-present local stream and can also publish to an external hub.
 `sender_id` into an imperative host as `(current, previous)`. It returns a
 host-owned `Subscription`; VMx does not attach it to the observed VM's
 lifetime. See
-[Rust imperative engine bridge](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/rust.md#766-imperative-engine-bridge).
+[Rust imperative engine bridge](https://thekaveh.github.io/VMx/flavors/rust/#766-imperative-engine-bridge).
 
 ## 8. Conformance
 

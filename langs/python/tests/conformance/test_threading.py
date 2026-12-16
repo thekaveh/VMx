@@ -9,6 +9,7 @@ See spec/11-threading.md and spec/12-conformance.md §Threading.
 from __future__ import annotations
 
 import threading
+from typing import cast
 
 import pytest
 import reactivex.operators as ops
@@ -41,7 +42,7 @@ def test_THR_001_property_changed_observed_on_foreground_scheduler() -> None:
     Then   handler is not invoked before advancing the foreground scheduler
     And    handler is invoked after advancing by 1 tick
     """
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = TestDispatcher()
     vm: ComponentVMOf[str] = (
         ComponentVMOf[str].builder().name("vm1").services(hub, dispatcher).model("initial").build()
@@ -51,7 +52,7 @@ def test_THR_001_property_changed_observed_on_foreground_scheduler() -> None:
     sub = hub.messages.pipe(
         ops.filter(lambda m: isinstance(m, PropertyChangedMessage) and m.property_name == "model"),
         ops.observe_on(dispatcher.foreground),
-    ).subscribe(seen.append)
+    ).subscribe(lambda m: seen.append(cast(PropertyChangedMessage[object], m)))
 
     # Act: change the model — message is sent synchronously to the hub,
     # but ObserveOn(foreground) defers delivery to the foreground scheduler.
@@ -87,7 +88,7 @@ def test_THR_002_background_construct_dispatches_on_background_scheduler() -> No
     schedules the remaining work on self._dispatcher.background.  The full
     assertion is therefore exercised.
     """
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = TestDispatcher()
     hook_runs: list[int] = []
     vm: ComponentVMOf[str] = (
@@ -149,7 +150,7 @@ def test_THR_002_background_construct_dispatches_on_background_scheduler() -> No
 def test_THR_002_real_asyncio_factory_runs_hook_off_loop_and_completion_on_loop() -> None:
     """The default asyncio factory admits pool-to-loop lifecycle completion."""
     with RunningAsyncioDispatcher() as harness:
-        hub: MessageHub[object] = MessageHub()
+        hub: MessageHub = MessageHub()
         hook_threads: list[int] = []
         terminal_threads: list[int] = []
         terminal = threading.Event()
@@ -168,15 +169,17 @@ def test_THR_002_real_asyncio_factory_runs_hook_off_loop_and_completion_on_loop(
             .on_construct(on_construct)
             .build()
         )
-        subscription = hub.messages.subscribe(
-            lambda message: (
-                (terminal_threads.append(threading.get_ident()), terminal.set())
-                if isinstance(message, ConstructionStatusChangedMessage)
+
+        def on_terminal(message: object) -> None:
+            if (
+                isinstance(message, ConstructionStatusChangedMessage)
                 and message.sender is vm
                 and message.status is ConstructionStatus.CONSTRUCTED
-                else None
-            )
-        )
+            ):
+                terminal_threads.append(threading.get_ident())
+                terminal.set()
+
+        subscription = hub.messages.subscribe(on_terminal)
         try:
             vm.construct()
             harness.assert_event(terminal, "THR-002 completion")
@@ -205,7 +208,7 @@ def test_THR_003_collection_changed_observed_on_foreground_scheduler() -> None:
     """
     from vmx.composites.builders import CompositeVMBuilder
 
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = TestDispatcher()
 
     composite: CompositeVM[ComponentVM] = (
@@ -257,7 +260,7 @@ def test_THR_004_subscriber_observes_on_chosen_scheduler_via_observe_on() -> Non
     """
     from vmx.messages.construction_status_changed import ConstructionStatusChangedMessage
 
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     sched: TestScheduler = TestScheduler()
 
     seen: list[object] = []

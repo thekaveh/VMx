@@ -1,3 +1,5 @@
+import Combine
+import VMx
 //
 // NotesViewVMTests — scenario tests for NotesViewVM.
 //
@@ -9,8 +11,7 @@
 // fires the `filtered` sink synchronously (no scheduler involvement).
 //
 import XCTest
-import Combine
-import VMx
+
 @testable import NotesShowcaseCore
 
 // MARK: - Helpers
@@ -34,7 +35,7 @@ private func buildVM(
     pageSize: Int = 5
 ) throws -> NotesViewVM {
     let hub = MessageHub()
-    let dispatcher = ImmediateDispatcher.INSTANCE
+    let dispatcher = ImmediateDispatcher.shared
     return try NotesViewVM.builder()
         .name("notes")
         .services(hub: hub, dispatcher: dispatcher)
@@ -43,8 +44,8 @@ private func buildVM(
         // Tests drive search through the immediate `vm.search()` path. Keep the
         // debounced path idle for the test's lifetime: the search scheduler
         // defaults to `DispatchQueue.main`, and Combine re-emits the initial
-        // term after the debounce, which would run `recomputeFiltered()` on
-        // the main thread while the async test body mutates the VM off-main.
+        // term after the debounce, which would re-run the view on the main
+        // thread while the async test body mutates the VM off-main.
         .searchDebounce(.seconds(3600))
         .build()
 }
@@ -66,7 +67,7 @@ private actor ControlledLoadRepository: NoteRepository {
     }
 
     func loadNotes(notebookId: String) async throws -> [NoteModel] {
-        if notebookId == "nb-reviews" {
+        if notebookId == "nb-reviews" && !firstLoadStarted {
             firstLoadStarted = true
             let waiters = startWaiters
             startWaiters.removeAll()
@@ -96,6 +97,44 @@ private actor ControlledLoadRepository: NoteRepository {
         notes: [NoteModel],
         path: String
     ) async throws { fatalError("not used") }
+}
+
+/// Loads every notebook from the in-memory seed, except that loading
+/// `failingNotebookId` throws.
+private struct LoadFailingRepository: NoteRepository {
+    private struct LoadFailure: Error {}
+    private let inner = makeRepo()
+    let failingNotebookId: String
+
+    func loadAll() async throws -> (notebooks: [NotebookModel], notes: [NoteModel]) {
+        try await inner.loadAll()
+    }
+
+    func loadNotes(notebookId: String) async throws -> [NoteModel] {
+        if notebookId == failingNotebookId { throw LoadFailure() }
+        return try await inner.loadNotes(notebookId: notebookId)
+    }
+
+    func searchNotes(
+        term: String,
+        token: String?,
+        pageSize: Int
+    ) async throws -> (items: [NoteModel], nextToken: String?) {
+        try await inner.searchNotes(term: term, token: token, pageSize: pageSize)
+    }
+
+    func saveNote(_ note: NoteModel) async throws { try await inner.saveNote(note) }
+    func deleteNote(id: String) async throws { try await inner.deleteNote(id: id) }
+    func addNotebook(_ notebook: NotebookModel) async throws {
+        try await inner.addNotebook(notebook)
+    }
+    func export(
+        notebooks: [NotebookModel],
+        notes: [NoteModel],
+        path: String
+    ) async throws {
+        try await inner.export(notebooks: notebooks, notes: notes, path: path)
+    }
 }
 
 private func buildAndBind(
@@ -176,7 +215,7 @@ final class NotesViewVMTests: XCTestCase {
         XCTAssertTrue(vm.moveToPreviousPageCommand.canExecute())
         XCTAssertFalse(vm.moveToNextPageCommand.canExecute())
         XCTAssertFalse(vm.moveToLastPageCommand.canExecute())
-        vm.moveToNextPageCommand.execute()   // already at last page
+        vm.moveToNextPageCommand.execute()  // already at last page
         XCTAssertEqual(last, vm.currentPageIndex)
     }
 
@@ -328,6 +367,19 @@ final class NotesViewVMTests: XCTestCase {
         )
     }
 
+    func testBindTo_different_notebook_disposes_the_replaced_notes() async throws {
+        let (vm, _) = try await buildAndBind(notebookId: "nb-reviews")
+        let replaced = vm.inner.snapshot()
+        XCTAssertFalse(replaced.isEmpty, "Precondition: notes loaded")
+
+        await vm.bindTo(notebookId: "nb-work")
+
+        XCTAssertTrue(
+            replaced.allSatisfy { $0.status == .disposed },
+            "Notes of the replaced notebook are disposed"
+        )
+    }
+
     func testOverlappingBindTo_onlyLatestRequestCanCommit() async throws {
         let repo = ControlledLoadRepository()
         let vm = try buildVM(repo: repo)
@@ -346,9 +398,81 @@ final class NotesViewVMTests: XCTestCase {
         await first.value
 
         XCTAssertEqual("nb-work", vm.boundNotebookId)
-        XCTAssertTrue(vm.filteredItems.allSatisfy {
-            $0.model.notebookId == "nb-work"
-        })
+        XCTAssertTrue(
+            vm.filteredItems.allSatisfy {
+                $0.model.notebookId == "nb-work"
+            })
+    }
+
+    func testSelectingABA_withTheFirstLoadResolvedLast_keepsTheLatestSelection() async throws {
+        let repo = ControlledLoadRepository()
+        let vm = try buildVM(repo: repo)
+        try vm.construct()
+        let transferableVM = FlagshipTransferBox(vm)
+
+        let first = Task { [transferableVM] in
+            await transferableVM.value.bindTo(notebookId: "nb-reviews")
+        }
+        await repo.waitForFirstLoad()
+        await vm.bindTo(notebookId: "nb-work")
+        await vm.bindTo(notebookId: "nb-reviews")
+        let applied = vm.inner.snapshot().map { ObjectIdentifier($0) }
+        await repo.releaseFirstLoad()
+        await first.value
+
+        XCTAssertEqual("nb-reviews", vm.boundNotebookId)
+        XCTAssertEqual(.ready, vm.notesLoadStatus)
+        XCTAssertFalse(vm.filteredItems.isEmpty)
+        XCTAssertTrue(
+            vm.filteredItems.allSatisfy {
+                $0.model.notebookId == "nb-reviews"
+            })
+        XCTAssertEqual(
+            applied, vm.inner.snapshot().map { ObjectIdentifier($0) },
+            "The late first load must not reinstall the notes")
+    }
+
+    // MARK: - Notes load status
+
+    func testPendingNotesLoad_showsLoadingStatusAndText_untilItEnds() async throws {
+        let repo = ControlledLoadRepository()
+        let vm = try buildVM(repo: repo)
+        try vm.construct()
+        let transferableVM = FlagshipTransferBox(vm)
+
+        let load = Task { [transferableVM] in
+            await transferableVM.value.bindTo(notebookId: "nb-reviews")
+        }
+        await repo.waitForFirstLoad()
+        XCTAssertEqual(.loading, vm.notesLoadStatus)
+        XCTAssertEqual("Loading notes…", vm.notesStatusText)
+
+        await repo.releaseFirstLoad()
+        await load.value
+        XCTAssertEqual(.ready, vm.notesLoadStatus)
+        XCTAssertEqual("", vm.notesStatusText)
+    }
+
+    func testFailedNotesLoad_endsInErrorWithText_andKeepsTheItems() async throws {
+        let vm = try buildVM(repo: LoadFailingRepository(failingNotebookId: "nb-work"))
+        try vm.construct()
+        await vm.bindTo(notebookId: "nb-reviews")
+        let before = vm.inner.snapshot().map { ObjectIdentifier($0) }
+
+        await vm.bindTo(notebookId: "nb-work")
+
+        XCTAssertEqual(.error, vm.notesLoadStatus)
+        XCTAssertEqual("Could not load notes.", vm.notesStatusText)
+        XCTAssertEqual(
+            "nb-reviews", vm.boundNotebookId,
+            "A failed load installs nothing and keeps the bound notebook")
+        XCTAssertEqual(before, vm.inner.snapshot().map { ObjectIdentifier($0) })
+
+        await vm.bindTo(notebookId: "nb-personal")
+
+        XCTAssertEqual(.ready, vm.notesLoadStatus)
+        XCTAssertEqual("", vm.notesStatusText)
+        XCTAssertEqual("nb-personal", vm.boundNotebookId)
     }
 
     // MARK: - Current selection
@@ -378,8 +502,9 @@ final class NotesViewVMTests: XCTestCase {
         vm.refreshNote(updated)
 
         // The re-seated vm's title no longer matches the filter.
-        XCTAssertTrue(vm.filteredItems.isEmpty,
-                      "Updated note should not pass the old title filter")
+        XCTAssertTrue(
+            vm.filteredItems.isEmpty,
+            "Updated note should not pass the old title filter")
     }
 
     // MARK: - Delete
@@ -400,9 +525,24 @@ final class NotesViewVMTests: XCTestCase {
         let deleteCommand = try XCTUnwrap(target.deleteCommand as? AsyncRelayCommand)
         try await deleteCommand.executeAsync()
 
-        XCTAssertEqual(before - 1, vm.inner.count,
-                       "Inner count should decrement by 1 after delete")
+        XCTAssertEqual(
+            before - 1, vm.inner.count,
+            "Inner count should decrement by 1 after delete")
         XCTAssertNil(vm.current, "Current should be cleared when the selected note is deleted")
+    }
+
+    func testDeleteNote_disposes_the_removed_note() async throws {
+        let repo = makeRepo(deleteNoteDelay: 0)
+        let vm = try buildVM(repo: repo, pageSize: 5)
+        try vm.construct()
+        await vm.bindTo(notebookId: "nb-personal")
+
+        let target = vm.inner.at(0)
+        let deleteCommand = try XCTUnwrap(target.deleteCommand as? AsyncRelayCommand)
+        try await deleteCommand.executeAsync()
+
+        XCTAssertEqual(target.status, .disposed, "A deleted note is disposed, not only removed")
+        XCTAssertFalse(vm.inner.snapshot().contains { $0 === target })
     }
 
     // MARK: - Reconstruct
@@ -413,8 +553,9 @@ final class NotesViewVMTests: XCTestCase {
         try vm.reconstruct()
         // After reconstruct, prior items are torn down.
         await vm.bindTo(notebookId: "nb-reviews")
-        XCTAssertEqual(before, vm.filteredItems.count,
-                       "Rebind after reconstruct should restore the same item count")
+        XCTAssertEqual(
+            before, vm.filteredItems.count,
+            "Rebind after reconstruct should restore the same item count")
     }
 
     // MARK: - Global search token paging
@@ -426,11 +567,12 @@ final class NotesViewVMTests: XCTestCase {
 
         XCTAssertEqual(2, first.items.count)
         XCTAssertEqual("2", first.nextToken)
-        XCTAssertTrue(first.items.allSatisfy {
-            "\($0.title) \($0.body) \($0.tags.joined(separator: " "))"
-                .lowercased()
-                .contains("review")
-        })
+        XCTAssertTrue(
+            first.items.allSatisfy {
+                "\($0.title) \($0.body) \($0.tags.joined(separator: " "))"
+                    .lowercased()
+                    .contains("review")
+            })
 
         let second = try await repo.searchNotes(
             term: "review",
@@ -465,7 +607,7 @@ final class NotesViewVMTests: XCTestCase {
     func testDirectDispose_releasesLiveNoteChildrenAndBindingState() async throws {
         let vm = try NotesViewVM.builder()
             .name("notes")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .repository(makeRepo(loadNotesDelay: 0))
             .build()
         try vm.construct()
@@ -484,10 +626,9 @@ final class NotesViewVMTests: XCTestCase {
         let repo = makeRepo(loadNotesDelay: 0)
         let vm = try GlobalSearchVM.builder()
             .name("global-search")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .repository(repo)
             .pageSize(2)
-            .searchDebounce(.milliseconds(0))
             .build()
 
         vm.searchTerm = "review"
@@ -511,10 +652,9 @@ final class NotesViewVMTests: XCTestCase {
         let repo = makeRepo(loadNotesDelay: 0)
         let vm = try GlobalSearchVM.builder()
             .name("global-search")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .repository(repo)
             .pageSize(1)
-            .searchDebounce(.milliseconds(0))
             .build()
 
         vm.searchTerm = "review"

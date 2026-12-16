@@ -27,6 +27,7 @@ import pytest
 from reactivex.scheduler import ImmediateScheduler
 
 from tests.liveness import join_thread, wait_event
+from tests.schedulers import QueueScheduler
 from vmx import (
     AggregateVM1Builder,
     ComponentVM,
@@ -48,20 +49,6 @@ _REFUSED_CALLS = (
     ("construct", ConstructionStatus.CONSTRUCTED),
     ("reconstruct", ConstructionStatus.CONSTRUCTED),
 )
-
-
-class _Queue:
-    """A manual scheduler: actions run only when the test drains it."""
-
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        self.actions.append(action)
-
-    def drain(self) -> None:
-        while self.actions:
-            self.actions.pop(0)(self, None)
 
 
 class _Child(ComponentVM):
@@ -123,7 +110,7 @@ class _Box:
                 return _Child(f"c{self.factory_calls}", hub, dispatcher)
 
             self.vm = (
-                AggregateVM1Builder()
+                AggregateVM1Builder[_Child]()
                 .name("box")
                 .services(hub, dispatcher)
                 .component_1(factory)
@@ -274,8 +261,8 @@ def test_LIFE_021_call_from_member_dispose_hook_fails(
 @pytest.mark.conformance("LIFE-021")
 def test_LIFE_021_queued_background_commit_drained_in_member_cascade_publishes_nothing() -> None:
     hub: MessageHub[Any] = MessageHub()
-    foreground = _Queue()
-    dispatcher = RxDispatcher(foreground, ImmediateScheduler())  # type: ignore[arg-type]
+    foreground = QueueScheduler()
+    dispatcher = RxDispatcher(foreground, ImmediateScheduler())
     hook_calls: list[str] = []
     leaf = _Leaf(
         name="leaf",
@@ -292,7 +279,7 @@ def test_LIFE_021_queued_background_commit_drained_in_member_cascade_publishes_n
     # on the manual foreground.
     assert hook_calls == ["construct"]
     assert len(foreground.actions) == 1
-    member.on_dispose = foreground.drain
+    member.on_dispose = foreground.run_all
 
     leaf.dispose()
 
@@ -316,10 +303,12 @@ def test_LIFE_021_reconstruct_disposed_after_its_destruct_phase_starts_no_constr
     _count_hooks(box, hook_calls)
     recorder = _Recorder(hub)
 
+    owner: Any = box
+
     def on_message(message: object) -> None:
         if (
             isinstance(message, ConstructionStatusChangedMessage)
-            and message.sender is box
+            and message.sender is owner
             and message.status is ConstructionStatus.DESTRUCTED
         ):
             box.dispose()
@@ -366,7 +355,7 @@ def _held_box(kind: str, hub: MessageHub[Any], c1: _Child) -> Any:
         return leaf
     if kind == "aggregate1":
         return (
-            AggregateVM1Builder()
+            AggregateVM1Builder[_Child]()
             .name("box")
             .services(hub, dispatcher)
             .component_1(lambda: c1)
@@ -448,8 +437,8 @@ def test_LIFE_021_queued_background_commit_run_on_another_thread_publishes_nothi
     """#1167: thread F runs the queued Constructed commit while thread D
     disposes the background leaf's member."""
     hub: MessageHub[Any] = MessageHub()
-    foreground = _Queue()
-    dispatcher = RxDispatcher(foreground, ImmediateScheduler())  # type: ignore[arg-type]
+    foreground = QueueScheduler()
+    dispatcher = RxDispatcher(foreground, ImmediateScheduler())
     leaf = _Leaf(name="leaf", hub=hub, dispatcher=dispatcher, background=True)
     member = leaf.register(_Child("m1", hub, RxDispatcher.immediate()))
     seen: list[tuple[ConstructionStatus, ConstructionStatus]] = []
@@ -473,7 +462,7 @@ def test_LIFE_021_queued_background_commit_run_on_another_thread_publishes_nothi
     def run_foreground() -> None:
         try:
             assert wait_event(member_disposing)
-            foreground.drain()
+            foreground.run_all()
         finally:
             drained.set()
 

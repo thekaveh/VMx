@@ -92,8 +92,10 @@ public final class ServicedObservableCollection<T>: Sequence {
     ///
     /// - Precondition: `index` is a valid index in the collection.
     public func removeAt(_ index: Int) {
-        precondition(index >= 0 && index < items.count,
-                     "ServicedObservableCollection.removeAt: index \(index) out of bounds (count: \(items.count))")
+        precondition(
+            index >= 0 && index < items.count,
+            "ServicedObservableCollection.removeAt: index \(index) out of bounds (count: \(items.count))"
+        )
         let item = items.remove(at: index)
         emit(.forRemove(sender: self, senderName: typeName, item: item, index: index))
     }
@@ -102,12 +104,16 @@ public final class ServicedObservableCollection<T>: Sequence {
     ///
     /// - Precondition: `index` is a valid index in the collection.
     public func replace(at index: Int, with newItem: T) {
-        precondition(index >= 0 && index < items.count,
-                     "ServicedObservableCollection.replace: index \(index) out of bounds (count: \(items.count))")
+        precondition(
+            index >= 0 && index < items.count,
+            "ServicedObservableCollection.replace: index \(index) out of bounds (count: \(items.count))"
+        )
         let oldItem = items[index]
         items[index] = newItem
-        emit(.forReplace(sender: self, senderName: typeName,
-                         newItem: newItem, oldItem: oldItem, index: index))
+        emit(
+            .forReplace(
+                sender: self, senderName: typeName,
+                newItem: newItem, oldItem: oldItem, index: index))
     }
 
     /// Replace the item at `index` with `newItem`.
@@ -137,8 +143,10 @@ public final class ServicedObservableCollection<T>: Sequence {
 
         let item = items.remove(at: oldIndex)
         items.insert(item, at: newIndex)
-        emit(.forMove(sender: self, senderName: typeName, item: item,
-                      from: oldIndex, to: newIndex))
+        emit(
+            .forMove(
+                sender: self, senderName: typeName, item: item,
+                from: oldIndex, to: newIndex))
     }
 
     /// Remove all items and emit a Reset event.

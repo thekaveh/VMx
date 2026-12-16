@@ -7,8 +7,10 @@ import {
   CompositeVM,
   ConstructionStatus,
   GroupVM,
+  HierarchicalVM,
   MessageHub,
   RxDispatcher,
+  ViewModelType,
 } from "../../src/index.js";
 
 type Container = GroupVM<ComponentVM> | CompositeVM<ComponentVM>;
@@ -61,5 +63,31 @@ describe("containers reject a missing child before the membership transaction", 
 
     target.dispose();
     expect(target.status).toBe(ConstructionStatus.Disposed);
+  });
+});
+
+interface TreeModel {
+  tag: string;
+}
+
+class TreeNode extends HierarchicalVM<TreeModel, TreeNode> {
+  constructor() {
+    super({ model: { tag: "" }, childrenFactory: () => [] });
+  }
+
+  override get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+}
+
+const treeCases = (["addChild", "removeChild", "reparentChild"] as const).flatMap((method) =>
+  ([null, undefined] as const).map((item) => [method, item] as const),
+);
+
+describe("HierarchicalVM rejects a missing child", () => {
+  it.each(treeCases)("%s(%s) throws the null-child refusal", (method, item) => {
+    const node = new TreeNode();
+
+    expect(() => node[method](item as unknown as TreeNode)).toThrow("child must not be null");
   });
 });

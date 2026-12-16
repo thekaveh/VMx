@@ -1,4 +1,4 @@
-"""Conformance tests: CVM-001..011.
+"""Conformance tests: CVM-001..011 and CVM-014..017.
 
 The LIFE-001..010, 012 and PROP-001..004 ids each own a single self-contained
 test in test_lifecycle.py / test_property_change.py respectively; this file no
@@ -7,11 +7,13 @@ longer hosts duplicate (double-counted) copies of them (VMX-055).
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 from collections.abc import Callable
 
 import pytest
 
+from vmx import observe_property
 from vmx.commands.relay_command import RelayCommand
 from vmx.components.base import _ComponentVMBase
 from vmx.components.builders import (
@@ -19,6 +21,7 @@ from vmx.components.builders import (
     ComponentVMOfBuilder,
     ReadonlyComponentVMOfBuilder,
 )
+from vmx.components.component_vm import ComponentVM, ComponentVMOf
 from vmx.components.protocols import ViewModelType
 from vmx.composites.builders import CompositeVMBuilder
 from vmx.forwarding.component import ForwardingComponentVM
@@ -33,7 +36,7 @@ from vmx.services.message_hub import MessageHub
 # ---------------------------------------------------------------------------
 
 
-def _hub() -> MessageHub[object]:
+def _hub() -> MessageHub:
     return MessageHub()
 
 
@@ -41,7 +44,7 @@ def _dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def _build_vm(name: str = "vm1") -> tuple[object, MessageHub[object]]:
+def _build_vm(name: str = "vm1") -> tuple[ComponentVM, MessageHub]:
     """Return (ComponentVM, hub)."""
     hub = _hub()
     dispatcher = _dispatcher()
@@ -52,15 +55,15 @@ def _build_vm(name: str = "vm1") -> tuple[object, MessageHub[object]]:
 def _build_vm_of(
     name: str = "vm1",
     model: object = "m1",
-) -> tuple[object, MessageHub[object]]:
+) -> tuple[ComponentVMOf[object], MessageHub]:
     """Return (ComponentVMOf, hub)."""
     hub = _hub()
     dispatcher = _dispatcher()
-    vm = ComponentVMOfBuilder().name(name).model(model).services(hub, dispatcher).build()
+    vm = ComponentVMOfBuilder[object]().name(name).model(model).services(hub, dispatcher).build()
     return vm, hub
 
 
-def _status_messages(hub: MessageHub[object]) -> list[ConstructionStatusChangedMessage]:
+def _status_messages(hub: MessageHub) -> list[ConstructionStatusChangedMessage]:
     """Subscribe and return a list that accumulates ConstructionStatusChangedMessages."""
     collected: list[ConstructionStatusChangedMessage] = []
     hub.messages.subscribe(
@@ -69,7 +72,7 @@ def _status_messages(hub: MessageHub[object]) -> list[ConstructionStatusChangedM
     return collected
 
 
-def _prop_messages(hub: MessageHub[object]) -> list[PropertyChangedMessage]:
+def _prop_messages(hub: MessageHub) -> list[PropertyChangedMessage]:
     """Subscribe and return a list that accumulates PropertyChangedMessages."""
     collected: list[PropertyChangedMessage] = []
     hub.messages.subscribe(
@@ -130,7 +133,13 @@ def test_CVM_003_readonly_has_no_model_setter() -> None:
     hub = _hub()
     dispatcher = _dispatcher()
 
-    vm = ReadonlyComponentVMOfBuilder().name("ro-vm").model("m1").services(hub, dispatcher).build()
+    vm = (
+        ReadonlyComponentVMOfBuilder[str]()
+        .name("ro-vm")
+        .model("m1")
+        .services(hub, dispatcher)
+        .build()
+    )
 
     # Verify value is correct.
     assert vm.model == "m1"
@@ -159,7 +168,7 @@ def test_CVM_004_modeled_hint_recomputes_on_model_change() -> None:
     m1 = _M(7)
     m2 = _M(8)
     vm = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[_M]()
         .name("v")
         .model(m1)
         .services(hub, dispatcher)
@@ -185,7 +194,14 @@ def test_CVM_005_name_and_hint_immutable() -> None:
     """CVM-005: name and hint have no public setter; values are stable."""
     hub = _hub()
     dispatcher = _dispatcher()
-    vm = ComponentVMOfBuilder().name("orig").hint("h").model("m").services(hub, dispatcher).build()
+    vm = (
+        ComponentVMOfBuilder[str]()
+        .name("orig")
+        .hint("h")
+        .model("m")
+        .services(hub, dispatcher)
+        .build()
+    )
 
     # Verify readable values.
     assert vm.name == "orig"
@@ -237,7 +253,7 @@ def test_CVM_006_select_command_predicate() -> None:
 
     vm, _ = _build_vm()
     parent = _FakeParent()
-    vm._parent = parent
+    vm._parent = parent  # type: ignore[assignment]  # duck-typed stub, not a _ParentCompositeVM
     vm.construct()
 
     # With parent set and no current: can_select should be True.
@@ -252,7 +268,7 @@ def test_CVM_006_select_command_predicate() -> None:
 
 
 class _NotificationProbeVM(_ComponentVMBase):
-    def __init__(self, hub: MessageHub[object]) -> None:
+    def __init__(self, hub: MessageHub) -> None:
         super().__init__(name="probe", hint="", hub=hub, dispatcher=_dispatcher())
         self._value = 0
 
@@ -306,7 +322,7 @@ def test_notification_helper_preserves_hub_failure_before_local_failure() -> Non
 
     trace: list[str] = []
 
-    class ThrowingHub(MessageHub[object]):
+    class ThrowingHub(MessageHub):
         def send(self, message: object) -> None:
             trace.append("hub")
             raise HubFailureError("hub-first")
@@ -440,7 +456,7 @@ def test_CVM_010_modeled_components_explicitly_republish_retained_model() -> Non
 
     hub = _hub()
     vm = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[ReferenceModel]()
         .name("writable")
         .model(model)
         .modeled_hinter(hinter)
@@ -491,7 +507,7 @@ def test_CVM_010_modeled_components_explicitly_republish_retained_model() -> Non
 
     readonly_hub = _hub()
     readonly_vm = (
-        ReadonlyComponentVMOfBuilder()
+        ReadonlyComponentVMOfBuilder[ReferenceModel]()
         .name("readonly")
         .model(model)
         .services(readonly_hub, _dispatcher())
@@ -516,7 +532,7 @@ def test_CVM_010_modeled_components_explicitly_republish_retained_model() -> Non
 
     wrapped_hub = _hub()
     wrapped = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[ReferenceModel]()
         .name("wrapped")
         .model(model)
         .services(wrapped_hub, _dispatcher())
@@ -539,7 +555,13 @@ def test_CVM_010_modeled_components_explicitly_republish_retained_model() -> Non
     assert forwarded_senders == [wrapped]
     assert forwarded_local == ["model"]
 
-    null_vm = ComponentVMOfBuilder().name("null").model(model).with_null_services().build()
+    null_vm = (
+        ComponentVMOfBuilder[ReferenceModel]()
+        .name("null")
+        .model(model)
+        .with_null_services()
+        .build()
+    )
     null_local: list[str] = []
     null_vm.property_changed.subscribe(null_local.append)
 
@@ -549,7 +571,7 @@ def test_CVM_010_modeled_components_explicitly_republish_retained_model() -> Non
 
     disposed_hub = _hub()
     disposed_vm = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[ReferenceModel]()
         .name("disposed")
         .model(model)
         .services(disposed_hub, _dispatcher())
@@ -576,7 +598,7 @@ def test_CVM_010_modeled_components_explicitly_republish_retained_model() -> Non
 
     reentrant_hub = _hub()
     reentrant_vm = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[ReferenceModel]()
         .name("reentrant")
         .model(model)
         .services(reentrant_hub, _dispatcher())
@@ -635,7 +657,11 @@ def test_CVM_011_selection_commands_renotify_on_selection_inputs() -> None:
     a = ComponentVMBuilder().name("a").services(hub, dispatcher).build()
     b = ComponentVMBuilder().name("b").services(hub, dispatcher).build()
     parent = (
-        CompositeVMBuilder().name("p").services(hub, dispatcher).children(lambda: [a, b]).build()
+        CompositeVMBuilder[ComponentVM]()
+        .name("p")
+        .services(hub, dispatcher)
+        .children(lambda: [a, b])
+        .build()
     )
     parent.construct()
 
@@ -679,3 +705,177 @@ def test_CVM_011_selection_commands_renotify_on_selection_inputs() -> None:
     c.dispose()
     assert c._selection_trigger.is_disposed is False
     c._emit_selection_inputs()
+
+
+# ===========================================================================
+# CVM-014..016 — observe_property: a typed value stream of one property
+# ===========================================================================
+
+
+@pytest.mark.conformance("CVM-014")
+def test_CVM_014_first_value_arrives_during_subscribe_and_changes_follow() -> None:
+    """CVM-014: the current value is emitted before subscribe returns; a change emits it.
+
+    A notification for another name emits nothing and does not read the property.
+    """
+    vm = _NotificationProbeVM(_hub())
+    vm.value = 4
+    reads: list[int] = []
+
+    def read(probe: _NotificationProbeVM) -> int:
+        reads.append(1)
+        return probe.value
+
+    seen: list[int] = []
+    observe_property(vm, "value", read).subscribe(on_next=seen.append)
+    assert seen == [4]
+
+    vm.value = 7
+    assert seen == [4, 7]
+
+    reads_before_other = len(reads)
+    vm._notify_property_changed("other")
+    assert seen == [4, 7]
+    assert len(reads) == reads_before_other
+    vm.dispose()
+
+
+@pytest.mark.conformance("CVM-015")
+def test_CVM_015_unchanged_value_emits_nothing_and_custom_equality_suppresses() -> None:
+    """CVM-015: an equal value emits nothing; a custom-equal value is suppressed."""
+    vm = _NotificationProbeVM(_hub())
+    seen: list[int] = []
+    observe_property(vm, "value", equality=lambda a, b: abs(a - b) < 2).subscribe(
+        on_next=seen.append
+    )
+
+    vm.emit_value_notification()
+    vm.value = 1
+    vm.value = 2
+
+    assert seen == [0, 2]
+    vm.dispose()
+
+
+@pytest.mark.conformance("CVM-015")
+def test_CVM_015_a_second_subscriber_starts_from_its_own_current_value() -> None:
+    """CVM-015: each subscription keeps its own baseline."""
+    vm = _NotificationProbeVM(_hub())
+    first: list[int] = []
+    second: list[int] = []
+    observe_property(vm, "value").subscribe(on_next=first.append)
+
+    vm.value = 3
+    observe_property(vm, "value").subscribe(on_next=second.append)
+    vm.value = 5
+
+    assert first == [0, 3, 5]
+    assert second == [3, 5]
+    vm.dispose()
+
+
+@pytest.mark.conformance("CVM-016")
+def test_CVM_016_disposal_completes_the_stream_and_is_constructed_ends_false() -> None:
+    """CVM-016: disposal completes the stream; is_constructed receives false before completion."""
+    vm = _NotificationProbeVM(_hub())
+    vm.construct()
+    seen: list[bool] = []
+    done: list[bool] = []
+    observe_property(vm, "is_constructed").subscribe(
+        on_next=seen.append, on_completed=lambda: done.append(True)
+    )
+    assert seen == [True]
+
+    vm.dispose()
+
+    assert seen == [True, False]
+    assert done == [True]
+
+
+@pytest.mark.conformance("CVM-016")
+def test_CVM_016_a_late_subscription_completes_at_once_and_a_disposed_one_stays_silent() -> None:
+    """CVM-016: a late subscription completes with no value; a disposed one stays silent."""
+    vm = _NotificationProbeVM(_hub())
+    first: list[int] = []
+    observe_property(vm, "value").subscribe(on_next=first.append).dispose()
+    vm.value = 9
+    assert first == [0]
+
+    vm.dispose()
+    late: list[int] = []
+    late_done: list[bool] = []
+    observe_property(vm, "value").subscribe(
+        on_next=late.append, on_completed=lambda: late_done.append(True)
+    )
+
+    assert late == []
+    assert late_done == [True]
+
+
+# ===========================================================================
+# CVM-017 — a writable modeled leaf's model equality decides silent assignment
+# ===========================================================================
+
+
+@pytest.mark.conformance("CVM-017")
+def test_CVM_017_an_equal_candidate_is_silent_and_an_unequal_one_notifies_once() -> None:
+    """CVM-017: with equality on ``id`` alone, a same-id candidate is silent.
+
+    Given a writable modeled component whose equality compares only ``id``, a new
+    object with the same ``id`` and changed content emits nothing on either channel
+    and leaves the model, its hint and the callback unchanged. A model with another
+    ``id`` emits one model notification per channel and runs the callback once. The
+    equality receives ``(current, candidate)``.
+    """
+
+    @dataclasses.dataclass(frozen=True)
+    class Item:
+        id: int
+        label: str
+
+    seen: list[tuple[Item, Item]] = []
+
+    def same_id(current: Item, candidate: Item) -> bool:
+        seen.append((current, candidate))
+        return current.id == candidate.id
+
+    callbacks: list[Item] = []
+    hub = _hub()
+    first = Item(1, "first")
+    vm = (
+        ComponentVMOfBuilder[Item]()
+        .name("by-id")
+        .model(first)
+        .modeled_hinter(lambda item: f"hint:{item.label}")
+        .on_model_changed(callbacks.append)
+        .model_equals(same_id)
+        .services(hub, _dispatcher())
+        .build()
+    )
+    trace: list[str] = []
+    hub.messages.subscribe(
+        lambda message: (
+            trace.append(f"hub:{message.property_name}")
+            if isinstance(message, PropertyChangedMessage) and message.sender is vm
+            else None
+        )
+    )
+    vm.property_changed.subscribe(lambda name: trace.append(f"local:{name}"))
+
+    same_id_new_content = Item(1, "second")
+    vm.model = same_id_new_content
+
+    assert trace == []
+    assert vm.model is first
+    assert vm.modeled_hint == "hint:first"
+    assert callbacks == []
+    assert seen == [(first, same_id_new_content)]
+
+    replacement = Item(2, "third")
+    vm.model = replacement
+
+    assert vm.model is replacement
+    assert vm.modeled_hint == "hint:third"
+    assert callbacks == [replacement]
+    assert seen == [(first, same_id_new_content), (first, replacement)]
+    assert trace == ["hub:model", "local:model", "hub:modeled_hint", "local:modeled_hint"]

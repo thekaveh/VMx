@@ -14,6 +14,7 @@ import {
   AggregateParent,
   buildAggregateCandidate,
   replaceAggregateSlots,
+  type AggregateVMInit,
 } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
 
@@ -30,13 +31,24 @@ export class AggregateVM3<
   #component2: VM2 | null = null;
   #component3: VM3 | null = null;
 
-  constructor(opts: {
-    name: string; hint?: string; hub: IMessageHub; dispatcher: IDispatcher;
-    factory1: () => VM1; factory2: () => VM2; factory3: () => VM3;
-  }) {
+  /**
+   * @deprecated `factory1` to `factory3` are renamed `component1` to
+   * `component3`, the builder names. 4.0.0 removes this signature (#1593).
+   */
+  constructor(opts: AggregateVMInit & { factory1: () => VM1; factory2: () => VM2; factory3: () => VM3 });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: AggregateVMInit & { component1: () => VM1; component2: () => VM2; component3: () => VM3 });
+  constructor(opts: AggregateVMInit & (
+    | { factory1: () => VM1; factory2: () => VM2; factory3: () => VM3 }
+    | { component1: () => VM1; component2: () => VM2; component3: () => VM3 }
+  )) {
     super(opts);
     this.#aggregateParent = new AggregateParent(this, () => this.components());
-    this.#factory1 = opts.factory1; this.#factory2 = opts.factory2; this.#factory3 = opts.factory3;
+    if ("component1" in opts) {
+      this.#factory1 = opts.component1; this.#factory2 = opts.component2; this.#factory3 = opts.component3;
+    } else {
+      this.#factory1 = opts.factory1; this.#factory2 = opts.factory2; this.#factory3 = opts.factory3;
+    }
   }
 
   get type(): ViewModelType { return ViewModelType.Aggregate; }
@@ -97,12 +109,24 @@ export class AggregateVM3<
     ]);
   }
 
+  /**
+   * Starts an empty builder. Each argument sets its factory, as the matching
+   * `.componentN()` setter does, so the type arguments are inferred (ADR-0328).
+   */
   static builder<
     VM1 extends ComponentVMBase,
     VM2 extends ComponentVMBase,
     VM3 extends ComponentVMBase,
-  >(): AggregateVM3Builder<VM1, VM2, VM3> {
-    return new AggregateVM3Builder<VM1, VM2, VM3>();
+  >(
+    component1?: () => VM1,
+    component2?: () => VM2,
+    component3?: () => VM3,
+  ): AggregateVM3Builder<VM1, VM2, VM3> {
+    let b = new AggregateVM3Builder<VM1, VM2, VM3>();
+    if (arguments.length > 0) b = b.component1(component1 as () => VM1);
+    if (arguments.length > 1) b = b.component2(component2 as () => VM2);
+    if (arguments.length > 2) b = b.component3(component3 as () => VM3);
+    return b;
   }
 }
 
@@ -164,7 +188,7 @@ export class AggregateVM3Builder<
     const factory3 = s.factory3;
     return new AggregateVM3<VM1, VM2, VM3>({
       name: s.name, hint: s.hint, hub: s.hub, dispatcher: s.dispatcher,
-      factory1, factory2, factory3,
+      component1: factory1, component2: factory2, component3: factory3,
     });
   }
 }

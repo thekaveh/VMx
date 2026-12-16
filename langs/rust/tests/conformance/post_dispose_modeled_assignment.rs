@@ -94,7 +94,7 @@ fn modeled_assignment_after_disposal_is_inert() {
     let initial_valid = form.is_valid();
     let error_signals = Arc::new(AtomicUsize::new(0));
     let error_signals_for_subscription = error_signals.clone();
-    let _errors_subscription = form.errors_changed().subscribe(move |_| {
+    let _errors_subscription = form.error_map_changes().subscribe(move |_| {
         error_signals_for_subscription.fetch_add(1, Ordering::SeqCst);
     });
     let command = form.approve_command();

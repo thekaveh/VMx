@@ -50,6 +50,10 @@ class _NoteListItem(ListItem):
         self.note_vm = note_vm
 
 
+def _render_notes_status(view: NotesListView) -> None:
+    view.query_one("#notes_status", Static).update(view._vm.notes_status_text)
+
+
 def _rebuild_rows(view: NotesListView) -> None:
     list_view = view.query_one("#notes_list", ListView)
     list_view.clear()
@@ -82,6 +86,8 @@ def _wire_bindings(view: NotesListView) -> CompositeDisposable:
             "show_starred_only",
         ),
         on_vm_property_change(vm, _ROW_SIGNALS, lambda _name: _rebuild_rows(view)),
+        # Loading and failure text ← the notes load (spec/23 status).
+        on_vm_property_change(vm, {"notes_status_text"}, lambda _name: _render_notes_status(view)),
         bind_command(view.query_one("#page_first", Button), vm.move_to_first_page_command),
         bind_command(view.query_one("#page_prev", Button), vm.move_to_previous_page_command),
         bind_command(view.query_one("#page_next", Button), vm.move_to_next_page_command),
@@ -103,6 +109,7 @@ class NotesListView(Vertical):
         yield Static("Notes", classes="pane_title")
         yield Input(placeholder="Search notes…", id="search_input")
         yield Checkbox("Starred only", id="starred_filter")
+        yield Static("", id="notes_status")
         yield ListView(id="notes_list")
         yield Horizontal(
             Button("First", id="page_first"),

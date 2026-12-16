@@ -1,3 +1,5 @@
+import Combine
+import Foundation
 //
 // Late-child start tests (spec/06 §5.1, spec/02 §6).
 //
@@ -14,8 +16,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
-import Foundation
+
 @testable import VMx
 
 final class LateChildStartTests: XCTestCase {
@@ -176,7 +177,7 @@ final class LateChildStartTests: XCTestCase {
         XCTAssertEqual(pausedStatuses?.root, .constructing, kind)
         XCTAssertEqual(pausedStatuses?.late, .destructed, kind)
 
-        pump(harness) // the original child settles; the walk pulls `late`
+        pump(harness)  // the original child settles; the walk pulls `late`
         guard finished.wait(timeout: .now() + hangGuard) == .success else {
             XCTFail("\(kind): the paused add did not finish")
             return nil
@@ -204,7 +205,6 @@ final class LateChildStartTests: XCTestCase {
             log.filter { $0 == "late:constructing" }.count, 1, kind, file: file, line: line
         )
     }
-
 
     /// Walk first: the walk pulls a late child whose add is paused before its
     /// start attempt. The walk does not start the child: it waits for the
@@ -244,10 +244,12 @@ final class LateChildStartTests: XCTestCase {
             let runs = Recorder()
             let inHook = DispatchSemaphore(value: 0)
             let releaseHook = DispatchSemaphore(value: 0)
-            let late = try lateChild(harness, runs: runs, during: {
-                inHook.signal()
-                _ = releaseHook.wait(timeout: .now() + hangGuard * 2)
-            })
+            let late = try lateChild(
+                harness, runs: runs,
+                during: {
+                    inHook.signal()
+                    _ = releaseHook.wait(timeout: .now() + hangGuard * 2)
+                })
             let walkWaiting = Flag()
             harness.setProbe { child, stage in
                 if child === late && stage == .walkWaitingOnAdd { walkWaiting.set() }
@@ -263,7 +265,7 @@ final class LateChildStartTests: XCTestCase {
             XCTAssertEqual(inHook.wait(timeout: .now() + hangGuard), .success, kind)
             XCTAssertEqual(late.status, .constructing, kind)
 
-            pump(harness) // the original child settles; the walk pulls `late`
+            pump(harness)  // the original child settles; the walk pulls `late`
             _ = waitUntil { walkWaiting.isSet }
             XCTAssertEqual(harness.root.status, .constructing, kind)
             releaseHook.signal()
@@ -310,7 +312,7 @@ final class LateChildStartTests: XCTestCase {
     /// immediate dispatcher, so the resumed walk runs on the add's thread.
     func testLateAddResumesWalkOutsideItsMembershipTransaction() throws {
         for kind in ["composite", "group"] {
-            let harness = try makeHarness(kind, rootDispatcher: ImmediateDispatcher.INSTANCE)
+            let harness = try makeHarness(kind, rootDispatcher: ImmediateDispatcher.shared)
             try harness.root.construct()
             XCTAssertEqual(harness.root.status, .constructing, kind)
             let runs = Recorder()

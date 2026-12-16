@@ -65,7 +65,7 @@ public sealed class SharedScenarioTests
                 switch (action)
                 {
                     case "construct":
-                        await Workspace.ConstructAsync();
+                        await Workspace.ConstructAndLoadAsync();
                         // The note form exists once the workspace is constructed.
                         Workspace.NoteForm.OnSaved.Subscribe(
                             model => _events.Add($"saved:{model.Title}"),

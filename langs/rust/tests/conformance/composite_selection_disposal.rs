@@ -33,7 +33,9 @@ fn record(hub: &MessageHub) -> (Log<(usize, String)>, Subscription) {
     let sink = Arc::clone(&log);
     let subscription = hub.subscribe(move |message| {
         let entry = match message {
-            Message::PropertyChanged(change) => (change.sender_id, change.property_name.clone()),
+            Message::PropertyChanged(change) => {
+                (change.sender_id, change.property_name.to_string())
+            }
             Message::ConstructionStatusChanged(change) => {
                 (change.sender_id, format!("status:{:?}", change.status))
             }

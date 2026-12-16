@@ -174,6 +174,28 @@ public class FailedPopulationCleanupTests
         composite.Should().BeEmpty();
     }
 
+    [Fact]
+    public void Null_Projected_Child_Disposes_Earlier_Children_And_Leaves_The_Composite_Empty()
+    {
+        var projected = new List<ComponentVM<string>>();
+        var composite = CompositeVMOfM<string, ComponentVM<string>>.Builder()
+            .Name("c").Services(Hub, Dispatcher)
+            .ChildrenModels(() => ["a", "b"])
+            .ChildModelToChildViewModel(model =>
+            {
+                if (model == "b") return null!;
+                var leaf = Leaf(model);
+                projected.Add(leaf);
+                return leaf;
+            })
+            .Build();
+
+        composite.Invoking(c => c.Construct()).Should().Throw<ArgumentNullException>();
+
+        projected.Should().ContainSingle().Which.Status.Should().Be(ConstructionStatus.Disposed);
+        composite.Should().BeEmpty();
+    }
+
     private static CompositeVM<ComponentVM<string>> Source()
     {
         var source = CompositeVM<ComponentVM<string>>.Builder()

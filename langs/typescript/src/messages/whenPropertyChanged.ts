@@ -17,7 +17,9 @@
 import { filter, type Observable } from "rxjs";
 import type { IMessageHub } from "../services/messageHub.js";
 import { canonicalSender } from "./canonicalSender.js";
-import { PropertyChangedMessage } from "./propertyChanged.js";
+import { isPropertyChanged } from "./predicates.js";
+import type { PropertyChangedMessage } from "./propertyChanged.js";
+import { senderMessages } from "./senderMessages.js";
 
 /**
  * Returns the stream of {@link PropertyChangedMessage} events published to `hub`
@@ -39,6 +41,19 @@ import { PropertyChangedMessage } from "./propertyChanged.js";
  *   names to match.
  * @throws RangeError if `propertyName` is an empty array.
  */
+export function whenPropertyChanged<
+  TSender extends object,
+  TName extends keyof TSender & string,
+>(
+  hub: Pick<IMessageHub, "messages">,
+  sender: TSender,
+  propertyName: TName | readonly TName[],
+): Observable<PropertyChangedMessage<unknown>>;
+export function whenPropertyChanged(
+  hub: Pick<IMessageHub, "messages">,
+  sender: object,
+  propertyName: string | readonly string[],
+): Observable<PropertyChangedMessage<unknown>>;
 export function whenPropertyChanged(
   hub: Pick<IMessageHub, "messages">,
   sender: object,
@@ -46,12 +61,10 @@ export function whenPropertyChanged(
 ): Observable<PropertyChangedMessage<unknown>> {
   const identity = canonicalSender(sender);
   if (typeof propertyName === "string") {
-    return hub.messages.pipe(
+    return senderMessages(hub, sender).pipe(
       filter(
         (m): m is PropertyChangedMessage<unknown> =>
-          m instanceof PropertyChangedMessage &&
-          m.sender === identity &&
-          m.propertyName === propertyName,
+          isPropertyChanged(m, { sender: identity, propertyName }),
       ),
     );
   }
@@ -59,12 +72,10 @@ export function whenPropertyChanged(
     throw new RangeError("whenPropertyChanged requires at least one property name.");
   }
   const names: ReadonlySet<string> = new Set(propertyName);
-  return hub.messages.pipe(
+  return senderMessages(hub, sender).pipe(
     filter(
       (m): m is PropertyChangedMessage<unknown> =>
-        m instanceof PropertyChangedMessage &&
-        m.sender === identity &&
-        names.has(m.propertyName),
+        isPropertyChanged(m, { sender: identity }) && names.has(m.propertyName),
     ),
   );
 }

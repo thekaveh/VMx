@@ -113,6 +113,7 @@ export const NotesList: React.FC<NotesListProps> = ({ ws }) => {
         />
         Starred only
       </label>
+      <div role="status" aria-live="polite">{notesView.notesStatusText}</div>
       <ul
         className="notes-list"
         role="listbox"

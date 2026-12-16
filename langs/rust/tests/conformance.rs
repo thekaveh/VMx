@@ -1,6 +1,7 @@
 mod conformance {
     mod aggregate_change_stream;
     mod aggregate_vm;
+    mod async_resource_clone_outside_lock;
     mod async_resource_completion;
     mod async_resource_vm;
     mod async_value;
@@ -12,13 +13,18 @@ mod conformance {
     mod builder_population;
     mod builders;
     mod capabilities;
+    mod change_set;
     mod child_transition_helper;
+    mod collection_changed_stream;
     mod collection_failing_local_subscriber;
     mod collection_failing_subscriber_steps;
     mod collection_lookup_clones;
     mod collections;
+    mod command_blocked_reason;
     mod command_decorators;
     mod command_ext;
+    mod command_status_trigger;
+    mod command_with_parameter;
     mod commands;
     mod component_vm;
     mod composite_selection_disposal;
@@ -29,6 +35,7 @@ mod conformance {
     mod container_disposal_wait_cycle;
     mod container_hook_disposal;
     mod container_members;
+    mod container_membership_index;
     mod cross_thread_membership;
     mod current_selector_live_membership;
     mod delayed_task;
@@ -52,6 +59,7 @@ mod conformance {
     mod form_approval_subscription;
     mod form_approval_update_queue;
     mod form_cross_thread_preparation;
+    mod form_error_streams;
     #[cfg(debug_assertions)]
     mod form_failed_queue_send;
     mod form_failure_atomic_updates;
@@ -61,6 +69,7 @@ mod conformance {
     #[cfg(feature = "test-seams")]
     mod form_publication_wait_cycle;
     mod form_reader_consistency;
+    mod form_reset;
     mod form_strict_only_dirty_comparisons;
     mod form_unscoped_delivery;
     mod forms;
@@ -72,6 +81,7 @@ mod conformance {
     // Every case here observes the wait-for graph through a test seam.
     #[cfg(feature = "test-seams")]
     mod hierarchical_materialization_wait_cycle;
+    mod hierarchical_materialized_read;
     mod hub_collection_changes;
     mod hub_disposal_during_publication;
     // Every case here observes the wait-for graph through a test seam.
@@ -83,12 +93,14 @@ mod conformance {
     mod lifecycle;
     mod localization;
     mod message_hub;
+    mod message_names;
     mod message_recorder;
     mod modeled_crud;
     // Every case here observes the wait-for graph through a test seam.
     #[cfg(feature = "test-seams")]
     mod multi_dictionary_delivery_wait_cycle;
     mod multi_dictionary_events;
+    mod nested_structural_publication;
     // The notifications sub-package is a Cargo feature (ADR-0211).
     #[cfg(feature = "notifications")]
     mod notifications;
@@ -103,25 +115,31 @@ mod conformance {
     mod post_dispose_modeled_assignment;
     mod property_change;
     mod read_clone_outside_lock;
+    mod read_only_list_construction;
     // Every case here observes the wait-for graph through a test seam.
     #[cfg(feature = "test-seams")]
     mod recompute_wait_cycle;
     mod reconstruct_command_parity;
+    mod reconstruct_failure_channel;
     mod reconstruct_settle;
     mod reverse_destruct_order;
     mod search_filter;
+    mod selection_set;
     mod selection_transactions;
     // Every case here observes the wait-for graph through a test seam.
     #[cfg(feature = "test-seams")]
     mod serviced_collection_wait_cycle;
     mod stream_wait_cycle;
     mod subscribe_value;
+    mod support;
     mod threading;
     mod token_clone_reentry;
+    mod token_fetch_failure;
     mod token_load_terminal;
     // Every case here observes the wait-for graph through a test seam.
     #[cfg(feature = "test-seams")]
     mod token_pager_wait_cycle;
+    mod token_paging_cleanup_item;
     mod token_paging_failing_subscriber_steps;
     mod token_refresh_cursor;
     mod tree_selection;

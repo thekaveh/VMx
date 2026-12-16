@@ -1,12 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <!--
-      The test runner remains on net9.0 while the product project remains on
-      net8.0. A newer SDK can compile both targets, but executing the test host
-      requires the .NET 9 runtime.
+      The test host targets net10.0 and the product project stays on net8.0. The
+      tests need the .NET 10 runtime, which the .NET 10 SDK carries (#2335).
     -->
     <OutputType>Exe</OutputType>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>

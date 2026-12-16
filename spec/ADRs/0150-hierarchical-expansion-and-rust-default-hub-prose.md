@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-10-21
-- **Spec version:** 3.29.0
+- **Spec version:** 3.30.0
 - **Related:** [ADR-0009](0009-cross-flavor-divergence-catalogue.md)
   (cross-flavor divergence catalogue),
   [ADR-0015](0015-expand-collapse-state.md) (`IExpandable` and
@@ -50,8 +50,8 @@ Correct the records as the code ships:
   `try_with_services`, `with_services_and_options`, `with_children_factory`,
   `FormVm::with_options` or `with_hub`.
 
-The change is editorial. It adds no conformance ID and no behavior, and the
-spec version stays 3.29.0.
+The change is editorial. It adds no conformance ID and no behavior. It ships
+in spec 3.30.0, the first spec tag that contains it (ADR-0230).
 
 ## 3. Consequences
 

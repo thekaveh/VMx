@@ -58,6 +58,8 @@ before any flavor releases a stable version.
 - `HISTORY.md` — the changes of each spec release.
 
 - `fixtures/` — machine-checkable test inputs (JSON, 4 files).
+  `lifecycle-transitions.json` is also normative runtime data, so a change to
+  it needs an ADR.
 
 - `ADRs/` — Architecture Decision Records; see
   [`ADRs/README.md`](ADRs/README.md) for the registry index.

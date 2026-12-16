@@ -35,6 +35,8 @@ export class MembershipTransaction {
   #active = false;
   #disposeRequested = false;
   #disposeDeferred = false;
+  /** A publication deferred until the transaction ends (ADR-0266). */
+  #deferredPublication: (() => void) | null = null;
   readonly #dispose: () => void;
   readonly #canRunDeferredDispose: () => boolean;
 
@@ -83,13 +85,34 @@ export class MembershipTransaction {
   }
 
   /**
-   * Ends the transaction. The scope closes first, so a queued Select and
-   * Deselect notification runs with no membership change in progress
-   * (ADR-0242). Then a deferred disposal runs once the owner allows it.
-   * `propagateDisposeFailure` false drops the failure of that disposal on a
-   * failure path.
+   * Defers `publish` until this transaction ends (ADR-0266). It runs while the
+   * transaction is still held, so a structural call from its subscribers is
+   * refused like any other publication. At most one publication is deferred:
+   * a later one replaces it, and the owner's Reset describes the final state.
+   */
+  deferPublication(publish: () => void): void {
+    this.#deferredPublication = publish;
+  }
+
+  /**
+   * Ends the transaction. A deferred publication runs first, still under the
+   * transaction. Then the scope closes, so a queued Select and Deselect
+   * notification runs with no membership change in progress (ADR-0242). Then a
+   * deferred disposal runs once the owner allows it. `propagateDisposeFailure`
+   * false drops the failure of a deferred publication or disposal on a failure
+   * path, where the caller already rethrows its own error.
    */
   end(propagateDisposeFailure = true): void {
+    let publicationFailure: { readonly error: unknown } | undefined;
+    const publish = this.#deferredPublication;
+    if (publish !== null) {
+      this.#deferredPublication = null;
+      try {
+        publish();
+      } catch (error) {
+        publicationFailure = { error };
+      }
+    }
     this.#active = false;
     try {
       leaveSelectionScope();
@@ -97,6 +120,9 @@ export class MembershipTransaction {
       if (this.#disposeDeferred && this.#canRunDeferredDispose()) {
         this.runDeferredDispose(propagateDisposeFailure);
       }
+    }
+    if (publicationFailure !== undefined && propagateDisposeFailure) {
+      throw publicationFailure.error;
     }
   }
 
@@ -141,6 +167,51 @@ export class MembershipTransaction {
   }
 }
 
+/**
+ * The member index of a container (#2503): each member's ownership identity
+ * mapped to the member, so that a membership test does not scan the child
+ * list. It changes only with the container's `_children`, under the same gate.
+ * Internal; not exported from the package.
+ */
+export class MemberIndex<VM extends ComponentVMBase> {
+  readonly #members = new Map<ComponentVMBase, VM>();
+
+  /** True when `vm` itself is a member, not a forwarding alias of one (#2503). */
+  isMember(vm: ComponentVMBase): boolean {
+    return this.#members.get(vm._ownershipIdentity) === vm;
+  }
+
+  /** True when a member has the ownership identity of `vm`. */
+  has(vm: ComponentVMBase): boolean {
+    return this.#members.has(vm._ownershipIdentity);
+  }
+
+  add(child: VM): void {
+    this.#members.set(child._ownershipIdentity, child);
+  }
+
+  remove(child: VM): void {
+    this.#members.delete(child._ownershipIdentity);
+  }
+
+  clear(): void {
+    this.#members.clear();
+  }
+
+  /**
+   * Reverses a `place` for an attached child: it leaves `children` and the
+   * index, and its parent link is cleared when `parent` owns it.
+   */
+  unplace(children: VM[], child: VM, parent: IOwningParentVM): void {
+    const actual = children.lastIndexOf(child);
+    if (actual >= 0) {
+      children.splice(actual, 1);
+      this.remove(child);
+    }
+    if (child._parent === parent) child._parent = null;
+  }
+}
+
 /** The container-specific steps of one attach (spec/06 §4.2, spec/07 §1.1). */
 export interface AttachSteps<VM extends ComponentVMBase> {
   /** The container that owns the children. */
@@ -159,24 +230,12 @@ export interface AttachSteps<VM extends ComponentVMBase> {
   admit?(): void;
 }
 
-/**
- * Removes an inserted child from `children` by identity and clears its parent
- * link when it is `parent`: the reverse of an insert or push `place`.
- */
-export function removeAttached<VM extends ComponentVMBase>(
-  children: VM[],
-  child: VM,
-  parent: IOwningParentVM,
-): void {
-  const actual = children.lastIndexOf(child);
-  if (actual >= 0) children.splice(actual, 1);
-  if (child._parent === parent) child._parent = null;
-}
-
 /** The steps of a factory population: the attach steps and the population join. */
 export interface PopulationSteps<VM extends ComponentVMBase> extends AttachSteps<VM> {
   /** Joins a child that the population started to the construct walk. */
   join(child: VM): void;
+  /** Runs after the rollback when the population fails before any child hook runs. */
+  refused?(): void;
 }
 
 /**
@@ -244,6 +303,7 @@ export function attachPopulation<VM extends ComponentVMBase>(
 ): Error | undefined {
   const transfers: ParentTransfer[] = [];
   const placed: { child: VM; originalStatus: ConstructionStatus }[] = [];
+  let hooksStarted = false;
   try {
     tx.requireCanContinue();
     for (const child of children) {
@@ -254,6 +314,7 @@ export function attachPopulation<VM extends ComponentVMBase>(
       steps.stage?.(child);
     }
     // Make the entire snapshot visible before any child hook runs.
+    hooksStarted = true;
     for (const child of children) {
       if (
         steps.owner.status === ConstructionStatus.Constructing &&
@@ -281,6 +342,7 @@ export function attachPopulation<VM extends ComponentVMBase>(
       steps.admit?.();
       tx.end(false);
     }
+    if (!hooksStarted) steps.refused?.();
     if (compensationError !== undefined) {
       throw new ContainerRollbackError(error, compensationError);
     }

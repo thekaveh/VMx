@@ -1,5 +1,6 @@
 """Contract tests for Swift package and release GitHub Actions."""
 
+import json
 import re
 from pathlib import Path
 
@@ -10,6 +11,27 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 def _workflow(name: str) -> str:
     return (REPO_ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+
+
+def test_swift_build_matrix_adds_the_newest_image_on_push_only() -> None:
+    # #1837: pushes also build on the newest generally available macOS image with its
+    # default Xcode; pull requests keep the single default-xcode cell.
+    build = workflow_job(_workflow("swift.yml"), "build")
+    push = re.search(r"\|\| '(\{\"include\":.*?\]\})'\) \}\}", build)
+    pull_request = re.search(
+        r"fromJSON\(github\.event_name == 'pull_request' && "
+        r"'(\{\"include\":.*?\]\})' \|\|",
+        build,
+    )
+    assert push is not None
+    assert pull_request is not None
+    push_cells = json.loads(push.group(1))["include"]
+    assert {"os": "macos-26", "label": "newest-hosted-xcode", "xcode": "default"} in push_cells
+    assert json.loads(pull_request.group(1))["include"] == [
+        {"os": "macos-15", "label": "default-xcode", "xcode": "default"},
+    ]
+    # The formatting gate pins Xcode 16.0, which only the default-xcode cell runs on.
+    assert "if: matrix.label == 'default-xcode'" in build
 
 
 def test_swift_ci_covers_root_nested_and_manifest_parity() -> None:

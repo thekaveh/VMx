@@ -1,6 +1,4 @@
-use vmx::{
-    CollectionChangeAction, Command, ConstructionStatus, Message, MessageHub, NullDispatcher,
-};
+use vmx::{CollectionChangeAction, ConstructionStatus, Message, MessageHub, NullDispatcher};
 
 type Child = vmx::ComponentVm<&'static str>;
 
@@ -538,7 +536,7 @@ mod reentrant_construct {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
-    use vmx::{Command, ComponentVm, ConstructionStatus, GroupVm, Message, MessageHub, VmxResult};
+    use vmx::{ComponentVm, ConstructionStatus, GroupVm, Message, MessageHub, VmxResult};
 
     type Leaf = ComponentVm<i32>;
     type Group = GroupVm<Leaf>;

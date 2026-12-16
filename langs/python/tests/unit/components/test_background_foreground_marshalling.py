@@ -20,7 +20,7 @@ from vmx.services.message_hub import MessageHub
 
 
 def test_background_construct_marshals_constructed_emission_onto_foreground() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = TestDispatcher()
     vm: ComponentVMOf[str] = (
         ComponentVMOf[str]
@@ -71,7 +71,7 @@ def test_background_construct_marshals_constructed_emission_onto_foreground() ->
 
 
 def test_background_destruct_marshals_destructed_emission_onto_foreground() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = TestDispatcher()
     vm: ComponentVMOf[str] = (
         ComponentVMOf[str]

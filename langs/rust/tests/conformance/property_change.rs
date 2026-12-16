@@ -102,7 +102,7 @@ fn property_changed_property_name_matches_model() {
 
     let messages = messages.lock().unwrap();
     assert_eq!(messages[0].property_name, "model");
-    assert_eq!(messages[0].sender_name, "vm1");
+    assert_eq!(&*messages[0].sender_name, "vm1");
     assert_eq!(
         Message::PropertyChanged(messages[0].clone()).sender_name(),
         "vm1"

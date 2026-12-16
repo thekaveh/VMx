@@ -1,11 +1,11 @@
 use crate::models::{note_matches, InMemoryNoteRepository, NoteDraft, NoteModel, NotebookModel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use vmx::{
-    AggregateVm6, Command, ComponentVm, CompositeVm, ConfirmationVm, DecoratorCommand,
-    DiscriminatorVm, FilteredCompositeVm, FormVm, MessageHub, Notification, NotificationHub,
-    NotificationReaction, NotificationType, NotificationVm, NullDispatcher, PagedComposition,
-    ParentHandle, RelayCommand, Scheduler, SearchableState, SystemScheduler, TokenPagedComposition,
-    VmNode, VmxError, VmxResult, NO_HOOK,
+    AggregateVm6, ComponentVm, CompositeVm, ConfirmationVm, DecoratorCommand, DiscriminatorVm,
+    FilteredCompositeVm, FormVm, MessageHub, Notification, NotificationHub, NotificationReaction,
+    NotificationType, NotificationVm, NullDispatcher, PagedComposition, RelayCommand, Scheduler,
+    SystemScheduler, TokenPagedComposition, ValueStream, ValueSubscription, VmNode, VmxError,
+    VmxResult, NO_HOOK,
 };
 
 const PAGE_SIZE: usize = 2;
@@ -54,59 +54,7 @@ impl NoteVm {
     }
 }
 
-impl PartialEq for NoteVm {
-    fn eq(&self, other: &Self) -> bool {
-        self.component.id() == other.component.id()
-    }
-}
-
-impl Eq for NoteVm {}
-
-impl VmNode for NoteVm {
-    fn id(&self) -> usize {
-        self.component.id()
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        self.component.construct()
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        self.component.destruct()
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        self.component.dispose()
-    }
-
-    fn status(&self) -> vmx::ConstructionStatus {
-        self.component.status()
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        self.component.set_parent_id(parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        self.component.parent_id()
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        self.component.set_parent_handle(parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        self.component.parent_handle()
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        self.component.set_current_flag(is_current);
-    }
-
-    fn is_current(&self) -> bool {
-        self.component.is_current()
-    }
-}
+vmx::delegate_vm_node!(NoteVm => component);
 
 #[derive(Clone)]
 pub struct NotebooksVm {
@@ -162,12 +110,7 @@ impl NotebooksVm {
     }
 }
 
-impl NotebooksVm {
-    /// Owns no disposable primitives beyond its core.
-    fn release_owned(&self) {}
-}
-
-impl_node!(NotebooksVm);
+vmx::delegate_vm_node!(NotebooksVm => core);
 
 #[derive(Clone)]
 pub struct NotesViewVm {
@@ -194,6 +137,7 @@ impl NotesViewVm {
         let filtered = FilteredCompositeVm::new(source.clone(), move |note: &NoteVm| {
             note.matches(&lock(&filtered_search))
         });
+        let pager = PagedComposition::from_filtered(&filtered, PAGE_SIZE);
         let vm = Self {
             core: ComponentVm::with_model("notes-view", (), hub, NullDispatcher::new()),
             repository,
@@ -201,8 +145,20 @@ impl NotesViewVm {
             search_term,
             source,
             filtered,
-            pager: PagedComposition::new(Vec::new(), PAGE_SIZE),
+            pager,
         };
+        let rows = vm.source.clone();
+        vm.core
+            .on_construct_children(move |walk| walk.transition(&rows));
+        let rows = vm.source.clone();
+        vm.core
+            .on_destruct_children(move |walk| walk.transition(&rows));
+        let filtered = vm.filtered.clone();
+        let source = vm.source.clone();
+        vm.core.own(move || {
+            filtered.dispose();
+            let _ = source.dispose();
+        });
         vm.reload();
         vm
     }
@@ -211,7 +167,7 @@ impl NotesViewVm {
         *lock(&self.notebook_id) = notebook_id.to_string();
         self.reload();
         // A different notebook starts on its first page, as in the other
-        // flavors; set_source alone only clamps the old index.
+        // flavors; a new source alone only clamps the old index.
         self.pager.move_to_first_page();
     }
 
@@ -397,79 +353,14 @@ impl NotesViewVm {
         self.refresh_page();
     }
 
+    /// Recomputes the filtered view. The pager follows the view's
+    /// `visible_changed` stream, so no copy is made here.
     fn refresh_page(&self) {
         self.filtered.refresh();
-        self.pager.set_source(self.filtered.visible());
     }
 }
 
-impl NotesViewVm {
-    /// Releases the primitives this view-model owns once its core is disposed.
-    fn release_owned(&self) {
-        self.filtered.dispose();
-        let _ = self.source.dispose();
-    }
-}
-
-impl PartialEq for NotesViewVm {
-    fn eq(&self, other: &Self) -> bool {
-        self.core.id() == other.core.id()
-    }
-}
-
-impl Eq for NotesViewVm {}
-
-// The `impl_node!` body, except that construct and destruct also reach the
-// row list, so the rows are live while the view-model is.
-impl VmNode for NotesViewVm {
-    fn id(&self) -> usize {
-        self.core.id()
-    }
-
-    fn construct(&self) -> VmxResult<()> {
-        self.core.construct()?;
-        self.source.construct()
-    }
-
-    fn destruct(&self) -> VmxResult<()> {
-        self.source.destruct()?;
-        self.core.destruct()
-    }
-
-    fn dispose(&self) -> VmxResult<()> {
-        let result = self.core.dispose();
-        self.release_owned();
-        result
-    }
-
-    fn status(&self) -> vmx::ConstructionStatus {
-        self.core.status()
-    }
-
-    fn set_parent_id(&self, parent_id: Option<usize>) {
-        self.core.set_parent_id(parent_id);
-    }
-
-    fn parent_id(&self) -> Option<usize> {
-        self.core.parent_id()
-    }
-
-    fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-        self.core.set_parent_handle(parent);
-    }
-
-    fn parent_handle(&self) -> Option<ParentHandle> {
-        self.core.parent_handle()
-    }
-
-    fn set_current_flag(&self, is_current: bool) {
-        self.core.set_current_flag(is_current);
-    }
-
-    fn is_current(&self) -> bool {
-        self.core.is_current()
-    }
-}
+vmx::delegate_vm_node!(NotesViewVm => core);
 
 #[derive(Clone)]
 pub struct NoteFormVm {
@@ -491,13 +382,16 @@ impl NoteFormVm {
             hub.clone(),
             on_saved.clone(),
         );
-        Self {
+        let vm = Self {
             core: ComponentVm::with_model("note-form", (), hub, NullDispatcher::new()),
             repository,
             current_note_id: Arc::new(Mutex::new(note_id)),
             form: Arc::new(Mutex::new(form)),
             on_saved,
-        }
+        };
+        let form = vm.form.clone();
+        vm.core.own(move || lock(&form).dispose());
+        vm
     }
 
     /// Calls `hook` with each note a save persisted (the workspace reseats
@@ -603,14 +497,7 @@ impl NoteFormVm {
     }
 }
 
-impl NoteFormVm {
-    /// Releases the primitives this view-model owns once its core is disposed.
-    fn release_owned(&self) {
-        lock(&self.form).dispose();
-    }
-}
-
-impl_node!(NoteFormVm);
+vmx::delegate_vm_node!(NoteFormVm => core);
 
 fn build_form(
     repository: InMemoryNoteRepository,
@@ -693,24 +580,19 @@ impl Drop for RefreshRun<'_> {
 #[derive(Clone)]
 pub struct GlobalSearchVm {
     core: ComponentVm<()>,
-    state: SearchableState<NoteModel>,
+    term: Arc<Mutex<String>>,
     pages: TokenPagedComposition<SearchHit, SearchCursor>,
     progress: Arc<Mutex<SearchProgress>>,
 }
 
 impl GlobalSearchVm {
     fn new(repository: InMemoryNoteRepository, hub: MessageHub) -> Self {
-        // The searchable state owns the term. The token pager pages over
-        // repository search results, which use the same matching rule.
-        let state = SearchableState::from_items(
-            {
-                let repository = repository.clone();
-                move || repository.notes()
-            },
-            |note: &NoteModel, term: &str| note_matches(note, term),
-        );
+        // The term is a plain field that only the first-page fetch reads. The
+        // token pager pages over repository search results, which use the
+        // same matching rule.
+        let term = Arc::new(Mutex::new(String::new()));
         let progress = Arc::new(Mutex::new(SearchProgress::default()));
-        let loader_state = state.clone();
+        let loader_term = term.clone();
         let loader_progress = progress.clone();
         let pages = TokenPagedComposition::with_loader_and_hub(
             None,
@@ -721,7 +603,7 @@ impl GlobalSearchVm {
                 let (term, offset, fetch) = match cursor {
                     Some(cursor) => (cursor.term, cursor.offset, None),
                     None => {
-                        let term = loader_state.search_term();
+                        let term = lock(&loader_term).clone();
                         let mut progress = lock(&loader_progress);
                         progress.first_page_fetches += 1;
                         progress.first_page = None;
@@ -742,24 +624,38 @@ impl GlobalSearchVm {
                         progress.first_page = Some(hits.clone());
                     }
                 }
-                (hits, next.map(|offset| SearchCursor { term, offset }))
+                Ok((hits, next.map(|offset| SearchCursor { term, offset })))
             },
             hub.clone(),
         );
-        Self {
+        let vm = Self {
             core: ComponentVm::with_model("global-search", (), hub, NullDispatcher::new()),
-            state,
+            term,
             pages,
             progress,
-        }
+        };
+        let pages = vm.pages.clone();
+        vm.core.own(move || {
+            pages.dispose();
+        });
+        vm
     }
 
+    /// Sets the term for the next explicit refresh. Setting the same term
+    /// again publishes nothing; a changed term publishes `search_term` once.
     pub fn set_query(&self, query: &str) {
-        self.state.set_search_term(query);
+        {
+            let mut term = lock(&self.term);
+            if term.as_str() == query {
+                return;
+            }
+            *term = query.to_string();
+        }
+        self.core.notify_property_changed("search_term");
     }
 
     pub fn query(&self) -> String {
-        self.state.search_term()
+        lock(&self.term).clone()
     }
 
     /// Refreshes the results for the current term.
@@ -776,7 +672,8 @@ impl GlobalSearchVm {
         let _run = RefreshRun(&self.progress);
         for _ in 0..SEARCH_RUNS {
             let fetches = lock(&self.progress).first_page_fetches;
-            self.pages.refresh();
+            // The loader never fails, so the refresh result is always Ok.
+            let _ = self.pages.refresh();
             let (fetched, first_page) = {
                 let progress = lock(&self.progress);
                 (
@@ -802,7 +699,8 @@ impl GlobalSearchVm {
         if lock(&self.progress).refreshing > 0 {
             return;
         }
-        self.pages.load_next();
+        // The loader never fails, so the load result is always Ok.
+        let _ = self.pages.load_next();
     }
 
     /// Reports whether Load more can run: a next page exists and no refresh
@@ -827,15 +725,7 @@ fn shows_first_page(results: &[SearchHit], first_page: &[SearchHit]) -> bool {
     results.starts_with(first_page) && (!first_page.is_empty() || results.is_empty())
 }
 
-impl GlobalSearchVm {
-    /// Releases the primitives this view-model owns once its core is disposed.
-    fn release_owned(&self) {
-        self.state.dispose();
-        self.pages.dispose();
-    }
-}
-
-impl_node!(GlobalSearchVm);
+vmx::delegate_vm_node!(GlobalSearchVm => core);
 
 /// One visible notification entry.
 ///
@@ -860,6 +750,14 @@ impl NotificationEntry {
         match self {
             Self::Timed(vm) => vm.is_resolved(),
             Self::Confirmation(vm) => vm.is_resolved(),
+        }
+    }
+
+    /// The property names that the entry's VM sends as they change.
+    pub fn property_changes(&self) -> ValueStream<&'static str> {
+        match self {
+            Self::Timed(vm) => vm.property_changes(),
+            Self::Confirmation(vm) => vm.property_changes(),
         }
     }
 
@@ -912,16 +810,39 @@ pub struct NotificationsVm {
     /// tests.
     scheduler: Arc<dyn Scheduler>,
     entries: Arc<Mutex<NotificationEntries>>,
+    /// One subscription per entry to its property changes, keyed by the
+    /// notification id. Dropping a subscription unsubscribes it.
+    watchers: Arc<Mutex<Vec<(u64, ValueSubscription)>>>,
 }
 
 impl NotificationsVm {
     fn new(hub: MessageHub, scheduler: Arc<dyn Scheduler>) -> Self {
-        Self {
+        let vm = Self {
             core: ComponentVm::with_model("notifications", (), hub, NullDispatcher::new()),
             hub: NotificationHub::new(),
             scheduler,
             entries: Arc::new(Mutex::new(NotificationEntries::default())),
-        }
+            watchers: Arc::new(Mutex::new(Vec::new())),
+        };
+        let entries = vm.entries.clone();
+        let notification_hub = vm.hub.clone();
+        let watchers = vm.watchers.clone();
+        vm.core.own(move || {
+            let remaining = {
+                let mut entries = lock(&entries);
+                entries.disposed = true;
+                std::mem::take(&mut entries.vms)
+            };
+            for entry in remaining {
+                entry.dispose();
+            }
+            // The entries are gone, so their watchers go too. The lock is
+            // released before the subscriptions are dropped.
+            let removed = std::mem::take(&mut *lock(&watchers));
+            drop(removed);
+            notification_hub.dispose();
+        });
+        vm
     }
 
     /// The notification hub that the entries resolve through.
@@ -933,7 +854,7 @@ impl NotificationsVm {
     /// hub stores nothing and no entry is added.
     pub fn post(&self, kind: NotificationType, message: impl Into<String>) -> u64 {
         let notification = self.hub.post(kind, message);
-        let (resolved, dropped) = {
+        let (resolved, dropped, entry) = {
             let mut entries = lock(&self.entries);
             if entries.disposed {
                 return notification.id;
@@ -942,7 +863,7 @@ impl NotificationsVm {
             let resolved = entries.take_resolved();
             let hub = self.hub.clone();
             let scheduler = self.scheduler.clone();
-            entries.vms.push(match kind {
+            let entry = match kind {
                 NotificationType::Confirmation => NotificationEntry::Confirmation(
                     ConfirmationVm::with_scheduler(notification.clone(), hub, scheduler, 60_000),
                 ),
@@ -952,9 +873,14 @@ impl NotificationsVm {
                     scheduler,
                     60_000,
                 )),
-            });
+            };
+            entries.vms.push(entry.clone());
             let excess = entries.vms.len().saturating_sub(NOTIFICATION_CAP);
-            (resolved, entries.vms.drain(..excess).collect::<Vec<_>>())
+            (
+                resolved,
+                entries.vms.drain(..excess).collect::<Vec<_>>(),
+                entry,
+            )
         };
         // A removed entry is disposed, as in spec 16 §8.1.
         for vm in resolved {
@@ -966,6 +892,7 @@ impl NotificationsVm {
             vm.evict();
             vm.dispose();
         }
+        self.watch(notification.id, &entry);
         notification.id
     }
 
@@ -1003,29 +930,42 @@ impl NotificationsVm {
 
     /// Removes the resolved entries and disposes them, as in spec 16 §8.1.
     fn dispose_resolved(&self) {
-        let resolved = lock(&self.entries).take_resolved();
-        for vm in resolved {
-            vm.dispose();
-        }
+        dispose_resolved_entries(&self.entries);
+    }
+
+    /// Subscribes to the entry's property changes, so that a resolution
+    /// removes it at once. Watchers of entries that have left the list are
+    /// dropped first, and the new watcher is pushed last.
+    fn watch(&self, notification_id: u64, entry: &NotificationEntry) {
+        let entries = Arc::downgrade(&self.entries);
+        let subscription = entry.property_changes().subscribe(move |name| {
+            if name == "is_resolved" {
+                if let Some(entries) = entries.upgrade() {
+                    dispose_resolved_entries(&entries);
+                }
+            }
+        });
+        let mut watchers = lock(&self.watchers);
+        let listed: Vec<u64> = lock(&self.entries)
+            .vms
+            .iter()
+            .map(|vm| vm.notification().id)
+            .collect();
+        watchers.retain(|(id, _)| listed.contains(id));
+        watchers.push((notification_id, subscription));
     }
 }
 
-impl NotificationsVm {
-    /// Releases the primitives this view-model owns once its core is disposed.
-    fn release_owned(&self) {
-        let remaining = {
-            let mut entries = lock(&self.entries);
-            entries.disposed = true;
-            std::mem::take(&mut entries.vms)
-        };
-        for vm in remaining {
-            vm.dispose();
-        }
-        self.hub.dispose();
+/// Removes the resolved entries and disposes them, as in spec 16 §8.1. The
+/// lock is released before the entries are disposed.
+fn dispose_resolved_entries(entries: &Mutex<NotificationEntries>) {
+    let resolved = lock(entries).take_resolved();
+    for vm in resolved {
+        vm.dispose();
     }
 }
 
-impl_node!(NotificationsVm);
+vmx::delegate_vm_node!(NotificationsVm => core);
 
 #[derive(Clone)]
 pub struct EditorModeVm {
@@ -1035,10 +975,13 @@ pub struct EditorModeVm {
 
 impl EditorModeVm {
     fn new(hub: MessageHub) -> Self {
-        Self {
+        let vm = Self {
             core: ComponentVm::with_model("editor-mode", (), hub, NullDispatcher::new()),
             discriminator: DiscriminatorVm::new("edit".to_string()),
-        }
+        };
+        let discriminator = vm.discriminator.clone();
+        vm.core.own(move || discriminator.dispose());
+        vm
     }
 
     pub fn mode(&self) -> String {
@@ -1062,14 +1005,7 @@ impl EditorModeVm {
     }
 }
 
-impl EditorModeVm {
-    /// Releases the primitives this view-model owns once its core is disposed.
-    fn release_owned(&self) {
-        self.discriminator.dispose();
-    }
-}
-
-impl_node!(EditorModeVm);
+vmx::delegate_vm_node!(EditorModeVm => core);
 
 type WorkspaceAggregate = AggregateVm6<
     NotebooksVm,
@@ -1324,65 +1260,3 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
-
-macro_rules! impl_node {
-    ($name:ident) => {
-        impl PartialEq for $name {
-            fn eq(&self, other: &Self) -> bool {
-                self.core.id() == other.core.id()
-            }
-        }
-
-        impl Eq for $name {}
-
-        impl VmNode for $name {
-            fn id(&self) -> usize {
-                self.core.id()
-            }
-
-            fn construct(&self) -> VmxResult<()> {
-                self.core.construct()
-            }
-
-            fn destruct(&self) -> VmxResult<()> {
-                self.core.destruct()
-            }
-
-            fn dispose(&self) -> VmxResult<()> {
-                let result = self.core.dispose();
-                self.release_owned();
-                result
-            }
-
-            fn status(&self) -> vmx::ConstructionStatus {
-                self.core.status()
-            }
-
-            fn set_parent_id(&self, parent_id: Option<usize>) {
-                self.core.set_parent_id(parent_id);
-            }
-
-            fn parent_id(&self) -> Option<usize> {
-                self.core.parent_id()
-            }
-
-            fn set_parent_handle(&self, parent: Option<ParentHandle>) {
-                self.core.set_parent_handle(parent);
-            }
-
-            fn parent_handle(&self) -> Option<ParentHandle> {
-                self.core.parent_handle()
-            }
-
-            fn set_current_flag(&self, is_current: bool) {
-                self.core.set_current_flag(is_current);
-            }
-
-            fn is_current(&self) -> bool {
-                self.core.is_current()
-            }
-        }
-    };
-}
-
-pub(crate) use impl_node;

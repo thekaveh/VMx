@@ -7,11 +7,12 @@ use super::{
     CollectionChangeAction, CollectionChangedMessage, ConstructionStatus, Message, MessageHub,
     Mutex, MutexGuard, PropertyChangedMessage, VmNode, VmxResult,
 };
-use crate::runtime::wait_for_owner;
+use crate::commands::can_execute_changed_message;
+use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 use std::{
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Condvar,
     },
     thread::{self, ThreadId},
@@ -76,6 +77,10 @@ impl TokenPagerLifecycle {
     fn is_terminal(&self) -> bool {
         let state = lock(&self.state);
         state.dispose_requested || state.disposed
+    }
+
+    fn is_disposed(&self) -> bool {
+        lock(&self.state).disposed
     }
 
     fn begin_commit(self: &Arc<Self>) -> Option<TokenPagerCommit> {
@@ -212,8 +217,8 @@ fn publish_pager_changes(hub: &MessageHub, id: usize, reset: bool, commit: &Toke
     if reset {
         hub.send(Message::CollectionChanged(CollectionChangedMessage {
             sender_id: id,
-            sender_name: "TokenPagedComposition".to_string(),
-            property_name: "items".to_string(),
+            sender_name: "TokenPagedComposition".into(),
+            property_name: "items".into(),
             action: CollectionChangeAction::Reset,
             old_index: None,
             new_index: None,
@@ -225,8 +230,8 @@ fn publish_pager_changes(hub: &MessageHub, id: usize, reset: bool, commit: &Toke
     for property_name in ["items", "current_token", "has_more"] {
         hub.send(Message::PropertyChanged(PropertyChangedMessage {
             sender_id: id,
-            sender_name: "TokenPagedComposition".to_string(),
-            property_name: property_name.to_string(),
+            sender_name: "TokenPagedComposition".into(),
+            property_name: property_name.into(),
         }));
         if !commit.is_allowed() {
             return;
@@ -235,11 +240,7 @@ fn publish_pager_changes(hub: &MessageHub, id: usize, reset: bool, commit: &Toke
 }
 
 fn publish_command_change(command_trigger: &MessageHub, id: usize) {
-    command_trigger.send(Message::Custom {
-        sender_id: id,
-        sender_name: "TokenPagedComposition".to_string(),
-        name: "can_execute_changed".to_string(),
-    });
+    command_trigger.send(can_execute_changed_message(id, "TokenPagedComposition"));
 }
 
 /// One accumulated item, held as two copies behind their own locks (#1277).
@@ -369,6 +370,70 @@ impl RefreshPlan {
 /// #1278, ADR-0202). Readers share the stored token, so the pager requires
 /// `Token: Sync`.
 type Cursor<Token> = Mutex<Option<Arc<Token>>>;
+
+/// A caller's release of one item (ADR-0301). The pager passes it each unit it
+/// displaces, does not commit, or holds at disposal.
+type ItemCleanup<T> = Arc<dyn Fn(T) + Send + Sync + 'static>;
+
+/// The cleanup callback of one pager and the one-time flag for its held items.
+/// The callback is read at each release, so `with_cleanup_item` can set it
+/// before the first load.
+struct ItemRelease<T> {
+    callback: Mutex<Option<ItemCleanup<T>>>,
+    held_released: AtomicBool,
+}
+
+impl<T> ItemRelease<T> {
+    fn new() -> Self {
+        Self {
+            callback: Mutex::new(None),
+            held_released: AtomicBool::new(false),
+        }
+    }
+}
+
+/// Passes each unit to the callback once, in order. A callback that panics
+/// skips no later unit (ADR-0301 rule 5). `values` runs only when the pager has
+/// a callback, so a pager without one calls no caller code (rule 1). No pager
+/// lock is held while the callback or a `T::clone` in `values` runs.
+fn release_values<T>(release: &ItemRelease<T>, values: impl FnOnce() -> Vec<T>) {
+    let callback = lock(&release.callback).clone();
+    let Some(callback) = callback else {
+        return;
+    };
+    for value in values() {
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| callback(value)));
+    }
+}
+
+/// Releases the units of stored items. Each value is cloned from the stored
+/// read copy only when the pager has a callback.
+fn release_stored<T: Clone>(release: &ItemRelease<T>, stored: Vec<StoredItem<T>>) {
+    release_values(release, || {
+        stored.iter().map(|item| clone_locked(&item.read)).collect()
+    });
+}
+
+/// Releases the items the pager holds once its disposal has finished, once. An
+/// operation creates it first, so it drops after the operation's commit guard
+/// and after its own releases (ADR-0301 rule 2). Items stop changing once the
+/// disposal is complete, so the copy taken here is the held set.
+struct HeldItems<T: Clone> {
+    items: Arc<StoredItems<T>>,
+    lifecycle: Arc<TokenPagerLifecycle>,
+    release: Arc<ItemRelease<T>>,
+}
+
+impl<T: Clone> Drop for HeldItems<T> {
+    fn drop(&mut self) {
+        if !self.lifecycle.is_disposed() || self.release.held_released.swap(true, Ordering::SeqCst)
+        {
+            return;
+        }
+        let stored = lock(&self.items).clone();
+        release_stored(&self.release, stored);
+    }
+}
 
 /// Clones the stored token with no pager lock held while `Token::clone` runs.
 ///
@@ -555,6 +620,8 @@ impl Drop for TokenPagerCommit {
 ///
 /// let _pages = TokenPagedComposition::<i32, std::cell::Cell<u8>>::new(None);
 /// ```
+///
+/// The caller owns the items: the composition never disposes an item (spec 21 §6.2, ADR-0273).
 pub struct TokenPagedComposition<
     T: Clone + PartialEq + Send + 'static,
     Token: Clone + Send + Sync + 'static,
@@ -570,6 +637,7 @@ pub struct TokenPagedComposition<
     lifecycle: Arc<TokenPagerLifecycle>,
     operation_generation: Arc<AtomicUsize>,
     operation_gate: Arc<Mutex<()>>,
+    item_release: Arc<ItemRelease<T>>,
 }
 
 impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static>
@@ -580,15 +648,19 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     /// The token argument is retained for source compatibility and ignored;
     /// token paging always starts and refreshes from `None`.
     pub fn new(_initial_token: Option<Token>) -> Self {
-        Self::with_loader(None, |_token| (Vec::new(), None))
+        Self::with_loader(None, |_token| Ok((Vec::new(), None)))
     }
 
     /// Creates a pager with a private message hub and the supplied loader.
     ///
     /// The token argument is retained for source compatibility and ignored.
+    ///
+    /// The loader returns `Err` when the fetch fails, and a failed fetch changes
+    /// no state. The failure takes the route of [`refresh()`](Self::refresh)
+    /// and [`load_next()`](Self::load_next) (spec 21 §6.2).
     pub fn with_loader<F>(_initial_token: Option<Token>, loader: F) -> Self
     where
-        F: Fn(Option<Token>) -> (Vec<T>, Option<Token>) + Send + Sync + 'static,
+        F: Fn(Option<Token>) -> VmxResult<(Vec<T>, Option<Token>)> + Send + Sync + 'static,
     {
         Self::build(None, loader, MessageHub::new(), None)
     }
@@ -596,9 +668,10 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     /// Creates a pager that publishes collection resets to `hub`.
     ///
     /// The token argument is retained for source compatibility and ignored.
+    /// The loader's failure route is the same as [`with_loader`](Self::with_loader).
     pub fn with_loader_and_hub<F>(_initial_token: Option<Token>, loader: F, hub: MessageHub) -> Self
     where
-        F: Fn(Option<Token>) -> (Vec<T>, Option<Token>) + Send + Sync + 'static,
+        F: Fn(Option<Token>) -> VmxResult<(Vec<T>, Option<Token>)> + Send + Sync + 'static,
     {
         Self::build(None, loader, hub, None)
     }
@@ -613,7 +686,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         construct: Option<ConstructStep<T>>,
     ) -> Self
     where
-        F: Fn(Option<Token>) -> (Vec<T>, Option<Token>) + Send + Sync + 'static,
+        F: Fn(Option<Token>) -> VmxResult<(Vec<T>, Option<Token>)> + Send + Sync + 'static,
     {
         let id = next_id();
         let items = Arc::new(Mutex::new(Vec::new()));
@@ -624,6 +697,7 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         let command_change_trigger = MessageHub::new();
         let operation_generation = Arc::new(AtomicUsize::new(0));
         let operation_gate = Arc::new(Mutex::new(()));
+        let item_release = Arc::new(ItemRelease::new());
 
         let load_more_items = items.clone();
         let load_more_token = next_token.clone();
@@ -634,9 +708,15 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         let load_more_trigger = command_change_trigger.clone();
         let load_more_generation = operation_generation.clone();
         let load_more_gate = operation_gate.clone();
+        let load_more_release = item_release.clone();
         let load_more_construct = construct;
         let load_more_command = AsyncRelayCommand::builder()
             .task(move |_cancellation| {
+                let _held = HeldItems {
+                    items: load_more_items.clone(),
+                    lifecycle: load_more_lifecycle.clone(),
+                    release: load_more_release.clone(),
+                };
                 if load_more_lifecycle.is_terminal() {
                     return Ok(());
                 }
@@ -649,19 +729,30 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                 if load_more_lifecycle.is_terminal() {
                     return Ok(());
                 }
-                let (page, next) = load_more_loader(token);
+                let (page, next) = load_more_loader(token)?;
                 let compare = compare_copies(&page);
                 let Some(commit) = load_more_lifecycle.begin_commit() else {
+                    release_values(&load_more_release, || page);
                     return Ok(());
                 };
-                if !run_construct_step(
+                match run_construct_step(
                     load_more_construct,
                     &page,
                     &load_more_generation,
                     operation,
                     &commit,
-                )? {
-                    return Ok(());
+                ) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        drop(commit);
+                        release_values(&load_more_release, || page);
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        drop(commit);
+                        release_values(&load_more_release, || page);
+                        return Err(error);
+                    }
                 }
                 let page = store_page(page, compare);
                 let Some(current) = lock_current(
@@ -671,6 +762,8 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                     operation,
                     &commit,
                 ) else {
+                    drop(commit);
+                    release_stored(&load_more_release, page);
                     return Ok(());
                 };
                 let changed = !page.is_empty();
@@ -703,14 +796,20 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
         let refresh_trigger = command_change_trigger.clone();
         let refresh_generation = operation_generation.clone();
         let refresh_gate = operation_gate.clone();
+        let refresh_release = item_release.clone();
         let refresh_construct = construct;
         let refresh_command = AsyncRelayCommand::builder()
             .task(move |_cancellation| {
+                let _held = HeldItems {
+                    items: refresh_items.clone(),
+                    lifecycle: refresh_lifecycle.clone(),
+                    release: refresh_release.clone(),
+                };
                 if refresh_lifecycle.is_terminal() {
                     return Ok(());
                 }
                 let operation = begin_operation(&refresh_gate, &refresh_generation);
-                let (page, next) = refresh_loader(None);
+                let (page, next) = refresh_loader(None)?;
                 // Compare before the commit begins, on a copy, so no pager
                 // lock is held and no other commit waits while `T::clone` and
                 // `PartialEq` run: they may wait for another load or refresh
@@ -723,21 +822,37 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                 drop(current);
                 let compare = plan.compare_copies(&page);
                 let Some(commit) = refresh_lifecycle.begin_commit() else {
+                    release_values(&refresh_release, || page);
                     return Ok(());
                 };
                 if !commit.is_allowed() || !is_current_operation(&refresh_generation, operation) {
+                    drop(commit);
+                    release_values(&refresh_release, || page);
                     return Ok(());
                 }
-                if plan.replace_items
-                    && !run_construct_step(
+                let constructed = if plan.replace_items {
+                    run_construct_step(
                         refresh_construct,
                         &page,
                         &refresh_generation,
                         operation,
                         &commit,
-                    )?
-                {
-                    return Ok(());
+                    )
+                } else {
+                    Ok(true)
+                };
+                match constructed {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        drop(commit);
+                        release_values(&refresh_release, || page);
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        drop(commit);
+                        release_values(&refresh_release, || page);
+                        return Err(error);
+                    }
                 }
                 let (page, unadopted) = plan.store_page(page, compare);
                 let Some(current) = lock_current(
@@ -747,9 +862,12 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                     operation,
                     &commit,
                 ) else {
+                    drop(commit);
+                    release_stored(&refresh_release, page);
+                    release_values(&refresh_release, || unadopted.unwrap_or_default());
                     return Ok(());
                 };
-                let displaced = current.write(
+                let (displaced, displaced_token) = current.write(
                     |items| plan.apply_items(items, page),
                     || plan.apply_token(&refresh_next_token, &refresh_has_more, next),
                 );
@@ -759,7 +877,9 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
                 if publish_command {
                     publish_command_change(&refresh_trigger, id);
                 }
-                drop((displaced, unadopted));
+                release_stored(&refresh_release, displaced);
+                drop(displaced_token);
+                release_values(&refresh_release, || unadopted.unwrap_or_default());
                 Ok(())
             })
             .trigger(command_change_trigger.clone())
@@ -777,12 +897,33 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
             lifecycle,
             operation_generation,
             operation_gate,
+            item_release,
         }
     }
 
     /// Returns this pager's stable sender identity.
     pub fn id(&self) -> usize {
         self.id
+    }
+
+    /// Sets the callback that releases each item the pager displaces, does not
+    /// commit, or holds at disposal, once each (ADR-0301). Call it before the
+    /// first load. Without a callback the pager calls no caller code for release.
+    pub fn with_cleanup_item<F>(self, cleanup: F) -> Self
+    where
+        F: Fn(T) + Send + Sync + 'static,
+    {
+        let callback: ItemCleanup<T> = Arc::new(cleanup);
+        *lock(&self.item_release.callback) = Some(callback);
+        self
+    }
+
+    fn held_items(&self) -> HeldItems<T> {
+        HeldItems {
+            items: self.items.clone(),
+            lifecycle: self.lifecycle.clone(),
+            release: self.item_release.clone(),
+        }
     }
 
     /// Returns a snapshot of all items accumulated so far.
@@ -846,22 +987,24 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     /// this pager (#1277). Comparison clones of one stored item take turns,
     /// so such a clone must not wait for another thread's refresh.
     ///
-    /// Outside a reentrant context, this call waits for the command and then
-    /// discards its result. A failed refresh, such as an item whose construct
-    /// hook fails under `with_auto_construct_loader` (ADR-0261), is not returned
-    /// and is not sent to `error_stream()`. Inside a reentrant context, the call
-    /// uses `execute()`, which sends the failure to
-    /// `refresh_command().error_stream()`. Issue #1894 tracks a route for the
-    /// failure. To observe failures now, call `refresh_command().execute()` and
-    /// subscribe to its `error_stream()`.
-    pub fn refresh(&self) {
+    /// Outside a reentrant context, this call waits for the command and returns
+    /// its result: a loader error, or an item whose construct fails under
+    /// `with_auto_construct_loader` (ADR-0261), returns `Err`, and a loader
+    /// panic resumes on this thread. Inside a reentrant context, the call uses
+    /// `execute()`, which sends the failure to `refresh_command().error_stream()`,
+    /// and returns `Ok(())`. When the wait-for graph refuses the join (ADR-0260),
+    /// the call returns `Ok(())` and the command finishes on its worker.
+    pub fn refresh(&self) -> VmxResult<()> {
         if self.lifecycle.is_terminal() {
-            return;
+            return Ok(());
         }
         if self.lifecycle.is_reentrant_context() {
             self.refresh_command.execute();
-        } else {
-            let _ = self.refresh_command.execute_and_join();
+            return Ok(());
+        }
+        match self.refresh_command.execute_and_join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
         }
     }
 
@@ -881,23 +1024,28 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
     /// results are discarded and do not commit. A load or refresh that starts
     /// after this call supersedes it in the same way.
     ///
-    /// After [`dispose()`](Self::dispose), the call does nothing.
-    pub fn load_more<F>(&self, loader: F)
+    /// When the loader returns `Err`, the call changes no state and publishes
+    /// nothing, and returns that error. A loader panic unwinds into the caller.
+    ///
+    /// After [`dispose()`](Self::dispose), the call does nothing and returns `Ok(())`.
+    pub fn load_more<F>(&self, loader: F) -> VmxResult<()>
     where
-        F: FnOnce(Option<Token>) -> (Vec<T>, Option<Token>),
+        F: FnOnce(Option<Token>) -> VmxResult<(Vec<T>, Option<Token>)>,
     {
         if self.lifecycle.is_terminal() {
-            return;
+            return Ok(());
         }
+        let _held = self.held_items();
         let operation = begin_operation(&self.operation_gate, &self.operation_generation);
         let token = read_cursor(&self.next_token);
         if self.lifecycle.is_terminal() {
-            return;
+            return Ok(());
         }
-        let (page, next_token) = loader(token);
+        let (page, next_token) = loader(token)?;
         let compare = compare_copies(&page);
         let Some(commit) = self.lifecycle.begin_commit() else {
-            return;
+            release_values(&self.item_release, || page);
+            return Ok(());
         };
         let page = store_page(page, compare);
         let Some(current) = lock_current(
@@ -907,7 +1055,9 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
             operation,
             &commit,
         ) else {
-            return;
+            drop(commit);
+            release_stored(&self.item_release, page);
+            return Ok(());
         };
         let changed = !page.is_empty();
         let ((), previous_token) = current.write(
@@ -921,31 +1071,35 @@ impl<T: Clone + PartialEq + Send + 'static, Token: Clone + Send + Sync + 'static
             publish_command_change(&self.command_change_trigger, self.id);
         }
         drop(previous_token);
+        Ok(())
     }
 
     /// Executes the configured next-page command.
     ///
-    /// Outside a reentrant context, this call waits for the command and then
-    /// discards its result. A failed load, such as an item whose construct hook
-    /// fails under `with_auto_construct_loader` (ADR-0261), is not returned and
-    /// is not sent to `error_stream()`. Inside a reentrant context, the call
-    /// uses `execute()`, which sends the failure to
-    /// `load_more_command().error_stream()`. Issue #1894 tracks a route for the
-    /// failure. To observe failures now, call `load_more_command().execute()`
-    /// and subscribe to its `error_stream()`.
-    pub fn load_next(&self) {
+    /// Outside a reentrant context, this call waits for the command and returns
+    /// its result: a loader error, or an item whose construct fails under
+    /// `with_auto_construct_loader` (ADR-0261), returns `Err`, and a loader
+    /// panic resumes on this thread. Inside a reentrant context, the call uses
+    /// `execute()`, which sends the failure to `load_more_command().error_stream()`,
+    /// and returns `Ok(())`. When the wait-for graph refuses the join (ADR-0260),
+    /// the call returns `Ok(())` and the command finishes on its worker.
+    pub fn load_next(&self) -> VmxResult<()> {
         if self.lifecycle.is_terminal() {
-            return;
+            return Ok(());
         }
         if self.lifecycle.is_reentrant_context() {
             self.load_more_command.execute();
-        } else {
-            let _ = self.load_more_command.execute_and_join();
+            return Ok(());
+        }
+        match self.load_more_command.execute_and_join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
         }
     }
 
     /// Makes loading and refreshing terminally inert and disposes both commands.
     pub fn dispose(&self) {
+        let _held = self.held_items();
         self.lifecycle.request_dispose();
         self.load_more_command.dispose();
         self.refresh_command.dispose();
@@ -963,7 +1117,7 @@ impl<T: VmNode, Token: Clone + Send + Sync + 'static> TokenPagedComposition<T, T
     /// The token argument is retained for source compatibility and ignored.
     pub fn with_auto_construct_loader<F>(_initial_token: Option<Token>, loader: F) -> Self
     where
-        F: Fn(Option<Token>) -> (Vec<T>, Option<Token>) + Send + Sync + 'static,
+        F: Fn(Option<Token>) -> VmxResult<(Vec<T>, Option<Token>)> + Send + Sync + 'static,
     {
         let hub = MessageHub::new();
         let construct: ConstructStep<T> = construct_while_current::<T>;
@@ -1070,13 +1224,13 @@ mod lifecycle_tests {
             let calls = calls.clone();
             move |_| {
                 let call = calls.fetch_add(1, Ordering::SeqCst);
-                (vec![loaded.clone()], Some(call + 1))
+                Ok((vec![loaded.clone()], Some(call + 1)))
             }
         });
         *holder.lock().expect("item holder") = Some(pages.clone());
 
-        pages.load_next();
-        pages.refresh();
+        pages.load_next().unwrap();
+        pages.refresh().unwrap();
 
         assert_eq!(pages.current_token(), Some(1));
         assert!(pages.has_more());
@@ -1127,8 +1281,8 @@ mod controlled_interleaving_tests {
             {
                 let calls = calls.clone();
                 move |_| match calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
-                    0 => (vec![1], Some(1)),
-                    _ => (vec![2], Some(2)),
+                    0 => Ok((vec![1], Some(1))),
+                    _ => Ok((vec![2], Some(2))),
                 }
             },
             hub.clone(),
@@ -1146,7 +1300,7 @@ mod controlled_interleaving_tests {
                 let result = catch_unwind(AssertUnwindSafe(|| {
                     if count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
                         lock(&trace).push("nested refresh");
-                        pages.refresh();
+                        pages.refresh().unwrap();
                     } else {
                         lock(&trace).push("nested disposal");
                         pages.dispose();
@@ -1412,7 +1566,7 @@ mod operation_start_tests {
                             gate: gate.clone(),
                         })
                         .collect();
-                    (page, next)
+                    Ok((page, next))
                 }
             };
             let pages = if auto_construct {
@@ -1420,8 +1574,8 @@ mod operation_start_tests {
             } else {
                 TokenPagedComposition::with_loader(None, loader)
             };
-            pages.load_next();
-            pages.load_next();
+            pages.load_next().unwrap();
+            pages.load_next().unwrap();
             let rig = Self {
                 pages,
                 first_page,
@@ -1447,7 +1601,7 @@ mod operation_start_tests {
             let before = self.fetch_count();
             let load = thread::spawn({
                 let pages = self.pages.clone();
-                move || pages.load_next()
+                move || pages.load_next().unwrap()
             });
             let (count, fetched) = &*self.fetches;
             let (_count, timeout) = fetched
@@ -1467,7 +1621,7 @@ mod operation_start_tests {
         let (reached, release) = rig.gate.arm();
         let refresh = thread::spawn({
             let pages = rig.pages.clone();
-            move || pages.refresh()
+            move || pages.refresh().unwrap()
         });
         reached
             .recv_timeout(BOUND)
@@ -1505,12 +1659,14 @@ mod operation_start_tests {
         let ad_hoc = thread::spawn({
             let (pages, gate) = (rig.pages.clone(), rig.gate.clone());
             move || {
-                pages.load_more(move |token| {
-                    assert_eq!(token, Some(2));
-                    reached.send(()).unwrap();
-                    let _ = release_rx.recv_timeout(BOUND);
-                    (vec![Item { value: 555, gate }], Some(9))
-                });
+                pages
+                    .load_more(move |token| {
+                        assert_eq!(token, Some(2));
+                        reached.send(()).unwrap();
+                        let _ = release_rx.recv_timeout(BOUND);
+                        Ok((vec![Item { value: 555, gate }], Some(9)))
+                    })
+                    .unwrap();
             }
         });
         reached_rx
@@ -1547,10 +1703,12 @@ mod operation_start_tests {
                         let _ = release_rx.recv_timeout(BOUND);
                     }));
                 });
-                pages.load_more(move |token| {
-                    assert_eq!(token, Some(2));
-                    (vec![Item { value: 555, gate }], Some(3))
-                });
+                pages
+                    .load_more(move |token| {
+                        assert_eq!(token, Some(2));
+                        Ok((vec![Item { value: 555, gate }], Some(3)))
+                    })
+                    .unwrap();
             }
         });
         inside_rx
@@ -1559,7 +1717,7 @@ mod operation_start_tests {
         let fetches_before = rig.fetch_count();
         let load = thread::spawn({
             let pages = rig.pages.clone();
-            move || pages.load_next()
+            move || pages.load_next().unwrap()
         });
         // Give a start that ignored the gate the time to fetch for token 2.
         thread::sleep(Duration::from_millis(100));

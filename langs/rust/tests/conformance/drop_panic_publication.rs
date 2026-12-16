@@ -409,9 +409,13 @@ fn spawn_entries_reader(
     })
 }
 
-#[test]
-fn observable_multi_dictionary_insert_publishes_its_add_before_a_drop_panic_with_a_reader_snapshot()
-{
+/// Since #2321 the dictionary and a reader's key snapshot share each key's
+/// `Arc`. A write made while the reader holds its snapshot copies the handles,
+/// so it drops no stored key and runs no key `Clone`: the armed key stays in
+/// the dictionary, and the change is published once.
+fn assert_write_with_a_reader_snapshot_drops_no_stored_key(
+    write: impl FnOnce(&ObservableMultiDictionary<SnapshotItem, u32, u32>, SnapshotItem),
+) {
     let sequence = Arc::new(Sequence::default());
     let armed = Arc::new(AtomicBool::new(false));
     let unarmed = Arc::new(AtomicBool::new(false));
@@ -428,50 +432,36 @@ fn observable_multi_dictionary_insert_publishes_its_add_before_a_drop_panic_with
     sequence.set(1);
     let reader = spawn_entries_reader(&dictionary, &sequence);
     assert!(sequence.wait_for(2), "the reader started its clones");
+    armed.store(true, Ordering::SeqCst);
 
-    assert_panics(&armed, || {
-        dictionary.insert(SnapshotItem::new(1, &unarmed, &sequence), 2, 20);
-    });
+    write(&dictionary, SnapshotItem::new(1, &unarmed, &sequence));
 
+    assert!(
+        armed.load(Ordering::SeqCst),
+        "the write dropped no stored key"
+    );
+    sequence.set(3);
     assert_eq!(reader.join().unwrap(), 1);
     assert!(
         !sequence.timed_out.load(Ordering::SeqCst),
-        "the sequence ran"
+        "the write ran no key Clone"
     );
+    armed.store(false, Ordering::SeqCst);
     assert_eq!(dictionary.count(), 2);
     assert_eq!(recorded(&local), ["Add"]);
     assert_eq!(recorded(&external), ["Add"]);
 }
 
 #[test]
-fn observable_multi_dictionary_add_publishes_its_add_before_a_drop_panic_with_a_reader_snapshot() {
-    let sequence = Arc::new(Sequence::default());
-    let armed = Arc::new(AtomicBool::new(false));
-    let unarmed = Arc::new(AtomicBool::new(false));
-    let hub = MessageHub::new();
-    let dictionary: ObservableMultiDictionary<SnapshotItem, u32, u32> =
-        ObservableMultiDictionary::with_hub(1, hub.clone());
-    dictionary
-        .add(SnapshotItem::new(1, &armed, &sequence), 1, 10)
-        .unwrap();
-    let dictionary = Arc::new(dictionary);
-    let (local, _local) = record(&dictionary.collection_changed());
-    let (external, _external) = record(&hub);
-
-    sequence.set(1);
-    let reader = spawn_entries_reader(&dictionary, &sequence);
-    assert!(sequence.wait_for(2), "the reader started its clones");
-
-    assert_panics(&armed, || {
-        let _ = dictionary.add(SnapshotItem::new(1, &unarmed, &sequence), 2, 20);
+fn observable_multi_dictionary_insert_with_a_reader_snapshot_drops_no_stored_key() {
+    assert_write_with_a_reader_snapshot_drops_no_stored_key(|dictionary, key| {
+        dictionary.insert(key, 2, 20);
     });
+}
 
-    assert_eq!(reader.join().unwrap(), 1);
-    assert!(
-        !sequence.timed_out.load(Ordering::SeqCst),
-        "the sequence ran"
-    );
-    assert_eq!(dictionary.count(), 2);
-    assert_eq!(recorded(&local), ["Add"]);
-    assert_eq!(recorded(&external), ["Add"]);
+#[test]
+fn observable_multi_dictionary_add_with_a_reader_snapshot_drops_no_stored_key() {
+    assert_write_with_a_reader_snapshot_drops_no_stored_key(|dictionary, key| {
+        dictionary.add(key, 2, 20).unwrap();
+    });
 }

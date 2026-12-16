@@ -27,7 +27,7 @@ S = ConstructionStatus
 
 
 def _child(
-    hub: MessageHub[object],
+    hub: MessageHub,
     dispatcher: RxDispatcher,
     name: str,
     *,
@@ -51,13 +51,13 @@ def _attempt(errors: list[BaseException], action: Callable[[], object]) -> None:
 
 @pytest.mark.conformance("COMP-050")
 def test_COMP_050_disposing_the_current_child_clears_current() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     a = _child(hub, dispatcher, "a")
     b = _child(hub, dispatcher, "b")
     changes: list[ComponentVM | None] = []
     p: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("p")
         .services(hub, dispatcher)
         .children(lambda: [a, b])
@@ -101,7 +101,7 @@ def test_COMP_050_disposing_the_current_child_clears_current() -> None:
 
 @pytest.mark.conformance("COMP-051")
 def test_COMP_051_selection_while_destructing_changes_nothing() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     errors: list[BaseException] = []
     can_select_c: list[bool] = []
@@ -125,7 +125,7 @@ def test_COMP_051_selection_while_destructing_changes_nothing() -> None:
     b = _child(hub, dispatcher, "b", on_destruct=b_destruct)
     c = _child(hub, dispatcher, "c")
     p: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("p")
         .services(hub, dispatcher)
         .children(lambda: [a, b, c])
@@ -172,7 +172,7 @@ def test_COMP_051_selection_while_destructing_changes_nothing() -> None:
 
 @pytest.mark.conformance("COMP-052")
 def test_COMP_052_refused_child_select_and_deselect_change_nothing() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     dispatcher = RxDispatcher.immediate()
     errors: list[BaseException] = []
     seen_in_callback: list[ComponentVM | None] = []
@@ -188,7 +188,7 @@ def test_COMP_052_refused_child_select_and_deselect_change_nothing() -> None:
     c = _child(hub, dispatcher, "c")
     d = _child(hub, dispatcher, "d", on_construct=lambda: _attempt(errors, a.select))
     p: CompositeVM[ComponentVM] = (
-        CompositeVMBuilder()
+        CompositeVMBuilder[ComponentVM]()
         .name("p")
         .services(hub, dispatcher)
         .auto_construct_on_add(True)

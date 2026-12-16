@@ -37,7 +37,8 @@ const DEFAULT_LIFESPAN_MS = 60_000;
  *
  * Auto-dismiss: when `remainingMs` reaches 0, the VM resolves the notification
  * with {@link NotificationReaction.Approve}.
- * Use {@link ConfirmationVM} for explicit user action instead.
+ * Use {@link ConfirmationVM} for explicit user action instead, or
+ * {@link NotificationVM.withoutExpiry} for a notification that stays until it is resolved.
  *
  * Change-notification (spec/16-notifications.md §6): `propertyChanged` emits property names so a
  * binding view can repaint. `isResolved` always emits on resolution; when a
@@ -121,6 +122,27 @@ export class NotificationVM {
     if (this.#emitsDecayTicks) this.#scheduleDecayTick();
   }
 
+  /**
+   * Builds a VM that never auto-dismisses and keeps full opacity (NOTIF-026).
+   *
+   * The VM arms no lifespan timer and no decay tick. Its `lifespanMs` is the
+   * 60 000 ms default, `remainingMs` equals it and `opacity` is 1.0 at every read,
+   * also after resolution or disposal. The notification stays pending until
+   * `dismissCommand` or the hub resolves it.
+   *
+   * @param notification - The notification to render.
+   * @param hub - Hub used to resolve the notification.
+   * @param scheduler - Scheduler for time advancement; a virtual-time scheduler lets a
+   *   test advance the clock past the default lifespan.
+   */
+  static withoutExpiry(
+    notification: Notification,
+    hub: INotificationHub,
+    scheduler: SchedulerLike,
+  ): NotificationVM {
+    return new NoExpiryNotificationVM(notification, hub, scheduler);
+  }
+
   // ── Public properties ───────────────────────────────────────────────────────
 
   /** The notification datum consumed by this VM. */
@@ -151,12 +173,12 @@ export class NotificationVM {
   }
 
   /**
-   * Opacity derived as `remainingMs / lifespanMs`. Range [0.0, 1.0].
+   * Opacity derived as `remainingMs / lifespanMs`, clamped to [0.0, 1.0].
    * Linear decay from 1.0 to 0.0 over `lifespanMs`.
    */
   get opacity(): number {
     if (this.#lifespanMs <= 0) return 0.0;
-    return this.remainingMs / this.#lifespanMs;
+    return Math.min(1, Math.max(0, this.remainingMs / this.#lifespanMs));
   }
 
   /** `true` once the notification has been resolved (manually or by timer). */
@@ -248,9 +270,10 @@ export class NotificationVM {
   // ── Private ─────────────────────────────────────────────────────────────────
 
   #computeRemainingMs(): number {
-    // A real timer can fire before the clock reaches expiry (ADR-0197).
+    // A real timer can fire before the clock reaches expiry (ADR-0197). A clock that
+    // reads before the start instant counts as the start instant (ADR-0262).
     if (this.#expired) return 0;
-    const elapsed = this.#scheduler.now() - this.#startTime;
+    const elapsed = Math.max(0, this.#scheduler.now() - this.#startTime);
     const remaining = this.#lifespanMs - elapsed;
     return remaining > 0 ? remaining : 0;
   }
@@ -307,5 +330,16 @@ export class NotificationVM {
     this.#tickHandle?.unsubscribe();
     this.#tickHandle = null;
     this.#raiseResolvedChanges();
+  }
+}
+
+/** The VM built by {@link NotificationVM.withoutExpiry}; not exported. */
+class NoExpiryNotificationVM extends NotificationVM {
+  protected override armsExpiryTimer(): boolean {
+    return false;
+  }
+
+  override get remainingMs(): number {
+    return this.lifespanMs;
   }
 }

@@ -1,1 +1,2 @@
 #nullable enable
+static VMx.Notifications.NotificationVM.WithoutExpiry(VMx.Notifications.Notification! notification, VMx.Notifications.INotificationHub! hub, System.Reactive.Concurrency.IScheduler! scheduler) -> VMx.Notifications.NotificationVM!

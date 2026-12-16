@@ -1,3 +1,4 @@
+use super::support::eventually;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
@@ -5,20 +6,6 @@ use vmx::{
     AsyncRelayCommand, AsyncValue, Command, CompositeCommand, ConfirmationDecoratorCommand,
     DecoratorCommand, Message, MessageHub, RelayCommand, VmxError,
 };
-
-/// Polls `condition` until it holds or [`SIGNAL_TIMEOUT`] passes. A settled
-/// confirmation runs the inner command on a VMx worker after `execute()`
-/// returns (spec/04 §8.3.1, CMDD-018).
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = std::time::Instant::now() + SIGNAL_TIMEOUT;
-    while !condition() {
-        if std::time::Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    true
-}
 
 /// A confirmation that stays pending until the test settles `decision`, so
 /// a declined decision is observed deterministically on the test thread.
@@ -66,6 +53,21 @@ fn composite_command_execute_invokes_only_enabled() {
     assert_eq!(*log.lock().unwrap(), vec!["a", "c"]);
 }
 
+/// CMDD-020 — CompositeCommand stops at a child whose Execute panics
+#[test]
+fn composite_command_stops_at_a_child_whose_execute_panics() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let a = recording_command(log.clone(), "a", true);
+    let b = RelayCommand::new(|| panic!("b failed"));
+    let c = recording_command(log.clone(), "c", true);
+    let command = CompositeCommand::from_commands(vec![a, b, c]);
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| command.execute()));
+
+    assert!(result.is_err());
+    assert_eq!(*log.lock().unwrap(), vec!["a"]);
+}
+
 /// CMDD-003 — CompositeCommand propagates inner CanExecuteChanged
 #[test]
 fn composite_command_propagates_inner_can_execute_changed() {
@@ -81,7 +83,7 @@ fn composite_command_propagates_inner_can_execute_changed() {
     assert_eq!(fired.load(Ordering::SeqCst), 0);
     trigger.send(Message::Custom {
         sender_id: 0,
-        sender_name: "trigger".to_string(),
+        sender_name: "trigger".into(),
         name: "fire".to_string(),
     });
 
@@ -326,7 +328,10 @@ fn decorators_compose() {
 
     decorated.execute();
 
-    assert!(eventually(|| !log.lock().unwrap().is_empty()));
+    assert!(eventually(SIGNAL_TIMEOUT, || !log
+        .lock()
+        .unwrap()
+        .is_empty()));
     assert_eq!(*log.lock().unwrap(), vec!["relay"]);
 }
 
@@ -343,7 +348,10 @@ fn confirmation_decorator_surfaces_fire_and_forget_errors() {
 
     confirming.execute();
 
-    assert!(eventually(|| !errors.lock().unwrap().is_empty()));
+    assert!(eventually(SIGNAL_TIMEOUT, || !errors
+        .lock()
+        .unwrap()
+        .is_empty()));
     assert_eq!(
         *errors.lock().unwrap(),
         vec![VmxError::Other("command panicked: inner boom".to_string())]
@@ -417,7 +425,7 @@ fn confirmation_decorator_disposal_stops_in_flight_and_late_emissions() {
     execution.join().unwrap();
     errors.send(vmx::Message::Custom {
         sender_id: 0,
-        sender_name: "test".to_string(),
+        sender_name: "test".into(),
         name: "late".to_string(),
     });
     confirming.execute();
@@ -441,7 +449,10 @@ fn confirmation_error_value_precedes_disposal_completion() {
     );
 
     confirming.execute();
-    assert!(eventually(|| !events.lock().unwrap().is_empty()));
+    assert!(eventually(SIGNAL_TIMEOUT, || !events
+        .lock()
+        .unwrap()
+        .is_empty()));
     confirming.dispose();
     confirming.execute();
 
@@ -461,7 +472,7 @@ fn confirm_fluent_matches_explicit_confirmation_decorator() {
     assert_eq!(confirmed.can_execute(), explicit.can_execute());
     confirmed.execute();
     explicit.execute();
-    assert!(eventually(|| *called.lock().unwrap() == 2));
+    assert!(eventually(SIGNAL_TIMEOUT, || *called.lock().unwrap() == 2));
 
     let declined = Arc::new(Mutex::new(0));
     let declined_inner = declined.clone();
@@ -1037,7 +1048,7 @@ fn trait_eligibility_matches_inherent_before_during_and_after_execution() {
     });
     AsyncRelayCommand::can_execute_changed(command).send(Message::Custom {
         sender_id: 0,
-        sender_name: "test".to_string(),
+        sender_name: "test".into(),
         name: "identity-probe".to_string(),
     });
     probe.recv_timeout(SIGNAL_TIMEOUT).unwrap();
@@ -1078,7 +1089,10 @@ fn trait_execute_reports_a_fault_once_on_the_error_stream() {
     changed.recv_timeout(SIGNAL_TIMEOUT).unwrap();
     changed.recv_timeout(SIGNAL_TIMEOUT).unwrap();
     // The fault follows the completion notification (CMD-020).
-    assert!(eventually(|| !faults.lock().unwrap().is_empty()));
+    assert!(eventually(SIGNAL_TIMEOUT, || !faults
+        .lock()
+        .unwrap()
+        .is_empty()));
 
     assert_eq!(
         *faults.lock().unwrap(),
@@ -1264,4 +1278,42 @@ fn inner_async_disposal_completes_the_decorator_change_hub_once() {
     let confirming = ConfirmationDecoratorCommand::new(inner.clone(), || AsyncValue::ready(true));
     assert_completes_once(&confirming, &|| inner.dispose());
     confirming.dispose();
+}
+
+/// CMDD-021 — A decorator reports its inner command's blocked reason
+#[test]
+fn decorator_reports_its_inner_blocked_reason() {
+    let locked = || RelayCommand::noop().with_blocked_reason(|| Some("locked".to_string()));
+
+    let decorated =
+        DecoratorCommand::new(locked(), None::<fn() -> bool>, None::<fn()>, None::<fn()>);
+    assert_eq!(decorated.blocked_reason().as_deref(), Some("locked"));
+    decorated.dispose();
+    assert_eq!(decorated.blocked_reason(), None);
+
+    let confirming = ConfirmationDecoratorCommand::new(locked(), || AsyncValue::ready(true));
+    assert_eq!(confirming.blocked_reason().as_deref(), Some("locked"));
+    confirming.dispose();
+    assert_eq!(confirming.blocked_reason(), None);
+}
+
+/// CMDD-022 — A composite reports a blocked reason only when every child is blocked
+#[test]
+fn composite_reports_a_reason_only_when_every_child_is_blocked() {
+    let second_reason = Arc::new(Mutex::new(Some("b".to_string())));
+    let first = RelayCommand::noop().with_blocked_reason(|| Some("a".to_string()));
+    let second = RelayCommand::noop().with_blocked_reason({
+        let second_reason = Arc::clone(&second_reason);
+        move || second_reason.lock().unwrap().clone()
+    });
+    let composite = CompositeCommand::from_commands(vec![first, second.clone()]);
+
+    assert!(!composite.can_execute());
+    assert_eq!(composite.blocked_reason().as_deref(), Some("a"));
+
+    *second_reason.lock().unwrap() = None;
+    second.raise_can_execute_changed();
+
+    assert!(composite.can_execute());
+    assert_eq!(composite.blocked_reason(), None);
 }

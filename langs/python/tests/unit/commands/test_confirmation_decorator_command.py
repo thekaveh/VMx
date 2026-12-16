@@ -116,7 +116,12 @@ def test_execute_without_running_loop_returns_while_confirmation_is_pending() ->
 
     inner = RelayCommand.builder().task(invoked.set).build()
     command = ConfirmationDecoratorCommand(inner, confirm=confirm)
-    caller = Thread(target=lambda: (command.execute(), returned.set()), daemon=True)
+
+    def _call() -> None:
+        command.execute()
+        returned.set()
+
+    caller = Thread(target=_call, daemon=True)
     caller.start()
 
     try:

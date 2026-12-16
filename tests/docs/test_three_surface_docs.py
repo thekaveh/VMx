@@ -127,6 +127,7 @@ def test_forbidden_link_matrix_keeps_surfaces_self_contained() -> None:
     assert is_forbidden("https://thekaveh.github.io/VMx/quickstart/", "wiki")
     assert is_forbidden("https://github.com/thekaveh/VMx/wiki", "repo")
     assert not is_forbidden("https://example.com/VMx", "site")
+    assert not is_forbidden("https://thekaveh.github.io/VMx/quickstart/", "repo")
 
 
 @pytest.mark.parametrize(
@@ -165,7 +166,7 @@ def test_repo_self_containment_scans_current_facing_markdown(tmp_path: Path) -> 
     example = tmp_path / "examples/example.md"
     example.parent.mkdir(parents=True)
     example.write_text(
-        "[Published copy](https://thekaveh.github.io/VMx/examples/example/).\n",
+        "[Wiki copy](https://github.com/thekaveh/VMx/wiki/Example).\n",
         encoding="utf-8",
     )
 
@@ -173,6 +174,85 @@ def test_repo_self_containment_scans_current_facing_markdown(tmp_path: Path) -> 
 
     assert len(findings) == 1
     assert "examples/example.md" in findings[0].message
+
+
+def _site_page(tmp_path: Path, relative: str, text: str) -> None:
+    page = tmp_path / "generated/site" / relative
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(text, encoding="utf-8")
+
+
+def test_repo_readme_may_not_link_the_wiki(tmp_path: Path) -> None:
+    readme = tmp_path / "packages/react/README.md"
+    readme.parent.mkdir(parents=True)
+    readme.write_text("[Wiki](https://github.com/thekaveh/VMx/wiki)\n", encoding="utf-8")
+
+    findings = check_self_containment(tmp_path)
+
+    assert [finding.message for finding in findings] == [
+        "packages/react/README.md: forbidden repo-surface link https://github.com/thekaveh/VMx/wiki"
+    ]
+
+
+def test_docs_content_page_may_not_link_the_site(tmp_path: Path) -> None:
+    guide = tmp_path / "docs/content/guide.md"
+    guide.parent.mkdir(parents=True)
+    guide.write_text("[Published](https://thekaveh.github.io/VMx/)\n", encoding="utf-8")
+
+    findings = check_self_containment(tmp_path)
+
+    assert len(findings) == 1
+    assert "docs/content page links the site" in findings[0].message
+
+
+def test_repo_markdown_may_link_resolvable_site_pages(tmp_path: Path) -> None:
+    _site_page(tmp_path, "index.md", "# VMx\n")
+    _site_page(
+        tmp_path,
+        "examples/example.md",
+        "# Example\n\n## 7.4.3 Serviced collections\n",
+    )
+    example = tmp_path / "examples/example.md"
+    example.parent.mkdir(parents=True, exist_ok=True)
+    example.write_text(
+        "[Home](https://thekaveh.github.io/VMx/)\n"
+        "[Example](https://thekaveh.github.io/VMx/examples/example/)\n"
+        "[Section](https://thekaveh.github.io/VMx/examples/example/#743-serviced-collections)\n",
+        encoding="utf-8",
+    )
+
+    assert check_self_containment(tmp_path) == []
+    assert check_canonical_links(tmp_path) == []
+
+
+def test_canonical_links_reject_a_missing_site_page(tmp_path: Path) -> None:
+    readme = tmp_path / "langs/python/README.md"
+    readme.parent.mkdir(parents=True)
+    readme.write_text("[Missing](https://thekaveh.github.io/VMx/missing/page/)\n", encoding="utf-8")
+
+    findings = check_canonical_links(tmp_path)
+
+    assert [finding.message for finding in findings] == [
+        "langs/python/README.md: site page does not exist: "
+        "https://thekaveh.github.io/VMx/missing/page/"
+    ]
+
+
+def test_canonical_links_reject_a_missing_site_heading(tmp_path: Path) -> None:
+    _site_page(tmp_path, "examples/example.md", "# Example\n")
+    readme = tmp_path / "packages/react/README.md"
+    readme.parent.mkdir(parents=True)
+    readme.write_text(
+        "[Missing](https://thekaveh.github.io/VMx/examples/example/#missing)\n",
+        encoding="utf-8",
+    )
+
+    findings = check_canonical_links(tmp_path)
+
+    assert [finding.message for finding in findings] == [
+        "packages/react/README.md: site heading fragment does not exist: "
+        "https://thekaveh.github.io/VMx/examples/example/#missing"
+    ]
 
 
 def test_canonical_links_reject_site_style_directory_fallback(tmp_path: Path) -> None:
@@ -1443,6 +1523,9 @@ def test_build_generates_self_contained_surfaces() -> None:
     assert "CONTRIBUTING.md#" not in releases_site
 
 
+REVISION = "0123456789abcdef0123456789abcdef01234567"
+
+
 def test_build_repo_root_is_fully_isolated(tmp_path: Path, monkeypatch) -> None:
     selected = tmp_path / "selected"
     other = tmp_path / "other"
@@ -1490,7 +1573,7 @@ def test_build_repo_root_is_fully_isolated(tmp_path: Path, monkeypatch) -> None:
         (root / "spec/VERSION").write_text(f"{version}\n", encoding="utf-8")
 
     monkeypatch.chdir(other)
-    build_docs.build(site=True, wiki=True, check=True, repo_root=selected)
+    build_docs.build(site=True, wiki=True, check=True, repo_root=selected, revision=REVISION)
 
     assert "SELECTED" in (selected / "generated/site/index.md").read_text(encoding="utf-8")
     assert "OTHER" not in (selected / "generated/site/index.md").read_text(encoding="utf-8")
@@ -1508,13 +1591,19 @@ def test_docs_check_passes() -> None:
 
 
 def test_generated_wiki_has_sidebar_footer_and_diagram_assets() -> None:
-    build_docs.build(site=True, wiki=True, check=True, repo_root=ROOT)
+    build_docs.build(site=True, wiki=True, check=True, repo_root=ROOT, revision=REVISION)
     assert (ROOT / "generated/wiki/_Sidebar.md").exists()
     footer = (ROOT / "generated/wiki/_Footer.md").read_text(encoding="utf-8")
     version = (ROOT / "spec/VERSION").read_text(encoding="utf-8").strip()
     license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
     assert "Apache License" in license_text
-    assert footer == f"VMx · Specification {version} · Apache-2.0 · thekaveh/VMx\n"
+    assert footer == (
+        f"VMx · Specification {version} · Apache-2.0 · thekaveh/VMx · "
+        "built from commit 0123456789ab\n"
+    )
+    assert (ROOT / "generated/site/revision.txt").read_text(encoding="utf-8") == REVISION + "\n"
+    mkdocs = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
+    assert 'copyright: "VMx · Apache-2.0 · built from commit 0123456789ab"' in mkdocs
     assert (ROOT / "generated/wiki/assets/diagrams/system-architecture.png").exists()
     sidebar = (ROOT / "generated/wiki/_Sidebar.md").read_text(encoding="utf-8")
     manifest = load_manifest(ROOT / "docs/manifest.yaml", ROOT)

@@ -51,8 +51,7 @@ public class TeardownStepIsolationTests
         var act = () => sut.Dispose();
 
         act.Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(boom);
-        sut.Invoking(s => s.IsExpandedChanged.Subscribe(_ => { }))
-            .Should().Throw<ObjectDisposedException>("the step after the failing one still runs");
+        SubjectIsDisposed(sut, "_changes").Should().BeTrue("the step after the failing one still runs");
         sut.Invoking(s => s.Dispose()).Should().NotThrow("a second Dispose is a no-op");
     }
 
@@ -66,8 +65,7 @@ public class TeardownStepIsolationTests
         var act = () => sut.Dispose();
 
         act.Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(boom);
-        sut.Invoking(s => s.ActiveChanged.Subscribe(_ => { }))
-            .Should().Throw<ObjectDisposedException>("the step after the failing one still runs");
+        SubjectIsDisposed(sut, "_activeChanged").Should().BeTrue("the step after the failing one still runs");
         sut.Invoking(s => s.Dispose()).Should().NotThrow("a second Dispose is a no-op");
     }
 

@@ -44,6 +44,9 @@ public sealed class CompositeVMOfM<M, VM> : CompositeVMBase<VM>, ICompositeVM<M,
             UnownedCandidates.Dispose(this, children);
             throw;
         }
-        AttachPopulation(children, () => _populated = true);
+        // A projector that throws, or a population that the preflight refuses,
+        // disposes the children nobody owns (spec/06 §6, ADR-0224); the composite
+        // keeps no children.
+        AttachPopulation(children, () => _populated = true, disposeRefused: true);
     }
 }

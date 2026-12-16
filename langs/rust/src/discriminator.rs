@@ -105,7 +105,7 @@ impl<K: Clone + PartialEq + Send + 'static> DiscriminatorVm<K> {
                 .send_if(key, move || current.load(Ordering::Acquire) == generation);
             self.active_changed.send(Message::Custom {
                 sender_id: 0,
-                sender_name: "DiscriminatorVm".to_string(),
+                sender_name: "DiscriminatorVm".into(),
                 name: "active_changed".to_string(),
             });
         }

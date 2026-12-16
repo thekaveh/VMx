@@ -14,21 +14,26 @@ public func subscribeValue<Source: ComponentVMBase, Value>(
         try callback(current, current)
     }
 
-    let identity = canonicalSenderIdentity(source)
-    return source.hub.subscribe { message in
-        guard let propertyChanged = message as? PropertyChangedMessage,
-              propertyChanged.senderObject === identity else {
-            return
-        }
+    // The route delivers only the messages of `source` (spec/03 §7.4). The
+    // handler is isolated as `subscribe(_:)` isolates one (HUB-007): an error
+    // stays with this subscription, and the selector is not read for other types.
+    return source.hub.messages(from: source).sink { message in
+        do {
+            guard message is PropertyChangedMessage else {
+                return
+            }
 
-        let next = try selector(source)
-        if try isEqual(current, next) {
-            return
-        }
+            let next = try selector(source)
+            if try isEqual(current, next) {
+                return
+            }
 
-        let previous = current
-        current = next
-        try callback(next, previous)
+            let previous = current
+            current = next
+            try callback(next, previous)
+        } catch {
+            // HUB-007: the failure stays local to this subscription.
+        }
     }
 }
 

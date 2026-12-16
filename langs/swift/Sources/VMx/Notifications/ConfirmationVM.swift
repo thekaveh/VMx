@@ -1,3 +1,4 @@
+import Combine
 //
 // ConfirmationVM — render-side ViewModel for a confirmation Notification.
 //
@@ -9,7 +10,6 @@
 // the notification stays pending until an explicit action.
 //
 import Foundation
-import Combine
 
 public final class ConfirmationVM: NotificationVM {
 

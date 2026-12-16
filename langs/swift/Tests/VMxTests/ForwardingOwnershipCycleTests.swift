@@ -10,12 +10,13 @@
 
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class ForwardingOwnershipCycleTests: XCTestCase {
     private func composite(_ name: String) -> CompositeVM<ComponentVMBase> {
         CompositeVM<ComponentVMBase>(
-            name: name, hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            name: name, hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
     }
 
     private func children(of container: CompositeVM<ComponentVMBase>) -> [ComponentVMBase] {
@@ -53,7 +54,7 @@ final class ForwardingOwnershipCycleTests: XCTestCase {
         let inner = composite("inner")
         let forwarding = ForwardingCompositeVM<ComponentVMBase>(inner)
         let group = GroupVM<ComponentVMBase>(
-            name: "group", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            name: "group", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
         try outer.addResult(forwarding).get()
         try forwarding.addResult(group).get()
 
@@ -113,8 +114,8 @@ final class ForwardingOwnershipCycleTests: XCTestCase {
         let forwarding = ForwardingCompositeVM<ComponentVMBase>(inner)
         try outer.addResult(forwarding).get()
         let aggregate = AggregateVM1<ComponentVMBase>(
-            name: "aggregate", hub: NullMessageHub.INSTANCE,
-            dispatcher: ImmediateDispatcher.INSTANCE, factory1: { outer })
+            name: "aggregate", hub: NullMessageHub.shared,
+            dispatcher: ImmediateDispatcher.shared, factory1: { outer })
         try inner.addResult(aggregate).get()
 
         XCTAssertThrowsError(try aggregate.construct()) { error in

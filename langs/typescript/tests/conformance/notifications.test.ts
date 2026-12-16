@@ -631,3 +631,241 @@ describe("NOTIF-021", () => {
     sut.dispose();
   });
 });
+
+describe("NOTIF-022", () => {
+  it("a failing Pending subscriber drops no snapshot: every subscriber gets each one, and Post returns", async () => {
+    const reports = captureRxUnhandledErrors();
+    const hub = new NotificationHub();
+    const n1 = new Notification(NotificationType.Notification, "n1");
+    const n2 = new Notification(NotificationType.Notification, "n2");
+    const first = hub.post(n1);
+    const names = (list: readonly Notification[]): string[] => list.map((n) => (n === n1 ? "n1" : "n2"));
+    const s0: string[][] = [];
+    const s3: string[][] = [];
+    let armed = true;
+    hub.pending.subscribe((list) => s0.push(names(list)));
+    hub.pending.subscribe((list) => {
+      if (list.includes(n2)) hub.resolve(n1, NotificationReaction.Approve);
+    });
+    hub.pending.subscribe((list) => {
+      if (armed && list.includes(n2)) {
+        armed = false;
+        throw new Error("pending subscriber failed");
+      }
+    });
+    hub.pending.subscribe((list) => s3.push(names(list)));
+
+    hub.post(n2);
+    await drainReports();
+
+    expect(await first).toBe(NotificationReaction.Approve);
+    expect(s0).toEqual([["n1"], ["n1", "n2"], ["n2"]]);
+    expect(s3).toEqual([["n1"], ["n1", "n2"], ["n2"]]);
+    expect(reports).toHaveLength(1);
+  });
+});
+
+describe("NOTIF-023", () => {
+  it("a failing Pending subscriber takes the call-fed route of resolve: every subscriber gets the change", async () => {
+    const reports = captureRxUnhandledErrors();
+    const failure = new Error("pending subscriber failed");
+    const hub = new NotificationHub();
+    const notification = new Notification(NotificationType.Notification, "saved");
+    const posted = hub.post(notification);
+    let armed = false;
+    hub.pending.subscribe(() => {
+      if (armed) throw failure;
+    });
+    const later: unknown[] = [];
+    hub.pending.subscribe((list) => later.push(list));
+    armed = true;
+
+    expect(() => hub.resolve(notification, NotificationReaction.Approve)).not.toThrow();
+
+    expect(later[later.length - 1]).toEqual([]);
+    await expect(posted).resolves.toBe(NotificationReaction.Approve);
+    await drainReports();
+    expect(reports).toEqual([failure]);
+  });
+
+  it("a failing Pending subscriber does not stop ConfirmationVM from raising IsResolved", async () => {
+    const reports = captureRxUnhandledErrors();
+    const failure = new Error("pending subscriber failed");
+    const scheduler = new FakeScheduler();
+    const hub = new NotificationHub();
+    const notification = new Notification(NotificationType.Confirmation, "confirm?");
+    const posted = hub.post(notification);
+    let armed = false;
+    hub.pending.subscribe(() => {
+      if (armed) throw failure;
+    });
+    const vm = new ConfirmationVM(notification, hub, scheduler);
+    const changes: string[] = [];
+    vm.propertyChanged.subscribe((name) => changes.push(name));
+    armed = true;
+
+    expect(() => vm.approveCommand.execute()).not.toThrow();
+
+    expect(changes).toContain("isResolved");
+    await expect(posted).resolves.toBe(NotificationReaction.Approve);
+    await drainReports();
+    expect(reports).toEqual([failure]);
+    vm.dispose();
+  });
+
+  it("a failing Pending completion is reported by dispose, and the waiter completes with pending", async () => {
+    const reports = captureRxUnhandledErrors();
+    const failure = new Error("pending completion failed");
+    const hub = new NotificationHub();
+    const posted = hub.post(new Notification(NotificationType.Notification, "saved"));
+    hub.pending.subscribe({
+      complete: () => {
+        throw failure;
+      },
+    });
+
+    expect(() => hub.dispose()).not.toThrow();
+
+    await expect(posted).resolves.toBe(NotificationReaction.Pending);
+    await drainReports();
+    expect(reports).toEqual([failure]);
+  });
+});
+
+describe("NOTIF-024", () => {
+  it("a post from inside a Pending subscriber returns before its snapshot is delivered, and the snapshot follows the current one", () => {
+    const hub = new NotificationHub();
+    const n1 = new Notification(NotificationType.Notification, "n1");
+    const n3 = new Notification(NotificationType.Notification, "n3");
+    const lengths: number[] = [];
+    let postedFromSubscriber = false;
+    hub.pending.subscribe((list) => {
+      lengths.push(list.length);
+      if (list.length === 1 && !postedFromSubscriber) {
+        postedFromSubscriber = true;
+        const before = lengths.length;
+        void hub.post(n3);
+        // The post returned before its snapshot was delivered (single-threaded path).
+        expect(lengths.length).toBe(before);
+      }
+    });
+
+    void hub.post(n1);
+    expect(lengths).toEqual([0, 1, 2]);
+  });
+});
+
+describe("NOTIF-025", () => {
+  it("the change stream sends IsResolved, RemainingTime, Opacity on the first resolution and RemainingTime, Opacity per decay tick; no tick interval sends no tick change; a VM built after the hub resolved reports IsResolved false", async () => {
+    // First resolution: the names come in this order.
+    const resolveScheduler = new FakeScheduler();
+    const resolveHub = new NotificationHub();
+    const resolving = new Notification(NotificationType.Notification, "resolve");
+    const posted = resolveHub.post(resolving);
+    const resolveVm = new NotificationVM(resolving, resolveHub, resolveScheduler, 10_000);
+    const resolveNames: string[] = [];
+    resolveVm.propertyChanged.subscribe((name) => resolveNames.push(name));
+
+    resolveVm.dismissCommand.execute();
+
+    expect(resolveNames, "NOTIF-025: first resolution order").toEqual([
+      "isResolved",
+      "remainingMs",
+      "opacity",
+    ]);
+    await expect(posted).resolves.toBe(NotificationReaction.Approve);
+    resolveVm.dispose();
+
+    // Each decay tick: RemainingTime, then Opacity.
+    const tickScheduler = new FakeScheduler();
+    const tickHub = new NotificationHub();
+    const ticking = new Notification(NotificationType.Notification, "tick");
+    void tickHub.post(ticking);
+    const tickVm = new NotificationVM(ticking, tickHub, tickScheduler, 10_000, 1_000);
+    const tickNames: string[] = [];
+    tickVm.propertyChanged.subscribe((name) => tickNames.push(name));
+
+    tickScheduler.advanceBy(1_000);
+    expect(tickNames, "NOTIF-025: first decay tick").toEqual(["remainingMs", "opacity"]);
+    tickScheduler.advanceBy(2_000);
+    expect(tickNames, "NOTIF-025: each later decay tick").toEqual([
+      "remainingMs",
+      "opacity",
+      "remainingMs",
+      "opacity",
+      "remainingMs",
+      "opacity",
+    ]);
+    tickVm.dispose();
+
+    // No tick interval (the default): no change before the resolution.
+    const pollScheduler = new FakeScheduler();
+    const pollHub = new NotificationHub();
+    const polling = new Notification(NotificationType.Notification, "poll");
+    void pollHub.post(polling);
+    const pollVm = new NotificationVM(polling, pollHub, pollScheduler, 10_000);
+    const pollNames: string[] = [];
+    pollVm.propertyChanged.subscribe((name) => pollNames.push(name));
+
+    pollScheduler.advanceBy(3_000);
+    expect(pollNames, "NOTIF-025: no tick interval sends no tick change").toEqual([]);
+    pollVm.dispose();
+
+    // Late construction: the hub resolved the notification before the VM was built.
+    const lateScheduler = new FakeScheduler();
+    const lateHub = new NotificationHub();
+    const late = new Notification(NotificationType.Notification, "late");
+    const latePosted = lateHub.post(late);
+    lateHub.resolve(late, NotificationReaction.Approve);
+    await expect(latePosted).resolves.toBe(NotificationReaction.Approve);
+
+    const lateVm = new NotificationVM(late, lateHub, lateScheduler, 10_000);
+
+    expect(lateVm.isResolved, "NOTIF-025: late construction reports IsResolved false").toBe(
+      false,
+    );
+    lateScheduler.advanceBy(10_000);
+    expect(lateVm.isResolved, "NOTIF-025: the late VM resolves at expiry").toBe(true);
+    lateVm.dispose();
+  });
+});
+
+describe("NOTIF-026", () => {
+  it("a no-expiry VM stays pending at full opacity past its lifespan until it is resolved", async () => {
+    const scheduler = new FakeScheduler();
+    const hub = new NotificationHub();
+    const notification = new Notification(NotificationType.Notification, "sticky");
+    const posted = hub.post(notification);
+    const sticky = NotificationVM.withoutExpiry(notification, hub, scheduler);
+
+    scheduler.advanceBy(120_000);
+    let pending: readonly Notification[] = [];
+    hub.pending.subscribe((list) => (pending = list)).unsubscribe();
+    expect(pending, "NOTIF-026: the notification is still pending after 120 s").toContain(
+      notification,
+    );
+    expect(sticky.isResolved, "NOTIF-026: IsResolved stays false").toBe(false);
+    expect(sticky.remainingMs, "NOTIF-026: RemainingTime equals Lifespan").toBe(60_000);
+    expect(sticky.opacity, "NOTIF-026: Opacity stays 1.0").toBe(1.0);
+
+    sticky.dismissCommand.execute();
+    await expect(posted).resolves.toBe(NotificationReaction.Approve);
+    expect(sticky.isResolved, "NOTIF-026: IsResolved is true after dismiss").toBe(true);
+    expect(sticky.remainingMs, "NOTIF-026: RemainingTime keeps Lifespan").toBe(60_000);
+    expect(sticky.opacity, "NOTIF-026: Opacity keeps 1.0").toBe(1.0);
+    sticky.dispose();
+  });
+
+  it("a disposed no-expiry VM keeps RemainingTime at Lifespan and Opacity at 1.0", () => {
+    const scheduler = new FakeScheduler();
+    const hub = new NotificationHub();
+    const notification = new Notification(NotificationType.Notification, "disposed");
+    void hub.post(notification);
+    const vm = NotificationVM.withoutExpiry(notification, hub, scheduler);
+
+    vm.dispose();
+    scheduler.advanceBy(120_000);
+    expect(vm.remainingMs, "NOTIF-026: RemainingTime keeps Lifespan after dispose").toBe(60_000);
+    expect(vm.opacity, "NOTIF-026: Opacity keeps 1.0 after dispose").toBe(1.0);
+  });
+});

@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 private struct DisposedComponentModel: Equatable {
@@ -12,7 +13,7 @@ private struct DisposedFormModel: Equatable {
 
 final class PostDisposeModeledAssignmentConformanceTests: XCTestCase {
     /// DISP-014 — Modeled assignment after disposal is inert.
-    func testDISP014ModeledAssignmentAfterDisposalIsInert() throws {
+    func testDisp014ModeledAssignmentAfterDisposalIsInert() throws {
         let componentHub = MessageHub()
         var equalityCalls = 0
         var hinterCalls = 0
@@ -30,7 +31,7 @@ final class PostDisposeModeledAssignmentConformanceTests: XCTestCase {
                 return "hint:\(model.value)"
             }
             .onModelChanged { _ in callbackCalls += 1 }
-            .services(hub: componentHub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: componentHub, dispatcher: ImmediateDispatcher.shared)
             .build()
         var localChanges: [String] = []
         var componentHubChanges: [String] = []
@@ -69,10 +70,12 @@ final class PostDisposeModeledAssignmentConformanceTests: XCTestCase {
             persister: { _ in },
             hub: formHub,
             strict: true,
-            validators: ["name": { model in
-                validatorCalls += 1
-                return model.name.isEmpty ? "required" : nil
-            }],
+            validators: [
+                "name": { model in
+                    validatorCalls += 1
+                    return model.name.isEmpty ? "required" : nil
+                }
+            ],
             equals: { left, right in
                 equalityCallsForForm += 1
                 return left == right

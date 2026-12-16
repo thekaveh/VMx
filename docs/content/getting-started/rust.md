@@ -135,7 +135,7 @@ zero or more trigger hubs that announce when eligibility may have changed. Use
 ```rust
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use vmx::{Command, RelayCommand};
+use vmx::RelayCommand;
 
 fn main() {
     let is_dirty = Arc::new(AtomicBool::new(false));
@@ -191,13 +191,32 @@ Pass a trigger hub to the builder to re-evaluate `can_execute` when that hub
 announces a change:
 
 ```rust
-use vmx::{Command, MessageHub, RelayCommand};
+use vmx::{MessageHub, RelayCommand};
 
 fn main() {
     let hub = MessageHub::new();
     let save = RelayCommand::builder()
         .action(|| println!("Saving..."))
         .trigger(hub.clone())
+        .build();
+
+    assert!(save.can_execute());
+}
+```
+
+Use `trigger_when` to re-evaluate `can_execute` only for messages that a filter
+admits:
+
+```rust
+use vmx::{Message, MessageHub, RelayCommand};
+
+fn main() {
+    let hub = MessageHub::new();
+    let save = RelayCommand::builder()
+        .action(|| println!("Saving..."))
+        .trigger_when(hub.clone(), |m| {
+            matches!(m, Message::PropertyChanged(c) if c.property_name == "title")
+        })
         .build();
 
     assert!(save.can_execute());
@@ -284,6 +303,24 @@ fn main() -> VmxResult<()> {
 Selecting a non-child returns `Err(VmxError::NonChild)` rather than trapping, so
 callers can branch on the result. Builders return `Err` from `build()` when a
 required field is missing.
+
+Register each long-lived resource with `own(...)` on the view-model's `ComponentVm` where
+the view-model creates it. `dispose()` then releases each one once, after the view-model's
+own disposal, in reverse registration order:
+
+```rust
+use vmx::ComponentVm;
+
+fn main() {
+    let user = ComponentVm::new("user");
+    let filtered = ComponentVm::new("filtered");
+    user.own(move || {
+        let _ = filtered.dispose();
+    });
+}
+```
+
+The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
 
 > See [Lifecycle & Messaging](../architecture/lifecycle-messaging.md) for the
 > transition table, the error of a refused operation, and the callback

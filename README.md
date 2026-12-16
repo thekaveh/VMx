@@ -338,6 +338,13 @@ python3 tools/check-conformance-coverage.py
 
 ### 7.1 Documentation map
 
+The documentation site and the wiki publish from `main`, and GitHub shows this
+README from `develop`, so between promotions the site can be older than this
+README. The site footer and the wiki footer name the commit they were built from.
+
+The guide pages are published as the [documentation
+site](https://thekaveh.github.io/VMx/).
+
 The [documentation landing page](docs/content/index.md) links the installation,
 quickstart, architecture, core-concepts, and integration guides. The other
 guide sections are [framework primitives](docs/content/primitives/index.md),

@@ -1,14 +1,15 @@
 """WorkspaceVM — root of the Notes Workspace VM tree.
 
-Wraps a :class:`vmx.AggregateVM6` of six components per scenario §6.2:
-notebooks tree, notes view, note form, status bar, notifications, and the
-capability actions bar.
+A component view-model that owns three members: a :class:`vmx.AggregateVM6`
+of six components per scenario §6.2 (notebooks tree, notes view, note form,
+status bar, notifications, and the capability actions bar), the theme seam,
+and the global search. The members are registered with ``_own_member`` in
+dispose order (theme, global search, aggregate) and constructed and destructed
+from the root's own hooks with ``_transition_children`` (spec/02 §6.1, §7.1).
 
-VMx-API adaptation: ``AggregateVM6`` is subclassable in Python (it is not
-sealed), but the C# flavor chose composition over inheritance because the C#
-``sealed`` keyword forbade subclassing. The Python flavor follows the same
-composition pattern so cross-language audits compare identically — the
-WorkspaceVM is a plain object holding a pre-built ``AggregateVM6``.
+The root composes the aggregate rather than subclassing it. The C# flavor
+cannot subclass its sealed ``AggregateVM6``, and the flagships keep the same
+shape across languages.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from reactivex import operators as ops
@@ -24,6 +26,8 @@ from reactivex.subject import Subject
 from vmx import (
     AggregateVM6,
     AsyncRelayCommand,
+    AsyncResourceStatus,
+    ComponentVM,
     ConstructionStatus,
     MessageHub,
     RxDispatcher,
@@ -49,9 +53,16 @@ from notes_showcase.viewmodels.notifications_vm import NotificationsVM
 from notes_showcase.viewmodels.status_bar_vm import StatusBarVM
 from notes_showcase.viewmodels.theme_vm import ThemeVM
 
+# Builds the theme seam. The default is :class:`ThemeVM`; tests pass a subclass.
+ThemeFactory = Callable[[MessageHub[Message], Dispatcher], ThemeVM]
 
-class WorkspaceVM:
-    """Root of the Notes Workspace VM tree (composition of six children)."""
+
+def _default_theme(hub: MessageHub[Message], dispatcher: Dispatcher) -> ThemeVM:
+    return ThemeVM.builder().name("theme").services(hub, dispatcher).build()
+
+
+class WorkspaceVM(ComponentVM):
+    """Root of the Notes Workspace VM tree: a component that owns its members."""
 
     def __init__(
         self,
@@ -64,7 +75,9 @@ class WorkspaceVM:
         hub: MessageHub[Message],
         dispatcher: Dispatcher,
         notification_lifespan: timedelta | None = None,
+        theme_factory: ThemeFactory | None = None,
     ) -> None:
+        super().__init__(name=name, hint=hint, hub=hub, dispatcher=dispatcher)
         self._repo = repository
         self._dialog_service = dialog_service
         # Notebook-bind race bookkeeping (see _fire_bind_notes): the id of
@@ -75,16 +88,25 @@ class WorkspaceVM:
         # marker and resurrected the race; overlapping-bind cleanup).
         self._requested_notebook_id: str | None = None
         self._inflight_binds: int = 0
+        # Strong references to the bind tasks until they finish (asyncio keeps only weak ones).
+        self._notes_binds: set[asyncio.Task[None]] = set()
         self._notification_hub = notification_hub
-        self._hub = hub
         self._dispatcher = dispatcher
         self._focused: object | None = None
         # Re-evaluation trigger for the toolbar commands (parity with the C#
         # WorkspaceVM ``_commandTrigger``): fired on construction, focus and
         # notebook-selection changes so ``can_execute`` (e.g. *New note* on a
         # readonly notebook) is re-published to bound buttons.
-        self._command_trigger: Subject[None] = Subject()
-        self._disposed = False
+        # Owned: released at dispose, after the members (spec/02 §7.1).
+        self._command_trigger: Subject[None] = self._own(Subject())
+        # The status publication re-fires the trigger too. The hook's ``after``
+        # runs before this VM publishes Constructed, so the predicates read
+        # False there; this re-fire leaves the commands in the final state.
+        self._own(
+            self.property_changed.pipe(ops.filter(lambda name: name == "status")).subscribe(
+                on_next=lambda _: self._fire_command_trigger()
+            )
+        )
 
         # Pre-build children so the status bar and capability bar can wire
         # to live references via lazy factories.
@@ -160,10 +182,18 @@ class WorkspaceVM:
             .services(hub, dispatcher)
             .repository(repository)
             .page_size(5)
-            .search_debounce_seconds(0.150)
             .build()
         )
 
+        # Members are registered in dispose order: theme, global search, then
+        # the aggregate. Construct and destruct orders are set in the hooks.
+        # VMX-129: the theme seam is a workspace-owned sibling of the six
+        # aggregate children. Composing it as a seventh aggregate child would
+        # require an AggregateVM7 in core (declined in ADR-0058); it shares the
+        # workspace hub + dispatcher so its ThemeChangedMessage rides the same
+        # bus, and ``views.app`` binds the Textual ``theme_adapter`` to it.
+        self._theme: ThemeVM = self._own_member((theme_factory or _default_theme)(hub, dispatcher))
+        self._global_search: GlobalSearchVM = self._own_member(global_search)
         self._agg: AggregateVM6[
             NotebooksRootVM,
             NotesViewVM,
@@ -171,27 +201,20 @@ class WorkspaceVM:
             StatusBarVM,
             NotificationsVM,
             CapabilityActionsVM,
-        ] = AggregateVM6(
-            name=name,
-            hint=hint,
-            hub=hub,
-            dispatcher=dispatcher,
-            factory1=lambda: notebooks,
-            factory2=lambda: notes_view,
-            factory3=lambda: note_form,
-            factory4=lambda: status_bar,
-            factory5=lambda: notifications,
-            factory6=lambda: capability_actions,
+        ] = self._own_member(
+            AggregateVM6(
+                name=name,
+                hint=hint,
+                hub=hub,
+                dispatcher=dispatcher,
+                component_1=lambda: notebooks,
+                component_2=lambda: notes_view,
+                component_3=lambda: note_form,
+                component_4=lambda: status_bar,
+                component_5=lambda: notifications,
+                component_6=lambda: capability_actions,
+            )
         )
-
-        # VMX-129: the theme seam is a workspace-owned sibling of the six
-        # aggregate children. Composing it as a seventh aggregate child would
-        # require an AggregateVM7 in core (declined in ADR-0058); instead it is
-        # held directly and lifecycle-driven alongside the aggregate. It shares
-        # the workspace hub + dispatcher so its ThemeChangedMessage rides the
-        # same bus, and ``views.app`` binds the Textual ``theme_adapter`` to it.
-        self._theme: ThemeVM = ThemeVM.builder().name("theme").services(hub, dispatcher).build()
-        self._global_search: GlobalSearchVM = global_search
 
         # current-selection rebinding: rebind note_form whenever notes_view.current
         # changes (e.g. user clicks a different note in the list). Without
@@ -216,6 +239,9 @@ class WorkspaceVM:
         # (still filtering FIRST, then ``observe_on`` so only matching messages
         # hop to the foreground scheduler).
         def _on_notes_view_msg(_m: Message) -> None:
+            # Queued work can run after dispose(); the members are gone then.
+            if self.status is ConstructionStatus.DISPOSED:
+                return
             current = notes_view.current
             if current is not None:
                 note_form.bind_to(current.model)
@@ -224,7 +250,7 @@ class WorkspaceVM:
                 note_form.unbind()
                 self.set_focus(notebooks.current)
 
-        self._current_note_subscription: DisposableBase = (
+        self._current_note_subscription: DisposableBase = self._own(
             when_property_changed(notes_view.hub, notes_view, "current")
             .pipe(
                 ops.observe_on(dispatcher.foreground),
@@ -237,6 +263,8 @@ class WorkspaceVM:
         # pane stayed on the first notebook forever. Mirror the
         # construct_async wiring on every notebook-selection change.
         def _on_notebook_msg(_m: Message) -> None:
+            if self.status is ConstructionStatus.DISPOSED:
+                return
             nb = notebooks.current
             if nb is None:
                 return
@@ -245,7 +273,7 @@ class WorkspaceVM:
             self._fire_command_trigger()
             self._fire_bind_notes(nb.model.id)
 
-        self._notebook_subscription: DisposableBase = (
+        self._notebook_subscription: DisposableBase = self._own(
             when_property_changed(notebooks.hub, notebooks, "current")
             .pipe(
                 ops.observe_on(dispatcher.foreground),
@@ -256,18 +284,20 @@ class WorkspaceVM:
         # refresh the saved note's list row (title /
         # star marker were construction-time snapshots and went stale after
         # every save).
-        self._saved_note_subscription: DisposableBase = note_form.on_saved.pipe(
-            ops.observe_on(dispatcher.foreground),
-        ).subscribe(on_next=notes_view.refresh_note)
+        self._saved_note_subscription: DisposableBase = self._own(
+            note_form.on_saved.pipe(
+                ops.observe_on(dispatcher.foreground),
+            ).subscribe(on_next=notes_view.refresh_note)
+        )
 
-        self._new_notebook_command = (
+        self._new_notebook_command = self._own(
             AsyncRelayCommand.builder()
             .predicate(lambda: self.is_constructed)
             .task(self._add_new_notebook)
             .triggers(self._command_trigger)
             .build()
         )
-        self._new_note_command = (
+        self._new_note_command = self._own(
             AsyncRelayCommand.builder()
             .predicate(
                 lambda: (
@@ -280,7 +310,7 @@ class WorkspaceVM:
             .triggers(self._command_trigger)
             .build()
         )
-        self._export_command = (
+        self._export_command = self._own(
             AsyncRelayCommand.builder()
             .predicate(lambda: self.is_constructed)
             .task(self._export_internal)
@@ -289,22 +319,6 @@ class WorkspaceVM:
         )
 
     # ── Public surface ─────────────────────────────────────────────────────
-    @property
-    def hub(self) -> MessageHub[Message]:
-        return self._hub
-
-    @property
-    def name(self) -> str:
-        return self._agg.name
-
-    @property
-    def status(self) -> ConstructionStatus:
-        return self._agg.status
-
-    @property
-    def is_constructed(self) -> bool:
-        return self._agg.is_constructed
-
     @property
     def notebooks_root(self) -> NotebooksRootVM:
         assert self._agg.component_1 is not None
@@ -369,7 +383,7 @@ class WorkspaceVM:
 
     def _fire_command_trigger(self) -> None:
         # reactivex Subjects raise on post-dispose use (ADR-0009 divergence).
-        if not self._disposed:
+        if self.status is not ConstructionStatus.DISPOSED:
             self._command_trigger.on_next(None)
 
     def set_focus(self, focused: object | None) -> None:
@@ -393,18 +407,29 @@ class WorkspaceVM:
         return self._export_command
 
     # ── Lifecycle ──────────────────────────────────────────────────────────
-    def construct(self) -> None:
-        """Synchronous construct cascade (per ADR-0034)."""
-        self._agg.construct()
-        self._theme.construct()
-        self._global_search.construct()
-        self._fire_command_trigger()
+    def _on_construct(self) -> None:
+        self._complete_lifecycle_hook_after(
+            self._transition_children(
+                [self._agg, self._theme, self._global_search],
+                construct=True,
+                after=self._fire_command_trigger,
+            )
+        )
+        super()._on_construct()
+
+    def _on_destruct(self) -> None:
+        self._complete_lifecycle_hook_after(
+            self._transition_children(
+                [self._theme, self._global_search, self._agg],
+                construct=False,
+                after=self._fire_command_trigger,
+            )
+        )
+        super()._on_destruct()
 
     async def construct_async(self) -> None:
-        """Async construct: build aggregate, populate notebooks, bind notes view."""
-        self._agg.construct()
-        self._theme.construct()
-        self._global_search.construct()
+        """Async construct: construct the tree, populate notebooks, bind notes view."""
+        self.construct()
         await self.notebooks_root.populate()
         first = next(iter(self.notebooks_root.roots), None)
         if first is not None:
@@ -414,7 +439,7 @@ class WorkspaceVM:
             self.notes_view.current_notebook_is_readonly = first.model.is_readonly
             # Bind BEFORE assigning current: the notebook-selection
             # subscription fires on the assignment and would otherwise queue
-            # a concurrent bind whose token supersedes (discards) this
+            # a concurrent bind whose newer load supersedes (cancels) this
             # awaited one; with the notes view already bound the queued task
             # dedupes on bound_notebook_id and exits.
             await self.notes_view.bind_to_async(first.model.id)
@@ -423,67 +448,50 @@ class WorkspaceVM:
             self.set_focus(first)
         self._fire_command_trigger()
 
-    def destruct(self) -> None:
-        self._theme.destruct()
-        self._global_search.destruct()
-        self._agg.destruct()
-        self._fire_command_trigger()
-
-    def dispose(self) -> None:
-        self._disposed = True
-        self._current_note_subscription.dispose()
-        self._notebook_subscription.dispose()
-        self._saved_note_subscription.dispose()
-        self._new_notebook_command.dispose()
-        self._new_note_command.dispose()
-        self._export_command.dispose()
-        self._command_trigger.on_completed()
-        self._command_trigger.dispose()
-        self._theme.dispose()
-        self._global_search.dispose()
-        self._agg.dispose()
-
     # ── Selection-observation task ─────────────────────────────────────────
     def _fire_bind_notes(self, notebook_id: str) -> None:
         async def _bind() -> None:
             if self._requested_notebook_id != notebook_id:
                 return  # superseded by a newer selection before we ran
-            if self.notes_view.bound_notebook_id == notebook_id and self._inflight_binds == 0:
+            # Skip only a notebook whose notes are bound and loaded. After a
+            # failed load the bound notes belong to an earlier selection, so
+            # reselecting the bound notebook must load it again.
+            bound_and_loaded = (
+                self.notes_view.bound_notebook_id == notebook_id
+                and self.notes_view.notes_load_status is not AsyncResourceStatus.ERROR
+            )
+            if bound_and_loaded and self._inflight_binds == 0:
                 # Already bound and nothing racing: construct_async awaits
                 # the initial bind explicitly, so the task its own
                 # current-assignment queues must not reload. The in-flight
                 # check matters for A→B→A: with a bind to B mid-await,
                 # "bound is still A" does NOT mean A needs no rebind — the
-                # superseding bind_to_async token must discard B's result
-                # (race confirmed by the overlapping-bind test).
+                # newer notes load must discard B's result (race confirmed by
+                # the overlapping-bind test).
                 return
             self._inflight_binds += 1
             try:
                 await self.notes_view.bind_to_async(notebook_id)
             finally:
                 self._inflight_binds -= 1
+            # A bind that did not commit (its load failed, or a newer bind took
+            # over) clears the request, so the notebook stays selectable and
+            # loads again on reselect (the Swift rule).
+            if (
+                self.notes_view.bound_notebook_id != notebook_id
+                and self._requested_notebook_id == notebook_id
+            ):
+                self._requested_notebook_id = None
 
         self._requested_notebook_id = notebook_id
         try:
             loop = asyncio.get_running_loop()
-            task = loop.create_task(_bind())
-
-            def _observe_bind(done: asyncio.Task[None]) -> None:
-                if done.cancelled():
-                    return
-                try:
-                    done.result()
-                except Exception:
-                    # Selection-change handlers are synchronous, so the bind
-                    # cannot propagate to their caller. Consume the rejected
-                    # task and leave the notebook retryable, matching the C#
-                    # and Swift flagship adapters.
-                    if self._requested_notebook_id == notebook_id:
-                        self._requested_notebook_id = None
-
-            task.add_done_callback(_observe_bind)
         except RuntimeError:
             asyncio.run(_bind())
+        else:
+            task = loop.create_task(_bind())
+            self._notes_binds.add(task)
+            task.add_done_callback(self._notes_binds.discard)
 
     async def _save_note(self, note: NoteVM) -> None:
         """Save one note for the capability action bar (ADR-0201 §2.3).
@@ -542,7 +550,8 @@ class WorkspaceVM:
 
     # ── Builder entry-point ────────────────────────────────────────────────
     @staticmethod
-    def builder() -> WorkspaceVMBuilder:
+    def builder() -> WorkspaceVMBuilder:  # type: ignore[override]
+        # Narrows ComponentVM.builder() to the showcase WorkspaceVMBuilder.
         return WorkspaceVMBuilder()
 
 
@@ -558,6 +567,7 @@ class WorkspaceVMBuilder:
     _hub: MessageHub[Message] | None = None
     _dispatcher: Dispatcher | None = None
     _notification_lifespan: timedelta | None = None
+    _theme_factory: ThemeFactory | None = None
 
     def name(self, value: str) -> WorkspaceVMBuilder:
         return dataclasses.replace(self, _name=value)
@@ -584,6 +594,10 @@ class WorkspaceVMBuilder:
         """Shorten the toast lifespan (tests use a few milliseconds)."""
         return dataclasses.replace(self, _notification_lifespan=value)
 
+    def theme_factory(self, factory: ThemeFactory) -> WorkspaceVMBuilder:
+        """Replace the default :class:`ThemeVM` (tests use a subclass whose hooks fail)."""
+        return dataclasses.replace(self, _theme_factory=factory)
+
     def build(self) -> WorkspaceVM:
         if self._repo is None:
             raise ValueError("repository is required")
@@ -598,4 +612,5 @@ class WorkspaceVMBuilder:
             if self._dispatcher is not None
             else RxDispatcher.immediate(),
             notification_lifespan=self._notification_lifespan,
+            theme_factory=self._theme_factory,
         )

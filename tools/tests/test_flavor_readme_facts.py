@@ -80,7 +80,7 @@ def _export_spans(flavor: str) -> list[tuple[str, str]]:
                 previous = f"{base}{low}"
                 continue
             name = re.sub(r"\(.*|[<\[].*", "", span)
-            name = re.sub(r"\.(INSTANCE|Instance)$", "", name).split(".")[-1]
+            name = re.sub(r"\.(INSTANCE|Instance|shared)$", "", name).split(".")[-1]
             if not re.fullmatch(r"[A-Za-z_]\w*", name) or len(name) == 1:
                 continue
             if name in NOT_VMX_NAMES:

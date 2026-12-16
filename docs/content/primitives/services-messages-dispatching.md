@@ -95,6 +95,34 @@ const host = hub.messages
 hub.send(new NavigateRequest(toolbar, toolbar.name, "/settings"));
 ```
 
+In Python, a frozen dataclass with `sender_object` and `sender_name` is an application message:
+
+<!-- checked-snippet: langs/python/tests/unit/messages/test_messages_of.py#request-message -->
+
+```python
+@dataclass(frozen=True)
+class NavigateRequest:
+    """An application message: the hub carries any Message."""
+
+    sender_object: object
+    sender_name: str
+    route: str
+```
+
+The Python host subscribes with `messages_of`, which keeps only that class and types the handler's argument:
+
+<!-- checked-snippet: langs/python/tests/unit/messages/test_messages_of.py#request-host -->
+
+```python
+# Subscribe the host before any view-model can send a request.
+def on_navigate(request: NavigateRequest) -> None:
+    routes.append(request.route)  # typed: no isinstance test, no cast
+
+host = messages_of(hub, NavigateRequest).subscribe(on_navigate)
+
+hub.send(NavigateRequest(toolbar, toolbar.name, "/settings"))
+```
+
 Requests follow the hub delivery rules. Rust adds one limit:
 
 - **No replay.** The hub is hot. A request sent before the host subscribes is
@@ -186,8 +214,8 @@ even when the source is a typed `ServicedObservableCollection<TItem>`: source
 identity cannot prove a payload type because public message factories accept
 sender and item types independently. An explicitly present `undefined`
 constraint is compared exactly, while an omitted field is ignored.
-`isTreeStructureChanged` also matches a tree message from a second copy of the
-package, because it classifies by shape as well as by class (ADR-0163).
+Each predicate also matches a message from a second copy of the package, because
+it classifies by shape as well as by class (ADR-0163, ADR-0342).
 
 Use `whenPropertyChanged(hub, sender, propertyName)` when those three inputs are
 already known and the subscriber needs the matching message. Pass an array,
@@ -399,7 +427,11 @@ enable the same guard explicitly with
 unbounded so a production bundle never drops a large finite transaction. In
 Python the bound is off by default. It turns on under `python -X dev`, or with
 `MessageHub(development_diagnostics=True)`. `development_diagnostics=False`
-turns it off even under `-X dev`.
+turns it off even under `-X dev`. C#, Swift and Rust bound a drain in a Debug
+build by default. `new MessageHub(developmentDiagnostics: false)`,
+`MessageHub(developmentDiagnostics: false)` and
+`MessageHub::with_development_diagnostics(false)` turn it off, and `true` turns
+it on in any build.
 
 ### 6.6.7.1. Composing With Collection Batches
 
@@ -459,25 +491,30 @@ viewmodels, and `first` and `second` are note viewmodels.
 ### 6.6.7.2. Coalescing Host Refresh
 
 A hub transaction stays lossless, so a host adapter coalesces expensive work
-itself. Wrap command-side multi-VM mutations in `hub.batch(...)`. Then schedule
-one invalidation for the synchronous drain:
+itself. Wrap command-side multi-VM mutations in `hub.batch(...)`. Mark each
+changed sender in a `ChangeSet`, and let a `DelayedTask` run one flush per
+batch of marks (spec 21 §10):
+
+<!-- checked-snippet: langs/typescript/tests/unit/coalescingHostRefreshRecipe.test.ts#coalescing-host-refresh -->
 
 ```typescript
-let invalidationPending = false;
-const sub = app.canvas.hub.messages.subscribe(() => {
-  if (invalidationPending) return;
-  invalidationPending = true;
-  queueMicrotask(() => {
-    try {
-      app.refreshShell();
-      version += 1;
-      for (const listener of listeners) listener();
-    } finally {
-      invalidationPending = false;
-    }
+const changes = new ChangeSet<unknown>();
+const flush = new DelayedTask(asapScheduler); // one microtask per batch
+changes.pending.subscribe(() => {
+  flush.schedule(0, () => {
+    app.refreshShell(changes.take());
+    version += 1;
+    for (const listener of listeners) listener();
   });
 });
+const sub = app.canvas.hub.messages.subscribe((message) => {
+  changes.markChanged(message.sender);
+});
 ```
+
+`take()` empties the set before the refresh runs. A change made during the
+refresh marks the set again, which emits `pending` and schedules the next
+flush, so no change is lost.
 
 For a transaction that publishes `N` messages to `S` subscribers, the hub
 performs `N × S` message callbacks; it discards no typed event. All `N`
@@ -572,7 +609,7 @@ executes the synchronous launch plus caller-thread cancellation and disposal:
 
 ```bash
 cd langs/python
-uv sync --locked --all-extras
+uv sync --locked --all-groups
 PYTHONASYNCIODEBUG=1 uv run python -m pytest \
   tests/unit/state/test_async_resource_threading.py::test_no_loop_command_caller_cancels_on_operation_loop \
   -q
@@ -637,7 +674,7 @@ hub.dispose()
 - Reading Rust's deprecated `MessageHub::history()`, which is always empty.
   Attach a `MessageRecorder` before the sends to inspect.
 - Treating a hub transaction as message deduplication. It defers and orders;
-  host adapters decide whether expensive rendering should be coalesced.
+  host adapters coalesce expensive rendering themselves, for example with a `ChangeSet` (§6.6.7.2).
 - Waiting inside a transaction for another thread that must send through the
   same hub.
 - Assuming background lifecycle completion arrives on a background thread in

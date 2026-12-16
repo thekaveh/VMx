@@ -10,98 +10,198 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `npm run check:size` and per-entry gzip size budgets (`size-budgets.json`), checked in CI (#1720).
+
+- `asCapability(obj, name)` and `CapabilityMap` give a typed check over the capability marker: it returns the interface of a capability that `obj` declared with `declareCapabilities`, or `undefined`, so a consumer needs no local shape or cast. `hasCapability` is unchanged (ADR-0345).
+
+- `whenPropertyChanged` and `isPropertyChanged` accept typed property names from the sender type, so editors offer them (ADR-0344).
+
+- `ManualDispatcher` in `@thekaveh/vmx/testing` reports `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount`, as the Rust `ManualDispatcher` does (#1670).
+
+- `ExpandableState.setExpanded(expanded)` sets the expansion from a Boolean: `true` runs `expand()` and `false` runs `collapse()` (spec 05 §8, ADR-0339, #2184, `EXP-010`). A call with the current value emits nothing on `isExpandedChanged` and raises no `canExecuteChanged`. After `dispose()` the call does nothing. `isExpanded` stays read-only.
+
+- `ComponentVMOf` takes an optional model equality (spec 05 §3.4, ADR-0338, #2183, `CVM-017`): the constructor input and `create()` options take `modelEquals`, and the builder has the step `modelEquals(fn)`. The setter calls `fn(current, candidate)` after the disposal guard and before it assigns. `true` makes the assignment silent, with no model or hint change, no notification and no `onModelChanged`. Without the option the comparison stays `===`. A throwing function reaches the caller with the model unchanged. Construction, `republishModel()` and the read-only variants never call it.
+
+- `HierarchicalVM` gains the getter `isChildrenMaterialized` and the method `materializedSubtree()` (spec 18 §4.1, ADR-0337, `HIER-050`, `HIER-051`). `isChildrenMaterialized` is true if and only if the node holds a child cache, so it is false before the first `children` read, after `invalidateChildren`, and after a rejected hydration. `materializedSubtree()` returns the node followed by its materialized descendants in pre-order, as a new array on each call. Neither read calls a children factory, constructs a node or publishes a message, and a disposed node answers both. Subclass conflict: `HierarchicalVM` is open to subclassing, so a subclass that already declares a member named `isChildrenMaterialized` or `materializedSubtree` collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base member, which `attachMany` also calls through `materializedSubtree()`. Rename the subclass member to keep it.
+
+- `observeProperty(source, propertyName, options?)` returns a typed rxjs `Observable` of one property of a view-model (spec 05 §2.4, ADR-0335, #2176, `CVM-014`..`CVM-016`). Each subscription emits the property's current value during the subscribe call, then each value that changes under `options.equality` (default `Object.is`). It reads the source's VM-local `propertyChanged` surface, not the message hub. It completes when the source is disposed, and a subscription made after disposal completes at once with no value. Unsubscribing registers nothing on the source. A throwing getter or equality ends that subscription with an error.
+
+- `FormVM` gains `isApproving` and `tryApproveAsync()` (spec 20 §2 and §5.3, ADR-0334, #365, `FORM-051`, `FORM-052`). `isApproving` is true from an admitted approval until it settles, and false after dispose; `approveCommand.canExecuteChanged` announces its changes. `tryApproveAsync()` runs the same approval as `approveAsync()` and resolves `true` only when this call's save committed.
+
+- `FilteredCompositeVM` has `moveToFirstVisible()` and `moveToLastVisible()`, which select the first and last visible item (null on an empty projection), and a settable `wrap` property, default `false`. With `wrap` on, next on the last visible item selects the first, and previous on the first selects the last. All four moves go through `setCurrent`, so `changed` fires once per effective change. Setting `wrap` fires nothing, and a disposed view ignores the moves and stores the value (spec 06 §9, ADR-0333, #620, `COMP-062`..`COMP-065`). A scored view inherits them. Subclass conflict: `FilteredCompositeVM` is open to subclassing, so a subclass that already declares a member named `moveToFirstVisible`, `moveToLastVisible` or `wrap` collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base member. Rename the subclass member to keep it.
+
+- `FormVM.reset(initial)` replaces the model and the snapshot together, without persisting. The form has no dirty state afterwards, and its errors are the validation of `initial`. It publishes the notifications of `setModel` and no `FormRevertedMessage`. A reset that commits while an approval is in flight supersedes that approval's post-persist commit, which still settles and publishes `onApproved` (spec 20 §5.6, ADR-0332, #617, `FORM-047`..`FORM-050`).
+
+- `CompositeCommand`, `DecoratorCommand` and `ConfirmationDecoratorCommand` forward the blocked reason through `blockedReason()`. A decorator returns its inner command's reason. A composite returns null while a child can execute, and otherwise the first non-null child reason in child order. A disposed wrapper reports none (spec 04 §8.1 to §8.3, ADR-0331, #2552, `CMDD-021`, `CMDD-022`).
+
+- `RelayCommand`, `RelayCommandOf<T>` and `AsyncRelayCommand` take an optional blocked reason, set by the builders' `blockedReason(fn)` step. The function returns application text or `null`. A non-null reason makes `canExecute()` false, and `blockedReason()` returns the text (spec 04 §5.1, ADR-0330, #616, `CMD-027`, `CMD-028`). The optional `blockedReason` members on `ICommand` and `ICommandOf<T>` describe it. A command without the step is unchanged. A disposed or in-flight command reports no reason, and a reason function that throws is treated like a failing predicate.
+
+- `withParameter` turns a parameterized command into a relay command that every wrapper accepts. It reads its parameter source at each `canExecute` and `execute`, and disposing the relay command leaves the parameterized command alone (spec 04 §9.5, ADR-0329, #1842, `CMD-026`).
+
+- The generic builder entries `ComponentVMOf.builder`, `ReadonlyComponentVMOf.builder`, `CompositeVM.builder`, `CompositeVMOf.builder`, `GroupVM.builder`, `AggregateVM1.builder` to `AggregateVM6.builder`, `FormVM.builder` and `RelayCommandOf.builder` take their type-carrying setter values as optional arguments, so the compiler infers the type arguments (ADR-0328, #1584). `ComponentVMOf.builder(model)` types the leaf from `model`, where `builder().model(model)` typed it `ComponentVMOf<unknown>`. A passed argument is set as its setter would set it, even `undefined`. Calls with no argument, and calls with explicit type arguments, are unchanged.
+
+- `SelectionSet<TKey>` holds a keyed multi-selection beside `Current` (spec 21 §11, ADR-0324, `COL-095`..`COL-097`, #1643). `add`, `remove` and `toggle` act on one key, and `contains` tests one. `addRange` selects each key given, `replace` makes the given keys the whole selection in their order (a repeated key counts once), `retain(keep)` keeps the keys for which `keep` returns true, and `clear()` deselects all. `items` is in selection order, with a newly selected key last. `changed` is a hot stream that emits the new `items` once per effective operation, and nothing when the set is unchanged. A change made during delivery reaches every subscriber after the value in progress. `dispose()` empties the set without emitting, completes `changed`, and makes later operations do nothing. The helper never changes `Current` or `IsCurrent`, and it is exported from the root and from the collections module.
+
+- `IMessageHub.messagesFrom?(sender)` is an optional member. `MessageHub` implements the sender-keyed route, and `NullMessageHub` returns `EMPTY` (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `whenPropertyChanged`, `propertyValueChangedMessagesFor` and `subscribeValue` use it when the hub has it, and filter `messages` otherwise. A custom hub without the member is unaffected, and the messages and their order do not change.
+
+- `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves `items`, `currentToken` and `hasMore` unchanged, and publishes nothing (spec 21 §6.2, #1894).
+
+- `NotificationVM.withoutExpiry(notification, hub, scheduler)` builds a notification VM that never auto-dismisses and keeps full opacity (spec chapter 16 §6, ADR-0320, `NOTIF-026`, #1640). It arms no lifespan timer and no decay tick. `lifespanMs` is the 60 000 ms default, `remainingMs` equals it and `opacity` is 1.0 at every read, also after resolution or disposal. The VM stays pending until `dismissCommand` or the hub resolves it. The constructor is unchanged.
+
+- `ModalVM<T>.dismissed` is a one-shot dismissal signal, an rxjs `Observable<T>` (spec 19 §3, ADR-0319, `DIA-014` and `DIA-015`). It emits the result once inside `dismiss`, after the state is set and before `dismiss` returns, then completes. A `dispose()` on an undismissed modal emits the cancellation result. A later `dismiss` or `dispose` emits nothing. A late subscriber receives the stored result at once. A failing subscriber is reported through `config.onUnhandledError`, and `dismiss` returns normally. A presenter can drop a dismissed modal from its stack in the same turn, without awaiting `completion`. Subclass conflict: `ModalVM` is open to subclassing, so a subclass that already declares a member named `dismissed` collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base getter. Rename the subclass member to keep it.
+
+- The `ReadOnlyObservableList` constructor is documented as public. A consumer wraps a list it owns with `new ReadOnlyObservableList(list)` (spec 21 §3.7, ADR-0313, `COL-093`, #1861). The constructor was already public in the published declarations and is no longer tagged `@internal`.
+
+- `ChangeSet<TKey>` collects keyed change marks until the host takes them (spec 21 §10, ADR-0309, `COL-088`..`COL-092`, #1658). `markAdded`, `markChanged` and `markRemoved` record one key each. Marks of one key coalesce by the spec 21 §10.1 table, so a key holds at most one pending kind. `take()` returns the `added`, `changed` and `removed` lists in first-mark order and empties the set, and a mark made after `take()` belongs to the next take. `pending` is a hot stream that emits when a mark makes the empty set non-empty. `dispose()` clears the set and completes `pending`. The set publishes nothing on a message hub. It is exported with the type `ChangeSetDiff<TKey>`.
+
+- `PagedComposition` has four page commands, `moveToFirstPageCommand`, `moveToPreviousPageCommand`, `moveToNextPageCommand` and `moveToLastPageCommand` (spec 21 §5.1, ADR-0308, `COL-086`, #1628). Each is a `RelayCommand` built on first read and cached. The first and previous commands run when `currentPageIndex > 0`; the next and last commands run when `currentPageIndex < pageCount - 1`. Each re-evaluates on a change of `currentPageIndex` or `pageCount`. Disposing the pager disposes the commands it built, and a command read after disposal is inert. `refresh()` re-reads the source and clamps the page for a source the pager cannot observe (spec 21 §5.2, `COL-087`). It publishes `pageCount`, then `currentPageIndex` when the clamp changed it, then `items`. A disposed pager ignores it. Subclass conflict: `PagedComposition` is open to subclassing, so a subclass that already declares a member named `refresh` or one of the four command getters collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base member. Rename the subclass member to keep it.
+
+- `FilteredCompositeVM` has a public `refresh()` (spec 06 §9, ADR-0307, `COMP-061`, #1631). It reruns the projection recompute with the current predicate and comparer, so a predicate that reads state outside the source takes effect without a source mutation or a predicate change. It publishes as a predicate change does: one reset, then one `changed`. A disposed view ignores it, and a throwing predicate leaves `visible` and `current` in place. A scored view's `refresh()` runs the same recompute as `refreshScores()`. Subclass conflict: `FilteredCompositeVM` is open to subclassing, so a subclass that already declares a member named `refresh` collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base method. Rename the subclass member to keep it.
+
+- `FilteredCompositeVM` takes an optional comparer, at construction (`comparer`) and through `setComparer(comparer | null)` (spec 06 §9, ADR-0306, `COMP-059`, `COMP-060`, #2564). The comparer orders the visible items that pass the predicate, and equal items keep source order. A scored view orders by descending score, then the comparer, then source order. Its constructor options omit `comparer`, so a scored view takes one through `setComparer` only. Setting or clearing the comparer is one projection recompute: it publishes one reset and fires one `changed`. A disposed view ignores it, and a throwing comparer leaves the previous comparer, `visible` and `current` in place. Subclass conflict: `FilteredCompositeVM` is open to subclassing, so a subclass that already declares a member named `comparer` or `setComparer` collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base member. Rename the subclass member to keep it.
+
+- `FilteredCompositeVM` is an observed paging source (spec 06 §9, spec 21 §5.5, ADR-0305, `COL-084`, `COL-085`, #1629). It enumerates its `visible` sequence and has a `collectionChanged` stream. After each projection recompute it publishes one reset, after `visible` and `current` are installed and before `changed`. A change of `current` alone publishes none, and `dispose()` completes the stream. `PagedComposition` takes the view in its constructor with no change: it pages `visible` in view order, clamps its page index on each reset, never reads or changes `current`, and keeps the last `visible` after the view is disposed. `changed` keeps its triggers and count. Subclass conflict: `FilteredCompositeVM` is open to subclassing, so a subclass that already declares a member named `collectionChanged` or `[Symbol.iterator]` collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base member. Rename the subclass member to keep it.
+
+- `ObservableList` and `ReadOnlyObservableList` have one any-change stream, `collectionChanged` (spec 21 §3.2, ADR-0304, `COL-082`, `COL-083`, #1632). It emits once for each effective change, as a reset-action `CollectionChangedEvent` that signals "the list changed" and carries no items. It fires after the granular event and before `"Count"`, is suppressed inside a batch, and the outermost batch exit emits it once. A no-op emits nothing. `PagedComposition` and the `useObservableList` hook of `@thekaveh/vmx-react` subscribe to it once instead of the four granular streams. The React peer floor moves to `^3.31.0`. The four granular streams are unchanged.
+
+- `AsyncResourceVM` has a `reset()` intent that returns a loaded, failed or loading resource to `Idle` and releases its value through `cleanupValue` (spec 23 §4, ADR-0303, `ARES-016`, `ARES-017`, #1622). It has no command. It cancels the current operation and both async commands; a late completion is cleaned and never installed. A reset from `Idle` and a reset after disposal are silent no-ops that never call the loader. Subclass conflict: `AsyncResourceVM` is open to subclassing, so a subclass that already declares a member named `reset` now collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base method. Rename the subclass member to keep it.
+
+- `AsyncResourceVM` has two intents, `refresh(signal?)` and `ensureLoaded(signal?)`, both `Promise<void>` (spec 23 §4, ADR-0302, `ARES-014`, `ARES-015`, #2182). `refresh()` loads from `Idle` and reloads from `Loading`, `Ready` or `Error`. `ensureLoaded()` loads from `Idle`, retries from `Error`, and starts nothing from `Loading` or `Ready`; it does not wait for a running operation. Both are silent no-ops on a disposed VM. Neither adds a command. Subclass conflict: `AsyncResourceVM` is open to subclassing, so a subclass that already declares a member named `refresh` or `ensureLoaded` now collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base method. Rename the subclass member to keep it.
+
+- `TokenPagedComposition` accepts an optional `cleanupItem` option. The pager calls it once for each item it releases: a displaced item, a fetched item it does not commit, and a held item at `dispose()` (spec 21 §6.2, ADR-0301, `COL-079`..`COL-081`, #1627).
+
+- `ARES-001` tests assert the construction hint (ADR-0296, #1589). This flavor already behaved this way.
+
+- `CMD-024` conformance test: a raising predicate makes `CanExecute` return `false` (ADR-0293).
+
+- `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
+
+- `NOTIF-024` conformance test: a `Post` from inside a `Pending` subscriber returns before its snapshot is delivered (#1877).
+
+- `EXP-009` conformance test: a failing change subscriber does not stop the expansion command triggers (ADR-0275).
+
+- `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
+
+- `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
+
+- `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
+
 - `ForwardingVMBase` is exported from the root. It is the shared base of
   `ForwardingComponentVM` and `ForwardingCompositeVM`, and it defines their
   eleven construction, destruction, reconstruction and selection forwarders
   once (#2452). The base derives from `ComponentVMBase`, so both decorators
   stay in that chain, and their behavior does not change.
+
 - Root exports for the public types that the declarations use (#1888).
   `ContainerRollbackError` is now exported as a class (spec/06 §4.2, ADR-0218),
   so a caller can catch it with `instanceof`. `FieldValidator`, `ModelValidator`,
   `ModelEquals` and `AsyncTask` are exported as types. Before, the declarations
   named them but the root did not export them.
+
 - `HIER-045` conformance tests (ADR-0258, #1919). An eager `HierarchicalVM`
   skips a disposed child in `construct()` and `reconstruct()`, and the live
   sibling is constructed. TypeScript already behaved this way, so the test
   passes with no source change.
+
 - `find` has a type-guard overload (#1984). With a predicate of the form
   `(vm) => vm is T`, `find` returns `T | null`, so the caller reads the subclass
   members without an `as` cast. The boolean overload and the run-time result
   are unchanged.
+
 - `ARES-013` conformance tests (ADR-0228, #671). A discard-mode retry
   cancelled from a value-less `Error` restores that `Error`.
+
 - `AGG-008` conformance tests (ADR-0224, ADR-0226, #1324). A refused
   `construct()` or `reconstruct()` disposes the fresh candidate and keeps the
   owned candidate's status and parent. TypeScript already behaved this way.
+
 - `COL-072`, `FWD-006` and `CMDD-019` conformance tests (ADR-0220, ADR-0221,
   ADR-0222). `FWD-006` covers the #1352 fix below. TypeScript already met
   `COL-072` and `CMDD-019`: rxjs reports a failing collection subscriber and
   the mutation continues, and a disposed wrapper notifies its own subscribers
   once.
+
 - `DelayedTask`: a disposable helper that holds at most one delayed action on an
   injected scheduler. `schedule` replaces a pending action and restarts its
   delay, `cancel` stops it, `isPending` reports it, and disposal cancels it
   (ADR-0219, spec/11 §6.3, `DLY-001`..`DLY-005`, #670).
+
 - `COMP-053` conformance tests (ADR-0218, #1312). The selector receives the
   live membership. This flavor already behaved this way.
+
 - `COMP-040` tests now assert that the rollback error carries the original and
   the first compensation failure (ADR-0218, #1305). This flavor already
   behaved this way.
+
 - `COMP-048` and `GRP-016` conformance tests (ADR-0187, #1314). A container
   membership change during another open membership transaction fails at once
   and changes nothing. TypeScript already behaved this way.
+
 - `ModeledCrudCommandsOptions.currentChanged`, an optional observable
   (#1346, ADR-0049, spec/04 §4.2). The helper wires it as a trigger on the
   Update and Delete commands, so their `canExecuteChanged` fires when the
   selection changes. `dispose()` releases the trigger subscriptions. A helper
   built without the trigger behaves as before. Spec/06 §7 now lists all five
   flavors as accepting the trigger.
+
 - `ForwardingCompositeVM` extends `ComponentVMBase`, so `CompositeVM.add` and
   `GroupVM.add` accept it (#1272, ADR-0213). It shares the ownership identity
   of the wrapped composite: adding it removes the wrapped composite from its
   previous container, and selection and current flags reach the wrapped
   composite (`FWD-004`). The inherited `own()` and `ownMember()` register on
   the wrapped composite (`FWD-005`).
+
 - `ForwardingCompositeVM.wrappedBase` returns the wrapped composite. The
   existing `ForwardingComponentVM.wrappedBase` is now documented. The wrapped
   VM sends every hub message a decorator causes, and `@thekaveh/vmx-react`
   `useVm` uses this getter to re-render a component bound to a decorator
   (#1350).
+
 - `UTIL-004` conformance tests (#1435, ADR-0212). `walk`, the expanded walk
   and `find` report invalid children-factory output as a recoverable error,
   assign no parent and retry the factory on the next walk; `find` returns a
   match that it reaches before the failing node. TypeScript already behaved
   this way.
+
 - `DPROP-013`, `SRCH-009`, `CMD-021`, `COL-069` and `AGCH-011` conformance
   tests, and a stronger `HUB-007` test (ADR-0191, ADR-0192, #1304, #1310,
   #1311). A failing subscriber does not stop the delivery to the other
   subscribers or detach a subscription, and the subscribers of one
   `AggregateChangeStream` envelope receive it in subscription order.
   TypeScript already behaved this way.
+
 - `NOTIF-020` conformance tests (#1476, ADR-0197). A `pending` subscription
   made after hub disposal receives completion only. TypeScript already behaved
   this way.
+
 - `COMP-049` conformance tests (ADR-0190, #1351). A container whose disposal is
   requested during a change sends no hub message for it. TypeScript already
   behaved this way.
+
 - `COL-071` and `AGCH-012` conformance tests (ADR-0214). A duplicate
   `ObservableDictionary.add` already threw `Error` and changed nothing.
   TypeScript runs on one thread, so `AGCH-012` needs no code change.
+
 - `markSchedulerCancelled(scheduler)` (ADR-0200, #1481). A custom scheduler
   that cancels its queued work calls it before it unsubscribes, so VMx runs no
   hook and publishes no status for that work.
+
 - `COMP-050`, `COMP-051`, `COMP-052` and `LIFE-022` conformance tests
   (ADR-0188, ADR-0189).
+
 - `CMD-020`, `CMDD-018` and `FORM-043` conformance tests (ADR-0195,
   ADR-0196, #1327). TypeScript already behaved this way.
+
 - `COL-067` conformance tests (#1176, ADR-0177). An `ObservableDictionary`
   mutation changes the entries and `size` first. Then it updates each key view
   that changes, emits the dictionary events and sends the hub message. The
   order of the two key-view notifications is not specified. TypeScript already
   behaved this way.
+
 - `COL-066` conformance tests: a failing local collection subscriber does not
   suppress the hub `CollectionChangedMessage` (#1051, ADR-0171). TypeScript
   already behaved this way.
+
 - `TreeSelection<TVM>`, an opt-in helper that keeps one current node per
   `HierarchicalVM` tree (#667, ADR-0164, HIER-033..HIER-040). Construct it on
   a root node. It exposes `current`, `canSelect(node)`, `select(node)`,
@@ -114,11 +214,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   inside the tree. It never reads `children`, publishes nothing to a hub, and
   never changes a node. The owning VM forwards `currentChanged` to its own
   property notification.
+
 - `isTreeStructureChanged(message, { sender?, change? })`, a fourth raw-message
   predicate (#666, ADR-0163). It narrows to `TreeStructureChangedMessage` and
   works directly with `Array.filter` and RxJS `filter`. It classifies by shape
   as well as by class, so a tree message from a second copy of the package
   still matches.
+
 - `ComponentVMBase._transitionChildren(children, construct, after?)` is now
   supported API, and `ComponentVMBase.ownMember(member)` is new (#661,
   ADR-0162, LIFE-016..LIFE-020). A leaf VM calls `_transitionChildren` from its
@@ -130,24 +232,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   disposes, in registration order, before the VM publishes `Disposed`; the
   first member failure is thrown after the whole teardown. The container-only
   `joined` parameter moved to an internal method.
+
 - `ExpandableState.expandCommand`, `collapseCommand` and
   `toggleExpansionCommand` (#660, ADR-0159, EXP-006..008). Each command's
   predicate is the matching `can*` check, its task calls the verb, and its
   `canExecuteChanged` fires on every expansion change. The helper builds each
   command on first read and owns it: `dispose()` disposes the commands, which
   are then inert. An owner re-exports a command instead of building one.
+
 - `whenPropertyChanged` accepts an array of property names:
   `whenPropertyChanged(hub, chart, ["plot", "range"])` emits each message from
   `chart` whose property name is any of the names. It makes one hub
   subscription and emits each matching message once, in hub order. An empty
   array throws `RangeError`. A single string behaves as before (spec/03 §7.2,
   ADR-0160, #664).
+
 - The raw constructors default `hint` to `""`, as the builders do (spec/10
   §4): `ComponentVMBase`, `ComponentVMOf`, `ReadonlyComponentVMOf`,
   `CompositeVMBase`, `CompositeVM`, `CompositeVMOf`, `GroupVM`, and
   `AggregateVM1` to `AggregateVM6`. `ComponentVMOf` and `ReadonlyComponentVMOf`
   also default `modeledHinter` to a hinter that returns `""`. A subclass no
   longer passes `hint: ""` through `super(...)` (#663).
+
 - An opt-in reverse child order for container teardown (ADR-0161, #662).
   `GroupVM`, `CompositeVM` and `CompositeVMOf` builders gain
   `.destructOrder(order)`, and `GroupVM.create` and `CompositeVM.create` accept
@@ -157,7 +263,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   every child is still disposed before its container (LIFE-013). Covered by
   GRP-014 and COMP-046.
 
+- `AsyncResourceVMOptions<T>` takes an optional `initialValue` (spec 23 §3, ADR-0336, #2178, `ARES-018`, `ARES-019`). When the key is present, even with `undefined` or `null`, the resource starts in `Ready` with that value, calls no loader and publishes nothing. Presence decides, not the value. Under `cleanupValue` the seed is cleaned exactly once: when a reload discards it, when a newer success replaces it, when `reset()` releases it, or at disposal. A construction that throws does not clean it. Without the option, behavior is unchanged.
+
+- `@thekaveh/vmx/fixtures/*` exports the four spec fixtures, for example the command truth table that `adaptCommandTruthTableFixture` adapts (#1885).
+
 ### Changed
+
+- The conformance subpath uses a validator compiled at build time; `ajv` is no longer a runtime dependency (ADR-0349, #1720).
+
+- The bundle targets ES2022: class private fields are native, with no `WeakMap` helpers. Public class fields keep assignment semantics (`useDefineForClassFields: false`). The Node floor stays 20.5.0 (#1885).
+
+- Every index refusal of the collections and containers now reads `Index N out of range`. The six `ObservableList`, `ServicedObservableCollection` and `KeyedServicedObservableCollection` guards said `out of bounds`, and the two `move` guards said `Move index N out of range`. The error type stays `RangeError` (#1892).
+
+- `isPropertyChanged`, `isCollectionChanged` and `isConstructionStatusChanged` also match a message from a second copy of the package by its exact own fields; `whenPropertyChanged`, `propertyValueChangedMessagesFor`, the testing recorders and the DevTools classifier classify through them (ADR-0342, #1666).
+
+- Container membership checks use an identity index (#2503).
+
+- `clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` no longer raises a local `Reset`, publishes a hub `Reset` or dirties a batch (ADR-0292, #1781).
+
+- A `TokenPagedComposition` load whose page is empty no longer publishes a `Reset` collection event. It still publishes the `items`, `currentToken` and `hasMore` notifications and re-signals both commands (ADR-0287, spec/21 §6.2, `COL-078`, #2310).
+
+- `COMP-057`: a disposed composite or group refuses membership changes (ADR-0285, #1800).
+
+- Structural calls send the receiver's `TreeStructureChangedMessage` before the moved child's `Parent` message, so a change made by a `Parent` subscriber is published after the call's own structure message (ADR-0284, `HIER-049`, #1908). Counts and values are unchanged.
+
+- Document that the caller owns `TokenPagedComposition` items; the pager never disposes them (ADR-0273, `COL-077`). No behavior change.
 
 - The five built-in commands of `ComponentVMBase` (`selectCommand`, `deselectCommand`,
   `selectNextCommand`, `selectPreviousCommand` and `reconstructCommand`) are built on
@@ -253,11 +383,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   that passed before still passes. `$id` and `$schema-version` are unchanged,
   and `parseConsumerConformance` still rejects duplicate IDs.
 
-- `RelayCommand` and `RelayCommandOf<T>` delegate to one internal class
-  (#1887). A subclass that overrides `canExecute` or `raiseCanExecuteChanged`
-  no longer changes `execute` or the trigger wiring, because the public
-  methods call the shared core directly. A subclass that only adds members is
-  unaffected.
+- `CMD-021` disposal step and `NOTIF-023` conformance tests (#1847).
+
+- `DISP-015` conformance tests (#1839).
+
+- Disposing an `AsyncRelayCommand` now sends one `canExecuteChanged`
+  notification once the command is inert, so a bound control shows the disabled
+  state (spec/04 §10.2, ADR-0311, `CMD-025`, #1849).
+
+- `MessageHub.messages` returns one cached `Observable` instead of building a new one on every read, and a subscription no longer adds a second rxjs subscriber layer. Delivery order and subscriber isolation are unchanged (#2499).
 
 ### Deprecated
 
@@ -275,8 +409,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `_commitIsCurrent` and `_publishIsCurrent`, and they stop a child transition
   through `_beginDisposeCascade`. No public replacement exists, and removal is
   tracked with #690 (#1891).
+- `fromMany` is deprecated; use `fromSources` (ADR-0327, #1586). 4.0.0 removes it.
+- View-model constructors take the builder's option names: `model`,
+  `children`, `current` and `component1` to `component6` (ADR-0325, #1593). The
+  old keys `initialModel`, `childrenFactory`, `currentSelector` and `factory1`
+  to `factory6` stay as `@deprecated` constructor overloads, which 4.0.0
+  removes. The option types `ComponentVMOfInit`, `CompositeVMInit`,
+  `CompositeVMOfInit`, `GroupVMInit` and `AggregateVMInit` are exported (#2559).
 
 ### Fixed
+
+- The README states the `Observable<unknown>` return of `propertyValueChangedMessagesFor`.
+
+- A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`). A null projected child fails with the null-child error.
+
+- A confirmed modeled-CRUD Update or Delete runs only on the item current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
+
+- A modeled leaf's setter prepares the hint, commits `Model` and `ModeledHint` together, then notifies. A failing hinter changes nothing, and a nested assignment supersedes the outer hint notification and callback (ADR-0282, `CVM-013`, #1879).
+
+- Batch attachment: a structural root that gains a parent hands its parked items to the new structural root, and a resent parked instance is reported once (ADR-0281, `HIER-047`, `HIER-048`, #1880).
 
 - `walk`, `walkExpanded` and `find` close the child iterators they still hold when
   they stop early (a `find` match, a broken-off `for...of`) or when a child
@@ -672,11 +823,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   If a `keys2` subscriber changes the entries, `keys1` then lists only the keys
   that the entries use.
 
-- The locked ESLint dependency graph now uses `minimatch` 11.0.10 through an
-  `overrides` entry. This removes the glob-pattern denial-of-service advisories
-  GHSA-g3hv-75wg-m249 and GHSA-cf2h-pxjq-68xw (#2413). ESLint and
-  typescript-eslint still declare `minimatch` `^10`, and no 10.x release has the
-  fix.
+- The locked development dependency graph uses `minimatch` 11.0.10, which removes the
+  glob-pattern denial-of-service advisories GHSA-g3hv-75wg-m249 and
+  GHSA-cf2h-pxjq-68xw (#2413). ESLint 10.15.0 and typescript-eslint 8.73.0
+  declare `minimatch` `^11`, so no `overrides` entry is needed (#1389).
 
 - `CompositeVM` and `GroupVM` `add`, `insert` and `setAt` throw
   `Error("child must not be null")` for a `null` or `undefined` child and
@@ -871,6 +1021,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a `TypeError` from `own()`. The error message, which container membership
   also uses, now names both uses.
 
+- A nested structural call during a `GroupVM` or `CompositeVM` publication is
+  refused. Every structural mutator (`add`, `insert`, index replacement, `remove`,
+  `removeAt`, `clear`, `move`) holds the membership transaction through its
+  publication, and a call on the same container from a `collectionChanged`
+  subscriber fails with "Container membership transaction is already in progress"
+  before it changes anything. Before, the group's `remove`, `removeAt`, `clear` and
+  `move`, and the composite's `move`, let the nested change through, so the hub
+  received it ahead of the outer change. A batch's `Reset` is raised under the
+  transaction too, and waits for an open transaction to end (ADR-0264, ADR-0266,
+  #1915, `GRP-018`, `COMP-055`).
+
 ### Documentation
 
 - The Vue recipe's `useVm` notifies watchers once per hub message. Before, a
@@ -1031,7 +1192,7 @@ this package contains every change listed below for them.
   `hub` inputs. Both run in the integration-recipes fixture against pinned
   `svelte` 5.57.1 (#343).
 
-## [3.24.0] — 2026-07-25
+## [3.24.0] — source version of 2026-07-25, not tagged
 
 ### Added
 
@@ -1064,7 +1225,7 @@ this package contains every change listed below for them.
 - The locked ESLint dependency graph now uses `brace-expansion` 5.0.8, removing
   the unbounded-expansion denial-of-service advisory.
 
-## [3.23.1] — 2026-07-23
+## [3.23.1] — source version of 2026-07-23, not tagged
 
 ### Changed
 
@@ -1141,7 +1302,7 @@ this package contains every change listed below for them.
   both key axes, so differently typed primitives and distinct object or symbol
   identities cannot collide through string coercion (COL-010, ADR-0111).
 
-## [3.23.0] — 2026-07-14
+## [3.23.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 
@@ -1151,7 +1312,7 @@ Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
   rethrowing the first failure, so one faulty child or subclass hook cannot
   strand siblings, commands, resources, or streams (LIFE-013, ADR-0108).
 
-## [3.22.0] — 2026-07-14
+## [3.22.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 
@@ -1175,7 +1336,7 @@ Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 - `NotificationHub` serializes reentrant pending snapshots in mutation order
   and gives late subscribers one current snapshot without queued history.
 
-## [3.21.1] — 2026-07-14
+## [3.21.1] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 
@@ -1188,7 +1349,7 @@ Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 - `ForwardingCompositeVM` delegates hub, parent selection, snapshots,
   membership subscriptions, and moves in addition to the existing surface.
 
-## [3.21.0] — 2026-07-12
+## [3.21.0] — source version of 2026-07-12, not tagged
 
 Continues to implement `spec-v3.20.0` with 391/391 library conformance IDs.
 
@@ -1209,7 +1370,7 @@ Continues to implement `spec-v3.20.0` with 391/391 library conformance IDs.
   it supports a one-time token bootstrap followed by npm trusted publishing,
   public-registry polling, provenance verification, and GitHub release notes.
 
-## [3.20.0] — 2026-07-12
+## [3.20.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.20.0` and keeps TypeScript at full library parity: 391/391
 conformance IDs covered.
@@ -1226,7 +1387,7 @@ conformance IDs covered.
   keeps the accepted value visible, and acquisition-based cleanup releases
   discarded, replaced, stale, and terminal values exactly once.
 
-## [3.19.0] — 2026-07-12
+## [3.19.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.19.0` and keeps TypeScript at full library parity: 380/380
 conformance IDs covered.
@@ -1243,7 +1404,7 @@ conformance IDs covered.
   cancel only the helper-owned subscription on disposal. The VMX-093
   snapshot-only warning is removed.
 
-## [3.18.0] — 2026-07-12
+## [3.18.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.18.0` and keeps TypeScript at full library parity: 373/373
 conformance IDs covered.
@@ -1264,7 +1425,7 @@ conformance IDs covered.
   batches coalesce aggregate output, and idempotent disposal detaches only
   aggregate-owned subscriptions without owning source items.
 
-## [3.17.0] — 2026-07-12
+## [3.17.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.17.0` and keeps TypeScript at full library parity: 363/363
 conformance IDs covered.
@@ -1282,7 +1443,7 @@ conformance IDs covered.
 - Key lookup and present-key upsert use the captured-key index; item lifecycle
   remains caller-owned and external transactions still defer only hub delivery.
 
-## [3.16.0] — 2026-07-12
+## [3.16.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.16.0` and keeps TypeScript at full library parity: 354/354
 conformance IDs covered.
@@ -1302,7 +1463,7 @@ conformance IDs covered.
 - Empty clear, empty-to-empty replacement, and same-index move no-ops are
   notification-free; serviced mutations never acquire item lifecycle ownership.
 
-## [3.15.0] — 2026-07-11
+## [3.15.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.15.0` and keeps TypeScript at full library parity: 346/346
 conformance IDs covered.
@@ -1315,7 +1476,7 @@ conformance IDs covered.
   handle. Re-entrant ordering, batching, disposal, and subscriber failure
   behavior follow the existing hub contract (`SUBV-001..004`, ADR-0095).
 
-## [3.14.0] — 2026-07-11
+## [3.14.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.14.0` and keeps TypeScript at full library parity: 342/342
 conformance IDs covered.
@@ -1331,7 +1492,7 @@ conformance IDs covered.
   compose with `Array.filter`, RxJS `filter`, and the existing higher-level
   message helpers without changing message semantics (ADR-0094).
 
-## [3.13.0] — 2026-07-11
+## [3.13.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.13.0` and keeps TypeScript at full library parity: 342/342
 conformance IDs covered.
@@ -1343,7 +1504,7 @@ conformance IDs covered.
   hinter, and callback work, and emits one ordinary `"model"` hub/local pair
   (`CVM-010`, ADR-0093).
 
-## [3.12.0] — 2026-07-11
+## [3.12.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.12.0` and keeps TypeScript at full library parity: 341/341
 conformance IDs covered.
@@ -1358,7 +1519,7 @@ conformance IDs covered.
   distinct equality-equal candidate is retained silently instead of replacing
   the live model and rerunning validators.
 
-## [3.11.0] — 2026-07-11
+## [3.11.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.11.0` and keeps TypeScript at full library parity: 340/340
 conformance IDs covered.
@@ -1369,7 +1530,7 @@ conformance IDs covered.
   retained-state, hinting, validation, command-state, callback, or notification
   work after disposal (`DISP-014`, ADR-0091).
 
-## [3.10.0] — 2026-07-10
+## [3.10.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.10.0` and keeps TypeScript at full library parity: 339/339
 conformance IDs covered.
@@ -1380,7 +1541,7 @@ conformance IDs covered.
 - `ComponentVMBase.own(...)` registers functions, disposables, or subscriptions
   for exactly-once LIFO terminal cleanup (`DISP-007..013`).
 
-## [3.9.0] — 2026-07-10
+## [3.9.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.9.0` and keeps TypeScript at full library parity: 332/332
 conformance IDs covered.
@@ -1390,7 +1551,7 @@ conformance IDs covered.
 - `ObservableList.replaceAll(...)` snapshots iterable input and emits one Reset
   plus cardinality-dependent `Count` (`COL-040..047`).
 
-## [3.8.0] — 2026-07-10
+## [3.8.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.8.0` and keeps TypeScript at full library parity: 324/324
 conformance IDs covered.
@@ -1401,7 +1562,7 @@ conformance IDs covered.
   non-replacing deduplication, park/reject orphan policy, structured rejection
   results, and root-owned disposal cleanup (`HIER-023..030`).
 
-## [3.7.0] — 2026-07-10
+## [3.7.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.7.0` and keeps TypeScript at full library parity: 316/316
 conformance IDs covered.
@@ -1412,7 +1573,7 @@ conformance IDs covered.
   including independent snapshots, revalidation, deterministic race semantics,
   and existing approval error routing (`FORM-024..029`).
 
-## [3.6.0] — 2026-07-10
+## [3.6.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.6.0` and keeps TypeScript at full library parity: 310/310
 conformance IDs covered.
@@ -1431,7 +1592,7 @@ conformance IDs covered.
   `snapshotter`/`equals` escape hatch. Custom snapshotter errors remain
   unchanged (#102).
 
-## [3.5.0] — 2026-07-10
+## [3.5.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.5.0` and keeps TypeScript at full library parity: 304/304
 conformance IDs covered.
@@ -1445,7 +1606,7 @@ conformance IDs covered.
 - The React collection adapter now accepts both groups and composites without
   casts.
 
-## [3.4.0] — 2026-07-10
+## [3.4.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.4.0` and keeps TypeScript at full library parity: 296/296
 conformance IDs covered.
@@ -1458,7 +1619,7 @@ conformance IDs covered.
 - A public disposal-surface inventory documenting completion, owned teardown,
   post-dispose behavior, and second-call behavior.
 
-## [3.3.0] — 2026-07-10
+## [3.3.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.3.0` and keeps TypeScript at full library parity: 290/290
 conformance IDs covered.
@@ -1475,7 +1636,7 @@ conformance IDs covered.
   Showcase setters now use the shared helper after equality checks and
   assignment.
 
-## [3.2.0] — 2026-07-10
+## [3.2.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.2.0` and keeps TypeScript at full library parity: 287/287
 conformance IDs covered.
@@ -1492,7 +1653,7 @@ conformance IDs covered.
 - `NullMessageHub` executes transaction callbacks while continuing to publish
   nothing.
 
-## [3.1.0] — 2026-07-01
+## [3.1.0] — source version of 2026-07-01, not tagged
 
 Implements `spec-v3.1.0` and keeps TypeScript at full library parity: 281/281
 conformance IDs covered.
@@ -1523,7 +1684,7 @@ conformance IDs covered.
 - Removed the ineffective `MessageHub` subscriber-error diagnostic constructor
   hook; RxJS reports subscriber throws through `config.onUnhandledError`.
 
-## [3.0.0] — 2026-06-28
+## [3.0.0] — source version of 2026-06-28, not tagged
 
 The **v3 framework overhaul** — a breaking release that hardens the
 lifecycle/dispose concurrency path and reconciles the public surface across
@@ -1598,7 +1759,7 @@ composite builders, plus four ADRs capturing absorption-audit decisions.
 - ADR-0041 — Single disposable lifecycle, no two-tier bags (teaching).
 - ADR-0042 — `CompositeVMBuilder.current` + `onCurrentChanged` (behavior change).
 
-## [2.5.0] — 2026-06-10
+## [2.5.0] — source version of 2026-06-10, not tagged
 
 Implements `spec-v2.5.0` (ADR-0037).
 
@@ -1904,7 +2065,7 @@ opt-in notifications sub-package, and a localization hook.
   to match the ADR-0006 idiom mapping (`from_sources` in Python).
   Update imports.
 
-## [1.2.0] — 2026-05-23
+## [1.2.0] — source version of 2026-05-23, not tagged
 
 ### Added
 
@@ -1926,7 +2087,7 @@ opt-in notifications sub-package, and a localization hook.
 - Module docstring on `version.ts` documenting the manual-sync contract that
   the new `check-version-sync.mjs` enforces.
 
-## [1.1.0] — 2026-05-23
+## [1.1.0] — source version of 2026-05-23, not tagged
 
 Initial release. Implements all 75 conformance IDs from spec v1.1.0 with full
 parity against the C# and Python flavors.

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-10-17
-- **Spec version:** 3.29.0
+- **Spec version:** 3.30.0
 - **Related:** [ADR-0006](0006-idiomatic-api-per-language.md) (idiomatic API per
   language), [ADR-0027](0027-fluent-command-extensions.md) (fluent command
   extensions), [ADR-0121](0121-current-five-flavor-contract-clarifications.md)

@@ -8,6 +8,7 @@
 //
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class CurrentSelectorLiveMembershipTests: XCTestCase {
@@ -22,7 +23,7 @@ final class CurrentSelectorLiveMembershipTests: XCTestCase {
     /// COMP-053 — the selector receives the live membership: a child added
     /// while the composite is `Constructing` is in its input, and the
     /// selector can pick it.
-    func testCOMP053SelectorReceivesLiveMembership() throws {
+    func testComp053SelectorReceivesLiveMembership() throws {
         let hub = MessageHub()
         let dispatcher = ManualDispatcher()
         let a = try ComponentVM.builder()

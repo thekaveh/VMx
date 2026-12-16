@@ -12,6 +12,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class DictionaryKeyViewsReadOnlyTests: XCTestCase {
@@ -29,7 +30,7 @@ final class DictionaryKeyViewsReadOnlyTests: XCTestCase {
     /// type. Swift cannot check at run time that a member is absent, so the
     /// evidence for "no mutator or batch member" is the declaration of
     /// `ReadOnlyObservableList`.
-    func testCOL070KeyViewsAreReadOnlyObservableLists() {
+    func testCol070KeyViewsAreReadOnlyObservableLists() {
         let sut = ObservableDictionary<String, Int, String>()
         sut.set("a", 1, "x")
         sut.set("b", 2, "y")
@@ -66,11 +67,13 @@ final class DictionaryKeyViewsReadOnlyTests: XCTestCase {
         sut.delete("a", 1)
         sut.clear()
 
-        XCTAssertEqual(events, [
-            "add:a:0", "prop:Count",
-            "add:b:1", "prop:Count",
-            "remove:a:0", "prop:Count",
-            "reset", "prop:Count",
-        ])
+        XCTAssertEqual(
+            events,
+            [
+                "add:a:0", "prop:Count",
+                "add:b:1", "prop:Count",
+                "remove:a:0", "prop:Count",
+                "reset", "prop:Count",
+            ])
     }
 }

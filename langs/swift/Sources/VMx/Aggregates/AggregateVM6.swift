@@ -36,9 +36,12 @@ open class AggregateVM6<
         factory5: @escaping () -> C5,
         factory6: @escaping () -> C6
     ) {
-        self.factory1 = factory1; self.factory2 = factory2
-        self.factory3 = factory3; self.factory4 = factory4
-        self.factory5 = factory5; self.factory6 = factory6
+        self.factory1 = factory1
+        self.factory2 = factory2
+        self.factory3 = factory3
+        self.factory4 = factory4
+        self.factory5 = factory5
+        self.factory6 = factory6
         super.init(name: name, hint: hint, hub: hub, dispatcher: dispatcher)
         aggregateParent = AggregateParent(owner: self) { [unowned self] in
             self.childComponents
@@ -49,27 +52,39 @@ open class AggregateVM6<
 
     open override func _onConstruct() throws {
         try aggregateParent.withTransaction {
-        try super._onConstruct()
-        let c1 = factory1(); let c2 = factory2(); let c3 = factory3()
-        let c4 = factory4(); let c5 = factory5(); let c6 = factory6()
-        let previous: [ComponentVMBase?] = [
-            component1, component2, component3, component4, component5, component6
-        ]
-        guard try replaceAggregateSlots(
-            parent: aggregateParent, previous: previous,
-            next: [c1, c2, c3, c4, c5, c6], assign: {
-            component1 = c1; component2 = c2; component3 = c3
-            component4 = c4; component5 = c5; component6 = c6
-        }) else { return }
-        _notifyPropertyChanged("component1")
-        _notifyPropertyChanged("component2")
-        _notifyPropertyChanged("component3")
-        _notifyPropertyChanged("component4")
-        _notifyPropertyChanged("component5")
-        _notifyPropertyChanged("component6")
+            try super._onConstruct()
+            let c1 = factory1()
+            let c2 = factory2()
+            let c3 = factory3()
+            let c4 = factory4()
+            let c5 = factory5()
+            let c6 = factory6()
+            let previous: [ComponentVMBase?] = [
+                component1, component2, component3, component4, component5, component6,
+            ]
+            guard
+                try replaceAggregateSlots(
+                    parent: aggregateParent, previous: previous,
+                    next: [c1, c2, c3, c4, c5, c6],
+                    assign: {
+                        component1 = c1
+                        component2 = c2
+                        component3 = c3
+                        component4 = c4
+                        component5 = c5
+                        component6 = c6
+                    })
+            else { return }
+            _notifyPropertyChanged("component1")
+            _notifyPropertyChanged("component2")
+            _notifyPropertyChanged("component3")
+            _notifyPropertyChanged("component4")
+            _notifyPropertyChanged("component5")
+            _notifyPropertyChanged("component6")
 
-        // Background components defer Constructed until each is (spec/02 §6).
-        try _transitionContainerChildren([c1, c2, c3, c4, c5, c6] as [ComponentVMBase], construct: true)
+            // Background components defer Constructed until each is (spec/02 §6).
+            try _transitionContainerChildren(
+                [c1, c2, c3, c4, c5, c6] as [ComponentVMBase], construct: true)
         }
     }
 
@@ -93,5 +108,20 @@ open class AggregateVM6<
 
     public static func builder() -> AggregateVM6Builder<C1, C2, C3, C4, C5, C6> {
         AggregateVM6Builder<C1, C2, C3, C4, C5, C6>()
+    }
+}
+
+// MARK: - _TreeContainer (nil slots skipped, UTIL-002)
+
+extension AggregateVM6: _TreeContainer {
+    var childComponents: [ComponentVMBase] {
+        var out: [ComponentVMBase] = []
+        if let c = component1 { out.append(c) }
+        if let c = component2 { out.append(c) }
+        if let c = component3 { out.append(c) }
+        if let c = component4 { out.append(c) }
+        if let c = component5 { out.append(c) }
+        if let c = component6 { out.append(c) }
+        return out
     }
 }

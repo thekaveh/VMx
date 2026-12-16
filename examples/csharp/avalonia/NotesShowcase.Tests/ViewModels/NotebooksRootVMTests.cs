@@ -180,7 +180,7 @@ public sealed class NotebooksRootVMTests
     {
         // Regression: Roots is a computed snapshot; without this raise an
         // already-bound TreeView stays empty forever (the App binds the
-        // window BEFORE ConstructAsync completes).
+        // window BEFORE ConstructAndLoadAsync completes).
         var repo = new InMemoryNoteRepository(SeedData.Build());
         var vm = BuildVM(repo);
         vm.Construct();

@@ -35,6 +35,7 @@ from urllib.parse import unquote, urlsplit
 from zipfile import BadZipFile, ZipFile
 
 REPO_URL = "https://github.com/thekaveh/VMx"
+SITE_URL = "https://thekaveh.github.io/VMx/"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FRAMEWORKS = {"net8.0", ".NETStandard2.0"}
 _CORE_PROPERTIES = re.compile(
@@ -618,7 +619,7 @@ def _validate_nuspec(
     required = {
         "id": package_id,
         "version": version,
-        "projectUrl": REPO_URL,
+        "projectUrl": SITE_URL,
     }
     if symbols:
         package_type = metadata.find("{*}packageTypes/{*}packageType")

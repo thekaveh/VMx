@@ -82,8 +82,6 @@ export class NoteFormVM extends ComponentVMBase {
   #tagDraft = "";
   #tagCatalog: readonly string[] = [];
   #tagSuggestions: readonly string[] = [];
-  /** Inner approvals admitted so far; see `#approveFormAsync`. */
-  #admissions = 0;
   /**
    * Save order (#1379): the note id and number of the save each form runs,
    * and the save-order state of each note id with a save running. A
@@ -121,6 +119,8 @@ export class NoteFormVM extends ComponentVMBase {
     this.#repo = opts.repository;
     this.#notificationHub = opts.notificationHub ?? null;
     declareCapabilities(this, "IReconstructable");
+    this.own(this.#editorMode);
+    this.own(() => this.#onSaved.complete());
     this.#tagSearch = new SearchableState<string>({
       items: () => this.#tagCatalog,
       predicate: (tag, term) => {
@@ -134,6 +134,7 @@ export class NoteFormVM extends ComponentVMBase {
       debounceMs: 0,
       scheduler: opts.dispatcher.foreground,
     });
+    this.own(this.#tagSearch);
 
     // Stable deny delegate: the inner FormVM's
     // denyCommand publishes with sender = FormVM, which useVm's sender
@@ -170,6 +171,12 @@ export class NoteFormVM extends ComponentVMBase {
       .task(() => this.#editorMode.setActiveKey("preview"))
       .triggers(this.#editorMode.activeChanged)
       .build();
+    this.own(this.#denyCommand);
+    this.own(this.#approveCommand);
+    this.own(this.#addTagCommand);
+    this.own(this.#removeTagCommand);
+    this.own(this.#showEditModeCommand);
+    this.own(this.#showPreviewModeCommand);
     this.#editorModeSub = this.#editorMode.activeChanged.subscribe(() => {
       this._notifyPropertyChanged("editorMode");
       this._notifyPropertyChanged("isPreviewMode");
@@ -177,10 +184,12 @@ export class NoteFormVM extends ComponentVMBase {
       this._notifyPropertyChanged("showEditModeCommand");
       this._notifyPropertyChanged("showPreviewModeCommand");
     });
+    this.own(this.#editorModeSub);
     this.#tagSearchSub = this.#tagSearch.filtered.subscribe((suggestions) => {
       this.#tagSuggestions = suggestions;
       this.#emitTagSuggestionChanges();
     });
+    this.own(this.#tagSearchSub);
   }
 
   get type(): ViewModelType {
@@ -375,7 +384,7 @@ export class NoteFormVM extends ComponentVMBase {
     this.#settling.set(form, (this.#settling.get(form) ?? 0) + 1);
     let saved: boolean;
     try {
-      saved = await this.#approveFormAsync(form);
+      saved = await form.tryApproveAsync();
     } finally {
       const pending = (this.#settling.get(form) ?? 1) - 1;
       if (pending > 0) {
@@ -426,31 +435,6 @@ export class NoteFormVM extends ComponentVMBase {
     }
   }
 
-  /**
-   * Runs one inner approval and resolves `true` only when it saved. FormVM
-   * admits one approval at a time (spec 20 §5.3): a call made while a save is
-   * pending is refused and resolves without persisting or emitting
-   * `onApproved`. A call saved when the form admitted it (admission runs
-   * `#persistAsync` before `form.approveAsync()` returns) and then published
-   * its approval. Both checks are needed: `await` always yields, so a refused
-   * call can resume after the pending save has published.
-   */
-  async #approveFormAsync(form: FormVM<NoteModel>): Promise<boolean> {
-    let approved = false;
-    const subscription = form.onApproved.subscribe(() => {
-      approved = true;
-    });
-    try {
-      const admissions = this.#admissions;
-      const approving = form.approveAsync();
-      const admitted = this.#admissions !== admissions;
-      await approving;
-      return admitted && approved;
-    } finally {
-      subscription.unsubscribe();
-    }
-  }
-
   /** Disposes the bound form unless an approval on it is still in flight. */
   #retireForm(): void {
     const form = this.#form;
@@ -458,8 +442,6 @@ export class NoteFormVM extends ComponentVMBase {
   }
 
   async #persistAsync(form: FormVM<NoteModel>, note: NoteModel): Promise<void> {
-    // The form calls its persister only for an admitted approval.
-    this.#admissions += 1;
     const save = this.#beginSave(form, note.id);
     try {
       await this.#repo.saveNote(note);
@@ -596,20 +578,11 @@ export class NoteFormVM extends ComponentVMBase {
   }
 
   protected override _onDispose(): void {
+    // kept in the hook: the form is replaced after creation (by each new draft), and
+    // the settling forms are added and removed after creation, so the hook releases them.
     this.#form?.dispose();
     for (const form of this.#settling.keys()) form.dispose();
     this.#settling.clear();
-    this.#approveCommand.dispose();
-    this.#addTagCommand.dispose();
-    this.#removeTagCommand.dispose();
-    this.#denyCommand.dispose();
-    this.#showEditModeCommand.dispose();
-    this.#showPreviewModeCommand.dispose();
-    this.#editorModeSub.unsubscribe();
-    this.#editorMode.dispose();
-    this.#tagSearchSub.unsubscribe();
-    this.#tagSearch.dispose();
-    this.#onSaved.complete();
     super._onDispose();
   }
 

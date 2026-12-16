@@ -1,3 +1,4 @@
+import Combine
 //
 // NoteVM — leaf view-model for a single note.
 //
@@ -12,7 +13,6 @@
 // `_notifyPropertyChanged` are `public` on the base class.
 //
 import Foundation
-import Combine
 import VMx
 
 /// Leaf view-model for a single note.
@@ -23,8 +23,9 @@ import VMx
 /// `confirmDelete` delegate is wired, `deleteCommand` is wrapped in a
 /// `ConfirmationDecoratorCommand`.
 public final class NoteVM: ComponentVMBase,
-                            Selectable, Deselectable,
-                            Closable, Deletable, Savable {
+    Selectable, Deselectable,
+    Closable, Deletable, Savable
+{
     // `Deletable` and `Savable` have `associatedtype Item`; Swift resolves
     // `Item = NoteVM` from the method signatures below.
     //
@@ -136,10 +137,11 @@ public final class NoteVM: ComponentVMBase,
         guard let deletedTitle else { return }
         try await _onDelete?(item)
         if let notificationHub = _notificationHub {
-            publishNotification(VMx.Notification(
-                type: .notification,
-                message: "Note deleted: \u{201C}\(deletedTitle)\u{201D}"
-            ), to: notificationHub)
+            notificationHub.postWithoutWaiting(
+                VMx.Notification(
+                    type: .notification,
+                    message: "Note deleted: \u{201C}\(deletedTitle)\u{201D}"
+                ))
         }
     }
 
@@ -154,17 +156,19 @@ public final class NoteVM: ComponentVMBase,
 
     // ── Init ───────────────────────────────────────────────────────────────
 
-    private init(
+    /// Creates a note view-model. `name`, `model`, `hub` and `dispatcher` are
+    /// required (ADR-0326).
+    public init(
         name: String,
-        hint: String,
+        hint: String = "",
         model: NoteModel,
         hub: MessageHubProtocol,
         dispatcher: Dispatcher,
-        onClose: (() -> Void)?,
-        onDelete: ((NoteVM) async throws -> Void)?,
-        onSave: ((NoteVM) async throws -> Void)?,
-        confirmDelete: (() async throws -> Bool)?,
-        notificationHub: NotificationHubProtocol?
+        onClose: (() -> Void)? = nil,
+        onDelete: ((NoteVM) async throws -> Void)? = nil,
+        onSave: ((NoteVM) async throws -> Void)? = nil,
+        confirmDelete: (() async throws -> Bool)? = nil,
+        notificationHub: NotificationHubProtocol? = nil
     ) {
         _model = model
         _onClose = onClose
@@ -218,132 +222,21 @@ public final class NoteVM: ComponentVMBase,
             })
             .build()
 
+        // The inner command is registered once. ConfirmationDecoratorCommand.dispose()
+        // does not cascade to its inner command, so the decorator is registered on
+        // its own only when a confirm delegate wraps it.
+        own { [innerDelete] in innerDelete.dispose() }
+        own { [closeCommand] in closeCommand.dispose() }
+        own { [saveCommand] in saveCommand.dispose() }
+
         if let confirmDelegate = confirmDelete {
-            deleteCommand = ConfirmationDecoratorCommand(innerDelete, confirm: confirmDelegate)
+            let decorator = ConfirmationDecoratorCommand(innerDelete, confirm: confirmDelegate)
+            deleteCommand = decorator
+            own { [decorator] in decorator.dispose() }
         } else {
             deleteCommand = innerDelete
         }
     }
 
     // ── Dispose ────────────────────────────────────────────────────────────
-
-    override public func _onDispose() {
-        closeCommand.dispose()
-        saveCommand.dispose()
-        // Dispose the decorator (if any) AND the inner command independently —
-        // ConfirmationDecoratorCommand.dispose() does not cascade to its inner
-        // command, so both must be disposed when confirm is wired.
-        // Idempotent when deleteCommand IS innerDelete (RelayCommand.dispose is guarded).
-        (deleteCommand as? ConfirmationDecoratorCommand)?.dispose()
-        _innerDeleteCommand.dispose()
-        super._onDispose()
-    }
-
-    // ── Builder ────────────────────────────────────────────────────────────
-
-    /// Returns a new empty builder for `NoteVM`.
-    public static func builder() -> NoteVMBuilder {
-        NoteVMBuilder()
-    }
-
-    /// Immutable fluent builder for `NoteVM` (spec ch. 10).
-    ///
-    /// Required fields: `name(_:)`, `model(_:)`, `services(hub:dispatcher:)`.
-    /// Optional fields: `onClose`, `onDelete`, `onSave`, `confirmDelete`,
-    /// `notificationHub`.
-    public struct NoteVMBuilder {
-        private var _name: String?
-        private var _hint: String = ""
-        private var _model: NoteModel?
-        private var _hub: MessageHubProtocol?
-        private var _dispatcher: Dispatcher?
-        private var _onClose: (() -> Void)?
-        private var _onDelete: ((NoteVM) async throws -> Void)?
-        private var _onSave: ((NoteVM) async throws -> Void)?
-        private var _confirmDelete: (() async throws -> Bool)?
-        private var _notificationHub: NotificationHubProtocol?
-
-        fileprivate init() {}
-
-        /// Sets the required VM name.
-        public func name(_ value: String) -> NoteVMBuilder {
-            var copy = self; copy._name = value; return copy
-        }
-
-        /// Sets the optional hint.
-        public func hint(_ value: String) -> NoteVMBuilder {
-            var copy = self; copy._hint = value; return copy
-        }
-
-        /// Sets the required note model.
-        public func model(_ value: NoteModel) -> NoteVMBuilder {
-            var copy = self; copy._model = value; return copy
-        }
-
-        /// Sets the required services (hub + dispatcher).
-        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher) -> NoteVMBuilder {
-            var copy = self
-            copy._hub = hub
-            copy._dispatcher = dispatcher
-            return copy
-        }
-
-        /// Sets the optional close callback (e.g. `NotesViewVM.current = nil`).
-        public func onClose(_ handler: @escaping () -> Void) -> NoteVMBuilder {
-            var copy = self; copy._onClose = handler; return copy
-        }
-
-        /// Sets the optional delete callback (route to repo).
-        public func onDelete(_ handler: @escaping (NoteVM) async throws -> Void) -> NoteVMBuilder {
-            var copy = self; copy._onDelete = handler; return copy
-        }
-
-        /// Sets the optional save callback (route to repo).
-        public func onSave(_ handler: @escaping (NoteVM) async throws -> Void) -> NoteVMBuilder {
-            var copy = self; copy._onSave = handler; return copy
-        }
-
-        /// Sets the optional confirm-delete delegate.
-        /// When set, `deleteCommand` is wrapped in a `ConfirmationDecoratorCommand`
-        /// that awaits this delegate before invoking the inner delete.
-        public func confirmDelete(_ confirm: @escaping () async throws -> Bool) -> NoteVMBuilder {
-            var copy = self; copy._confirmDelete = confirm; return copy
-        }
-
-        /// Sets the optional notification hub. When set, a successful delete
-        /// publishes a "Note deleted: …" notification.
-        public func notificationHub(_ hub: NotificationHubProtocol) -> NoteVMBuilder {
-            var copy = self; copy._notificationHub = hub; return copy
-        }
-
-        /// Validates required fields and constructs a `NoteVM`.
-        ///
-        /// - Throws: `BuilderValidationError` if `name`, `model`, or `services` are missing.
-        public func build() throws -> NoteVM {
-            guard let name = _name else {
-                throw BuilderValidationError(missingField: "name")
-            }
-            guard let model = _model else {
-                throw BuilderValidationError(missingField: "model")
-            }
-            guard let hub = _hub else {
-                throw BuilderValidationError(missingField: "hub")
-            }
-            guard let dispatcher = _dispatcher else {
-                throw BuilderValidationError(missingField: "dispatcher")
-            }
-            return NoteVM(
-                name: name,
-                hint: _hint,
-                model: model,
-                hub: hub,
-                dispatcher: dispatcher,
-                onClose: _onClose,
-                onDelete: _onDelete,
-                onSave: _onSave,
-                confirmDelete: _confirmDelete,
-                notificationHub: _notificationHub
-            )
-        }
-    }
 }

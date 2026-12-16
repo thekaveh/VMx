@@ -1,4 +1,5 @@
 // FORM-031..FORM-034 conformance tests — FormVM single-flight approval admission.
+// FORM-051 and FORM-052 (IsApproving and TryApproveAsync) are at the end of this file.
 // See spec/20-form-vm.md §5.3 and ADR-0143.
 //
 // Every persister here blocks on a gate the test releases, so each in-flight
@@ -666,4 +667,160 @@ describe("FORM-034", () => {
     },
     2_000,
   );
+});
+
+// ---------------------------------------------------------------------------
+// FORM-051
+// ---------------------------------------------------------------------------
+
+describe("FORM-051", () => {
+  it("is true from admission until settlement, announced by CanExecuteChanged, and false after dispose", async () => {
+    const persist = gatedPersister();
+    const form = new FormVM<Model>({ initial: m("initial"), persister: persist.persister });
+    const signals = record(form);
+    form.setModel(m("first"));
+    expect(form.isApproving).toBe(false);
+
+    // The value of isApproving at each CanExecuteChanged notification.
+    const readAtNotice: boolean[] = [];
+    form.approveCommand.canExecuteChanged.subscribe(() => {
+      readAtNotice.push(form.isApproving);
+    });
+
+    const first = form.approveAsync();
+    expect(persist.calls).toEqual([m("first")]);
+    expect(form.isApproving).toBe(true);
+    expect(readAtNotice).toEqual([true]);
+
+    persist.succeed(0);
+    await first;
+    expect(form.isApproving).toBe(false);
+    expect(readAtNotice).toEqual([true, false]);
+    expect(signals.approved).toEqual([m("first")]);
+
+    // Disposal during an approval ends the in-flight state.
+    form.setModel(m("second"));
+    const second = form.approveAsync();
+    expect(form.isApproving).toBe(true);
+    form.dispose();
+    expect(form.isApproving).toBe(false);
+    persist.succeed(1);
+    await second;
+    expect(form.isApproving).toBe(false);
+    expect(signals.approved).toEqual([m("first")]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// FORM-052
+// ---------------------------------------------------------------------------
+
+describe("FORM-052", () => {
+  it("resolves true, and onApproved delivers the model, when this call's save commits", async () => {
+    const persist = gatedPersister();
+    const form = new FormVM<Model>({ initial: m("initial"), persister: persist.persister });
+    const signals = record(form);
+    form.setModel(m("first"));
+
+    const saved = form.tryApproveAsync();
+    persist.succeed(0);
+
+    await expect(saved).resolves.toBe(true);
+    expect(signals.approved).toEqual([m("first")]);
+    expect(form.snapshot).toEqual(m("first"));
+    expect(form.isDirty).toBe(false);
+  });
+
+  it("resolves false, and runs the persister once, for a call made from inside the in-flight persister", async () => {
+    const persist = gatedPersister();
+    const refused: Array<Promise<boolean>> = [];
+    const form: FormVM<Model> = new FormVM<Model>({
+      initial: m("initial"),
+      persister: (model) => {
+        const blocked = persist.persister(model);
+        refused.push(form.tryApproveAsync());
+        return blocked;
+      },
+    });
+    const signals = record(form);
+    form.setModel(m("first"));
+
+    const first = form.tryApproveAsync();
+    expect(refused).toHaveLength(1);
+    await expect(refused[0]).resolves.toBe(false);
+    expect(persist.calls).toEqual([m("first")]);
+
+    persist.succeed(0);
+    await expect(first).resolves.toBe(true);
+    expect(signals.approved).toEqual([m("first")]);
+  });
+
+  it("resolves false for an invalid form, without calling the persister", async () => {
+    const persist = gatedPersister();
+    const form = new FormVM<Model>({
+      initial: m("initial"),
+      persister: persist.persister,
+      validators: { value: required },
+    });
+    const signals = record(form);
+    form.setModel(m(""));
+    expect(form.isValid).toBe(false);
+
+    await expect(form.tryApproveAsync()).resolves.toBe(false);
+    expect(persist.calls).toEqual([]);
+    expect(signals.approved).toEqual([]);
+  });
+
+  it("throws the persister's error, as approveAsync does", async () => {
+    const persist = gatedPersister();
+    const form = new FormVM<Model>({ initial: m("initial"), persister: persist.persister });
+    const signals = record(form);
+    form.setModel(m("first"));
+    const boom = new Error("save failed");
+
+    const attempt = form.tryApproveAsync();
+    persist.fail(0, boom);
+
+    await expect(attempt).rejects.toBe(boom);
+    expect(form.snapshot).toEqual(m("initial"));
+    expect(form.isApproving).toBe(false);
+    expect(signals.approved).toEqual([]);
+  });
+
+  it("resolves false when a reset committed during the persist supersedes the commit", async () => {
+    const persist = gatedPersister();
+    const form = new FormVM<Model>({ initial: m("initial"), persister: persist.persister });
+    const signals = record(form);
+    form.setModel(m("first"));
+
+    const attempt = form.tryApproveAsync();
+    form.reset(m("reset"));
+    persist.succeed(0);
+
+    // The superseded commit is not applied, so the call did not commit.
+    await expect(attempt).resolves.toBe(false);
+    // The reset state stands, and onApproved still delivers the persisted value.
+    expect(form.model).toEqual(m("reset"));
+    expect(form.snapshot).toEqual(m("reset"));
+    expect(form.isDirty).toBe(false);
+    expect(signals.approved).toEqual([m("first")]);
+    expect(form.isApproving).toBe(false);
+  });
+
+  it("resolves false when disposal suppresses the commit, and for a call on a disposed form", async () => {
+    const persist = gatedPersister();
+    const form = new FormVM<Model>({ initial: m("initial"), persister: persist.persister });
+    const signals = record(form);
+    form.setModel(m("first"));
+
+    const attempt = form.tryApproveAsync();
+    form.dispose();
+    persist.succeed(0);
+
+    await expect(attempt).resolves.toBe(false);
+    expect(form.snapshot).toEqual(m("initial"));
+    expect(signals.approved).toEqual([]);
+    await expect(form.tryApproveAsync()).resolves.toBe(false);
+    expect(persist.calls).toEqual([m("first")]);
+  });
 });

@@ -1,3 +1,5 @@
+import Combine
+import Foundation
 //
 // CompositeVM conformance tests.
 //
@@ -15,20 +17,8 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
-import Foundation
-@testable import VMx
 
-/// A value shared with a worker thread.
-private final class SharedValue<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: T
-    init(_ value: T) { storage = value }
-    var value: T {
-        get { lock.withLock { storage } }
-        set { lock.withLock { storage = newValue } }
-    }
-}
+@testable import VMx
 
 /// Two threads meet here. Each learns whether the other arrived in time.
 private final class Rendezvous: @unchecked Sendable {
@@ -80,17 +70,10 @@ final class CompositeVMTests: XCTestCase {
         _exit(EXIT_FAILURE)
     }
 
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder()
-            .name(name)
-            .withNullServices()
-            .build()
-    }
-
     /// Composite reports the Composite kind.
     func testCompositeType() throws {
         let c = try CompositeVM<ComponentVM>.builder()
-            .name("c").withNullServices().children { [self.leaf("a")] }
+            .name("c").withNullServices().children { [leaf("a")] }
             .build()
         XCTAssertEqual(c.type, .composite)
     }
@@ -107,7 +90,8 @@ final class CompositeVMTests: XCTestCase {
 
     /// COMP-004 — construct cascades to (waits on) children.
     func testComp004ConstructCascades() throws {
-        let a = leaf("a"); let b = leaf("b")
+        let a = leaf("a")
+        let b = leaf("b")
         let c = try! CompositeVM<ComponentVM>.builder()
             .name("c").withNullServices()
             .children { [a, b] }
@@ -122,7 +106,8 @@ final class CompositeVMTests: XCTestCase {
     /// COMP-005 — destruct cascades to (waits on) children, clears `current`,
     /// and the composite itself reaches `.destructed`.
     func testComp005DestructCascades() throws {
-        let a = leaf("a"); let b = leaf("b")
+        let a = leaf("a")
+        let b = leaf("b")
         let c = try! CompositeVM<ComponentVM>.builder()
             .name("c").withNullServices().children { [a, b] }.build()
         try c.construct()
@@ -130,9 +115,9 @@ final class CompositeVMTests: XCTestCase {
         XCTAssertTrue(c.current === a)
         try c.destruct()
         XCTAssertEqual(a.status, .destructed)
-        XCTAssertEqual(b.status, .destructed)   // every child destructed, not only current
-        XCTAssertNil(c.current)                 // current cleared on destruct
-        XCTAssertEqual(c.status, .destructed)   // composite itself destructed
+        XCTAssertEqual(b.status, .destructed)  // every child destructed, not only current
+        XCTAssertNil(c.current)  // current cleared on destruct
+        XCTAssertEqual(c.status, .destructed)  // composite itself destructed
     }
 
     /// Setting `current` to a child member updates the slot.
@@ -160,11 +145,13 @@ final class CompositeVMTests: XCTestCase {
     /// Clear-like behaviour via repeated remove drops all children.
     /// (Full `clear()` lands in a follow-up.)
     func testRemoveAllChildren() throws {
-        let a = leaf("a"); let b = leaf("b")
+        let a = leaf("a")
+        let b = leaf("b")
         let c = try! CompositeVM<ComponentVM>.builder()
             .name("c").withNullServices().children { [a, b] }.build()
         try c.construct()
-        _ = c.remove(a); _ = c.remove(b)
+        _ = c.remove(a)
+        _ = c.remove(b)
         XCTAssertEqual(c.count, 0)
     }
 
@@ -199,9 +186,9 @@ final class CompositeVMTests: XCTestCase {
     func testComp003SelectThroughChildSetsCurrent() throws {
         let hub = MessageHub()
         let a = try ComponentVM.builder()
-            .name("a").services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("a").services(hub: hub, dispatcher: ImmediateDispatcher.shared).build()
         let c = try CompositeVM<ComponentVM>.builder()
-            .name("c").services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .name("c").services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .children { [a] }.build()
         try c.construct()
 
@@ -220,9 +207,11 @@ final class CompositeVMTests: XCTestCase {
 
         XCTAssertTrue(c.current === a)
         XCTAssertTrue(a.isCurrent)
-        XCTAssertTrue(propNames.contains("current"),
+        XCTAssertTrue(
+            propNames.contains("current"),
             "PropertyChangedMessage(current) emitted on the composite")
-        XCTAssertEqual(isCurrentSenders, [ObjectIdentifier(a)],
+        XCTAssertEqual(
+            isCurrentSenders, [ObjectIdentifier(a)],
             "exactly one isCurrent PropertyChangedMessage, sender === a")
         cancel.cancel()
     }
@@ -230,7 +219,9 @@ final class CompositeVMTests: XCTestCase {
     // ── current(_:) builder hook (COMP-025) ─────────────────────────────
 
     func testCurrentSelectorDrivesInitialSelectionAfterConstruct() throws {
-        let a = leaf("a"); let b = leaf("b"); let cChild = leaf("c")
+        let a = leaf("a")
+        let b = leaf("b")
+        let cChild = leaf("c")
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("composite")
             .withNullServices()
@@ -260,11 +251,11 @@ final class CompositeVMTests: XCTestCase {
     func testOnCurrentChangedFiresAfterEachCurrentChange() throws {
         let hub1 = MessageHub()
         let a = try ComponentVM.builder()
-            .name("a").services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("a").services(hub: hub1, dispatcher: ImmediateDispatcher.shared).build()
         let b = try ComponentVM.builder()
-            .name("b").services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("b").services(hub: hub1, dispatcher: ImmediateDispatcher.shared).build()
         let c = try ComponentVM.builder()
-            .name("c").services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("c").services(hub: hub1, dispatcher: ImmediateDispatcher.shared).build()
         var observed: [ComponentVM?] = []
         // Shared event log: each callback must be recorded after the matching
         // PropertyChangedMessage("current") from the composite on the hub.
@@ -273,7 +264,7 @@ final class CompositeVMTests: XCTestCase {
 
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("composite")
-            .services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub1, dispatcher: ImmediateDispatcher.shared)
             .children { [a, b, c] }
             .onCurrentChanged { vm in
                 observed.append(vm)
@@ -293,8 +284,9 @@ final class CompositeVMTests: XCTestCase {
         XCTAssertEqual(observed.count, 2)
         XCTAssertTrue(observed[0] === b)
         XCTAssertNil(observed[1])
-        XCTAssertEqual(events, ["message", "callback:b", "message", "callback:nil"],
-                       "each callback must run after its PropertyChangedMessage(\"current\")")
+        XCTAssertEqual(
+            events, ["message", "callback:b", "message", "callback:nil"],
+            "each callback must run after its PropertyChangedMessage(\"current\")")
         currentSub.cancel()
     }
 
@@ -355,14 +347,14 @@ final class CompositeVMTests: XCTestCase {
     ///      construct phase of `reconstruct()` run it again;
     ///   3. a null-returning selector leaves `current` nil AND publishes no
     ///      `PropertyChangedMessage("current")`.
-    func testCOMP025CurrentSelectorDrivesInitialSelection() throws {
+    func testComp025CurrentSelectorDrivesInitialSelection() throws {
         let hub = MessageHub()
         let a = try ComponentVM.builder()
-            .name("a").services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("a").services(hub: hub, dispatcher: ImmediateDispatcher.shared).build()
         let b = try ComponentVM.builder()
-            .name("b").services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("b").services(hub: hub, dispatcher: ImmediateDispatcher.shared).build()
         let cChild = try ComponentVM.builder()
-            .name("c").services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("c").services(hub: hub, dispatcher: ImmediateDispatcher.shared).build()
 
         var selectorCalls = 0
         var allChildrenConstructedAtSelector = false
@@ -371,7 +363,7 @@ final class CompositeVMTests: XCTestCase {
 
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("composite")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .children { [a, b, cChild] }
             .current { children in
                 selectorCalls += 1
@@ -389,10 +381,12 @@ final class CompositeVMTests: XCTestCase {
         // Clause 2 — exactly one selector call, after every child reached
         // Constructed and while the composite is still Constructing.
         XCTAssertEqual(selectorCalls, 1, "the selector must run exactly once during construct")
-        XCTAssertTrue(allChildrenConstructedAtSelector,
-                      "the selector must run after every child reached Constructed")
-        XCTAssertEqual(compositeStatusAtSelector, .constructing,
-                       "the selector must run before the composite itself reaches Constructed")
+        XCTAssertTrue(
+            allChildrenConstructedAtSelector,
+            "the selector must run after every child reached Constructed")
+        XCTAssertEqual(
+            compositeStatusAtSelector, .constructing,
+            "the selector must run before the composite itself reaches Constructed")
 
         // Clause 2 (continued) — the selector runs on every construct: destruct
         // clears current (COMP-005), and the next construct runs it again.
@@ -406,8 +400,9 @@ final class CompositeVMTests: XCTestCase {
 
         // Reconstruct runs a construct phase, so the selector runs again.
         try composite.reconstruct()
-        XCTAssertEqual(selectorCalls, 3,
-                       "the selector must run during the construct phase of a reconstruct")
+        XCTAssertEqual(
+            selectorCalls, 3,
+            "the selector must run during the construct phase of a reconstruct")
         XCTAssertTrue(composite.current === b)
         XCTAssertEqual(composite.status, .constructed)
 
@@ -415,7 +410,7 @@ final class CompositeVMTests: XCTestCase {
         // no PropertyChangedMessage("current") on the hub.
         let hub2 = MessageHub()
         let a2 = try ComponentVM.builder()
-            .name("a").services(hub: hub2, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("a").services(hub: hub2, dispatcher: ImmediateDispatcher.shared).build()
         var propertyNames: [String] = []
         let cancel = hub2.messages
             .compactMap { $0 as? PropertyChangedMessage }
@@ -423,16 +418,17 @@ final class CompositeVMTests: XCTestCase {
 
         let composite2 = try CompositeVM<ComponentVM>.builder()
             .name("composite2")
-            .services(hub: hub2, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub2, dispatcher: ImmediateDispatcher.shared)
             .children { [a2] }
             .current { _ in nil }
             .build()
         try composite2.construct()
 
         XCTAssertNil(composite2.current)
-        XCTAssertFalse(propertyNames.contains("current"),
-                       "a null-returning current selector must publish no "
-                       + "PropertyChangedMessage(\"current\")")
+        XCTAssertFalse(
+            propertyNames.contains("current"),
+            "a null-returning current selector must publish no "
+                + "PropertyChangedMessage(\"current\")")
         cancel.cancel()
     }
 
@@ -442,14 +438,14 @@ final class CompositeVMTests: XCTestCase {
     /// The idiomatic `selectComponent` / `deselectComponent` surface and the
     /// child-to-parent selection path converge at the same current-change
     /// transaction, so callback ordering is identical.
-    func testCOMP026OnCurrentChangedFiresAfterEachChange() throws {
+    func testComp026OnCurrentChangedFiresAfterEachChange() throws {
         let hub1 = MessageHub()
         let a = try ComponentVM.builder()
-            .name("a").services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("a").services(hub: hub1, dispatcher: ImmediateDispatcher.shared).build()
         let b = try ComponentVM.builder()
-            .name("b").services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("b").services(hub: hub1, dispatcher: ImmediateDispatcher.shared).build()
         let c = try ComponentVM.builder()
-            .name("c").services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("c").services(hub: hub1, dispatcher: ImmediateDispatcher.shared).build()
         var observed: [ComponentVM?] = []
         // Shared event log: each callback must be recorded after the matching
         // PropertyChangedMessage("current") from the composite on the hub.
@@ -458,7 +454,7 @@ final class CompositeVMTests: XCTestCase {
 
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("composite")
-            .services(hub: hub1, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub1, dispatcher: ImmediateDispatcher.shared)
             .children { [a, b, c] }
             .onCurrentChanged { vm in
                 observed.append(vm)
@@ -478,8 +474,9 @@ final class CompositeVMTests: XCTestCase {
         XCTAssertEqual(observed.count, 2)
         XCTAssertTrue(observed[0] === b)
         XCTAssertNil(observed[1])
-        XCTAssertEqual(events, ["message", "callback:b", "message", "callback:nil"],
-                       "each callback must run after its PropertyChangedMessage(\"current\")")
+        XCTAssertEqual(
+            events, ["message", "callback:b", "message", "callback:nil"],
+            "each callback must run after its PropertyChangedMessage(\"current\")")
         currentSub.cancel()
 
         // Combined current(first) + onCurrentChanged: the initial-selector
@@ -489,24 +486,26 @@ final class CompositeVMTests: XCTestCase {
         // compositeVM.test.ts).
         let hub2 = MessageHub()
         let a2 = try ComponentVM.builder()
-            .name("a").services(hub: hub2, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("a").services(hub: hub2, dispatcher: ImmediateDispatcher.shared).build()
         let b2 = try ComponentVM.builder()
-            .name("b").services(hub: hub2, dispatcher: ImmediateDispatcher.INSTANCE).build()
+            .name("b").services(hub: hub2, dispatcher: ImmediateDispatcher.shared).build()
         var observed2: [ComponentVM?] = []
 
         let composite2 = try CompositeVM<ComponentVM>.builder()
             .name("composite2")
-            .services(hub: hub2, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub2, dispatcher: ImmediateDispatcher.shared)
             .children { [a2, b2] }
             .current { children in Array(children).first }
             .onCurrentChanged { vm in observed2.append(vm) }
             .build()
         try composite2.construct()
 
-        XCTAssertEqual(observed2.count, 1,
-                       "the initial-selector assignment fires onCurrentChanged exactly once")
-        XCTAssertTrue(observed2[0] === a2,
-                      "the construct-time hook receives the selected first child")
+        XCTAssertEqual(
+            observed2.count, 1,
+            "the initial-selector assignment fires onCurrentChanged exactly once")
+        XCTAssertTrue(
+            observed2[0] === a2,
+            "the construct-time hook receives the selected first child")
 
         let reentrantChild = leaf("reentrant")
         var reentrant: CompositeVM<ComponentVM>!
@@ -532,7 +531,7 @@ final class CompositeVMTests: XCTestCase {
     /// select children in two composites complete without deadlock. The two
     /// first callbacks meet before they cross-select, so the cross-selections
     /// always overlap.
-    func testCOMP026OpposingCurrentCallbacksAcrossCompositesDoNotDeadlock() throws {
+    func testComp026OpposingCurrentCallbacksAcrossCompositesDoNotDeadlock() throws {
         let leftChild = leaf("left-child")
         let rightChild = leaf("right-child")
         let rendezvous = Rendezvous()
@@ -572,7 +571,8 @@ final class CompositeVMTests: XCTestCase {
         start.signal()
         start.signal()
 
-        waitForWorkersOrEndTheProcess(done, timeout: hangGuard * 2, "opposing current callbacks must not deadlock")
+        waitForWorkersOrEndTheProcess(
+            done, timeout: hangGuard * 2, "opposing current callbacks must not deadlock")
         XCTAssertEqual(leftMet.value, true, "the left callback met the right one")
         XCTAssertEqual(rightMet.value, true, "the right callback met the left one")
         XCTAssertTrue(left.current === leftChild)
@@ -587,8 +587,8 @@ final class CompositeVMTests: XCTestCase {
     /// `right`. The `l2` callback runs on thread B inside `right`'s own
     /// `collectionChanged` delivery, where an add to `right` is a re-entrant
     /// mutation that every flavor rejects (ADR-0118; see
-    /// `testCOMP026AddFromTheSameCompositesCollectionCallbackChainIsRejected`).
-    func testCOMP026CollectionAndCurrentCallbacksCrossingDoNotDeadlock() throws {
+    /// `testComp026AddFromTheSameCompositesCollectionCallbackChainIsRejected`).
+    func testComp026CollectionAndCurrentCallbacksCrossingDoNotDeadlock() throws {
         let l1 = leaf("l1")
         let l2 = leaf("l2")
         let lock = NSLock()
@@ -608,7 +608,7 @@ final class CompositeVMTests: XCTestCase {
                 currentCallbackAdded = true
                 lock.unlock()
                 if go {
-                    let result = right.addResult(self.leaf("from-current-callback"))
+                    let result = right.addResult(leaf("from-current-callback"))
                     lock.withLock { addResults.append(result) }
                 }
             }.build()
@@ -633,7 +633,7 @@ final class CompositeVMTests: XCTestCase {
         done.enter()
         DispatchQueue.global().async {
             start.wait()
-            let result = right.addResult(self.leaf("from-thread"))
+            let result = right.addResult(leaf("from-thread"))
             lock.withLock { addResults.append(result) }
             done.leave()
         }
@@ -646,9 +646,12 @@ final class CompositeVMTests: XCTestCase {
         XCTAssertNotNil(left.current)
         // The adds may overlap: the second then fails at once (ADR-0187).
         let results = lock.withLock { addResults }
-        let added = results.filter { if case .success = $0 { return true } else { return false } }.count
+        let added = results.filter { if case .success = $0 { return true } else { return false } }
+            .count
         for case .failure(let error) in results {
-            guard case .attachmentFailed(let inner) = error, inner is ContainerMembershipTransactionError else {
+            guard case .attachmentFailed(let inner) = error,
+                inner is ContainerMembershipTransactionError
+            else {
                 return XCTFail("unexpected add failure \(error)")
             }
         }
@@ -664,7 +667,7 @@ final class CompositeVMTests: XCTestCase {
     /// nor `left`'s membership transaction). A's add starts only after B's add
     /// returned, because a membership change does not wait for another
     /// thread's transaction (ADR-0187), so it always lands second.
-    func testCOMP026CollectionAndCurrentCallbacksCrossingDeterministically() throws {
+    func testComp026CollectionAndCurrentCallbacksCrossingDeterministically() throws {
         let l1 = leaf("l1")
         let l2 = leaf("l2")
         let inCurrentCallback = DispatchSemaphore(value: 0)
@@ -683,10 +686,11 @@ final class CompositeVMTests: XCTestCase {
                 guard selected === l1 else { return }
                 inCurrentCallback.signal()
                 guard collectionCallbackSelected.wait(timeout: .now() + hangGuard) == .success,
-                      threadAddReturned.wait(timeout: .now() + hangGuard) == .success else {
+                    threadAddReturned.wait(timeout: .now() + hangGuard) == .success
+                else {
                     return
                 }
-                let result = right.addResult(self.leaf("from-current-callback"))
+                let result = right.addResult(leaf("from-current-callback"))
                 lock.withLock { currentCallbackAdd = result }
             }.build()
         try left.construct()
@@ -707,11 +711,12 @@ final class CompositeVMTests: XCTestCase {
             left.selectChild(l1)
             done.leave()
         }
-        XCTAssertEqual(inCurrentCallback.wait(timeout: .now() + hangGuard), .success,
-                       "thread A reaches left's current callback")
+        XCTAssertEqual(
+            inCurrentCallback.wait(timeout: .now() + hangGuard), .success,
+            "thread A reaches left's current callback")
         done.enter()
         DispatchQueue.global().async {
-            right.add(self.leaf("from-thread"))
+            right.add(leaf("from-thread"))
             threadAddReturned.signal()
             done.leave()
         }
@@ -721,7 +726,8 @@ final class CompositeVMTests: XCTestCase {
         )
         let added = lock.withLock { currentCallbackAdd }
         guard case .success? = added else {
-            return XCTFail("the current callback's add must succeed, got \(String(describing: added))")
+            return XCTFail(
+                "the current callback's add must succeed, got \(String(describing: added))")
         }
         XCTAssertTrue(left.current === l2, "B's selection commits after A's")
         XCTAssertEqual(right.snapshot().map(\.name), ["from-thread", "from-current-callback"])
@@ -732,7 +738,9 @@ final class CompositeVMTests: XCTestCase {
     /// composite's membership transaction commits at once: it neither fails
     /// nor waits (spec/06 §4.3 rule 1, #1145). The add's construct hook stays
     /// parked until the selection has returned; its wait is a hang guard only.
-    func testCOMP026SelectionFromAnotherThreadCommitsWithoutWaitingForAnOpenMembershipTransaction() throws {
+    func testComp026SelectionFromAnotherThreadCommitsWithoutWaitingForAnOpenMembershipTransaction()
+        throws
+    {
         let a = leaf("a")
         let b = leaf("b")
         let c = leaf("c")
@@ -760,7 +768,8 @@ final class CompositeVMTests: XCTestCase {
             try select()
             selected.signal()
             XCTAssertEqual(added.wait(timeout: .now() + hangGuard * 2), .success)
-            XCTAssertEqual(released.value, .success, "\(name): the selection returned while the add was open")
+            XCTAssertEqual(
+                released.value, .success, "\(name): the selection returned while the add was open")
         }
 
         whileAnotherThreadAdds("parked-1") {
@@ -778,7 +787,8 @@ final class CompositeVMTests: XCTestCase {
         try whileAnotherThreadAdds("parked-4") {
             try composite.selectComponent(a)
             try composite.deselectComponent(a)
-            XCTAssertNil(composite.current, "selectComponent/deselectComponent commit without waiting")
+            XCTAssertNil(
+                composite.current, "selectComponent/deselectComponent commit without waiting")
         }
         XCTAssertEqual(composite.count, 7)
     }
@@ -786,7 +796,7 @@ final class CompositeVMTests: XCTestCase {
     /// COMP-026 — a selection made during another thread's membership
     /// transaction does not retain the shared cross-composite coordinator, so
     /// that thread's construct hook can still select in another composite.
-    func testCOMP026SelectionDuringAForeignTransactionDoesNotRetainTheCoordinator() throws {
+    func testComp026SelectionDuringAForeignTransactionDoesNotRetainTheCoordinator() throws {
         let a = leaf("a")
         let o = leaf("o")
         let other = try CompositeVM<ComponentVM>.builder().name("other")
@@ -822,7 +832,8 @@ final class CompositeVMTests: XCTestCase {
         }
 
         waitForWorkersOrEndTheProcess(
-            done, timeout: hangGuard * 2, "a selection must not block selection in another composite"
+            done, timeout: hangGuard * 2,
+            "a selection must not block selection in another composite"
         )
         XCTAssertEqual(released.value, .success, "the selection returned while the add was open")
         XCTAssertTrue(other.current === o)
@@ -835,7 +846,7 @@ final class CompositeVMTests: XCTestCase {
     /// add re-enters the first composite's open membership transaction on the
     /// same thread. It is rejected (as in C#, Python and TypeScript) without
     /// changing membership, and the outer add still succeeds.
-    func testCOMP026AddFromTheSameCompositesCollectionCallbackChainIsRejected() throws {
+    func testComp026AddFromTheSameCompositesCollectionCallbackChainIsRejected() throws {
         let l1 = leaf("l1")
         let l2 = leaf("l2")
         var reentrant: Result<Void, ContainerOwnershipError>?
@@ -847,7 +858,7 @@ final class CompositeVMTests: XCTestCase {
             .withNullServices().children { [l1, l2] }
             .onCurrentChanged { _ in
                 if reentrant == nil {
-                    reentrant = right.addResult(self.leaf("from-current-callback"))
+                    reentrant = right.addResult(leaf("from-current-callback"))
                 }
             }.build()
         try left.construct()
@@ -862,7 +873,7 @@ final class CompositeVMTests: XCTestCase {
         try right.addResult(leaf("from-thread")).get()
 
         XCTAssertTrue(left.current === l2)
-        guard case let .failure(.attachmentFailed(error))? = reentrant else {
+        guard case .failure(.attachmentFailed(let error))? = reentrant else {
             return XCTFail("expected a rejection, got \(String(describing: reentrant))")
         }
         XCTAssertTrue("\(error)".contains("MembershipTransaction"), "got \(error)")
@@ -879,7 +890,7 @@ final class CompositeVMTests: XCTestCase {
         let a = leaf("a")
         let c = try! CompositeVM<ComponentVM>.builder()
             .name("c").withNullServices().children { [] }.build()
-        c.add(a)                       // member, but still .destructed
+        c.add(a)  // member, but still .destructed
 
         c.selectChild(a)
         XCTAssertNil(c.current, "a non-constructed child must not be selectable")

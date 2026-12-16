@@ -1,6 +1,6 @@
 # ADR 0068 — Disposed relay commands are inert
 
-**Status:** Accepted (2026-07-01)
+**Status:** Accepted (2026-07-01; disposal notification amended by ADR-0311)
 **Spec version:** introduced in 3.1.0
 
 ## 1. Context

@@ -17,33 +17,52 @@ import { ConstructionStatus } from "../lifecycle/status.js";
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
 
+/** Constructor options that do not change with the option vocabulary (#1593). */
+export interface ComponentVMOfInit<M> {
+  name: string;
+  /** Defaults to `""`. */
+  hint?: string;
+  /** Defaults to a hinter that returns `""`. */
+  modeledHinter?: (m: M) => string;
+  onModelChanged?: ((m: M) => void) | null;
+  /**
+   * Compares the current model with a candidate before assignment: `true` makes
+   * the assignment silent. Defaults to `===`.
+   */
+  modelEquals?: (a: M, b: M) => boolean;
+  hub: IMessageHub;
+  dispatcher: IDispatcher;
+  onConstruct?: (() => void) | null;
+  onDestruct?: (() => void) | null;
+  background?: boolean;
+  vmType?: ViewModelType;
+}
+
 export class ComponentVMOf<M> extends ComponentVMBase {
   #model: M;
   readonly #modeledHinter: (m: M) => string;
   readonly #onModelChangedCb: ((m: M) => void) | null;
+  readonly #modelEquals: (a: M, b: M) => boolean;
   #modeledHint: string;
+  /** Counts model replacements, so an outer assignment can detect a nested one (CVM-013). */
+  #modelGeneration = 0;
   readonly #vmType: ViewModelType;
 
-  constructor(opts: {
-    name: string;
-    /** Defaults to `""`. */
-    hint?: string;
-    initialModel: M;
-    /** Defaults to a hinter that returns `""`. */
-    modeledHinter?: (m: M) => string;
-    onModelChanged?: ((m: M) => void) | null;
-    hub: IMessageHub;
-    dispatcher: IDispatcher;
-    onConstruct?: (() => void) | null;
-    onDestruct?: (() => void) | null;
-    background?: boolean;
-    vmType?: ViewModelType;
-  }) {
+  /**
+   * @deprecated `initialModel` is renamed `model`, the builder and `create()` name.
+   * 4.0.0 removes this signature (#1593).
+   */
+  constructor(opts: ComponentVMOfInit<M> & { initialModel: M });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: ComponentVMOfInit<M> & { model: M });
+  constructor(opts: ComponentVMOfInit<M> & ({ model: M } | { initialModel: M })) {
     super(opts);
-    this.#model = opts.initialModel;
+    const model = "model" in opts ? opts.model : opts.initialModel;
+    this.#model = model;
     this.#modeledHinter = opts.modeledHinter ?? (() => "");
     this.#onModelChangedCb = opts.onModelChanged ?? null;
-    this.#modeledHint = this.#modeledHinter(opts.initialModel);
+    this.#modelEquals = opts.modelEquals ?? ((a, b) => a === b);
+    this.#modeledHint = this.#modeledHinter(model);
     this.#vmType = opts.vmType ?? ViewModelType.Component;
   }
 
@@ -70,14 +89,23 @@ export class ComponentVMOf<M> extends ComponentVMBase {
 
   protected _setModel(value: M): void {
     if (this.status === ConstructionStatus.Disposed) return;
-    if (this.#model === value) return;
+    if (this.#modelEquals(this.#model, value)) return;
+
+    // Prepare the hint first: a hinter failure propagates and changes nothing.
+    // Then commit Model and ModeledHint together, so every observer sees a
+    // consistent pair (spec/05 §3, CVM-013).
+    const newHint = this.#modeledHinter(value);
+    const hintChanged = this.#modeledHint !== newHint;
+    const generation = ++this.#modelGeneration;
     this.#model = value;
+    this.#modeledHint = newHint;
 
     this._notifyPropertyChanged("model");
 
-    const newHint = this.#modeledHinter(value);
-    if (this.#modeledHint !== newHint) {
-      this.#modeledHint = newHint;
+    // A nested assignment from a "model" observer already published the newer
+    // hint and callback, so this outer call stops here (CVM-013).
+    if (generation !== this.#modelGeneration) return;
+    if (hintChanged) {
       this._notifyPropertyChanged("modeledHint");
     }
 
@@ -86,8 +114,13 @@ export class ComponentVMOf<M> extends ComponentVMBase {
     }
   }
 
-  static builder<M>(): ComponentVMOfBuilder<M> {
-    return new ComponentVMOfBuilder<M>();
+  /**
+   * Starts an empty builder. A `model` argument sets the model, as `.model()`
+   * does, so `M` is inferred from it (ADR-0328).
+   */
+  static builder<M>(model?: M): ComponentVMOfBuilder<M> {
+    const b = new ComponentVMOfBuilder<M>();
+    return arguments.length === 0 ? b : b.model(model as M);
   }
 
   /**
@@ -108,6 +141,7 @@ export class ComponentVMOf<M> extends ComponentVMBase {
     if (o.dispatcher !== undefined) b = b[optionDispatcher](o.dispatcher);
     if (o.modeledHinter !== undefined) b = b.modeledHinter(o.modeledHinter);
     if (o.onModelChanged !== undefined) b = b.onModelChanged(o.onModelChanged);
+    if (o.modelEquals !== undefined) b = b.modelEquals(o.modelEquals);
     if (o.onConstruct !== undefined) b = b.onConstruct(o.onConstruct);
     if (o.onDestruct !== undefined) b = b.onDestruct(o.onDestruct);
     if (o.background !== undefined) b = b.background(o.background);
@@ -136,6 +170,8 @@ export interface ComponentVMOfOptions<M> {
   modeledHinter?: (m: M) => string;
   /** Optional OnModelChanged callback. */
   onModelChanged?: (m: M) => void;
+  /** Optional model equality, called as `(current, candidate)` (default: `===`). */
+  modelEquals?: (a: M, b: M) => boolean;
   /** Optional OnConstruct lifecycle callback. */
   onConstruct?: () => void;
   /** Optional OnDestruct lifecycle callback. */
@@ -158,6 +194,7 @@ interface ComponentVMOfBuilderState<M> {
   dispatcher: IDispatcher | null;
   modeledHinter: ((m: M) => string) | null;
   onModelChanged: ((m: M) => void) | null;
+  modelEquals: ((a: M, b: M) => boolean) | null;
   onConstruct: (() => void) | null;
   onDestruct: (() => void) | null;
   background: boolean;
@@ -173,6 +210,7 @@ function componentVMOfBuilderDefaults<M>(): ComponentVMOfBuilderState<M> {
     dispatcher: null,
     modeledHinter: null,
     onModelChanged: null,
+    modelEquals: null,
     onConstruct: null,
     onDestruct: null,
     background: false,
@@ -225,6 +263,10 @@ export class ComponentVMOfBuilder<M> {
     return this.#with({ onModelChanged: cb });
   }
 
+  modelEquals(fn: (a: M, b: M) => boolean): ComponentVMOfBuilder<M> {
+    return this.#with({ modelEquals: fn });
+  }
+
   onConstruct(cb: () => void): ComponentVMOfBuilder<M> {
     return this.#with({ onConstruct: cb });
   }
@@ -259,13 +301,14 @@ export class ComponentVMOfBuilder<M> {
       throw new BuilderValidationError("services");
 
     const hinter = s.modeledHinter ?? ((): string => "");
-    const initialModel = s.model;
+    const model = s.model;
     return new ComponentVMOf<M>({
       name: s.name,
       hint: s.hint,
-      initialModel,
+      model,
       modeledHinter: hinter,
       onModelChanged: s.onModelChanged,
+      ...(s.modelEquals ? { modelEquals: s.modelEquals } : {}),
       hub: s.hub,
       dispatcher: s.dispatcher,
       onConstruct: s.onConstruct,

@@ -277,6 +277,22 @@ fn value_changed_emits_on_recompute() {
     assert_eq!(*values.lock().unwrap(), vec![2, 3]);
 }
 
+/// DPROP-014 — a Rust property always has a value: `new` takes the initial value
+#[test]
+fn rust_property_has_a_value_from_construction() {
+    let constant = DerivedProperty::new(5);
+    assert_eq!(constant.value(), 5);
+    let source = ValueStream::new(1);
+    let property = DerivedProperty::from_one(source.clone(), |value| value + 1);
+    let values = Arc::new(Mutex::new(Vec::new()));
+    let seen = values.clone();
+    let _subscription = property
+        .value_changes()
+        .subscribe(move |value| seen.lock().unwrap().push(value));
+    assert_eq!(property.value(), 2);
+    assert!(values.lock().unwrap().is_empty());
+}
+
 /// DPROP-010 — ValueChanged does not emit when transform output is unchanged
 #[test]
 fn value_changed_does_not_emit_when_value_is_unchanged() {

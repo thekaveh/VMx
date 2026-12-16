@@ -65,20 +65,32 @@ function sameWholeVmSelection(current: WholeVmSelection, next: WholeVmSelection)
     before.tracker === after.tracker && before.count === after.count;
 }
 
+/**
+ * A `null` source returns `null` without calling the selector or subscribing
+ * to a hub, so a parent can keep one unconditional call.
+ */
 export function useVm<TVm extends object & HubBackedValue>(vm: TVm): TVm;
+export function useVm<TVm extends object & HubBackedValue>(vm: TVm | null): TVm | null;
 export function useVm<TVm extends object & HubBackedValue, TSelected>(
   vm: TVm,
   selector: (vm: TVm) => TSelected,
   equality?: Equality<TSelected>,
 ): TSelected;
 export function useVm<TVm extends object & HubBackedValue, TSelected>(
-  vm: TVm,
+  vm: TVm | null,
+  selector: (vm: TVm) => TSelected,
+  equality?: Equality<TSelected>,
+): TSelected | null;
+export function useVm<TVm extends object & HubBackedValue, TSelected>(
+  vm: TVm | null,
   selector?: (vm: TVm) => TSelected,
   equality?: Equality<TSelected>,
-): TVm | TSelected {
+): TVm | TSelected | null {
   const wholeVm = selector === undefined;
   const sourceSubscribe = useCallback(
     (invalidate: () => void): (() => void) => {
+      // A null source subscribes to nothing and never reads a hub.
+      if (vm === null) return () => {};
       const senders = messageSenders(vm);
       // Retain the tracker before this hook subscribes, so it counts each
       // message first. Only the whole-VM form needs the count.
@@ -100,13 +112,21 @@ export function useVm<TVm extends object & HubBackedValue, TSelected>(
     [vm, wholeVm],
   );
 
-  const selected = useVersionedSelector<WholeVmSelection | TSelected>(
+  const selected = useVersionedSelector<WholeVmSelection | TSelected | null>(
     sourceSubscribe,
-    (version) => selector === undefined ? wholeVmSelection(vm, version) : selector(vm),
-    (current, next) => selector === undefined
-      ? sameWholeVmSelection(current as WholeVmSelection, next as WholeVmSelection)
-      : (equality ?? Object.is)(current as TSelected, next as TSelected),
+    (version) => {
+      if (vm === null) return null;
+      return selector === undefined ? wholeVmSelection(vm, version) : selector(vm);
+    },
+    (current, next) => {
+      // A switch to or from a null source compares by identity.
+      if (vm === null || current === null || next === null) return Object.is(current, next);
+      return selector === undefined
+        ? sameWholeVmSelection(current as WholeVmSelection, next as WholeVmSelection)
+        : (equality ?? Object.is)(current as TSelected, next as TSelected);
+    },
     wholeVm ? SERVER_VERSION : undefined,
   );
+  if (vm === null) return null;
   return selector === undefined ? vm : selected as TSelected;
 }

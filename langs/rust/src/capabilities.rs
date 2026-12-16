@@ -336,7 +336,7 @@ impl ExpansionCore {
             });
             self.expanded_changed.send(Message::Custom {
                 sender_id: 0,
-                sender_name: "ExpandableState".to_string(),
+                sender_name: "ExpandableState".into(),
                 name: expanded.to_string(),
             });
         }
@@ -390,6 +390,25 @@ impl ExpandableState {
     /// Collapses the state and publishes one effective change.
     pub fn collapse(&self) {
         self.core.set_expanded(false);
+    }
+
+    /// Sets the state from a `bool`: `true` behaves as [`ExpandableState::expand`]
+    /// and `false` as [`ExpandableState::collapse`]. A call with the current
+    /// value publishes nothing, and a call after [`ExpandableState::dispose`]
+    /// does nothing.
+    ///
+    /// ```
+    /// use vmx::ExpandableState;
+    ///
+    /// let state = ExpandableState::new();
+    /// state.set_expanded(true);
+    /// assert!(state.is_expanded());
+    ///
+    /// state.set_expanded(false);
+    /// assert!(!state.is_expanded());
+    /// ```
+    pub fn set_expanded(&self, expanded: bool) {
+        self.core.set_expanded(expanded);
     }
 
     /// Toggles the expansion state.

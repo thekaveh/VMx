@@ -2,7 +2,7 @@
 //! group and composite children (ADR-0161).
 
 use vmx::{
-    ChildOrder, Command, ComponentVm, CompositeVm, CompositeVmOptions, ConstructionStatus, GroupVm,
+    ChildOrder, ComponentVm, CompositeVm, CompositeVmOptions, ConstructionStatus, GroupVm,
     GroupVmOptions, Message, MessageHub, MessageRecorder, ModeledCompositeVm, NullDispatcher,
     VmNode,
 };
@@ -25,7 +25,7 @@ fn senders(recorder: &MessageRecorder, status: ConstructionStatus) -> Vec<String
         .into_iter()
         .filter_map(|message| match message {
             Message::ConstructionStatusChanged(change) if change.status == status => {
-                Some(change.sender_name)
+                Some(change.sender_name.to_string())
             }
             _ => None,
         })

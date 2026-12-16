@@ -1,6 +1,6 @@
 # ADR 0160 — `whenPropertyChanged` accepts several property names
 
-- **Status:** Accepted
+- **Status:** Accepted (extended by ADR-0344)
 - **Date:** 2026-10-27
 - **Spec version:** 3.30.0
 

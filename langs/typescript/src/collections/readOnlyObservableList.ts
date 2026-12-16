@@ -14,6 +14,7 @@
 
 import type { Observable } from "rxjs";
 
+import type { CollectionChangedEvent } from "./collectionChangedEvent.js";
 import type {
   ItemAddedEvent,
   ItemRemovedEvent,
@@ -24,9 +25,7 @@ import type {
 export class ReadOnlyObservableList<T> implements Iterable<T> {
   readonly #source: ObservableList<T>;
 
-  /**
-   * @internal Wraps `source`. VMx creates the key views of ObservableDictionary.
-   */
+  /** Wraps `source` read-only. Create one facade per list (spec/21 §3.7). */
   constructor(source: ObservableList<T>) {
     this.#source = source;
   }
@@ -51,6 +50,11 @@ export class ReadOnlyObservableList<T> implements Iterable<T> {
   /** Emits (void) on a reset of the source. */
   get reset(): Observable<void> {
     return this.#source.reset;
+  }
+
+  /** Emits the source's any-change signal (reset-action CollectionChangedEvent). */
+  get collectionChanged(): Observable<CollectionChangedEvent> {
+    return this.#source.collectionChanged;
   }
 
   /** Emits the property name ("Count") when the source's count changes. */

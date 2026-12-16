@@ -222,6 +222,26 @@ async def test_form_041_nested_approval_starts_after_the_outermost_update_notifi
 
 
 # ---------------------------------------------------------------------------
+# FORM-046 — a deny sends its hub messages before CanExecuteChanged
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("FORM-046")
+def test_form_046_a_deny_sends_its_hub_messages_before_can_execute_changed() -> None:
+    hub: MessageHub[Any] = MessageHub()
+    form = FormVM(_Model("initial"), _noop, hub=hub, validators={"value": _rejects("x")})
+    form.set_model(_Model("x"))
+    assert form.is_dirty and not form.is_valid
+    log = _Log(form, hub)
+
+    form.deny_command.execute()
+
+    assert log.events == ["errors", "reverted", "model", "can_execute"]
+    assert form.model == form.snapshot
+    assert form.is_valid
+
+
+# ---------------------------------------------------------------------------
 # FORM-042 — disposal before the persister starts prevents the persister call
 # ---------------------------------------------------------------------------
 

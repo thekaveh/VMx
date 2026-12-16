@@ -100,9 +100,10 @@ participates in the lifecycle state machine
 
 ```python
 from dataclasses import dataclass
+from typing import Any
 
 from vmx.components import ComponentVMOf
-from vmx.messages import Message, PropertyChangedMessage
+from vmx.messages import PropertyChangedMessage, messages_of
 from vmx.services import MessageHub, RxDispatcher
 
 # A simple domain model — use your own real types here.
@@ -127,14 +128,13 @@ user_vm: ComponentVMOf[UserModel] = (
 )
 
 # Subscribe to hub messages BEFORE constructing so you don't miss any.
-# reactivex.operators has no OfType; filter by isinstance directly in the
-# subscriber.
-def on_message(msg: Message) -> None:
-    if isinstance(msg, PropertyChangedMessage) and msg.sender is user_vm:
+# messages_of(hub, T) keeps only the messages of class T and types the handler.
+def on_message(msg: PropertyChangedMessage[Any]) -> None:
+    if msg.sender is user_vm:
         print(f"Property '{msg.property_name}' changed on {msg.sender_name}")
 
 
-hub.messages.subscribe(on_message)
+messages_of(hub, PropertyChangedMessage).subscribe(on_message)
 
 # Alternatively, subscribe via the VM's own property_changed observable,
 # which emits property name strings (snake_case).
@@ -163,6 +163,20 @@ user_vm.model = UserModel("Alice Smith", "asmith@example.com")
 
 print(user_vm.modeled_hint)  # "Alice Smith"  (modeled_hinter result)
 print(user_vm.status.name)  # CONSTRUCTED
+```
+
+The same helper serves your own message types. A view-model sends an application message, such as a navigation request, and the host subscribes to that class only; the handler's argument has the class's type:
+
+<!-- checked-snippet: langs/python/tests/unit/messages/test_messages_of.py#request-host -->
+
+```python
+# Subscribe the host before any view-model can send a request.
+def on_navigate(request: NavigateRequest) -> None:
+    routes.append(request.route)  # typed: no isinstance test, no cast
+
+host = messages_of(hub, NavigateRequest).subscribe(on_navigate)
+
+hub.send(NavigateRequest(toolbar, toolbar.name, "/settings"))
 ```
 
 > See the [component family](../primitives/viewmodel-families/component-family.md)
@@ -333,9 +347,34 @@ print(user_vm.status.name)  # DISPOSED
 tabs.dispose()
 ```
 
+Leaving a `with` block disposes a Python view-model on every exit, including an exception or an `asyncio.CancelledError`. The block does not construct the view-model, so call `construct()` inside it:
+
+<!-- checked-snippet: langs/python/tests/unit/components/test_context_manager.py#python-with-scope -->
+
+```python
+with ComponentVM.builder().name("user").services(hub, dispatcher).build() as user_vm:
+    user_vm.construct()
+    assert user_vm.status is ConstructionStatus.CONSTRUCTED
+
+# Leaving the block disposed the view-model, even though it was never destructed.
+assert user_vm.status is ConstructionStatus.DISPOSED
+```
+
+`with hub.batch():` is a different thing: a transaction scope that disposes nothing.
+
 Dispose the hub last, after every viewmodel that uses it. `MessageHub.dispose()`
 completes the underlying Rx subject. The threading examples below still use the
 hub, so the full shutdown sequence appears after them.
+
+Register each long-lived command or subscription with `self._own(...)` where the
+view-model creates it. `dispose()` then releases each one once, after `on_dispose`, in
+reverse registration order:
+
+```python
+self._approve_command = self._own(AsyncRelayCommand.builder()...build())
+```
+
+The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
 
 > See [Lifecycle & Messaging](../architecture/lifecycle-messaging.md) for the
 > transition table, the error of a refused operation, and the callback

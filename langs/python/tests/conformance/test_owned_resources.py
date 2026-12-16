@@ -15,13 +15,13 @@ from vmx.services import MessageHub, RxDispatcher
 class ProbeVM(_ComponentVMBase):
     def __init__(
         self,
-        hub: MessageHub[object],
+        hub: MessageHub,
         on_dispose: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(
             name="probe",
             hint="",
-            hub=hub,  # type: ignore[arg-type]
+            hub=hub,
             dispatcher=RxDispatcher.immediate(),
         )
         self._on_dispose_callback = on_dispose
@@ -30,8 +30,8 @@ class ProbeVM(_ComponentVMBase):
     def type(self) -> ViewModelType:
         return ViewModelType.COMPONENT
 
-    def register(self, resource: object) -> object:
-        return self._own(resource)  # type: ignore[arg-type, no-any-return]
+    def register(self, resource: Callable[[], None] | DisposableProbe) -> object:
+        return self._own(resource)
 
     def _on_dispose(self) -> None:
         if self._on_dispose_callback is not None:
@@ -114,7 +114,7 @@ def test_disp_011_owned_resources_survive_reconstruct() -> None:
 
 @pytest.mark.conformance("DISP-012")
 def test_disp_012_injected_hub_is_publicly_visible() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     vm = ProbeVM(hub)
     assert vm.hub is hub
     # The baseline hub member is a read-only property: no setter is defined.
@@ -123,13 +123,13 @@ def test_disp_012_injected_hub_is_publicly_visible() -> None:
 
 @pytest.mark.conformance("DISP-013")
 def test_disp_013_vm_disposal_does_not_dispose_injected_hub() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     vm = ProbeVM(hub)
     received: list[object] = []
     hub.messages.subscribe(received.append)
     vm.dispose()
     baseline = len(received)
 
-    hub.send(object())
+    hub.send(object())  # type: ignore[arg-type]
 
     assert len(received) == baseline + 1

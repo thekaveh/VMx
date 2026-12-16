@@ -1,3 +1,4 @@
+import Combine
 //
 // NotebooksRootVM — root of the notebooks tree.
 //
@@ -14,7 +15,6 @@
 // `_notifyPropertyChanged` are `public` on `ComponentVMBase`.
 //
 import Foundation
-import Combine
 import VMx
 
 /// Root view-model for the notebooks tree.
@@ -114,22 +114,24 @@ public final class NotebooksRootVM: ComponentVMBase, NewCreatable {
                 self._notifyPropertyChanged("roots")
             }
 
-            self.hub.send(TreeStructureChangedMessage(
-                sender: self,
-                senderName: self.name,
-                change: .added,
-                affected: vm,
-                index: self._all.count - 1
-            ))
+            self.hub.send(
+                TreeStructureChangedMessage(
+                    sender: self,
+                    senderName: self.name,
+                    change: .added,
+                    affected: vm,
+                    index: self._all.count - 1
+                ))
             return true
         }
         guard added, !Task.isCancelled else { return }
 
         if let notificationHub = _notificationHub {
-            publishNotification(VMx.Notification(
-                type: .notification,
-                message: "Notebook added: \u{201C}\(notebookName)\u{201D}"
-            ), to: notificationHub)
+            notificationHub.postWithoutWaiting(
+                VMx.Notification(
+                    type: .notification,
+                    message: "Notebook added: \u{201C}\(notebookName)\u{201D}"
+                ))
         }
     }
 
@@ -162,13 +164,14 @@ public final class NotebooksRootVM: ComponentVMBase, NewCreatable {
                 self._all.append(vm)
             }
 
-            self.hub.send(TreeStructureChangedMessage(
-                sender: self,
-                senderName: self.name,
-                change: .added,
-                affected: self,
-                index: -1
-            ))
+            self.hub.send(
+                TreeStructureChangedMessage(
+                    sender: self,
+                    senderName: self.name,
+                    change: .added,
+                    affected: self,
+                    index: -1
+                ))
             self._notifyPropertyChanged("roots")
         }
     }
@@ -204,6 +207,7 @@ public final class NotebooksRootVM: ComponentVMBase, NewCreatable {
                 try await self.addNotebook(parentId: nil, name: "New Notebook")
             })
             .build()
+        own { [addNotebookCommand] in addNotebookCommand.dispose() }
     }
 
     // ── Lifecycle overrides ────────────────────────────────────────────────
@@ -214,8 +218,9 @@ public final class NotebooksRootVM: ComponentVMBase, NewCreatable {
     }
 
     public override func _onDispose() {
+        // kept in the hook: the child notebooks are created and removed at runtime,
+        // so each one is disposed here rather than registered at creation.
         for nb in _all { nb.dispose() }
-        addNotebookCommand.dispose()
         super._onDispose()
     }
 
@@ -241,19 +246,32 @@ public final class NotebooksRootVM: ComponentVMBase, NewCreatable {
         fileprivate init() {}
 
         public func name(_ value: String) -> NotebooksRootVMBuilder {
-            var c = self; c._name = value; return c
+            var c = self
+            c._name = value
+            return c
         }
         public func hint(_ value: String) -> NotebooksRootVMBuilder {
-            var c = self; c._hint = value; return c
+            var c = self
+            c._hint = value
+            return c
         }
-        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher) -> NotebooksRootVMBuilder {
-            var c = self; c._hub = hub; c._dispatcher = dispatcher; return c
+        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher)
+            -> NotebooksRootVMBuilder
+        {
+            var c = self
+            c._hub = hub
+            c._dispatcher = dispatcher
+            return c
         }
         public func repository(_ repo: any NoteRepository) -> NotebooksRootVMBuilder {
-            var c = self; c._repo = repo; return c
+            var c = self
+            c._repo = repo
+            return c
         }
         public func notificationHub(_ hub: NotificationHubProtocol) -> NotebooksRootVMBuilder {
-            var c = self; c._notificationHub = hub; return c
+            var c = self
+            c._notificationHub = hub
+            return c
         }
 
         /// Validates required fields and constructs a `NotebooksRootVM`.
@@ -263,7 +281,9 @@ public final class NotebooksRootVM: ComponentVMBase, NewCreatable {
         public func build() throws -> NotebooksRootVM {
             guard let name = _name else { throw BuilderValidationError(missingField: "name") }
             guard let hub = _hub else { throw BuilderValidationError(missingField: "hub") }
-            guard let dispatcher = _dispatcher else { throw BuilderValidationError(missingField: "dispatcher") }
+            guard let dispatcher = _dispatcher else {
+                throw BuilderValidationError(missingField: "dispatcher")
+            }
             guard let repo = _repo else { throw BuilderValidationError(missingField: "repository") }
             return NotebooksRootVM(
                 name: name, hint: _hint,

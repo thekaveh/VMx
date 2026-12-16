@@ -52,7 +52,7 @@ def test_dispose_attempts_every_command_and_preserves_first_failure() -> None:
     with pytest.raises(RuntimeError, match="first terminal failure"):
         crud.dispose()
 
-    assert all(command._disposed for command in crud._inner_relays)  # type: ignore[attr-defined]
+    assert all(command._disposed for command in crud._inner_relays)
     crud.dispose()
 
 

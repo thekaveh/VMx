@@ -1,7 +1,7 @@
 """Documentation tests for the null-services typing pattern.
 
 These tests are *type-check tests* as much as runtime tests — the assignments
-below would fail under ``mypy --strict`` if the public typing surface ever
+below would fail under the tests' mypy run (``mypy-tests.ini``) if the public typing surface ever
 regressed. Downstream consumers writing ``mypy --strict`` code should follow
 the same pattern.
 

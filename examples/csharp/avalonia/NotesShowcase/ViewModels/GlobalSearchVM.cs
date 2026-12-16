@@ -2,7 +2,6 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using VMx.Builders;
-using VMx.Capabilities;
 using VMx.Collections;
 using VMx.Commands;
 using VMx.Components;
@@ -13,21 +12,17 @@ using NotesShowcase.Models;
 namespace NotesShowcase.ViewModels;
 
 /// <summary>
-/// Token-paged search over all notes in the workspace. Owns every result VM it
-/// creates because <see cref="TokenPagedComposition{TVM, TToken}"/> does not own
-/// item lifetimes.
+/// Token-paged search over all notes in the workspace. Each result VM is released
+/// through the pager's cleanup callback when the pager lets go of it.
 /// </summary>
 public sealed class GlobalSearchVM : ComponentVMBase
 {
     private readonly INoteRepository _repo;
     private readonly int _pageSize;
-    private readonly SearchableState<string> _search;
+    private string _searchTerm = string.Empty;
     private readonly TokenPagedComposition<NoteVM, SearchCursor> _paged;
-    private readonly object _ownedResultsGate = new();
-    private readonly HashSet<NoteVM> _ownedResults = new(ReferenceEqualityComparer.Instance);
     // The search term that fetched each result.
     private readonly ConditionalWeakTable<NoteVM, string> _resultTerms = new();
-    private bool _ownedResultsDisposed;
     private bool _ownDisposed;
 
     private GlobalSearchVM(
@@ -36,17 +31,11 @@ public sealed class GlobalSearchVM : ComponentVMBase
         IMessageHub hub,
         IDispatcher dispatcher,
         INoteRepository repo,
-        int pageSize,
-        TimeSpan searchDebounce)
+        int pageSize)
         : base(name, hint, hub, dispatcher, onConstruct: null, onDestruct: null)
     {
         _repo = repo;
         _pageSize = pageSize;
-        _search = new SearchableState<string>(
-            items: () => new[] { "global-search" },
-            predicate: (_, _) => true,
-            debounce: searchDebounce,
-            scheduler: dispatcher.Foreground);
         _paged = new TokenPagedComposition<NoteVM, SearchCursor>(
             FetchNextAsync,
             autoConstructOnAdd: true,
@@ -56,15 +45,23 @@ public sealed class GlobalSearchVM : ComponentVMBase
                 left.Count == right.Count
                 && left.Zip(right).All(pair =>
                     pair.First.Model.Id == pair.Second.Model.Id
-                    && TermOf(pair.First) == TermOf(pair.Second)));
+                    && TermOf(pair.First) == TermOf(pair.Second)),
+            // The pager calls this once for each result it displaces, does not
+            // commit, or holds at disposal. The term entry goes with the result.
+            cleanupItem: result =>
+            {
+                _resultTerms.Remove(result);
+                result.Dispose();
+            });
         // A refresh replaces the loaded pages, so "Load more" is not available
         // until the refresh is complete. A call made during a refresh does
         // nothing. A load that starts during a refresh makes the composition
         // discard that refresh (spec 21 §6.2).
-        LoadMoreCommand = AsyncRelayCommand.Builder()
+        var loadMoreCommand = Own(AsyncRelayCommand.Builder()
             .Predicate(() => _paged.LoadMoreCommand.CanExecute(null) && !_paged.RefreshCommand.IsExecuting)
             .Task(_ => _paged.LoadMoreCommand.ExecuteAsync())
-            .Build();
+            .Build());
+        LoadMoreCommand = loadMoreCommand;
         _paged.CollectionChanged += OnPagedCollectionChanged;
         _paged.PropertyChanged += OnPagedPropertyChanged;
         _paged.LoadMoreCommand.CanExecuteChanged += OnPagedCommandCanExecuteChanged;
@@ -89,22 +86,21 @@ public sealed class GlobalSearchVM : ComponentVMBase
     /// <summary>Current global search term.</summary>
     public string SearchTerm
     {
-        get => _search.SearchTerm;
+        get => _searchTerm;
         set
         {
-            if (string.Equals(_search.SearchTerm, value, StringComparison.Ordinal)) return;
-            _search.SearchTerm = value;
+            if (string.Equals(_searchTerm, value, StringComparison.Ordinal)) return;
+            _searchTerm = value;
             NotifyPropertyChanged(nameof(SearchTerm));
         }
     }
 
     /// <summary>Whether searching is currently available.</summary>
-    public bool CanSearch() => _search.CanSearch();
+    public bool CanSearch() => true;
 
     /// <summary>Forces an immediate refresh for the current search term.</summary>
     public void Search()
     {
-        _search.Search();
         RefreshCommand.Execute(null);
     }
 
@@ -115,50 +111,26 @@ public sealed class GlobalSearchVM : ComponentVMBase
         var term = cursor?.Term ?? SearchTerm;
         var page = await _repo.SearchNotesAsync(term, cursor?.Offset, _pageSize).ConfigureAwait(false);
         var items = page.Items
-            .Select(model => OwnResult(
-                NoteVM.Builder()
-                    .Name($"global-{model.Id}")
-                    .Services(Hub, Dispatcher)
-                    .Model(model)
-                    .Build(),
+            .Select(model => RecordTerm(
+                new NoteVM(
+                    name: $"global-{model.Id}",
+                    model: model,
+                    hub: Hub,
+                    dispatcher: Dispatcher),
                 term))
             .ToList();
         var next = page.NextToken is null ? null : new SearchCursor(term, page.NextToken);
         return new TokenPage<NoteVM, SearchCursor>(items, next);
     }
 
-    private NoteVM OwnResult(NoteVM result, string term)
+    private NoteVM RecordTerm(NoteVM result, string term)
     {
-        bool disposeImmediately;
-        lock (_ownedResultsGate)
-        {
-            disposeImmediately = _ownedResultsDisposed;
-            if (!disposeImmediately)
-            {
-                _ownedResults.Add(result);
-                _resultTerms.AddOrUpdate(result, term);
-            }
-        }
-        if (disposeImmediately)
-            result.Dispose();
+        _resultTerms.AddOrUpdate(result, term);
         return result;
     }
 
     private string? TermOf(NoteVM result) =>
         _resultTerms.TryGetValue(result, out var term) ? term : null;
-
-    private void DisposeOwnedResults()
-    {
-        NoteVM[] owned;
-        lock (_ownedResultsGate)
-        {
-            _ownedResultsDisposed = true;
-            owned = _ownedResults.ToArray();
-            _ownedResults.Clear();
-        }
-        foreach (var result in owned)
-            result.Dispose();
-    }
 
     private void OnPagedCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
@@ -187,10 +159,7 @@ public sealed class GlobalSearchVM : ComponentVMBase
         _paged.PropertyChanged -= OnPagedPropertyChanged;
         _paged.LoadMoreCommand.CanExecuteChanged -= OnPagedCommandCanExecuteChanged;
         _paged.RefreshCommand.CanExecuteChanged -= OnPagedCommandCanExecuteChanged;
-        DisposeOwnedResults();
-        LoadMoreCommand.Dispose();
         _paged.Dispose();
-        _search.Dispose();
         base.Dispose();
     }
 
@@ -209,7 +178,6 @@ public sealed class GlobalSearchVM : ComponentVMBase
         private readonly IDispatcher? _dispatcher;
         private readonly INoteRepository? _repo;
         private readonly int _pageSize;
-        private readonly TimeSpan _searchDebounce;
 
         internal static readonly GlobalSearchVMBuilder Empty = new();
 
@@ -217,7 +185,6 @@ public sealed class GlobalSearchVM : ComponentVMBase
         {
             _hint = "";
             _pageSize = 5;
-            _searchDebounce = TimeSpan.FromMilliseconds(150);
         }
 
         private GlobalSearchVMBuilder(
@@ -226,8 +193,7 @@ public sealed class GlobalSearchVM : ComponentVMBase
             IMessageHub? hub,
             IDispatcher? dispatcher,
             INoteRepository? repo,
-            int pageSize,
-            TimeSpan searchDebounce)
+            int pageSize)
         {
             _name = name;
             _hint = hint;
@@ -235,26 +201,22 @@ public sealed class GlobalSearchVM : ComponentVMBase
             _dispatcher = dispatcher;
             _repo = repo;
             _pageSize = pageSize;
-            _searchDebounce = searchDebounce;
         }
 
         public GlobalSearchVMBuilder Name(string name)
-            => new(name, _hint, _hub, _dispatcher, _repo, _pageSize, _searchDebounce);
+            => new(name, _hint, _hub, _dispatcher, _repo, _pageSize);
 
         public GlobalSearchVMBuilder Hint(string hint)
-            => new(_name, hint, _hub, _dispatcher, _repo, _pageSize, _searchDebounce);
+            => new(_name, hint, _hub, _dispatcher, _repo, _pageSize);
 
         public GlobalSearchVMBuilder Services(IMessageHub hub, IDispatcher dispatcher)
-            => new(_name, _hint, hub, dispatcher, _repo, _pageSize, _searchDebounce);
+            => new(_name, _hint, hub, dispatcher, _repo, _pageSize);
 
         public GlobalSearchVMBuilder Repository(INoteRepository repo)
-            => new(_name, _hint, _hub, _dispatcher, repo, _pageSize, _searchDebounce);
+            => new(_name, _hint, _hub, _dispatcher, repo, _pageSize);
 
         public GlobalSearchVMBuilder PageSize(int pageSize)
-            => new(_name, _hint, _hub, _dispatcher, _repo, pageSize, _searchDebounce);
-
-        public GlobalSearchVMBuilder SearchDebounce(TimeSpan debounce)
-            => new(_name, _hint, _hub, _dispatcher, _repo, _pageSize, debounce);
+            => new(_name, _hint, _hub, _dispatcher, _repo, pageSize);
 
         public GlobalSearchVM Build()
         {
@@ -268,8 +230,7 @@ public sealed class GlobalSearchVM : ComponentVMBase
                 _hub!,
                 _dispatcher!,
                 _repo!,
-                _pageSize,
-                _searchDebounce);
+                _pageSize);
         }
     }
 }

@@ -1,12 +1,9 @@
-using System.Reactive.Concurrency;
-using System.Reactive.Disposables;
 using FluentAssertions;
 using VMx.Components;
 using VMx.Composites;
 using VMx.Groups;
 using VMx.Internal;
 using VMx.Lifecycle;
-using VMx.Services;
 using VMx.Tests.Helpers;
 using Xunit;
 
@@ -21,60 +18,6 @@ namespace VMx.Conformance.Tests;
 /// </summary>
 public class COMP_047_GRP_015_ConstructWalkMembership_Tests
 {
-    /// <summary>Queues background work; the foreground runs inline.</summary>
-    private sealed class QueueDispatcher : IDispatcher, IScheduler
-    {
-        private readonly object _gate = new();
-        private readonly List<Action> _work = new();
-
-        public IScheduler Foreground => ImmediateScheduler.Instance;
-        public IScheduler Background => this;
-        public DateTimeOffset Now => DateTimeOffset.UtcNow;
-
-        public IDisposable Schedule<TState>(TState state, Func<IScheduler, TState, IDisposable> action)
-        {
-            lock (_gate) _work.Add(() => action(this, state));
-            return Disposable.Empty;
-        }
-
-        public IDisposable Schedule<TState>(
-            TState state, TimeSpan dueTime, Func<IScheduler, TState, IDisposable> action)
-            => Schedule(state, action);
-
-        public IDisposable Schedule<TState>(
-            TState state, DateTimeOffset dueTime, Func<IScheduler, TState, IDisposable> action)
-            => Schedule(state, action);
-
-        public void RunFirst() => Run(first: true);
-
-        public void RunLast() => Run(first: false);
-
-        public void RunAll()
-        {
-            while (true)
-            {
-                lock (_gate)
-                {
-                    if (_work.Count == 0) return;
-                }
-                RunFirst();
-            }
-        }
-
-        private void Run(bool first)
-        {
-            Action work;
-            lock (_gate)
-            {
-                work = first ? _work[0] : _work[^1];
-                _work.Remove(work);
-            }
-            // A failing background hook rethrows here after its rollback.
-            try { work(); }
-            catch (InvalidOperationException) { }
-        }
-    }
-
     private sealed record Rig(
         QueueDispatcher Dispatcher,
         TestHub Hub,
@@ -87,7 +30,7 @@ public class COMP_047_GRP_015_ConstructWalkMembership_Tests
     private static Rig Create(string kind)
     {
         var hub = new TestHub();
-        var dispatcher = new QueueDispatcher();
+        var dispatcher = new QueueDispatcher(ignore: e => e is InvalidOperationException);
         if (kind == "composite")
         {
             var composite = CompositeVM<ComponentVM>.Builder()

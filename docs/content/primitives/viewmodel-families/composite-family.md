@@ -233,7 +233,8 @@ const tabs = CompositeVM.builder<ComponentVM>()
 
 Rust ships both `CompositeVm` and `ModeledCompositeVm`. A Rust
 `FilteredCompositeVm` takes its cursor
-policy at construction (`with_cursor_policy`, `scored_with_cursor_policy`) and
+policy at construction (`with_cursor_policy`, `scored_with_cursor_policy`),
+exposes `move_first_visible`, `move_last_visible` and `set_wrap` (ADR-0333), and
 publishes `changed()` (ADR-0207).
 
 ## 6.2.6.6. Common Pitfalls

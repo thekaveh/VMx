@@ -1,5 +1,7 @@
+import Combine
+import Foundation
 //
-// AsyncRelayCommandTests — CMD-012, CMD-016, CMD-018, CMD-019, CMD-020.
+// AsyncRelayCommandTests — CMD-012, CMD-016, CMD-018, CMD-019, CMD-020, CMD-025, CMD-027, CMD-028.
 //
 // See spec/04-commands.md §10, ADR-0056, and ADR-0195.
 //
@@ -12,8 +14,7 @@
 //   readiness, then the test cancels and awaits the run Task.
 //
 import XCTest
-import Combine
-import Foundation
+
 @testable import VMx
 
 private actor CancellationObservation {
@@ -228,8 +229,8 @@ final class AsyncRelayCommandTests: XCTestCase {
         // Disposal finishes the change subject, and a finished subject drops
         // later values. So the closed channel alone keeps a later raise from
         // reaching this subscriber, with or without the disposed check. The
-        // async dispose() sends no final value, so no subscriber can raise
-        // from one.
+        // async dispose() sends one final value before it finishes the subject
+        // (CMD-025), so a raise from that value must be dropped by the disposed check.
         var fires = 0
         let cancel = cmd.canExecuteChanged.sink { fires += 1 }
         cmd.dispose()
@@ -238,6 +239,50 @@ final class AsyncRelayCommandTests: XCTestCase {
         cmd.raiseCanExecuteChanged()
 
         XCTAssertEqual(fires, 0)
+        cancel.cancel()
+    }
+
+    /// CMD-025 — disposing an idle async command sends one `canExecuteChanged`, read as inert,
+    /// and a repeated disposal sends nothing.
+    func testCmd025DisposingAnIdleCommandNotifiesOnceAndReadsInert() {
+        let cmd = AsyncRelayCommand.builder().build()
+        var seen: [Bool] = []
+        let cancel = cmd.canExecuteChanged.sink { seen.append(cmd.canExecute()) }
+
+        cmd.dispose()
+        cmd.dispose()
+
+        XCTAssertEqual(seen, [false])
+        cancel.cancel()
+    }
+
+    /// CMD-025 — disposing an in-flight async command sends one `canExecuteChanged` after its
+    /// start notification, and no completion notification when the cancelled run ends.
+    func testCmd025DisposingAnInFlightCommandNotifiesOnceAndNotAfterTheRunEnds() async throws {
+        let startedExp = expectation(description: "CMD-025: body is running")
+        let cmd = AsyncRelayCommand.builder()
+            .task {
+                startedExp.fulfill()
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 1_000_000)  // 1 ms
+                }
+                try Task.checkCancellation()
+            }
+            .build()
+        var seen: [Bool] = []
+        let cancel = cmd.canExecuteChanged.sink { seen.append(cmd.canExecute()) }
+        let run = Task<Void, Error> {
+            try await cmd.executeAsync()
+        }
+        await fulfillment(of: [startedExp], timeout: hangGuard)
+
+        cmd.dispose()
+        cmd.dispose()
+        // The start notification, then the one disposal notification.
+        XCTAssertEqual(seen, [false, false])
+
+        try await run.value
+        XCTAssertEqual(seen, [false, false])
         cancel.cancel()
     }
 
@@ -252,14 +297,15 @@ final class AsyncRelayCommandTests: XCTestCase {
                 startedExp.fulfill()
                 // Spin until Swift Task cancellation arrives, then cooperatively cancel.
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 1_000_000) // 1 ms
+                    try? await Task.sleep(nanoseconds: 1_000_000)  // 1 ms
                 }
                 try Task.checkCancellation()
             }
             .build()
 
-        XCTAssertTrue(cmd.canExecute(),
-                      "command must be executable before first run")
+        XCTAssertTrue(
+            cmd.canExecute(),
+            "command must be executable before first run")
 
         // Start the async body in a detached Task so we can cancel() while it runs.
         let run = Task<Void, Error> {
@@ -269,10 +315,12 @@ final class AsyncRelayCommandTests: XCTestCase {
         await fulfillment(of: [startedExp], timeout: hangGuard)
 
         // Body is now in flight — assert in-flight state.
-        XCTAssertTrue(cmd.isExecuting,
-                      "isExecuting must be true while the body is running")
-        XCTAssertFalse(cmd.canExecute(),
-                       "canExecute must be false while executing (double-run guard)")
+        XCTAssertTrue(
+            cmd.isExecuting,
+            "isExecuting must be true while the body is running")
+        XCTAssertFalse(
+            cmd.canExecute(),
+            "canExecute must be false while executing (double-run guard)")
 
         // Cancel and await — must NOT throw (non-throwing default).
         cmd.cancel()
@@ -286,10 +334,12 @@ final class AsyncRelayCommandTests: XCTestCase {
         }
 
         XCTAssertFalse(threwOnCancel)
-        XCTAssertFalse(cmd.isExecuting,
-                       "isExecuting must be false after cancel completes")
-        XCTAssertTrue(cmd.canExecute(),
-                      "canExecute must be true again after cancel (predicate nil → true)")
+        XCTAssertFalse(
+            cmd.isExecuting,
+            "isExecuting must be false after cancel completes")
+        XCTAssertTrue(
+            cmd.canExecute(),
+            "canExecute must be true again after cancel (predicate nil → true)")
         cmd.dispose()
     }
 
@@ -425,10 +475,12 @@ final class AsyncRelayCommandTests: XCTestCase {
             XCTFail("throwOnCancel mode must throw CancellationError; got: \(error)")
         }
 
-        XCTAssertTrue(caughtCancellation,
-                      "awaiter must observe CancellationError when throwOnCancel is set")
-        XCTAssertFalse(cmd.isExecuting,
-                       "isExecuting must be false after cancel, even in throwOnCancel mode")
+        XCTAssertTrue(
+            caughtCancellation,
+            "awaiter must observe CancellationError when throwOnCancel is set")
+        XCTAssertFalse(
+            cmd.isExecuting,
+            "isExecuting must be false after cancel, even in throwOnCancel mode")
         cmd.dispose()
     }
 
@@ -609,9 +661,202 @@ final class AsyncRelayCommandTests: XCTestCase {
         cmd.execute()
         await fulfillment(of: [failed], timeout: 2.0)
 
-        XCTAssertEqual(log.entries, ["change", "change", "error(true, isExecuting: false)"],
-                       "CMD-020: start, completion, then the fault")
+        XCTAssertEqual(
+            log.entries, ["change", "change", "error(true, isExecuting: false)"],
+            "CMD-020: start, completion, then the fault")
         cancellables.removeAll()
         cmd.dispose()
+    }
+
+    /// CMD-023 — a failing start observer does not cancel the run.
+    /// Structural: `canExecuteChanged` has the failure type `Never`, so no start observer
+    /// can fail the run. The task runs once, the awaiter completes, and a second handler
+    /// sees both notifications (ADR-0276).
+    func testCmd023StartObserverCannotCancelTheRun() async throws {
+        let probe = InFlightProbe()
+        let cmd = AsyncRelayCommand.builder()
+            .task { probe.recordRun() }
+            .build()
+        let publisher: AnyPublisher<Void, Never> = cmd.canExecuteChanged
+        var notifications = 0
+        let subscription = publisher.sink { notifications += 1 }
+
+        try await cmd.executeAsync()
+
+        XCTAssertEqual(probe.runs, 1)
+        XCTAssertFalse(cmd.isExecuting)
+        XCTAssertEqual(notifications, 2)
+        _ = subscription
+    }
+
+    /// CMD-022 — An externally cancelled async execution stays in flight until its body ends.
+    /// The awaiter receives the cancellation only after the body has ended (ADR-0267).
+    func testCmd022ExternalCancellationHoldsInFlightUntilBodyEnds() async {
+        let startedExp = expectation(description: "CMD-022: body is running")
+        let cancelledExp = expectation(description: "CMD-022: body observed cancellation")
+        let probe = InFlightProbe()
+
+        let cmd = AsyncRelayCommand.builder()
+            .task {
+                probe.recordRun()
+                startedExp.fulfill()
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 1_000_000)
+                }
+                cancelledExp.fulfill()
+                while !probe.isReleased {
+                    try? await Task.sleep(nanoseconds: 1_000_000)
+                }
+                try Task.checkCancellation()
+            }
+            .build()
+
+        let run = Task<Void, Error> {
+            try await cmd.executeAsync()
+        }
+
+        await fulfillment(of: [startedExp], timeout: hangGuard)
+        run.cancel()
+        await fulfillment(of: [cancelledExp], timeout: hangGuard)
+
+        XCTAssertTrue(
+            cmd.isExecuting,
+            "isExecuting must stay true until the cancelled body ends")
+        XCTAssertFalse(
+            cmd.canExecute(),
+            "canExecute must stay false until the cancelled body ends")
+        try? await cmd.executeAsync()
+        XCTAssertEqual(
+            probe.runs, 1,
+            "a second executeAsync must not start a second body")
+
+        probe.release()
+        var threwCancellation = false
+        do {
+            try await run.value
+        } catch is CancellationError {
+            threwCancellation = true
+        } catch {
+            XCTFail("the awaiter must receive a cancellation after the body ends; got: \(error)")
+        }
+
+        XCTAssertTrue(
+            threwCancellation,
+            "the awaiter must receive the external cancellation")
+        XCTAssertFalse(
+            cmd.isExecuting,
+            "isExecuting must be false after the body has ended")
+        XCTAssertTrue(
+            cmd.canExecute(),
+            "canExecute must be true again after the body has ended")
+        cmd.dispose()
+    }
+
+    /// CMD-027 — a reason function gates an async command: while it returns text, `canExecute` is
+    /// false, `blockedReason` is that text, and neither `execute()` nor `executeAsync()` runs the body.
+    /// Once it returns nil, the command runs.
+    func testCmd027BlockedReasonGatesAsyncExecution() async throws {
+        var reason: String? = "busy"
+        let probe = InFlightProbe()
+        let cmd = AsyncRelayCommand.builder()
+            .task { probe.recordRun() }
+            .blockedReason { reason }
+            .build()
+
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertEqual(cmd.blockedReason(), "busy")
+        cmd.execute()
+        try await cmd.executeAsync()
+        XCTAssertEqual(probe.runs, 0, "a non-nil reason must refuse both entry points")
+        XCTAssertFalse(cmd.isExecuting)
+
+        reason = nil
+        XCTAssertTrue(cmd.canExecute())
+        XCTAssertNil(cmd.blockedReason())
+        try await cmd.executeAsync()
+        XCTAssertEqual(probe.runs, 1)
+        cmd.dispose()
+    }
+
+    /// CMD-028 — an async command reports no reason while it is in flight, even though its reason
+    /// function returns text, and reports that text again once the execution completes. A non-nil
+    /// reason refuses admission, so the function returns nil until the body has started.
+    func testCmd028InFlightAsyncCommandReportsNoReason() async throws {
+        let startedExp = expectation(description: "CMD-028: body is running")
+        let probe = InFlightProbe()
+        let cmd = AsyncRelayCommand.builder()
+            .task {
+                probe.recordRun()
+                startedExp.fulfill()
+                while !probe.isReleased {
+                    try? await Task.sleep(nanoseconds: 1_000_000)
+                }
+            }
+            .blockedReason { probe.runs > 0 ? "busy" : nil }
+            .build()
+
+        XCTAssertNil(cmd.blockedReason(), "an idle command whose reason is nil reports no reason")
+        let run = Task<Void, Error> {
+            try await cmd.executeAsync()
+        }
+        await fulfillment(of: [startedExp], timeout: hangGuard)
+
+        XCTAssertNil(cmd.blockedReason(), "an in-flight command reports no reason")
+        XCTAssertFalse(cmd.canExecute())
+
+        probe.release()
+        try await run.value
+        XCTAssertFalse(cmd.isExecuting)
+        XCTAssertEqual(cmd.blockedReason(), "busy", "a completed command reports its reason again")
+        XCTAssertFalse(cmd.canExecute(), "the reason still blocks the completed command")
+    }
+
+    /// CMD-028 — a disposed async command reports no reason, and its reason function is not called.
+    func testCmd028DisposedAsyncCommandReportsNoReasonAndDoesNotCallFunction() {
+        var reasonCalls = 0
+        let cmd = AsyncRelayCommand.builder()
+            .task {}
+            .blockedReason {
+                reasonCalls += 1
+                return "busy"
+            }
+            .build()
+
+        cmd.dispose()
+
+        XCTAssertNil(cmd.blockedReason())
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertEqual(reasonCalls, 0)
+    }
+}
+
+/// Counts body runs and carries the release signal for CMD-022 (thread-safe).
+private final class InFlightProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _runs = 0
+    private var _released = false
+
+    func recordRun() {
+        lock.lock()
+        _runs += 1
+        lock.unlock()
+    }
+
+    func release() {
+        lock.lock()
+        _released = true
+        lock.unlock()
+    }
+
+    var runs: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return _runs
+    }
+
+    var isReleased: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return _released
     }
 }

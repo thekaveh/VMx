@@ -401,6 +401,211 @@ describe("HIER-011", () => {
 });
 
 // ---------------------------------------------------------------------------
+// HIER-049 — structure messages follow the order of the tree changes
+// ---------------------------------------------------------------------------
+
+/** The structure messages a receiver publishes on its own hub, in publish order. */
+function recordStructure(
+  hub: IMessageHub,
+  receiver: MyNode,
+): TreeStructureChangedMessage<unknown, unknown>[] {
+  const msgs: TreeStructureChangedMessage<unknown, unknown>[] = [];
+  hub.messages.subscribe({
+    next: (m: unknown) => {
+      if (m instanceof TreeStructureChangedMessage && m.sender === receiver) {
+        msgs.push(m);
+      }
+    },
+  });
+  return msgs;
+}
+
+/** The Parent PropertyChangedMessages a hub carries, in publish order. */
+function recordParentMessages(hub: IMessageHub): PropertyChangedMessage<unknown>[] {
+  const msgs: PropertyChangedMessage<unknown>[] = [];
+  hub.messages.subscribe({
+    next: (m: unknown) => {
+      if (m instanceof PropertyChangedMessage && m.propertyName === "parent") {
+        msgs.push(m);
+      }
+    },
+  });
+  return msgs;
+}
+
+/** True when m is the Parent PropertyChangedMessage of child. */
+function isParentMessageOf(m: unknown, child: MyNode): boolean {
+  return (
+    m instanceof PropertyChangedMessage &&
+    m.propertyName === "parent" &&
+    m.sender === child
+  );
+}
+
+/**
+ * Replays the structure messages on a copy of the receiver's children, as a
+ * mirror does (Added inserts at Index, Removed deletes at Index, Reparented
+ * appends), and asserts the mirror equals Children. An index outside the list
+ * fails the test and names every message.
+ */
+function expectMirrorMatchesChildren(
+  receiver: MyNode,
+  before: readonly MyNode[],
+  msgs: TreeStructureChangedMessage<unknown, unknown>[],
+): void {
+  const trace = msgs
+    .map((m) => `${m.change}(${(m.affected as MyNode).name}, ${m.index})`)
+    .join(", ");
+  const mirror = [...before];
+  for (const m of msgs) {
+    const node = m.affected as MyNode;
+    if (m.change === "reparented") {
+      mirror.push(node);
+    } else if (m.change === "added" && m.index >= 0 && m.index <= mirror.length) {
+      mirror.splice(m.index, 0, node);
+    } else if (m.change === "removed" && m.index >= 0 && m.index < mirror.length) {
+      mirror.splice(m.index, 1);
+    } else {
+      throw new Error(
+        `index ${m.index} is out of range for ${m.change}; messages: [${trace}]`,
+      );
+    }
+  }
+  expect(mirror.map((n) => n.name), `messages: [${trace}]`).toEqual(
+    receiver.children.map((n) => n.name),
+  );
+}
+
+describe("HIER-049", () => {
+  it("add: a Parent subscriber that removes the child during AddChild", () => {
+    const hub = makeHub();
+    const dispatcher = makeDispatcher();
+    const root = new MyNode({ hub, dispatcher, name: "root" });
+    const child = new MyNode({ hub, dispatcher, name: "child" });
+    const structure = recordStructure(hub, root);
+    const parents = recordParentMessages(hub);
+    hub.messages.subscribe({
+      next: (m: unknown) => {
+        if (isParentMessageOf(m, child) && child.parent === root) {
+          root.removeChild(child);
+        }
+      },
+    });
+
+    const before = [...root.children];
+    root.addChild(child);
+
+    expectMirrorMatchesChildren(root, before, structure);
+    expect(structure).toHaveLength(2); // Added, then the nested Removed
+    expect(parents).toHaveLength(2); // the add's Parent, then the nested one
+  });
+
+  it("remove: a Parent subscriber that adds another node during RemoveChild", () => {
+    const hub = makeHub();
+    const dispatcher = makeDispatcher();
+    const root = new MyNode({ hub, dispatcher, name: "root" });
+    const a = new MyNode({ hub, dispatcher, name: "a" });
+    const b = new MyNode({ hub, dispatcher, name: "b" });
+    const c = new MyNode({ hub, dispatcher, name: "c" });
+    const d = new MyNode({ hub, dispatcher, name: "d" });
+    root.addChild(a);
+    root.addChild(b);
+    root.addChild(c);
+    const structure = recordStructure(hub, root);
+    const parents = recordParentMessages(hub);
+    hub.messages.subscribe({
+      next: (m: unknown) => {
+        if (isParentMessageOf(m, a) && a.parent === null) {
+          root.addChild(d);
+        }
+      },
+    });
+
+    const before = [...root.children];
+    root.removeChild(a);
+
+    expectMirrorMatchesChildren(root, before, structure);
+    expect(structure).toHaveLength(2); // Removed a, then the nested Added d
+    expect(parents).toHaveLength(2); // a's Parent, then d's Parent
+  });
+
+  it("reparent: a Parent subscriber that adds another node to the receiver during ReparentChild", () => {
+    const hub = makeHub();
+    const dispatcher = makeDispatcher();
+    const oldParent = new MyNode({ hub, dispatcher, name: "old" });
+    const receiver = new MyNode({ hub, dispatcher, name: "new" });
+    const x = new MyNode({ hub, dispatcher, name: "x" });
+    const e = new MyNode({ hub, dispatcher, name: "e" });
+    oldParent.addChild(x);
+    const structure = recordStructure(hub, receiver);
+    const parents = recordParentMessages(hub);
+    hub.messages.subscribe({
+      next: (m: unknown) => {
+        if (isParentMessageOf(m, x) && x.parent === receiver && e.parent === null) {
+          receiver.addChild(e);
+        }
+      },
+    });
+
+    const before = [...receiver.children];
+    receiver.reparentChild(x);
+
+    expectMirrorMatchesChildren(receiver, before, structure);
+    expect(structure).toHaveLength(2); // Reparented x, then the nested Added e
+    expect(parents).toHaveLength(2); // x's Parent, then e's Parent
+  });
+
+  it("add with the child on a second hub: a Parent subscriber removes it during AddChild", () => {
+    const parentHub = makeHub();
+    const childHub = makeHub();
+    const dispatcher = makeDispatcher();
+    const root = new MyNode({ hub: parentHub, dispatcher, name: "root" });
+    const child = new MyNode({ hub: childHub, dispatcher, name: "child" });
+    const structure = recordStructure(parentHub, root);
+    const parents = recordParentMessages(childHub);
+    childHub.messages.subscribe({
+      next: (m: unknown) => {
+        if (isParentMessageOf(m, child) && child.parent === root) {
+          root.removeChild(child);
+        }
+      },
+    });
+
+    const before = [...root.children];
+    root.addChild(child);
+
+    expectMirrorMatchesChildren(root, before, structure);
+    expect(structure).toHaveLength(2); // Added, then the nested Removed
+    expect(parents).toHaveLength(2); // the add's Parent, then the nested one
+  });
+
+  it("without re-entry, each plain structural call sends one structure message and one Parent message", () => {
+    const hub = makeHub();
+    const dispatcher = makeDispatcher();
+    const first = new MyNode({ hub, dispatcher, name: "first" });
+    const second = new MyNode({ hub, dispatcher, name: "second" });
+    const child = new MyNode({ hub, dispatcher, name: "child" });
+    const structure: TreeStructureChangedMessage<unknown, unknown>[] = [];
+    hub.messages.subscribe({
+      next: (m: unknown) => {
+        if (m instanceof TreeStructureChangedMessage) structure.push(m);
+      },
+    });
+    const parents = recordParentMessages(hub);
+
+    const runAlone = (call: () => void): void => {
+      structure.length = 0;
+      parents.length = 0;
+      call();
+      expect([structure.length, parents.length]).toEqual([1, 1]);
+    };
+    runAlone(() => first.addChild(child));
+    runAlone(() => second.reparentChild(child));
+    runAlone(() => second.removeChild(child));
+  });
+});
+
+// ---------------------------------------------------------------------------
 // HIER-012 — walkExpanded honors ExpandableState lazy boundary
 // ---------------------------------------------------------------------------
 

@@ -60,17 +60,17 @@ and host wiring:
 ## 8.6.3. Result Ownership
 
 The four host examples construct `NoteVM` instances from repository values and
-enable `autoConstructOnAdd`. `TokenPagedComposition` deliberately does not own
-item lifetimes, so the enclosing `GlobalSearchVM` keeps an identity registry of
-every result it creates—not only the currently visible page. Disposal marks that
-registry terminal, disposes every retained result, and immediately disposes any
-late result produced by already-running asynchronous work.
+enable `autoConstructOnAdd`. `TokenPagedComposition` does not own item lifetimes
+(ADR-0273). Each `GlobalSearchVM` passes it a `cleanupItem` callback (ADR-0301), so the
+pager hands back every result that it displaces, drops without committing, or holds at
+disposal, once each. The callback removes that result's search term and disposes the
+result. The view-model keeps no separate registry of results.
 
-This local ownership boundary prevents refresh, same-page equality suppression,
-or superseded fetches from making a constructed result unreachable before its
-lifecycle closes. Rust's TUI search stores `SearchHit` values, each a cloned
-`NoteModel` with the term that found it, rather than lifecycle-bearing result
-VMs, so it does not need this registry.
+Because the pager releases each result through the callback, a refresh, same-page
+equality suppression, or a superseded fetch cannot make a constructed result
+unreachable before its lifecycle closes. Rust's TUI search stores `SearchHit` values,
+each a cloned `NoteModel` with the term that found it, rather than lifecycle-bearing
+result VMs, so it does not need a callback.
 
 ## 8.6.4. Token Types
 

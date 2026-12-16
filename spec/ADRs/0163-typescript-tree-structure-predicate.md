@@ -1,6 +1,6 @@
 # ADR 0163 — TypeScript `isTreeStructureChanged` raw-message predicate
 
-- **Status:** Accepted
+- **Status:** Accepted (§2 item 6 amended by ADR-0342)
 - **Date:** 2026-10-27
 - **Spec version:** 3.30.0 (additive, TypeScript-only)
 - **Amends:** ADR-0094 §2 items 1 and 2

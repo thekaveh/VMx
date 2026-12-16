@@ -9,6 +9,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// Thread-safe counter for `canExecuteChanged` notifications.
@@ -114,10 +115,12 @@ final class FormApproveNotificationTests: XCTestCase {
 
         let reads = try XCTUnwrap(probe.recorded, "FORM-043: the persister ran")
         XCTAssertEqual(reads.entry, 1, "FORM-043: admission raised once")
-        XCTAssertEqual(reads.afterUpdate, reads.entry + 1,
-                       "FORM-043: the update raised once during the approval")
-        XCTAssertEqual(counter.value, reads.afterUpdate + 1,
-                       "FORM-043: settlement raised once more")
+        XCTAssertEqual(
+            reads.afterUpdate, reads.entry + 1,
+            "FORM-043: the update raised once during the approval")
+        XCTAssertEqual(
+            counter.value, reads.afterUpdate + 1,
+            "FORM-043: settlement raised once more")
         form.dispose()
     }
 }

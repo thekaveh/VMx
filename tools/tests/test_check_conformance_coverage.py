@@ -558,6 +558,38 @@ def test_swift_header_summary_does_not_count_as_marker(tmp_path: Path) -> None:
     assert rc == 1
 
 
+def test_swift_marker_on_mismatched_name_fails(tmp_path: Path) -> None:
+    """A marked test whose name omits its ID (`testConstructs` for LIFE-001) fails
+    even though the marker still covers the ID."""
+    test_with_mismatched_name = (
+        "/// LIFE-001 — construct transitions\n"
+        "func testConstructs() {}\n"
+        "/// LIFE-002 — destruct transitions\n"
+        "func testLife002() {}\n"
+    )
+    _make_swift_fixture(tmp_path, _SWIFT_CATALOG_TEXT, test_with_mismatched_name)
+
+    rc = ccc.main(["--repo-root", str(tmp_path), "--require", "swift"])
+
+    assert rc == 1
+
+
+def test_swift_upper_case_id_name_fails(tmp_path: Path) -> None:
+    """A test name that spells the ID in upper case (`testLIFE001`) fails: the
+    rule is title case, so `swift test --filter Life001` must select it."""
+    test_with_upper_case_name = (
+        "/// LIFE-001 — construct transitions\n"
+        "func testLIFE001() {}\n"
+        "/// LIFE-002 — destruct transitions\n"
+        "func testLife002() {}\n"
+    )
+    _make_swift_fixture(tmp_path, _SWIFT_CATALOG_TEXT, test_with_upper_case_name)
+
+    rc = ccc.main(["--repo-root", str(tmp_path), "--require", "swift"])
+
+    assert rc == 1
+
+
 _SWIFT_TESTS_WITH_ORPHAN = (
     "/// LIFE-001 — construct transitions\n"
     "func testLife001() {}\n"

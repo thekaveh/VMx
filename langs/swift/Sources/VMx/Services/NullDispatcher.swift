@@ -8,8 +8,10 @@
 import Foundation
 
 public final class NullDispatcher: Dispatcher, Sendable {
-    /// Shared singleton instance.
-    public static let INSTANCE = NullDispatcher()
+    /// The shared instance (ADR-0348).
+    public static let shared = NullDispatcher()
+    @available(*, deprecated, renamed: "shared")
+    public static let INSTANCE = shared
 
     private init() {}
 

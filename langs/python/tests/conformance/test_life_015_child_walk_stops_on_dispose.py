@@ -118,7 +118,7 @@ def _container(kind: str, hub: MessageHub[Any], blocker: _Blocker) -> tuple[Any,
             return create
 
         box: Any = (
-            AggregateVM3Builder()
+            AggregateVM3Builder[ComponentVM, ComponentVM, ComponentVM]()
             .name("box")
             .services(hub, dispatcher)
             .component_1(factory("c1"))
