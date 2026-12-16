@@ -52,7 +52,8 @@ jobs:
       # Linux Swift drops Combine, so the Swift VMx flavor is macOS-only
       # for now. A Combine-shim layer (or migration to swift-async-algorithms)
       # would re-enable ubuntu-latest in a follow-up PR.
-      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"os":"macos-15","label":"default-xcode","xcode":"default"}]}' || '{"include":[{"os":"macos-15","label":"default-xcode","xcode":"default"},{"os":"macos-15","label":"oldest-hosted-xcode","xcode":"/Applications/Xcode_16.0.app"}]}') }}
+      # Pushes also test the Xcode 16.0 floor and the newest generally available image (#1837).
+      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"os":"macos-15","label":"default-xcode","xcode":"default"}]}' || '{"include":[{"os":"macos-15","label":"default-xcode","xcode":"default"},{"os":"macos-15","label":"oldest-hosted-xcode","xcode":"/Applications/Xcode_16.0.app"},{"os":"macos-26","label":"newest-hosted-xcode","xcode":"default"}]}') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Select oldest hosted Xcode
@@ -83,7 +84,9 @@ jobs:
         # #1823: the swift-format of Xcode 16.0 (Swift 6.0) is the reference, so
         # a change of the image's default Xcode cannot change the result. On a
         # difference, the next step uploads the patch that formats the tree.
-        if: matrix.xcode == 'default'
+        # It pins Xcode 16.0 through DEVELOPER_DIR, so only the default-xcode cell
+        # runs it; the newest-hosted-xcode cell does not (#1837).
+        if: matrix.label == 'default-xcode'
         env:
           DEVELOPER_DIR: /Applications/Xcode_16.0.app/Contents/Developer
         run: |
@@ -93,7 +96,7 @@ jobs:
           git diff --stat --exit-code
           swift format lint --strict --recursive --parallel Package.swift langs/swift examples/swift starters/swift-package benchmarks/swift
       - name: Publish the Swift formatting patch
-        if: failure() && matrix.xcode == 'default'
+        if: failure() && matrix.label == 'default-xcode'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: swift-format-patch
