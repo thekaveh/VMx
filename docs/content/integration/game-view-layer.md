@@ -171,6 +171,9 @@ The presenter feeds every facade once per tick, after the simulation step:
 facade.set_model(project_unit(entity, &units[entity as usize]));
 ```
 
+The TypeScript facade has the same shape. It returns the previous model when
+nothing changed, so the presenter publishes nothing for that unit.
+
 <!-- checked-snippet: langs/typescript/tests/unit/gameViewLayerRecipe.test.ts#ts-facade -->
 
 ```typescript
@@ -210,6 +213,8 @@ let queue = Arc::clone(&orders);
 let stop = RelayCommand::new(move || queue.lock().unwrap().push(Order::Stop { entity }));
 stop.execute();
 ```
+
+The same command in TypeScript queues its order the same way.
 
 <!-- checked-snippet: langs/typescript/tests/unit/gameViewLayerRecipe.test.ts#ts-order-command -->
 
