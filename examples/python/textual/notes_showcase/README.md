@@ -22,6 +22,8 @@ and `views/`. Widget classes in `views/` may define only the lifecycle hooks
 `get_default_screen`), one-statement `action_*` and `on_*` handlers, and no
 direct hub subscription. `tools/check-textual-views.py` enforces this.
 
+Prerequisite: Python 3.10 or later. The `requires-python` field of `pyproject.toml` sets this floor.
+
 ## 1. Run
 
 ```bash

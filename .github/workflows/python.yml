@@ -440,6 +440,53 @@ jobs:
       - name: nicegui tests (user simulation)
         run: uv run --directory examples/python/nicegui/notes_showcase python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --venv .venv -- -m pytest
 
+  example-floor:
+    timeout-minutes: 30
+    # Each example declares requires-python = ">=3.10"; the jobs above run 3.12 (#2576).
+    name: examples (Python 3.10 floor)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.28"
+          python-version: "3.10"
+          enable-cache: true
+          cache-dependency-glob: |
+            examples/python/uv.lock
+            examples/python/textual/notes_showcase/uv.lock
+            examples/python/textual/inspector/uv.lock
+            examples/python/nicegui/notes_showcase/uv.lock
+
+      - name: Set up Python
+        run: uv python install 3.10
+
+      - name: Console and Tk examples
+        run: |
+          uv sync --locked --directory examples/python
+          uv run --directory examples/python python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --venv .venv -- -m hello_vmx
+          uv run --directory examples/python python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --venv .venv -- -m compileall tk/todo_app
+
+      - name: Textual notes-showcase tests
+        run: |
+          uv sync --locked --directory examples/python/textual/notes_showcase
+          uv run --directory examples/python/textual/notes_showcase python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --venv .venv -- -m pytest
+
+      - name: Inspector tests
+        run: |
+          uv sync --locked --directory examples/python/textual/inspector
+          uv run --directory examples/python/textual/inspector python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --venv .venv -- -m pytest
+
+      - name: NiceGUI notes-showcase tests
+        run: |
+          uv sync --locked --directory examples/python/nicegui/notes_showcase
+          uv run --directory examples/python/nicegui/notes_showcase python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --venv .venv -- -m pytest
+
   package:
     timeout-minutes: 15
     name: package (wheel + sdist)
@@ -486,7 +533,7 @@ jobs:
     timeout-minutes: 5
     name: "required: python"
     if: always()
-    needs: [build, examples, small-examples, inspector, nicegui, package]
+    needs: [build, examples, small-examples, inspector, nicegui, example-floor, package]
     runs-on: ubuntu-latest
     # This aggregator job has no checkout, so override the workflow-level
     # `defaults.run.working-directory: langs/python` (which would not exist here)
