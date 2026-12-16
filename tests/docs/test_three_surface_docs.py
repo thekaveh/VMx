@@ -1523,6 +1523,9 @@ def test_build_generates_self_contained_surfaces() -> None:
     assert "CONTRIBUTING.md#" not in releases_site
 
 
+REVISION = "0123456789abcdef0123456789abcdef01234567"
+
+
 def test_build_repo_root_is_fully_isolated(tmp_path: Path, monkeypatch) -> None:
     selected = tmp_path / "selected"
     other = tmp_path / "other"
@@ -1570,7 +1573,7 @@ def test_build_repo_root_is_fully_isolated(tmp_path: Path, monkeypatch) -> None:
         (root / "spec/VERSION").write_text(f"{version}\n", encoding="utf-8")
 
     monkeypatch.chdir(other)
-    build_docs.build(site=True, wiki=True, check=True, repo_root=selected)
+    build_docs.build(site=True, wiki=True, check=True, repo_root=selected, revision=REVISION)
 
     assert "SELECTED" in (selected / "generated/site/index.md").read_text(encoding="utf-8")
     assert "OTHER" not in (selected / "generated/site/index.md").read_text(encoding="utf-8")
@@ -1588,13 +1591,19 @@ def test_docs_check_passes() -> None:
 
 
 def test_generated_wiki_has_sidebar_footer_and_diagram_assets() -> None:
-    build_docs.build(site=True, wiki=True, check=True, repo_root=ROOT)
+    build_docs.build(site=True, wiki=True, check=True, repo_root=ROOT, revision=REVISION)
     assert (ROOT / "generated/wiki/_Sidebar.md").exists()
     footer = (ROOT / "generated/wiki/_Footer.md").read_text(encoding="utf-8")
     version = (ROOT / "spec/VERSION").read_text(encoding="utf-8").strip()
     license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
     assert "Apache License" in license_text
-    assert footer == f"VMx · Specification {version} · Apache-2.0 · thekaveh/VMx\n"
+    assert footer == (
+        f"VMx · Specification {version} · Apache-2.0 · thekaveh/VMx · "
+        "built from commit 0123456789ab\n"
+    )
+    assert (ROOT / "generated/site/revision.txt").read_text(encoding="utf-8") == REVISION + "\n"
+    mkdocs = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
+    assert 'copyright: "VMx · Apache-2.0 · built from commit 0123456789ab"' in mkdocs
     assert (ROOT / "generated/wiki/assets/diagrams/system-architecture.png").exists()
     sidebar = (ROOT / "generated/wiki/_Sidebar.md").read_text(encoding="utf-8")
     manifest = load_manifest(ROOT / "docs/manifest.yaml", ROOT)
