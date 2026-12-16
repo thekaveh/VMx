@@ -5,7 +5,7 @@
  * recipe leaves to the application (`app`, `noteVm`, `workspace`, `screen`,
  * `EditorVM`, `Editor`, `EmptyEditor`) are defined here first.
  */
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import type { JSX } from "react";
 import { BehaviorSubject, defer, finalize, Subject } from "rxjs";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
@@ -17,6 +17,7 @@ import {
   ComponentVMOf,
   CompositeVM,
   DerivedProperty,
+  FormVM,
   HierarchicalVM,
   HierarchicalVMBuilder,
   HierarchicalVMConstructionContext,
@@ -31,6 +32,7 @@ import {
   useAsyncResource,
   useCommand,
   useDerivedProperty,
+  useFormVm,
   useParameterizedCommand,
   useVm,
   useVmChildren,
@@ -282,5 +284,45 @@ describe("react recipe: parameterized command and tree children", () => {
     }
     const view = render(<Children />);
     expect(view.container.textContent).toBe("0|enabled");
+  });
+});
+
+describe("react recipe: form", () => {
+  it("binds a FormVM through useFormVm and saves it through its approve command", async () => {
+    // docs-snippet:start react-form
+    function NoteForm({ form }: { form: FormVM<Titled> }) {
+      const state = useFormVm(form, store);
+      const save = useCommand(form.approveCommand);
+      return (
+        <div>
+          <input
+            value={state.model.title}
+            onChange={(event) => form.setModel({ title: event.target.value })}
+          />
+          {state.isDirty ? <span>unsaved</span> : null}
+          {state.approveError === undefined ? null : <p role="alert">Save failed</p>}
+          <button disabled={!save.canExecute} onClick={save.execute}>Save</button>
+        </div>
+      );
+    }
+    // docs-snippet:end react-form
+    const form = FormVM.builder<Titled>()
+      .initial({ title: "Draft" })
+      .persister(async () => {})
+      .hub(hub)
+      .build();
+    const view = render(<NoteForm form={form} />);
+    expect(view.queryByText("unsaved")).toBeNull();
+
+    await act(async () => {
+      fireEvent.change(view.getByRole("textbox"), { target: { value: "Groceries" } });
+    });
+    expect(view.getByText("unsaved")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(view.getByText("Save"));
+    });
+    await waitFor(() => expect(view.queryByText("unsaved")).toBeNull());
+    expect(form.snapshot.title).toBe("Groceries");
   });
 });

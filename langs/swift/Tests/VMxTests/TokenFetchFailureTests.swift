@@ -1,10 +1,11 @@
+import Combine
 //
 // TokenFetchFailureTests.swift — COL-094: a failed token-page fetch fails
 // through the command that triggered it, changes no state, and publishes
 // nothing (spec 21 §6.2).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class TokenFetchFailureTests: XCTestCase {
@@ -63,7 +64,7 @@ final class TokenFetchFailureTests: XCTestCase {
     }
 
     /// COL-094 — a failed load fails through the load command and changes nothing.
-    func testCOL094FailedLoadFailsThroughTheCommandAndChangesNothing() async throws {
+    func testCol094FailedLoadFailsThroughTheCommandAndChangesNothing() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await sut.loadMoreCommand.executeAsync()
@@ -86,7 +87,7 @@ final class TokenFetchFailureTests: XCTestCase {
     }
 
     /// COL-094 — a failed refresh fails through the refresh command and changes nothing.
-    func testCOL094FailedRefreshFailsThroughTheCommandAndChangesNothing() async throws {
+    func testCol094FailedRefreshFailsThroughTheCommandAndChangesNothing() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await sut.loadMoreCommand.executeAsync()
@@ -109,7 +110,7 @@ final class TokenFetchFailureTests: XCTestCase {
     }
 
     /// COL-094 — a load after a failed fetch commits normally.
-    func testCOL094LoadAfterAFailedFetchCommitsNormally() async throws {
+    func testCol094LoadAfterAFailedFetchCommitsNormally() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await sut.loadMoreCommand.executeAsync()

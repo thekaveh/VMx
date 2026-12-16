@@ -10,6 +10,7 @@
 
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class RelayCommandDisposeRaceTests: XCTestCase {
@@ -35,7 +36,7 @@ final class RelayCommandDisposeRaceTests: XCTestCase {
 
     func testRelayCommandCanExecuteDoesNotRaceDispose() {
         for _ in 0..<rounds {
-            let command = RelayCommand.builder().task { }.predicate { true }.build()
+            let command = RelayCommand.builder().task {}.predicate { true }.build()
             race({ _ = command.canExecute() }, { command.dispose() })
             XCTAssertFalse(command.canExecute())
         }
@@ -43,7 +44,8 @@ final class RelayCommandDisposeRaceTests: XCTestCase {
 
     func testRelayCommandOfCanExecuteDoesNotRaceDispose() {
         for _ in 0..<rounds {
-            let command = RelayCommandOf<Int>(task: { _ in }, predicate: { _ in true }, triggers: [])
+            let command = RelayCommandOf<Int>(
+                task: { _ in }, predicate: { _ in true }, triggers: [])
             race({ _ = command.canExecute(1) }, { command.dispose() })
             XCTAssertFalse(command.canExecute(1))
         }
@@ -51,7 +53,7 @@ final class RelayCommandDisposeRaceTests: XCTestCase {
 
     func testConcurrentDisposeOfRelayCommandIsIdempotent() {
         for _ in 0..<rounds {
-            let command = RelayCommand.builder().task { }.build()
+            let command = RelayCommand.builder().task {}.build()
             race({ command.dispose() }, { command.dispose() })
             XCTAssertFalse(command.canExecute())
         }

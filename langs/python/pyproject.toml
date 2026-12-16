@@ -36,12 +36,19 @@ Documentation = "https://thekaveh.github.io/VMx/"
 Issues = "https://github.com/thekaveh/VMx/issues"
 Changelog = "https://github.com/thekaveh/VMx/blob/main/langs/python/CHANGELOG.md"
 
-[project.optional-dependencies]
+# Maintainer tooling is a dependency group (PEP 735), not an extra, so the wheel and
+# sdist metadata publish nothing extra (#1869). Install a group with `uv sync --group <name>`.
+[dependency-groups]
 test = ["pytest>=7", "pytest-asyncio>=0.23", "pytest-cov>=4"]
 typing = ["mypy>=1.8"]
 lint = ["ruff>=0.4"]
 tools = ["markdown-it-py==4.2.0", "jsonschema==4.26.0"]
-dev = ["vmx[test,typing,lint,tools]"]
+dev = [
+  { include-group = "test" },
+  { include-group = "typing" },
+  { include-group = "lint" },
+  { include-group = "tools" },
+]
 
 [tool.hatch.version]
 path = "src/vmx/__about__.py"

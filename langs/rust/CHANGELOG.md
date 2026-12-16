@@ -16,6 +16,10 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
 
 ### Added
 
+- `CVM-017` tests the existing model equality.
+
+- `HierarchicalVm::materialized_subtree()` returns the node and its materialized descendants in pre-order, as a new list on each call. It calls no children factory, constructs no node and publishes no message, and a disposed descendant stays in the list. `is_children_materialized()` is unchanged apart from its doc comment, which now states that it reports whether a node holds a child cache. The `HIER-050` and `HIER-051` conformance tests cover both reads (spec/18 §4.1, ADR-0337).
+
 - `AsyncResourceVm::with_initial_value(name, hint, hub, dispatcher, loader, initial_value, retention, cleanup)` constructs a resource that starts in `Ready` with the seed, without a load and without a notification, so a view-model that already holds a value needs no fallback field. The seed is an accepted value: a discard-mode reload releases it when the reload starts, a retained reload keeps it through `Loading` and `Error`, and `reset` or disposal releases it through the cleanup callback exactly once. The `ARES-018` and `ARES-019` conformance tests cover it (spec/23 §3, §8, §9).
 
 - `observe_property(source, property_name, get)` and `observe_property_with(source, property_name, get, equal)` return a `PropertyValueObservable`, a typed stream of one view-model property. Each subscription reads the property and emits its current value before `subscribe` returns, then emits each changed value; a notification of another name reads nothing. `subscribe` and `subscribe_with_completion` return a `PropertyValueSubscription` that detaches on `dispose()` and on drop. Disposal of the source completes each subscription, and a subscription made after disposal completes at once. The `CVM-014` to `CVM-016` conformance tests cover it (spec/05 §2.4, ADR-0335).
@@ -185,6 +189,8 @@ the 0.1.0 to 0.36.0 sections of `langs/rust/CHANGELOG.md`. It implements spec
   rebuilt. It always commits, publishes the model message once and no `FormReverted`
   message, and a reset that commits while an approval is in flight supersedes that
   approval's post-persist commit (spec 3.30.0 §5.6, #617, `FORM-047` to `FORM-050`).
+
+- `ExpandableState::set_expanded(expanded)` sets the expansion from a `bool`: `true` behaves as `expand()` and `false` as `collapse()`. A call with the current value changes nothing, and a call after `dispose()` does nothing. The `EXP-010` conformance test covers it (spec/05 §8, ADR-0339).
 
 ### Changed
 

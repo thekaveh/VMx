@@ -26,7 +26,7 @@ open class ReadonlyComponentVMOf<Model>: ComponentVMOf<Model> {
             _ = newValue
             preconditionFailure(
                 "ReadonlyComponentVMOf.model is read-only — use the internal "
-                + "_setModel(_:) for service-backed updates."
+                    + "_setModel(_:) for service-backed updates."
             )
         }
     }

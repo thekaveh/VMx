@@ -18,6 +18,12 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+- `ManualDispatcher` reports `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount`, as the Rust `ManualDispatcher` does (#1670).
+
+- `CVM-017` tests the existing model equality.
+
+- `HierarchicalVM.isChildrenMaterialized` and `HierarchicalVM.materializedSubtree()` read a node's loaded tree without loading more of it (spec/18 §4.1, ADR-0337, `HIER-050`, `HIER-051`, #2180). `isChildrenMaterialized` is `true` exactly while the node holds a child cache. `materializedSubtree()` returns the node and its materialized descendants in pre-order, as a new array on each call. Neither read calls a children factory, constructs a node or publishes a message, and a disposed node answers both. Both are new members, so a subclass that declares a member of either name must rename it; no existing member changes.
+
 - `AsyncResourceVM` gains a convenience initializer, `init(name:initialValue:loader:hub:dispatcher:hint:retention:cleanupValue:)`, that starts in `Ready(initialValue)` without calling the loader or publishing a notification (spec/23 §3, §8, §9, `ARES-018`, `ARES-019`, #2178). The seed is an accepted value: `.discardPrevious` releases it at reload start, `.retainPrevious` keeps it through `Loading` and `Error`, and with `cleanupValue` it is cleaned once, by a replacing success, `reset()` or disposal. The designated initializer is unchanged.
 
 - `observeProperty(_:_:_:)` returns the typed value stream of one property of a component view-model, selected by a key path (spec/05 §2.4, ADR-0335, `CVM-014`..`CVM-016`, #2176). Each subscription emits the property's current value during the subscribe call, then each changed value, and completes when the source is disposed; a notification of another property does not read it. Cancelling the subscription detaches it from the source, and values wait for demand rather than being dropped. The `Equatable` overload compares values with `==`; the `isEqual:` overload takes a custom comparison. `subscribeValue` and the hub helpers are unchanged.
@@ -304,6 +310,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   reads state outside the source, such as a search term, instead of setting an equivalent
   predicate again (spec/06 §9, `COMP-061`, ADR-0307, #1631).
 
+- `ExpandableState.setExpanded(_:)` sets the expansion from a Boolean: `true` behaves as `expand()` and `false` as `collapse()`. A call with the current value changes nothing, and a call after `dispose()` does nothing. `EXP-010` covers it (spec/05 §8, ADR-0339).
+
 ### Changed
 
 - Internal: a property change no longer copies the subscriber array of its local `propertyChanged` stream. `VMxConcurrentSubject.send(_:)` iterates a copy-on-write snapshot of the entries, so the notification allocates no array. No public member changes (#2501).
@@ -314,6 +322,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   type outside VMx that conforms to the protocol must implement it (ADR-0300).
 
 - Internal: `RelayCommand` and `RelayCommandOf` share one internal core for the trigger, notification and disposal code, and the command wrappers keep their disposal state in one internal type. No public member changes (#1932).
+
+- Internal: one disposal-refusal marker, one thread key, one one-shot latch and `withLock` sections replace repeated Swift code. The dynamic type name of a `GroupVM` disposal refusal's inner error is now `ContainerDisposalAdmissionError` (#1947).
 
 - `clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` no longer raises a local `Reset`, publishes a hub `Reset` or dirties a batch (ADR-0292, #1781).
 
@@ -419,9 +429,23 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 - Container membership checks use an identity index (#2503).
 
+- Internal: `ForwardingComponentVM` and `ForwardingCompositeVM` share the four selection rules in one internal `ForwardingSelection`, and `tools/check-swift-forwarding-overrides.py` fails when a base view-model member has no override in a decorator and no reviewed allowlist entry (#1933).
+
+- Internal: the 13 view-model builders share one internal core for the name, hint, hub and dispatcher settings and their checks, and `ReadonlyComponentVMOfBuilder` reuses the writable builder's state. No public member changes (#1931).
+
+- Internal: the test-only seams compile only in debug builds (`#if DEBUG`), so a release build stores no seam state and takes no lock to read one (#1934).
+
+- Internal: `ComponentVMBase.swift` is split into the base class, container
+  ownership, the child walk, `ViewModelType` and `VMxConcurrentSubject`, and the
+  base class, the builders, `ChildOrder`, `CollectionChangedMessage` and the
+  aggregate child enumeration moved to the same areas as in the other flavors.
+  No public API or behavior changes (#1945).
+
 ### Deprecated
 
 - `FormVMBuilder.withDefaultServices()` is deprecated; `build()` already defaults the hub to `NullMessageHub.INSTANCE` (ADR-0327, #1586). 5.0.0 removes it.
+
+- `INSTANCE` on `NullMessageHub`, `NullDispatcher`, `ImmediateDispatcher`, `NullDialogService`, `NullLocalizer` and `NullNotificationHub`: use `shared` (ADR-0348, #1948).
 
 ### Fixed
 
@@ -521,6 +545,15 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   `error.localizedDescription` names the missing builder field (spec/10 §3)
   and no longer shows Foundation's generic text (#1596). `description`,
   `missingField` and every initializer are unchanged.
+
+- `LocalizedError` conformance for the seven remaining public error types:
+  `DerivedPropertyError`, `DerivedPropertySourcesError`, `TreeSelectionError`,
+  `HierarchyError`, `ContainerOwnershipError`, `KeyedServicedCollectionError`
+  and `VMCollectionIndexError`. Each case has a message, so
+  `error.localizedDescription` no longer shows Foundation's generic text.
+  `ContainerOwnershipError.attachmentFailed` shows the wrapped error's message
+  (#2327). Cases, payloads, `Equatable` conformances and `String(describing:)`
+  output are unchanged.
 
 - `TokenPagedComposition.loadMoreCommand` and `refreshCommand` no longer race
   when a first read runs with `dispose()` on another thread (#1922). Both were

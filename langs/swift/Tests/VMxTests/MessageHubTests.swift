@@ -1,3 +1,5 @@
+import Combine
+import Darwin
 //
 // MessageHub tests — HUB-007 per-subscriber exception isolation.
 //
@@ -13,8 +15,7 @@
 // (ADR-0062 §2.4, ADR-0037, langs/swift/README §5).
 //
 import XCTest
-import Combine
-import Darwin
+
 @testable import VMx
 
 final class MessageHubTests: XCTestCase {
@@ -42,14 +43,14 @@ final class MessageHubTests: XCTestCase {
     /// ADR-0062 §2.4.
     /// The throwing subscriber also stays attached: its handler runs for
     /// both messages (spec v3.30, ADR-0191).
-    func testThrowingSubscriberIsIsolated() {
+    func testHub007ThrowingSubscriberIsIsolated() {
         struct SubError: Error {}
         let hub = MessageHub()
         var firstReceived = 0
         var secondSeen: [String] = []
         let c1 = hub.subscribe { _ in
             firstReceived += 1
-            throw SubError()           // this subscriber always throws
+            throw SubError()  // this subscriber always throws
         }
         let c2 = hub.subscribe { message in
             // Record content + order (not just a count), matching the
@@ -64,9 +65,10 @@ final class MessageHubTests: XCTestCase {
         hub.send(msg("y"))
 
         XCTAssertEqual(firstReceived, 2, "throwing subscriber keeps receiving")
-        XCTAssertEqual(secondSeen, ["x", "y"],
-                       "the healthy subscriber receives both messages, by value and in "
-                       + "order, unaffected by the thrower")
+        XCTAssertEqual(
+            secondSeen, ["x", "y"],
+            "the healthy subscriber receives both messages, by value and in "
+                + "order, unaffected by the thrower")
         c1.cancel()
         c2.cancel()
     }
@@ -84,24 +86,24 @@ final class MessageHubTests: XCTestCase {
 
         hub.send(msg("a"))
         c.cancel()
-        hub.send(msg("b"))     // after cancel — not delivered
+        hub.send(msg("b"))  // after cancel — not delivered
 
         XCTAssertEqual(seen, ["a"])
     }
 
     /// HUB-014 — The development drain bound reports a publish cycle.
-    func testDevelopmentDrainDiagnosticNamesMessageType() {
-#if DEBUG
-        var diagnostic: MessageHubOverflowError?
-        let hub = MessageHub { diagnostic = $0 }
-        let cancellable = hub.messages.sink { message in hub.send(message) }
+    func testHub014DevelopmentDrainDiagnosticNamesMessageType() {
+        #if DEBUG
+            var diagnostic: MessageHubOverflowError?
+            let hub = MessageHub { diagnostic = $0 }
+            let cancellable = hub.messages.sink { message in hub.send(message) }
 
-        hub.send(msg("cycle"))
+            hub.send(msg("cycle"))
 
-        XCTAssertEqual(diagnostic?.limit, 10_000)
-        XCTAssertTrue(diagnostic?.messageTypes.contains("PropertyChangedMessage") == true)
-        cancellable.cancel()
-#endif
+            XCTAssertEqual(diagnostic?.limit, 10_000)
+            XCTAssertTrue(diagnostic?.messageTypes.contains("PropertyChangedMessage") == true)
+            cancellable.cancel()
+        #endif
     }
 
     /// A hub built with development diagnostics on bounds a publish cycle in
@@ -204,7 +206,7 @@ final class MessageHubTests: XCTestCase {
     }
 
     /// HUB-013 — a cross-hub dispose cycle completes without deadlock when the batch owner returns.
-    func testCyclicDisposeCompletesWhenBatchOwnerReturns() {
+    func testHub013CyclicDisposeCompletesWhenBatchOwnerReturns() {
         let batched = MessageHub()
         let source = MessageHub()
         let callbackEntered = DispatchSemaphore(value: 0)
@@ -225,7 +227,8 @@ final class MessageHubTests: XCTestCase {
         }
         let sourceSubscription = source.messages.sink { message in
             guard let changed = message as? PropertyChangedMessage,
-                  changed.propertyName == "outer" else { return }
+                changed.propertyName == "outer"
+            else { return }
             callbackEntered.signal()
             aboutToSend.wait()
             batchWaitingOnSource.wait()
@@ -255,7 +258,7 @@ final class MessageHubTests: XCTestCase {
     }
 
     /// HUB-013 — opposing cross-hub callbacks complete without deadlock.
-    func testOpposingHubCallbacksDoNotDeadlock() {
+    func testHub013OpposingHubCallbacksDoNotDeadlock() {
         let left = MessageHub()
         let right = MessageHub()
         let callbacksEntered = DispatchSemaphore(value: 0)
@@ -304,7 +307,7 @@ final class MessageHubTests: XCTestCase {
     }
 
     /// HUB-013 — a callback sending to a busy unrelated hub waits for it and stays synchronous.
-    func testUnrelatedHubCallbackWaitsForBusyTargetAndRemainsSynchronous() {
+    func testHub013UnrelatedHubCallbackWaitsForBusyTargetAndRemainsSynchronous() {
         let source = MessageHub()
         let target = MessageHub()
         let batchEntered = DispatchSemaphore(value: 0)
@@ -347,7 +350,7 @@ final class MessageHubTests: XCTestCase {
     }
 
     /// HUB-013 — opposing nested cross-hub batches borrow only the cycle edge.
-    func testOpposingNestedBatchesBorrowOnlyTheCycleEdge() {
+    func testHub013OpposingNestedBatchesBorrowOnlyTheCycleEdge() {
         let left = MessageHub()
         let right = MessageHub()
         let outerBatchesEntered = DispatchSemaphore(value: 0)
@@ -440,20 +443,27 @@ private final class BorrowCycle {
     var onH: ((String) -> Void)?
 
     init() {
-        ThreadWaitGraph.shared.onWaitDecidedForTesting = { [p, q, pActing, qWaitingForP, pWaitingForQ] caller, accepted in
+        ThreadWaitGraph.shared.onWaitDecidedForTesting = {
+            [p, q, pActing, qWaitingForP, pWaitingForQ] caller, accepted in
             guard accepted else { return }
             if caller == q.value { qWaitingForP.signal() }
             if caller == p.value, pActing.value { pWaitingForQ.signal() }
         }
-        cancellables.append(h.messages.sink { [weak self] message in
-            guard let self, let name = (message as? PropertyChangedMessage)?.propertyName else { return }
-            self.log("h:" + name)
-            self.onH?(name)
-        })
-        cancellables.append(h3.messages.sink { [weak self] message in
-            guard let self, let name = (message as? PropertyChangedMessage)?.propertyName else { return }
-            self.log("h3:" + name)
-        })
+        cancellables.append(
+            h.messages.sink { [weak self] message in
+                guard let self, let name = (message as? PropertyChangedMessage)?.propertyName else {
+                    return
+                }
+                self.log("h:" + name)
+                self.onH?(name)
+            })
+        cancellables.append(
+            h3.messages.sink { [weak self] message in
+                guard let self, let name = (message as? PropertyChangedMessage)?.propertyName else {
+                    return
+                }
+                self.log("h3:" + name)
+            })
     }
 
     func msg(_ name: String) -> PropertyChangedMessage {
@@ -483,26 +493,36 @@ private final class BorrowCycle {
         let pDone = DispatchSemaphore(value: 0)
         let qDone = DispatchSemaphore(value: 0)
         let once = BorrowBox(true)
-        cancellables.append(h2.messages.sink { [weak self] message in
-            guard let self, (message as? PropertyChangedMessage)?.propertyName == "p0" else { return }
-            var first = false
-            once.mutate { first = $0; $0 = false }
-            guard first else { return }
-            pInSubscriber.signal()
-            guard self.qWaitingForP.wait(timeout: .now() + hangGuard) == .success else { return }
-            try? self.h.batch {
-                self.h2.dispose()
-                if pause > 0 { Thread.sleep(forTimeInterval: pause) }
-                pAction(self)
-                self.log("body-end")
-            }
-        })
+        cancellables.append(
+            h2.messages.sink { [weak self] message in
+                guard let self, (message as? PropertyChangedMessage)?.propertyName == "p0" else {
+                    return
+                }
+                var first = false
+                once.mutate {
+                    first = $0
+                    $0 = false
+                }
+                guard first else { return }
+                pInSubscriber.signal()
+                guard self.qWaitingForP.wait(timeout: .now() + hangGuard) == .success else {
+                    return
+                }
+                try? self.h.batch {
+                    self.h2.dispose()
+                    if pause > 0 { Thread.sleep(forTimeInterval: pause) }
+                    pAction(self)
+                    self.log("body-end")
+                }
+            })
         Thread.detachNewThread { [self] in
             p.value = ThreadWaitGraph.currentThread
             h2.send(msg("p0"))
             pDone.signal()
         }
-        guard pInSubscriber.wait(timeout: .now() + hangGuard) == .success else { return (false, false) }
+        guard pInSubscriber.wait(timeout: .now() + hangGuard) == .success else {
+            return (false, false)
+        }
         Thread.detachNewThread { [self] in
             q.value = ThreadWaitGraph.currentThread
             qAction(self)
@@ -556,16 +576,18 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
     /// the drain while P's borrowed scope is open; the borrowed exit drains.
     func testOwnedBatchExitLeavesTheDrainToTheLastBorrowedScope() {
         let cycle = BorrowCycle()
-        let outcome = cycle.run(qAction: { cycle in
-            try? cycle.h3.batch {
-                try? cycle.h.batch {
-                    cycle.h.send(cycle.msg("q2"))
-                    cycle.h2.send(cycle.msg("q1"))
+        let outcome = cycle.run(
+            qAction: { cycle in
+                try? cycle.h3.batch {
+                    try? cycle.h.batch {
+                        cycle.h.send(cycle.msg("q2"))
+                        cycle.h2.send(cycle.msg("q1"))
+                    }
                 }
-            }
-        }, pAction: { cycle in
-            cycle.h3.send(cycle.msg("pm"))
-        })
+            },
+            pAction: { cycle in
+                cycle.h3.send(cycle.msg("pm"))
+            })
         assertFinished(outcome)
         XCTAssertEqual(cycle.count("h3:pm"), 1)
         XCTAssertEqual(cycle.count("h:q2"), 1)
@@ -602,14 +624,16 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
         ]
         for (label, followUp) in followUps {
             let cycle = BorrowCycle()
-            let outcome = cycle.run(qAction: { cycle in
-                try? cycle.h3.batch {
-                    try? cycle.h.batch { cycle.h2.send(cycle.msg("q1")) }
-                    followUp(cycle)
-                }
-            }, pAction: { cycle in
-                cycle.h3.send(cycle.msg("pm"))
-            })
+            let outcome = cycle.run(
+                qAction: { cycle in
+                    try? cycle.h3.batch {
+                        try? cycle.h.batch { cycle.h2.send(cycle.msg("q1")) }
+                        followUp(cycle)
+                    }
+                },
+                pAction: { cycle in
+                    cycle.h3.send(cycle.msg("pm"))
+                })
             XCTAssertTrue(outcome.pFinished, "\(label): thread P hung")
             XCTAssertTrue(outcome.qFinished, "\(label): thread Q hung")
             XCTAssertEqual(cycle.count("h3:pm"), 1, label)
@@ -621,17 +645,20 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
     /// on h3 waits for Q. Q's drain then finds an empty queue and releases it.
     func testDrainerReleasesAfterTheBorrowerAlreadyWaitsForIt() {
         let cycle = BorrowCycle()
-        let outcome = cycle.run(pause: 0, qAction: { cycle in
-            cycle.onH = { name in
-                guard name == "q0" else { return }
-                cycle.h2.send(cycle.msg("q1"))
-                _ = cycle.pWaitingForQ.wait(timeout: .now() + hangGuard)
-            }
-            try? cycle.h3.batch { cycle.h.send(cycle.msg("q0")) }
-        }, pAction: { cycle in
-            cycle.pActing.value = true
-            cycle.h3.send(cycle.msg("pm"))
-        })
+        let outcome = cycle.run(
+            pause: 0,
+            qAction: { cycle in
+                cycle.onH = { name in
+                    guard name == "q0" else { return }
+                    cycle.h2.send(cycle.msg("q1"))
+                    _ = cycle.pWaitingForQ.wait(timeout: .now() + hangGuard)
+                }
+                try? cycle.h3.batch { cycle.h.send(cycle.msg("q0")) }
+            },
+            pAction: { cycle in
+                cycle.pActing.value = true
+                cycle.h3.send(cycle.msg("pm"))
+            })
         assertFinished(outcome)
         XCTAssertEqual(cycle.count("h3:pm"), 1)
     }
@@ -644,27 +671,35 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
     func testDrainerWithQueuedMessagesReleasesTheDrainOnARefusedWait() {
         let cycle = BorrowCycle()
         let qLateBeforeReturn = BorrowBox<Bool?>(nil)
-        let outcome = cycle.run(pause: 0, qAction: { cycle in
-            cycle.onH = { name in
-                guard name == "q0" else { return }
-                cycle.h.send(cycle.msg("qLate"))
-                cycle.h2.send(cycle.msg("q1"))
-                _ = cycle.pWaitingForQ.wait(timeout: .now() + hangGuard)
-            }
-            try? cycle.h3.batch {
-                cycle.h.send(cycle.msg("q0"))
-                qLateBeforeReturn.value = cycle.count("h:qLate") > 0
-            }
-        }, pAction: { cycle in
-            cycle.pActing.value = true
-            cycle.h3.send(cycle.msg("pm"))
-        })
+        let outcome = cycle.run(
+            pause: 0,
+            qAction: { cycle in
+                cycle.onH = { name in
+                    guard name == "q0" else { return }
+                    cycle.h.send(cycle.msg("qLate"))
+                    cycle.h2.send(cycle.msg("q1"))
+                    _ = cycle.pWaitingForQ.wait(timeout: .now() + hangGuard)
+                }
+                try? cycle.h3.batch {
+                    cycle.h.send(cycle.msg("q0"))
+                    qLateBeforeReturn.value = cycle.count("h:qLate") > 0
+                }
+            },
+            pAction: { cycle in
+                cycle.pActing.value = true
+                cycle.h3.send(cycle.msg("pm"))
+            })
         assertFinished(outcome)
         XCTAssertEqual(cycle.count("h3:pm"), 1)
         XCTAssertEqual(cycle.count("h:qLate"), 1)
-        XCTAssertEqual(qLateBeforeReturn.value, false, "the drainer delivered during the borrowed scope")
-        XCTAssertEqual(cycle.thread(of: "h:qLate"), cycle.p.value, "the last borrowed-scope exit did not deliver")
-        if let late = cycle.index("h:qLate"), let end = cycle.index("body-end"), let q0 = cycle.index("h:q0") {
+        XCTAssertEqual(
+            qLateBeforeReturn.value, false, "the drainer delivered during the borrowed scope")
+        XCTAssertEqual(
+            cycle.thread(of: "h:qLate"), cycle.p.value,
+            "the last borrowed-scope exit did not deliver")
+        if let late = cycle.index("h:qLate"), let end = cycle.index("body-end"),
+            let q0 = cycle.index("h:q0")
+        {
             XCTAssertGreaterThan(late, end)
             XCTAssertGreaterThan(late, q0)
         } else {
@@ -678,12 +713,14 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
     /// That wait closes no live cycle, so B2's send stays synchronous instead
     /// of taking the refused-wait escape on W's stale edge.
     func testPartialBorrowerExitRetargetsTheWaiters() {
-        let h = MessageHub()   // borrowed by B2, then by B1
-        let a = MessageHub()   // B2 drains it; D waits for B2 on it
-        let b = MessageHub()   // B1 drains it; B2 waits for B1 on it
-        let c = MessageHub()   // W drains it
-        let d = BorrowBox<UInt64>(0), b1 = BorrowBox<UInt64>(0)
-        let b2 = BorrowBox<UInt64>(0), w = BorrowBox<UInt64>(0)
+        let h = MessageHub()  // borrowed by B2, then by B1
+        let a = MessageHub()  // B2 drains it; D waits for B2 on it
+        let b = MessageHub()  // B1 drains it; B2 waits for B1 on it
+        let c = MessageHub()  // W drains it
+        let d = BorrowBox<UInt64>(0)
+        let b1 = BorrowBox<UInt64>(0)
+        let b2 = BorrowBox<UInt64>(0)
+        let w = BorrowBox<UInt64>(0)
         let phase = BorrowBox("")
         let dWaiting = DispatchSemaphore(value: 0)
         let wWaiting = DispatchSemaphore(value: 0)
@@ -700,7 +737,9 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
         func msg(_ name: String) -> PropertyChangedMessage {
             PropertyChangedMessage(sender: NSObject(), senderName: "hub", propertyName: name)
         }
-        func name(_ message: any Message) -> String? { (message as? PropertyChangedMessage)?.propertyName }
+        func name(_ message: any Message) -> String? {
+            (message as? PropertyChangedMessage)?.propertyName
+        }
 
         let b1Draining = DispatchSemaphore(value: 0)
         let b2Draining = DispatchSemaphore(value: 0)
@@ -710,40 +749,43 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
         let xBeforeReturn = BorrowBox<Bool?>(nil)
         var subscriptions: [AnyCancellable] = []
         // B2's a subscriber: borrow h (D, its batch owner, waits for B2).
-        subscriptions.append(a.messages.sink { message in
-            guard name(message) == "a0" else { return }
-            b2Draining.signal()
-            _ = dWaiting.wait(timeout: .now() + hangGuard)
-            try? h.batch {
-                a.dispose()
-                _ = dBatchReturned.wait(timeout: .now() + hangGuard)
-                Thread.detachNewThread {
-                    w.value = ThreadWaitGraph.currentThread
-                    c.send(msg("c0"))
+        subscriptions.append(
+            a.messages.sink { message in
+                guard name(message) == "a0" else { return }
+                b2Draining.signal()
+                _ = dWaiting.wait(timeout: .now() + hangGuard)
+                try? h.batch {
+                    a.dispose()
+                    _ = dBatchReturned.wait(timeout: .now() + hangGuard)
+                    Thread.detachNewThread {
+                        w.value = ThreadWaitGraph.currentThread
+                        c.send(msg("c0"))
+                    }
+                    _ = wWaiting.wait(timeout: .now() + hangGuard)
+                    phase.value = "b2-on-b"
+                    b.send(msg("b0"))
                 }
-                _ = wWaiting.wait(timeout: .now() + hangGuard)
-                phase.value = "b2-on-b"
-                b.send(msg("b0"))
-            }
-            b2Exited.signal()
-        })
+                b2Exited.signal()
+            })
         // B1's b subscriber: borrow h (B2, the only borrower, waits for B1).
-        subscriptions.append(b.messages.sink { message in
-            guard name(message) == "b1" else { return }
-            b1Draining.signal()
-            _ = b2WaitingForB1.wait(timeout: .now() + hangGuard)
-            try? h.batch {
-                b.dispose()
-                _ = b2Exited.wait(timeout: .now() + hangGuard)
-                // Hold the last borrowed scope until B2's send has decided.
-                _ = b2WaitingForW.wait(timeout: .now() + hangGuard)
-            }
-        })
+        subscriptions.append(
+            b.messages.sink { message in
+                guard name(message) == "b1" else { return }
+                b1Draining.signal()
+                _ = b2WaitingForB1.wait(timeout: .now() + hangGuard)
+                try? h.batch {
+                    b.dispose()
+                    _ = b2Exited.wait(timeout: .now() + hangGuard)
+                    // Hold the last borrowed scope until B2's send has decided.
+                    _ = b2WaitingForW.wait(timeout: .now() + hangGuard)
+                }
+            })
         // W's c subscriber: send on h, which waits for a borrower.
-        subscriptions.append(c.messages.sink { message in
-            if name(message) == "c0" { h.send(msg("w")) }
-            if name(message) == "x" { xDelivered.value = true }
-        })
+        subscriptions.append(
+            c.messages.sink { message in
+                if name(message) == "c0" { h.send(msg("w")) }
+                if name(message) == "x" { xDelivered.value = true }
+            })
         defer { subscriptions.forEach { $0.cancel() } }
 
         let b1Done = DispatchSemaphore(value: 0)
@@ -811,7 +853,8 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
                 _ = dWaiting.wait(timeout: .now() + hangGuard)
                 try? h.batch {
                     h2.dispose()
-                    returnedDuringBorrow.value = dReturned.wait(timeout: .now() + hangGuard) == .success
+                    returnedDuringBorrow.value =
+                        dReturned.wait(timeout: .now() + hangGuard) == .success
                 }
             }
             bDone.signal()
@@ -886,13 +929,16 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
             Thread.detachNewThread {
                 o.value = ThreadWaitGraph.currentThread
                 try? h.batch {
-                    h2.send(PropertyChangedMessage(sender: NSObject(), senderName: "hub", propertyName: "x"))
+                    h2.send(
+                        PropertyChangedMessage(
+                            sender: NSObject(), senderName: "hub", propertyName: "x"))
                 }
                 oReturned.signal()
                 oDone.signal()
             }
 
-            XCTAssertEqual(bDone.wait(timeout: .now() + hangGuard * 2), .success, "\(label): B hung")
+            XCTAssertEqual(
+                bDone.wait(timeout: .now() + hangGuard * 2), .success, "\(label): B hung")
             XCTAssertEqual(oDone.wait(timeout: .now() + hangGuard), .success, "\(label): O hung")
             XCTAssertEqual(completedBeforeBExit.value, [], "\(label): h completed too early")
             XCTAssertEqual(completedOn.value, [borrowerExitsLast ? b.value : o.value], label)
@@ -925,7 +971,9 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
             },
             receiveValue: { _ in
                 inHandler.value = true
-                h2.send(PropertyChangedMessage(sender: NSObject(), senderName: "hub", propertyName: "forwarded"))
+                h2.send(
+                    PropertyChangedMessage(
+                        sender: NSObject(), senderName: "hub", propertyName: "forwarded"))
                 inHandler.value = false
             }
         )
@@ -954,9 +1002,11 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
 
         XCTAssertEqual(bDone.wait(timeout: .now() + hangGuard * 2), .success, "B hung")
         XCTAssertEqual(dDone.wait(timeout: .now() + hangGuard), .success, "D hung")
-        XCTAssertEqual(completedAfterBorrow.value, 0, "B's borrow exit completed h while D was delivering")
+        XCTAssertEqual(
+            completedAfterBorrow.value, 0, "B's borrow exit completed h while D was delivering")
         XCTAssertEqual(completed.value.map(\.0), [d.value])
-        XCTAssertEqual(completed.value.map(\.1), [false], "h completed inside D's in-flight delivery")
+        XCTAssertEqual(
+            completed.value.map(\.1), [false], "h completed inside D's in-flight delivery")
         subscription.cancel()
     }
 
@@ -1055,7 +1105,9 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
         }
         func counter(_ hub: MessageHub, _ name: String, _ box: BorrowBox<Int>) -> AnyCancellable {
             hub.messages.sink { message in
-                if (message as? PropertyChangedMessage)?.propertyName == name { box.mutate { $0 += 1 } }
+                if (message as? PropertyChangedMessage)?.propertyName == name {
+                    box.mutate { $0 += 1 }
+                }
             }
         }
         let o1 = BorrowBox(0)
@@ -1104,7 +1156,8 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
 
         XCTAssertEqual(bDone.wait(timeout: .now() + hangGuard * 2), .success, "B hung")
         XCTAssertEqual(oDone.wait(timeout: .now() + hangGuard), .success, "O hung")
-        XCTAssertEqual(nestedRefused.value, true, "the nested batch did not take the refused-wait borrow")
+        XCTAssertEqual(
+            nestedRefused.value, true, "the nested batch did not take the refused-wait borrow")
         XCTAssertEqual(o1.value, 1)
         XCTAssertEqual(b3.value, 1)
     }
@@ -1155,7 +1208,8 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
                     try? h.batch { depthInBody.value = h.borrowedScopeDepthForTesting }
                     // Releasing h2 lets O's h batch exit inside this borrow.
                     h2.dispose()
-                    oReturnedInBorrow.value = oReturned.wait(timeout: .now() + hangGuard) == .success
+                    oReturnedInBorrow.value =
+                        oReturned.wait(timeout: .now() + hangGuard) == .success
                     completedBeforeBExit.value = completedOn.value
                 }
             }
@@ -1165,7 +1219,9 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
         Thread.detachNewThread {
             o.value = ThreadWaitGraph.currentThread
             try? h.batch {
-                h2.send(PropertyChangedMessage(sender: NSObject(), senderName: "hub", propertyName: "x"))
+                h2.send(
+                    PropertyChangedMessage(sender: NSObject(), senderName: "hub", propertyName: "x")
+                )
             }
             oReturned.signal()
             oDone.signal()
@@ -1174,9 +1230,11 @@ final class MessageHubBorrowedScopeTests: XCTestCase {
         XCTAssertEqual(bDone.wait(timeout: .now() + hangGuard * 2), .success, "B hung")
         XCTAssertEqual(oDone.wait(timeout: .now() + hangGuard), .success, "O hung")
         XCTAssertEqual(depthBefore.value, 1)
-        XCTAssertEqual(depthInBody.value, 1, "the batch on the disposed hub opened a borrowed scope")
+        XCTAssertEqual(
+            depthInBody.value, 1, "the batch on the disposed hub opened a borrowed scope")
         XCTAssertEqual(oReturnedInBorrow.value, true, "O's h batch did not exit inside B's borrow")
-        XCTAssertEqual(completedBeforeBExit.value, [], "h completed before B's outer borrowed scope exited")
+        XCTAssertEqual(
+            completedBeforeBExit.value, [], "h completed before B's outer borrowed scope exited")
         XCTAssertEqual(completedOn.value, [b.value], "h did not complete once, at B's outer exit")
         XCTAssertEqual(h.borrowedScopeDepthForTesting, 0)
     }

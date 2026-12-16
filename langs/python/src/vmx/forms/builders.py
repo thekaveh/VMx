@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from vmx.builders.exceptions import BuilderValidationError
 from vmx.services.message_hub import MessageHubProto
+
+if TYPE_CHECKING:
+    from vmx.forms.form_vm import FormVM
 
 TM = TypeVar("TM")
 
@@ -131,8 +134,5 @@ class FormVMBuilder(Generic[TM]):
             reset_on_approved=self._reset_on_approved,
         )
 
-
-# Deferred import to avoid circular references.
-from vmx.forms.form_vm import FormVM  # noqa: E402
 
 __all__ = ["FormVMBuilder"]

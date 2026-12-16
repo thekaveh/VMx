@@ -9,6 +9,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 private enum HubCollectionTestError: Error {
@@ -45,7 +46,7 @@ final class HubCollectionChangesTests: XCTestCase {
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private func child(_ hub: MessageHub, _ name: String) -> ComponentVM {
-        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
     }
 
     private func composite(
@@ -55,7 +56,7 @@ final class HubCollectionChangesTests: XCTestCase {
         CompositeVM<ComponentVMBase>(
             name: name,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 
@@ -66,7 +67,7 @@ final class HubCollectionChangesTests: XCTestCase {
         GroupVM<ComponentVMBase>(
             name: name,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 
@@ -116,7 +117,7 @@ final class HubCollectionChangesTests: XCTestCase {
     /// message sent by the composite, with the same action, positions, and
     /// items; replacement keeps the local Remove + Add decomposition. Each
     /// message carries the composite's name (ADR-0194).
-    func testCOMP042PublishesOneHubMessageAfterEachLocalEvent() throws {
+    func testComp042PublishesOneHubMessageAfterEachLocalEvent() throws {
         let hub = MessageHub()
         let parent = composite(hub, "people")
         let a = child(hub, "a")
@@ -161,7 +162,7 @@ final class HubCollectionChangesTests: XCTestCase {
 
     /// COMP-042 — the local event is delivered first, and both channels
     /// observe the committed membership.
-    func testCOMP042BothChannelsObserveCommittedMembership() {
+    func testComp042BothChannelsObserveCommittedMembership() {
         let hub = MessageHub()
         let parent = composite(hub)
         let a = child(hub, "a")
@@ -192,7 +193,7 @@ final class HubCollectionChangesTests: XCTestCase {
 
     /// COMP-042 — clearing an empty composite raises no local event and sends
     /// no hub message.
-    func testCOMP042EmptyClearPublishesNothing() {
+    func testComp042EmptyClearPublishesNothing() {
         let hub = MessageHub()
         let parent = composite(hub, "empty")
         let log = interleave(parent.collectionChanged, from: parent, on: hub)
@@ -209,7 +210,7 @@ final class HubCollectionChangesTests: XCTestCase {
     /// COMP-043 — nothing is published while any batch scope (including a
     /// nested one) is active; one hub Reset follows the local Reset when the
     /// outermost scope completes.
-    func testCOMP043BatchPublishesOneResetAfterLocalReset() throws {
+    func testComp043BatchPublishesOneResetAfterLocalReset() throws {
         let hub = MessageHub()
         let parent = composite(hub)
         let log = interleave(parent.collectionChanged, from: parent, on: hub)
@@ -233,7 +234,7 @@ final class HubCollectionChangesTests: XCTestCase {
 
     /// COMP-043 — an empty batch, or one holding only a same-index move,
     /// publishes nothing.
-    func testCOMP043EmptyOrSameIndexBatchPublishesNothing() throws {
+    func testComp043EmptyOrSameIndexBatchPublishesNothing() throws {
         let hub = MessageHub()
         let parent = composite(hub)
         parent.add(child(hub, "a"))
@@ -257,7 +258,7 @@ final class HubCollectionChangesTests: XCTestCase {
 
     /// COMP-044 — a transfer publishes the old container's Remove before the
     /// new container's Add.
-    func testCOMP044TransferPublishesOldRemoveBeforeNewAdd() throws {
+    func testComp044TransferPublishesOldRemoveBeforeNewAdd() throws {
         let hub = MessageHub()
         let oldParent = composite(hub, "old")
         let newParent = group(hub, "new")
@@ -280,7 +281,7 @@ final class HubCollectionChangesTests: XCTestCase {
     /// COMP-044 — a rejected duplicate add, a cycle, an invalid index, a
     /// transfer rolled back by a failing construct hook, and a same-index move
     /// each publish no CollectionChangedMessage.
-    func testCOMP044FailedMutationsPublishNothing() throws {
+    func testComp044FailedMutationsPublishNothing() throws {
         let hub = MessageHub()
         let parent = composite(hub, "parent")
         let outer = composite(hub, "outer")
@@ -291,14 +292,14 @@ final class HubCollectionChangesTests: XCTestCase {
         let failing = ComponentVM(
             name: "failing",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onConstruct: { throw HubCollectionTestError.constructFailed }
         )
         source.add(failing)
         let destination = CompositeVM<ComponentVMBase>(
             name: "destination",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         try destination.construct()
@@ -336,7 +337,7 @@ final class HubCollectionChangesTests: XCTestCase {
 
     /// COMP-045 — inside a hub transaction the composite's messages are
     /// deferred, then delivered in mutation order when it completes.
-    func testCOMP045HubTransactionDefersMessagesInOrder() throws {
+    func testComp045HubTransactionDefersMessagesInOrder() throws {
         let hub = MessageHub()
         let parent = composite(hub)
         let a = child(hub, "a")
@@ -359,7 +360,7 @@ final class HubCollectionChangesTests: XCTestCase {
     /// COMP-045 — once the composite is disposed, no further
     /// CollectionChangedMessage from it reaches the hub, including a pending
     /// batch's Reset and a mutation the disposed composite still performs.
-    func testCOMP045DisposedCompositePublishesNothing() throws {
+    func testComp045DisposedCompositePublishesNothing() throws {
         let hub = MessageHub()
         let parent = composite(hub)
         parent.add(child(hub, "a"))
@@ -380,7 +381,7 @@ final class HubCollectionChangesTests: XCTestCase {
 
     /// COMP-045 — mutating through a forwarding composite wrapper publishes
     /// each change once, sent by the wrapped composite.
-    func testCOMP045ForwardingWrapperPublishesEachChangeOnce() throws {
+    func testComp045ForwardingWrapperPublishesEachChangeOnce() throws {
         let hub = MessageHub()
         let parent = composite(hub)
         let wrapper = ForwardingCompositeVM<ComponentVMBase>(parent)
@@ -404,7 +405,7 @@ final class HubCollectionChangesTests: XCTestCase {
     /// sent by the group, with the same action and positions; a mutation that
     /// raises no local event publishes nothing. Each message carries the
     /// group's name (ADR-0194).
-    func testGRP012PublishesOneHubMessageAfterEachLocalEvent() throws {
+    func testGrp012PublishesOneHubMessageAfterEachLocalEvent() throws {
         let hub = MessageHub()
         let peers = group(hub, "team")
         let a = child(hub, "a")
@@ -435,7 +436,7 @@ final class HubCollectionChangesTests: XCTestCase {
 
     /// GRP-012 — once the group is disposed, no further message from it
     /// reaches the hub.
-    func testGRP012DisposedGroupPublishesNothing() throws {
+    func testGrp012DisposedGroupPublishesNothing() throws {
         let hub = MessageHub()
         let peers = group(hub)
         let a = child(hub, "a")
@@ -456,7 +457,7 @@ final class HubCollectionChangesTests: XCTestCase {
 
     /// GRP-012 — clearing an empty group raises no local event and sends no
     /// hub message.
-    func testGRP012EmptyClearPublishesNothing() {
+    func testGrp012EmptyClearPublishesNothing() {
         let hub = MessageHub()
         let peers = group(hub, "empty")
         let log = interleave(peers.collectionChanged, from: peers, on: hub)
@@ -473,7 +474,7 @@ final class HubCollectionChangesTests: XCTestCase {
     /// GRP-013 — nothing is published inside a (nested) batch, one hub Reset
     /// follows the local Reset on outermost completion, and an empty batch
     /// publishes nothing.
-    func testGRP013BatchPublishesOneResetAndEmptyBatchNothing() {
+    func testGrp013BatchPublishesOneResetAndEmptyBatchNothing() {
         let hub = MessageHub()
         let peers = group(hub)
         let log = interleave(peers.collectionChanged, from: peers, on: hub)

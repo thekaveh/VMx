@@ -72,6 +72,7 @@ Important behavior from the spec:
 | Own until dispose                    | `Own(...)`               | `_own(...)`                | `own(...)`                 | `own(...)`                 | `own(...)`               |
 | Republish model                      | `RepublishModel()`       | `republish_model()`        | `republishModel()`         | `republishModel()`         | `republish_model()`      |
 | Model-change callback                | `OnModelChanged(...)`    | `on_model_changed(...)`    | `onModelChanged(...)`      | `onModelChanged(...)`      | `on_model_changed(...)`  |
+| Model equality                       | `ModelEquals(...)`       | `model_equals(...)`        | `modelEquals(...)`         | `modelEquals(...)`         | `M: PartialEq`           |
 | Assign and return the previous model | —                        | —                          | —                          | —                          | `replace_model(...)`     |
 
 ## 6.2.3.5. Explicitly Republishing The Retained Model

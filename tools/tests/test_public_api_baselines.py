@@ -128,6 +128,31 @@ def test_python_main_fails_with_a_diff_when_a_member_is_removed(
     assert "major version bump" in captured.err
 
 
+def test_python_renders_listed_subclass_members_as_protected(tmp_path, monkeypatch, capsys) -> None:
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(cpa, "PYTHON_VERSION", sys.version_info[:2])
+    monkeypatch.setattr(cpa, "_SUBCLASS_MEMBERS", {"Widget": frozenset({"_private"})})
+    baseline = tmp_path / "api.txt"
+    name = _toy_package(tmp_path)
+
+    assert "    protected def _private(self) -> 'None'\n" in cpa.render_api(name)
+
+    assert cpa.main(["--package", name, "--baseline", str(baseline), "--update"]) == 0
+    recorded = baseline.read_text(encoding="utf-8")
+    baseline.write_text(recorded.replace("def _private(", "def _renamed("), encoding="utf-8")
+    capsys.readouterr()
+    assert cpa.main(["--package", name, "--baseline", str(baseline)]) == 1
+    assert "+    protected def _private(self) -> 'None'" in capsys.readouterr().out
+
+
+def test_python_leaves_unlisted_underscore_members_out(tmp_path, monkeypatch) -> None:
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setattr(cpa, "_SUBCLASS_MEMBERS", {"Widget": frozenset({"_other"})})
+    name = _toy_package(tmp_path)
+
+    assert "_private" not in cpa.render_api(name)
+
+
 def test_python_main_fails_when_an_init_attribute_is_renamed(tmp_path, monkeypatch, capsys) -> None:
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(cpa, "PYTHON_VERSION", sys.version_info[:2])

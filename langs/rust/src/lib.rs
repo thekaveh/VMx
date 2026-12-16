@@ -166,8 +166,9 @@ pub(crate) use errors::{
 pub use errors::{VmxError, VmxResult};
 pub use lifecycle::{ChildOrder, ConstructionStatus, LifecycleOperation, LifecycleSettleCallback};
 pub(crate) use membership::{
-    begin_membership_transaction, publish_in_membership_transaction, MembershipDisposeDisposition,
-    MembershipTransactionControl, MembershipTransactionGuard, PublicationLease,
+    attach_child, attach_children, begin_membership_transaction, publish_in_membership_transaction,
+    AttachSite, MemberStaging, MembershipDisposeDisposition, MembershipTransactionControl,
+    MembershipTransactionGuard, PublicationLease, Slot,
 };
 pub use messages::{
     CollectionChangeAction, CollectionChangedMessage, ConstructionStatusChangedMessage,

@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 private final class ServicedEqualItem: Equatable {
@@ -35,7 +36,7 @@ final class ServicedObservableCollectionParityTests: XCTestCase {
     }
 
     /// COL-048 — value removal targets the first equal item and publishes the stored instance.
-    func testCOL048ValueRemovalTargetsFirstEqualStoredItem() {
+    func testCol048ValueRemovalTargetsFirstEqualStoredItem() {
         let first = ServicedEqualItem("a")
         let middle = ServicedEqualItem("b")
         let second = ServicedEqualItem("a")
@@ -61,7 +62,7 @@ final class ServicedObservableCollectionParityTests: XCTestCase {
     }
 
     /// COL-049 — indexed removal publishes the stored item and its pre-removal position.
-    func testCOL049IndexedRemovalPublishesStoredItemAndPosition() {
+    func testCol049IndexedRemovalPublishesStoredItemAndPosition() {
         let a = ServicedEqualItem("a")
         let b = ServicedEqualItem("b")
         let c = ServicedEqualItem("c")
@@ -82,7 +83,7 @@ final class ServicedObservableCollectionParityTests: XCTestCase {
     }
 
     /// COL-050 — named replacement always emits once with both items and one position.
-    func testCOL050NamedReplacementEmitsForDistinctAndIdenticalItems() {
+    func testCol050NamedReplacementEmitsForDistinctAndIdenticalItems() {
         let a = ServicedEqualItem("a")
         let b = ServicedEqualItem("b")
         let c = ServicedEqualItem("c")
@@ -106,7 +107,7 @@ final class ServicedObservableCollectionParityTests: XCTestCase {
     }
 
     /// COL-051 — whole-list replacement snapshots input and emits one Reset except empty-to-empty.
-    func testCOL051ReplaceAllSnapshotsSelfAndHonorsEmptyCases() {
+    func testCol051ReplaceAllSnapshotsSelfAndHonorsEmptyCases() {
         let sut = ServicedObservableCollection<Int>()
         [1, 2, 3].forEach(sut.append)
         var messages: [CollectionChangedMessage<Int>] = []
@@ -133,7 +134,7 @@ final class ServicedObservableCollectionParityTests: XCTestCase {
     }
 
     /// COL-052 — forward and backward moves preserve identity and publish precise positions.
-    func testCOL052MovesPreserveIdentityAndPublishPositions() throws {
+    func testCol052MovesPreserveIdentityAndPublishPositions() throws {
         let a = ServicedEqualItem("a")
         let b = ServicedEqualItem("b")
         let c = ServicedEqualItem("c")
@@ -167,7 +168,7 @@ final class ServicedObservableCollectionParityTests: XCTestCase {
     }
 
     /// COL-053 — same-index move is silent and every invalid bound throws atomically.
-    func testCOL053MoveNoOpAndBoundsAreAtomic() throws {
+    func testCol053MoveNoOpAndBoundsAreAtomic() throws {
         let hub = MessageHub()
         let sut = ServicedObservableCollection<Int>(hub: hub)
         [1, 2, 3].forEach(sut.append)
@@ -179,7 +180,8 @@ final class ServicedObservableCollectionParityTests: XCTestCase {
 
         try sut.move(from: 1, to: 1)
         XCTAssertThrowsError(try sut.move(from: -1, to: 0)) {
-            XCTAssertEqual($0 as? VMCollectionIndexError, VMCollectionIndexError(index: -1, count: 3))
+            XCTAssertEqual(
+                $0 as? VMCollectionIndexError, VMCollectionIndexError(index: -1, count: 3))
         }
         XCTAssertThrowsError(try sut.move(from: 0, to: -1))
         XCTAssertThrowsError(try sut.move(from: 3, to: 0))
@@ -191,7 +193,7 @@ final class ServicedObservableCollectionParityTests: XCTestCase {
     }
 
     /// COL-054 — every effective mutation delivers final state locally before the hub.
-    func testCOL054AllMutationsDeliverLocalBeforeHubWithFinalState() throws {
+    func testCol054AllMutationsDeliverLocalBeforeHubWithFinalState() throws {
         let hub = MessageHub()
         let sut = ServicedObservableCollection<Int>(hub: hub)
         var observations: [String] = []
@@ -210,18 +212,20 @@ final class ServicedObservableCollectionParityTests: XCTestCase {
         sut.removeAt(0)
         sut.clear()
 
-        XCTAssertEqual(observations, [
-            "local:[1]", "hub:[1]",
-            "local:[2]", "hub:[2]",
-            "local:[3, 4]", "hub:[3, 4]",
-            "local:[4, 3]", "hub:[4, 3]",
-            "local:[3]", "hub:[3]",
-            "local:[]", "hub:[]",
-        ])
+        XCTAssertEqual(
+            observations,
+            [
+                "local:[1]", "hub:[1]",
+                "local:[2]", "hub:[2]",
+                "local:[3, 4]", "hub:[3, 4]",
+                "local:[4, 3]", "hub:[4, 3]",
+                "local:[3]", "hub:[3]",
+                "local:[]", "hub:[]",
+            ])
     }
 
     /// COL-055 — empty clear is silent and all mutations leave item lifecycle to the caller.
-    func testCOL055ClearAndMutationsNeverManageItemLifecycle() throws {
+    func testCol055ClearAndMutationsNeverManageItemLifecycle() throws {
         let a = ServicedLifecycleProbe()
         let b = ServicedLifecycleProbe()
         let c = ServicedLifecycleProbe()

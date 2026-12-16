@@ -1,3 +1,4 @@
+import Combine
 //
 // CommandWrapperBlockedReasonTests — conformance tests CMDD-021 and CMDD-022.
 //
@@ -7,7 +8,7 @@
 // blocked, and a disposed wrapper reports none.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class CommandWrapperBlockedReasonTests: XCTestCase {
@@ -32,7 +33,8 @@ final class CommandWrapperBlockedReasonTests: XCTestCase {
         decorator.dispose()
         let readsAtDispose = reads
         XCTAssertNil(decorator.blockedReason(), "a disposed decorator reports no reason")
-        XCTAssertEqual(reads, readsAtDispose, "a disposed decorator does not read its inner command")
+        XCTAssertEqual(
+            reads, readsAtDispose, "a disposed decorator does not read its inner command")
     }
 
     /// CMDD-021 — a confirmation decorator reports its inner command's blocked reason, and nil once disposed.
@@ -46,7 +48,8 @@ final class CommandWrapperBlockedReasonTests: XCTestCase {
         XCTAssertEqual(confirmation.blockedReason(), "locked")
 
         confirmation.dispose()
-        XCTAssertNil(confirmation.blockedReason(), "a disposed confirmation decorator reports no reason")
+        XCTAssertNil(
+            confirmation.blockedReason(), "a disposed confirmation decorator reports no reason")
     }
 
     // MARK: - CMDD-022
@@ -60,7 +63,8 @@ final class CommandWrapperBlockedReasonTests: XCTestCase {
         let composite = CompositeCommand(a, b)
 
         XCTAssertFalse(composite.canExecute())
-        XCTAssertEqual(composite.blockedReason(), "a", "the first blocked child's reason, in child order")
+        XCTAssertEqual(
+            composite.blockedReason(), "a", "the first blocked child's reason, in child order")
 
         reasonB = nil
         var fires = 0
@@ -69,7 +73,8 @@ final class CommandWrapperBlockedReasonTests: XCTestCase {
 
         XCTAssertEqual(fires, 1, "the composite re-notifies when a child's reason changes")
         XCTAssertTrue(composite.canExecute())
-        XCTAssertNil(composite.blockedReason(), "a composite with an executable child reports no reason")
+        XCTAssertNil(
+            composite.blockedReason(), "a composite with an executable child reports no reason")
         cancel.cancel()
 
         composite.dispose()

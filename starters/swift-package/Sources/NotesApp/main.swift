@@ -5,10 +5,12 @@ import Notes
 import VMx
 
 let store = InMemoryNoteStore()
-let app = try NotebookApp(store: store, seed: [
-    NoteModel(id: "1", title: "Groceries", body: "Milk, eggs"),
-    NoteModel(id: "2", title: "Ideas", body: "Write a starter"),
-])
+let app = try NotebookApp(
+    store: store,
+    seed: [
+        NoteModel(id: "1", title: "Groceries", body: "Milk, eggs"),
+        NoteModel(id: "2", title: "Ideas", body: "Write a starter"),
+    ])
 
 do {
     defer {
@@ -17,7 +19,9 @@ do {
     }
     print("VMx \(VMxVersion.current)")
     try app.start()
-    print("constructed: \(app.notebook.isConstructed), current: \(app.notebook.current?.model.title ?? "-")")
+    print(
+        "constructed: \(app.notebook.isConstructed), current: \(app.notebook.current?.model.title ?? "-")"
+    )
 
     try app.renameCurrent("Groceries for Monday")
     try await app.saveCurrent.executeAsync()

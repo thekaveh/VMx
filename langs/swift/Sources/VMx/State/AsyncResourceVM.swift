@@ -36,14 +36,14 @@ public enum AsyncResourceState<Value> {
     public var value: Value? {
         switch self {
         case .idle: nil
-        case let .loading(previous): previous
-        case let .ready(value): value
-        case let .error(previous, _): previous
+        case .loading(let previous): previous
+        case .ready(let value): value
+        case .error(let previous, _): previous
         }
     }
 
     public var error: (any Error)? {
-        guard case let .error(_, cause) = self else { return nil }
+        guard case .error(_, let cause) = self else { return nil }
         return cause
     }
 }
@@ -56,75 +56,49 @@ private enum StableAsyncResourceState<Value> {
     var value: Value? {
         switch self {
         case .idle: nil
-        case let .ready(value): value
-        case let .error(previous, _): previous
+        case .ready(let value): value
+        case .error(let previous, _): previous
         }
     }
 
     var publicState: AsyncResourceState<Value> {
         switch self {
         case .idle: .idle
-        case let .ready(value): .ready(value)
-        case let .error(previous, cause): .error(previous: previous, cause: cause)
+        case .ready(let value): .ready(value)
+        case .error(let previous, let cause): .error(previous: previous, cause: cause)
         }
     }
 }
 
 private final class AsyncResourceOperation {
     let id: UInt64
-    private let lock = NSLock()
+    private let latch = OneShotLatch<Void>()
+    /// Read and written only inside latch bodies.
     private var task: Task<Void, Never>?
-    private var waiters: [CheckedContinuation<Void, Never>] = []
-    private var finished = false
 
     init(id: UInt64) {
         self.id = id
     }
 
     func install(_ task: Task<Void, Never>) {
-        lock.lock()
-        if finished {
-            lock.unlock()
+        if !latch.whilePending({ self.task = task }) {
             task.cancel()
-            return
         }
-        self.task = task
-        lock.unlock()
     }
 
     func cancel() {
-        lock.lock()
-        let task = self.task
-        lock.unlock()
-        task?.cancel()
+        var current: Task<Void, Never>?
+        _ = latch.whilePending { current = self.task }
+        current?.cancel()
         finish()
     }
 
     func wait() async {
-        await withCheckedContinuation { continuation in
-            lock.lock()
-            if finished {
-                lock.unlock()
-                continuation.resume()
-                return
-            }
-            waiters.append(continuation)
-            lock.unlock()
-        }
+        await latch.wait()
     }
 
     func finish() {
-        lock.lock()
-        guard !finished else {
-            lock.unlock()
-            return
-        }
-        finished = true
-        task = nil
-        let continuations = waiters
-        waiters.removeAll()
-        lock.unlock()
-        continuations.forEach { $0.resume() }
+        latch.resolve((), { self.task = nil })
     }
 }
 
@@ -214,9 +188,9 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     public override var type: ViewModelType { .component }
 
     public var state: AsyncResourceState<Value> {
-        resourceLock.lock()
-        defer { resourceLock.unlock() }
-        return currentState
+        return resourceLock.withLock {
+            return currentState
+        }
     }
 
     public func load() async {
@@ -260,8 +234,9 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     public func reset() {
         resourceLock.lock()
         guard !resourceDisposed,
-              status != .disposed,
-              currentState.status != .idle else {
+            status != .disposed,
+            currentState.status != .idle
+        else {
             resourceLock.unlock()
             return
         }
@@ -302,21 +277,21 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
     }
 
     private func canLoad() -> Bool {
-        resourceLock.lock()
-        defer { resourceLock.unlock() }
-        return !resourceDisposed && currentState.status == .idle
+        return resourceLock.withLock {
+            return !resourceDisposed && currentState.status == .idle
+        }
     }
 
     private func canReload() -> Bool {
-        resourceLock.lock()
-        defer { resourceLock.unlock() }
-        return !resourceDisposed && currentState.status != .idle
+        return resourceLock.withLock {
+            return !resourceDisposed && currentState.status != .idle
+        }
     }
 
     private func canCancel() -> Bool {
-        resourceLock.lock()
-        defer { resourceLock.unlock() }
-        return !resourceDisposed && currentState.status == .loading
+        return resourceLock.withLock {
+            return !resourceDisposed && currentState.status == .loading
+        }
     }
 
     private enum StartIntent {
@@ -343,13 +318,19 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         }
     }
 
+    /// Caller holds resourceLock.
+    private func isCurrentLocked(_ admitted: AsyncResourceOperation) -> Bool {
+        !resourceDisposed && operation?.id == admitted.id && operationID == admitted.id
+    }
+
     private func admit(_ intent: StartIntent) -> AsyncResourceOperation? {
         resourceLock.lock()
         // `status` turns Disposed before observers of that publication run,
         // while `_onDispose` sets `resourceDisposed` only afterwards. Checking
         // both closes that window, so an intent from such an observer starts
         // no loader (ARES-011, ADR-0244).
-        let allowed = !resourceDisposed
+        let allowed =
+            !resourceDisposed
             && status != .disposed
             && admits(intent, from: currentState.status)
         guard allowed else {
@@ -377,9 +358,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         discarded.map(cleanup)
 
         resourceLock.lock()
-        let shouldNotify = !resourceDisposed
-            && operation?.id == admitted.id
-            && operationID == admitted.id
+        let shouldNotify = isCurrentLocked(admitted)
         resourceLock.unlock()
         guard shouldNotify else {
             admitted.finish()
@@ -388,9 +367,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
         notifyStateChanged()
 
         resourceLock.lock()
-        let shouldStart = !resourceDisposed
-            && operation?.id == admitted.id
-            && operationID == admitted.id
+        let shouldStart = isCurrentLocked(admitted)
         resourceLock.unlock()
         guard shouldStart else {
             admitted.finish()
@@ -452,9 +429,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
 
     private func completeSuccess(_ value: Value, operation admitted: AsyncResourceOperation) {
         resourceLock.lock()
-        guard !resourceDisposed,
-              operation?.id == admitted.id,
-              operationID == admitted.id else {
+        guard isCurrentLocked(admitted) else {
             resourceLock.unlock()
             cleanup(value)
             return
@@ -468,7 +443,8 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
 
         replaced.map(cleanup)
         resourceLock.lock()
-        let shouldNotify = !resourceDisposed
+        let shouldNotify =
+            !resourceDisposed
             && operationID == committedID
             && operation == nil
         resourceLock.unlock()
@@ -477,9 +453,7 @@ public final class AsyncResourceVM<Value>: ComponentVMBase {
 
     private func completeFailure(_ error: any Error, operation admitted: AsyncResourceOperation) {
         resourceLock.lock()
-        guard !resourceDisposed,
-              operation?.id == admitted.id,
-              operationID == admitted.id else {
+        guard isCurrentLocked(admitted) else {
             resourceLock.unlock()
             return
         }

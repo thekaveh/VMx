@@ -1,3 +1,4 @@
+import Combine
 //
 // ConfirmationAsyncInnerTests — conformance tests CMDD-014, CMDD-015,
 // CMDD-016, CMDD-017.
@@ -15,7 +16,7 @@
 // is parked while it runs.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class ConfirmationAsyncInnerTests: XCTestCase {
@@ -201,7 +202,9 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         line: UInt = #line
     ) {
         if case .failure(let error) = result {
-            XCTFail("the awaiter must complete normally, got \(error). \(message)", file: file, line: line)
+            XCTFail(
+                "the awaiter must complete normally, got \(error). \(message)", file: file,
+                line: line)
         }
     }
 
@@ -247,15 +250,18 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         }
         await fulfillment(of: [entered], timeout: hangGuard)
         await settle()
-        XCTAssertEqual(inner.log.entries, ["executeAsync"],
-                       "the awaiter must not complete while the inner body is blocked")
+        XCTAssertEqual(
+            inner.log.entries, ["executeAsync"],
+            "the awaiter must not complete while the inner body is blocked")
 
         inner.gate.release()
         await fulfillment(of: [finished], timeout: hangGuard)
         let result = await awaiter.value
         assertCompletedNormally(result)
-        XCTAssertEqual(inner.log.entries, ["executeAsync", "executeAsync finished", "awaiter completed"],
-                       "executeAsync must run exactly once, execute never, and the awaiter must complete after it")
+        XCTAssertEqual(
+            inner.log.entries, ["executeAsync", "executeAsync finished", "awaiter completed"],
+            "executeAsync must run exactly once, execute never, and the awaiter must complete after it"
+        )
     }
 
     /// CMDD-014 — awaiting a confirmed `AsyncRelayCommand` waits for its gated body to finish.
@@ -283,8 +289,9 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         }
         await fulfillment(of: [entered], timeout: hangGuard)
         await settle()
-        XCTAssertEqual(log.entries, ["body"],
-                       "the awaiter must not complete while the inner body is blocked")
+        XCTAssertEqual(
+            log.entries, ["body"],
+            "the awaiter must not complete while the inner body is blocked")
         XCTAssertTrue(inner.isExecuting)
 
         gate.release()
@@ -308,8 +315,9 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         await fulfillment(of: [finished], timeout: hangGuard)
         let result = await awaiter.value
         assertCompletedNormally(result)
-        XCTAssertEqual(inner.log.entries, ["awaiter completed"],
-                       "neither inner entry point may run when confirm resolves false")
+        XCTAssertEqual(
+            inner.log.entries, ["awaiter completed"],
+            "neither inner entry point may run when confirm resolves false")
     }
 
     /// CMDD-014 — a synchronous inner runs `execute()` exactly once and the awaiter completes after it returns.
@@ -364,12 +372,16 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         gate.release()
         await fulfillment(of: [finished], timeout: hangGuard)
         let result = await awaiter.value
-        XCTAssertEqual(failure(of: result) as? TestError, .inner,
-                       "the inner failure must propagate to the awaiter unchanged")
+        XCTAssertEqual(
+            failure(of: result) as? TestError, .inner,
+            "the inner failure must propagate to the awaiter unchanged")
 
         await settle()
-        XCTAssertTrue(innerErrors.errors.isEmpty, "the inner's errors must stay silent for an awaited call")
-        XCTAssertTrue(decoratorErrors.errors.isEmpty, "the decorator's errors must stay silent for an awaited call")
+        XCTAssertTrue(
+            innerErrors.errors.isEmpty, "the inner's errors must stay silent for an awaited call")
+        XCTAssertTrue(
+            decoratorErrors.errors.isEmpty,
+            "the decorator's errors must stay silent for an awaited call")
     }
 
     /// CMDD-015 — on the fire-and-forget path an async inner failure reaches the inner's `errors` exactly once and never the decorator's.
@@ -407,10 +419,12 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         await fulfillment(of: [innerFailed], timeout: hangGuard)
         await settle()
 
-        XCTAssertEqual(innerErrors.errors.count, 1, "the inner's errors must emit the failure exactly once")
+        XCTAssertEqual(
+            innerErrors.errors.count, 1, "the inner's errors must emit the failure exactly once")
         XCTAssertEqual(innerErrors.errors.first as? TestError, .inner)
-        XCTAssertTrue(decoratorErrors.errors.isEmpty,
-                      "the decorator must not re-emit an async inner's failure")
+        XCTAssertTrue(
+            decoratorErrors.errors.isEmpty,
+            "the decorator must not re-emit an async inner's failure")
     }
 
     /// CMDD-015 — the fire-and-forget path starts an async inner through the inner's own `execute()`, never its `executeAsync()`.
@@ -424,8 +438,10 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         await fulfillment(of: [executeCalled], timeout: hangGuard)
         await settle()
 
-        XCTAssertEqual(inner.log.entries, ["execute"],
-                       "the decorator must start the inner once through execute() and not await executeAsync()")
+        XCTAssertEqual(
+            inner.log.entries, ["execute"],
+            "the decorator must start the inner once through execute() and not await executeAsync()"
+        )
     }
 
     /// CMDD-015 — a confirm failure on the fire-and-forget path reaches the decorator's `errors` exactly once and the inner is not invoked.
@@ -455,7 +471,9 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         await fulfillment(of: [decoratorFailed], timeout: hangGuard)
         await settle()
 
-        XCTAssertEqual(decoratorErrors.errors.count, 1, "the decorator's errors must emit the confirm failure exactly once")
+        XCTAssertEqual(
+            decoratorErrors.errors.count, 1,
+            "the decorator's errors must emit the confirm failure exactly once")
         XCTAssertEqual(decoratorErrors.errors.first as? TestError, .confirm)
         XCTAssertTrue(innerErrors.errors.isEmpty)
         XCTAssertEqual(log.entries, [], "the inner must not run when confirm fails")
@@ -502,8 +520,9 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         await fulfillment(of: [finished], timeout: hangGuard)
         let result = await awaiter.value
         assertCompletedNormally(result, "the awaiter completes when the dropped call returns")
-        XCTAssertEqual(log.entries, ["body", "awaiter completed"],
-                       "the busy inner must drop the confirmed call without a second body run")
+        XCTAssertEqual(
+            log.entries, ["body", "awaiter completed"],
+            "the busy inner must drop the confirmed call without a second body run")
         XCTAssertTrue(inner.isExecuting, "the dropped call must leave the first execution running")
 
         gate.release()
@@ -604,8 +623,9 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         await fulfillment(of: [finished], timeout: hangGuard)
         let result = await awaiter.value
 
-        XCTAssertTrue(failure(of: result) is CancellationError,
-                      "the inner's throwing cancellation must reach the awaiter unchanged, got \(result)")
+        XCTAssertTrue(
+            failure(of: result) is CancellationError,
+            "the inner's throwing cancellation must reach the awaiter unchanged, got \(result)")
         XCTAssertFalse(inner.isExecuting)
         XCTAssertTrue(decoratorErrors.errors.isEmpty)
     }
@@ -644,14 +664,17 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         }
         await fulfillment(of: [entered], timeout: hangGuard)
         await settle()
-        XCTAssertEqual(log.entries, ["outer confirm", "inner confirm", "body"],
-                       "the outer awaiter must not complete while the body is blocked")
+        XCTAssertEqual(
+            log.entries, ["outer confirm", "inner confirm", "body"],
+            "the outer awaiter must not complete while the body is blocked")
 
         gate.release()
         await fulfillment(of: [finished], timeout: hangGuard)
         let result = await awaiter.value
         assertCompletedNormally(result)
-        XCTAssertEqual(log.entries, ["outer confirm", "inner confirm", "body", "body finished", "awaiter completed"])
+        XCTAssertEqual(
+            log.entries,
+            ["outer confirm", "inner confirm", "body", "body finished", "awaiter completed"])
     }
 
     /// CMDD-017 — disposing a decorator while its async inner body is blocked neither cancels nor disposes the inner, and the awaiter completes when the body is released.
@@ -694,15 +717,18 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         decorator.dispose()
         await settle()
         XCTAssertFalse(decorator.canExecute())
-        XCTAssertTrue(inner.isExecuting, "disposing the decorator must not cancel the inner operation")
-        XCTAssertEqual(log.entries, ["body"], "the awaiter must not complete while the inner body is blocked")
+        XCTAssertTrue(
+            inner.isExecuting, "disposing the decorator must not cancel the inner operation")
+        XCTAssertEqual(
+            log.entries, ["body"], "the awaiter must not complete while the inner body is blocked")
 
         gate.release()
         await fulfillment(of: [finished], timeout: hangGuard)
         let result = await awaiter.value
         assertCompletedNormally(result)
-        XCTAssertEqual(log.entries, ["body", "body finished", "awaiter completed"],
-                       "the inner body must finish uncancelled before the awaiter completes")
+        XCTAssertEqual(
+            log.entries, ["body", "body finished", "awaiter completed"],
+            "the inner body must finish uncancelled before the awaiter completes")
         XCTAssertEqual(innerCompletions.entries, [], "the decorator must not dispose the inner")
 
         // The inner is still usable by its owner.
@@ -721,8 +747,11 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         defer { inner.gate.release() }
 
         // Awaited entry point.
-        let awaitedConfirmation = PendingConfirmation(expectation(description: "awaited confirm parked"))
-        let awaitedDecorator = ConfirmationDecoratorCommand(inner) { try await awaitedConfirmation.wait() }
+        let awaitedConfirmation = PendingConfirmation(
+            expectation(description: "awaited confirm parked"))
+        let awaitedDecorator = ConfirmationDecoratorCommand(inner) {
+            try await awaitedConfirmation.wait()
+        }
         let finished = expectation(description: "awaiter finished")
         let awaiter = startAwaiter(log: Log(), finished: finished) {
             try await awaitedDecorator.executeAsync()
@@ -735,15 +764,19 @@ final class ConfirmationAsyncInnerTests: XCTestCase {
         assertCompletedNormally(result)
 
         // Fire-and-forget entry point.
-        let firedConfirmation = PendingConfirmation(expectation(description: "fire-and-forget confirm parked"))
-        let firedDecorator = ConfirmationDecoratorCommand(inner) { try await firedConfirmation.wait() }
+        let firedConfirmation = PendingConfirmation(
+            expectation(description: "fire-and-forget confirm parked"))
+        let firedDecorator = ConfirmationDecoratorCommand(inner) {
+            try await firedConfirmation.wait()
+        }
         firedDecorator.execute()
         await fulfillment(of: [firedConfirmation.parked], timeout: hangGuard)
         firedDecorator.dispose()
         firedConfirmation.resolve(.success(true))
         await settle()
 
-        XCTAssertEqual(inner.log.entries, [],
-                       "a confirmation resolving after disposal must start no inner work")
+        XCTAssertEqual(
+            inner.log.entries, [],
+            "a confirmation resolving after disposal must start no inner work")
     }
 }

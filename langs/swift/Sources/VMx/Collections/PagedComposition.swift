@@ -294,10 +294,10 @@ public final class PagedComposition<TVM>: Pageable {
     }
 }
 
-public extension PagedComposition where TVM: ComponentVMBase {
+extension PagedComposition where TVM: ComponentVMBase {
     /// Creates a paged view over a CompositeVM source and refreshes the source
     /// snapshot whenever the composite emits `collectionChanged`.
-    convenience init(sourceComposite: CompositeVM<TVM>, pageSize: Int = 0) {
+    public convenience init(sourceComposite: CompositeVM<TVM>, pageSize: Int = 0) {
         // Each read is one `snapshot()`, so a removal on another thread cannot
         // trap it (ADR-0187).
         self.init(
@@ -317,7 +317,7 @@ public extension PagedComposition where TVM: ComponentVMBase {
     /// ADR-0305). The pager pages `visible` in view order and never reads or
     /// changes the view's `current`. After the view is disposed, the pager keeps
     /// its last `visible`.
-    convenience init(sourceFiltered: FilteredCompositeVM<TVM>, pageSize: Int = 0) {
+    public convenience init(sourceFiltered: FilteredCompositeVM<TVM>, pageSize: Int = 0) {
         self.init(
             source: sourceFiltered.visible,
             pageSize: pageSize

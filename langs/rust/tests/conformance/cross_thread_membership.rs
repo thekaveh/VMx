@@ -4,10 +4,11 @@
 //! thread fails at once with [`VmxError::OwnershipTransactionInProgress`] and
 //! changes nothing. Once the transaction ends, the same calls succeed.
 
+use super::support::join_bounded;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::thread;
+use std::time::Duration;
 use vmx::{
     ComponentVm, CompositeVm, GroupVm, Message, MessageHub, ModeledCompositeVm, NullDispatcher,
     Subscription, VmNode, VmxError, VmxResult,
@@ -19,17 +20,6 @@ type Child = ComponentVm<&'static str>;
 
 fn child(name: &'static str, hub: &MessageHub) -> Child {
     Child::with_model(name, name, hub.clone(), NullDispatcher::new())
-}
-
-/// Joins `handle`, failing instead of hanging when it does not return in
-/// time.
-fn join_bounded<T>(handle: JoinHandle<T>, what: &str) -> T {
-    let deadline = Instant::now() + BOUND;
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not return at once");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap()
 }
 
 /// The container surface these scenarios use, for CompositeVm and GroupVm.
@@ -223,7 +213,7 @@ fn membership_change_fails_at_once<C: Container>() {
             ]
         })
     };
-    let refused = join_bounded(refused, "a membership change during the transaction");
+    let refused = join_bounded(refused, BOUND, "a membership change during the transaction");
     for (call, result) in &refused {
         assert_eq!(
             *result,
@@ -246,7 +236,7 @@ fn membership_change_fails_at_once<C: Container>() {
     );
 
     release.send(()).unwrap();
-    assert_eq!(join_bounded(owner, "the held add"), Ok(()));
+    assert_eq!(join_bounded(owner, BOUND, "the held add"), Ok(()));
 
     // The transaction has ended: the same calls succeed.
     let added = child("added", &hub);

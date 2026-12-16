@@ -165,7 +165,9 @@ def test_added_file_under_adrs_that_is_not_a_numbered_adr_does_not_satisfy_the_r
         "spec/HISTORY.md",
         "spec/VERSION",
         "spec/12-conformance.md",
-        "spec/fixtures/lifecycle-transitions.json",
+        "spec/fixtures/command-truthtable.json",
+        "spec/fixtures/derived-properties.json",
+        "spec/fixtures/message-ordering.json",
         "spec/proposals/2026-01-01-idea.md",
     ],
 )
@@ -175,6 +177,39 @@ def test_exempt_spec_files_do_not_need_an_adr(repo: Path, path: str) -> None:
     result = _run(repo, _git(repo, "rev-parse", "develop"), head)
 
     assert result.returncode == 0, result.stdout
+
+
+def test_lifecycle_fixture_change_needs_an_adr(repo: Path) -> None:
+    head = _pull_request(repo, {"spec/fixtures/lifecycle-transitions.json": "changed\n"})
+
+    result = _run(repo, _git(repo, "rev-parse", "develop"), head)
+
+    assert result.returncode == 1, result.stdout
+    assert "no new ADR was added" in result.stdout
+    assert "spec/fixtures/lifecycle-transitions.json" in result.stdout
+
+
+def test_lifecycle_fixture_change_with_a_new_adr_passes(repo: Path) -> None:
+    head = _pull_request(
+        repo,
+        {
+            "spec/fixtures/lifecycle-transitions.json": "changed\n",
+            "spec/ADRs/0002-lifecycle-change.md": "adr two\n",
+        },
+    )
+
+    result = _run(repo, _git(repo, "rev-parse", "develop"), head)
+
+    assert result.returncode == 0, result.stdout
+
+
+def test_lifecycle_fixture_change_is_bypassed_by_the_label(repo: Path) -> None:
+    head = _pull_request(repo, {"spec/fixtures/lifecycle-transitions.json": "changed\n"})
+
+    result = _run(repo, _git(repo, "rev-parse", "develop"), head, labels=["no-adr-needed"])
+
+    assert result.returncode == 0, result.stdout
+    assert "bypassed by 'no-adr-needed' label" in result.stdout
 
 
 def test_no_adr_needed_label_bypasses_the_rule(repo: Path) -> None:

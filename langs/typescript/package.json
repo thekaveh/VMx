@@ -57,7 +57,8 @@
         "types": "./dist/devtools.d.cts",
         "default": "./dist/devtools.cjs"
       }
-    }
+    },
+    "./fixtures/*": "./src/fixtures/*"
   },
   "files": [
     "dist",
@@ -75,6 +76,7 @@
     "test:watch": "vitest",
     "coverage": "vitest run --coverage",
     "sync-fixtures": "node scripts/sync-fixtures.mjs",
+    "generate:validator": "node scripts/generate-conformance-validator.mjs",
     "check-version-sync": "node scripts/check-version-sync.mjs",
     "prebuild": "npm run sync-fixtures && npm run check-version-sync",
     "pretypecheck": "npm run sync-fixtures",
@@ -82,7 +84,8 @@
     "pretest": "npm run sync-fixtures",
     "pretest:watch": "npm run sync-fixtures",
     "precoverage": "npm run sync-fixtures",
-    "prepack": "npm run sync-fixtures && npm run check-version-sync && npm run typecheck && npm run build"
+    "prepack": "npm run sync-fixtures && npm run check-version-sync && npm run typecheck && npm run build",
+    "check:size": "node scripts/check-bundle-size.mjs"
   },
   "keywords": [
     "mvvm",
@@ -123,6 +126,8 @@
     "@typescript-eslint/eslint-plugin": "^8.73.0",
     "@typescript-eslint/parser": "^8.73.0",
     "@vitest/coverage-v8": "^5.1.0",
+    "ajv": "^8.20.0",
+    "esbuild": "0.28.2",
     "eslint": "^10.15.0",
     "jsdom": "^29.1.1",
     "rxjs": "^7.8.0",
@@ -130,8 +135,5 @@
     "typescript": "^6.0.3",
     "typescript-7": "npm:typescript@^7.0.2",
     "vitest": "^5.1.1"
-  },
-  "dependencies": {
-    "ajv": "^8.20.0"
   }
 }

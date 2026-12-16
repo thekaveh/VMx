@@ -76,6 +76,15 @@ describe("built consumer conformance entry point", () => {
     }
   });
 
+  it("adapts the fixture that the package exports under ./fixtures/*", () => {
+    const fixture = require("@thekaveh/vmx/fixtures/command-truthtable.json") as unknown;
+    const { adaptCommandTruthTableFixture } = require(conformanceSubpath) as {
+      adaptCommandTruthTableFixture: (input: unknown) => { cases: unknown[] };
+    };
+
+    expect(adaptCommandTruthTableFixture(fixture).cases.length).toBeGreaterThan(0);
+  });
+
   it("keeps conformance tooling and Ajv out of the root entry", async () => {
     const root = (await import(rootSubpath)) as Record<string, unknown>;
     const rootEsm = readFileSync(resolve(pkgRoot, "dist", "index.js"), "utf8");

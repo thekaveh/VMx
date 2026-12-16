@@ -186,7 +186,6 @@ export class WorkspaceVM extends ComponentVMBase {
         .services(opts.hub, opts.dispatcher)
         .repository(opts.repository)
         .pageSize(5)
-        .searchDebounceMs(150)
         .build(),
     );
 
@@ -320,17 +319,9 @@ export class WorkspaceVM extends ComponentVMBase {
     // the re-evaluated predicates see the new notebook (as in C# and Swift).
     this.#notesView.currentNotebookIsReadonly = nb.model.isReadonly ?? false;
     this.setFocus(nb);
-    void this.#bindNotesObservedAsync(nb.model.id);
-  }
-
-  async #bindNotesObservedAsync(notebookId: string): Promise<void> {
-    try {
-      await this.#notesView.bindToAsync(notebookId);
-    } catch {
-      // The synchronous selection entry point has no error result. Observe
-      // the rejected promise so a transient repository fault does not become
-      // a global unhandled rejection; a later selection can retry.
-    }
+    // A failed notes load is not a rejection: the notes view holds it as its
+    // `Error` status, and reselecting the notebook loads again.
+    void this.#notesView.bindToAsync(nb.model.id);
   }
 
   // ── Component accessors ───────────────────────────────────────────────────

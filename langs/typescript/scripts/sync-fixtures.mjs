@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * Copies spec/fixtures/*.json into src/fixtures/ so they are available
- * both at test time (via fs.readFileSync relative to import.meta.url) and
- * inside a published npm package (the dist includes src/fixtures/).
+ * Copies spec/fixtures/*.json into src/fixtures/ (read by the tests, bundled
+ * for lifecycle-transitions.json, and published under the ./fixtures/* export)
+ * and spec/schemas/*.json into src/conformance/schemas/.
  */
 
 import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";

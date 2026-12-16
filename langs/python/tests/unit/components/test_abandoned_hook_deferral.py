@@ -8,6 +8,7 @@ from concurrent.futures import Future
 
 import pytest
 
+from vmx.components._child_walk import transition_container_children
 from vmx.components.base import _ComponentVMBase
 from vmx.components.protocols import ViewModelType
 from vmx.lifecycle import ConstructionStatus
@@ -134,7 +135,7 @@ class CancellableWalkVM(DeferThenRaiseVM):
             # The commit step must never run for a cancelled walk.
             self.seal_calls += 1
 
-        self.walk = self._transition_container_children(
+        self.walk = transition_container_children(
             self._children(), construct=True, after=after, seal=seal
         )
         self._complete_lifecycle_hook_after(self.walk)

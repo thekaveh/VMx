@@ -103,3 +103,10 @@ VMx.Forms.FormVM<TM>.IsApproving.get -> bool
 VMx.Forms.FormVM<TM>.TryApproveAsync() -> System.Threading.Tasks.Task<bool>!
 VMx.Components.ObservePropertyExtensions
 static VMx.Components.ObservePropertyExtensions.ObserveProperty<TSource, TProperty>(this TSource! source, System.Linq.Expressions.Expression<System.Func<TSource!, TProperty>!>! property, System.Collections.Generic.IEqualityComparer<TProperty>? equalityComparer = null) -> System.IObservable<TProperty>!
+VMx.Hierarchical.HierarchicalVM<TModel, TVM>.IsChildrenMaterialized.get -> bool
+VMx.Hierarchical.HierarchicalVM<TModel, TVM>.MaterializedSubtree() -> System.Collections.Generic.IReadOnlyList<TVM!>!
+VMx.Components.ComponentVMBaseOfM<M>.ComponentVMBaseOfM(string! name, string! hint, M initialModel, System.Func<M, string!>! modeledHinter, System.Func<M, M, bool>? modelEquals, System.Action<M>? onModelChanged, VMx.Services.IMessageHub! hub, VMx.Services.IDispatcher! dispatcher, System.Action? onConstruct, System.Action? onDestruct, bool background) -> void
+VMx.Components.ComponentVMOptions<M>.ModelEquals.get -> System.Func<M, M, bool>?
+VMx.Components.ComponentVMOptions<M>.ModelEquals.init -> void
+VMx.Components.ComponentVMBuilder<M>.ModelEquals(System.Func<M, M, bool>! equals) -> VMx.Components.ComponentVMBuilder<M>!
+VMx.Capabilities.ExpandableState.SetExpanded(bool expanded) -> void

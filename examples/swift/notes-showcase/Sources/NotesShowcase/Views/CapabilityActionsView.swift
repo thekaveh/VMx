@@ -1,3 +1,5 @@
+import Combine
+import NotesShowcaseCore
 //
 // CapabilityActionsView — dynamic capability-action bar.
 //
@@ -7,9 +9,7 @@
 // Mirrors C# Avalonia CapabilityActionsView.
 //
 import SwiftUI
-import Combine
 import VMx
-import NotesShowcaseCore
 
 struct CapabilityActionsView: View {
     @StateObject private var actionsBound: BindableDerived<[ActionVM]>

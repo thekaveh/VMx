@@ -18,6 +18,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// Bound for every wait in these tests; a stall shows up as a timeout.
@@ -38,8 +39,16 @@ private final class Shared<Value>: @unchecked Sendable {
     }
 
     var value: Value {
-        get { lock.lock(); defer { lock.unlock() }; return stored }
-        set { lock.lock(); stored = newValue; lock.unlock() }
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return stored
+        }
+        set {
+            lock.lock()
+            stored = newValue
+            lock.unlock()
+        }
     }
 
     /// Sets the value and returns the previous one.
@@ -96,21 +105,25 @@ final class FormCrossThreadPreparationTests: XCTestCase {
         let form = FormVM(
             initial: 0,
             persister: { (_: Int) in },
-            validators: ["value": { candidate in
-                if candidate == 1, armed.exchange(false), let form = weakForm {
-                    let boxed = UncheckedSendableBox(form)
-                    let done = onThread { boxed.value.setModel(2) }
-                    joined.value = done.wait(timeout: .now() + crossThreadTimeout) == .success
+            validators: [
+                "value": { candidate in
+                    if candidate == 1, armed.exchange(false), let form = weakForm {
+                        let boxed = UncheckedSendableBox(form)
+                        let done = onThread { boxed.value.setModel(2) }
+                        joined.value = done.wait(timeout: .now() + crossThreadTimeout) == .success
+                    }
+                    return nil
                 }
-                return nil
-            }]
+            ]
         )
         weakForm = form
         let boxed = UncheckedSendableBox(form)
 
         guard wait(onThread { boxed.value.setModel(1) }, "setModel(1) stalled") else { return }
-        XCTAssertEqual(joined.value, true, "the other thread's setModel completed during the validator")
-        XCTAssertEqual(form.model, 1, "the overtaken update ran again after the other thread's commit")
+        XCTAssertEqual(
+            joined.value, true, "the other thread's setModel completed during the validator")
+        XCTAssertEqual(
+            form.model, 1, "the overtaken update ran again after the other thread's commit")
     }
 
     /// Another thread's reads return the committed state while a validator
@@ -122,23 +135,26 @@ final class FormCrossThreadPreparationTests: XCTestCase {
         let form = FormVM(
             initial: 0,
             persister: { (_: Int) in },
-            validators: ["value": { candidate in
-                if candidate == 1, armed.exchange(false), let form = weakForm {
-                    let boxed = UncheckedSendableBox(form)
-                    let done = onThread {
-                        let form = boxed.value
-                        read.value = (
-                            form.model,
-                            form.isDirty,
-                            form.isValid && form.errors.isEmpty && form.fieldError("value") == nil,
-                            form.approveCommand.canExecute()
-                        )
-                        _ = form.snapshot
+            validators: [
+                "value": { candidate in
+                    if candidate == 1, armed.exchange(false), let form = weakForm {
+                        let boxed = UncheckedSendableBox(form)
+                        let done = onThread {
+                            let form = boxed.value
+                            read.value = (
+                                form.model,
+                                form.isDirty,
+                                form.isValid && form.errors.isEmpty
+                                    && form.fieldError("value") == nil,
+                                form.approveCommand.canExecute()
+                            )
+                            _ = form.snapshot
+                        }
+                        _ = done.wait(timeout: .now() + crossThreadTimeout)
                     }
-                    _ = done.wait(timeout: .now() + crossThreadTimeout)
+                    return nil
                 }
-                return nil
-            }]
+            ]
         )
         weakForm = form
         let boxed = UncheckedSendableBox(form)
@@ -164,13 +180,15 @@ final class FormCrossThreadPreparationTests: XCTestCase {
             initial: "initial",
             persister: { (_: String) in },
             hub: hub,
-            validators: ["name": { candidate in
-                if candidate == "first" {
-                    validatorEntered.signal()
-                    _ = releaseValidator.wait(timeout: .now() + crossThreadTimeout * 2)
+            validators: [
+                "name": { candidate in
+                    if candidate == "first" {
+                        validatorEntered.signal()
+                        _ = releaseValidator.wait(timeout: .now() + crossThreadTimeout * 2)
+                    }
+                    return nil
                 }
-                return nil
-            }]
+            ]
         )
         let finished = Shared(false)
         form.errorsChanged
@@ -208,7 +226,9 @@ final class FormCrossThreadPreparationTests: XCTestCase {
     /// Runs an approval whose `resetOnApproved` blocks, and makes `call` from
     /// another thread meanwhile. The call commits at once, and the reset then
     /// overwrites it.
-    private func runRaceWithReset(_ call: RacingCall, file: StaticString = #filePath, line: UInt = #line) {
+    private func runRaceWithReset(
+        _ call: RacingCall, file: StaticString = #filePath, line: UInt = #line
+    ) {
         let resetEntered = DispatchSemaphore(value: 0)
         let releaseReset = DispatchSemaphore(value: 0)
         let form = FormVM(
@@ -241,12 +261,14 @@ final class FormCrossThreadPreparationTests: XCTestCase {
         guard wait(approved, "the approval stalled", file: file, line: line) else { return }
         if !committedAtOnce { wait(racing, "the racing call stalled", file: file, line: line) }
 
-        XCTAssertTrue(committedAtOnce, "the call did not wait for the reset", file: file, line: line)
+        XCTAssertTrue(
+            committedAtOnce, "the call did not wait for the reset", file: file, line: line)
         XCTAssertEqual(
             modelDuringReset, call == .setModel ? "racing" : "saved",
             "the call committed at once", file: file, line: line
         )
-        XCTAssertEqual(form.model, "pristine", "the reset overwrote the call", file: file, line: line)
+        XCTAssertEqual(
+            form.model, "pristine", "the reset overwrote the call", file: file, line: line)
         XCTAssertEqual(form.snapshot, "pristine", file: file, line: line)
         XCTAssertFalse(form.isDirty, file: file, line: line)
     }
@@ -337,13 +359,16 @@ final class FormCrossThreadPreparationTests: XCTestCase {
             .store(in: &cancellables)
         let armed = Shared(true)
         form.errorsChanged
-            .sink(receiveCompletion: { _ in finished.value = true }, receiveValue: { _ in
-                guard armed.exchange(false) else { return }
-                publisherInScope.signal()
-                _ = publisherSends.wait(timeout: .now() + crossThreadTimeout * 2)
-                boxedHub.value.send(Ping(senderObject: NSObject(), senderName: "publisher"))
-                _ = releasePublisher.wait(timeout: .now() + crossThreadTimeout * 2)
-            })
+            .sink(
+                receiveCompletion: { _ in finished.value = true },
+                receiveValue: { _ in
+                    guard armed.exchange(false) else { return }
+                    publisherInScope.signal()
+                    _ = publisherSends.wait(timeout: .now() + crossThreadTimeout * 2)
+                    boxedHub.value.send(Ping(senderObject: NSObject(), senderName: "publisher"))
+                    _ = releasePublisher.wait(timeout: .now() + crossThreadTimeout * 2)
+                }
+            )
             .store(in: &cancellables)
 
         let drainerDone = onThread {
@@ -370,7 +395,9 @@ final class FormCrossThreadPreparationTests: XCTestCase {
         let wokeAtOnce = waiterDone.wait(timeout: .now() + crossThreadTimeout) == .success
         let finishedBeforeScopeEnds = finished.value
         releasePublisher.signal()
-        guard wait(publisherDone, "thread X stalled"), wait(drainerDone, "thread Y stalled") else { return }
+        guard wait(publisherDone, "thread X stalled"), wait(drainerDone, "thread Y stalled") else {
+            return
+        }
         if !wokeAtOnce { wait(waiterDone, "thread W stalled") }
 
         XCTAssertTrue(wokeAtOnce, "the refused dispose() woke W before X's scope ended")

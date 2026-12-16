@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from reactivex.scheduler import ImmediateScheduler
 
+from tests.schedulers import QueueScheduler
 from vmx.aggregates.builders import AggregateVM1Builder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder
@@ -28,24 +29,10 @@ S = ConstructionStatus
 KINDS = ["composite", "group", "aggregate"]
 
 
-class _QueueScheduler:
-    """Queues background work so the test decides when it runs."""
-
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        self.actions.append(action)
-
-    def run_all(self) -> None:
-        while self.actions:
-            self.actions.pop(0)(self, None)
-
-
 class _Setup:
     def __init__(self, kind: str) -> None:
-        self.background = _QueueScheduler()
-        dispatcher = RxDispatcher(ImmediateScheduler(), self.background)  # type: ignore[arg-type]
+        self.background = QueueScheduler()
+        dispatcher = RxDispatcher(ImmediateScheduler(), self.background)
         hub: MessageHub = MessageHub()
         self.statuses: list[ConstructionStatus] = []
         hub.messages.subscribe(self._record)

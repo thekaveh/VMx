@@ -817,8 +817,8 @@ def showcase_hierarchy(output_root: Path) -> None:
             295,
             "NotebooksRootVM",
             (
-                "TS: HierarchicalVM nodes",
-                "C# / Py / Swift: flat parent-id",
+                "Py, TS: HierarchicalVM nodes",
+                "C#, Swift: flat parent-id",
                 "recursive notebook relationships",
                 "current notebook selection",
                 "walk / children accessors",
@@ -1000,8 +1000,8 @@ def showcase_components(output_root: Path) -> None:
             "Navigation Layer",
             (
                 "NotebooksRootVM",
-                "TS: HierarchicalVM nodes",
-                "C# / Py / Swift: flat parent-id",
+                "Py, TS: HierarchicalVM nodes",
+                "C#, Swift: flat parent-id",
                 "NotebookVM recursion",
             ),
             "frontend",

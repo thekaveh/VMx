@@ -1,3 +1,4 @@
+import Combine
 //
 // NotificationBridgeTests.swift — NOTIF-009/010 conformance.
 //
@@ -14,7 +15,7 @@
 //   outside the sink — safe, no risk of resolving-before-post race.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 // Disambiguate VMx.Notification from Foundation.Notification.
@@ -37,13 +38,14 @@ final class NotificationBridgeTests: XCTestCase {
     /// NOTIF-009 — NullNotificationHub: post → .approve immediately; resolve is a
     /// no-op (no crash); pending always emits an empty snapshot.
     func testNotif009NullNotificationHub() async {
-        let hub: any NotificationHubProtocol = NullNotificationHub.INSTANCE
+        let hub: any NotificationHubProtocol = NullNotificationHub.shared
         let n = Notif(type: .confirmation, message: "x")
 
         // post returns .approve without any suspension
         let reaction = await hub.post(n)
-        XCTAssertEqual(reaction, .approve,
-                       "NOTIF-009: NullNotificationHub.post must return .approve immediately")
+        XCTAssertEqual(
+            reaction, .approve,
+            "NOTIF-009: NullNotificationHub.post must return .approve immediately")
 
         // resolve with any reaction must not crash
         hub.resolve(n, .approve)
@@ -55,8 +57,9 @@ final class NotificationBridgeTests: XCTestCase {
         hub.pending.sink { snapshot in
             observed = snapshot
         }.store(in: &cancellables)
-        XCTAssertEqual(observed?.count, 0,
-                       "NOTIF-009: NullNotificationHub.pending must always emit []")
+        XCTAssertEqual(
+            observed?.count, 0,
+            "NOTIF-009: NullNotificationHub.pending must always emit []")
     }
 
     // MARK: NOTIF-010
@@ -64,11 +67,12 @@ final class NotificationBridgeTests: XCTestCase {
     /// NOTIF-010 — makeConfirm returns true iff the hub resolves .approve.
     func testNotif010MakeConfirm() async {
         // Approve path: NullNotificationHub auto-approves every post.
-        let nullHub: any NotificationHubProtocol = NullNotificationHub.INSTANCE
+        let nullHub: any NotificationHubProtocol = NullNotificationHub.shared
         let confirmApprove = makeConfirm(nullHub, "ok?")
         let resultApprove = await confirmApprove()
-        XCTAssertTrue(resultApprove,
-                      "NOTIF-010: makeConfirm must return true when hub resolves .approve")
+        XCTAssertTrue(
+            resultApprove,
+            "NOTIF-010: makeConfirm must return true when hub resolves .approve")
 
         // Reject path: real NotificationHub explicitly resolved to .reject.
         let hub = NotificationHub()
@@ -95,7 +99,8 @@ final class NotificationBridgeTests: XCTestCase {
             hub.resolve(n, .reject)
         }
         let resultReject = await t.value
-        XCTAssertFalse(resultReject,
-                       "NOTIF-010: makeConfirm must return false when hub resolves .reject")
+        XCTAssertFalse(
+            resultReject,
+            "NOTIF-010: makeConfirm must return false when hub resolves .reject")
     }
 }

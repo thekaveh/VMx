@@ -1,3 +1,4 @@
+import Combine
 //
 // AggregateVM conformance tests.
 //
@@ -6,14 +7,10 @@
 // plain unit tests.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class AggregateVMTests: XCTestCase {
-
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder().name(name).withNullServices().build()
-    }
 
     /// AGG-001 — arity-1 factory invoked on construct; component1 populated.
     func testAgg001Arity1() throws {
@@ -22,7 +19,7 @@ final class AggregateVMTests: XCTestCase {
             .name("a1")
             .withNullServices()
             .component1 {
-                let child = self.leaf("c1")
+                let child = leaf("c1")
                 made = child
                 return child
             }
@@ -38,8 +35,8 @@ final class AggregateVMTests: XCTestCase {
     func testAgg002Arity2() throws {
         let a = try AggregateVM2<ComponentVM, ComponentVM>.builder()
             .name("a2").withNullServices()
-            .component1 { self.leaf("c1") }
-            .component2 { self.leaf("c2") }
+            .component1 { leaf("c1") }
+            .component2 { leaf("c2") }
             .build()
         try a.construct()
         XCTAssertEqual(a.component1?.status, .constructed)
@@ -56,10 +53,10 @@ final class AggregateVMTests: XCTestCase {
         let hub = MessageHub()
         let a = try AggregateVM3<ComponentVM, ComponentVM, ComponentVM>.builder()
             .name("agg3")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
-            .component1 { self.leaf("c1") }
-            .component2 { self.leaf("c2") }
-            .component3 { self.leaf("c3") }
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
+            .component1 { leaf("c1") }
+            .component2 { leaf("c2") }
+            .component3 { leaf("c3") }
             .build()
 
         // Scope to PropertyChangedMessages sent BY the aggregate itself for the
@@ -68,8 +65,8 @@ final class AggregateVMTests: XCTestCase {
         let cancel = hub.messages
             .compactMap { msg -> String? in
                 guard let pcm = msg as? PropertyChangedMessage,
-                      pcm.sender === a,
-                      ["component1", "component2", "component3"].contains(pcm.propertyName)
+                    pcm.sender === a,
+                    ["component1", "component2", "component3"].contains(pcm.propertyName)
                 else { return nil }
                 return pcm.propertyName
             }
@@ -77,13 +74,17 @@ final class AggregateVMTests: XCTestCase {
 
         try a.construct()
 
-        XCTAssertTrue(slotChanges.contains("component1"),
+        XCTAssertTrue(
+            slotChanges.contains("component1"),
             "PropertyChangedMessage(component1) must be emitted on construct")
-        XCTAssertTrue(slotChanges.contains("component2"),
+        XCTAssertTrue(
+            slotChanges.contains("component2"),
             "PropertyChangedMessage(component2) must be emitted on construct")
-        XCTAssertTrue(slotChanges.contains("component3"),
+        XCTAssertTrue(
+            slotChanges.contains("component3"),
             "PropertyChangedMessage(component3) must be emitted on construct")
-        XCTAssertEqual(slotChanges.count, 3,
+        XCTAssertEqual(
+            slotChanges.count, 3,
             "exactly three slot PropertyChangedMessages are observed on construct")
         cancel.cancel()
     }
@@ -92,9 +93,9 @@ final class AggregateVMTests: XCTestCase {
     func testArity3() throws {
         let a = try AggregateVM3<ComponentVM, ComponentVM, ComponentVM>.builder()
             .name("a3").withNullServices()
-            .component1 { self.leaf("c1") }
-            .component2 { self.leaf("c2") }
-            .component3 { self.leaf("c3") }
+            .component1 { leaf("c1") }
+            .component2 { leaf("c2") }
+            .component3 { leaf("c3") }
             .build()
         try a.construct()
         XCTAssertEqual(a.component1?.status, .constructed)
@@ -106,10 +107,10 @@ final class AggregateVMTests: XCTestCase {
     func testArity4() throws {
         let a = try AggregateVM4<ComponentVM, ComponentVM, ComponentVM, ComponentVM>.builder()
             .name("a4").withNullServices()
-            .component1 { self.leaf("c1") }
-            .component2 { self.leaf("c2") }
-            .component3 { self.leaf("c3") }
-            .component4 { self.leaf("c4") }
+            .component1 { leaf("c1") }
+            .component2 { leaf("c2") }
+            .component3 { leaf("c3") }
+            .component4 { leaf("c4") }
             .build()
         try a.construct()
         XCTAssertEqual(a.component4?.status, .constructed)
@@ -121,16 +122,17 @@ final class AggregateVMTests: XCTestCase {
     /// all five child statuses at the instant the aggregate's Constructed fires.
     /// AGG-005 — destruction cascades to (waits for) all five components before
     /// the aggregate itself is Destructed.
-    func testAgg003And005Arity5Lifecycle() throws {
+    func testAgg003Agg005Arity5Lifecycle() throws {
         let hub = MessageHub()
-        let a = try AggregateVM5<ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM>.builder()
+        let a = try AggregateVM5<ComponentVM, ComponentVM, ComponentVM, ComponentVM, ComponentVM>
+            .builder()
             .name("a5")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
-            .component1 { self.leaf("c1") }
-            .component2 { self.leaf("c2") }
-            .component3 { self.leaf("c3") }
-            .component4 { self.leaf("c4") }
-            .component5 { self.leaf("c5") }
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
+            .component1 { leaf("c1") }
+            .component2 { leaf("c2") }
+            .component3 { leaf("c3") }
+            .component4 { leaf("c4") }
+            .component5 { leaf("c5") }
             .build()
 
         // AGG-003 — snapshot every child's status at the instant the aggregate
@@ -138,8 +140,9 @@ final class AggregateVMTests: XCTestCase {
         var childStatusesAtAggConstructed: [ConstructionStatus]?
         let cancel = hub.messages.sink { msg in
             guard let csm = msg as? ConstructionStatusChangedMessage,
-                  csm.sender === a,
-                  csm.status == .constructed else { return }
+                csm.sender === a,
+                csm.status == .constructed
+            else { return }
             childStatusesAtAggConstructed = [
                 a.component1, a.component2, a.component3, a.component4, a.component5,
             ].compactMap { $0?.status }
@@ -147,12 +150,15 @@ final class AggregateVMTests: XCTestCase {
 
         try a.construct()
 
-        let snapshot = try XCTUnwrap(childStatusesAtAggConstructed,
+        let snapshot = try XCTUnwrap(
+            childStatusesAtAggConstructed,
             "aggregate must have emitted a Constructed message")
-        XCTAssertEqual(snapshot.count, 5,
+        XCTAssertEqual(
+            snapshot.count, 5,
             "all five child statuses must be captured when the aggregate emits Constructed")
         for status in snapshot {
-            XCTAssertEqual(status, .constructed,
+            XCTAssertEqual(
+                status, .constructed,
                 "every child must be Constructed before the aggregate emits Constructed")
         }
 
@@ -176,12 +182,12 @@ final class AggregateVMTests: XCTestCase {
             ComponentVM, ComponentVM, ComponentVM
         >.builder()
             .name("a6").withNullServices()
-            .component1 { self.leaf("c1") }
-            .component2 { self.leaf("c2") }
-            .component3 { self.leaf("c3") }
-            .component4 { self.leaf("c4") }
-            .component5 { self.leaf("c5") }
-            .component6 { self.leaf("c6") }
+            .component1 { leaf("c1") }
+            .component2 { leaf("c2") }
+            .component3 { leaf("c3") }
+            .component4 { leaf("c4") }
+            .component5 { leaf("c5") }
+            .component6 { leaf("c6") }
             .build()
 
         try a.construct()
@@ -213,7 +219,8 @@ final class AggregateVMTests: XCTestCase {
 
         XCTAssertThrowsError(try aggregate.construct()) { error in
             guard let ownershipError = error as? ContainerOwnershipError,
-                  case .inconsistentParent = ownershipError else {
+                case .inconsistentParent = ownershipError
+            else {
                 return XCTFail("expected inconsistentParent, got \(error)")
             }
         }
@@ -243,7 +250,7 @@ final class AggregateVMTests: XCTestCase {
     }
 
     /// AGG-007 — a current slot that already has a parent is refused without disposal.
-    func testReconstructRejectsCurrentSlotWithoutDisposingIt() throws {
+    func testAgg007ReconstructRejectsCurrentSlotWithoutDisposingIt() throws {
         let child = leaf("child")
         let aggregate = try AggregateVM1<ComponentVM>.builder()
             .name("aggregate").withNullServices().component1 { child }.build()
@@ -251,7 +258,8 @@ final class AggregateVMTests: XCTestCase {
 
         XCTAssertThrowsError(try aggregate.reconstruct()) { error in
             guard let ownershipError = error as? ContainerOwnershipError,
-                  case .inconsistentParent = ownershipError else {
+                case .inconsistentParent = ownershipError
+            else {
                 return XCTFail("expected inconsistentParent, got \(error)")
             }
         }
@@ -267,14 +275,17 @@ final class AggregateVMTests: XCTestCase {
             .name("inner").model("").withNullServices().build()
         let first = ForwardingComponentVM(inner)
         let second = ForwardingComponentVM(inner)
-        let aggregate = try AggregateVM2<ForwardingComponentVM<String>, ForwardingComponentVM<String>>
-            .builder()
-            .name("aggregate").withNullServices()
-            .component1 { first }.component2 { second }.build()
+        let aggregate = try AggregateVM2<
+            ForwardingComponentVM<String>, ForwardingComponentVM<String>
+        >
+        .builder()
+        .name("aggregate").withNullServices()
+        .component1 { first }.component2 { second }.build()
 
         XCTAssertThrowsError(try aggregate.construct()) { error in
             guard let ownershipError = error as? ContainerOwnershipError,
-                  case .duplicate = ownershipError else {
+                case .duplicate = ownershipError
+            else {
                 return XCTFail("expected duplicate, got \(error)")
             }
         }
@@ -297,7 +308,8 @@ final class AggregateVMTests: XCTestCase {
 
         XCTAssertThrowsError(try aggregate.construct()) { error in
             guard let ownershipError = error as? ContainerOwnershipError,
-                  case .inconsistentParent = ownershipError else {
+                case .inconsistentParent = ownershipError
+            else {
                 return XCTFail("expected inconsistentParent, got \(error)")
             }
         }

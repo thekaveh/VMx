@@ -15,6 +15,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 private final class Locked<Value>: @unchecked Sendable {
@@ -102,7 +103,9 @@ final class ComponentVMLifecycleHandOffTests: XCTestCase {
         let trigger = NSObject()
         let deadline = DispatchTime.now() + hangGuard
 
-        let drainer = Locked<UInt64>(0), first = Locked<UInt64>(0), second = Locked<UInt64>(0)
+        let drainer = Locked<UInt64>(0)
+        let first = Locked<UInt64>(0)
+        let second = Locked<UInt64>(0)
         let drainerHeld = DispatchSemaphore(value: 0)
         let firstWaiting = DispatchSemaphore(value: 0)
         let secondWaiting = DispatchSemaphore(value: 0)
@@ -125,7 +128,12 @@ final class ComponentVMLifecycleHandOffTests: XCTestCase {
             .sink { _ in
                 guard ThreadWaitGraph.currentThread == drainer.value else { return }
                 var shouldHold = false
-                held.mutate { if !$0 { $0 = true; shouldHold = true } }
+                held.mutate {
+                    if !$0 {
+                        $0 = true
+                        shouldHold = true
+                    }
+                }
                 guard shouldHold else { return }
                 drainerHeld.signal()
                 _ = secondWaiting.wait(timeout: deadline)
@@ -153,9 +161,10 @@ final class ComponentVMLifecycleHandOffTests: XCTestCase {
         XCTAssertEqual(firstWaiting.wait(timeout: deadline), .success, "W1 never queued")
         Thread.detachNewThread {
             second.value = ThreadWaitGraph.currentThread
-            hub.send(PropertyChangedMessage(
-                sender: trigger, senderName: "trigger", propertyName: "trigger"
-            ))
+            hub.send(
+                PropertyChangedMessage(
+                    sender: trigger, senderName: "trigger", propertyName: "trigger"
+                ))
             secondDone.signal()
         }
         // Steps 4-6 run once W2 waits, which releases D.
@@ -193,7 +202,9 @@ final class ComponentVMLifecycleHandOffTests: XCTestCase {
         let deadline = DispatchTime.now() + hangGuard
         let marker = NSObject()
 
-        let drainer = Locked<UInt64>(0), first = Locked<UInt64>(0), second = Locked<UInt64>(0)
+        let drainer = Locked<UInt64>(0)
+        let first = Locked<UInt64>(0)
+        let second = Locked<UInt64>(0)
         let drainerHeld = DispatchSemaphore(value: 0)
         let firstWaiting = DispatchSemaphore(value: 0)
         let secondWaiting = DispatchSemaphore(value: 0)
@@ -242,9 +253,10 @@ final class ComponentVMLifecycleHandOffTests: XCTestCase {
             secondDone.signal()
         }
         XCTAssertEqual(secondWaiting.wait(timeout: deadline), .success, "W2 never queued")
-        XCTAssertTrue(ThreadWaitGraph.shared.beginWait(
-            caller: first.value, owner: second.value, resource: ObjectIdentifier(marker)
-        ))
+        XCTAssertTrue(
+            ThreadWaitGraph.shared.beginWait(
+                caller: first.value, owner: second.value, resource: ObjectIdentifier(marker)
+            ))
         defer { ThreadWaitGraph.shared.endWait(caller: first.value) }
         graphPrimed.signal()
 
@@ -275,16 +287,22 @@ final class ComponentVMLifecycleHandOffTests: XCTestCase {
         let onA = ObjectIdentifier(resources.0)
         let onB = ObjectIdentifier(resources.1)
         let onC = ObjectIdentifier(resources.2)
-        let a: UInt64 = 1, b: UInt64 = 2, c: UInt64 = 3
+        let a: UInt64 = 1
+        let b: UInt64 = 2
+        let c: UInt64 = 3
 
         XCTAssertTrue(graph.beginWait(caller: a, owner: b, resource: onA))
         XCTAssertTrue(graph.beginWait(caller: c, owner: b, resource: onC))
         XCTAssertTrue(graph.redirectWait(caller: a, resource: onA, to: c), "a -> c closes no cycle")
-        XCTAssertFalse(graph.beginWait(caller: c, owner: a, resource: onC), "the moved edge is live")
-        XCTAssertFalse(graph.redirectWait(caller: c, resource: onC, to: a), "c -> a closes a -> c -> a")
-        XCTAssertTrue(graph.beginWait(caller: b, owner: c, resource: onB), "the refused edge is gone")
+        XCTAssertFalse(
+            graph.beginWait(caller: c, owner: a, resource: onC), "the moved edge is live")
+        XCTAssertFalse(
+            graph.redirectWait(caller: c, resource: onC, to: a), "c -> a closes a -> c -> a")
+        XCTAssertTrue(
+            graph.beginWait(caller: b, owner: c, resource: onB), "the refused edge is gone")
         XCTAssertTrue(graph.redirectWait(caller: c, resource: onA, to: a), "c has no edge on onA")
-        XCTAssertTrue(graph.beginWait(caller: a, owner: c, resource: onA), "nothing was recorded for c")
+        XCTAssertTrue(
+            graph.beginWait(caller: a, owner: c, resource: onA), "nothing was recorded for c")
         withExtendedLifetime(resources) {}
     }
 }

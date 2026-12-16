@@ -2,6 +2,7 @@
 // FilteredCompositeVMTests.swift — COMP-028..037, COMP-059..065.
 //
 import XCTest
+
 @testable import VMx
 
 final class FilteredCompositeVMTests: XCTestCase {
@@ -23,7 +24,7 @@ final class FilteredCompositeVMTests: XCTestCase {
     ///
     /// The source includes an excluded item ("bee") between accepted ones so
     /// the test proves both filtering and source-order preservation.
-    func testCOMP028FilteredVisibleProjection() throws {
+    func testComp028FilteredVisibleProjection() throws {
         let src = try source("alpha", "bee", "gamma")
         let sut = FilteredCompositeVM(src) { $0.name.contains("a") }
         XCTAssertEqual(sut.visible.map(\.name), ["alpha", "gamma"])
@@ -32,13 +33,13 @@ final class FilteredCompositeVMTests: XCTestCase {
     }
 
     /// COMP-029 — visible count.
-    func testCOMP029VisibleCount() throws {
+    func testComp029VisibleCount() throws {
         let sut = try FilteredCompositeVM(source("alpha", "bee")) { $0.name.contains("a") }
         XCTAssertEqual(sut.visibleCount, 1)
     }
 
     /// COMP-030 — current maps to visible domain.
-    func testCOMP030CurrentMapsToVisibleDomain() throws {
+    func testComp030CurrentMapsToVisibleDomain() throws {
         // A non-first visible item whose visible index (1) differs from its
         // source index (2) — the mapping cannot pass by index coincidence.
         let src = try source("alpha", "bee", "gamma")
@@ -48,14 +49,14 @@ final class FilteredCompositeVMTests: XCTestCase {
     }
 
     /// COMP-031 — predicate change recomputes projection.
-    func testCOMP031PredicateChangeRecomputesProjection() throws {
+    func testComp031PredicateChangeRecomputesProjection() throws {
         let sut = try FilteredCompositeVM(source("alpha", "bee")) { $0.name.contains("a") }
         sut.setPredicate { $0.name.contains("e") }
         XCTAssertEqual(sut.visible.map(\.name), ["bee"])
     }
 
     /// COMP-032 — source mutation reconciles projection.
-    func testCOMP032SourceMutationReconcilesProjection() throws {
+    func testComp032SourceMutationReconcilesProjection() throws {
         let src = try source("alpha")
         let sut = FilteredCompositeVM(src) { $0.name.contains("z") }
         src.add(try child("zulu"))
@@ -63,7 +64,7 @@ final class FilteredCompositeVMTests: XCTestCase {
     }
 
     /// COMP-033 — cursor policies.
-    func testCOMP033CursorPolicies() throws {
+    func testComp033CursorPolicies() throws {
         let src = try source("alpha", "bee")
         let snap = FilteredCompositeVM(src) { _ in true }
         snap.current = src.at(1)
@@ -77,7 +78,7 @@ final class FilteredCompositeVMTests: XCTestCase {
     }
 
     /// COMP-034 — visible navigation.
-    func testCOMP034VisibleNavigation() throws {
+    func testComp034VisibleNavigation() throws {
         let src = try source("alpha", "bee", "gamma", "delta")
         let sut = FilteredCompositeVM(src) { $0.name.contains("a") }
         sut.current = sut.visible[0]
@@ -94,7 +95,7 @@ final class FilteredCompositeVMTests: XCTestCase {
     }
 
     /// COMP-035 — dispose stops source subscription.
-    func testCOMP035DisposeStopsSourceSubscription() throws {
+    func testComp035DisposeStopsSourceSubscription() throws {
         let src = try source("alpha")
         let sut = FilteredCompositeVM(src) { _ in true }
         sut.dispose()
@@ -103,7 +104,7 @@ final class FilteredCompositeVMTests: XCTestCase {
     }
 
     /// COMP-035 — a disposed projection ignores its mutators.
-    func testCOMP035DisposedProjectionIgnoresItsMutators() throws {
+    func testComp035DisposedProjectionIgnoresItsMutators() throws {
         let src = try source("alpha", "bee", "cat")
         let sut = FilteredCompositeVM(src) { _ in true }
         sut.setCurrent(sut.visible[0])
@@ -127,7 +128,7 @@ final class FilteredCompositeVMTests: XCTestCase {
     }
 
     /// COMP-036 — scored filter sorts by score with stable ties.
-    func testCOMP036ScoredFilterSortsByScoreWithStableTies() throws {
+    func testComp036ScoredFilterSortsByScoreWithStableTies() throws {
         // Distinct scores test descending order; "c1"/"c2" tie to test stable
         // source order; "bee" has a nil score and is excluded.
         let scores: [String: Double] = ["low": 1, "c1": 2, "high": 3, "c2": 2]
@@ -138,7 +139,7 @@ final class FilteredCompositeVMTests: XCTestCase {
     }
 
     /// COMP-037 — scored filter recomputes order when scores change.
-    func testCOMP037ScoredFilterRecomputesOrderWhenScoresChange() throws {
+    func testComp037ScoredFilterRecomputesOrderWhenScoresChange() throws {
         var weights: [String: Double] = ["alpha": 1, "bee": 2]
         let sut = try ScoredFilteredCompositeVM(source("alpha", "bee")) { weights[$0.name] }
         XCTAssertEqual(sut.visible.map(\.name), ["bee", "alpha"])
@@ -148,7 +149,7 @@ final class FilteredCompositeVMTests: XCTestCase {
     }
 
     /// COMP-059 — a comparer orders Visible with stable ties.
-    func testCOMP059ComparerOrdersVisibleWithStableTies() throws {
+    func testComp059ComparerOrdersVisibleWithStableTies() throws {
         // Both "b" items compare equal, so they keep their source order.
         let src = try source("b", "a", "b", "c")
         let firstB = src.at(0)
@@ -173,7 +174,7 @@ final class FilteredCompositeVMTests: XCTestCase {
     /// COMP-059 — setting or clearing the comparer is one recompute that keeps
     /// Current, publishes one reset and fires one change. After dispose it
     /// changes nothing.
-    func testCOMP059SetAndClearOrderRecomputeOnceAndKeepCurrent() throws {
+    func testComp059SetAndClearOrderRecomputeOnceAndKeepCurrent() throws {
         let src = try source("b", "a", "b", "c")
         let sut = FilteredCompositeVM(src) { _ in true }
         sut.setCurrent(src.at(2))
@@ -204,7 +205,7 @@ final class FilteredCompositeVMTests: XCTestCase {
     }
 
     /// COMP-060 — a comparer breaks score ties on a scored view.
-    func testCOMP060ComparerBreaksScoreTiesOnScoredView() throws {
+    func testComp060ComparerBreaksScoreTiesOnScoredView() throws {
         // "c" and "a" tie at score 2; "d" and "b" tie at score 1. Source order
         // is d, c, a, b.
         let scores: [String: Double] = ["d": 1, "c": 2, "a": 2, "b": 1]
@@ -219,7 +220,7 @@ final class FilteredCompositeVMTests: XCTestCase {
 
     /// COMP-061 — refresh reruns the predicate, reconciles Current by the
     /// cursor policy and fires Changed once. A disposed view changes nothing.
-    func testCOMP061RefreshRerunsPredicateAndPublishesOnce() throws {
+    func testComp061RefreshRerunsPredicateAndPublishesOnce() throws {
         // The predicate reads `term`, which is outside the source, so changing
         // it mutates nothing the view observes until refresh() runs.
         var term = "a"
@@ -249,7 +250,7 @@ final class FilteredCompositeVMTests: XCTestCase {
 
     /// COMP-062 — a visible move with no current item starts at the first item.
     /// On an empty projection each move leaves Current null.
-    func testCOMP062VisibleMoveWithoutCurrentStartsAtFirstItem() throws {
+    func testComp062VisibleMoveWithoutCurrentStartsAtFirstItem() throws {
         let src = try source("alpha", "bee", "gamma")
         let next = FilteredCompositeVM(src, cursorPolicy: .clear) { _ in true }
         XCTAssertNil(next.current)
@@ -274,7 +275,7 @@ final class FilteredCompositeVMTests: XCTestCase {
 
     /// COMP-063 — first and last visible moves select the first and last
     /// visible item from any current item, in the order of `visible`.
-    func testCOMP063FirstAndLastVisibleMoves() throws {
+    func testComp063FirstAndLastVisibleMoves() throws {
         // Visible items are alpha, gamma and delta. gamma is visible index 1
         // and source index 2, so the moves cannot pass by index coincidence.
         let src = try source("alpha", "bee", "gamma", "delta")
@@ -299,7 +300,7 @@ final class FilteredCompositeVMTests: XCTestCase {
     /// previous on the first leave Current unchanged. With wrap, they select
     /// the first and the last. With one visible item that is current, both
     /// moves change nothing with wrap. Setting wrap never moves Current.
-    func testCOMP064WrapAtTheEnds() throws {
+    func testComp064WrapAtTheEnds() throws {
         let src = try source("alpha", "bee", "gamma")
         let sut = FilteredCompositeVM(src) { _ in true }
         XCTAssertFalse(sut.wrap, "wrap defaults to false")
@@ -326,12 +327,13 @@ final class FilteredCompositeVMTests: XCTestCase {
         single.moveToNextVisible()
         XCTAssertTrue(single.current === single.visible[0])
         single.moveToPreviousVisible()
-        XCTAssertTrue(single.current === single.visible[0], "one visible item: previous changes nothing")
+        XCTAssertTrue(
+            single.current === single.visible[0], "one visible item: previous changes nothing")
     }
 
     /// COMP-065 — a move fires Changed once per effective change. A move that
     /// leaves Current where it is, and setting Wrap, fire nothing.
-    func testCOMP065MoveFiresChangedOncePerEffectiveChange() throws {
+    func testComp065MoveFiresChangedOncePerEffectiveChange() throws {
         let src = try source("alpha", "bee", "gamma")
         let sut = FilteredCompositeVM(src) { _ in true }
         sut.setCurrent(src.at(0))

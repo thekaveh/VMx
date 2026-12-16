@@ -9,13 +9,13 @@
 // and the members it uses are public.
 //
 import Combine
-import XCTest
 import VMx
+import XCTest
 
 final class ReadOnlyListConstructionTests: XCTestCase {
 
     /// COL-093 — a consumer wraps its own list in a read-only facade
-    func testCOL093ConsumerWrapsItsOwnList() {
+    func testCol093ConsumerWrapsItsOwnList() {
         let list = ObservableList<String>()
         list.append("a")
         let view = ReadOnlyObservableList(list)

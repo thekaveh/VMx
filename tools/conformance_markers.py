@@ -202,16 +202,28 @@ def typescript_marker_ids(text: str) -> set[str]:
     return ids
 
 
-def swift_marker_attaches_to_test(lines: list[str], marker_index: int) -> bool:
-    """Return True when a Swift marker is part of a test function doc block."""
+def swift_attached_test_name(lines: list[str], marker_index: int) -> str | None:
+    """Return the name of the test function a Swift marker attaches to, or None.
+
+    A marker attaches when only comment or attribute lines lie between it and a
+    ``func test...`` declaration.
+    """
     for line in lines[marker_index + 1 :]:
         stripped = line.strip()
         if stripped.startswith("func test"):
-            return True
+            # `\w*` (not `\w+`) so a bare `func test()` still yields a name.
+            match = re.match(r"func (test\w*)", stripped)
+            assert match is not None  # startswith("func test") guarantees a match
+            return match.group(1)
         if stripped.startswith("//") or stripped.startswith("@"):
             continue
-        return False
-    return False
+        return None
+    return None
+
+
+def swift_marker_attaches_to_test(lines: list[str], marker_index: int) -> bool:
+    """Return True when a Swift marker is part of a test function doc block."""
+    return swift_attached_test_name(lines, marker_index) is not None
 
 
 def mask_rust_non_code(text: str) -> str:

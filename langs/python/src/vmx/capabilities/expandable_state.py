@@ -115,6 +115,20 @@ class ExpandableState(IExpandable, ICollapsible, IExpansionTogglable):
         else:
             self.expand()
 
+    def set_expanded(self, expanded: bool) -> None:
+        """Sets the expansion to ``expanded``: true runs :meth:`expand`, false
+        runs :meth:`collapse`.
+
+        A call with the current value changes nothing: it emits no
+        ``is_expanded_changed`` value and no command ``can_execute_changed``.
+        After :meth:`dispose` the call does nothing. ``is_expanded`` stays
+        read-only; this method is not a property setter.
+        """
+        if expanded:
+            self.expand()
+        else:
+            self.collapse()
+
     def dispose(self) -> None:
         """Dispose the commands that were read, then complete and dispose the
         change observable. Idempotent."""

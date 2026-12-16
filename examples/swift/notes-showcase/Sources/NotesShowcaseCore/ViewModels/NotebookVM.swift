@@ -1,3 +1,4 @@
+import Combine
 //
 // NotebookVM — leaf view-model for a notebook tree node.
 //
@@ -14,7 +15,6 @@
 // `dispatcher`, and `_notifyPropertyChanged` are `public` on the base class.
 //
 import Foundation
-import Combine
 import VMx
 
 /// Leaf view-model for a notebook tree node.
@@ -23,8 +23,9 @@ import VMx
 /// guarded setter), an owner-supplied `childrenGetter`, and delegates
 /// expansion state to the library's `ExpandableState` helper.
 public final class NotebookVM: ComponentVMBase,
-                                Selectable, Deselectable,
-                                Expandable, Collapsible, ExpansionTogglable {
+    Selectable, Deselectable,
+    Expandable, Collapsible, ExpansionTogglable
+{
     // `Reconstructable` is satisfied automatically via
     // `extension ComponentVMBase: Constructable, Destructable, Reconstructable {}`.
 
@@ -154,17 +155,23 @@ public final class NotebookVM: ComponentVMBase,
 
         /// Sets the required VM name.
         public func name(_ value: String) -> NotebookVMBuilder {
-            var copy = self; copy._name = value; return copy
+            var copy = self
+            copy._name = value
+            return copy
         }
 
         /// Sets the optional hint.
         public func hint(_ value: String) -> NotebookVMBuilder {
-            var copy = self; copy._hint = value; return copy
+            var copy = self
+            copy._hint = value
+            return copy
         }
 
         /// Sets the required notebook model.
         public func model(_ value: NotebookModel) -> NotebookVMBuilder {
-            var copy = self; copy._model = value; return copy
+            var copy = self
+            copy._model = value
+            return copy
         }
 
         /// Sets the required services (hub + dispatcher).
@@ -177,14 +184,20 @@ public final class NotebookVM: ComponentVMBase,
 
         /// Sets the optional initial expansion state (default `false`).
         public func initiallyExpanded(_ value: Bool = true) -> NotebookVMBuilder {
-            var copy = self; copy._initiallyExpanded = value; return copy
+            var copy = self
+            copy._initiallyExpanded = value
+            return copy
         }
 
         /// Sets the optional children-getter callback. The owning
         /// `NotebooksRootVM` wires this so each notebook can resolve its
         /// children from the flat collection.
-        public func childrenGetter(_ getter: @escaping (NotebookVM) -> [NotebookVM]) -> NotebookVMBuilder {
-            var copy = self; copy._childrenGetter = getter; return copy
+        public func childrenGetter(_ getter: @escaping (NotebookVM) -> [NotebookVM])
+            -> NotebookVMBuilder
+        {
+            var copy = self
+            copy._childrenGetter = getter
+            return copy
         }
 
         /// Validates required fields and constructs a `NotebookVM`.

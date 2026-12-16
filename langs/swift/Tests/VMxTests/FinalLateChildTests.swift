@@ -1,3 +1,5 @@
+import Combine
+import Foundation
 //
 // Final late-child tests (spec/06 §5.1, spec/02 §6).
 //
@@ -15,8 +17,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
-import Foundation
+
 @testable import VMx
 
 final class FinalLateChildTests: XCTestCase {
@@ -140,7 +141,8 @@ final class FinalLateChildTests: XCTestCase {
             group.lateChildProbeForTesting = { child, stage in
                 // Every empty late pull fires the probe; only the first adds.
                 guard stage == .lastScanDone, child === group,
-                      added.value == nil else { return }
+                    added.value == nil
+                else { return }
                 pullRuns.value += 1
                 addLate()
             }
@@ -188,7 +190,8 @@ final class FinalLateChildTests: XCTestCase {
             "\(label): the root publishes .constructed once, after the late child"
         )
         XCTAssertEqual(scenario.lateRuns.value, 1, "\(label): the late hook runs once")
-        XCTAssertEqual(scenario.pullRuns.value, 1, "\(label): the selector (or the adding probe) runs once")
+        XCTAssertEqual(
+            scenario.pullRuns.value, 1, "\(label): the selector (or the adding probe) runs once")
         XCTAssertEqual(scenario.dispatcher.pendingBackground, 0, label)
     }
 

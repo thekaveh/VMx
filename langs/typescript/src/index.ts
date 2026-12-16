@@ -300,7 +300,9 @@ export { NullLocalizer } from "./localization/nullLocalizer.js";
 
 // Capabilities (spec v2.0)
 export {
+  asCapability,
   CAPABILITIES,
+  type CapabilityMap,
   type CapabilityName,
   declareCapabilities,
   hasCapability,

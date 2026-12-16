@@ -285,7 +285,8 @@ def _commonmark_autolink_target(fragment: str) -> str | None:
         or children[0].markup != "autolink"
     ):
         return None
-    return children[0].attrGet("href")
+    href = children[0].attrGet("href")
+    return href if isinstance(href, str) else None
 
 
 def _markdown_code_and_comment_mask(markdown: str) -> list[bool]:

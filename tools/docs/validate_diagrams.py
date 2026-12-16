@@ -85,7 +85,7 @@ def validate_all_site_diagram_links(root: Path, asset_names: set[str]) -> list[s
 
 
 def canonical_diagram_references(root: Path, asset_names: set[str]) -> dict[str, set[str]]:
-    references = {name: set() for name in asset_names}
+    references: dict[str, set[str]] = {name: set() for name in asset_names}
     content_root = root / "docs/content"
     if not content_root.exists():
         return references

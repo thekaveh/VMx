@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from tests.liveness import join_thread
+from tests.schedulers import QueueScheduler
 from vmx import ComponentVM, ForwardingComponentVM
 from vmx.components.builders import ComponentVMBuilder
 from vmx.composites.builders import CompositeVMBuilder
@@ -24,20 +25,6 @@ from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
 
 S = ConstructionStatus
-
-
-class _Queue:
-    """A scheduler that runs nothing until the test drains it."""
-
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        self.actions.append(action)
-
-    def drain(self) -> None:
-        while self.actions:
-            self.actions.pop(0)(self, None)
 
 
 def _composite(
@@ -73,8 +60,8 @@ class _PanelVM(ComponentVM):
 
 
 def test_helper_stops_waiting_for_a_background_member_that_is_disposed() -> None:
-    fg, bg = _Queue(), _Queue()
-    dispatcher = RxDispatcher(fg, bg)  # type: ignore[arg-type]
+    fg, bg = QueueScheduler(), QueueScheduler()
+    dispatcher = RxDispatcher(fg, bg)
     hub: MessageHub = MessageHub()
     slow = ComponentVM(name="slow", hub=hub, dispatcher=dispatcher, background=True)
     fast = ComponentVM(name="fast", hub=hub, dispatcher=dispatcher)
@@ -84,8 +71,8 @@ def test_helper_stops_waiting_for_a_background_member_that_is_disposed() -> None
     assert (panel.status, slow.status) == (S.CONSTRUCTING, S.CONSTRUCTING)
 
     slow.dispose()
-    bg.drain()
-    fg.drain()
+    bg.run_all()
+    fg.run_all()
 
     assert panel.status is S.CONSTRUCTED
     assert fast.status is S.CONSTRUCTED
@@ -93,8 +80,8 @@ def test_helper_stops_waiting_for_a_background_member_that_is_disposed() -> None
 
 
 def test_composite_walk_stops_waiting_for_a_background_child_that_is_disposed() -> None:
-    fg, bg = _Queue(), _Queue()
-    dispatcher = RxDispatcher(fg, bg)  # type: ignore[arg-type]
+    fg, bg = QueueScheduler(), QueueScheduler()
+    dispatcher = RxDispatcher(fg, bg)
     hub: MessageHub = MessageHub()
     slow = ComponentVM(name="slow", hub=hub, dispatcher=dispatcher, background=True)
     fast = ComponentVM(name="fast", hub=hub, dispatcher=dispatcher)
@@ -104,8 +91,8 @@ def test_composite_walk_stops_waiting_for_a_background_child_that_is_disposed() 
     assert (p.status, slow.status) == (S.CONSTRUCTING, S.CONSTRUCTING)
 
     slow.dispose()
-    bg.drain()
-    fg.drain()
+    bg.run_all()
+    fg.run_all()
 
     assert p.status is S.CONSTRUCTED
     assert fast.status is S.CONSTRUCTED
@@ -151,20 +138,20 @@ def test_selection_from_another_thread_during_the_destruct_walk_changes_nothing(
 
 
 def test_async_selection_delivered_while_destructing_is_dropped() -> None:
-    fg = _Queue()
-    dispatcher = RxDispatcher(fg, fg)  # type: ignore[arg-type]
+    fg = QueueScheduler()
+    dispatcher = RxDispatcher(fg, fg)
     hub: MessageHub = MessageHub()
-    a = ComponentVMBuilder().name("a").services(hub, dispatcher).on_destruct(fg.drain).build()
+    a = ComponentVMBuilder().name("a").services(hub, dispatcher).on_destruct(fg.run_all).build()
     b = ComponentVMBuilder().name("b").services(hub, dispatcher).build()
     p = _composite(hub, dispatcher, [a, b], async_selection=True)
     p.construct()
-    fg.drain()
+    fg.run_all()
     assert p.status is S.CONSTRUCTED
 
     p.current = b
     assert len(fg.actions) == 1
     p.destruct()
-    fg.drain()
+    fg.run_all()
 
     assert p.status is S.DESTRUCTED
     assert p.current is None

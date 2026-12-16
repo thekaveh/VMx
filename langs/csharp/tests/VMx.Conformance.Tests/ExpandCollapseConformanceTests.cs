@@ -8,7 +8,7 @@ using Xunit;
 namespace VMx.Conformance.Tests;
 
 /// <summary>
-/// Conformance tests for expand / collapse, EXP-001..008.
+/// Conformance tests for expand / collapse, EXP-001..010.
 /// See spec/05-component-vm.md, spec/13-tree-utilities.md, ADR-0015, ADR-0159.
 /// </summary>
 public class ExpandCollapseConformanceTests
@@ -204,6 +204,45 @@ public class ExpandCollapseConformanceTests
         state.IsExpanded.Should().BeFalse();
         signals.Should().Be(2);
         late.Should().Equal(true, false);
+    }
+
+    // ── EXP-010 ─────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// EXP-010: SetExpanded sets the expansion to a given value. A call with the
+    /// current value emits nothing and re-evaluates no command; a call after dispose does nothing.
+    /// </summary>
+    [Fact, Trait("Conformance", "EXP-010")]
+    public void EXP_010_SetExpanded_Sets_The_Value_And_Ignores_No_Op_And_Disposed_Calls()
+    {
+        var state = new ExpandableState();
+        var observed = new List<bool>();
+        using var sub = state.IsExpandedChanged.Subscribe(observed.Add);
+        var signals = 0;
+        state.ExpandCommand.CanExecuteChanged += (_, _) => signals++;
+
+        state.SetExpanded(true);
+        state.IsExpanded.Should().BeTrue();
+        observed.Should().Equal(true);
+        signals.Should().Be(1);
+
+        state.SetExpanded(true); // no-op: the current value
+        observed.Should().Equal(true);
+        signals.Should().Be(1);
+
+        state.SetExpanded(false);
+        state.IsExpanded.Should().BeFalse();
+        observed.Should().Equal(true, false);
+        signals.Should().Be(2);
+
+        state.SetExpanded(false); // no-op: the current value
+        observed.Should().Equal(true, false);
+        signals.Should().Be(2);
+
+        state.Dispose();
+        state.SetExpanded(true);
+        state.IsExpanded.Should().BeFalse();
+        observed.Should().Equal(true, false);
     }
 
     private sealed class FakeLeaf(string name) : FakeVm

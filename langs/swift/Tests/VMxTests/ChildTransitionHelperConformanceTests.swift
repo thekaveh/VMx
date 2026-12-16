@@ -1,3 +1,5 @@
+import Combine
+import VMx
 //
 // Child-transition helper and member-disposal conformance tests
 // (spec/02-lifecycle.md §6.1 and §7.1, ADR-0162).
@@ -11,8 +13,6 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
-import VMx
 
 /// Records each `ConstructionStatusChangedMessage` as `"name:status"`, and the
 /// other events a test appends, in order.
@@ -221,7 +221,9 @@ final class ChildTransitionHelperConformanceTests: XCTestCase {
     /// passes, one at a time, and the parent publishes Destructed after the
     /// last one.
     func testLife019HelperDestructsInCallerOrder() throws {
-        let a = child("a"), b = child("b"), c = child("c")
+        let a = child("a")
+        let b = child("b")
+        let c = child("c")
         let parent = HelperPanelVM(hub: hub, dispatcher: dispatcher)
         parent.constructChildren = [a, b, c]
         parent.destructChildren = [c, b, a]
@@ -231,13 +233,15 @@ final class ChildTransitionHelperConformanceTests: XCTestCase {
 
         try parent.destruct()
 
-        XCTAssertEqual(log.entries, [
-            "parent:destructing",
-            "c:destructing", "c:destructed",
-            "b:destructing", "b:destructed",
-            "a:destructing", "a:destructed",
-            "parent:destructed",
-        ])
+        XCTAssertEqual(
+            log.entries,
+            [
+                "parent:destructing",
+                "c:destructing", "c:destructed",
+                "b:destructing", "b:destructed",
+                "a:destructing", "a:destructed",
+                "parent:destructed",
+            ])
     }
 
     /// LIFE-020 — the helper joins a child that is already in transit: no

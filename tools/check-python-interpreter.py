@@ -5,7 +5,14 @@ import argparse
 import os
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
+
+
+def version_tag() -> str:
+    """major.minor of this interpreter, plus "t" on a free-threaded build."""
+    suffix = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") == 1 else ""
+    return f"{sys.version_info.major}.{sys.version_info.minor}{suffix}"
 
 
 def normalized(path: str) -> str:
@@ -42,7 +49,7 @@ def main() -> int:
     args = parser.parse_args()
     if args.expected_executable is None:
         args.expected_executable = captured_executable(args.venv)
-    actual = f"{sys.version_info.major}.{sys.version_info.minor}"
+    actual = version_tag()
     print(
         f"Python identity: requested={args.expected_version} actual={actual} "
         f"sys.executable={sys.executable} sys.prefix={sys.prefix}",

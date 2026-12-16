@@ -15,6 +15,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
+
 @testable import VMx
 
 // ── Concrete CRTP node + model used across the suite ────────────────────────
@@ -36,7 +37,7 @@ final class HierarchicalIdentityTests: XCTestCase {
             model: MyModel(value: "m"),
             childrenFactory: { _ in [] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: name
         )
     }
@@ -46,7 +47,7 @@ final class HierarchicalIdentityTests: XCTestCase {
             model: MyModel(value: "m"),
             childrenFactory: { _ in children },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 
@@ -67,7 +68,7 @@ final class HierarchicalIdentityTests: XCTestCase {
         let child = leafNode(hub)
         let root = parentNode([child], hub)
 
-        _ = root.children // force materialization (seeds child.parent)
+        _ = root.children  // force materialization (seeds child.parent)
 
         XCTAssertNil(root.parent)
         XCTAssertTrue(child.parent === root)
@@ -120,7 +121,7 @@ final class HierarchicalIdentityTests: XCTestCase {
         // 3. After the grandchild is reparented under a new root, the next read
         // of path returns the updated sequence [newRoot, grandchild].
         let newRoot = leafNode(hub, name: "new-root")
-        newRoot.addChild(grandchild) // grandchild gains a new parent; path cache invalidated
+        newRoot.addChild(grandchild)  // grandchild gains a new parent; path cache invalidated
         let newPath = grandchild.path
         XCTAssertEqual(newPath.count, 2)
         XCTAssertTrue(newPath[0] === newRoot)

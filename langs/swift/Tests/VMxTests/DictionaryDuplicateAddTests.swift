@@ -10,6 +10,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class DictionaryDuplicateAddTests: XCTestCase {
@@ -22,7 +23,7 @@ final class DictionaryDuplicateAddTests: XCTestCase {
     }
 
     /// COL-071 — a duplicate `add` throws `duplicateKey` and changes nothing.
-    func testCOL071DuplicateAddThrowsDuplicateKeyAndChangesNothing() throws {
+    func testCol071DuplicateAddThrowsDuplicateKeyAndChangesNothing() throws {
         let hub = MessageHub()
         let dictionary = ObservableDictionary<String, Int, String>(hub: hub)
         try dictionary.add("a", 1, "one")
@@ -42,7 +43,8 @@ final class DictionaryDuplicateAddTests: XCTestCase {
 
         XCTAssertThrowsError(try dictionary.add("a", 1, "uno")) { error in
             guard let typed = error as? ObservableDictionaryError,
-                  case .duplicateKey(key1: "a", key2: "1") = typed else {
+                case .duplicateKey(key1: "a", key2: "1") = typed
+            else {
                 return XCTFail("expected duplicateKey, got \(error)")
             }
         }

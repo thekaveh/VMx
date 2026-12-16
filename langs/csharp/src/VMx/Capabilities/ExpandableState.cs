@@ -100,6 +100,19 @@ public sealed class ExpandableState : IExpandable, ICollapsible, IExpansionToggl
     }
 
     /// <summary>
+    /// Sets <see cref="IsExpanded"/> to <paramref name="expanded"/>: true has the
+    /// effect of <see cref="Expand"/>, false of <see cref="Collapse"/>. A call with
+    /// the current value changes nothing: no <see cref="IsExpandedChanged"/>
+    /// emission and no command re-evaluation. After <see cref="Dispose"/> the call
+    /// does nothing. This is not a setter: <see cref="IsExpanded"/> stays read-only
+    /// (spec/05-component-vm.md §8, ADR-0339).
+    /// </summary>
+    public void SetExpanded(bool expanded)
+    {
+        if (expanded) Expand(); else Collapse();
+    }
+
+    /// <summary>
     /// Disposes the commands that were read, then completes the
     /// <see cref="IsExpandedChanged"/> observable.
     /// </summary>

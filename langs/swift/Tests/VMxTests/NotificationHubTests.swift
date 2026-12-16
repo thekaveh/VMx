@@ -1,3 +1,4 @@
+import Combine
 //
 // NotificationHubTests.swift — NOTIF-001..008 conformance.
 //
@@ -18,7 +19,7 @@
 //
 import Foundation
 import XCTest
-import Combine
+
 @testable import VMx
 
 // Disambiguate VMx.Notification from Foundation.Notification.
@@ -76,8 +77,9 @@ final class NotificationHubTests: XCTestCase {
         hub.resolve(n, .approve)
         let reaction = await t.value
 
-        XCTAssertEqual(reaction, .approve,
-                       "NOTIF-001: post should return the reaction passed to resolve")
+        XCTAssertEqual(
+            reaction, .approve,
+            "NOTIF-001: post should return the reaction passed to resolve")
     }
 
     // MARK: NOTIF-002
@@ -142,9 +144,10 @@ final class NotificationHubTests: XCTestCase {
     /// NOTIF-004 — NotificationType has exactly {error, notification, confirmation}.
     func testNotif004NotificationTypeCases() {
         let cases = NotificationType.allCases
-        XCTAssertEqual(cases.count, 3,
-                       "NOTIF-004: NotificationType must have exactly 3 cases")
-        XCTAssertTrue(cases.contains(.error),        "NOTIF-004: must include .error")
+        XCTAssertEqual(
+            cases.count, 3,
+            "NOTIF-004: NotificationType must have exactly 3 cases")
+        XCTAssertTrue(cases.contains(.error), "NOTIF-004: must include .error")
         XCTAssertTrue(cases.contains(.notification), "NOTIF-004: must include .notification")
         XCTAssertTrue(cases.contains(.confirmation), "NOTIF-004: must include .confirmation")
     }
@@ -154,11 +157,12 @@ final class NotificationHubTests: XCTestCase {
     /// NOTIF-005 — NotificationReaction has exactly {pending, approve, reject}.
     func testNotif005NotificationReactionCases() {
         let cases = NotificationReaction.allCases
-        XCTAssertEqual(cases.count, 3,
-                       "NOTIF-005: NotificationReaction must have exactly 3 cases")
+        XCTAssertEqual(
+            cases.count, 3,
+            "NOTIF-005: NotificationReaction must have exactly 3 cases")
         XCTAssertTrue(cases.contains(.pending), "NOTIF-005: must include .pending")
         XCTAssertTrue(cases.contains(.approve), "NOTIF-005: must include .approve")
-        XCTAssertTrue(cases.contains(.reject),  "NOTIF-005: must include .reject")
+        XCTAssertTrue(cases.contains(.reject), "NOTIF-005: must include .reject")
     }
 
     // MARK: NOTIF-006
@@ -181,8 +185,9 @@ final class NotificationHubTests: XCTestCase {
         hub.resolve(n, .reject)
         let reaction = await t.value
 
-        XCTAssertEqual(reaction, .reject,
-                       "NOTIF-006: awaitable must carry the .reject reaction value")
+        XCTAssertEqual(
+            reaction, .reject,
+            "NOTIF-006: awaitable must carry the .reject reaction value")
     }
 
     // MARK: NOTIF-007
@@ -213,7 +218,7 @@ final class NotificationHubTests: XCTestCase {
         let rR = await tR.value
 
         XCTAssertEqual(rA, .approve, "NOTIF-007: nA must resolve with .approve")
-        XCTAssertEqual(rR, .reject,  "NOTIF-007: nR must resolve with .reject")
+        XCTAssertEqual(rR, .reject, "NOTIF-007: nR must resolve with .reject")
     }
 
     // MARK: NOTIF-008
@@ -222,7 +227,7 @@ final class NotificationHubTests: XCTestCase {
     func testNotif008ResolveAbsentIsNoOp() async {
         let hub = NotificationHub()
         let posted = Notif(type: .confirmation, message: "real")
-        let orphan = Notif(type: .notification,  message: "stray")
+        let orphan = Notif(type: .notification, message: "stray")
         let recorder = SnapshotRecorder()
         var cancellables = Set<AnyCancellable>()
 
@@ -241,8 +246,9 @@ final class NotificationHubTests: XCTestCase {
         hub.resolve(orphan, .approve)
         let countAfter = recorder.snapshots.count
 
-        XCTAssertEqual(countBefore, countAfter,
-                       "NOTIF-008: resolving an absent notification must not emit a new pending snapshot")
+        XCTAssertEqual(
+            countBefore, countAfter,
+            "NOTIF-008: resolving an absent notification must not emit a new pending snapshot")
         XCTAssertTrue(
             recorder.snapshots.last?.contains(where: { $0 === posted }) == true,
             "NOTIF-008: pending must still contain the originally posted notification"
@@ -289,7 +295,9 @@ final class NotificationHubTests: XCTestCase {
 
     /// Posts `n` in a task and returns once `n` is in the pending snapshot, so its
     /// waiter is registered before any later resolve or dispose.
-    private func postRegistered(_ hub: NotificationHub, _ n: Notif) async -> Task<NotificationReaction, Never> {
+    private func postRegistered(_ hub: NotificationHub, _ n: Notif) async -> Task<
+        NotificationReaction, Never
+    > {
         let registered = expectation(description: "NOTIF-023: \(n.message) is pending")
         registered.assertForOverFulfill = false
         var cancellables = Set<AnyCancellable>()
@@ -319,36 +327,43 @@ final class NotificationHubTests: XCTestCase {
         let n1 = Notif(type: .notification, message: "n1")
         let post1 = await postRegistered(hub, n1)
         hub.resolve(n1, .approve)
-        XCTAssertEqual(s0.snapshots.last?.isEmpty, true,
-                       "NOTIF-023: the first subscriber receives the empty list")
-        XCTAssertEqual(s3.snapshots.last?.isEmpty, true,
-                       "NOTIF-023: the later subscriber receives the empty list")
+        XCTAssertEqual(
+            s0.snapshots.last?.isEmpty, true,
+            "NOTIF-023: the first subscriber receives the empty list")
+        XCTAssertEqual(
+            s3.snapshots.last?.isEmpty, true,
+            "NOTIF-023: the later subscriber receives the empty list")
         let reaction1 = await post1.value
-        XCTAssertEqual(reaction1, .approve,
-                       "NOTIF-023: the Post waiter completes with approve")
+        XCTAssertEqual(
+            reaction1, .approve,
+            "NOTIF-023: the Post waiter completes with approve")
 
         let nC = Notif(type: .confirmation, message: "confirm")
         let postC = await postRegistered(hub, nC)
         let names = NameLog()
-        let confirmation = ConfirmationVM(notification: nC, hub: hub, scheduler: VirtualTimeScheduler())
+        let confirmation = ConfirmationVM(
+            notification: nC, hub: hub, scheduler: VirtualTimeScheduler())
         confirmation.propertyChanged
             .sink { names.names.append($0) }
             .store(in: &cancellables)
         confirmation.approveCommand.execute()
         XCTAssertTrue(confirmation.isResolved)
-        XCTAssertTrue(names.names.contains("isResolved"),
-                      "NOTIF-023: the ConfirmationVM approve raises the IsResolved change")
+        XCTAssertTrue(
+            names.names.contains("isResolved"),
+            "NOTIF-023: the ConfirmationVM approve raises the IsResolved change")
         let reactionC = await postC.value
-        XCTAssertEqual(reactionC, .approve,
-                       "NOTIF-023: the confirmation's waiter completes with approve")
+        XCTAssertEqual(
+            reactionC, .approve,
+            "NOTIF-023: the confirmation's waiter completes with approve")
         confirmation.dispose()
 
         let nOpen = Notif(type: .notification, message: "open")
         let postOpen = await postRegistered(hub, nOpen)
         hub.dispose()
         let reactionOpen = await postOpen.value
-        XCTAssertEqual(reactionOpen, .pending,
-                       "NOTIF-023: hub dispose completes the open waiter with pending")
+        XCTAssertEqual(
+            reactionOpen, .pending,
+            "NOTIF-023: hub dispose completes the open waiter with pending")
         cancellables.removeAll()
     }
 
@@ -362,12 +377,14 @@ final class NotificationHubTests: XCTestCase {
         hub.pending.sink { recorder.append($0) }.store(in: &cancellables)
 
         hub.postWithoutWaiting(n)
-        XCTAssertTrue(recorder.snapshots.last?.contains(where: { $0 === n }) ?? false,
-                      "postWithoutWaiting: n is pending before the call returns")
+        XCTAssertTrue(
+            recorder.snapshots.last?.contains(where: { $0 === n }) ?? false,
+            "postWithoutWaiting: n is pending before the call returns")
 
         hub.resolve(n, .approve)
-        XCTAssertEqual(recorder.snapshots.last?.count, 0,
-                       "resolve removes a notification posted without waiting")
+        XCTAssertEqual(
+            recorder.snapshots.last?.count, 0,
+            "resolve removes a notification posted without waiting")
         cancellables.removeAll()
     }
 
@@ -380,21 +397,24 @@ final class NotificationHubTests: XCTestCase {
 
         hub.postWithoutWaiting(n)
         hub.postWithoutWaiting(n)
-        XCTAssertEqual(recorder.snapshots.last?.count, 1,
-                       "a second post of a pending notification keeps one entry")
+        XCTAssertEqual(
+            recorder.snapshots.last?.count, 1,
+            "a second post of a pending notification keeps one entry")
         cancellables.removeAll()
     }
 
     func testPostWithoutWaitingAfterDisposeEnqueuesNothing() {
         let counter = WithoutWaitingCounter()
-        let hub = NotificationHub(beforeDeliveryDrain: {},
-                                  afterDeliveryEnqueued: { counter.value += 1 })
+        let hub = NotificationHub(
+            beforeDeliveryDrain: {},
+            afterDeliveryEnqueued: { counter.value += 1 })
         hub.dispose()
         let before = counter.value
 
         hub.postWithoutWaiting(Notif(type: .notification, message: "late"))
-        XCTAssertEqual(counter.value, before,
-                       "a call after dispose enqueues nothing")
+        XCTAssertEqual(
+            counter.value, before,
+            "a call after dispose enqueues nothing")
     }
 
     func testNullHubPostWithoutWaitingEmitsNothing() {
@@ -404,8 +424,9 @@ final class NotificationHubTests: XCTestCase {
         hub.pending.sink { recorder.append($0) }.store(in: &cancellables)
 
         hub.postWithoutWaiting(Notif(type: .notification, message: "info"))
-        XCTAssertTrue(recorder.snapshots.allSatisfy { $0.isEmpty },
-                      "the null hub never has pending notifications")
+        XCTAssertTrue(
+            recorder.snapshots.allSatisfy { $0.isEmpty },
+            "the null hub never has pending notifications")
         cancellables.removeAll()
     }
 }

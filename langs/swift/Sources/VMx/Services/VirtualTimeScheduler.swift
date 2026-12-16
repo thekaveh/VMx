@@ -1,3 +1,4 @@
+import Combine
 //
 // VirtualTimeScheduler — deterministic, time-advancing Combine `Scheduler`.
 //
@@ -20,7 +21,6 @@
 // therefore maps 1:1; `milliseconds`/`microseconds`/`nanoseconds` scale down.
 //
 import Foundation
-import Combine
 
 /// A Combine `Scheduler` with a virtual, advance-only clock. Scheduled work is
 /// enqueued keyed by its due virtual instant and run deterministically by
@@ -38,7 +38,8 @@ public final class VirtualTimeScheduler: Combine.Scheduler {
         /// `SignedNumeric` + `Comparable` (Strideable) AND
         /// `SchedulerTimeIntervalConvertible` (Combine `Scheduler`).
         public struct Stride: SchedulerTimeIntervalConvertible,
-                              Comparable, SignedNumeric {
+            Comparable, SignedNumeric
+        {
 
             /// The interval in seconds.
             public var value: Double
@@ -157,9 +158,9 @@ public final class VirtualTimeScheduler: Combine.Scheduler {
     // MARK: - Scheduler conformance
 
     public var now: SchedulerTimeType {
-        lock.lock()
-        defer { lock.unlock() }
-        return SchedulerTimeType(currentSeconds)
+        return lock.withLock {
+            return SchedulerTimeType(currentSeconds)
+        }
     }
 
     public var minimumTolerance: SchedulerTimeType.Stride { SchedulerTimeType.Stride(0) }

@@ -42,6 +42,19 @@ consumer and VMx share one rxjs instance. VMx exposes rxjs types, such as
 `Observable<T>`, in its public API. Install rxjs beside `@thekaveh/vmx`. This
 also satisfies pnpm strict isolation and prevents a second rxjs copy.
 
+### Bundle size
+
+Gzip size (level 9) of each entry point, measured for 3.31.0 with `npm run check:size`,
+with `rxjs` excluded:
+
+| Entry                          | Gzip bytes |
+| ------------------------------ | ---------: |
+| `@thekaveh/vmx`                |     35,990 |
+| `@thekaveh/vmx/notifications`  |      2,000 |
+| `@thekaveh/vmx/conformance`    |      4,788 |
+| `@thekaveh/vmx/testing`        |      7,844 |
+| `@thekaveh/vmx/devtools`       |      3,301 |
+
 ## 3. Quick start
 
 The minimum-viable shape is `imports → services → builder
@@ -160,6 +173,7 @@ Key exports:
 | `AsyncResourceVM<T>`            | Cancellable latest-wins async value state |
 | `ILocalizer` / `NullLocalizer`  | i18n hook + null-default             |
 | 22× capability interfaces       | `vmx/capabilities/*` (re-exported) — opt-in |
+| `asCapability`, `CapabilityMap` | `vmx/capabilities` — typed check over the registry marker |
 | `HierarchicalVM<TModel, TVM>`   | Recursive tree VM with key-aware `attachMany`    |
 | `TreeSelection<TVM>`            | One current node per tree, cleared when it leaves the tree |
 | `TreeStructureChangedMessage`   | Tree-structural-change notification  |
@@ -174,7 +188,7 @@ Key exports:
 | `ObservableDictionary<K1, K2, V>` | Multi-key observable dictionary    |
 | `PagedComposition<TVM>`         | Pageable iterable decorator          |
 | Fluent command helpers          | `confirm` / `precedeWith` / `succeedWith` / `wrapWith` over commands |
-| `propertyValueChangedMessagesFor` | Hub helper yielding an `Observable<TProperty>` of property-value snapshots |
+| `propertyValueChangedMessagesFor` | Hub helper yielding an `Observable<unknown>` of property-value snapshots |
 | `whenPropertyChanged`           | Hub helper yielding matching property-change messages for one name or an array of names |
 | `isPropertyChanged` / `isCollectionChanged` / `isConstructionStatusChanged` / `isTreeStructureChanged` | Filter-safe predicates for mixed raw messages |
 | `subscribeValue`                | Fixed-VM selected-state bridge returning an RxJS `Subscription` |
@@ -215,6 +229,8 @@ Jest API and does not parse YAML. See the
 [v1 schema](https://github.com/thekaveh/VMx/blob/main/spec/schemas/consumer-conformance-v1.schema.json),
 ADR-0102, and
 [TypeScript consumer conformance adapter](https://thekaveh.github.io/VMx/flavors/typescript/#746-consumer-conformance-adapter).
+
+The validator is compiled at build time, so the package has no runtime dependency.
 
 ### 4.5 Testing utilities
 

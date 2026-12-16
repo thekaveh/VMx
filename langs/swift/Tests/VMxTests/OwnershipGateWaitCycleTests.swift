@@ -13,17 +13,8 @@
 import Combine
 import Foundation
 import XCTest
-@testable import VMx
 
-private final class SharedValue<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: T
-    init(_ value: T) { storage = value }
-    var value: T {
-        get { lock.withLock { storage } }
-        set { lock.withLock { storage = newValue } }
-    }
-}
+@testable import VMx
 
 private typealias AddResult = Result<Void, ContainerOwnershipError>
 
@@ -36,19 +27,23 @@ final class OwnershipGateWaitCycleTests: XCTestCase {
         super.tearDown()
     }
 
-    private func child(_ name: String, onConstruct: (() throws -> Void)? = nil) throws -> ComponentVM {
+    private func child(_ name: String, onConstruct: (() throws -> Void)? = nil) throws
+        -> ComponentVM
+    {
         var builder = ComponentVM.builder()
             .name(name)
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
         if let onConstruct { builder = builder.onConstruct(onConstruct) }
         return try builder.build()
     }
 
-    private func group<Child: ComponentVMBase>(_ name: String, construct: Bool = true) throws -> GroupVM<Child> {
+    private func group<Child: ComponentVMBase>(_ name: String, construct: Bool = true) throws
+        -> GroupVM<Child>
+    {
         let group = GroupVM<Child>(
             name: name,
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         if construct { try group.construct() }
@@ -56,7 +51,8 @@ final class OwnershipGateWaitCycleTests: XCTestCase {
     }
 
     /// Starts `body` on a new thread that records its graph key in `id` first.
-    private func spawn(_ id: SharedValue<UInt64>, _ body: @escaping () -> Void) -> DispatchSemaphore {
+    private func spawn(_ id: SharedValue<UInt64>, _ body: @escaping () -> Void) -> DispatchSemaphore
+    {
         let done = DispatchSemaphore(value: 0)
         Thread.detachNewThread {
             id.value = ThreadWaitGraph.currentThread
@@ -67,14 +63,17 @@ final class OwnershipGateWaitCycleTests: XCTestCase {
     }
 
     /// Signals `semaphore` for each accepted wait that `thread` records.
-    private func signalAcceptedWaits(_ thread: SharedValue<UInt64>, _ semaphore: DispatchSemaphore) {
+    private func signalAcceptedWaits(_ thread: SharedValue<UInt64>, _ semaphore: DispatchSemaphore)
+    {
         ThreadWaitGraph.shared.onWaitDecidedForTesting = { caller, accepted in
             if accepted, caller == thread.value { semaphore.signal() }
         }
     }
 
     /// The groups among `groups` that hold `vm`.
-    private func holders<Child: ComponentVMBase>(of vm: Child, in groups: [GroupVM<Child>]) -> [GroupVM<Child>] {
+    private func holders<Child: ComponentVMBase>(of vm: Child, in groups: [GroupVM<Child>])
+        -> [GroupVM<Child>]
+    {
         groups.filter { group in group.snapshot().contains { $0 === vm } }
     }
 
@@ -85,9 +84,12 @@ final class OwnershipGateWaitCycleTests: XCTestCase {
         line: UInt = #line
     ) {
         let holding = holders(of: vm, in: groups)
-        XCTAssertEqual(holding.count, 1, "\(vm.name) is in \(holding.count) groups", file: file, line: line)
+        XCTAssertEqual(
+            holding.count, 1, "\(vm.name) is in \(holding.count) groups", file: file, line: line)
         if let only = holding.first {
-            XCTAssertTrue(vm._ownershipParent?.ownershipOwner === only, "\(vm.name) has another parent", file: file, line: line)
+            XCTAssertTrue(
+                vm._ownershipParent?.ownershipOwner === only, "\(vm.name) has another parent",
+                file: file, line: line)
         }
     }
 
@@ -101,11 +103,13 @@ final class OwnershipGateWaitCycleTests: XCTestCase {
             switch result {
             case .success?: break
             case .failure(.attachmentFailed)?: failures += 1
-            case .failure(let other)?: XCTFail("unexpected failure \(other)", file: file, line: line)
+            case .failure(let other)?:
+                XCTFail("unexpected failure \(other)", file: file, line: line)
             case nil: XCTFail("a call did not return", file: file, line: line)
             }
         }
-        XCTAssertGreaterThanOrEqual(failures, 1, "no call refused the cyclic wait", file: file, line: line)
+        XCTAssertGreaterThanOrEqual(
+            failures, 1, "no call refused the cyclic wait", file: file, line: line)
     }
 
     /// #1154 reproduction 1, after ADR-0187. T1 holds the gate of `b` and
@@ -147,10 +151,13 @@ final class OwnershipGateWaitCycleTests: XCTestCase {
         XCTAssertEqual(t1Done.wait(timeout: .now() + 1), .success, "T1 waited for g2's transaction")
         XCTAssertEqual(t2Done.wait(timeout: .now() + hangGuard), .success, "T2 hung")
         guard case .failure(.attachmentFailed(let inner))? = t1Result.value,
-              inner is ContainerMembershipTransactionError else {
+            inner is ContainerMembershipTransactionError
+        else {
             return XCTFail("T1: \(String(describing: t1Result.value))")
         }
-        guard case .success? = t2Result.value else { return XCTFail("T2: \(String(describing: t2Result.value))") }
+        guard case .success? = t2Result.value else {
+            return XCTFail("T2: \(String(describing: t2Result.value))")
+        }
         guard case .failure(.attachmentFailed)? = hookResult.value else {
             return XCTFail("hook: \(String(describing: hookResult.value))")
         }
@@ -205,7 +212,9 @@ final class OwnershipGateWaitCycleTests: XCTestCase {
 
         XCTAssertEqual(t1Done.wait(timeout: .now() + hangGuard), .success, "T1 hung")
         XCTAssertEqual(t2Done.wait(timeout: .now() + hangGuard), .success, "T2 hung")
-        assertOnlyAttachmentFailures([t1Result.value, t2Result.value, aaHookResult.value, bbHookResult.value])
+        assertOnlyAttachmentFailures([
+            t1Result.value, t2Result.value, aaHookResult.value, bbHookResult.value,
+        ])
         assertSingleMembership(aa, in: [g1, g2, g3, g4])
         assertSingleMembership(bb, in: [g1, g2, g3, g4])
     }
@@ -245,8 +254,9 @@ final class OwnershipGateWaitCycleTests: XCTestCase {
                 let result = g2.addResult(c)
                 if !hookReleased.value { t2ReturnedEarly.value = true }
                 guard case .failure(.attachmentFailed(let inner)) = result,
-                      inner is ContainerMembershipTransactionError,
-                      DispatchTime.now() < deadline else {
+                    inner is ContainerMembershipTransactionError,
+                    DispatchTime.now() < deadline
+                else {
                     t2Result.value = result
                     return
                 }
@@ -254,15 +264,22 @@ final class OwnershipGateWaitCycleTests: XCTestCase {
             }
         }
 
-        XCTAssertEqual(t2Waiting.wait(timeout: .now() + hangGuard), .success, "T2 never waited for the gate")
-        XCTAssertEqual(t2Done.wait(timeout: .now() + 0.2), .timedOut, "T2 returned while the hook held the gate")
+        XCTAssertEqual(
+            t2Waiting.wait(timeout: .now() + hangGuard), .success, "T2 never waited for the gate")
+        XCTAssertEqual(
+            t2Done.wait(timeout: .now() + 0.2), .timedOut,
+            "T2 returned while the hook held the gate")
         hookReleased.value = true
         releaseHook.signal()
         XCTAssertEqual(t1Done.wait(timeout: .now() + hangGuard), .success, "T1 hung")
         XCTAssertEqual(t2Done.wait(timeout: .now() + hangGuard * 2), .success, "T2 hung")
         XCTAssertFalse(t2ReturnedEarly.value, "T2's transfer returned while the hook held the gate")
-        guard case .success? = t1Result.value else { return XCTFail("T1: \(String(describing: t1Result.value))") }
-        guard case .success? = t2Result.value else { return XCTFail("T2: \(String(describing: t2Result.value))") }
+        guard case .success? = t1Result.value else {
+            return XCTFail("T1: \(String(describing: t1Result.value))")
+        }
+        guard case .success? = t2Result.value else {
+            return XCTFail("T2: \(String(describing: t2Result.value))")
+        }
         XCTAssertEqual(holders(of: c, in: [g1, g2]).map(\.name), ["g2"])
         XCTAssertTrue(c._ownershipParent?.ownershipOwner === g2)
     }
@@ -302,8 +319,8 @@ final class OwnershipGateWaitCycleTests: XCTestCase {
         let innerRef = SharedValue<GroupVM<ComponentVM>?>(nil)
         let inner = GroupVM<ComponentVM>(
             name: "inner",
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            hub: NullMessageHub.shared,
+            dispatcher: ImmediateDispatcher.shared,
             onConstruct: {
                 guard firstRun.value else { return }
                 firstRun.value = false

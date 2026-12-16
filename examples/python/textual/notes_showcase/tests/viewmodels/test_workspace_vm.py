@@ -8,7 +8,7 @@ from collections.abc import Callable
 
 import pytest
 from reactivex.scheduler import ImmediateScheduler
-from vmx import AsyncRelayCommand, ConstructionStatus, MessageHub, RxDispatcher
+from vmx import AsyncRelayCommand, AsyncResourceStatus, ConstructionStatus, MessageHub, RxDispatcher
 from vmx.messages.protocols import Message
 from vmx.notifications import Notification, NotificationHub, NotificationType
 from vmx.services.dispatcher import Dispatcher
@@ -60,6 +60,15 @@ async def test_construct_async_populates_notebooks_and_binds_first() -> None:
     assert ws.notes_view.bound_notebook_id == first.model.id
 
 
+async def _until(condition: Callable[[], bool]) -> None:
+    """Yield to the loop until *condition* holds."""
+    for _ in range(100):
+        if condition():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("condition was not reached")
+
+
 async def test_failed_selection_bind_is_observed_and_retryable() -> None:
     repo = InMemoryNoteRepository(
         build_seed(),
@@ -79,23 +88,56 @@ async def test_failed_selection_bind_is_observed_and_retryable() -> None:
     try:
         repo.fail_next(RuntimeError("transient load failure"))
         ws.notebooks_root.current = personal
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
+        await _until(lambda: ws.notes_view.notes_load_status is AsyncResourceStatus.LOADING)
+        await _until(lambda: ws.notes_view.notes_load_status is AsyncResourceStatus.ERROR)
 
         assert unhandled == []
+        assert ws.notes_view.notes_status_text == "Could not load notes."
 
         work = next(
             notebook for notebook in ws.notebooks_root.roots if notebook.model.id == "nb-work"
         )
         ws.notebooks_root.current = work
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
+        await _until(lambda: ws.notes_view.bound_notebook_id == "nb-work")
         ws.notebooks_root.current = personal
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-        assert ws.notes_view.bound_notebook_id == "nb-personal"
+        await _until(lambda: ws.notes_view.bound_notebook_id == "nb-personal")
+        assert ws.notes_view.notes_load_status is AsyncResourceStatus.READY
     finally:
         loop.set_exception_handler(previous_handler)
+        ws.dispose()
+
+
+async def test_reselecting_the_bound_notebook_after_a_failed_load_reloads_it() -> None:
+    repo = InMemoryNoteRepository(
+        build_seed(),
+        load_all_delay=0.0,
+        load_notes_delay=0.0,
+        failure_mode=None,
+    )
+    ws = WorkspaceVM.builder().repository(repo).build()
+    await ws.construct_async()
+    notebooks = {notebook.model.id: notebook for notebook in ws.notebooks_root.roots}
+    try:
+        ws.notebooks_root.current = notebooks["nb-personal"]
+        await _until(
+            lambda: (
+                ws.notes_view.bound_notebook_id == "nb-personal"
+                and ws.notes_view.notes_load_status is AsyncResourceStatus.READY
+            )
+        )
+
+        repo.fail_next(RuntimeError("transient load failure"))
+        ws.notebooks_root.current = notebooks["nb-work"]
+        await _until(lambda: ws.notes_view.notes_load_status is AsyncResourceStatus.ERROR)
+        assert ws.notes_view.bound_notebook_id == "nb-personal"
+
+        # The bound notes are not the failed request's, so reselecting the
+        # bound notebook loads it again. That clears the error.
+        ws.notebooks_root.current = notebooks["nb-personal"]
+        await _until(lambda: ws.notes_view.notes_load_status is AsyncResourceStatus.READY)
+        assert ws.notes_view.notes_status_text == ""
+        assert ws.notes_view.inner.count == 2
+    finally:
         ws.dispose()
 
 

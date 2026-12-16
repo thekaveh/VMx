@@ -47,7 +47,7 @@ internal sealed class ContainerBatch
     /// Test-only probe: runs in <see cref="Raise"/> after it sees an open
     /// batch and before it marks the batch dirty. Null in production.
     /// </summary>
-    internal Action? RaiseProbe { get; set; }
+    internal Action? BeforeMarkDirtyForTesting { get; set; }
 
     /// <summary>Opens one batch level; disposing the handle closes it once.</summary>
     internal IDisposable Enter()
@@ -63,7 +63,7 @@ internal sealed class ContainerBatch
         {
             if (_depth > 0)
             {
-                RaiseProbe?.Invoke();
+                BeforeMarkDirtyForTesting?.Invoke();
                 _dirty = true;
                 return;
             }

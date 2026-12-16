@@ -9,6 +9,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class ReconstructFailureChannelConformanceTests: XCTestCase {
@@ -21,7 +22,7 @@ final class ReconstructFailureChannelConformanceTests: XCTestCase {
         let vm = ComponentVM(
             name: "cvm012-component",
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onConstruct: {
                 constructCalls += 1
                 if constructCalls > 1 { throw HookError() }
@@ -36,7 +37,8 @@ final class ReconstructFailureChannelConformanceTests: XCTestCase {
 
         command.execute()
 
-        XCTAssertEqual(constructCalls, 2, "execute() must run reconstruct, which calls onConstruct again")
+        XCTAssertEqual(
+            constructCalls, 2, "execute() must run reconstruct, which calls onConstruct again")
         XCTAssertEqual(reported.count, 1)
         XCTAssertTrue(reported.first is HookError)
         XCTAssertEqual(vm.status, .destructed)
@@ -52,7 +54,7 @@ final class ReconstructFailureChannelConformanceTests: XCTestCase {
         let child = ComponentVM(
             name: "cvm012-child",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onConstruct: {
                 childConstructCalls += 1
                 if childConstructCalls > 1 { throw HookError() }
@@ -60,7 +62,7 @@ final class ReconstructFailureChannelConformanceTests: XCTestCase {
         )
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("cvm012-composite")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .children { [child] }
             .build()
         try composite.construct()
@@ -87,7 +89,7 @@ final class ReconstructFailureChannelConformanceTests: XCTestCase {
         let vm = ComponentVM(
             name: "cvm012-success",
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onConstruct: { constructCalls += 1 }
         )
         try vm.construct()
@@ -143,7 +145,8 @@ final class ReconstructFailureChannelConformanceTests: XCTestCase {
         command.execute()
         pump(dispatcher)
 
-        XCTAssertEqual(syncConstructCalls, 2, "the deferred construct phase must reach the synchronous child")
+        XCTAssertEqual(
+            syncConstructCalls, 2, "the deferred construct phase must reach the synchronous child")
         XCTAssertEqual(reported.count, 1)
         XCTAssertEqual(composite.status, .destructed)
         _ = subscription

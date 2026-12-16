@@ -1,0 +1,55 @@
+# Compares the published site and wiki with the main commit whose run last
+# published them (#1873). A scheduled run uses this file from the default
+# branch. It is not part of any required check.
+name: docs-drift
+
+on:
+  schedule:
+    - cron: "41 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  site:
+    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Compare the served site revision
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python -m scripts.docs.check_deployed site --workflow docs.yml
+
+  wiki:
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Find the commit that last published the wiki
+        id: expected
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "sha=$(python -m scripts.docs.check_deployed expected --workflow wiki.yml)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.expected.outputs.sha }}
+          persist-credentials: false
+      - name: Install docs dependencies
+        run: python -m pip install --require-hashes -r docs/requirements.txt
+      - name: Generate the wiki of that commit
+        run: python -m scripts.docs.build_docs --wiki --revision "${{ steps.expected.outputs.sha }}"
+      - name: Compare with the published wiki
+        run: python -m scripts.docs.push_wiki --check-published

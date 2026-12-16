@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  AsyncResourceStatus,
   ConfirmationDecoratorCommand,
   ConstructionStatus,
   hasCapability,
@@ -30,6 +31,22 @@ function makeVM(opts: {
     .build();
   vm.construct();
   return { vm, hub, repo };
+}
+
+/**
+ * Holds each `loadNotes` call until the test releases it. `releases[i]` lets the
+ * i-th call (in call order) finish with the seeded notes.
+ */
+function holdNoteLoads(repo: InMemoryNoteRepository): Array<() => void> {
+  const releases: Array<() => void> = [];
+  const load = repo.loadNotes.bind(repo);
+  repo.loadNotes = (notebookId) =>
+    new Promise<NoteModel[]>((resolve, reject) => {
+      releases.push(() => {
+        void load(notebookId).then(resolve, reject);
+      });
+    });
+  return releases;
 }
 
 describe("NotesViewVM", () => {
@@ -193,6 +210,58 @@ describe("NotesViewVM", () => {
     await Promise.all([a, b]);
     expect(vm.boundNotebookId).toBe("nb-personal");
     expect(vm.inner.every((n) => n.model.notebookId === "nb-personal")).toBe(true);
+  });
+
+  it("shows Loading and the loading text while the notes are pending", async () => {
+    const { vm, repo } = makeVM();
+    const releases = holdNoteLoads(repo);
+
+    const bind = vm.bindToAsync("nb-reviews");
+    expect(vm.notesLoadStatus).toBe(AsyncResourceStatus.Loading);
+    expect(vm.notesStatusText).toBe("Loading notes…");
+
+    releases[0]!();
+    await bind;
+    expect(vm.notesLoadStatus).toBe(AsyncResourceStatus.Ready);
+    expect(vm.notesStatusText).toBe("");
+    expect(vm.boundNotebookId).toBe("nb-reviews");
+  });
+
+  it("shows Error and the error text when the load fails, and the notebook stays selectable", async () => {
+    const { vm, repo } = makeVM();
+    repo.failNext(new Error("transient load failure"));
+
+    await vm.bindToAsync("nb-reviews");
+    expect(vm.notesLoadStatus).toBe(AsyncResourceStatus.Error);
+    expect(vm.notesStatusText).toBe("Could not load notes.");
+    expect(vm.boundNotebookId).toBeNull();
+    expect(vm.inner.length).toBe(0);
+
+    await vm.bindToAsync("nb-reviews");
+    expect(vm.notesLoadStatus).toBe(AsyncResourceStatus.Ready);
+    expect(vm.boundNotebookId).toBe("nb-reviews");
+    expect(vm.inner.length).toBe(7);
+  });
+
+  it("commits only the latest selection when an earlier load finishes last", async () => {
+    const { vm, repo } = makeVM();
+    const releases = holdNoteLoads(repo);
+
+    const first = vm.bindToAsync("nb-reviews");
+    const second = vm.bindToAsync("nb-personal");
+    const third = vm.bindToAsync("nb-reviews");
+    releases[2]!();
+    await third;
+    expect(vm.boundNotebookId).toBe("nb-reviews");
+    expect(vm.inner.length).toBe(7);
+
+    releases[0]!();
+    releases[1]!();
+    await Promise.all([first, second]);
+    expect(vm.boundNotebookId).toBe("nb-reviews");
+    expect(vm.inner.length).toBe(7);
+    expect(vm.inner.every((n) => n.model.notebookId === "nb-reviews")).toBe(true);
+    expect(vm.notesLoadStatus).toBe(AsyncResourceStatus.Ready);
   });
 
   it("isEmpty true when no notes pass filters", async () => {
@@ -585,7 +654,6 @@ describe("Global search token paging", () => {
       .services(new MessageHub(), RxDispatcher.immediate())
       .repository(repo)
       .pageSize(1)
-      .searchDebounceMs(0)
       .build();
 
     vm.searchTerm = "review";
@@ -616,7 +684,6 @@ describe("Global search token paging", () => {
       .services(hub, RxDispatcher.immediate())
       .repository(repo)
       .pageSize(2)
-      .searchDebounceMs(0)
       .build();
 
     vm.searchTerm = "review";
@@ -648,7 +715,6 @@ describe("Global search token paging", () => {
       .services(new MessageHub(), RxDispatcher.immediate())
       .repository(repo)
       .pageSize(1)
-      .searchDebounceMs(0)
       .build();
 
     vm.searchTerm = "review";
@@ -671,7 +737,6 @@ describe("Global search token paging", () => {
       .services(new MessageHub(), RxDispatcher.immediate())
       .repository(repo)
       .pageSize(1)
-      .searchDebounceMs(0)
       .build();
 
     await vm.refreshCommand.executeAsync();
@@ -696,7 +761,6 @@ describe("Global search token paging", () => {
       .services(new MessageHub(), RxDispatcher.immediate())
       .repository(repo)
       .pageSize(1)
-      .searchDebounceMs(0)
       .build();
 
     vm.searchTerm = "review";
@@ -731,7 +795,6 @@ describe("Global search token paging", () => {
       .services(new MessageHub(), RxDispatcher.immediate())
       .repository(repo)
       .pageSize(2)
-      .searchDebounceMs(0)
       .build();
 
     // Fifty searches with different terms. Each result a search shows is
@@ -759,6 +822,36 @@ describe("Global search token paging", () => {
     for (const note of held) {
       expect(note.status, note.model.id).toBe(ConstructionStatus.Disposed);
     }
+  });
+
+  it("GlobalSearchVM keeps its term in a field: a repeated term notifies once, and search fetches it", async () => {
+    const { GlobalSearchVM } = await import("../../src/viewmodels/globalSearchVM.js");
+    const repo = new HeldSearchRepository();
+    const vm = GlobalSearchVM.builder()
+      .name("global-search")
+      .services(new MessageHub(), RxDispatcher.immediate())
+      .repository(repo)
+      .pageSize(1)
+      .build();
+    const changed: string[] = [];
+    const subscription = vm.propertyChanged.subscribe((name) => {
+      changed.push(name);
+    });
+
+    vm.searchTerm = "review";
+    vm.searchTerm = "review";
+    expect(changed).toEqual(["searchTerm"]);
+    expect(vm.canSearch()).toBe(true);
+
+    vm.search();
+    await vi.waitFor(() => {
+      expect(vm.refreshCommand.isExecuting).toBe(false);
+    });
+    expect(repo.searches).toEqual([["review", null]]);
+    expect(vm.results).toHaveLength(1);
+    expect(vm.results.every((note) => matchesTerm(note, "review"))).toBe(true);
+    subscription.unsubscribe();
+    vm.dispose();
   });
 });
 
@@ -808,7 +901,6 @@ describe("One search rule", () => {
       .services(new MessageHub(), RxDispatcher.immediate())
       .repository(searchRuleRepository())
       .pageSize(5)
-      .searchDebounceMs(0)
       .build();
 
     vm.searchTerm = query;

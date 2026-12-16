@@ -11,10 +11,12 @@ import { ParentTransfer } from "../components/parentTransfer.js";
 import {
   attachChild,
   attachPopulation,
+  MemberIndex,
   MembershipTransaction,
 } from "../components/membershipTransaction.js";
 import { disposeBestEffort } from "../components/disposal.js";
-import { emittedIndex } from "../collections/emittedIndex.js";
+import { requireChild } from "../components/requireChild.js";
+import { emittedIndex, indexOutOfRange } from "../collections/emittedIndex.js";
 import {
   constructWalk,
   ContainerBatch,
@@ -94,7 +96,7 @@ export class GroupVM<VM extends ComponentVMBase>
    * Each member's ownership identity mapped to the member (#2503). It changes
    * only with `_children`, under the same gate, so membership checks are O(1).
    */
-  readonly #memberIndex = new Map<ComponentVMBase, VM>();
+  readonly #members = new MemberIndex<VM>();
   #populated = false;
   /** Collects the children population started constructing (see `_onConstruct`). */
   #populationJoined: Set<ComponentVMBase> | null = null;
@@ -158,24 +160,24 @@ export class GroupVM<VM extends ComponentVMBase>
 
   at(index: number): VM {
     const item = this._children[index];
-    if (item === undefined) throw new RangeError(`Index ${String(index)} out of range`);
+    if (item === undefined) throw indexOutOfRange(index);
     return item;
   }
 
   add(item: VM): void {
-    if ((item as unknown) == null) throw new Error("child must not be null");
+    requireChild(item);
     this.#membership.begin();
     this.#attachAt(item, this._children.length);
   }
 
   insert(index: number, item: VM): void {
-    if ((item as unknown) == null) throw new Error("child must not be null");
+    requireChild(item);
     this.#membership.begin();
     // splice would silently normalize/clamp while the emitted newIndex
     // carried the raw argument (spec/21 §3.2); `length` appends.
     if (!Number.isInteger(index) || index < 0 || index > this._children.length) {
       this.#membership.end();
-      throw new RangeError(`Index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     this.#attachAt(item, emittedIndex(index));
   }
@@ -193,11 +195,11 @@ export class GroupVM<VM extends ComponentVMBase>
     const item = Number.isInteger(index) ? this._children[index] : undefined;
     if (item === undefined) {
       this.#membership.end(false);
-      throw new RangeError(`Index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     index = emittedIndex(index);
     this._children.splice(index, 1);
-    this.#indexRemove(item);
+    this.#members.remove(item);
     if (item._parent === this.#groupParent) item._parent = null;
     this.#membership.publishAndEnd(() => {
       this._emitCollectionChanged(
@@ -208,12 +210,12 @@ export class GroupVM<VM extends ComponentVMBase>
 
   /** Replace the child at *index*. Emits a Remove followed by an Add (per spec). */
   setAt(index: number, value: VM): void {
-    if ((value as unknown) == null) throw new Error("child must not be null");
+    requireChild(value);
     this.#membership.begin();
     const old = Number.isInteger(index) ? this._children[index] : undefined;
     if (old === undefined) {
       this.#membership.end();
-      throw new RangeError(`Index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     const slot = emittedIndex(index);
     const commitError = attachChild(this.#membership, value, {
@@ -221,8 +223,8 @@ export class GroupVM<VM extends ComponentVMBase>
       parent: this.#groupParent,
       place: (child) => {
         this._children[slot] = child;
-        this.#indexRemove(old);
-        this.#indexAdd(child);
+        this.#members.remove(old);
+        this.#members.add(child);
         old._parent = null;
         child._parent = this.#groupParent;
       },
@@ -230,8 +232,8 @@ export class GroupVM<VM extends ComponentVMBase>
         const actual = this._children.indexOf(child);
         if (actual >= 0) {
           this._children[actual] = old;
-          this.#indexRemove(child);
-          this.#indexAdd(old);
+          this.#members.remove(child);
+          this.#members.add(old);
         }
         old._parent = this.#groupParent;
         if (child._parent === this.#groupParent) child._parent = null;
@@ -255,7 +257,7 @@ export class GroupVM<VM extends ComponentVMBase>
       if (child._parent === this.#groupParent) child._parent = null;
     }
     this._children = [];
-    this.#indexClear();
+    this.#members.clear();
     this.#membership.publishAndEnd(() => {
       if (removedAny) {
         this._emitCollectionChanged(makeCollectionChangedEvent("reset"));
@@ -317,7 +319,7 @@ export class GroupVM<VM extends ComponentVMBase>
 
   /** @internal */
   _containsIdentity(vm: ComponentVMBase): boolean {
-    return this.#memberIndex.has(vm._ownershipIdentity);
+    return this.#members.has(vm);
   }
 
   /** @internal */
@@ -330,7 +332,7 @@ export class GroupVM<VM extends ComponentVMBase>
     }
     const child = this._children[index] as VM;
     this._children.splice(index, 1);
-    this.#indexRemove(child);
+    this.#members.remove(child);
     return new ParentTransfer(
       () => {
         this.#membership.publishAndEnd(() => {
@@ -342,7 +344,7 @@ export class GroupVM<VM extends ComponentVMBase>
       () => {
         try {
           this._children.splice(Math.min(index, this._children.length), 0, child);
-          this.#indexAdd(child);
+          this.#members.add(child);
           child._parent = this.#groupParent;
         } finally {
           this.#membership.end(false);
@@ -358,10 +360,10 @@ export class GroupVM<VM extends ComponentVMBase>
       parent: this.#groupParent,
       place: (child) => {
         this._children.splice(index, 0, child);
-        this.#indexAdd(child);
+        this.#members.add(child);
         child._parent = this.#groupParent;
       },
-      unplace: (child) => this.#unplace(child),
+      unplace: (child) => this.#members.unplace(this._children, child, this.#groupParent),
       autoConstruct: (child) => this._maybeAutoConstruct(child),
     });
     this.#membership.publishAndEnd(() => {
@@ -371,34 +373,6 @@ export class GroupVM<VM extends ComponentVMBase>
     }, commitError);
   }
 
-  /** True when `vm` itself is a member, not a forwarding alias of one (#2503). */
-  #isMember(vm: ComponentVMBase): boolean {
-    return this.#memberIndex.get(vm._ownershipIdentity) === vm;
-  }
-
-  /** Index writes, made with each `_children` write (#2503). */
-  #indexAdd(child: VM): void {
-    this.#memberIndex.set(child._ownershipIdentity, child);
-  }
-
-  #indexRemove(child: VM): void {
-    this.#memberIndex.delete(child._ownershipIdentity);
-  }
-
-  #indexClear(): void {
-    this.#memberIndex.clear();
-  }
-
-  /** Reverses a `place` for an attached child: it leaves the list and the index. */
-  #unplace(child: VM): void {
-    const actual = this._children.lastIndexOf(child);
-    if (actual >= 0) {
-      this._children.splice(actual, 1);
-      this.#indexRemove(child);
-    }
-    if (child._parent === this.#groupParent) child._parent = null;
-  }
-
   private _maybeAutoConstruct(child: VM): void {
     maybeAutoConstruct(this, this.#autoConstructOnAdd, child);
   }
@@ -406,7 +380,7 @@ export class GroupVM<VM extends ComponentVMBase>
   /** Rejects an index outside the children; returns it with -0 as +0 (#769). */
   private _validateMoveIndex(index: number): number {
     if (!Number.isInteger(index) || index < 0 || index >= this._children.length) {
-      throw new RangeError(`Move index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     return emittedIndex(index);
   }
@@ -438,7 +412,7 @@ export class GroupVM<VM extends ComponentVMBase>
       true,
       undefined,
       joined,
-      (child) => this.#isMember(child),
+      (child) => this.#members.isMember(child),
     );
   }
 
@@ -494,10 +468,10 @@ export class GroupVM<VM extends ComponentVMBase>
       parent: this.#groupParent,
       place: (child) => {
         this._children.push(child);
-        this.#indexAdd(child);
+        this.#members.add(child);
         child._parent = this.#groupParent;
       },
-      unplace: (child) => this.#unplace(child),
+      unplace: (child) => this.#members.unplace(this._children, child, this.#groupParent),
       autoConstruct: (child) => this._maybeAutoConstruct(child),
       join: (child) => this.#joinIfPending(child),
     });

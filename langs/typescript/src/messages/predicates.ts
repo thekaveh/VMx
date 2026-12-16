@@ -12,12 +12,105 @@ import {
 import type { IMessage } from "./types.js";
 
 function hasOwn(value: object, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
+  return Object.hasOwn(value, key);
+}
+
+/**
+ * True when `message` is an object whose own enumerable keys are exactly
+ * `keys`. A message from a second copy of the package has the same own fields
+ * as the local class; an application message with extra fields does not match
+ * (ADR-0342). Untyped callers and the hub can pass null.
+ */
+function hasExactKeys(message: IMessage, keys: readonly string[]): boolean {
+  const value: unknown = message;
+  if (typeof value !== "object" || value === null) return false;
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every((key) => hasOwn(value, key));
+}
+
+/** Property-changed by class, then by shape (ADR-0342). */
+function hasPropertyChangedShape(message: IMessage): message is PropertyChangedMessage<unknown> {
+  if (message instanceof PropertyChangedMessage) return true;
+  const candidate = message as { readonly senderName?: unknown; readonly propertyName?: unknown };
+  return (
+    hasExactKeys(message, ["sender", "senderName", "propertyName"]) &&
+    typeof candidate.senderName === "string" &&
+    typeof candidate.propertyName === "string"
+  );
+}
+
+const collectionActions: ReadonlySet<unknown> = new Set<CollectionMutationAction>([
+  "add",
+  "remove",
+  "replace",
+  "move",
+  "reset",
+]);
+
+/** Collection-changed by class, then by shape (ADR-0342). */
+function hasCollectionChangedShape(message: IMessage): message is CollectionChangedMessage<unknown> {
+  if (message instanceof CollectionChangedMessage) return true;
+  const candidate = message as {
+    readonly senderName?: unknown;
+    readonly action?: unknown;
+    readonly newItems?: unknown;
+    readonly oldItems?: unknown;
+    readonly index?: unknown;
+    readonly oldIndex?: unknown;
+    readonly newIndex?: unknown;
+  };
+  return (
+    hasExactKeys(message, [
+      "sender",
+      "senderName",
+      "action",
+      "newItems",
+      "oldItems",
+      "index",
+      "oldIndex",
+      "newIndex",
+    ]) &&
+    typeof candidate.senderName === "string" &&
+    collectionActions.has(candidate.action) &&
+    Array.isArray(candidate.newItems) &&
+    Array.isArray(candidate.oldItems) &&
+    Number.isInteger(candidate.index) &&
+    Number.isInteger(candidate.oldIndex) &&
+    Number.isInteger(candidate.newIndex)
+  );
+}
+
+const constructionStatuses: ReadonlySet<unknown> = new Set<ConstructionStatus>([
+  ConstructionStatus.Disposed,
+  ConstructionStatus.Destructing,
+  ConstructionStatus.Destructed,
+  ConstructionStatus.Constructing,
+  ConstructionStatus.Constructed,
+]);
+
+/** Construction-status-changed by class, then by shape (ADR-0342). */
+function hasConstructionStatusChangedShape(
+  message: IMessage,
+): message is ConstructionStatusChangedMessage {
+  if (message instanceof ConstructionStatusChangedMessage) return true;
+  const candidate = message as { readonly senderName?: unknown; readonly status?: unknown };
+  return (
+    hasExactKeys(message, ["sender", "senderName", "status"]) &&
+    typeof candidate.senderName === "string" &&
+    constructionStatuses.has(candidate.status)
+  );
 }
 
 export function isPropertyChanged(
   message: IMessage,
 ): message is PropertyChangedMessage<unknown>;
+export function isPropertyChanged<TSender extends object>(
+  message: IMessage,
+  constraints: {
+    readonly sender: TSender;
+    readonly propertyName: keyof TSender & string;
+  },
+): message is PropertyChangedMessage<TSender>;
 export function isPropertyChanged<TSender>(
   message: IMessage,
   constraints: {
@@ -45,7 +138,7 @@ export function isPropertyChanged(
       ? constraints
       : undefined;
   return (
-    message instanceof PropertyChangedMessage &&
+    hasPropertyChangedShape(message) &&
     (match === undefined ||
       !hasOwn(match, "sender") ||
       message.sender === match.sender) &&
@@ -79,7 +172,7 @@ export function isCollectionChanged(
       ? constraints
       : undefined;
   return (
-    message instanceof CollectionChangedMessage &&
+    hasCollectionChangedShape(message) &&
     (match === undefined ||
       !hasOwn(match, "source") ||
       message.sender === match.source) &&
@@ -113,7 +206,7 @@ export function isConstructionStatusChanged(
       ? constraints
       : undefined;
   return (
-    message instanceof ConstructionStatusChangedMessage &&
+    hasConstructionStatusChangedShape(message) &&
     (match === undefined ||
       !hasOwn(match, "sender") ||
       message.sender === match.sender) &&

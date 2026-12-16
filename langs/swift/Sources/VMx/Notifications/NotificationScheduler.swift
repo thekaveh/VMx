@@ -1,3 +1,4 @@
+import Combine
 //
 // NotificationScheduler — the Combine schedulers that drive notification VMs.
 //
@@ -11,7 +12,6 @@
 // scheduler conforms by implementing `seconds(from:to:)`.
 //
 import Foundation
-import Combine
 
 /// A Combine `Scheduler` that can measure the interval between two of its
 /// instants in seconds. `NotificationVM` and `ConfirmationVM` accept any

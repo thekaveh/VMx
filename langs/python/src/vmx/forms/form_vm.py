@@ -14,22 +14,25 @@ from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import Future
 from functools import partial
 from threading import Condition, RLock, get_ident
-from typing import Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 import reactivex as rx
 from reactivex.subject import Subject
 
 from vmx._asyncio_runner import ScheduledRun, submit_background
 from vmx._disposal import _run_disposal_steps
+from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
 from vmx.commands.relay_command import RelayCommand
-from vmx.forms.builders import FormVMBuilder
 from vmx.messages.form_reverted import FormRevertedMessage
 from vmx.messages.property_changed import PropertyChangedMessage
 from vmx.services.message_hub import MessageHubProto
 from vmx.services.null_message_hub import NULL_MESSAGE_HUB
+
+if TYPE_CHECKING:
+    from vmx.forms.builders import FormVMBuilder
 
 _logger = logging.getLogger(__name__)
 
@@ -189,7 +192,7 @@ def _resolve(future: asyncio.Future[bool], value: bool) -> None:
         future.set_result(value)
 
 
-class FormVM(Generic[TM]):
+class FormVM(_DisposalScope, Generic[TM]):
     """ViewModel that wraps a mutable domain model with an edit lifecycle.
 
     Captures a snapshot at construction; allows mutation via :meth:`set_model`;
@@ -318,6 +321,8 @@ class FormVM(Generic[TM]):
         sibling ``builder()``. A subscripted ``FormVMBuilder[TM]()`` is also
         supported: ``FormVMBuilder`` declares an ``__orig_class__`` field.
         """
+        from vmx.forms.builders import FormVMBuilder
+
         return FormVMBuilder()
 
     @property

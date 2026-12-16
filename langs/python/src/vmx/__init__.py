@@ -97,6 +97,7 @@ from vmx.commands import (
 from vmx.components import (
     ChildOrder,
     ComponentVM,
+    ComponentVMBase,
     ComponentVMBuilder,
     ComponentVMOf,
     ComponentVMOfBuilder,
@@ -145,6 +146,7 @@ from vmx.messages import (
     TreeStructureChange,
     TreeStructureChangedMessage,
     TypedMessage,
+    messages_of,
     property_value_changed_messages_for,
     subscribe_value,
     when_property_changed,
@@ -230,6 +232,7 @@ __all__ = [
     "CollectionChangedMessage",
     "Command",
     "ComponentVM",
+    "ComponentVMBase",
     "ComponentVMBuilder",
     "ComponentVMOf",
     "ComponentVMOfBuilder",
@@ -336,6 +339,7 @@ __all__ = [
     "from_sources",
     "from_three",
     "from_two",
+    "messages_of",
     "observe_property",
     "precede_with",
     "property_value_changed_messages_for",
@@ -348,16 +352,14 @@ __all__ = [
     "wrap_with",
 ]
 
-from vmx.components.base import _ComponentVMBase
-
 # Lifecycle capabilities are baseline: every core VM trivially satisfies them.
 # See spec/14-capabilities.md rule 2 and CAP-020.
 # Registering the shared base covers components, composites, groups,
 # aggregates, hierarchical, and async-resource VMs, and both forwarding VMs.
 # ForwardingCompositeVM is listed too; the second entry is redundant but keeps
 # mypy from narrowing the loop variable to the abstract base.
-for _lifecycle_vm in (_ComponentVMBase, ForwardingCompositeVM):
+for _lifecycle_vm in (ComponentVMBase, ForwardingCompositeVM):
     IConstructable.register(_lifecycle_vm)
     IDestructable.register(_lifecycle_vm)
     IReconstructable.register(_lifecycle_vm)
-del _lifecycle_vm, _ComponentVMBase
+del _lifecycle_vm

@@ -19,12 +19,14 @@ import { ParentTransfer } from "../components/parentTransfer.js";
 import {
   attachChild,
   attachPopulation,
+  MemberIndex,
   MembershipTransaction,
   transactionInProgress,
 } from "../components/membershipTransaction.js";
 import { disposeBestEffort } from "../components/disposal.js";
 import { disposeUnownedCandidates } from "../components/unownedCandidates.js";
-import { emittedIndex } from "../collections/emittedIndex.js";
+import { requireChild } from "../components/requireChild.js";
+import { emittedIndex, indexOutOfRange } from "../collections/emittedIndex.js";
 import {
   constructWalk,
   ContainerBatch,
@@ -85,7 +87,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
    * Each member's ownership identity mapped to the member (#2503). It changes
    * only with `_children`, under the same gate, so membership checks are O(1).
    */
-  readonly #memberIndex = new Map<ComponentVMBase, VM>();
+  readonly #members = new MemberIndex<VM>();
   #current: VM | null = null;
   readonly #collectionChangedSubject = new Subject<CollectionChangedEvent>();
   #populated = false;
@@ -158,7 +160,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
    * checks Constructed again (#1229).
    */
   selectChild(vm: ComponentVMBase): void {
-    if (isAbsent(vm) || !this.#isMember(vm)) return;
+    if (isAbsent(vm) || !this.#members.isMember(vm)) return;
     if (vm.status !== ConstructionStatus.Constructed) return;
     this._setCurrent(vm as VM, this.#asyncSelection, true, true);
   }
@@ -185,7 +187,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   }
 
   containsChild(vm: ComponentVMBase): boolean {
-    return this.#memberIndex.has(vm._ownershipIdentity);
+    return this.#members.has(vm);
   }
 
   detachForTransfer(vm: ComponentVMBase): ParentTransfer {
@@ -197,7 +199,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     }
     const child = this._children[index] as VM;
     this._children.splice(index, 1);
-    this.#indexRemove(child);
+    this.#members.remove(child);
     this.#uncommitted = true;
     return new ParentTransfer(
       () => {
@@ -233,7 +235,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       () => {
         try {
           this._children.splice(Math.min(index, this._children.length), 0, child);
-          this.#indexAdd(child);
+          this.#members.add(child);
           child._parent = this;
         } finally {
           this.#uncommitted = false;
@@ -330,24 +332,24 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
 
   at(index: number): VM {
     const item = this._children[index];
-    if (item === undefined) throw new RangeError(`Index ${String(index)} out of range`);
+    if (item === undefined) throw indexOutOfRange(index);
     return item;
   }
 
   add(item: VM): void {
-    if ((item as unknown) == null) throw new Error("child must not be null");
+    requireChild(item);
     this.#membership.begin();
     this.#attachAt(item, this._children.length);
   }
 
   insert(index: number, item: VM): void {
-    if ((item as unknown) == null) throw new Error("child must not be null");
+    requireChild(item);
     this.#membership.begin();
     // splice would silently normalize/clamp while the emitted newIndex
     // carried the raw argument (spec/21 §3.2); `length` appends.
     if (!Number.isInteger(index) || index < 0 || index > this._children.length) {
       this.#membership.end();
-      throw new RangeError(`Index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     this.#attachAt(item, emittedIndex(index));
   }
@@ -365,7 +367,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
     let item: VM;
     try {
       if (!Number.isInteger(index) || index < 0 || index >= this._children.length) {
-        throw new RangeError(`Index ${String(index)} out of range`);
+        throw indexOutOfRange(index);
       }
       index = emittedIndex(index);
       item = this._children[index] as VM;
@@ -374,7 +376,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       throw error;
     }
     this._children.splice(index, 1);
-    this.#indexRemove(item);
+    this.#members.remove(item);
     if (item._parent === this) item._parent = null;
     this.#publishCommittedMembership([
       () => this.#clearDetached([item]),
@@ -395,10 +397,10 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       parent: this,
       place: (child) => {
         this._children.splice(index, 0, child);
-        this.#indexAdd(child);
+        this.#members.add(child);
         child._parent = this;
       },
-      unplace: (child) => this.#unplace(child),
+      unplace: (child) => this.#members.unplace(this._children, child, this),
       autoConstruct: (child) => this._maybeAutoConstruct(child),
       stage: (child) => this.#stage([child]),
       admit: () => this.#admit(),
@@ -434,11 +436,11 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
 
   /** Replace the child at *index*. Emits a Remove followed by an Add (per spec). */
   setAt(index: number, value: VM): void {
-    if ((value as unknown) == null) throw new Error("child must not be null");
+    requireChild(value);
     this.#membership.begin();
     if (!Number.isInteger(index) || index < 0 || index >= this._children.length) {
       this.#membership.end();
-      throw new RangeError(`Index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     const slot = emittedIndex(index);
     const old = this._children[slot] as VM;
@@ -451,16 +453,16 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       parent: this,
       place: (child) => {
         this._children[slot] = child;
-        this.#indexRemove(old);
-        this.#indexAdd(child);
+        this.#members.remove(old);
+        this.#members.add(child);
         child._parent = this;
       },
       unplace: (child) => {
         const actual = this._children.indexOf(child);
         if (actual >= 0) {
           this._children[actual] = old;
-          this.#indexRemove(child);
-          this.#indexAdd(old);
+          this.#members.remove(child);
+          this.#members.add(old);
         }
         if (child._parent === this) child._parent = null;
       },
@@ -491,7 +493,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       if (child._parent === this) child._parent = null;
     }
     this._children = [];
-    this.#indexClear();
+    this.#members.clear();
     this.#publishCommittedMembership(
       detached.length === 0
         ? []
@@ -562,7 +564,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   /** Rejects an index outside the children; returns it with -0 as +0 (#769). */
   private _validateMoveIndex(index: number): number {
     if (!Number.isInteger(index) || index < 0 || index >= this._children.length) {
-      throw new RangeError(`Move index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     return emittedIndex(index);
   }
@@ -604,7 +606,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
         }
       },
       joined,
-      (child) => this.#isMember(child),
+      (child) => this.#members.isMember(child),
     );
   }
 
@@ -685,37 +687,9 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
   #isSelectableMember(vm: VM): boolean {
     return (
       vm.status !== ConstructionStatus.Disposed &&
-      this.#isMember(vm) &&
+      this.#members.isMember(vm) &&
       !this.#unadmitted.has(vm)
     );
-  }
-
-  /** True when `vm` itself is a member, not a forwarding alias of one (#2503). */
-  #isMember(vm: ComponentVMBase): boolean {
-    return this.#memberIndex.get(vm._ownershipIdentity) === vm;
-  }
-
-  /** Index writes, made with each `_children` write (#2503). */
-  #indexAdd(child: VM): void {
-    this.#memberIndex.set(child._ownershipIdentity, child);
-  }
-
-  #indexRemove(child: VM): void {
-    this.#memberIndex.delete(child._ownershipIdentity);
-  }
-
-  #indexClear(): void {
-    this.#memberIndex.clear();
-  }
-
-  /** Reverses a `place` for an attached child: it leaves the list and the index. */
-  #unplace(child: VM): void {
-    const actual = this._children.lastIndexOf(child);
-    if (actual >= 0) {
-      this._children.splice(actual, 1);
-      this.#indexRemove(child);
-    }
-    if (child._parent === this) child._parent = null;
   }
 
   /** A child population left pending is joined by the child walk, never restarted. */
@@ -737,9 +711,7 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       if (disposeRefused) disposeUnownedCandidates(this, candidates);
     };
     try {
-      if (candidates.some((child) => (child as unknown) == null)) {
-        throw new Error("child must not be null");
-      }
+      for (const child of candidates) requireChild(child);
       if (new Set(candidates.map((child) => child._ownershipIdentity)).size !== candidates.length) {
         throw new Error(
           "Factory population contains a duplicate child identity (duplicate canonical child identity)",
@@ -756,10 +728,10 @@ export abstract class CompositeVMBase<VM extends ComponentVMBase>
       parent: this,
       place: (child) => {
         this._children.push(child);
-        this.#indexAdd(child);
+        this.#members.add(child);
         child._parent = this;
       },
-      unplace: (child) => this.#unplace(child),
+      unplace: (child) => this.#members.unplace(this._children, child, this),
       autoConstruct: (child) => this._maybeAutoConstruct(child),
       stage: (child) => this.#stage([child]),
       admit: () => this.#admit(),

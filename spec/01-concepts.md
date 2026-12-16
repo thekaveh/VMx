@@ -172,13 +172,13 @@ completeness does not claim member-for-member API identity. Identifier casing
 follows the per-language idiom of ADR-0006. The same logical type appears under
 the following names:
 
-| Concept            | C#                        | Python             | TypeScript                | Swift                     | Rust                    |
-| ------------------ | ------------------------- | ------------------ | ------------------------- | ------------------------- | ----------------------- |
-| Unmodeled VM       | `ComponentVM`             | `ComponentVM`      | `ComponentVM`             | `ComponentVM`             | `ComponentVm`           |
-| Modeled VM         | `ComponentVM<M>`          | `ComponentVMOf[M]` | `ComponentVMOf<M>`        | `ComponentVMOf<M>`        | `ComponentVm<M>`        |
-| Status property    | `Status`                  | `status`           | `status`                  | `status`                  | `status()`              |
-| Builder entrypoint | `Builder()`               | `builder()`        | `builder()`               | `builder()`               | `builder()`             |
-| Null hub singleton | `NullMessageHub.Instance` | `NULL_MESSAGE_HUB` | `NullMessageHub.INSTANCE` | `NullMessageHub.INSTANCE` | `NullMessageHub::hub()` |
+| Concept            | C#                        | Python             | TypeScript                | Swift                   | Rust                    |
+| ------------------ | ------------------------- | ------------------ | ------------------------- | ----------------------- | ----------------------- |
+| Unmodeled VM       | `ComponentVM`             | `ComponentVM`      | `ComponentVM`             | `ComponentVM`           | `ComponentVm`           |
+| Modeled VM         | `ComponentVM<M>`          | `ComponentVMOf[M]` | `ComponentVMOf<M>`        | `ComponentVMOf<M>`      | `ComponentVm<M>`        |
+| Status property    | `Status`                  | `status`           | `status`                  | `status`                | `status()`              |
+| Builder entrypoint | `Builder()`               | `builder()`        | `builder()`               | `builder()`             | `builder()`             |
+| Null hub singleton | `NullMessageHub.Instance` | `NULL_MESSAGE_HUB` | `NullMessageHub.INSTANCE` | `NullMessageHub.shared` | `NullMessageHub::hub()` |
 
 C# uses PascalCase, Python and Rust methods use snake_case, TypeScript and
 Swift use camelCase. C# and Rust keep the same public type name for modeled and

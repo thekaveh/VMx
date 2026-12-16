@@ -99,13 +99,30 @@ const del = useParameterizedCommand(deleteNoteCommand, note);
 const kids = useVmChildren(folderNode);           // HierarchicalVM children snapshot
 const rows = useVmCollection(notes);              // IVmCollection snapshot
 const lines = useObservableList(consoleVm.lines); // ObservableList snapshot
+const points = useObservableList(chart.points, { schedule: "frame" }); // at most one render per frame
+const open = useObservableState(section, (s) => s.isExpandedChanged, (s) => s.isExpanded); // hub-less state
 const total = useDerivedProperty(summary.total);  // undefined until seeded
 const resource = useAsyncResource(screen.data);   // discriminated async state
+const form = useFormVm(noteForm, store);          // FormVM: model, isDirty, errors, approveError
 ```
+
+`useFormVm(form, store)` binds a `FormVM` and returns its `model`, `snapshot`,
+`isDirty`, `isValid`, `errors`, and `approveError`. The `store` must wrap the
+hub the form was built with, because a form built without `hub` publishes to
+the null hub. `approveError` holds the last failure of `approveCommand`; a
+failed `approveAsync()` rejects to its caller instead. A `null` form returns
+`null` and subscribes to nothing.
 
 Collection snapshots retain the same array identity while quiet and preserve
 the identity/order of VM items across add, remove, replace, reset, batch, and
 move events.
+
+`useObservableState(source, changed, read, equality?)` binds a VMx object that
+has no hub. It subscribes once per source to `changed(source)` and re-renders
+when `read(source)` differs. It binds `DiscriminatorVM`, `ExpandableState`,
+`FilteredCompositeVM`, `TreeSelection` and `PagedComposition`. `SearchableState`
+has no getter for its filtered array, so forward it through the owning VM.
+`useObservableList` also takes the key views of `ObservableDictionary`.
 
 `useCommand` subscribes to `canExecuteChanged`; consumers do not need a global
 polling render to refresh buttons. An `AsyncRelayCommand` sends a rejected task
@@ -165,8 +182,10 @@ emits after mount.
 
 ## 4. Conditional VMs and the Rules of Hooks
 
-Do not call `useVm` conditionally or pass `null`. Mount a child component that
-owns one unconditional hook call:
+Do not call a hook conditionally. A hook may take `null`: `useVm` and
+`useObservableState` then return `null` without calling a selector or
+subscribing, and `useObservableList` returns an empty array. When an optional VM
+owns a subtree, mount a child component that owns one unconditional hook call:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-optional-vm -->
 
@@ -194,6 +213,12 @@ Virtualized lists should use `useVmCollection` or `useObservableList` once at
 the list boundary, use stable VM/model keys, and pass item identity into rows.
 Do not create one full-list subscription per row. Bind a row's mutable VM with
 `useVm` inside the row component when row-local updates are required.
+
+A list that changes once per message or tick can pass `{ schedule: "frame" }` to
+`useObservableList` or `useVmCollection`. The hook then renders at most once per
+animation frame and reads the current list, so no item is lost. Without
+`requestAnimationFrame` (server rendering, some tests) it renders after each
+change.
 
 ## 6. Development
 

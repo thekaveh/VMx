@@ -1,3 +1,4 @@
+import Combine
 //
 // WorkspaceVM — composition root for the Notes Showcase.
 //
@@ -25,7 +26,6 @@
 //   forward-reference cycle inside the init body.
 //
 import Foundation
-import Combine
 import VMx
 
 // MARK: - FocusCell
@@ -72,10 +72,11 @@ public final class WorkspaceVM: ComponentVMBase {
     private let _notificationsVM: NotificationsVM
     private let _capabilities: CapabilityActionsVM
 
-    private let _agg: AggregateVM6<
-        NotebooksRootVM, NotesViewVM, NoteFormVM,
-        StatusBarVM, NotificationsVM, CapabilityActionsVM
-    >
+    private let _agg:
+        AggregateVM6<
+            NotebooksRootVM, NotesViewVM, NoteFormVM,
+            StatusBarVM, NotificationsVM, CapabilityActionsVM
+        >
     private let _theme: ThemeVM
     private let _globalSearch: GlobalSearchVM
 
@@ -147,7 +148,8 @@ public final class WorkspaceVM: ComponentVMBase {
     }
 
     /// The default theme seam: a fresh `ThemeVM` on the shared hub and dispatcher.
-    private static func makeDefaultTheme(hub: MessageHubProtocol, dispatcher: Dispatcher) -> ThemeVM {
+    private static func makeDefaultTheme(hub: MessageHubProtocol, dispatcher: Dispatcher) -> ThemeVM
+    {
         try! ThemeVM.builder()
             .name("theme")
             .services(hub: hub, dispatcher: dispatcher)
@@ -200,7 +202,8 @@ public final class WorkspaceVM: ComponentVMBase {
             .dialogService(dialogService)
             .notificationHub(notificationHub)
             .saveNote({ [weak noteForm] vm in
-                try await WorkspaceVM.saveNote(vm, form: noteForm, repo: repo, dispatcher: dispatcher)
+                try await WorkspaceVM.saveNote(
+                    vm, form: noteForm, repo: repo, dispatcher: dispatcher)
             })
             .build()
 
@@ -284,7 +287,6 @@ public final class WorkspaceVM: ComponentVMBase {
             .services(hub: hub, dispatcher: dispatcher)
             .repository(repo)
             .pageSize(5)
-            .searchDebounce(.milliseconds(150))
             .build()
 
         // Command trigger (used below in phase 2 and later in trackFocus /
@@ -365,7 +367,8 @@ public final class WorkspaceVM: ComponentVMBase {
         // centre pane, bind the right-pane editor.  When selection clears
         // (e.g. the selected note is deleted), unbind so no ghost data lingers.
         // Foreground-marshalled per THR-001.
-        let currentNoteSubscription = hub
+        let currentNoteSubscription =
+            hub
             .whenPropertyChanged(notesView, "current")
             .sink { [weak self] _ in
                 guard let self else { return }
@@ -387,7 +390,8 @@ public final class WorkspaceVM: ComponentVMBase {
         // a construct-time bind and a user click on the same notebook don't
         // trigger two concurrent loads.  Fire-and-forgets a Task for the async
         // bind so the foreground handler returns immediately.
-        let notebookSubscription = hub
+        let notebookSubscription =
+            hub
             .whenPropertyChanged(notebooks, "current")
             .sink { [weak self] _ in
                 guard let self else { return }
@@ -442,7 +446,8 @@ public final class WorkspaceVM: ComponentVMBase {
         repo: any NoteRepository,
         dispatcher: Dispatcher
     ) async throws {
-        let route = await performOnForeground(using: dispatcher) { [weak note, weak form] () -> NoteSaveRoute in
+        let route = await performOnForeground(using: dispatcher) {
+            [weak note, weak form] () -> NoteSaveRoute in
             guard let note else { return .nothing }
             guard let form, form.hasBoundNote, form.snapshot.id == note.model.id else {
                 return .storedModel(note.model)
@@ -470,7 +475,8 @@ public final class WorkspaceVM: ComponentVMBase {
         await performOnForeground(using: _dispatcher) { [weak self] in
             guard let self else { return }
             if self._notesView.boundNotebookId != notebookId,
-               self._requestedNotebookId == notebookId {
+                self._requestedNotebookId == notebookId
+            {
                 self._requestedNotebookId = nil
             }
         }
@@ -504,15 +510,18 @@ public final class WorkspaceVM: ComponentVMBase {
     /// Presents a file-save dialog and, if the user picks a path, loads the
     /// full workspace from the repository and exports it to that path.
     private func exportInternal() async throws {
-        guard let path = await _dialogService.pickFileToSave(
-            filter: nil,
-            title: "Export workspace",
-            suggestedName: "notes-export.json"
-        ), !path.isEmpty else { return }
+        guard
+            let path = await _dialogService.pickFileToSave(
+                filter: nil,
+                title: "Export workspace",
+                suggestedName: "notes-export.json"
+            ), !path.isEmpty
+        else { return }
         let (notebooks, notes) = try await _repo.loadAll()
         try await _repo.export(notebooks: notebooks, notes: notes, path: path)
         // The scenario's Export step confirms the written file with a toast.
-        _notificationHub.postWithoutWaiting(VMx.Notification(type: .notification, message: "Exported to \(path)"))
+        _notificationHub.postWithoutWaiting(
+            VMx.Notification(type: .notification, message: "Exported to \(path)"))
     }
 
     // MARK: - Lifecycle
@@ -583,7 +592,8 @@ public final class WorkspaceVM: ComponentVMBase {
         } catch is CancellationError {
             return
         } catch {
-            _notificationHub.postWithoutWaiting(VMx.Notification(type: .error, message: Self.constructionFailureMessage))
+            _notificationHub.postWithoutWaiting(
+                VMx.Notification(type: .error, message: Self.constructionFailureMessage))
         }
     }
 
@@ -603,9 +613,9 @@ public final class WorkspaceVM: ComponentVMBase {
     ///
     /// Required: `repository(_:)`.
     /// Optional: `name(_:)` (default `"workspace"`), `dialogService(_:)`
-    /// (default `NullDialogService.INSTANCE`), `notificationHub(_:)` (default
+    /// (default `NullDialogService.shared`), `notificationHub(_:)` (default
     /// a fresh `NotificationHub`), `messageHub(_:)` (default a fresh
-    /// `MessageHub`), `dispatcher(_:)` (default `ImmediateDispatcher.INSTANCE`),
+    /// `MessageHub`), `dispatcher(_:)` (default `ImmediateDispatcher.shared`),
     /// `notificationScheduler(_:)` (default `DispatchQueue.main`),
     /// `themeFactory(_:)` (default a fresh `ThemeVM`).
     public struct WorkspaceVMBuilder {
@@ -621,36 +631,52 @@ public final class WorkspaceVM: ComponentVMBase {
         fileprivate init() {}
 
         public func name(_ value: String) -> WorkspaceVMBuilder {
-            var c = self; c._name = value; return c
+            var c = self
+            c._name = value
+            return c
         }
         public func repository(_ repo: any NoteRepository) -> WorkspaceVMBuilder {
-            var c = self; c._repo = repo; return c
+            var c = self
+            c._repo = repo
+            return c
         }
         public func dialogService(_ service: any DialogService) -> WorkspaceVMBuilder {
-            var c = self; c._dialogService = service; return c
+            var c = self
+            c._dialogService = service
+            return c
         }
         public func notificationHub(_ hub: NotificationHubProtocol) -> WorkspaceVMBuilder {
-            var c = self; c._notificationHub = hub; return c
+            var c = self
+            c._notificationHub = hub
+            return c
         }
         public func messageHub(_ hub: MessageHubProtocol) -> WorkspaceVMBuilder {
-            var c = self; c._hub = hub; return c
+            var c = self
+            c._hub = hub
+            return c
         }
         public func dispatcher(_ d: Dispatcher) -> WorkspaceVMBuilder {
-            var c = self; c._dispatcher = d; return c
+            var c = self
+            c._dispatcher = d
+            return c
         }
         /// Scheduler that drives notification lifespans. An app passes a
         /// real-time scheduler; a test can pass a `VirtualTimeScheduler`.
         public func notificationScheduler(
             _ scheduler: any NotificationScheduler
         ) -> WorkspaceVMBuilder {
-            var c = self; c._notificationScheduler = scheduler; return c
+            var c = self
+            c._notificationScheduler = scheduler
+            return c
         }
         /// Factory for the workspace-owned theme seam. It receives the shared
         /// hub and dispatcher. The default builds a `ThemeVM` as the app does.
         public func themeFactory(
             _ factory: @escaping (MessageHubProtocol, Dispatcher) -> ThemeVM
         ) -> WorkspaceVMBuilder {
-            var c = self; c._themeFactory = factory; return c
+            var c = self
+            c._themeFactory = factory
+            return c
         }
 
         /// Validates required fields and builds the `WorkspaceVM`.
@@ -662,10 +688,10 @@ public final class WorkspaceVM: ComponentVMBase {
             }
             return WorkspaceVM(
                 repo: repo,
-                dialogService: _dialogService ?? NullDialogService.INSTANCE,
+                dialogService: _dialogService ?? NullDialogService.shared,
                 notificationHub: _notificationHub ?? NotificationHub(),
                 hub: _hub ?? MessageHub(),
-                dispatcher: _dispatcher ?? ImmediateDispatcher.INSTANCE,
+                dispatcher: _dispatcher ?? ImmediateDispatcher.shared,
                 notificationScheduler: _notificationScheduler ?? DispatchQueue.main,
                 themeFactory: _themeFactory,
                 name: _name

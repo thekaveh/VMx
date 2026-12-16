@@ -1,3 +1,4 @@
+import Combine
 //
 // ChangeSet — keyed added, changed and removed marks that coalesce until taken.
 //
@@ -11,7 +12,6 @@
 // without deadlocking.
 //
 import Foundation
-import Combine
 
 /// The changes taken from a `ChangeSet`, each list in the set's order.
 public struct ChangeSetDiff<Key: Hashable>: Equatable {
@@ -21,12 +21,6 @@ public struct ChangeSetDiff<Key: Hashable>: Equatable {
     public let changed: [Key]
     /// Keys that were removed and are still pending as removed.
     public let removed: [Key]
-
-    init(added: [Key], changed: [Key], removed: [Key]) {
-        self.added = added
-        self.changed = changed
-        self.removed = removed
-    }
 }
 
 /// Collects keyed change marks between two `take()` calls.
@@ -63,16 +57,16 @@ public final class ChangeSet<Key: Hashable>: @unchecked Sendable {
 
     /// Number of keys with a pending change.
     public var count: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return entries.count
+        return lock.withLock {
+            return entries.count
+        }
     }
 
     /// `true` when no key has a pending change.
     public var isEmpty: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return entries.isEmpty
+        return lock.withLock {
+            return entries.isEmpty
+        }
     }
 
     /// Emits once each time a mark makes an empty set non-empty. Hot, without

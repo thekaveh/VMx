@@ -4,8 +4,8 @@ use vmx::{
     AggregateVm6, ComponentVm, CompositeVm, ConfirmationVm, DecoratorCommand, DiscriminatorVm,
     FilteredCompositeVm, FormVm, MessageHub, Notification, NotificationHub, NotificationReaction,
     NotificationType, NotificationVm, NullDispatcher, PagedComposition, RelayCommand, Scheduler,
-    SearchableState, SystemScheduler, TokenPagedComposition, ValueStream, ValueSubscription,
-    VmNode, VmxError, VmxResult, NO_HOOK,
+    SystemScheduler, TokenPagedComposition, ValueStream, ValueSubscription, VmNode, VmxError,
+    VmxResult, NO_HOOK,
 };
 
 const PAGE_SIZE: usize = 2;
@@ -580,24 +580,19 @@ impl Drop for RefreshRun<'_> {
 #[derive(Clone)]
 pub struct GlobalSearchVm {
     core: ComponentVm<()>,
-    state: SearchableState<NoteModel>,
+    term: Arc<Mutex<String>>,
     pages: TokenPagedComposition<SearchHit, SearchCursor>,
     progress: Arc<Mutex<SearchProgress>>,
 }
 
 impl GlobalSearchVm {
     fn new(repository: InMemoryNoteRepository, hub: MessageHub) -> Self {
-        // The searchable state owns the term. The token pager pages over
-        // repository search results, which use the same matching rule.
-        let state = SearchableState::from_items(
-            {
-                let repository = repository.clone();
-                move || repository.notes()
-            },
-            |note: &NoteModel, term: &str| note_matches(note, term),
-        );
+        // The term is a plain field that only the first-page fetch reads. The
+        // token pager pages over repository search results, which use the
+        // same matching rule.
+        let term = Arc::new(Mutex::new(String::new()));
         let progress = Arc::new(Mutex::new(SearchProgress::default()));
-        let loader_state = state.clone();
+        let loader_term = term.clone();
         let loader_progress = progress.clone();
         let pages = TokenPagedComposition::with_loader_and_hub(
             None,
@@ -608,7 +603,7 @@ impl GlobalSearchVm {
                 let (term, offset, fetch) = match cursor {
                     Some(cursor) => (cursor.term, cursor.offset, None),
                     None => {
-                        let term = loader_state.search_term();
+                        let term = lock(&loader_term).clone();
                         let mut progress = lock(&loader_progress);
                         progress.first_page_fetches += 1;
                         progress.first_page = None;
@@ -635,25 +630,32 @@ impl GlobalSearchVm {
         );
         let vm = Self {
             core: ComponentVm::with_model("global-search", (), hub, NullDispatcher::new()),
-            state,
+            term,
             pages,
             progress,
         };
-        let state = vm.state.clone();
         let pages = vm.pages.clone();
         vm.core.own(move || {
-            state.dispose();
             pages.dispose();
         });
         vm
     }
 
+    /// Sets the term for the next explicit refresh. Setting the same term
+    /// again publishes nothing; a changed term publishes `search_term` once.
     pub fn set_query(&self, query: &str) {
-        self.state.set_search_term(query);
+        {
+            let mut term = lock(&self.term);
+            if term.as_str() == query {
+                return;
+            }
+            *term = query.to_string();
+        }
+        self.core.notify_property_changed("search_term");
     }
 
     pub fn query(&self) -> String {
-        self.state.search_term()
+        lock(&self.term).clone()
     }
 
     /// Refreshes the results for the current term.

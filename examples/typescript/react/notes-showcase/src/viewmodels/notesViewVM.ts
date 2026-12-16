@@ -11,8 +11,9 @@
  *   search          = `SearchableState<NoteVM>` (debounced 150 ms); each emission
  *                     re-runs the view
  *
- * `bindToAsync(notebookId)` cancels any prior fetch by ignoring its result
- * (in-flight fetches finish but become no-ops if a newer call superseded them).
+ * `bindToAsync(notebookId)` loads through `#notesLoad`, an `AsyncResourceVM`
+ * (spec 23): a newer bind supersedes an older load, and only the current load
+ * commits its notes.
  */
 import {
   asyncScheduler,
@@ -21,6 +22,8 @@ import {
   type SchedulerLike,
 } from "rxjs";
 import {
+  AsyncResourceStatus,
+  AsyncResourceVM,
   ComponentVMBase,
   CompositeVM,
   ConstructionStatus,
@@ -46,6 +49,12 @@ const SENTINEL = Symbol("not-set");
 /** Persists a note for its save command (ADR-0201 §2.3). */
 export type SaveNoteHandler = (vm: NoteVM) => Promise<void>;
 
+/** The notes one notebook's load produced, tagged with the notebook they belong to. */
+export interface NotebookNotes {
+  readonly notebookId: string;
+  readonly notes: readonly NoteModel[];
+}
+
 export class NotesViewVM extends ComponentVMBase {
   readonly #repo: INoteRepository;
   readonly #dialogService: IDialogService | null;
@@ -58,10 +67,14 @@ export class NotesViewVM extends ComponentVMBase {
   readonly #stateSubject: BehaviorSubject<void> = new BehaviorSubject<void>(undefined);
   readonly #isEmptyDerived: DerivedProperty<boolean>;
   readonly #pageLabelDerived: DerivedProperty<string>;
+  /** Holds the notes load: latest start wins, and a failed load is `Error`. */
+  readonly #notesLoad: AsyncResourceVM<NotebookNotes>;
 
   #showStarredOnly = false;
   #filter: ((vm: NoteVM) => boolean) | null = null;
-  #activeBindingToken = 0;
+  #requestedNotebookId: string | null = null;
+  /** The value last committed to the items; a bind that sees it again does nothing. */
+  #appliedNotes: NotebookNotes | null = null;
   #boundNotebookId: string | null = null;
   // Edge-case backfill (readonly notebook gating): mirrors the readonly
   // flag of the currently-bound notebook. The host (`WorkspaceVM`) sets
@@ -130,6 +143,26 @@ export class NotesViewVM extends ComponentVMBase {
     this.own(
       this.#inner.propertyChanged.subscribe((name) => {
         if (name === "current") this._notifyPropertyChanged("current");
+      }),
+    );
+    // Reads the requested id when each load starts, so the newest bind's id is used.
+    this.#notesLoad = this.own(
+      new AsyncResourceVM<NotebookNotes>({
+        name: `${opts.name}:notes-load`,
+        loader: async () => {
+          const notebookId = this.#requestedNotebookId;
+          if (notebookId === null) throw new Error("no notebook was requested");
+          return { notebookId, notes: await this.#repo.loadNotes(notebookId) };
+        },
+        hub: this._hub,
+        dispatcher: this._dispatcher,
+      }),
+    );
+    this.own(
+      this.#notesLoad.propertyChanged.subscribe((name) => {
+        if (name !== "state") return;
+        this._notifyPropertyChanged("notesLoadStatus");
+        this._notifyPropertyChanged("notesStatusText");
       }),
     );
     this.#paged = new PagedComposition<NoteVM>(this.#view, opts.pageSize);
@@ -326,6 +359,23 @@ export class NotesViewVM extends ComponentVMBase {
     return this.#boundNotebookId;
   }
 
+  /** Status of the notes load: `Loading` while notes are fetched, `Error` after a failure. */
+  get notesLoadStatus(): AsyncResourceStatus {
+    return this.#notesLoad.state.status;
+  }
+
+  /** The notes list's status text: shown while loading and after a failure, empty otherwise. */
+  get notesStatusText(): string {
+    switch (this.#notesLoad.state.status) {
+      case AsyncResourceStatus.Loading:
+        return "Loading notes…";
+      case AsyncResourceStatus.Error:
+        return "Could not load notes.";
+      default:
+        return "";
+    }
+  }
+
   /**
    * Readonly flag of the currently-bound notebook.
    *
@@ -345,10 +395,6 @@ export class NotesViewVM extends ComponentVMBase {
 
   // ── Binding ──────────────────────────────────────────────────────────────
 
-  /**
-   * Cancels any in-flight fetch, loads notes for the given notebook, and
-   * replaces the inner items. Resets `current` and the page.
-   */
   /** Refresh the list row for *note* after an external update (save):
    * re-seats the persisted model into the matching NoteVM and re-runs the
    * combined filter so row labels, the star marker, the starred filter,
@@ -360,13 +406,24 @@ export class NotesViewVM extends ComponentVMBase {
     this.#refreshView();
   }
 
+  /**
+   * Loads the notes of `notebookId` and replaces the inner items with them.
+   * Resets `current` and the page. A newer bind supersedes an older load, so a
+   * stale bind changes nothing; a failed load leaves the items as they were and
+   * sets `notesLoadStatus` to `Error`. The notebook stays selectable: a later
+   * bind of it loads again.
+   */
   async bindToAsync(notebookId: string): Promise<void> {
-    this.#activeBindingToken += 1;
-    const myToken = this.#activeBindingToken;
-    const notes = await this.#repo.loadNotes(notebookId);
-    if (myToken !== this.#activeBindingToken) return;
-    this.#boundNotebookId = notebookId;
-    this.#replaceItems(notes);
+    this.#requestedNotebookId = notebookId;
+    await this.#notesLoad.refresh();
+    if (this.status !== ConstructionStatus.Constructed) return;
+    const state = this.#notesLoad.state;
+    if (state.status !== AsyncResourceStatus.Ready) return;
+    const loaded = state.value;
+    if (loaded.notebookId !== this.#requestedNotebookId || loaded === this.#appliedNotes) return;
+    this.#appliedNotes = loaded;
+    this.#boundNotebookId = loaded.notebookId;
+    this.#replaceItems(loaded.notes);
   }
 
   #replaceItems(notes: readonly NoteModel[]): void {
@@ -454,17 +511,18 @@ export class NotesViewVM extends ComponentVMBase {
   }
 
   protected override _onDestruct(): void {
-    // Invalidate a load still in flight so it cannot repopulate this VM.
-    this.#activeBindingToken += 1;
+    // Cancel a load still in flight so it cannot repopulate this VM.
+    this.#notesLoad.cancel();
     this.#boundNotebookId = null;
+    this.#appliedNotes = null;
     this.#clearNotes();
     this._transitionChildren([this.#inner], false, () => super._onDestruct());
   }
 
   protected override _onDispose(): void {
-    // Invalidate a load still in flight so it cannot repopulate this VM.
-    this.#activeBindingToken += 1;
+    // The owned notes load is disposed with this VM, which cancels a load still in flight.
     this.#boundNotebookId = null;
+    this.#appliedNotes = null;
     // The store is still open here (it is owned, and disposed after this hook).
     this.#clearNotes();
     super._onDispose();

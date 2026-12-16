@@ -1142,6 +1142,17 @@ and Rust are unaffected.
 
 > Spec: `05-component-vm.md` §2.4, ADR-0335.
 
+### CVM-017 — A modeled setter asks the configured model equality before it assigns
+
+**Given** a writable modeled component whose equality compares only `id`
+**When** a new object with the same `id` and changed content is assigned
+**Then** neither channel emits, and the model, hint and callback stay unchanged
+**When** a model with a different `id` is assigned
+**Then** one model notification per channel and one callback run occur
+**And** the function receives `(current, candidate)`
+
+> Spec: `05-component-vm.md` §3 and §3.4, ADR-0338.
+
 ______________________________________________________________________
 
 ## 8. CompositeVM (`COMP-NNN`)
@@ -3608,6 +3619,16 @@ subscribers cannot fail, so Swift attaches an ordinary first subscriber
 
 > Spec: `05-component-vm.md` §8.1, `03-messages.md` §3.6, ADR-0275.
 
+### EXP-010 — SetExpanded sets the expansion to a given value
+
+**Given** a collapsed `ExpandableState`, a subscriber to `IsExpandedChanged`, and a subscriber to `CanExecuteChanged` on `ExpandCommand`
+**When** `SetExpanded(true)` is called twice
+**Then** `IsExpanded == true`, the stream subscriber observes one `true`, and `ExpandCommand` raised `CanExecuteChanged` once
+**When** `SetExpanded(false)` is called twice
+**Then** `IsExpanded == false` and the stream subscriber observes one more value, `false`
+**When** the helper is disposed and `SetExpanded(true)` is called
+**Then** `IsExpanded` stays `false` and the subscriber observes no new value
+
 ______________________________________________________________________
 
 ## 23. Localization (`LOC-NNN`) — spec v2.0
@@ -5278,6 +5299,42 @@ duplicate
 **And** each call sent one structure message and one `Parent` message
 
 > Normatively defined in `18-hierarchical-vm.md` §7. See ADR-0284.
+
+### HIER-050 — The materialized check reports whether a node holds a child cache
+
+**Given** a lazy node whose children factory counts its calls
+**When** the check is read before any `Children` read
+**Then** it reports false, and the factory count is 0
+**When** `Children` is read, and then `InvalidateChildren` is called
+**Then** the check reports true after the read, with the factory count at 1, and
+it reports false after the invalidation
+**Given** an eager node
+**When** its `construct()` runs
+**Then** the check reports true
+**Given** a lazy node whose factory returns two children with the same identity
+**When** a `Children` read is rejected for that duplicate
+**Then** the check reports false, and a later `Children` read calls the factory again
+
+> Spec: `18-hierarchical-vm.md` §4 and §4.1, ADR-0337.
+
+### HIER-051 — The materialized subtree lists loaded nodes and calls no factory
+
+**Given** a root `R` whose child `A` is materialized with children `AA` and `AB`,
+and whose child `B` is not materialized and has a counting children factory
+**When** `R.MaterializedSubtree()` is read while the hub records each message
+**Then** the list is `R`, `A`, `AA`, `AB`, `B`, the factory count of `B` stays 0,
+and no message is published
+**When** `A.InvalidateChildren()` is called, and `R.MaterializedSubtree()` is read again
+**Then** the list is `R`, `A`, `B`
+**Given** a list `L` that `R.MaterializedSubtree()` returned while `R` held `A` and `B`
+**When** `R.RemoveChild(B)` runs
+**Then** `L` still holds `R`, `A` and `B`, and a new read does not hold `B`
+**Given** a disposed root `R` with a materialized child `A`
+**When** `R.MaterializedSubtree()` and `R.IsChildrenMaterialized` are read
+**Then** the list starts with `R` and holds its materialized descendants, disposed
+ones included, and neither read throws
+
+> Spec: `18-hierarchical-vm.md` §4.1 and §9, ADR-0337.
 
 ## 26. DIA — IDialogService (chapter 19) — spec v2.1
 

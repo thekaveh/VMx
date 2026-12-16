@@ -12,6 +12,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class DictionaryRemoveReplacePositionsTests: XCTestCase {
@@ -37,7 +38,7 @@ final class DictionaryRemoveReplacePositionsTests: XCTestCase {
     /// COL-068 — Replace sets `index`, `oldIndex` and `newIndex` to the
     /// entry's position; Remove sets `index` and `oldIndex` to the position
     /// before the removal and `newIndex` to -1.
-    func testCOL068RemoveAndReplaceCarryTheEntryPosition() {
+    func testCol068RemoveAndReplaceCarryTheEntryPosition() {
         let hub = MessageHub()
         let sut = ObservableDictionary<String, Int, String>(hub: hub)
         sut.set("a", 1, "x")

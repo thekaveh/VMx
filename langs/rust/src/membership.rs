@@ -3,10 +3,14 @@
 //! Spec: `spec/06-composite-vm.md` §4 and `spec/07-group-vm.md`.
 
 use super::{
-    catch_unwind, resume_unwind, thread, Arc, AssertUnwindSafe, AtomicBool, Condvar, Mutex,
-    Ordering, ThreadId,
+    begin_parent_transfer, catch_unwind, compensate_auto_start, finish_with_first_error,
+    resume_unwind, retain_first_error, retain_parent_transfer_commit, rollback_error, thread, Arc,
+    AssertUnwindSafe, AtomicBool, ComponentCore, Condvar, ConstructionStatus, Dispatcher, HashSet,
+    LateStarts, Mutex, Ordering, ParentHandle, ParentTransfer, StartAttempt, ThreadId, VmNode,
 };
+use crate::collections::{into_item, MemberList};
 use crate::errors::{VmxError, VmxResult};
+use crate::selection_inputs::membership_section;
 use crate::sync_support::{lock, wait};
 use crate::wait_for_graph::{waits, Resource};
 
@@ -431,4 +435,416 @@ pub(crate) fn publish_in_membership_transaction(
             },
         }
     }
+}
+
+// ── Attach bodies (spec/06 §4.2, spec/07 §3, ADR-0218) ──────────────────────
+//
+// `GroupVm` and `CompositeVm` attach children through the functions below. A
+// composite passes its admission staging; a group passes `None`.
+
+/// Admission staging of a composite attach (spec/06 §4.3 rule 2). The children
+/// that one attach stages stay unselectable until it admits them. Both calls
+/// run under the membership gate that attaches the child.
+pub(crate) trait MemberStaging {
+    /// Marks `id` attached but not admitted.
+    fn stage(&mut self, id: usize);
+    /// Clears the marks, on admission or on rollback.
+    fn admit(&mut self);
+}
+
+/// The container state that an attach reads and writes, borrowed from the
+/// container for one call.
+pub(crate) struct AttachSite<'a, T: VmNode, D: Dispatcher> {
+    pub(crate) core: &'a ComponentCore<D>,
+    pub(crate) items: &'a MemberList<T>,
+    pub(crate) owner: ParentHandle,
+    pub(crate) gate: &'a Mutex<()>,
+    pub(crate) late_starts: &'a LateStarts,
+    pub(crate) auto_construct_on_add: &'a Mutex<bool>,
+    pub(crate) transaction_active: &'a Arc<AtomicBool>,
+    pub(crate) transaction_control: &'a Arc<MembershipTransactionControl>,
+    pub(crate) dispose_requested: &'a AtomicBool,
+    /// The container's own deferred-disposal test. The group and the composite
+    /// use different ones.
+    pub(crate) deferred_disposal: fn(&MembershipTransactionControl) -> bool,
+}
+
+impl<T: VmNode, D: Dispatcher> AttachSite<'_, T, D> {
+    /// Requested or deferred disposal.
+    fn disposal_pending(&self) -> bool {
+        self.dispose_requested.load(Ordering::Acquire)
+            || (self.deferred_disposal)(self.transaction_control)
+    }
+
+    /// Refuses a membership change after disposal (the disposal contract).
+    fn refused(&self) -> bool {
+        self.disposal_pending() || self.core.status() == ConstructionStatus::Disposed
+    }
+
+    /// Registers this add's start record for `item` in the current construct
+    /// walk's scope, under the membership gate that attaches it, when the add
+    /// will auto-start the child: auto-construct-on-add is on and the
+    /// container is Constructing (spec/06 §5.1). Otherwise drops any record
+    /// for `item` from that scope.
+    fn attach_start(&self, item: &T) -> Option<StartAttempt> {
+        let will_start = *lock(self.auto_construct_on_add)
+            && self.core.status() == ConstructionStatus::Constructing;
+        self.late_starts.attach(item.id(), will_start)
+    }
+
+    /// The add's auto-construct of `item`. With a start record, it constructs
+    /// a Destructed child; the add marks the record done after it ends its
+    /// membership transaction, which lets a construct walk waiting on it join
+    /// the child (ADR-0218 rule 4). Without one, it constructs only for a
+    /// Constructed container.
+    fn auto_construct_attached(&self, start: Option<&mut StartAttempt>, item: &T) -> VmxResult<()> {
+        if let Some(start) = start {
+            return start.run(self.core, item);
+        }
+        let enabled = *lock(self.auto_construct_on_add);
+        if self.core.auto_constructs_when_constructed(enabled) {
+            item.construct()
+        } else {
+            Ok(())
+        }
+    }
+}
+
+/// Where a single attach places its child.
+#[derive(Clone, Copy)]
+pub(crate) enum Slot {
+    /// Appends the child (add).
+    Append,
+    /// Inserts the child at the index, which may equal the count (insert).
+    Insert(usize),
+    /// Replaces the child at the index (replace).
+    Replace(usize),
+}
+
+/// Where a single attach put its child, and the child it displaced.
+pub(crate) struct Placement<T: VmNode> {
+    pub(crate) index: usize,
+    /// The child that a replacement took out of `index`.
+    pub(crate) replaced: Option<Arc<T>>,
+    /// The start record of an auto-constructed add (ADR-0218 rule 4).
+    late_start: Option<StartAttempt>,
+}
+
+/// Places `item` as `stored` in its slot, under the membership gate that
+/// attaches it, and registers its start record. A refusal rolls the transfer
+/// back while the gate is still held, and a failed replacement rolls it back
+/// after the gate is released.
+fn place_locked<T: VmNode, D: Dispatcher>(
+    site: &AttachSite<'_, T, D>,
+    item: &T,
+    stored: T,
+    slot: Slot,
+    transfer: &mut Option<ParentTransfer>,
+    mut staging: Option<&mut (dyn MemberStaging + '_)>,
+) -> VmxResult<Placement<T>> {
+    let gate = membership_section(site.gate);
+    let refused = match slot {
+        Slot::Replace(_) => site.disposal_pending(),
+        Slot::Append | Slot::Insert(_) => site.refused(),
+    };
+    if refused {
+        if let Some(transfer) = transfer.take() {
+            let _ = transfer.rollback();
+        }
+        return Err(VmxError::Disposed);
+    }
+    let index = match slot {
+        Slot::Append => site.items.len(),
+        Slot::Insert(index) => {
+            if index > site.items.len() {
+                if let Some(transfer) = transfer.take() {
+                    let _ = transfer.rollback();
+                }
+                return Err(VmxError::InvalidArgument("index out of range".to_string()));
+            }
+            index
+        }
+        Slot::Replace(index) => index,
+    };
+    item.set_parent_handle(Some(site.owner.clone()));
+    if let Slot::Replace(_) = slot {
+        return match site.items.replace_handle(index, stored) {
+            Ok(old) => {
+                if let Some(staged) = staging.as_deref_mut() {
+                    staged.stage(item.id());
+                }
+                Ok(Placement {
+                    index,
+                    replaced: Some(old),
+                    late_start: site.attach_start(item),
+                })
+            }
+            Err(error) => {
+                item.set_parent_handle(None);
+                drop(gate);
+                if let Some(transfer) = transfer.take() {
+                    let _ = transfer.rollback();
+                }
+                Err(error)
+            }
+        };
+    }
+    site.items.insert_silent(index, stored)?;
+    if let Some(staged) = staging {
+        // Attached but not admitted: not a member for selection yet
+        // (spec/06 §4.3 rule 2).
+        staged.stage(item.id());
+    }
+    Ok(Placement {
+        index,
+        replaced: None,
+        late_start: site.attach_start(item),
+    })
+}
+
+/// Attaches one child for an add, an insert or a replacement (spec/06 §4.2,
+/// ADR-0218). It runs, in order: the membership transaction; the parent
+/// transfer; the placement under the gate; the auto-construct and, when it
+/// fails, the compensation; the transfer commit; the admission under the gate
+/// when `staging` is set, then `admitted_locked`; and `publish`. It returns the
+/// child that a replacement displaced, and `None` otherwise.
+pub(crate) fn attach_child<T: VmNode, D: Dispatcher, R>(
+    site: &AttachSite<'_, T, D>,
+    item: &T,
+    slot: Slot,
+    mut staging: Option<&mut (dyn MemberStaging + '_)>,
+    admitted_locked: impl FnOnce(&Placement<T>) -> R,
+    publish: impl FnOnce(&Placement<T>, R) -> VmxResult<()>,
+) -> VmxResult<Option<Arc<T>>> {
+    let transaction =
+        begin_membership_transaction(site.transaction_active, site.transaction_control)?;
+    let mut transfer = begin_parent_transfer(item, &site.owner)?;
+    let original_status = item.status();
+    // The stored copy is made before the membership gate is taken (#1925).
+    let stored = item.clone();
+    let mut placed = place_locked(
+        site,
+        item,
+        stored,
+        slot,
+        &mut transfer,
+        staging.as_deref_mut(),
+    )?;
+    let admission = site
+        .auto_construct_attached(placed.late_start.as_mut(), item)
+        .and_then(|()| {
+            if site.refused() {
+                Err(VmxError::Disposed)
+            } else {
+                Ok(())
+            }
+        });
+    if let Err(error) = admission {
+        let gate = membership_section(site.gate);
+        if let Some(start) = placed.late_start.as_mut() {
+            start.forget();
+        }
+        match &placed.replaced {
+            None => {
+                if let Some(index) = site.items.position_where(|child| child.id() == item.id()) {
+                    let _ = site.items.remove_at_handle(index);
+                }
+                if let Some(staged) = staging.as_deref_mut() {
+                    staged.admit();
+                }
+                if item
+                    .parent_handle()
+                    .is_some_and(|parent| parent.same_owner(&site.owner))
+                {
+                    item.set_parent_handle(None);
+                }
+            }
+            Some(old) => {
+                if let Some(attached) = site
+                    .items
+                    .position_where(|candidate| candidate.id() == item.id())
+                {
+                    let _ = site
+                        .items
+                        .replace_handle(attached, into_item(Arc::clone(old)));
+                    old.set_parent_handle(Some(site.owner.clone()));
+                    item.set_parent_handle(None);
+                }
+                if let Some(staged) = staging.as_deref_mut() {
+                    staged.admit();
+                }
+            }
+        }
+        // Destruct after releasing the gate: its messages can reach a
+        // subscriber that disposes this container (#1066).
+        drop(gate);
+        let compensation_error = compensate_auto_start(item, original_status);
+        if let Some(transfer) = transfer.take() {
+            let _ = transfer.rollback();
+        }
+        // The start attempt ends after the transaction, so a walk waiting on it
+        // resumes outside it (ADR-0218 rule 4).
+        drop(transaction);
+        drop(placed.late_start.take());
+        return Err(rollback_error(error, compensation_error));
+    }
+    let mut commit_error = None;
+    let mut commit_panic = None;
+    if let Some(transfer) = transfer.take() {
+        retain_parent_transfer_commit(&mut commit_error, &mut commit_panic, transfer);
+    }
+    let admitted = match staging {
+        Some(staged) => {
+            // Admitted: selectable from here on (spec/06 §4.3 rules 2 and 4).
+            let _gate = membership_section(site.gate);
+            staged.admit();
+            admitted_locked(&placed)
+        }
+        None => admitted_locked(&placed),
+    };
+    retain_first_error(&mut commit_error, publish(&placed, admitted));
+    retain_first_error(&mut commit_error, transaction.finish());
+    // The start attempt ends after the transaction (ADR-0218 rule 4).
+    drop(placed.late_start.take());
+    if let Some(payload) = commit_panic {
+        resume_unwind(payload);
+    }
+    match commit_error {
+        Some(error) => Err(error),
+        None => Ok(placed.replaced),
+    }
+}
+
+/// Attaches a factory population (spec/06 §4.2, ADR-0218): the candidates
+/// attach in one transaction, with their parent transfers, one lock section
+/// that places them all, their constructions, and one compensation pass when a
+/// step fails. `on_refused` runs with the candidates when the population is
+/// refused before its first child construct, after the transaction ends
+/// (spec/06 §6). `on_committed` runs after the admission and before the
+/// publication.
+pub(crate) fn attach_children<T: VmNode, D: Dispatcher>(
+    site: &AttachSite<'_, T, D>,
+    candidates: Vec<T>,
+    mut staging: Option<&mut (dyn MemberStaging + '_)>,
+    on_refused: impl FnOnce(&[T]),
+    on_committed: impl FnOnce(),
+) -> VmxResult<()> {
+    let transaction =
+        match begin_membership_transaction(site.transaction_active, site.transaction_control) {
+            Ok(transaction) => transaction,
+            Err(error) => {
+                on_refused(&candidates);
+                return Err(error);
+            }
+        };
+    let mut identities = HashSet::with_capacity(candidates.len());
+    if !candidates.iter().all(|child| identities.insert(child.id())) {
+        drop(transaction);
+        on_refused(&candidates);
+        return Err(VmxError::DuplicateChild);
+    }
+    let mut transfers = Vec::with_capacity(candidates.len());
+    let mut original_statuses = Vec::with_capacity(candidates.len());
+    // The stored copies are made before the membership gate is taken (#1925).
+    let copies = candidates.clone();
+    let mut hooks_started = false;
+    let result = (|| {
+        for child in &candidates {
+            let transfer = begin_parent_transfer(child, &site.owner)?;
+            transfers.push(transfer);
+            original_statuses.push(child.status());
+        }
+        {
+            let _gate = membership_section(site.gate);
+            if site.disposal_pending() {
+                return Err(VmxError::Disposed);
+            }
+            for (child, copy) in candidates.iter().zip(copies) {
+                child.set_parent_handle(Some(site.owner.clone()));
+                site.items.insert_silent(site.items.len(), copy)?;
+                if let Some(staged) = staging.as_deref_mut() {
+                    staged.stage(child.id());
+                }
+            }
+        }
+        // Make the entire snapshot visible before any child hook runs, then
+        // construct each child inside the population: a failing child rolls
+        // the whole population back (spec/06 §4.2).
+        hooks_started = true;
+        for child in &candidates {
+            if child.status() != ConstructionStatus::Constructed {
+                child.construct()?;
+            }
+        }
+        if site.refused() {
+            return Err(VmxError::Disposed);
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let mut compensation_error = None;
+        let gate = membership_section(site.gate);
+        for child in candidates.iter().rev() {
+            if let Some(index) = site.items.position_where(|item| item.id() == child.id()) {
+                let _ = site.items.remove_at_handle(index);
+            }
+        }
+        if let Some(staged) = staging.as_deref_mut() {
+            staged.admit();
+        }
+        drop(gate);
+        for (child, original_status) in candidates
+            .iter()
+            .zip(&original_statuses)
+            .take(transfers.len())
+            .rev()
+        {
+            // Detached first, so a deferred compensation finds no parent
+            // (ADR-0218 rule 7).
+            if child
+                .parent_handle()
+                .is_some_and(|parent| parent.same_owner(&site.owner))
+            {
+                child.set_parent_handle(None);
+            }
+            if let Some(error) = compensate_auto_start(child, *original_status) {
+                compensation_error.get_or_insert(error);
+            }
+        }
+        for transfer in transfers.into_iter().rev().flatten() {
+            let _ = transfer.rollback();
+        }
+        let error = rollback_error(error, compensation_error);
+        if !hooks_started {
+            // The transaction ends before the refusal reads the owners.
+            drop(transaction);
+            on_refused(&candidates);
+        }
+        return Err(error);
+    }
+
+    let mut commit_error = None;
+    let mut commit_panic = None;
+    for transfer in transfers.into_iter().flatten() {
+        retain_parent_transfer_commit(&mut commit_error, &mut commit_panic, transfer);
+    }
+    if let Some(staged) = staging {
+        // Admitted after the old parents' detach commits (spec/06 §4.3 rule 2).
+        let _gate = membership_section(site.gate);
+        staged.admit();
+    }
+    on_committed();
+    for child in &candidates {
+        if let Some(index) = site
+            .items
+            .position_where(|candidate| candidate.id() == child.id())
+        {
+            site.items.publish_add(index);
+        }
+    }
+    retain_first_error(&mut commit_error, transaction.finish());
+    if let Some(payload) = commit_panic {
+        resume_unwind(payload);
+    }
+    finish_with_first_error(commit_error)
 }

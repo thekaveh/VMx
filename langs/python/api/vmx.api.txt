@@ -18,190 +18,90 @@ module vmx
     static def for_components(source: 'ObservableMembershipSource[TComponent]') -> 'AggregateChangeStream[TComponent]'
     def observe(self, emit_initial: 'bool' = False) -> 'Observable[AggregateChange[T]]'
   class AggregateVM1(typing.Generic[~V1], _AggregateVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET) -> 'None'
-    def can_construct(self) -> 'bool'
-    def can_deselect(self) -> 'bool'
-    def can_destruct(self) -> 'bool'
-    def can_reconstruct(self) -> 'bool'
-    def can_select(self) -> 'bool'
     property component_1 [get] -> V1 | None
     def components(self) -> 'list[ComponentVMProto]'
-    def construct(self) -> 'None'
-    def deselect(self) -> 'None'
-    property deselect_command [get] -> RelayCommand
-    def destruct(self) -> 'None'
     def dispose(self) -> 'None'
-    property hint [get] -> str
-    property hub [get] -> MessageHubProto[Message]
-    property is_constructed [get] -> bool
-    property is_current [get] -> bool
-    property name [get] -> str
-    property property_changed [get] -> rx.Observable[str]
-    def reconstruct(self) -> 'None'
-    property reconstruct_command [get] -> RelayCommand
-    def select(self) -> 'None'
-    property select_command [get] -> RelayCommand
-    property select_next_command [get] -> RelayCommand
-    property select_previous_command [get] -> RelayCommand
-    property status [get] -> ConstructionStatus
     property type [get] -> ViewModelType
-  class AggregateVM1Builder(typing.Generic[~V1])
+  class AggregateVM1Builder(_ServicedBuilder, typing.Generic[~V1])
     def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _factory1: 'Callable[[], V1] | None' = None) -> None
     def build(self) -> 'AggregateVM1[V1]'
     def component_1(self, factory: 'Callable[[], V1]') -> 'AggregateVM1Builder[V1]'
-    def hint(self, value: 'str') -> 'AggregateVM1Builder[V1]'
-    def name(self, value: 'str') -> 'AggregateVM1Builder[V1]'
-    def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM1Builder[V1]'
+    def hint(self: 'B', value: 'str') -> 'B'
+    def name(self: 'B', value: 'str') -> 'B'
+    def services(self: 'B', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'B'
   class AggregateVM2(typing.Generic[~V1, ~V2], _AggregateVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET) -> 'None'
-    def can_construct(self) -> 'bool'
-    def can_deselect(self) -> 'bool'
-    def can_destruct(self) -> 'bool'
-    def can_reconstruct(self) -> 'bool'
-    def can_select(self) -> 'bool'
     property component_1 [get] -> V1 | None
     property component_2 [get] -> V2 | None
     def components(self) -> 'list[ComponentVMProto]'
-    def construct(self) -> 'None'
-    def deselect(self) -> 'None'
-    property deselect_command [get] -> RelayCommand
-    def destruct(self) -> 'None'
     def dispose(self) -> 'None'
-    property hint [get] -> str
-    property hub [get] -> MessageHubProto[Message]
-    property is_constructed [get] -> bool
-    property is_current [get] -> bool
-    property name [get] -> str
-    property property_changed [get] -> rx.Observable[str]
-    def reconstruct(self) -> 'None'
-    property reconstruct_command [get] -> RelayCommand
-    def select(self) -> 'None'
-    property select_command [get] -> RelayCommand
-    property select_next_command [get] -> RelayCommand
-    property select_previous_command [get] -> RelayCommand
-    property status [get] -> ConstructionStatus
     property type [get] -> ViewModelType
-  class AggregateVM2Builder(typing.Generic[~V1, ~V2])
+  class AggregateVM2Builder(_ServicedBuilder, typing.Generic[~V1, ~V2])
     def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _factory1: 'Callable[[], V1] | None' = None, _factory2: 'Callable[[], V2] | None' = None) -> None
     def build(self) -> 'AggregateVM2[V1, V2]'
     def component_1(self, factory: 'Callable[[], V1]') -> 'AggregateVM2Builder[V1, V2]'
     def component_2(self, factory: 'Callable[[], V2]') -> 'AggregateVM2Builder[V1, V2]'
-    def hint(self, value: 'str') -> 'AggregateVM2Builder[V1, V2]'
-    def name(self, value: 'str') -> 'AggregateVM2Builder[V1, V2]'
-    def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM2Builder[V1, V2]'
+    def hint(self: 'B', value: 'str') -> 'B'
+    def name(self: 'B', value: 'str') -> 'B'
+    def services(self: 'B', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'B'
   class AggregateVM3(typing.Generic[~V1, ~V2, ~V3], _AggregateVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, component_3: 'Callable[[], V3] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET, factory3: 'Callable[[], V3] | _Unset' = UNSET) -> 'None'
-    def can_construct(self) -> 'bool'
-    def can_deselect(self) -> 'bool'
-    def can_destruct(self) -> 'bool'
-    def can_reconstruct(self) -> 'bool'
-    def can_select(self) -> 'bool'
     property component_1 [get] -> V1 | None
     property component_2 [get] -> V2 | None
     property component_3 [get] -> V3 | None
     def components(self) -> 'list[ComponentVMProto]'
-    def construct(self) -> 'None'
-    def deselect(self) -> 'None'
-    property deselect_command [get] -> RelayCommand
-    def destruct(self) -> 'None'
     def dispose(self) -> 'None'
-    property hint [get] -> str
-    property hub [get] -> MessageHubProto[Message]
-    property is_constructed [get] -> bool
-    property is_current [get] -> bool
-    property name [get] -> str
-    property property_changed [get] -> rx.Observable[str]
-    def reconstruct(self) -> 'None'
-    property reconstruct_command [get] -> RelayCommand
-    def select(self) -> 'None'
-    property select_command [get] -> RelayCommand
-    property select_next_command [get] -> RelayCommand
-    property select_previous_command [get] -> RelayCommand
-    property status [get] -> ConstructionStatus
     property type [get] -> ViewModelType
-  class AggregateVM3Builder(typing.Generic[~V1, ~V2, ~V3])
+  class AggregateVM3Builder(_ServicedBuilder, typing.Generic[~V1, ~V2, ~V3])
     def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _factory1: 'Callable[[], V1] | None' = None, _factory2: 'Callable[[], V2] | None' = None, _factory3: 'Callable[[], V3] | None' = None) -> None
     def build(self) -> 'AggregateVM3[V1, V2, V3]'
     def component_1(self, factory: 'Callable[[], V1]') -> 'AggregateVM3Builder[V1, V2, V3]'
     def component_2(self, factory: 'Callable[[], V2]') -> 'AggregateVM3Builder[V1, V2, V3]'
     def component_3(self, factory: 'Callable[[], V3]') -> 'AggregateVM3Builder[V1, V2, V3]'
-    def hint(self, value: 'str') -> 'AggregateVM3Builder[V1, V2, V3]'
-    def name(self, value: 'str') -> 'AggregateVM3Builder[V1, V2, V3]'
-    def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM3Builder[V1, V2, V3]'
+    def hint(self: 'B', value: 'str') -> 'B'
+    def name(self: 'B', value: 'str') -> 'B'
+    def services(self: 'B', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'B'
   class AggregateVM4(typing.Generic[~V1, ~V2, ~V3, ~V4], _AggregateVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, component_3: 'Callable[[], V3] | _Unset' = UNSET, component_4: 'Callable[[], V4] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET, factory3: 'Callable[[], V3] | _Unset' = UNSET, factory4: 'Callable[[], V4] | _Unset' = UNSET) -> 'None'
-    def can_construct(self) -> 'bool'
-    def can_deselect(self) -> 'bool'
-    def can_destruct(self) -> 'bool'
-    def can_reconstruct(self) -> 'bool'
-    def can_select(self) -> 'bool'
     property component_1 [get] -> V1 | None
     property component_2 [get] -> V2 | None
     property component_3 [get] -> V3 | None
     property component_4 [get] -> V4 | None
     def components(self) -> 'list[ComponentVMProto]'
-    def construct(self) -> 'None'
-    def deselect(self) -> 'None'
-    property deselect_command [get] -> RelayCommand
-    def destruct(self) -> 'None'
     def dispose(self) -> 'None'
-    property hint [get] -> str
-    property hub [get] -> MessageHubProto[Message]
-    property is_constructed [get] -> bool
-    property is_current [get] -> bool
-    property name [get] -> str
-    property property_changed [get] -> rx.Observable[str]
-    def reconstruct(self) -> 'None'
-    property reconstruct_command [get] -> RelayCommand
-    def select(self) -> 'None'
-    property select_command [get] -> RelayCommand
-    property select_next_command [get] -> RelayCommand
-    property select_previous_command [get] -> RelayCommand
-    property status [get] -> ConstructionStatus
     property type [get] -> ViewModelType
-  class AggregateVM4Builder(typing.Generic[~V1, ~V2, ~V3, ~V4])
+  class AggregateVM4Builder(_ServicedBuilder, typing.Generic[~V1, ~V2, ~V3, ~V4])
     def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _factory1: 'Callable[[], V1] | None' = None, _factory2: 'Callable[[], V2] | None' = None, _factory3: 'Callable[[], V3] | None' = None, _factory4: 'Callable[[], V4] | None' = None) -> None
     def build(self) -> 'AggregateVM4[V1, V2, V3, V4]'
     def component_1(self, factory: 'Callable[[], V1]') -> 'AggregateVM4Builder[V1, V2, V3, V4]'
     def component_2(self, factory: 'Callable[[], V2]') -> 'AggregateVM4Builder[V1, V2, V3, V4]'
     def component_3(self, factory: 'Callable[[], V3]') -> 'AggregateVM4Builder[V1, V2, V3, V4]'
     def component_4(self, factory: 'Callable[[], V4]') -> 'AggregateVM4Builder[V1, V2, V3, V4]'
-    def hint(self, value: 'str') -> 'AggregateVM4Builder[V1, V2, V3, V4]'
-    def name(self, value: 'str') -> 'AggregateVM4Builder[V1, V2, V3, V4]'
-    def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM4Builder[V1, V2, V3, V4]'
+    def hint(self: 'B', value: 'str') -> 'B'
+    def name(self: 'B', value: 'str') -> 'B'
+    def services(self: 'B', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'B'
   class AggregateVM5(typing.Generic[~V1, ~V2, ~V3, ~V4, ~V5], _AggregateVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, component_3: 'Callable[[], V3] | _Unset' = UNSET, component_4: 'Callable[[], V4] | _Unset' = UNSET, component_5: 'Callable[[], V5] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET, factory3: 'Callable[[], V3] | _Unset' = UNSET, factory4: 'Callable[[], V4] | _Unset' = UNSET, factory5: 'Callable[[], V5] | _Unset' = UNSET) -> 'None'
-    def can_construct(self) -> 'bool'
-    def can_deselect(self) -> 'bool'
-    def can_destruct(self) -> 'bool'
-    def can_reconstruct(self) -> 'bool'
-    def can_select(self) -> 'bool'
     property component_1 [get] -> V1 | None
     property component_2 [get] -> V2 | None
     property component_3 [get] -> V3 | None
     property component_4 [get] -> V4 | None
     property component_5 [get] -> V5 | None
     def components(self) -> 'list[ComponentVMProto]'
-    def construct(self) -> 'None'
-    def deselect(self) -> 'None'
-    property deselect_command [get] -> RelayCommand
-    def destruct(self) -> 'None'
     def dispose(self) -> 'None'
-    property hint [get] -> str
-    property hub [get] -> MessageHubProto[Message]
-    property is_constructed [get] -> bool
-    property is_current [get] -> bool
-    property name [get] -> str
-    property property_changed [get] -> rx.Observable[str]
-    def reconstruct(self) -> 'None'
-    property reconstruct_command [get] -> RelayCommand
-    def select(self) -> 'None'
-    property select_command [get] -> RelayCommand
-    property select_next_command [get] -> RelayCommand
-    property select_previous_command [get] -> RelayCommand
-    property status [get] -> ConstructionStatus
     property type [get] -> ViewModelType
-  class AggregateVM5Builder(typing.Generic[~V1, ~V2, ~V3, ~V4, ~V5])
+  class AggregateVM5Builder(_ServicedBuilder, typing.Generic[~V1, ~V2, ~V3, ~V4, ~V5])
     def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _factory1: 'Callable[[], V1] | None' = None, _factory2: 'Callable[[], V2] | None' = None, _factory3: 'Callable[[], V3] | None' = None, _factory4: 'Callable[[], V4] | None' = None, _factory5: 'Callable[[], V5] | None' = None) -> None
     def build(self) -> 'AggregateVM5[V1, V2, V3, V4, V5]'
     def component_1(self, factory: 'Callable[[], V1]') -> 'AggregateVM5Builder[V1, V2, V3, V4, V5]'
@@ -209,16 +109,13 @@ module vmx
     def component_3(self, factory: 'Callable[[], V3]') -> 'AggregateVM5Builder[V1, V2, V3, V4, V5]'
     def component_4(self, factory: 'Callable[[], V4]') -> 'AggregateVM5Builder[V1, V2, V3, V4, V5]'
     def component_5(self, factory: 'Callable[[], V5]') -> 'AggregateVM5Builder[V1, V2, V3, V4, V5]'
-    def hint(self, value: 'str') -> 'AggregateVM5Builder[V1, V2, V3, V4, V5]'
-    def name(self, value: 'str') -> 'AggregateVM5Builder[V1, V2, V3, V4, V5]'
-    def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM5Builder[V1, V2, V3, V4, V5]'
+    def hint(self: 'B', value: 'str') -> 'B'
+    def name(self: 'B', value: 'str') -> 'B'
+    def services(self: 'B', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'B'
   class AggregateVM6(typing.Generic[~V1, ~V2, ~V3, ~V4, ~V5, ~V6], _AggregateVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', component_1: 'Callable[[], V1] | _Unset' = UNSET, component_2: 'Callable[[], V2] | _Unset' = UNSET, component_3: 'Callable[[], V3] | _Unset' = UNSET, component_4: 'Callable[[], V4] | _Unset' = UNSET, component_5: 'Callable[[], V5] | _Unset' = UNSET, component_6: 'Callable[[], V6] | _Unset' = UNSET, factory1: 'Callable[[], V1] | _Unset' = UNSET, factory2: 'Callable[[], V2] | _Unset' = UNSET, factory3: 'Callable[[], V3] | _Unset' = UNSET, factory4: 'Callable[[], V4] | _Unset' = UNSET, factory5: 'Callable[[], V5] | _Unset' = UNSET, factory6: 'Callable[[], V6] | _Unset' = UNSET) -> 'None'
-    def can_construct(self) -> 'bool'
-    def can_deselect(self) -> 'bool'
-    def can_destruct(self) -> 'bool'
-    def can_reconstruct(self) -> 'bool'
-    def can_select(self) -> 'bool'
     property component_1 [get] -> V1 | None
     property component_2 [get] -> V2 | None
     property component_3 [get] -> V3 | None
@@ -226,26 +123,9 @@ module vmx
     property component_5 [get] -> V5 | None
     property component_6 [get] -> V6 | None
     def components(self) -> 'list[ComponentVMProto]'
-    def construct(self) -> 'None'
-    def deselect(self) -> 'None'
-    property deselect_command [get] -> RelayCommand
-    def destruct(self) -> 'None'
     def dispose(self) -> 'None'
-    property hint [get] -> str
-    property hub [get] -> MessageHubProto[Message]
-    property is_constructed [get] -> bool
-    property is_current [get] -> bool
-    property name [get] -> str
-    property property_changed [get] -> rx.Observable[str]
-    def reconstruct(self) -> 'None'
-    property reconstruct_command [get] -> RelayCommand
-    def select(self) -> 'None'
-    property select_command [get] -> RelayCommand
-    property select_next_command [get] -> RelayCommand
-    property select_previous_command [get] -> RelayCommand
-    property status [get] -> ConstructionStatus
     property type [get] -> ViewModelType
-  class AggregateVM6Builder(typing.Generic[~V1, ~V2, ~V3, ~V4, ~V5, ~V6])
+  class AggregateVM6Builder(_ServicedBuilder, typing.Generic[~V1, ~V2, ~V3, ~V4, ~V5, ~V6])
     def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _factory1: 'Callable[[], V1] | None' = None, _factory2: 'Callable[[], V2] | None' = None, _factory3: 'Callable[[], V3] | None' = None, _factory4: 'Callable[[], V4] | None' = None, _factory5: 'Callable[[], V5] | None' = None, _factory6: 'Callable[[], V6] | None' = None) -> None
     def build(self) -> 'AggregateVM6[V1, V2, V3, V4, V5, V6]'
     def component_1(self, factory: 'Callable[[], V1]') -> 'AggregateVM6Builder[V1, V2, V3, V4, V5, V6]'
@@ -254,9 +134,9 @@ module vmx
     def component_4(self, factory: 'Callable[[], V4]') -> 'AggregateVM6Builder[V1, V2, V3, V4, V5, V6]'
     def component_5(self, factory: 'Callable[[], V5]') -> 'AggregateVM6Builder[V1, V2, V3, V4, V5, V6]'
     def component_6(self, factory: 'Callable[[], V6]') -> 'AggregateVM6Builder[V1, V2, V3, V4, V5, V6]'
-    def hint(self, value: 'str') -> 'AggregateVM6Builder[V1, V2, V3, V4, V5, V6]'
-    def name(self, value: 'str') -> 'AggregateVM6Builder[V1, V2, V3, V4, V5, V6]'
-    def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'AggregateVM6Builder[V1, V2, V3, V4, V5, V6]'
+    def hint(self: 'B', value: 'str') -> 'B'
+    def name(self: 'B', value: 'str') -> 'B'
+    def services(self: 'B', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'B'
   class AsyncRelayCommand(object)
     def __init__(self, task: 'Callable[[], Awaitable[None]] | None', predicate: 'Callable[[], bool] | None', triggers: 'list[rx.Observable[object]]', *, throw_on_cancel: 'bool' = False, blocked_reason: 'Callable[[], str | None] | None' = None) -> 'None'
     def blocked_reason(self, parameter: 'object' = None) -> 'str | None'
@@ -310,41 +190,21 @@ module vmx
     member IDLE = 'Idle'
     member LOADING = 'Loading'
     member READY = 'Ready'
-  class AsyncResourceVM(typing.Generic[~T], _ComponentVMBase)
+  class AsyncResourceVM(typing.Generic[~T], ComponentVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', loader: 'Callable[[], Awaitable[T]]', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', hint: 'str' = '', retention: 'AsyncResourceRetention' = <AsyncResourceRetention.DISCARD_PREVIOUS: 'DiscardPrevious'>, cleanup_value: 'Callable[[T], None] | None' = None, initial_value: 'T | _Unset' = <_Unset.UNSET: 'unset'>) -> 'None'
-    def can_construct(self) -> 'bool'
-    def can_deselect(self) -> 'bool'
-    def can_destruct(self) -> 'bool'
-    def can_reconstruct(self) -> 'bool'
-    def can_select(self) -> 'bool'
     def cancel(self) -> 'None'
     property cancel_command [get] -> RelayCommand
-    def construct(self) -> 'None'
-    def deselect(self) -> 'None'
-    property deselect_command [get] -> RelayCommand
-    def destruct(self) -> 'None'
     def dispose(self) -> 'None'
     async def ensure_loaded(self) -> 'None'
-    property hint [get] -> str
-    property hub [get] -> MessageHubProto[Message]
-    property is_constructed [get] -> bool
-    property is_current [get] -> bool
     async def load(self) -> 'None'
     property load_command [get] -> AsyncRelayCommand
-    property name [get] -> str
-    property property_changed [get] -> rx.Observable[str]
-    def reconstruct(self) -> 'None'
-    property reconstruct_command [get] -> RelayCommand
     async def refresh(self) -> 'None'
     async def reload(self) -> 'None'
     property reload_command [get] -> AsyncRelayCommand
     def reset(self) -> 'None'
-    def select(self) -> 'None'
-    property select_command [get] -> RelayCommand
-    property select_next_command [get] -> RelayCommand
-    property select_previous_command [get] -> RelayCommand
     property state [get] -> AsyncResourceState[T]
-    property status [get] -> ConstructionStatus
     property type [get] -> ViewModelType
   class BatchAttachRejection(typing.Generic[~TVM])
     def __init__(self, item: 'TVM', reason: 'BatchAttachRejectionReason', detail: 'str | None' = None) -> None
@@ -418,16 +278,33 @@ module vmx
     def can_execute(self, parameter: 'object' = None) -> 'bool'
     property can_execute_changed [get] -> rx.Observable[None]
     def execute(self, parameter: 'object' = None) -> 'None'
-  class ComponentVM(_ComponentVMBase)
+  class ComponentVM(ComponentVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False) -> 'None'
     static def builder() -> 'ComponentVMBuilder'
+    classmethod def create(cls, *, name: 'str | None' = None, hub: 'MessageHubProto[Message] | None' = None, dispatcher: 'Dispatcher | None' = None, hint: 'str' = '', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False) -> 'ComponentVM'
+    def dispose(self) -> 'None'
+    property type [get] -> ViewModelType
+  class ComponentVMBase(ABC, _DisposalScope)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
+    def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False) -> 'None'
+    protected def _complete_lifecycle_hook_after(self, future: 'Future[None]') -> 'None'
+    protected def _notify_property_changed(self, property_name: 'str') -> 'None'
+    protected def _on_construct(self) -> 'None'
+    protected def _on_destruct(self) -> 'None'
+    protected def _on_dispose(self) -> 'None'
+    protected def _own(self, resource: '_OwnedResourceT') -> '_OwnedResourceT'
+    protected def _own_member(self, member: '_MemberT') -> '_MemberT'
+    protected def _raise_property_changed(self, property_name: 'str') -> 'None'
+    protected static def _transition_children(children: 'Iterable[ComponentVMProto]', *, construct: 'bool', after: 'Callable[[], None] | None' = None) -> 'Future[None]'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
     def can_destruct(self) -> 'bool'
     def can_reconstruct(self) -> 'bool'
     def can_select(self) -> 'bool'
     def construct(self) -> 'None'
-    classmethod def create(cls, *, name: 'str | None' = None, hub: 'MessageHubProto[Message] | None' = None, dispatcher: 'Dispatcher | None' = None, hint: 'str' = '', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False) -> 'ComponentVM'
     def deselect(self) -> 'None'
     property deselect_command [get] -> RelayCommand
     def destruct(self) -> 'None'
@@ -446,59 +323,40 @@ module vmx
     property select_previous_command [get] -> RelayCommand
     property status [get] -> ConstructionStatus
     property type [get] -> ViewModelType
-  class ComponentVMBuilder(object)
+  class ComponentVMBuilder(_ServicedBuilder)
     def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _on_construct: 'Callable[[], None] | None' = None, _on_destruct: 'Callable[[], None] | None' = None, _background: 'bool' = False) -> None
     def background(self, value: 'bool') -> 'ComponentVMBuilder'
     def build(self) -> 'ComponentVM'
-    def hint(self, value: 'str') -> 'ComponentVMBuilder'
-    def name(self, value: 'str') -> 'ComponentVMBuilder'
+    def hint(self: 'B', value: 'str') -> 'B'
+    def name(self: 'B', value: 'str') -> 'B'
     def on_construct(self, callback: 'Callable[[], None]') -> 'ComponentVMBuilder'
     def on_destruct(self, callback: 'Callable[[], None]') -> 'ComponentVMBuilder'
-    def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'ComponentVMBuilder'
+    def services(self: 'B', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'B'
     def with_null_services(self) -> 'ComponentVMBuilder'
-  class ComponentVMOf(typing.Generic[~M], _ComponentVMBase)
-    def __init__(self, *, name: 'str', hint: 'str' = '', model: 'M | _Unset' = UNSET, initial_model: 'M | _Unset' = UNSET, modeled_hinter: 'Callable[[M], str] | None' = None, on_model_changed: 'Callable[[M], None] | None' = None, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False, vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>) -> 'None'
+  class ComponentVMOf(typing.Generic[~M], ComponentVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
+    def __init__(self, *, name: 'str', hint: 'str' = '', model: 'M | _Unset' = UNSET, initial_model: 'M | _Unset' = UNSET, modeled_hinter: 'Callable[[M], str] | None' = None, on_model_changed: 'Callable[[M], None] | None' = None, model_equals: 'Callable[[M, M], bool] | None' = None, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False, vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>) -> 'None'
     static def builder() -> 'ComponentVMOfBuilder[M]'
-    def can_construct(self) -> 'bool'
-    def can_deselect(self) -> 'bool'
-    def can_destruct(self) -> 'bool'
-    def can_reconstruct(self) -> 'bool'
-    def can_select(self) -> 'bool'
-    def construct(self) -> 'None'
-    classmethod def create(cls, *, name: 'str | None' = None, model: 'M', hub: 'MessageHubProto[Message] | None' = None, dispatcher: 'Dispatcher | None' = None, hint: 'str' = '', modeled_hinter: 'Callable[[M], str] | None' = None, on_model_changed: 'Callable[[M], None] | None' = None, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False, vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>) -> 'ComponentVMOf[M]'
-    def deselect(self) -> 'None'
-    property deselect_command [get] -> RelayCommand
-    def destruct(self) -> 'None'
+    classmethod def create(cls, *, name: 'str | None' = None, model: 'M', hub: 'MessageHubProto[Message] | None' = None, dispatcher: 'Dispatcher | None' = None, hint: 'str' = '', modeled_hinter: 'Callable[[M], str] | None' = None, on_model_changed: 'Callable[[M], None] | None' = None, model_equals: 'Callable[[M, M], bool] | None' = None, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False, vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>) -> 'ComponentVMOf[M]'
     def dispose(self) -> 'None'
-    property hint [get] -> str
-    property hub [get] -> MessageHubProto[Message]
-    property is_constructed [get] -> bool
-    property is_current [get] -> bool
     property model [get/set] -> M
     property modeled_hint [get] -> str
-    property name [get] -> str
-    property property_changed [get] -> rx.Observable[str]
-    def reconstruct(self) -> 'None'
-    property reconstruct_command [get] -> RelayCommand
     def republish_model(self) -> 'None'
-    def select(self) -> 'None'
-    property select_command [get] -> RelayCommand
-    property select_next_command [get] -> RelayCommand
-    property select_previous_command [get] -> RelayCommand
-    property status [get] -> ConstructionStatus
     property type [get] -> ViewModelType
-  class ComponentVMOfBuilder(typing.Generic[~M])
-    def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _model: 'object' = <object object>, _model_set: 'bool' = False, _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _modeled_hinter: 'Callable[[M], str] | None' = None, _on_model_changed: 'Callable[[M], None] | None' = None, _on_construct: 'Callable[[], None] | None' = None, _on_destruct: 'Callable[[], None] | None' = None, _background: 'bool' = False, _vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>) -> None
+  class ComponentVMOfBuilder(_ServicedBuilder, typing.Generic[~M])
+    def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _model: 'object' = <object object>, _model_set: 'bool' = False, _modeled_hinter: 'Callable[[M], str] | None' = None, _on_model_changed: 'Callable[[M], None] | None' = None, _on_construct: 'Callable[[], None] | None' = None, _on_destruct: 'Callable[[], None] | None' = None, _background: 'bool' = False, _vm_type: 'ViewModelType' = <ViewModelType.COMPONENT: 'Component'>, _model_equals: 'Callable[[M, M], bool] | None' = None) -> None
     def background(self, value: 'bool') -> 'ComponentVMOfBuilder[M]'
     def build(self) -> 'ComponentVMOf[M]'
-    def hint(self, value: 'str') -> 'ComponentVMOfBuilder[M]'
+    def hint(self: 'B', value: 'str') -> 'B'
     def model(self, value: 'M') -> 'ComponentVMOfBuilder[M]'
+    def model_equals(self, equals: 'Callable[[M, M], bool]') -> 'ComponentVMOfBuilder[M]'
     def modeled_hinter(self, hinter: 'Callable[[M], str]') -> 'ComponentVMOfBuilder[M]'
-    def name(self, value: 'str') -> 'ComponentVMOfBuilder[M]'
+    def name(self: 'B', value: 'str') -> 'B'
     def on_construct(self, callback: 'Callable[[], None]') -> 'ComponentVMOfBuilder[M]'
     def on_destruct(self, callback: 'Callable[[], None]') -> 'ComponentVMOfBuilder[M]'
     def on_model_changed(self, callback: 'Callable[[M], None]') -> 'ComponentVMOfBuilder[M]'
-    def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'ComponentVMOfBuilder[M]'
+    def services(self: 'B', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'B'
     def vm_type(self, value: 'ViewModelType') -> 'ComponentVMOfBuilder[M]'
     def with_null_services(self) -> 'ComponentVMOfBuilder[M]'
   class CompositeCommand(object)
@@ -511,6 +369,8 @@ module vmx
   class CompositeVM(typing.Generic[~VM], vmx.composites.composite_vm._CompositeVMBase[~VM])
     def __contains__(self, item: 'object') -> 'bool'
     def __delitem__(self, index: 'int') -> 'None'
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'VM | list[VM]'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', async_selection: 'bool' = False, auto_construct_on_add: 'bool' = False, children: 'Callable[[], Iterable[VM]] | None' = None, children_factory: 'Callable[[], Iterable[VM]] | None' = None, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, current: 'Callable[[Iterable[VM]], VM | None] | None' = None, current_selector: 'Callable[[Iterable[VM]], VM | None] | None' = None, on_current_changed: 'Callable[[VM | None], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'None'
     def __iter__(self) -> 'Iterator[VM]'
@@ -520,56 +380,34 @@ module vmx
     def append(self, item: 'VM') -> 'None'
     def batch_update(self) -> 'BatchUpdateHandle'
     static def builder() -> 'CompositeVMBuilder[VM]'
-    def can_construct(self) -> 'bool'
-    def can_deselect(self) -> 'bool'
-    def can_destruct(self) -> 'bool'
-    def can_reconstruct(self) -> 'bool'
-    def can_select(self) -> 'bool'
     def can_select_component(self, vm: 'VM') -> 'bool'
     def clear(self) -> 'None'
-    def construct(self) -> 'None'
     def contains_child(self, vm: '_ComponentVMBase') -> 'bool'
     def copy_to(self, target: 'list[VM]', array_index: 'int') -> 'None'
     property count [get] -> int
     classmethod def create(cls, *, name: 'str | None' = None, hub: 'MessageHubProto[Message] | None' = None, dispatcher: 'Dispatcher | None' = None, children: 'Callable[[], Iterable[VM]] | None' = None, hint: 'str' = '', async_selection: 'bool' = False, auto_construct_on_add: 'bool' = False, current: 'Callable[[Iterable[VM]], VM | None] | None' = None, on_current_changed: 'Callable[[VM | None], None] | None' = None, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'CompositeVM[VM]'
     property current [get/set] -> VM | None
     property current_child [get] -> object | None
-    def deselect(self) -> 'None'
     def deselect_child(self, vm: '_ComponentVMBase') -> 'None'
-    property deselect_command [get] -> RelayCommand
     def deselect_component(self, vm: 'VM') -> 'None'
-    def destruct(self) -> 'None'
     def detach_for_transfer(self, vm: '_ComponentVMBase') -> '_ParentTransfer'
     def dispose(self) -> 'None'
-    property hint [get] -> str
-    property hub [get] -> MessageHubProto[Message]
     def index(self, value: 'VM', start: 'int' = 0, stop: 'int | None' = None) -> 'int'
     def index_of(self, item: 'VM') -> 'int'
     def insert(self, index: 'int', item: 'VM') -> 'None'
-    property is_constructed [get] -> bool
-    property is_current [get] -> bool
     def move(self, from_index: 'int', to_index: 'int') -> 'None'
-    property name [get] -> str
     property on_collection_changed [get] -> rx.Observable[CollectionChangedEvent]
     property owner [get] -> _ComponentVMBase
     property owner_parent [get] -> _ParentCompositeVM | None
-    property property_changed [get] -> rx.Observable[str]
-    def reconstruct(self) -> 'None'
-    property reconstruct_command [get] -> RelayCommand
     def remove(self, item: 'VM') -> 'bool'
     def remove_at(self, index: 'int') -> 'None'
-    def select(self) -> 'None'
     def select_child(self, vm: '_ComponentVMBase') -> 'None'
-    property select_command [get] -> RelayCommand
     def select_component(self, vm: 'VM') -> 'None'
-    property select_next_command [get] -> RelayCommand
-    property select_previous_command [get] -> RelayCommand
     def snapshot(self) -> 'tuple[VM, ...]'
-    property status [get] -> ConstructionStatus
     def subscribe_membership(self, callback: 'Callable[[], None]') -> 'DisposableBase'
     property supports_child_selection [get] -> bool
     property type [get] -> ViewModelType
-  class CompositeVMBuilder(typing.Generic[~VM])
+  class CompositeVMBuilder(_ServicedBuilder, typing.Generic[~VM])
     def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _async_selection: 'bool' = False, _auto_construct_on_add: 'bool' = False, _children_factory: 'Callable[[], Iterable[VM]] | None' = None, _on_construct: 'Callable[[], None] | None' = None, _on_destruct: 'Callable[[], None] | None' = None, _current_selector: 'Callable[[Iterable[VM]], VM | None] | None' = None, _on_current_changed: 'Callable[[VM | None], None] | None' = None, _destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> None
     def async_selection(self, value: 'bool') -> 'CompositeVMBuilder[VM]'
     def auto_construct_on_add(self, value: 'bool') -> 'CompositeVMBuilder[VM]'
@@ -577,15 +415,17 @@ module vmx
     def children(self, factory: 'Callable[[], Iterable[VM]]') -> 'CompositeVMBuilder[VM]'
     def current(self, selector: 'Callable[[Iterable[VM]], VM | None]') -> 'CompositeVMBuilder[VM]'
     def destruct_order(self, order: 'ChildOrder') -> 'CompositeVMBuilder[VM]'
-    def hint(self, value: 'str') -> 'CompositeVMBuilder[VM]'
-    def name(self, value: 'str') -> 'CompositeVMBuilder[VM]'
+    def hint(self: 'B', value: 'str') -> 'B'
+    def name(self: 'B', value: 'str') -> 'B'
     def on_construct(self, callback: 'Callable[[], None]') -> 'CompositeVMBuilder[VM]'
     def on_current_changed(self, callback: 'Callable[[VM | None], None]') -> 'CompositeVMBuilder[VM]'
     def on_destruct(self, callback: 'Callable[[], None]') -> 'CompositeVMBuilder[VM]'
-    def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'CompositeVMBuilder[VM]'
+    def services(self: 'B', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'B'
   class CompositeVMOf(typing.Generic[~M, ~VM], vmx.composites.composite_vm._CompositeVMBase[~VM])
     def __contains__(self, item: 'object') -> 'bool'
     def __delitem__(self, index: 'int') -> 'None'
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'VM | list[VM]'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', async_selection: 'bool' = False, auto_construct_on_add: 'bool' = False, children_models: 'Callable[[], Iterable[M]]', child_model_to_child_view_model: 'Callable[[M], VM] | _Unset' = UNSET, child_model_to_child_vm: 'Callable[[M], VM] | _Unset' = UNSET, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, current: 'Callable[[Iterable[VM]], VM | None] | None' = None, current_selector: 'Callable[[Iterable[VM]], VM | None] | None' = None, on_current_changed: 'Callable[[VM | None], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'None'
     def __iter__(self) -> 'Iterator[VM]'
@@ -595,55 +435,33 @@ module vmx
     def append(self, item: 'VM') -> 'None'
     def batch_update(self) -> 'BatchUpdateHandle'
     static def builder() -> 'CompositeVMOfBuilder[M, VM]'
-    def can_construct(self) -> 'bool'
-    def can_deselect(self) -> 'bool'
-    def can_destruct(self) -> 'bool'
-    def can_reconstruct(self) -> 'bool'
-    def can_select(self) -> 'bool'
     def can_select_component(self, vm: 'VM') -> 'bool'
     def clear(self) -> 'None'
-    def construct(self) -> 'None'
     def contains_child(self, vm: '_ComponentVMBase') -> 'bool'
     def copy_to(self, target: 'list[VM]', array_index: 'int') -> 'None'
     property count [get] -> int
     property current [get/set] -> VM | None
     property current_child [get] -> object | None
-    def deselect(self) -> 'None'
     def deselect_child(self, vm: '_ComponentVMBase') -> 'None'
-    property deselect_command [get] -> RelayCommand
     def deselect_component(self, vm: 'VM') -> 'None'
-    def destruct(self) -> 'None'
     def detach_for_transfer(self, vm: '_ComponentVMBase') -> '_ParentTransfer'
     def dispose(self) -> 'None'
-    property hint [get] -> str
-    property hub [get] -> MessageHubProto[Message]
     def index(self, value: 'VM', start: 'int' = 0, stop: 'int | None' = None) -> 'int'
     def index_of(self, item: 'VM') -> 'int'
     def insert(self, index: 'int', item: 'VM') -> 'None'
-    property is_constructed [get] -> bool
-    property is_current [get] -> bool
     def move(self, from_index: 'int', to_index: 'int') -> 'None'
-    property name [get] -> str
     property on_collection_changed [get] -> rx.Observable[CollectionChangedEvent]
     property owner [get] -> _ComponentVMBase
     property owner_parent [get] -> _ParentCompositeVM | None
-    property property_changed [get] -> rx.Observable[str]
-    def reconstruct(self) -> 'None'
-    property reconstruct_command [get] -> RelayCommand
     def remove(self, item: 'VM') -> 'bool'
     def remove_at(self, index: 'int') -> 'None'
-    def select(self) -> 'None'
     def select_child(self, vm: '_ComponentVMBase') -> 'None'
-    property select_command [get] -> RelayCommand
     def select_component(self, vm: 'VM') -> 'None'
-    property select_next_command [get] -> RelayCommand
-    property select_previous_command [get] -> RelayCommand
     def snapshot(self) -> 'tuple[VM, ...]'
-    property status [get] -> ConstructionStatus
     def subscribe_membership(self, callback: 'Callable[[], None]') -> 'DisposableBase'
     property supports_child_selection [get] -> bool
     property type [get] -> ViewModelType
-  class CompositeVMOfBuilder(typing.Generic[~M, ~VM])
+  class CompositeVMOfBuilder(_ServicedBuilder, typing.Generic[~M, ~VM])
     def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _async_selection: 'bool' = False, _auto_construct_on_add: 'bool' = False, _children_models: 'Callable[[], Iterable[M]] | None' = None, _child_model_to_child_vm: 'Callable[[M], VM] | None' = None, _on_construct: 'Callable[[], None] | None' = None, _on_destruct: 'Callable[[], None] | None' = None, _current_selector: 'Callable[[Iterable[VM]], VM | None] | None' = None, _on_current_changed: 'Callable[[VM | None], None] | None' = None, _destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> None
     def async_selection(self, value: 'bool') -> 'CompositeVMOfBuilder[M, VM]'
     def auto_construct_on_add(self, value: 'bool') -> 'CompositeVMOfBuilder[M, VM]'
@@ -652,12 +470,12 @@ module vmx
     def children_models(self, factory: 'Callable[[], Iterable[M]]') -> 'CompositeVMOfBuilder[M, VM]'
     def current(self, selector: 'Callable[[Iterable[VM]], VM | None]') -> 'CompositeVMOfBuilder[M, VM]'
     def destruct_order(self, order: 'ChildOrder') -> 'CompositeVMOfBuilder[M, VM]'
-    def hint(self, value: 'str') -> 'CompositeVMOfBuilder[M, VM]'
-    def name(self, value: 'str') -> 'CompositeVMOfBuilder[M, VM]'
+    def hint(self: 'B', value: 'str') -> 'B'
+    def name(self: 'B', value: 'str') -> 'B'
     def on_construct(self, callback: 'Callable[[], None]') -> 'CompositeVMOfBuilder[M, VM]'
     def on_current_changed(self, callback: 'Callable[[VM | None], None]') -> 'CompositeVMOfBuilder[M, VM]'
     def on_destruct(self, callback: 'Callable[[], None]') -> 'CompositeVMOfBuilder[M, VM]'
-    def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'CompositeVMOfBuilder[M, VM]'
+    def services(self: 'B', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'B'
   class ConfirmationDecoratorCommand(object)
     def __init__(self, inner: 'Command', confirm: 'Callable[[], Awaitable[bool]]') -> 'None'
     def blocked_reason(self, parameter: 'Any' = None) -> 'str | None'
@@ -732,6 +550,7 @@ module vmx
     property expand_command [get] -> RelayCommand
     property is_expanded [get] -> bool
     property is_expanded_changed [get] -> Observable[bool]
+    def set_expanded(self, expanded: 'bool') -> 'None'
     def toggle_expansion(self) -> 'None'
     property toggle_expansion_command [get] -> RelayCommand
   class FileFilter(object)
@@ -768,7 +587,9 @@ module vmx
     attribute sender: object
     attribute sender_name: str
     property sender_object [get] -> object
-  class FormVM(typing.Generic[~TM])
+  class FormVM(_DisposalScope, typing.Generic[~TM])
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, initial: 'TM', persister: 'Callable[[TM], Awaitable[None]]', hub: 'MessageHubProto[Any] | None' = None, strict: 'bool' = False, snapshotter: 'Callable[[TM], TM] | None' = None, validators: 'Mapping[str, FieldValidator[TM]] | None' = None, model_validator: 'ModelValidator[TM] | None' = None, reset_on_approved: 'Callable[[TM], TM] | None' = None) -> 'None'
     async def approve_async(self) -> 'None'
     property approve_command [get] -> RelayCommand
@@ -800,6 +621,8 @@ module vmx
     def strict(self, value: 'bool') -> 'FormVMBuilder[TM]'
     def validator(self, field: 'str', value: 'Callable[[TM], str | None]') -> 'FormVMBuilder[TM]'
   class ForwardingComponentVM(_ForwardingMembership, typing.Generic[~M])
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, wrapped: 'ComponentVMOfProto[M]') -> 'None'
     def can_construct(self) -> 'bool'
     def can_deselect(self) -> 'bool'
@@ -831,6 +654,8 @@ module vmx
   class ForwardingCompositeVM(_ForwardingMembership, typing.Generic[~VM])
     def __contains__(self, item: 'object') -> 'bool'
     def __delitem__(self, index: 'int') -> 'None'
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'VM | list[VM]'
     def __init__(self, wrapped: 'CompositeVMProto[VM]') -> 'None'
     def __iter__(self) -> 'Iterator[VM]'
@@ -883,9 +708,11 @@ module vmx
     def subscribe_membership(self, callback: 'Callable[[], None]') -> 'DisposableBase'
     property supports_child_selection [get] -> bool
     property type [get] -> ViewModelType
-  class GroupVM(typing.Generic[~VM], _ComponentVMBase)
+  class GroupVM(typing.Generic[~VM], ComponentVMBase)
     def __contains__(self, item: 'object') -> 'bool'
     def __delitem__(self, index: 'int') -> 'None'
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __getitem__(self, index: 'int | slice') -> 'VM | list[VM]'
     def __init__(self, *, name: 'str', hint: 'str' = '', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', auto_construct_on_add: 'bool' = False, children: 'Callable[[], Iterable[VM]] | None' = None, children_factory: 'Callable[[], Iterable[VM]] | None' = None, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'None'
     def __iter__(self) -> 'Iterator[VM]'
@@ -894,105 +721,65 @@ module vmx
     def add(self, item: 'VM') -> 'None'
     def append(self, item: 'VM') -> 'None'
     def batch_update(self) -> 'BatchUpdateHandle'
-    def can_construct(self) -> 'bool'
-    def can_deselect(self) -> 'bool'
-    def can_destruct(self) -> 'bool'
-    def can_reconstruct(self) -> 'bool'
-    def can_select(self) -> 'bool'
     def clear(self) -> 'None'
-    def construct(self) -> 'None'
     def copy_to(self, target: 'list[VM]', array_index: 'int') -> 'None'
     property count [get] -> int
     classmethod def create(cls, *, name: 'str | None' = None, hub: 'MessageHubProto[Message] | None' = None, dispatcher: 'Dispatcher | None' = None, children: 'Callable[[], Iterable[VM]] | None' = None, hint: 'str' = '', auto_construct_on_add: 'bool' = False, on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> 'GroupVM[VM]'
-    def deselect(self) -> 'None'
-    property deselect_command [get] -> RelayCommand
-    def destruct(self) -> 'None'
     def dispose(self) -> 'None'
-    property hint [get] -> str
-    property hub [get] -> MessageHubProto[Message]
     def index(self, value: 'VM', start: 'int' = 0, stop: 'int | None' = None) -> 'int'
     def index_of(self, item: 'VM') -> 'int'
     def insert(self, index: 'int', item: 'VM') -> 'None'
-    property is_constructed [get] -> bool
-    property is_current [get] -> bool
     def move(self, from_index: 'int', to_index: 'int') -> 'None'
-    property name [get] -> str
     property on_collection_changed [get] -> rx.Observable[CollectionChangedEvent]
-    property property_changed [get] -> rx.Observable[str]
-    def reconstruct(self) -> 'None'
-    property reconstruct_command [get] -> RelayCommand
     def remove(self, item: 'VM') -> 'bool'
     def remove_at(self, index: 'int') -> 'None'
-    def select(self) -> 'None'
-    property select_command [get] -> RelayCommand
-    property select_next_command [get] -> RelayCommand
-    property select_previous_command [get] -> RelayCommand
     def snapshot(self) -> 'tuple[VM, ...]'
-    property status [get] -> ConstructionStatus
     def subscribe_membership(self, callback: 'Callable[[], None]') -> 'DisposableBase'
     property type [get] -> ViewModelType
-  class GroupVMBuilder(typing.Generic[~VM])
+  class GroupVMBuilder(_ServicedBuilder, typing.Generic[~VM])
     def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _auto_construct_on_add: 'bool' = False, _children_factory: 'Callable[[], Iterable[VM]] | None' = None, _on_construct: 'Callable[[], None] | None' = None, _on_destruct: 'Callable[[], None] | None' = None, _destruct_order: 'ChildOrder' = <ChildOrder.INSERTION: 'insertion'>) -> None
     def auto_construct_on_add(self, value: 'bool') -> 'GroupVMBuilder[VM]'
     def build(self) -> 'GroupVM[VM]'
     def children(self, factory: 'Callable[[], Iterable[VM]]') -> 'GroupVMBuilder[VM]'
     def destruct_order(self, order: 'ChildOrder') -> 'GroupVMBuilder[VM]'
-    def hint(self, value: 'str') -> 'GroupVMBuilder[VM]'
-    def name(self, value: 'str') -> 'GroupVMBuilder[VM]'
+    def hint(self: 'B', value: 'str') -> 'B'
+    def name(self: 'B', value: 'str') -> 'B'
     def on_construct(self, callback: 'Callable[[], None]') -> 'GroupVMBuilder[VM]'
     def on_destruct(self, callback: 'Callable[[], None]') -> 'GroupVMBuilder[VM]'
-    def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'GroupVMBuilder[VM]'
-  class HierarchicalVM(typing.Generic[~TModel, ~TVM], _ComponentVMBase)
+    def services(self: 'B', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'B'
+  class HierarchicalVM(typing.Generic[~TModel, ~TVM], ComponentVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, model: 'TModel', children_factory: 'Callable[[TVM], Iterable[TVM]]', hub: 'MessageHubProto[Any]', dispatcher: 'Dispatcher', name: 'str | None' = None, hint: 'str' = '', eager_children: 'bool' = False) -> 'None'
     def __iter__(self) -> 'Iterator[TVM]'
     def add_child(self, child: 'TVM') -> 'None'
     def attach_many(self, items: 'Iterable[TVM]', *, key_of: 'Callable[[TVM], Hashable]', parent_key_of: 'Callable[[TVM], Hashable | None]', on_missing_parent: 'MissingParentPolicy' = <MissingParentPolicy.PARK: 'park'>) -> 'BatchAttachResult[TVM]'
-    def can_construct(self) -> 'bool'
-    def can_deselect(self) -> 'bool'
-    def can_destruct(self) -> 'bool'
-    def can_reconstruct(self) -> 'bool'
-    def can_select(self) -> 'bool'
     property children [get] -> Sequence[TVM]
-    def construct(self) -> 'None'
     property depth [get] -> int
-    def deselect(self) -> 'None'
-    property deselect_command [get] -> RelayCommand
-    def destruct(self) -> 'None'
     def dispose(self) -> 'None'
-    property hint [get] -> str
-    property hub [get] -> MessageHubProto[Message]
     def invalidate_children(self) -> 'None'
     def invalidate_subtree(self) -> 'None'
-    property is_constructed [get] -> bool
-    property is_current [get] -> bool
+    property is_children_materialized [get] -> bool
     property is_first [get] -> bool
     property is_last [get] -> bool
     property is_leaf [get] -> bool
     property is_root [get] -> bool
+    def materialized_subtree(self) -> 'list[TVM]'
     property model [get] -> TModel
-    property name [get] -> str
     property parent [get] -> TVM | None
     property parked_attach_count [get] -> int
     property path [get] -> Sequence[TVM]
-    property property_changed [get] -> rx.Observable[str]
-    def reconstruct(self) -> 'None'
-    property reconstruct_command [get] -> RelayCommand
     def remove_child(self, child: 'TVM') -> 'None'
     def reparent_child(self, child: 'TVM') -> 'None'
-    def select(self) -> 'None'
-    property select_command [get] -> RelayCommand
-    property select_next_command [get] -> RelayCommand
-    property select_previous_command [get] -> RelayCommand
-    property status [get] -> ConstructionStatus
     property type [get] -> ViewModelType
-  class HierarchicalVMBuilder(typing.Generic[~TModel, ~TVM])
-    def __init__(self, _model: 'object' = <object object>, _model_set: 'bool' = False, _children_factory: 'Callable[[Any], Iterable[Any]] | None' = None, _hub: 'MessageHubProto[Any] | None' = None, _dispatcher: 'Dispatcher | None' = None, _name: 'str | None' = None, _hint: 'str' = '', _eager_children: 'bool' = False, _vm_factory: 'Callable[..., Any] | None' = None) -> None
+  class HierarchicalVMBuilder(_ServicedBuilder, typing.Generic[~TModel, ~TVM])
+    def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _model: 'object' = <object object>, _model_set: 'bool' = False, _children_factory: 'Callable[[Any], Iterable[Any]] | None' = None, _eager_children: 'bool' = False, _vm_factory: 'Callable[..., Any] | None' = None) -> None
     def build(self) -> 'TVM'
     def children_factory(self, value: 'Callable[[TVM], Iterable[TVM]]') -> 'HierarchicalVMBuilder[TModel, TVM]'
     def eager_children(self, value: 'bool') -> 'HierarchicalVMBuilder[TModel, TVM]'
-    def hint(self, value: 'str') -> 'HierarchicalVMBuilder[TModel, TVM]'
+    def hint(self: 'B', value: 'str') -> 'B'
     def model(self, value: 'TModel') -> 'HierarchicalVMBuilder[TModel, TVM]'
-    def name(self, value: 'str') -> 'HierarchicalVMBuilder[TModel, TVM]'
+    def name(self: 'B', value: 'str') -> 'B'
     def services(self, hub: 'MessageHubProto[Any]', dispatcher: 'Dispatcher') -> 'HierarchicalVMBuilder[TModel, TVM]'
     def vm_factory(self, factory: 'Callable[..., TVM]') -> 'HierarchicalVMBuilder[TModel, TVM]'
     def with_default_services(self) -> 'HierarchicalVMBuilder[TModel, TVM]'
@@ -1241,47 +1028,27 @@ module vmx
     property on_item_replaced [get] -> rx.Observable[tuple[T, T, int]]
     property on_property_changed [get] -> rx.Observable[str]
     property on_reset [get] -> rx.Observable[None]
-  class ReadonlyComponentVMOf(typing.Generic[~M], _ComponentVMBase)
+  class ReadonlyComponentVMOf(typing.Generic[~M], ComponentVMBase)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, *, name: 'str', hint: 'str' = '', model: 'M', modeled_hinter: 'Callable[[M], str] | None' = None, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher', on_construct: 'Callable[[], None] | None' = None, on_destruct: 'Callable[[], None] | None' = None, background: 'bool' = False) -> 'None'
     static def builder() -> 'ReadonlyComponentVMOfBuilder[M]'
-    def can_construct(self) -> 'bool'
-    def can_deselect(self) -> 'bool'
-    def can_destruct(self) -> 'bool'
-    def can_reconstruct(self) -> 'bool'
-    def can_select(self) -> 'bool'
-    def construct(self) -> 'None'
-    def deselect(self) -> 'None'
-    property deselect_command [get] -> RelayCommand
-    def destruct(self) -> 'None'
     def dispose(self) -> 'None'
-    property hint [get] -> str
-    property hub [get] -> MessageHubProto[Message]
-    property is_constructed [get] -> bool
-    property is_current [get] -> bool
     property model [get] -> M
     property modeled_hint [get] -> str
-    property name [get] -> str
-    property property_changed [get] -> rx.Observable[str]
-    def reconstruct(self) -> 'None'
-    property reconstruct_command [get] -> RelayCommand
     def republish_model(self) -> 'None'
-    def select(self) -> 'None'
-    property select_command [get] -> RelayCommand
-    property select_next_command [get] -> RelayCommand
-    property select_previous_command [get] -> RelayCommand
-    property status [get] -> ConstructionStatus
     property type [get] -> ViewModelType
-  class ReadonlyComponentVMOfBuilder(typing.Generic[~M])
-    def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _model: 'object' = <object object>, _model_set: 'bool' = False, _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _modeled_hinter: 'Callable[[M], str] | None' = None, _on_construct: 'Callable[[], None] | None' = None, _on_destruct: 'Callable[[], None] | None' = None, _background: 'bool' = False) -> None
+  class ReadonlyComponentVMOfBuilder(_ServicedBuilder, typing.Generic[~M])
+    def __init__(self, _name: 'str | None' = None, _hint: 'str' = '', _hub: 'MessageHubProto[Message] | None' = None, _dispatcher: 'Dispatcher | None' = None, _model: 'object' = <object object>, _model_set: 'bool' = False, _modeled_hinter: 'Callable[[M], str] | None' = None, _on_construct: 'Callable[[], None] | None' = None, _on_destruct: 'Callable[[], None] | None' = None, _background: 'bool' = False) -> None
     def background(self, value: 'bool') -> 'ReadonlyComponentVMOfBuilder[M]'
     def build(self) -> 'ReadonlyComponentVMOf[M]'
-    def hint(self, value: 'str') -> 'ReadonlyComponentVMOfBuilder[M]'
+    def hint(self: 'B', value: 'str') -> 'B'
     def model(self, value: 'M') -> 'ReadonlyComponentVMOfBuilder[M]'
     def modeled_hinter(self, hinter: 'Callable[[M], str]') -> 'ReadonlyComponentVMOfBuilder[M]'
-    def name(self, value: 'str') -> 'ReadonlyComponentVMOfBuilder[M]'
+    def name(self: 'B', value: 'str') -> 'B'
     def on_construct(self, callback: 'Callable[[], None]') -> 'ReadonlyComponentVMOfBuilder[M]'
     def on_destruct(self, callback: 'Callable[[], None]') -> 'ReadonlyComponentVMOfBuilder[M]'
-    def services(self, hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'ReadonlyComponentVMOfBuilder[M]'
+    def services(self: 'B', hub: 'MessageHubProto[Message]', dispatcher: 'Dispatcher') -> 'B'
     def with_null_services(self) -> 'ReadonlyComponentVMOfBuilder[M]'
   class ReasonedCommand(Protocol)
     def blocked_reason(self, parameter: 'Any' = None) -> 'str | None'
@@ -1443,6 +1210,7 @@ module vmx
   def from_sources(*sources: 'Observable[object]', transform: 'Callable[..., TValue]', can_set: 'Callable[[TValue], bool] | None' = None, set_action: 'Callable[[TValue], None] | None' = None) -> 'DerivedProperty[TValue]'
   def from_three(source1: 'Observable[T1]', source2: 'Observable[T2]', source3: 'Observable[T3]', transform: 'Callable[[T1, T2, T3], TValue]', *, can_set: 'Callable[[TValue], bool] | None' = None, set_action: 'Callable[[TValue], None] | None' = None) -> 'DerivedProperty[TValue]'
   def from_two(source1: 'Observable[T1]', source2: 'Observable[T2]', transform: 'Callable[[T1, T2], TValue]', *, can_set: 'Callable[[TValue], bool] | None' = None, set_action: 'Callable[[TValue], None] | None' = None) -> 'DerivedProperty[TValue]'
+  def messages_of(hub: 'MessageHubProto[Any]', message_type: 'type[TMsg]') -> 'Observable[TMsg]'
   def observe_property(source: 'TSource', property_name: 'str', getter: 'Callable[[TSource], Any] | None' = None, *, equality: 'Callable[[Any, Any], bool] | None' = None) -> 'rx.Observable[Any]'
   def precede_with(command: 'Command', other: 'Command') -> 'CompositeCommand'
   def property_value_changed_messages_for(hub: 'Any', source: 'Any', property_name: 'str') -> 'Observable[Any]'
@@ -1549,6 +1317,7 @@ module vmx.commands
 module vmx.components
   ChildOrder = vmx.ChildOrder
   ComponentVM = vmx.ComponentVM
+  ComponentVMBase = vmx.ComponentVMBase
   ComponentVMBuilder = vmx.ComponentVMBuilder
   ComponentVMOf = vmx.ComponentVMOf
   ComponentVMOfBuilder = vmx.ComponentVMOfBuilder
@@ -1676,14 +1445,18 @@ module vmx.messages
   TreeStructureChange = vmx.TreeStructureChange
   TreeStructureChangedMessage = vmx.TreeStructureChangedMessage
   TypedMessage = vmx.TypedMessage
+  messages_of = vmx.messages_of
   property_value_changed_messages_for = vmx.property_value_changed_messages_for
   subscribe_value = vmx.subscribe_value
   when_property_changed = vmx.when_property_changed
 
 module vmx.notifications
   class ConfirmationVM(NotificationVM)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, notification: 'Notification', hub: 'INotificationHub', scheduler: 'SchedulerBase', lifespan: 'timedelta | None' = None, tick_interval: 'timedelta | None' = None) -> 'None'
     property approve_command [get] -> RelayCommand
+    def dispose(self) -> 'None'
     property reject_command [get] -> RelayCommand
   class INotificationHub(Protocol)
     property pending [get] -> Observable[list[Notification]]
@@ -1708,7 +1481,9 @@ module vmx.notifications
     member CONFIRMATION = 3
     member ERROR = 1
     member NOTIFICATION = 2
-  class NotificationVM(object)
+  class NotificationVM(_DisposalScope)
+    def __enter__(self) -> 'Self'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', tb: 'TracebackType | None') -> 'None'
     def __init__(self, notification: 'Notification', hub: 'INotificationHub', scheduler: 'SchedulerBase', lifespan: 'timedelta | None' = None, tick_interval: 'timedelta | None' = None) -> 'None'
     property dismiss_command [get] -> RelayCommand
     def dispose(self) -> 'None'

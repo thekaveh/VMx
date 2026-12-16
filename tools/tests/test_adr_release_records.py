@@ -39,8 +39,9 @@ HISTORY = SPEC / "HISTORY.md"
 CATALOG_PATH = "spec/12-conformance.md"
 ALLOWLIST = Path(__file__).with_name("adr_release_records_allowlist.json")
 
-# Rule B checks a HISTORY section only from this release on. The sections of
-# earlier releases wait for the spec/HISTORY.md backfill in #1809.
+# Rule B checks a HISTORY section only from this release on. For 2.2.0 to 3.29.0,
+# test_adr_spec_version_labels.py checks the ADR citations, and the IDs new in an
+# untagged earlier release cannot be read from the spec tags (#1814).
 FIRST_ENFORCED_RELEASE = "3.30.0"
 
 # A finding is (allowlist key, message). The key starts with the rule letter.

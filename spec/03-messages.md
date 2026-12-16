@@ -534,9 +534,10 @@ They differ only in what they emit — the property *value* versus the matching
 route of §3.7 (ADR-0323). For a value stream of one VM's property that does not use
 the hub, see chapter 05 §2.4.
 
-Sections 7.1–7.3 are informative convenience APIs, apart from the sender rule that
-§7.1 and §7.2 state. Section 7.4 defines the normative cross-flavor `subscribeValue`
-behavior.
+Sections 7.1–7.3 and 7.5 are informative convenience APIs, apart from the sender
+rule that §7.1 and §7.2 state. Section 7.4 defines the normative cross-flavor
+`subscribeValue` behavior. Section 7.5 filters the hub by message class instead of
+by sender and property.
 
 ### 7.1 `PropertyValueChangedMessagesFor` — project the value (spec v2.1)
 
@@ -604,12 +605,12 @@ addition:
 
 Per-flavor names and shapes:
 
-| Flavor     | Name                    | Entry point                             | Multi-name form                                             | No names                       |
-| ---------- | ----------------------- | --------------------------------------- | ----------------------------------------------------------- | ------------------------------ |
-| C#         | `WhenPropertyChanged`   | Extension method on `IMessageHub`       | `params string[] propertyNames` overload                    | `ArgumentException`            |
-| Python     | `when_property_changed` | Module-level function in `vmx.messages` | `property_name, *property_names` (pass `*names` for a list) | `TypeError` (missing argument) |
-| TypeScript | `whenPropertyChanged`   | Named export from `src/messages`        | `propertyName: string \| readonly string[]`                 | `RangeError`                   |
-| Swift      | `whenPropertyChanged`   | Method on `MessageHubProtocol`          | `String, String, String...` overload (two or more names)    | Does not compile               |
+| Flavor     | Name                    | Entry point                             | Multi-name form                                                                              | No names                       |
+| ---------- | ----------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------ |
+| C#         | `WhenPropertyChanged`   | Extension method on `IMessageHub`       | `params string[] propertyNames` overload                                                     | `ArgumentException`            |
+| Python     | `when_property_changed` | Module-level function in `vmx.messages` | `property_name, *property_names` (pass `*names` for a list)                                  | `TypeError` (missing argument) |
+| TypeScript | `whenPropertyChanged`   | Named export from `src/messages`        | `propertyName: string \| readonly string[]`; a first overload takes `keyof` names (ADR-0344) | `RangeError`                   |
+| Swift      | `whenPropertyChanged`   | Method on `MessageHubProtocol`          | `String, String, String...` overload (two or more names)                                     | Does not compile               |
 
 Like §7.1 the helper is informative, and so is its multi-name form, apart from the
 sender rule of rule 1, which `FWD-007` tests (ADR-0233). The four flavors that ship
@@ -624,8 +625,14 @@ for the rationale and ADR-0160 for the multi-name form.
 TypeScript additionally exports `isPropertyChanged`, `isCollectionChanged`,
 `isConstructionStatusChanged` and `isTreeStructureChanged` for narrowing mixed
 raw `IMessage` arrays or streams to the corresponding existing concrete message
-classes. `isTreeStructureChanged` classifies by class, then by shape, so a tree
-message from a second copy of the package still matches. Optional
+classes. Each predicate classifies by class, then by shape, so a message from a
+second copy of the package still matches. `isTreeStructureChanged` matches the
+shape of ADR-0163. The other three match an object whose own enumerable keys are
+exactly the fields of their class, with a string `senderName`: `isPropertyChanged`
+needs a string `propertyName`; `isCollectionChanged` needs an `action` of `add`,
+`remove`, `replace`, `move` or `reset`, array `newItems` and `oldItems`, and integer
+`index`, `oldIndex` and `newIndex`; `isConstructionStatusChanged` needs a `status`
+that is a `ConstructionStatus` value. Optional
 constraint objects select the existing sender/source and family-specific fields;
 the unary forms can be passed directly to `Array.filter` or RxJS `filter`.
 Generic sender narrowing requires a supplied sender that is checked by identity;
@@ -640,8 +647,8 @@ semantics, delivery, ordering, lifecycle, or payloads. They are TypeScript-only
 type ergonomics under ADR-0006, add no conformance ID, and create no API
 requirement for the other flavors. Existing §7.1 and §7.2 helpers remain the
 higher-level choices when the hub, sender, and property are already known. See
-ADR-0094 for the exact matching and overload decisions, and ADR-0163 for the
-tree predicate.
+ADR-0094 for the exact matching and overload decisions, ADR-0163 for the tree
+predicate, and ADR-0342 for the shape rules of the other three.
 
 ### 7.4 `subscribeValue` — imperative selected-state bridge
 
@@ -739,6 +746,25 @@ the observed VM; the imperative consumer owns its lifetime.
 The bridge does not perform dependency tracking, dynamic collection-member
 fan-in, or automatic resubscription. Use `AggregateChangeStream` (ADR-0098) for
 dynamic membership; see ADR-0095 for the fixed-source bridge.
+
+### 7.5 Python `messages_of` — typed stream of one message class (informative, spec v3.30)
+
+Python additionally exports `messages_of(hub, message_type)` from `vmx.messages`
+and `vmx`. It returns the hub's `messages` stream filtered to the instances of
+`message_type`, including subclasses, in hub order, typed as
+`Observable[message_type]`. It changes no message semantics, delivery, ordering or
+lifecycle, adds no conformance ID, and creates no API requirement for the other
+flavors, which narrow the stream with their own idiom:
+
+| Flavor     | Stream of one message class                        |
+| ---------- | -------------------------------------------------- |
+| C#         | `hub.Messages.OfType<T>()`                         |
+| Python     | `messages_of(hub, T)`                              |
+| TypeScript | a type guard in RxJS `filter`                      |
+| Swift      | `hub.messages.compactMap { $0 as? T }`             |
+| Rust       | none; `Message::Custom` carries only a name (#673) |
+
+See ADR-0347.
 
 ## 8. Conformance
 

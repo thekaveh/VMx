@@ -44,7 +44,7 @@ cancellation, and documentation publication.
 The main local check families are:
 
 - C#: restore, build, test, and `dotnet format`
-- Python: `uv sync --locked --all-extras`, then `uv run python -m pytest`,
+- Python: `uv sync --locked --all-groups`, then `uv run python -m pytest`,
   `ruff`, `mypy --strict` on `src/vmx`, and `mypy --config-file mypy-tests.ini tests`
 - TypeScript: `npm ci`, fixture sync, typecheck, lint, build, and test.
   Vitest global setup runs `npm run build`, including fixture and schema
@@ -52,7 +52,7 @@ The main local check families are:
   reruns, direct `npx vitest`, and coverage runs. Generated writes do not
   trigger reruns. Rerun manually after changing spec inputs outside Vitest's
   import graph. Do not run a separate build of the package while tests run.
-- Swift: `swift build` and `swift test`
+- Swift: `swift build`, `swift test`, and `swift format lint --strict`
 - Rust: `cargo fmt --check`,
   `cargo clippy --locked --all-targets --all-features -- -D warnings`, and
   `cargo test --locked --all-features`
@@ -144,7 +144,7 @@ swift test --package-path langs/swift \
 ```
 
 The Python command assumes the locked environment has already been synchronized
-with `UV_PYTHON=3.12 uv --directory langs/python sync --locked --all-extras`.
+with `UV_PYTHON=3.12 uv --directory langs/python sync --locked --all-groups`.
 CI additionally repeats the Linux commands three times normally and three times
 under `taskset` on a CPU returned by `os.sched_getaffinity(0)`. Do not substitute
 CPU 0: hosted runners may exclude it. The Swift mutation experiment belongs in

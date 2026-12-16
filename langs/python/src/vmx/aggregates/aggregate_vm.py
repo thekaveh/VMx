@@ -15,13 +15,15 @@ from typing import Generic, TypeVar, overload
 from typing_extensions import deprecated
 
 from vmx._renamed_keywords import UNSET, _Unset, resolve_required
+from vmx.components._ownership import (
+    _exclusive_ownership_reservation_batch,
+    _ParentCompositeVM,
+    _ParentTransfer,
+)
 from vmx.components._unowned_candidates import dispose_unowned_candidates
 from vmx.components.base import (
     _ComponentVMBase,
     _dispose_children_then_self,
-    _exclusive_ownership_reservation_batch,
-    _ParentCompositeVM,
-    _ParentTransfer,
     _selection_input_scope,
 )
 from vmx.components.protocols import ComponentVMProto, ViewModelType

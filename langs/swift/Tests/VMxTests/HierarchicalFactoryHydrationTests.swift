@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 private final class HydrationNode: HierarchicalVM<String, HydrationNode> {}
@@ -13,19 +14,19 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
             model: "first",
             childrenFactory: { _ in [] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         let second = HydrationNode(
             model: "second",
             childrenFactory: { _ in [] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         let grandchild = HydrationNode(
             model: "grandchild",
             childrenFactory: { _ in [] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         _ = first.addChild(grandchild)
         XCTAssertEqual(first.path.map(\.model), ["first"])
@@ -35,7 +36,7 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
             model: "root",
             childrenFactory: { _ in snapshot },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
 
         guard case .failure(.invalidFactoryOutput) = root.tryChildren() else {
@@ -64,7 +65,7 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
             model: "child",
             childrenFactory: { _ in [] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         let root = HydrationNode(
             model: "root",
@@ -73,7 +74,7 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
                 return [child]
             },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
 
         root.removeChild(child)
@@ -92,14 +93,14 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
         defer { subscription.cancel() }
         let duplicate = HydrationNode(
             model: "duplicate", childrenFactory: { _ in [] }, hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE)
+            dispatcher: ImmediateDispatcher.shared)
         let stranger = HydrationNode(
             model: "stranger", childrenFactory: { _ in [] }, hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE)
+            dispatcher: ImmediateDispatcher.shared)
         var snapshot = [duplicate, duplicate]
         let root = HydrationNode(
             model: "root", childrenFactory: { _ in snapshot }, hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE)
+            dispatcher: ImmediateDispatcher.shared)
         guard case .failure(.invalidFactoryOutput) = root.addChild(stranger) else {
             return XCTFail("addChild must report the invalid output")
         }
@@ -125,7 +126,7 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
             model: "self",
             childrenFactory: { _ in [selfNode] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         guard case .failure(.invalidFactoryOutput) = selfNode.tryChildren() else {
             return XCTFail("self must be rejected")
@@ -135,20 +136,20 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
             model: "attached",
             childrenFactory: { _ in [] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         let oldParent = HydrationNode(
             model: "old",
             childrenFactory: { _ in [] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         _ = oldParent.addChild(attached)
         let newParent = HydrationNode(
             model: "new",
             childrenFactory: { _ in [attached] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         guard case .failure(.invalidFactoryOutput) = newParent.tryChildren() else {
             return XCTFail("already-parented child must be rejected")
@@ -159,13 +160,13 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
             model: "ancestor",
             childrenFactory: { _ in [] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         let descendant = HydrationNode(
             model: "descendant",
             childrenFactory: { _ in [ancestor] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         _ = ancestor.addChild(descendant)
         guard case .failure(.invalidFactoryOutput) = descendant.tryChildren() else {
@@ -183,7 +184,7 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
             "reparent",
             "attach",
             "invalidate-children",
-            "invalidate-subtree"
+            "invalidate-subtree",
         ] {
             let hub = MessageHub()
             var messages: [any Message] = []
@@ -193,7 +194,7 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
                 model: "child",
                 childrenFactory: { _ in [] },
                 hub: hub,
-                dispatcher: ImmediateDispatcher.INSTANCE
+                dispatcher: ImmediateDispatcher.shared
             )
             _ = child.path
             var attempts = 0
@@ -205,7 +206,8 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
                         if operation == "add" {
                             _ = parent.addChild(child)
                         } else if operation == "remove" {
-                            if case .failure(.invalidFactoryOutput) = parent.removeChild(child) {} else {
+                            if case .failure(.invalidFactoryOutput) = parent.removeChild(child) {
+                            } else {
                                 XCTFail("a reentrant removeChild reports invalidFactoryOutput")
                             }
                         } else if operation == "reparent" {
@@ -225,7 +227,7 @@ final class HierarchicalFactoryHydrationTests: XCTestCase {
                     return [child]
                 },
                 hub: hub,
-                dispatcher: ImmediateDispatcher.INSTANCE
+                dispatcher: ImmediateDispatcher.shared
             )
 
             guard case .failure = root.tryChildren() else {

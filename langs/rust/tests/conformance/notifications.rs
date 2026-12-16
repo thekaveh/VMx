@@ -1,3 +1,4 @@
+use super::support::eventually;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::channel;
 use std::thread;
@@ -1233,18 +1234,6 @@ fn notification_dismiss_command_reports_false_during_disposal() {
     let reads = reads.lock().unwrap().clone();
     assert!(!reads.is_empty(), "the handler ran");
     assert!(reads.iter().all(|can_execute| !can_execute));
-}
-
-/// Polls `condition` until it holds or `bound` elapses.
-fn eventually(bound: Duration, condition: impl Fn() -> bool) -> bool {
-    let deadline = std::time::Instant::now() + bound;
-    while std::time::Instant::now() < deadline {
-        if condition() {
-            return true;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    condition()
 }
 
 #[test]

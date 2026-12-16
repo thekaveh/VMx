@@ -131,11 +131,11 @@ def test_showcase_diagrams_describe_conceptual_parity_without_claiming_shared_st
     generator.showcase_components(tmp_path)
 
     output = "\n".join(rendered)
-    # TypeScript builds real HierarchicalVM nodes; the other flagships keep
+    # Python and TypeScript build real HierarchicalVM nodes; C# and Swift keep
     # flat parent-id adapters. No flagship uses GroupVM or ConfirmationVM in
     # NotificationsVM.
-    assert "TS: HierarchicalVM nodes" in output
-    assert "C# / Py / Swift: flat parent-id" in output
+    assert "Py, TS: HierarchicalVM nodes" in output
+    assert "C#, Swift: flat parent-id" in output
     assert "bounded list of NotificationVM" in output
     assert "ConfirmationVM" not in output
     assert "GroupVM notification" not in output
