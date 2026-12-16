@@ -26,6 +26,8 @@ CHANGELOGS = (
 _REGISTRY_ROW_RE = re.compile(r"^\| \[(\d{4})\]\(([^)]+)\)\s*\|")
 _STATUS_LINE_RE = re.compile(r"^(?:- )?\*\*Status:\*\*\s*(.*)$")
 _ADR_REFERENCE_RE = re.compile(r"\bADR-(\d{4})\b")
+# An ADR number in a registry Status cell; a year inside a date is not one.
+_CELL_REFERENCE_RE = re.compile(r"(?<!(?:[-\d]))\b(\d{4})\b(?!(?:[-\d]))")
 _FIRST_WORD_RE = re.compile(r"[A-Za-z]+")
 
 
@@ -88,6 +90,11 @@ def registry_issues(registry_text: str, adr_texts: dict[str, str]) -> list[str]:
             f"ADR-{number}: Status cell {cell!r} omits {reference}"
             for reference in dict.fromkeys(_ADR_REFERENCE_RE.findall(status))
             if not re.search(rf"\b{reference}\b", cell)
+        )
+        issues.extend(
+            f"ADR-{number}: Status cell {cell!r} names {reference}, which {file_name} Status omits"
+            for reference in dict.fromkeys(_CELL_REFERENCE_RE.findall(cell))
+            if not re.search(rf"\b{reference}\b", status)
         )
     return issues
 
@@ -207,6 +214,14 @@ def test_registry_rejects_status_cell_missing_a_continuation_reference() -> None
     assert issues == ["ADR-0002: Status cell 'Accepted (amended by 0003)' omits 0004"]
 
 
+def test_registry_rejects_status_cell_naming_an_adr_the_file_omits() -> None:
+    rows = (("0001", "0001-a.md", "Accepted (extended by 0003)"),)
+    assert registry_issues(_registry(*rows), _FIXTURE_ADRS) == [
+        "ADR-0001: Status cell 'Accepted (extended by 0003)' names 0003, "
+        "which 0001-a.md Status omits"
+    ]
+
+
 def test_registry_does_not_read_a_date_as_a_reference() -> None:
     adrs = {"0001-a.md": "- **Status:** Accepted (2026-10-25)\n"}
     rows = (("0001", "0001-a.md", "Accepted"),)
@@ -245,22 +260,11 @@ _RELATIONSHIP_VERBS = {
     "Clarifies": "clarified",
 }
 
-# Owner findings from #1814. This PR is a check, not an ADR edit, so each entry
-# exempts one back-link that the real tree lacks: (earlier ADR, later ADR,
-# surface) -> reason. A surface is "Status", "Status first word", "registry cell",
-# "registry row" or "file", as back_link_gaps names it.
-BACK_LINK_EXEMPTIONS: dict[tuple[str, str, str], str] = {
-    ("0024", "0142", "Status"): (
-        "ADR-0024 Status says 'adopted for ... by ADR-0142', not the 'amended by' back-link "
-        "that section 2.3 defines. Owner finding: reword the Status back-link. The registry "
-        "cell already says 'amended by 0142'."
-    ),
-    ("0151", "0213", "registry cell"): (
-        "ADR-0213 Supersedes ADR-0151 Decision rule 3, and the ADR-0151 Status says 'superseded "
-        "by ADR-0213'. The registry cell says 'amended by 0213'. Owner finding: the cell should "
-        "repeat 'superseded by 0213'."
-    ),
-}
+# A back-link that the real tree lacks can be exempted here with a reason:
+# (earlier ADR, later ADR, surface) -> reason. A surface is "Status", "Status first
+# word", "registry cell", "registry row" or "file", as back_link_gaps names it. The
+# test fails on an entry that no longer matches a gap.
+BACK_LINK_EXEMPTIONS: dict[tuple[str, str, str], str] = {}
 
 
 def _registry_section(registry_text: str, start: str, end: str) -> str:
@@ -352,27 +356,74 @@ def _preamble(text: str) -> str:
     return re.split(r"^## ", text, maxsplit=1, flags=re.MULTILINE)[0]
 
 
+def undefined_preamble_fields(
+    registry_text: str, adr_texts: dict[str, str]
+) -> dict[str, list[str]]:
+    """Rule D (#1814): {ADR file: preamble field names that registry 2.1 and 2.2 do not define}."""
+    defined = _defined_preamble_fields(registry_text)
+    undefined: dict[str, list[str]] = {}
+    for name, text in sorted(adr_texts.items()):
+        extra = set(_PREAMBLE_FIELD_RE.findall(_preamble(text))) - defined
+        if extra:
+            undefined[name] = sorted(extra)
+    return undefined
+
+
+def undefined_back_link_verbs(
+    registry_text: str, adr_texts: dict[str, str]
+) -> dict[str, list[str]]:
+    """Rule D (#1814): {verb: ADR files whose Status uses ``<verb> by ADR-NNNN`` not in 2.3}."""
+    verbs_text = _registry_section(registry_text, "### 2.3", "### 2.4").lower()
+    undefined: dict[str, list[str]] = {}
+    for name, text in sorted(adr_texts.items()):
+        for verb in _BACK_LINK_VERB_RE.findall(adr_status(text).lower()):
+            if f"`{verb} by`" not in verbs_text:
+                undefined.setdefault(verb, []).append(name)
+    return undefined
+
+
 def test_adr_preamble_fields_are_defined_by_registry_format() -> None:
-    defined = _defined_preamble_fields(REGISTRY.read_text(encoding="utf-8"))
+    registry = REGISTRY.read_text(encoding="utf-8")
+    defined = _defined_preamble_fields(registry)
     assert {"Status", "Date", "Spec version", "Supersedes", "Amends", "Extends"} <= defined
     assert {"Clarifies", "Related"} <= defined
-    undefined: dict[str, list[str]] = {}
-    for path in sorted(ADR_DIR.glob("[0-9][0-9][0-9][0-9]-*.md")):
-        fields = _PREAMBLE_FIELD_RE.findall(_preamble(path.read_text(encoding="utf-8")))
-        if set(fields) - defined:
-            undefined[path.name] = sorted(set(fields) - defined)
-    assert undefined == {}
+    assert undefined_preamble_fields(registry, _adr_texts()) == {}
 
 
 def test_status_back_link_verbs_are_defined_by_registry_format() -> None:
-    verbs_text = _registry_section(REGISTRY.read_text(encoding="utf-8"), "### 2.3", "### 2.4")
-    undefined: dict[str, list[str]] = {}
-    for path in sorted(ADR_DIR.glob("[0-9][0-9][0-9][0-9]-*.md")):
-        status = adr_status(path.read_text(encoding="utf-8")).lower()
-        for verb in _BACK_LINK_VERB_RE.findall(status):
-            if f"`{verb} by`" not in verbs_text.lower():
-                undefined.setdefault(verb, []).append(path.name)
-    assert undefined == {}
+    registry = REGISTRY.read_text(encoding="utf-8")
+    assert undefined_back_link_verbs(registry, _adr_texts()) == {}
+
+
+_RULE_D_REGISTRY = (
+    "### 2.1 Preamble\n\n- **Status:** Accepted\n- **Date:** YYYY-MM-DD\n"
+    "- **Spec version:** X.Y.Z\n\n### 2.2 Relationship fields\n\n"
+    "| `Amends` | amended by |\n\n### 2.3 Status and back-links\n\n"
+    "The back-link is `amended by`.\n\n### 2.4 Numbers\n"
+)
+
+
+def _rule_d_adr(status: str, extra_field: str = "") -> str:
+    return (
+        f"# ADR 0002 — Two\n\n- **Status:** {status}\n- **Date:** 2026-01-01\n"
+        f"- **Spec version:** 3.30.0\n{extra_field}\n## 1. Context\n"
+    )
+
+
+def test_rule_d_fixture_passes_with_defined_fields_and_verbs() -> None:
+    adrs = {
+        "0002-two.md": _rule_d_adr("Accepted (amended by ADR-0003)", "- **Amends:** ADR-0001\n")
+    }
+    assert undefined_preamble_fields(_RULE_D_REGISTRY, adrs) == {}
+    assert undefined_back_link_verbs(_RULE_D_REGISTRY, adrs) == {}
+
+
+def test_rule_d_fixture_reports_an_undefined_field_and_verb() -> None:
+    adrs = {
+        "0002-two.md": _rule_d_adr("Accepted (lifted by ADR-0003)", "- **Relates-to:** ADR-0001\n")
+    }
+    assert undefined_preamble_fields(_RULE_D_REGISTRY, adrs) == {"0002-two.md": ["Relates-to"]}
+    assert undefined_back_link_verbs(_RULE_D_REGISTRY, adrs) == {"lifted": ["0002-two.md"]}
 
 
 def test_relationship_fields_are_the_registry_fields() -> None:
