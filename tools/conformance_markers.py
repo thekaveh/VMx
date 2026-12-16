@@ -212,7 +212,9 @@ def swift_attached_test_name(lines: list[str], marker_index: int) -> str | None:
         stripped = line.strip()
         if stripped.startswith("func test"):
             # `\w*` (not `\w+`) so a bare `func test()` still yields a name.
-            return re.match(r"func (test\w*)", stripped).group(1)
+            match = re.match(r"func (test\w*)", stripped)
+            assert match is not None  # startswith("func test") guarantees a match
+            return match.group(1)
         if stripped.startswith("//") or stripped.startswith("@"):
             continue
         return None

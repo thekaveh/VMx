@@ -504,7 +504,7 @@ def main() -> int:
     failures: list[str] = []
     checked = 0
     for flavor, cfg in FLAVORS.items():
-        base = repo_root / cfg["root"]
+        base = repo_root / str(cfg["root"])
         if base.exists():
             checked += 1
         failures.extend(check_flavor(flavor, cfg, repo_root))

@@ -96,7 +96,7 @@ def compare(flavor: str, reports: list[Path], floors_path: Path = FLOORS_PATH) -
     for key in sorted({key for _, missed, _ in runs for key in missed}):
         sets = [missed.get(key, set()) for _, missed, _ in runs]
         filename = next(names[key] for _, _, names in runs if key in names)
-        for number in sorted(set().union(*sets) - set.intersection(*sets)):
+        for number in sorted(set[int]().union(*sets) - set[int].intersection(*sets)):
             unexecuted_in = [
                 name for (name, _, _), lines in zip(runs, sets, strict=True) if number in lines
             ]
