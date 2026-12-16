@@ -300,6 +300,10 @@ sections:
         number: "9.13"
         title: Upgrading TypeScript and React Consumers
         source: docs/content/getting-started/upgrading-typescript.md
+      - id: integration-game-view-layer
+        number: "9.14"
+        title: A Game View Layer On VMx
+        source: docs/content/integration/game-view-layer.md
   - id: specification-conformance
     number: "10"
     title: Specification & Conformance

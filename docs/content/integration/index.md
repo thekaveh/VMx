@@ -87,6 +87,9 @@ delivery failures use the hub's isolated subscriber-error path.
 This recipe observes one fixed VM. For collection-member
 discovery and dynamic fan-in, use `AggregateChangeStream` (ADR-0098).
 
+For a game's per-tick view layer with thousands of entities, see
+[A Game View Layer On VMx](game-view-layer.md).
+
 ## 9.1.4. Republished Models Keep Their Reference
 
 `republishModel()` announces a model that was mutated in place. The announced
@@ -233,6 +236,7 @@ them before the region.
 | Avalonia                      | `BindableVm.cs`, `examples/csharp/avalonia/NotesShowcase.Tests/Views/AvaloniaRecipeTests.cs`               | csharp `examples (notes-showcase)`, Linux                                | Executed with real Avalonia bindings on Avalonia's headless UI thread                                                               |
 | Tkinter                       | `examples/python/tk/note_recipe/`                                                                          | python `examples (console + tk)`, Linux                                  | Executed on a real Tk root under Xvfb; `run()` is type-checked, not executed                                                        |
 | NiceGUI                       | `examples/python/nicegui/notes_showcase/src/nicegui_notes/`                                                | python `examples (nicegui)`, Linux                                       | Executed in NiceGUI's user simulation: each bridge, reconnect and deletion, a worker-thread change, host shutdown, and a smoke test |
+| Game view layer               | `langs/rust/tests/game_view_layer_recipe.rs`, `langs/typescript/tests/unit/gameViewLayerRecipe.test.ts`    | rust `build & test`; typescript `build & test`                           | Executed                                                                                                                            |
 
 ## 9.1.9. Host Coverage
 
