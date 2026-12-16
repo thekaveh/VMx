@@ -47,10 +47,18 @@ def _tracked_python_files(repo: Path) -> set[str]:
     }
 
 
+# Maintainer tooling lives in dependency groups (#1869), so no extra is published.
+ALLOWED_EXTRAS: frozenset[str] = frozenset()
+
+
 def _metadata(raw: bytes, version: str, label: str) -> None:
     message = email.message_from_bytes(raw)
     if message.get("Name") != "vmx" or message.get("Version") != version:
         raise ValueError(f"{label} metadata must declare vmx {version}")
+    extras = set(message.get_all("Provides-Extra") or [])
+    unexpected = sorted(extras - ALLOWED_EXTRAS)
+    if unexpected:
+        raise ValueError(f"{label} metadata declares extras {unexpected}")
 
 
 def check_wheel(path: Path, repo: Path, version: str) -> None:
