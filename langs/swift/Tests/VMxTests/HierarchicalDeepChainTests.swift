@@ -1,6 +1,7 @@
 import Dispatch
 import Foundation
 import XCTest
+
 @testable import VMx
 
 // Deep-chain tests for walk, walkExpanded, find, depth, path-cache
@@ -94,7 +95,7 @@ final class HierarchicalDeepChainTests: XCTestCase {
             let root = Self.chain(
                 Self.levels,
                 hub: MessageHub(),
-                dispatcher: ImmediateDispatcher.INSTANCE
+                dispatcher: ImmediateDispatcher.shared
             )
 
             let nodes = try walk(root)
@@ -115,7 +116,7 @@ final class HierarchicalDeepChainTests: XCTestCase {
     func testDeepChainMovesUnderANewParent() {
         runOnSmallStack {
             let hub = MessageHub()
-            let dispatcher = ImmediateDispatcher.INSTANCE
+            let dispatcher = ImmediateDispatcher.shared
             let root = Self.chain(Self.levels, hub: hub, dispatcher: dispatcher)
             // Materialize top-down in a loop, so the move itself is what recurses.
             var last = root
@@ -170,7 +171,7 @@ final class HierarchicalDeepChainTests: XCTestCase {
             let root = Self.chain(
                 Self.levels,
                 hub: MessageHub(),
-                dispatcher: ImmediateDispatcher.INSTANCE
+                dispatcher: ImmediateDispatcher.shared
             )
             let nodes = try walk(root)
             let second = nodes[1] as! DeepChainNode

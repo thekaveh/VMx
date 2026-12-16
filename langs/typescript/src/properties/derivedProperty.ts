@@ -183,7 +183,6 @@ export function fromFive<T1, T2, T3, T4, T5, TValue>(
 
 /**
  * Build a DerivedProperty from N source observables.
- * `fromMany` is the parity alias (Python `from_many`).
  */
 export function fromSources<TValue>(
   sources: Observable<unknown>[],
@@ -208,5 +207,9 @@ export function fromSources<TValue>(
   );
 }
 
-/** Parity alias of {@link fromSources} (Python `from_many`, C# `FromMany`). */
+/**
+ * Alias of {@link fromSources}.
+ *
+ * @deprecated Use {@link fromSources}. `fromMany` is removed in 4.0.0 (#1586).
+ */
 export const fromMany = fromSources;

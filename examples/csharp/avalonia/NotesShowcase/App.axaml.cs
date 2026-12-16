@@ -67,7 +67,7 @@ public class App : Application
 
         // Fire-and-forget — the UI binds to live properties as Construct
         // populates them; the ~300/150 ms repo delays don't block startup.
-        _ = workspace.ConstructAsync().ContinueWith(
+        _ = workspace.ConstructAndLoadAsync().ContinueWith(
             task =>
             {
                 _ = task.Exception;

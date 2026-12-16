@@ -63,6 +63,9 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
 
     /// Configures the wrapped component's model-derived hint while retaining
     /// every forwarding layer.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier hint, so call this before you clone or share the handle.
     pub fn with_model_hint<F>(self, hint: F) -> Self
     where
         F: Fn(&M) -> String + Send + Sync + 'static,
@@ -86,6 +89,9 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
     }
 
     /// Overrides only the presentation hint for this decorator layer.
+    ///
+    /// Changes only the returned handle. A clone made before this call keeps its
+    /// earlier hint, so call this before you clone or share the handle.
     pub fn with_hint_override<F>(mut self, override_hint: F) -> Self
     where
         F: Fn() -> String + Send + Sync + 'static,
@@ -158,6 +164,15 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
         }
     }
 
+    /// Replaces the wrapped component's model and returns the model it replaced when
+    /// the assignment took effect (see [`ComponentVm::replace_model`]).
+    pub fn replace_model(&self, model: M) -> Option<M> {
+        match &self.inner {
+            ForwardingComponentInner::Component(inner) => inner.replace_model(model),
+            ForwardingComponentInner::Forwarding(inner) => inner.replace_model(model),
+        }
+    }
+
     /// Republishes the wrapped component's retained model notification.
     pub fn republish_model(&self) {
         match &self.inner {
@@ -167,6 +182,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
     }
 
     /// Replaces the wrapped component's construction hook.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -178,6 +197,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
     }
 
     /// Replaces the wrapped component's destruction hook.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -189,6 +212,10 @@ impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm
     }
 
     /// Replaces the wrapped component's disposal hook.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -382,7 +409,7 @@ impl<T: crate::TreeNode, D: Dispatcher> crate::TreeNode for ForwardingCompositeV
 
 impl<M: Clone + PartialEq + Send + 'static, D: Dispatcher> ForwardingComponentVm<M, D> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         self.inner().node_core()
     }
 }
@@ -527,6 +554,10 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
 
     /// Replaces the wrapped composite's construction hook (spec/02 §2.2,
     /// ADR-0203).
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_construct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -535,6 +566,10 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
     }
 
     /// Replaces the wrapped composite's destruction hook.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_destruct<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -543,6 +578,10 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
     }
 
     /// Replaces the wrapped composite's disposal hook.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_dispose<F>(&self, hook: F)
     where
         F: FnMut() -> VmxResult<()> + Send + 'static,
@@ -599,6 +638,10 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
     }
 
     /// Sets the wrapped composite's selector applied after children construct.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn set_current_selector<F>(&self, selector: F)
     where
         F: Fn(Vec<T>) -> Option<T> + Send + Sync + 'static,
@@ -607,6 +650,10 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
     }
 
     /// Sets the wrapped composite's callback for effective current changes.
+    ///
+    /// The closure is released when disposal completes, and a closure set after that is
+    /// dropped (ADR-0289). A closure that captures a clone of this view-model keeps it
+    /// alive until `dispose()`.
     pub fn on_current_changed<F>(&self, callback: F)
     where
         F: Fn(Option<T>) + Send + Sync + 'static,
@@ -690,7 +737,7 @@ impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
 /// one ownership identity, current flag and lifecycle (spec/09 §2).
 impl<T: VmNode, D: Dispatcher> ForwardingCompositeVm<T, D> {
     /// The component core that the baseline members and the `VmNode` impl forward to.
-    pub(crate) fn node_core(&self) -> &crate::runtime::ComponentCore<D> {
+    pub(crate) fn node_core(&self) -> &crate::component_core::ComponentCore<D> {
         self.inner.node_core()
     }
 }

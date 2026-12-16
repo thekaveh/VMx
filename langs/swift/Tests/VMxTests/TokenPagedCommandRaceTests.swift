@@ -13,6 +13,7 @@
 
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class TokenPagedCommandRaceTests: XCTestCase {
@@ -58,17 +59,19 @@ final class TokenPagedCommandRaceTests: XCTestCase {
             let sut = TokenPagedComposition<Int, String>(fetchNext: { _ in ([], nil) })
             let loads = Box<[AsyncRelayCommand]>()
             let refreshes = Box<[AsyncRelayCommand]>()
-            race({
-                loads.value = [sut.loadMoreCommand, sut.loadMoreCommand]
-                refreshes.value = [sut.refreshCommand, sut.refreshCommand]
-            }, { sut.dispose() })
+            race(
+                {
+                    loads.value = [sut.loadMoreCommand, sut.loadMoreCommand]
+                    refreshes.value = [sut.refreshCommand, sut.refreshCommand]
+                }, { sut.dispose() })
 
             guard let heldLoads = loads.value, let heldRefreshes = refreshes.value else {
                 XCTFail("the reading thread did not finish")
                 return
             }
             XCTAssertTrue(heldLoads[0] === heldLoads[1], "loadMoreCommand changed between reads")
-            XCTAssertTrue(heldRefreshes[0] === heldRefreshes[1], "refreshCommand changed between reads")
+            XCTAssertTrue(
+                heldRefreshes[0] === heldRefreshes[1], "refreshCommand changed between reads")
             XCTAssertTrue(heldLoads[0] === sut.loadMoreCommand)
             XCTAssertTrue(heldRefreshes[0] === sut.refreshCommand)
             XCTAssertFalse(heldLoads[0].canExecute())

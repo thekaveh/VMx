@@ -4,6 +4,8 @@ Five demos of the [VMx Python library](../../langs/python/).
 The [Example Diagram Gallery](../../docs/content/examples/example-diagram-gallery.md)
 collects the generated architecture diagrams for all examples.
 
+Prerequisite: Python 3.10 or later. The `requires-python` field of `pyproject.toml` sets this floor.
+
 ## 1. Setup
 
 The console and tkinter examples share the root `examples/python` environment.
@@ -133,7 +135,10 @@ uv run --project examples/python/textual/inspector python -m vmx_inspector
 The Notes Workspace flagship app is a TUI on Textual ≥ 0.80 that exercises
 the shared Notes Workspace scenario. The
 [parity matrix](../notes-showcase-parity.md) lists its features. Widget classes
-expose only `compose()`, `on_mount()`, and one-statement `action_*()` methods.
+may define only the lifecycle hooks (`__init__`, `compose`, `on_mount`,
+`on_unmount`, `render`, `get_default_screen`), one-statement `action_*` and
+`on_*` handlers, and no direct hub subscription, as
+`tools/check-textual-views.py` enforces.
 
 Diagram:
 [`python-textual-notes-showcase.svg`](../../docs/assets/diagrams/python-textual-notes-showcase.svg)

@@ -1,14 +1,15 @@
 import { useCallback } from "react";
 import type { ICommandOf } from "@thekaveh/vmx";
 
-import { useCanExecuteChanged, useCommandErrors } from "./internal/commandBinding.js";
+import { useCanExecuteChanged, useCommandErrors, useCommandSnapshot } from "./internal/commandBinding.js";
 import type { UseCommandOptions, UseCommandResult } from "./useCommand.js";
 
 /**
  * Bind a VMx command that takes a parameter, such as `ICommandOf<T>`, to React
  * state and a callback. `canExecute` re-reads `canExecute(parameter)` on
- * `canExecuteChanged` and whenever `parameter` changes. `execute` runs the
- * command with the bound parameter. `options.onError` behaves as in
+ * `canExecuteChanged` and whenever `parameter` changes. `blockedReason` does
+ * the same with `blockedReason(parameter)`. `execute` runs the command with the
+ * bound parameter. `options.onError` behaves as in
  * `useCommand`. Core `RelayCommandOf` has no `errors` channel: its `execute`
  * throws, so handle that error at the call site. `onError` applies only to a
  * custom command that exposes `errors`.
@@ -23,7 +24,9 @@ export function useParameterizedCommand<T>(
 ): UseCommandResult {
   const getSnapshot = useCallback(() => command.canExecute(parameter), [command, parameter]);
   const canExecute = useCanExecuteChanged(command, getSnapshot);
+  const readReason = useCallback(() => command.blockedReason?.(parameter) ?? null, [command, parameter]);
+  const blockedReason = useCommandSnapshot(command, readReason);
   const execute = useCallback(() => command.execute(parameter), [command, parameter]);
   useCommandErrors(command, options?.onError);
-  return { canExecute, execute };
+  return { canExecute, blockedReason, execute };
 }

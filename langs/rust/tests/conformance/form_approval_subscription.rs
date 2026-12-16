@@ -9,6 +9,7 @@ use vmx::{ApprovalSubscription, FormVm};
 // The cross-thread cases observe the wait-for graph through a test seam.
 #[cfg(feature = "test-seams")]
 use {
+    super::support::{eventually, join_by},
     std::sync::mpsc,
     std::thread::{self, JoinHandle, ThreadId},
     std::time::{Duration, Instant},
@@ -25,30 +26,6 @@ const BOUND: Duration = Duration::from_secs(10);
 const SETTLE: Duration = Duration::from_millis(200);
 
 struct Capture;
-
-/// Polls `condition` until it holds or the bound passes.
-#[cfg(feature = "test-seams")]
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + BOUND;
-    while !condition() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(1));
-    }
-    true
-}
-
-/// Joins `handle`, failing instead of hanging when it does not return by
-/// `deadline`.
-#[cfg(feature = "test-seams")]
-fn join_by<T>(handle: JoinHandle<T>, deadline: Instant, what: &str) -> T {
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not return: deadlock");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap()
-}
 
 fn approved_form() -> FormVm<i32> {
     let form = FormVm::new("form", 1);
@@ -288,7 +265,7 @@ fn another_threads_disposal_waits_for_the_approval_subscribers() {
     });
     let disposer_id = disposer.thread().id();
     assert!(
-        eventually(|| wait_registered_for_testing(disposer_id)),
+        eventually(BOUND, || wait_registered_for_testing(disposer_id)),
         "the disposal waits for the publication in the wait-for graph"
     );
     assert!(!disposer.is_finished());
@@ -802,7 +779,7 @@ fn spawn_named<T: Send + 'static>(
 #[cfg(feature = "test-seams")]
 fn waits_in_the_graph<T>(handle: &JoinHandle<T>) -> bool {
     let id = handle.thread().id();
-    let registered = eventually(|| wait_registered_for_testing(id));
+    let registered = eventually(BOUND, || wait_registered_for_testing(id));
     thread::sleep(SETTLE);
     registered && !handle.is_finished()
 }
@@ -1099,7 +1076,7 @@ fn a_pre_publication_edit_does_not_wait_for_another_threads_update_scope() {
     let (x_entered, x_entered_rx) = mpsc::channel::<()>();
     let (x_release, x_release_rx) = mpsc::channel::<()>();
     let (x_entered, x_release_rx) = (Mutex::new(x_entered), Mutex::new(x_release_rx));
-    let _x_observer = form.errors_changed().subscribe({
+    let _x_observer = form.error_map_changes().subscribe({
         let form = form.clone();
         move |_| {
             if form.model() == -1 && thread::current().name() == Some("x") {
@@ -1121,7 +1098,7 @@ fn a_pre_publication_edit_does_not_wait_for_another_threads_update_scope() {
     });
     x_entered_rx.recv_timeout(BOUND).unwrap();
     go.send(()).unwrap();
-    let returned_during_scope = eventually(|| y_edit_returned.load(Ordering::SeqCst));
+    let returned_during_scope = eventually(BOUND, || y_edit_returned.load(Ordering::SeqCst));
     let y_waited = waits_in_the_graph(&y);
     x_release.send(()).unwrap();
     let deadline = Instant::now() + BOUND;
@@ -1164,7 +1141,7 @@ fn disposal_ends_another_threads_wait_for_a_publication_scope() {
         Mutex::new(dispose_rx),
         Mutex::new(x_release_rx),
     );
-    let _x_observer = form.errors_changed().subscribe({
+    let _x_observer = form.error_map_changes().subscribe({
         let form = form.clone();
         move |_| {
             if thread::current().name() == Some("x") {
@@ -1188,7 +1165,7 @@ fn disposal_ends_another_threads_wait_for_a_publication_scope() {
     });
     let y_waited = waits_in_the_graph(&y);
     dispose.send(()).unwrap();
-    let y_returned = eventually(|| y.is_finished());
+    let y_returned = eventually(BOUND, || y.is_finished());
     x_release.send(()).unwrap();
     let deadline = Instant::now() + BOUND;
     join_by(x, deadline, "X's set_model");

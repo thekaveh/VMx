@@ -24,6 +24,12 @@ an entry with key2 `"ghost"`. `keys2` became `["x", "ghost", "ghost"]`. Rust
 `keys1()` and `keys2()` return `Vec` snapshots, so a caller edit cannot reach
 the dictionary.
 
+> **Superseded in part by ADR-0208.** The statement above describes Rust before
+> ADR-0208. Rust `keys1()` and `keys2()` now return live key views, as the other
+> flavors do, so a caller cannot edit the dictionary's keys through them. The
+> snapshot wording below in item 1 of the decision is kept as the record of the
+> earlier state.
+
 **Remove and Replace positions.** The §2.4 table gives Remove its pre-removal
 position and Replace its replaced position. Chapter 21 §4.7 did not say whether
 the dictionary follows the table. Dictionary Add sends the insertion position.

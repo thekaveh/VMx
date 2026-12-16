@@ -8,10 +8,12 @@
 import Foundation
 
 public final class ImmediateDispatcher: Dispatcher, Sendable {
-    /// Shared singleton — the dispatcher holds no state.
-    public static let INSTANCE = ImmediateDispatcher()
+    /// The shared instance (ADR-0348). The dispatcher holds no state.
+    public static let shared = ImmediateDispatcher()
+    @available(*, deprecated, renamed: "shared")
+    public static let INSTANCE = shared
 
-    // Private init — construct via the shared `INSTANCE` (singleton parity with NullDispatcher).
+    // Private init — construct only through `shared` (singleton parity with NullDispatcher).
     private init() {}
 
     public func scheduleForeground(_ work: @escaping () -> Void) {

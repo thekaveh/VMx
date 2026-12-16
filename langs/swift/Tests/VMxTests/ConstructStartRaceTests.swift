@@ -12,6 +12,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class ConstructStartRaceTests: XCTestCase {

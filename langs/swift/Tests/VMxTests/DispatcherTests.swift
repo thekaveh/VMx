@@ -4,6 +4,7 @@
 // `ImmediateDispatcher` is covered indirectly throughout the rest of the suite.
 //
 import XCTest
+
 @testable import VMx
 
 final class DispatcherTests: XCTestCase {

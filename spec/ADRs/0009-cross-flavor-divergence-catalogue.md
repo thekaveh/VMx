@@ -1,6 +1,6 @@
 # ADR 0009 — Cross-flavor divergence catalogue
 
-**Status:** Accepted (2026-05-23; clarified by ADR-0120, ADR-0121, ADR-0231)
+**Status:** Accepted (2026-05-23; clarified by ADR-0120, ADR-0121, ADR-0231, ADR-0312, ADR-0314, ADR-0316, ADR-0318; §2.27 amended by ADR-0348)
 **Spec version:** introduced in 1.1.0
 
 ## 1. Context
@@ -23,27 +23,28 @@ with a target version.
 The following asymmetries are **accepted** as direct consequences of
 ADR-0006 and require no further action:
 
-| Concept                                                        | C#                                                                                     | Python                                                                                      | TypeScript                                                               | Reason                                                                                                                                                                                                                                                                                                                  |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Exception suffix                                               | `…Exception`                                                                           | `…Error`                                                                                    | `…Error`                                                                 | `Exception` is the .NET base type; `Error` is Python/JS idiom.                                                                                                                                                                                                                                                          |
-| Modeled-variant naming                                         | `ComponentVM<M>` (generic overload)                                                    | `ComponentVMOf[M]`                                                                          | `ComponentVMOf<M>`                                                       | C# generics overload by arity; Python/TS lack overloading.                                                                                                                                                                                                                                                              |
-| Protocol prefix                                                | `IComponentVM` interface                                                               | `ComponentVMProto` Protocol                                                                 | `IComponentVM` interface                                                 | Python `typing.Protocol` classes conventionally use `…Proto`.                                                                                                                                                                                                                                                           |
-| `walk`/`find`                                                  | `VMx.Tree.Tree.Walk` (static class)                                                    | `vmx.tree.walk` (module function)                                                           | `walk` (top-level)                                                       | C# lacks free functions; static class is the .NET equivalent.                                                                                                                                                                                                                                                           |
-| Lifecycle helper name                                          | `LifecycleTransitionValidator.Require`                                                 | `vmx.lifecycle.require`                                                                     | `requireTransition`                                                      | `require` is a reserved global in CommonJS contexts in TS.                                                                                                                                                                                                                                                              |
-| `CollectionChanged` event shape                                | `event NotifyCollectionChangedEventHandler`                                            | `Observable[CollectionChangedEvent]`                                                        | `Observable<CollectionChangedEvent>`                                     | C# binds to WPF/MAUI/Avalonia which expect the BCL contract.                                                                                                                                                                                                                                                            |
-| `CollectionChangedEvent` record                                | BCL `NotifyCollectionChangedEventArgs`                                                 | `vmx.collections.CollectionChangedEvent`                                                    | `CollectionChangedEvent`                                                 | Same reason as above; C# defers to the BCL payload.                                                                                                                                                                                                                                                                     |
-| `MessageHub` parameterisation                                  | `IMessageHub.Send<TMessage>` (per-call generic)                                        | `MessageHub[Message]` (class-generic; bare `MessageHub` means this, ADR-0231)               | `send(message: IMessage)` (no generic)                                   | Each shape is the most idiomatic for its language's type system.                                                                                                                                                                                                                                                        |
-| Container batch API (`CompositeVM` / `GroupVM`)                | `BatchUpdate(): IDisposable`                                                           | `batch_update()` context-manager (`BatchUpdateHandle`)                                      | `batchUpdate(): BatchUpdateHandle`                                       | C#, Python, and TypeScript return idempotent handles; Swift returns an explicit-dispose handle per ADR-0060; Rust uses `batch_update(callback)` so scope ownership remains expressible without a borrowed handle. All forms preserve the same nesting, suppression, and normal outermost-reset behavior.                |
-| `ObservableList` batch API                                     | `BatchUpdate(): IDisposable`                                                           | `batch_update()` context-manager                                                            | `withBatch(callback: () => void): void`                                  | TypeScript and Swift use `withBatch(callback)`; Rust uses `batch_update(callback)`. These callback scopes are idiomatic forms of the same nested suppression and outermost-reset contract.                                                                                                                              |
-| Async lifecycle methods                                        | `ConstructAsync()` etc. ship on `IComponentVM`                                         | Not provided                                                                                | Not provided                                                             | See ADR-0008 — TAP is .NET-specific affordance.                                                                                                                                                                                                                                                                         |
-| `ViewModelType` casing                                         | `ViewModelType.Component`                                                              | `ViewModelType.COMPONENT`                                                                   | `ViewModelType.Component`                                                | Python convention is ALL_CAPS for enum members.                                                                                                                                                                                                                                                                         |
-| `CompositeVM` index-set syntax                                 | `vm[i] = x` (indexer)                                                                  | `vm[i] = x` (`__setitem__`)                                                                 | `setAt(i, x)` (named method)                                             | JS lacks operator overloading; named method is the only option.                                                                                                                                                                                                                                                         |
-| DI integration                                                 | `VMx.Extensions.DependencyInjection` companion                                         | None (manual constructor injection)                                                         | None (manual constructor injection)                                      | DI ecosystems differ; spec stays unopinionated.                                                                                                                                                                                                                                                                         |
-| `DerivedProperty` distinct-emit                                | `EqualityComparer<T>.Default.Equals` (structural for value types via `Equals`)         | `==` (structural for built-ins)                                                             | `Object.is` (referential, RxJS `distinctUntilChanged` default)           | Each flavor's idiomatic equality operator; consumers needing custom semantics wrap the source or transform.                                                                                                                                                                                                             |
-| `ILocalizer.Localize` shape                                    | Two overloads: `Localize(string)` and `Localize(string, IEnumerable<object?>)`         | Single method with optional `args` kwarg                                                    | Single method with optional `args?` parameter                            | C# method overloading is idiomatic; Python and TypeScript lack it, so they collapse the pair into one signature with an optional second parameter.                                                                                                                                                                      |
-| `ObservableDictionary` hub message element type                | `KeyValuePair<(TKey1, TKey2), TValue>` — standard BCL pair of compound key + value     | `(key1, key2, value)` 3-tuple                                                               | `{ key1, key2, value }` object (`DictionaryEntry<TKey1, TKey2, TValue>`) | All three shapes preserve both keys and the value (spec §4.7); the concrete form is the most idiomatic representation of a key-value pair for each language. Per ADR-0006.                                                                                                                                              |
-| LINQ utility helpers (`CartesianProduct`, `Sample`, `Product`) | Removed by ADR-0052 in v3.0.0 (was the `LinqHelpers` static class in `VMx.Extensions`) | Not provided (use `itertools.product`, slice-with-step, `math.prod`)                        | Not provided (consumer uses `flatMap`/`filter`+modulo/`reduce`)          | Python and TypeScript cover these natively; adding wrappers would duplicate built-ins. Per ADR-0033. ADR-0052 later removed the C# helpers, so no flavor ships them now.                                                                                                                                                |
-| Collection `insert` out-of-range handling                      | `ArgumentOutOfRangeException` (BCL `List<T>.Insert`)                                   | Clamps + normalizes negatives per stdlib `list.insert`, payload carries the effective index | `RangeError` (matching `removeAt`/`replace`)                             | C# and Python mirror their native list's insert contract; TS deliberately rejects out-of-range (native `splice` clamps, but `removeAt`/`replace` already throw `RangeError`, so `insert` matches its siblings). spec/21 §3.2 only mandates the emitted payload carry the actual insertion index, which all three honor. |
+| Concept                                                        | C#                                                                                                    | Python                                                                                         | TypeScript                                                                                                 | Reason                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Exception suffix                                               | `…Exception`                                                                                          | `…Error`                                                                                       | `…Error`                                                                                                   | `Exception` is the .NET base type; `Error` is Python/JS idiom.                                                                                                                                                                                                                                                          |
+| Modeled-variant naming                                         | `ComponentVM<M>` (generic overload)                                                                   | `ComponentVMOf[M]`                                                                             | `ComponentVMOf<M>`                                                                                         | C# generics overload by arity; Python/TS lack overloading.                                                                                                                                                                                                                                                              |
+| Protocol prefix                                                | `IComponentVM` interface                                                                              | `ComponentVMProto` Protocol                                                                    | `IComponentVM` interface                                                                                   | Python `typing.Protocol` classes conventionally use `…Proto`.                                                                                                                                                                                                                                                           |
+| `walk`/`find`                                                  | `VMx.Tree.Tree.Walk` (static class)                                                                   | `vmx.tree.walk` (module function)                                                              | `walk` (top-level)                                                                                         | C# lacks free functions; static class is the .NET equivalent.                                                                                                                                                                                                                                                           |
+| Lifecycle helper name                                          | `LifecycleTransitionValidator.Require`                                                                | `vmx.lifecycle.require`                                                                        | `requireTransition`                                                                                        | `require` is a reserved global in CommonJS contexts in TS. Swift keeps its table internal and Rust exports only `lifecycle_transition_fixture()`; both enforce the same table, which `LIFE-011` checks (ADR-0314).                                                                                                      |
+| `CollectionChanged` event shape                                | `event NotifyCollectionChangedEventHandler`                                                           | `Observable[CollectionChangedEvent]`                                                           | `Observable<CollectionChangedEvent>`                                                                       | C# binds to WPF/MAUI/Avalonia which expect the BCL contract.                                                                                                                                                                                                                                                            |
+| `CollectionChangedEvent` record                                | BCL `NotifyCollectionChangedEventArgs`                                                                | `vmx.collections.CollectionChangedEvent`                                                       | `CollectionChangedEvent`                                                                                   | Same reason as above; C# defers to the BCL payload.                                                                                                                                                                                                                                                                     |
+| `MessageHub` parameterisation                                  | `IMessageHub.Send<TMessage>` (per-call generic)                                                       | `MessageHub[Message]` (class-generic; bare `MessageHub` means this, ADR-0231)                  | `send(message: IMessage)` (no generic)                                                                     | Each shape is the most idiomatic for its language's type system. Rust takes the concrete `MessageHub` struct and has no hub trait (ADR-0318); a test records with `MessageHub::record`, and a consumer observes or forwards with `subscribe`.                                                                           |
+| Container batch API (`CompositeVM` / `GroupVM`)                | `BatchUpdate(): IDisposable`                                                                          | `batch_update()` context-manager (`BatchUpdateHandle`)                                         | `batchUpdate(): BatchUpdateHandle`                                                                         | C#, Python, and TypeScript return idempotent handles; Swift returns an explicit-dispose handle per ADR-0060; Rust uses `batch_update(callback)` so scope ownership remains expressible without a borrowed handle. All forms preserve the same nesting, suppression, and normal outermost-reset behavior.                |
+| `ObservableList` batch API                                     | `BatchUpdate(): IDisposable`                                                                          | `batch_update()` context-manager                                                               | `withBatch(callback: () => void): void`                                                                    | TypeScript and Swift use `withBatch(callback)`; Rust uses `batch_update(callback)`. These callback scopes are idiomatic forms of the same nested suppression and outermost-reset contract.                                                                                                                              |
+| Async lifecycle methods                                        | `ConstructAsync()` etc. ship on `IComponentVM`                                                        | Not provided                                                                                   | Not provided                                                                                               | See ADR-0008 — TAP is .NET-specific affordance.                                                                                                                                                                                                                                                                         |
+| `ViewModelType` casing                                         | `ViewModelType.Component`                                                                             | `ViewModelType.COMPONENT`                                                                      | `ViewModelType.Component`                                                                                  | Python convention is ALL_CAPS for enum members.                                                                                                                                                                                                                                                                         |
+| `CompositeVM` index-set syntax                                 | `vm[i] = x` (indexer)                                                                                 | `vm[i] = x` (`__setitem__`)                                                                    | `setAt(i, x)` (named method)                                                                               | JS lacks operator overloading; named method is the only option.                                                                                                                                                                                                                                                         |
+| DI integration                                                 | `VMx.Extensions.DependencyInjection` companion                                                        | None (manual constructor injection)                                                            | None (manual constructor injection)                                                                        | DI ecosystems differ; spec stays unopinionated.                                                                                                                                                                                                                                                                         |
+| `DerivedProperty` distinct-emit                                | `EqualityComparer<T>.Default.Equals` (structural for value types via `Equals`)                        | `==` (structural for built-ins)                                                                | `Object.is` (referential, RxJS `distinctUntilChanged` default)                                             | Each flavor's idiomatic equality operator; consumers needing custom semantics wrap the source or transform.                                                                                                                                                                                                             |
+| `ILocalizer.Localize` shape                                    | Two overloads: `Localize(string)` and `Localize(string, IEnumerable<object?>)`                        | Single method with optional `args` kwarg                                                       | Single method with optional `args?` parameter                                                              | C# method overloading is idiomatic; Python and TypeScript lack it, so they collapse the pair into one signature with an optional second parameter.                                                                                                                                                                      |
+| `ObservableDictionary` hub message element type                | `KeyValuePair<(TKey1, TKey2), TValue>` — standard BCL pair of compound key + value                    | `(key1, key2, value)` 3-tuple                                                                  | `{ key1, key2, value }` object (`DictionaryEntry<TKey1, TKey2, TValue>`)                                   | All three shapes preserve both keys and the value (spec §4.7); the concrete form is the most idiomatic representation of a key-value pair for each language. Per ADR-0006.                                                                                                                                              |
+| LINQ utility helpers (`CartesianProduct`, `Sample`, `Product`) | Removed by ADR-0052 in v3.0.0 (was the `LinqHelpers` static class in `VMx.Extensions`)                | Not provided (use `itertools.product`, slice-with-step, `math.prod`)                           | Not provided (consumer uses `flatMap`/`filter`+modulo/`reduce`)                                            | Python and TypeScript cover these natively; adding wrappers would duplicate built-ins. Per ADR-0033. ADR-0052 later removed the C# helpers, so no flavor ships them now.                                                                                                                                                |
+| Collection `insert` out-of-range handling                      | `ArgumentOutOfRangeException` (BCL `List<T>.Insert`)                                                  | Clamps + normalizes negatives per stdlib `list.insert`, payload carries the effective index    | `RangeError` (matching `removeAt`/`replace`)                                                               | C# and Python mirror their native list's insert contract; TS deliberately rejects out-of-range (native `splice` clamps, but `removeAt`/`replace` already throw `RangeError`, so `insert` matches its siblings). spec/21 §3.2 only mandates the emitted payload carry the actual insertion index, which all three honor. |
+| `FormVM` nested `TryApproveAsync` result                       | `Task<bool>` completes after the call's own persister and commit, which wait for the outermost update | `await` returns after the call's own persister and commit, which wait for the outermost update | `Promise<boolean>` resolves after the call's own persister and commit, which wait for the outermost update | Rust has no awaitable. Its nested `try_approve` returns `Ok(false)` at once and is queued for the outermost update, as `approve` is (ADR-0334).                                                                                                                                                                         |
 
 ### 2.1 `IMessage` sender field name (post-v3.0.0, ADR-0054)
 
@@ -171,7 +172,7 @@ ADR-0006 and require no further action:
   type composes with code that targets the standard `list` API; JS code
   reads `list.push(x)` naturally.
 
-### 2.9 `NotificationVM.NotifyExternalResolve()` visibility
+### 2.9 `NotificationVM` helper visibility
 
 - **C# / Python**: `NotifyExternalResolve()` / `notify_external_resolve()` are
   public methods.
@@ -182,6 +183,15 @@ ADR-0006 and require no further action:
   all external resolution exclusively through the hub subscription. Both shapes
   satisfy NOTIF-015; the spec (chapter 16 + ADR-0031) does not mandate a
   particular visibility.
+- **Dismiss and resolve-with-reaction helpers** (ADR-0316): C# and TypeScript
+  `Dismiss`/`ResolveWith` and `dismiss`/`resolveWith` are `protected`; Python
+  `_dismiss`/`_resolve_with` are private; Swift `dismiss()`/`resolveWith(_:)`
+  are `public`; Rust `dismiss()` on both VMs, and `approve()` and `reject()` on
+  `ConfirmationVm`, are `pub`.
+- **A VM built after its notification was resolved** (ADR-0316): Rust reads the
+  hub's resolution record and reports `is_resolved() == true`; C#, Python,
+  TypeScript and Swift report `IsResolved == false`, and a `NotificationVM` then
+  resolves at expiry. Spec 16 §6 leaves this case unspecified.
 
 ### 2.10 `ObservableList.pop()` (TypeScript only)
 
@@ -378,8 +388,12 @@ major, the change rides in it.
   (`event PropertyChangedEventHandler?`)
 - **Python**: `on_property_changed: Observable[str]` (emits the changed property name)
 - **TypeScript**: `propertyChanged: Observable<string>` (emits the changed property name)
+- **Swift**: `propertyChanged: AnyPublisher<String, Never>` (emits the changed property name)
 - **Rust**: a `PropertyChangedMessage` on the pager's `MessageHub` (`hub()`),
   with snake_case names, as Rust `TokenPagedComposition` does (ADR-0208)
+- **Refresh**: C#, Python and TypeScript `PagedComposition` have `Refresh()`/`refresh()`
+  for an unobserved live source. Swift and Rust page a stored copy and deliver a source
+  change with `setSource(_:)`/`set_source` (spec 21 §5.2, ADR-0308).
 - **Rationale**: C# implements the .NET-standard `INotifyPropertyChanged` contract
   required by XAML binding. Python/TS expose an Rx observable — same pattern as the
   `CollectionChanged` and `ServicedObservableCollection` observable divergences.
@@ -554,9 +568,10 @@ These Rust differences remain after ADR-0208 and are idiomatic (ADR-0006):
 - **Hub.** A list made with `with_hub` also publishes to the hub. The other
   flavors' list has no hub. The dictionary and container local streams return
   a `MessageHub` of `CollectionChangedMessage`, as
-  `ServicedObservableCollection::collection_changed()` does. That message has
-  no item or entry payload (§2.15); a subscriber reads `to_vec()` or
-  `entries()`.
+  `ServicedObservableCollection::collection_changed()` does.
+  `ObservableList::collection_changed()` returns its local stream the same way.
+  That message has no item or entry payload (§2.15); a subscriber reads
+  `to_vec()` or `entries()`.
 - **Indexers.** Rust has no list or dictionary indexer. The standard `Index`
   trait returns a reference, and the items are held behind a lock. The list
   reads with `get(index) -> Option<T>`. The dictionary reads with
@@ -671,7 +686,8 @@ source list.
   that was actually persisted even under a concurrent `SetModel` during the
   await. No longer a divergence — the three flavors match (C#
   `FormVM.cs` `_onApproved.OnNext(current)`, Python `form_vm.py`
-  `self._on_approved.on_next(current)`, TypeScript `formVm.ts`
+  `self._on_approved.on_next(current)`, TypeScript `formVM.ts` (named `formVm.ts`
+  before the #1893 rename)
   `this.#onApproved.next(current)`).
 
 ### 2.37 TypeScript container ownership members (deferred source break)
@@ -693,6 +709,97 @@ moves its children as public members: `owner`, `ownerParent`, `containsChild`,
 - **Reason**: a caller that starts a transfer and never ends it leaves the
   composite in an open membership transaction. Removing public members is a
   source break, so it waits for the TypeScript 4.0 major (#1888).
+
+### 2.38 Built-in `ReconstructCommand` failure channel (Swift and Rust)
+
+A failed synchronous `reconstruct()` reaches the caller of
+`ReconstructCommand` in two ways. C#, Python and TypeScript raise the failure
+out of `Execute`. Swift and Rust keep `Execute` returning normally, and the
+command's own error channel carries the failure: Swift `RelayCommand.errors`
+and Rust `RelayCommand::error_stream()`. A subscriber to that channel receives
+each failed execution's error once, and a successful reconstruct reports
+nothing. The rule is chapter 05 §5 and CVM-012. ADR-0263 records the decision
+and why option B was chosen over the other options.
+
+### 2.39 Rust filtered command trigger
+
+Rust triggers are hubs (spec 04 §4), so Rust adds `trigger_when(hub, filter)` where the other
+flavors filter a trigger observable with an operator (#2512).
+
+### 2.40 Rust `replace_model`
+
+Rust reads the model by clone under a lock, so `ComponentVm` and `ForwardingComponentVm` add
+`replace_model`, which returns the previous model; the other flavors read the stored model by
+property access, so they need no call (#2513). The Rust hinter also no longer runs on an equal
+assignment, as in the other four flavors.
+
+### 2.41 Null parameter of a C# reference-type `RelayCommand<T>` (ADR-0312)
+
+- **C#**: `RelayCommand<T>` passes `null` to its predicate and task only when
+  `T` is a `Nullable<V>` value type. For a reference type, including one
+  written `string?`, `CanExecute(null)` is false and `Execute(null)` is a
+  no-op.
+- **Python, TypeScript, Swift and Rust**: a `T` that admits an absent value
+  (`str | None`, `string | null`, `String?`, `Option<String>`) receives it.
+- **Reason**: nullable reference annotations do not exist at run time, so C#
+  cannot tell `string?` from `string`; admitting `null` for both would hand a
+  fabricated default to a non-nullable delegate (VMX-063).
+
+### 2.42 Container child lookup (C# and Python only)
+
+C# and Python give every container one child lookup. TypeScript, Swift and
+Rust give their containers none.
+
+- **C#**: `CompositeVMBase` and `GroupVMBase` implement the `IList<T>` members
+  `IndexOf`, `Contains` and `CopyTo`.
+- **Python**: `CompositeVM`, `CompositeVMOf`, `GroupVM` and
+  `ForwardingCompositeVM` have `index` (raises `ValueError` on a miss),
+  `index_of` (returns `-1`), slice indexing and `copy_to` (#1856).
+- **TypeScript, Swift, Rust**: no member returns a child's index or copies the
+  children into a caller's array; callers read the children snapshot.
+- **Reason**: the members follow each host language's list protocol
+  (ADR-0006). No spec chapter names a lookup member, and the issue records no
+  consumer evidence for one in the other three flavors.
+
+### 2.43 Rust concrete message hub (ADR-0318)
+
+- **C#, Python, TypeScript and Swift**: view-models and builders take a
+  message-hub contract (`IMessageHub`, `MessageHubProto`, `IMessageHub`,
+  `MessageHubProtocol`) and accept any implementation of it.
+- **Rust**: view-models and builders take the concrete `MessageHub` struct, and
+  Rust has no hub trait. A test records messages with `MessageHub::record`; a
+  consumer observes or forwards them with `subscribe`,
+  `subscribe_with_completion` or `subscribe_value`.
+- **Reason**: a hub type parameter would reach every public signature that
+  names `MessageHub`, and the closed `Message` enum leaves a custom hub nothing
+  to carry (ADR-0318).
+
+### 2.44 Wrapper parameter forwarding (C# and Python)
+
+- **C# and Python**: the base command contract carries an optional
+  parameter, and `CompositeCommand`, `DecoratorCommand` and
+  `ConfirmationDecoratorCommand` pass the parameter they receive to each inner
+  command.
+- **TypeScript, Swift and Rust**: the wrappers take a parameterless command.
+- Every flavor composes a parameterized command through `WithParameter`
+  (chapter 04 §9.5, ADR-0329). The Python wrappers type the inner command as
+  `Command`, so a type checker accepts a parameterized command only through
+  `with_parameter`.
+
+### 2.45 Typed property stream (C#, Python, Swift and Rust)
+
+- **C#**: the property is an `Expression<Func<TSource, TProperty>>`. A C# event
+  never completes, so the stream completes after the terminal `IsConstructed`
+  notification of disposal, when `Status` is `Disposed` (chapter 05 §2.4, rule 5).
+- **Python**: the getter is optional. With a getter the stream is typed; without
+  one it reads the attribute by name and is typed `Any`.
+- **Swift**: a key path names the property, and the entry point is a free
+  function, as `subscribeValue` is. A key path cannot fail, so the Swift stream
+  never ends with an error (rule 7).
+- **Rust**: the getter is a closure, and the result is a `PropertyValueObservable`
+  whose `subscribe` returns a `PropertyValueSubscription` that detaches on
+  `dispose()` and on drop. A panic during delivery is caught, and the subscription
+  stays attached (rule 7).
 
 ## 3. Rationale
 

@@ -12,11 +12,12 @@ transitions (VMX-104 parity).
 from __future__ import annotations
 
 from vmx.components.builders import ComponentVMBuilder
+from vmx.components.component_vm import ComponentVM
 from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
 
 
-def _leaf() -> object:
+def _leaf() -> ComponentVM:
     return (
         ComponentVMBuilder().name("leaf").services(MessageHub(), RxDispatcher.immediate()).build()
     )

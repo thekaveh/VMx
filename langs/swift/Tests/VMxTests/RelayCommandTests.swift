@@ -1,13 +1,14 @@
+import Combine
 //
 // RelayCommand conformance tests.
 //
-// Claimed IDs: CMD-001..004, CMD-006, CMD-014..016, CMD-021, plus BLD-005 (additive triggers on
+// Claimed IDs: CMD-001..004, CMD-006, CMD-014..016, CMD-021, CMD-024, CMD-025, CMD-027, CMD-028, plus BLD-005 (additive triggers on
 // the command builder). CMD-005 (parameterized RelayCommandOf) and CMD-007
 // (truth-table fixture) are covered by RelayCommandOfTests /
 // RelayCommandTruthTableTests (Phase 3 Inc 4).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class RelayCommandTests: XCTestCase {
@@ -53,6 +54,16 @@ final class RelayCommandTests: XCTestCase {
         XCTAssertFalse(cmd.canExecute())
     }
 
+    /// CMD-024 — structural: the predicate is `() -> Bool`, so a Swift predicate cannot throw, and `canExecute()` is called without `try`.
+    func testCmd024PredicateCannotThrow() {
+        let predicate: () -> Bool = { false }
+        let cmd = RelayCommand.builder()
+            .task {}
+            .predicate(predicate)
+            .build()
+        XCTAssertFalse(cmd.canExecute())
+    }
+
     /// CMD-004 — Trigger emission fires `canExecuteChanged`.
     func testCmd004TriggerFiresCanExecuteChanged() {
         let trigger = PassthroughSubject<Void, Never>()
@@ -71,7 +82,10 @@ final class RelayCommandTests: XCTestCase {
         var predicateCalls = 0
         var taskCalls = 0
         let cmd = RelayCommand.builder()
-            .predicate { predicateCalls += 1; return true }
+            .predicate {
+                predicateCalls += 1
+                return true
+            }
             .task { taskCalls += 1 }
             .build()
         var fires = 0
@@ -105,7 +119,8 @@ final class RelayCommandTests: XCTestCase {
     /// CMD-021 — structural: `canExecuteChanged` has the failure type `Never`
     /// and a Combine sink cannot throw, so no handler can fail. With a trigger
     /// built through an operator, two handlers each see both trigger
-    /// notifications and the imperative raise.
+    /// notifications, the imperative raise, and the final notification that
+    /// disposal sends.
     func testCmd021CanExecuteChangedHandlersCannotFailAndAllReceive() {
         let source = PassthroughSubject<Int, Never>()
         let cmd = RelayCommand.builder()
@@ -125,6 +140,11 @@ final class RelayCommandTests: XCTestCase {
         cmd.raiseCanExecuteChanged()
         XCTAssertEqual(first, 3)
         XCTAssertEqual(second, 3)
+
+        // Disposal sends one final notification before it finishes the channel.
+        cmd.dispose()
+        XCTAssertEqual(first, 4)
+        XCTAssertEqual(second, 4)
         a.cancel()
         b.cancel()
         cmd.dispose()
@@ -172,7 +192,7 @@ final class RelayCommandTests: XCTestCase {
     /// CMD-006 — execute with null task is a no-op.
     func testCmd006ExecuteWithNullTaskIsNoOp() {
         let cmd = RelayCommand.builder().build()
-        cmd.execute() // must not crash
+        cmd.execute()  // must not crash
         XCTAssertTrue(cmd.canExecute())
     }
 
@@ -200,7 +220,8 @@ final class RelayCommandTests: XCTestCase {
             .build()
         var fires = 0
         let cancel = cmd.canExecuteChanged.sink { _ in fires += 1 }
-        t1.send(()); t2.send(())
+        t1.send(())
+        t2.send(())
         XCTAssertEqual(fires, 2)
         cancel.cancel()
 
@@ -217,7 +238,8 @@ final class RelayCommandTests: XCTestCase {
         let o2 = parent.handleEvents(receiveSubscription: { _ in subscribed.append("o2") })
             .eraseToAnyPublisher()
         let orderCmd = RelayCommand.builder().triggers(o1).triggers(o2).build()
-        XCTAssertEqual(subscribed, ["o1", "o2"], "o1 must be subscribed before o2 (insertion order)")
+        XCTAssertEqual(
+            subscribed, ["o1", "o2"], "o1 must be subscribed before o2 (insertion order)")
         withExtendedLifetime(orderCmd) {}
 
         // A non-additive setter overwrites: only the second task runs.
@@ -236,7 +258,7 @@ final class RelayCommandTests: XCTestCase {
     func testDisposeIdempotent() {
         let cmd = RelayCommand.builder().task {}.build()
         cmd.dispose()
-        cmd.dispose() // must not crash
+        cmd.dispose()  // must not crash
     }
 
     /// CMD-013 — disposed RelayCommand instances are inert.
@@ -251,5 +273,121 @@ final class RelayCommandTests: XCTestCase {
 
         XCTAssertFalse(cmd.canExecute())
         XCTAssertEqual(calls, 0)
+    }
+
+    /// CMD-025 — disposing an idle relay command or parameterized relay command sends one
+    /// `canExecuteChanged`, read as inert, and a repeated disposal sends nothing.
+    func testCmd025DisposingAnIdleRelayCommandNotifiesOnceReadingInert() {
+        let relay = RelayCommand.builder().build()
+        let parameterized = RelayCommandOf<Int>.builder().build()
+        var seen: [String] = []
+        let cancelRelay = relay.canExecuteChanged.sink {
+            seen.append("relay:\(relay.canExecute())")
+        }
+        let cancelOf = parameterized.canExecuteChanged.sink {
+            seen.append("of:\(parameterized.canExecute(0))")
+        }
+
+        relay.dispose()
+        relay.dispose()
+        parameterized.dispose()
+        parameterized.dispose()
+
+        XCTAssertEqual(seen, ["relay:false", "of:false"])
+        cancelRelay.cancel()
+        cancelOf.cancel()
+    }
+
+    /// CMD-027 — a reason function gates `canExecute` and reports the reason. While it returns text,
+    /// `canExecute` is false, `blockedReason` is that text, and `execute` runs no task. Once it returns
+    /// nil and `raiseCanExecuteChanged()` runs, a subscriber is notified once and the command is enabled.
+    func testCmd027BlockedReasonGatesCanExecuteAndReportsReason() {
+        var reason: String? = "busy"
+        var taskRuns = 0
+        let cmd = RelayCommand.builder()
+            .task { taskRuns += 1 }
+            .blockedReason { reason }
+            .build()
+
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertEqual(cmd.blockedReason(), "busy")
+        cmd.execute()
+        XCTAssertEqual(taskRuns, 0, "a non-nil reason must stop execute")
+
+        reason = nil
+        var fires = 0
+        let cancel = cmd.canExecuteChanged.sink { fires += 1 }
+        cmd.raiseCanExecuteChanged()
+
+        XCTAssertEqual(fires, 1)
+        XCTAssertTrue(cmd.canExecute())
+        XCTAssertNil(cmd.blockedReason())
+        cmd.execute()
+        XCTAssertEqual(taskRuns, 1)
+        cancel.cancel()
+    }
+
+    /// CMD-027 — a command whose predicate returns false and whose reason function returns nil is
+    /// blocked by the predicate alone: `canExecute` is false and `blockedReason` is nil.
+    func testCmd027PredicateFalseWithNilReasonIsBlockedWithoutReason() {
+        let cmd = RelayCommand.builder()
+            .task {}
+            .predicate { false }
+            .blockedReason { nil }
+            .build()
+
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertNil(cmd.blockedReason())
+    }
+
+    /// The predicate runs first: when it returns false, the reason function is not evaluated for
+    /// `canExecute`, but it still runs for `blockedReason` (spec/04 §5.1, rule 2; no dedicated ID).
+    func testBlockedReasonIsNotEvaluatedForCanExecuteWhenPredicateFalse() {
+        var reasonCalls = 0
+        let cmd = RelayCommand.builder()
+            .task {}
+            .predicate { false }
+            .blockedReason {
+                reasonCalls += 1
+                return "gated"
+            }
+            .build()
+
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertEqual(reasonCalls, 0)
+        XCTAssertEqual(cmd.blockedReason(), "gated")
+        XCTAssertEqual(reasonCalls, 1)
+    }
+
+    /// CMD-028 — a disposed relay command reports no reason and does not call its reason function.
+    func testCmd028DisposedRelayCommandReportsNoReasonAndDoesNotCallFunction() {
+        var reasonCalls = 0
+        let cmd = RelayCommand.builder()
+            .task {}
+            .blockedReason {
+                reasonCalls += 1
+                return "busy"
+            }
+            .build()
+
+        cmd.dispose()
+
+        XCTAssertNil(cmd.blockedReason())
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertEqual(reasonCalls, 0)
+    }
+
+    /// Rule 4 (no dedicated ID): a Swift reason function is `() -> String?` and cannot throw, so a
+    /// failing reason function is treated like a failing predicate (CMD-024) and nothing propagates.
+    /// The reads below take no `try`.
+    func testBlockedReasonFunctionCannotThrow() {
+        let reason: () -> String? = { "busy" }
+        let cmd = RelayCommand.builder()
+            .task {}
+            .blockedReason(reason)
+            .build()
+
+        XCTAssertFalse(cmd.canExecute())
+        XCTAssertEqual(cmd.blockedReason(), "busy")
     }
 }

@@ -1,5 +1,5 @@
 //
-// FormNestedUpdateNotificationTests.swift — FORM-041..042 conformance tests.
+// FormNestedUpdateNotificationTests.swift — FORM-041..042 and FORM-046 conformance tests.
 //
 // A `setModel`, deny, or approve call nested in a preparation callback or an
 // `errorsChanged` sink of `setModel` or deny returns before its
@@ -13,6 +13,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// Thread-safe event log shared by sinks, the hub, callbacks, and the persister.
@@ -63,7 +64,9 @@ private func logNotifications(
             guard let form, message.senderObject === form else { return }
             if message is FormRevertedMessage {
                 log.append("FormRevertedMessage")
-            } else if let changed = message as? PropertyChangedMessage, changed.propertyName == "model" {
+            } else if let changed = message as? PropertyChangedMessage,
+                changed.propertyName == "model"
+            {
                 log.append("model message")
             }
         }
@@ -112,14 +115,16 @@ final class FormNestedUpdateNotificationTests: XCTestCase {
             initial: "initial",
             persister: { (_: String) in },
             hub: hub,
-            validators: ["name": { candidate in
-                if candidate == "a", reenter, let form = weakForm {
-                    reenter = false
-                    form.setModel("b")
-                    log.append("nested returned")
+            validators: [
+                "name": { candidate in
+                    if candidate == "a", reenter, let form = weakForm {
+                        reenter = false
+                        form.setModel("b")
+                        log.append("nested returned")
+                    }
+                    return candidate == "b" ? "b-error" : nil
                 }
-                return candidate == "b" ? "b-error" : nil
-            }]
+            ]
         )
         weakForm = form
         logNotifications(of: form, hub: hub, into: log, &cancellables)
@@ -129,7 +134,10 @@ final class FormNestedUpdateNotificationTests: XCTestCase {
 
         XCTAssertEqual(
             log.events,
-            ["nested returned", "ErrorsChanged", "CanExecuteChanged", "model message", "outer returned"]
+            [
+                "nested returned", "ErrorsChanged", "CanExecuteChanged", "model message",
+                "outer returned",
+            ]
         )
         XCTAssertEqual(form.model, "b")
         XCTAssertEqual(form.errors, ["name": "b-error"])
@@ -147,14 +155,16 @@ final class FormNestedUpdateNotificationTests: XCTestCase {
             initial: "initial",
             persister: { (_: String) in },
             hub: hub,
-            validators: ["name": { candidate in
-                if candidate == "a", reenter, let form = weakForm {
-                    reenter = false
-                    form.denyCommand.execute()
-                    log.append("nested returned")
+            validators: [
+                "name": { candidate in
+                    if candidate == "a", reenter, let form = weakForm {
+                        reenter = false
+                        form.denyCommand.execute()
+                        log.append("nested returned")
+                    }
+                    return candidate == "x" ? "x-error" : nil
                 }
-                return candidate == "x" ? "x-error" : nil
-            }]
+            ]
         )
         weakForm = form
         form.setModel("x")
@@ -234,14 +244,16 @@ final class FormNestedUpdateNotificationTests: XCTestCase {
             initial: "initial",
             persister: { (_: String) in },
             hub: hub,
-            validators: ["name": { candidate in
-                if candidate == "a", reenter, let form = weakForm {
-                    reenter = false
-                    form.approveCommand.execute()
-                    log.append("nested returned")
+            validators: [
+                "name": { candidate in
+                    if candidate == "a", reenter, let form = weakForm {
+                        reenter = false
+                        form.approveCommand.execute()
+                        log.append("nested returned")
+                    }
+                    return nil
                 }
-                return nil
-            }]
+            ]
         )
         weakForm = form
         var held: [@Sendable () async -> Void] = []
@@ -268,6 +280,33 @@ final class FormNestedUpdateNotificationTests: XCTestCase {
         XCTAssertEqual(form.model, "a", "the outer assignment commits")
     }
 
+    // ── FORM-046 ──────────────────────────────────────────────────────────────
+
+    /// FORM-046 — a top-level deny sends ErrorsChanged, FormRevertedMessage,
+    /// the model message, then CanExecuteChanged.
+    func testForm046_denySendsItsHubMessagesBeforeCanExecuteChanged() {
+        let hub = MessageHub()
+        let log = NestedEventLog()
+        let form = FormVM(
+            initial: "initial",
+            persister: { (_: String) in },
+            hub: hub,
+            validators: ["name": { candidate in candidate == "x" ? "x-error" : nil }]
+        )
+        form.setModel("x")
+        XCTAssertFalse(form.isValid)
+        logNotifications(of: form, hub: hub, into: log, &cancellables)
+
+        form.denyCommand.execute()
+
+        XCTAssertEqual(
+            log.events,
+            ["ErrorsChanged", "FormRevertedMessage", "model message", "CanExecuteChanged"]
+        )
+        XCTAssertEqual(form.model, form.snapshot)
+        XCTAssertTrue(form.isValid)
+    }
+
     // ── FORM-042 ──────────────────────────────────────────────────────────────
 
     /// FORM-042 — a validator that runs the approve command and then disposes the form: the
@@ -281,14 +320,16 @@ final class FormNestedUpdateNotificationTests: XCTestCase {
             initial: "initial",
             persister: { (_: String) in log.append("persister") },
             hub: hub,
-            validators: ["name": { candidate in
-                if candidate == "trigger", reenter, let form = weakForm {
-                    reenter = false
-                    form.approveCommand.execute()
-                    form.dispose()
+            validators: [
+                "name": { candidate in
+                    if candidate == "trigger", reenter, let form = weakForm {
+                        reenter = false
+                        form.approveCommand.execute()
+                        form.dispose()
+                    }
+                    return nil
                 }
-                return nil
-            }]
+            ]
         )
         weakForm = form
         logNotifications(of: form, hub: hub, into: log, &cancellables)
@@ -312,14 +353,16 @@ final class FormNestedUpdateNotificationTests: XCTestCase {
             initial: "initial",
             persister: { (_: String) in },
             hub: hub,
-            validators: ["name": { candidate in
-                if candidate == "a", reenter, let form = weakForm {
-                    reenter = false
-                    form.setModel("b")
-                    form.dispose()
+            validators: [
+                "name": { candidate in
+                    if candidate == "a", reenter, let form = weakForm {
+                        reenter = false
+                        form.setModel("b")
+                        form.dispose()
+                    }
+                    return candidate == "b" ? "b-error" : nil
                 }
-                return candidate == "b" ? "b-error" : nil
-            }]
+            ]
         )
         weakForm = form
         logNotifications(of: form, hub: hub, into: log, &cancellables)

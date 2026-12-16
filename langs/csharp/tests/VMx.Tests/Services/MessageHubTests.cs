@@ -679,10 +679,24 @@ public class MessageHubTests
     }
 
     [Fact]
-    public void Development_Drain_Diagnostic_Names_Message_Type()
+    public void LateSubscribeAfterDispose_Completes()
     {
-#if DEBUG
-        using var hub = new MessageHub();
+        var hub = new MessageHub();
+        hub.Dispose();
+        Exception? error = null;
+        var completed = false;
+
+        var act = () => hub.Messages.Subscribe(_ => { }, e => error = e, () => completed = true);
+
+        act.Should().NotThrow();
+        completed.Should().BeTrue();
+        error.Should().BeNull();
+    }
+
+    [Fact]
+    public void Enabled_Development_Diagnostics_Bound_A_Cycle_In_Any_Build()
+    {
+        using var hub = new MessageHub(developmentDiagnostics: true);
         using var subscription = hub.Messages.OfType<Stub>()
             .Subscribe(message => hub.Send(new Stub(message.Tag)));
 
@@ -690,19 +704,5 @@ public class MessageHubTests
 
         act.Should().Throw<InvalidOperationException>()
             .WithMessage("*possible publish cycle involving: Stub*");
-#endif
-    }
-
-    [Fact]
-    public void LateSubscribeAfterDispose_DeliversObjectDisposedToOnError()
-    {
-        var hub = new MessageHub();
-        hub.Dispose();
-        Exception? error = null;
-
-        var act = () => hub.Messages.Subscribe(_ => { }, e => error = e, () => { });
-
-        act.Should().NotThrow();
-        error.Should().BeOfType<ObjectDisposedException>();
     }
 }

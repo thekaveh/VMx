@@ -1,3 +1,5 @@
+import Combine
+import VMx
 //
 // NotebooksRootVMTests — scenario tests for NotebooksRootVM.
 //
@@ -5,8 +7,7 @@
 // No conformance-ID markers (scenario IDs live in THEME-00x only).
 //
 import XCTest
-import Combine
-import VMx
+
 @testable import NotesShowcaseCore
 
 // MARK: - NotebooksRootVMTests
@@ -28,7 +29,7 @@ final class NotebooksRootVMTests: XCTestCase {
 
     private func buildVM(repo: InMemoryNoteRepository) throws -> NotebooksRootVM {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         return try NotebooksRootVM.builder()
             .name("root")
             .services(hub: hub, dispatcher: dispatcher)
@@ -97,8 +98,9 @@ final class NotebooksRootVMTests: XCTestCase {
         try await vm.addNotebook(parentId: nil, name: "Inbox")
 
         XCTAssertFalse(observed.isEmpty, "Expected at least one TreeStructureChangedMessage")
-        XCTAssertTrue(vm.walk().contains(where: { $0.model.name == "Inbox" }),
-                      "Expected 'Inbox' in walk() after addNotebook")
+        XCTAssertTrue(
+            vm.walk().contains(where: { $0.model.name == "Inbox" }),
+            "Expected 'Inbox' in walk() after addNotebook")
     }
 
     // MARK: - current
@@ -133,8 +135,9 @@ final class NotebooksRootVMTests: XCTestCase {
 
         try await vm.addNotebookCommand.executeAsync()
 
-        XCTAssertTrue(vm.all.count > before,
-                      "Expected at least one new notebook after addNotebookCommand")
+        XCTAssertTrue(
+            vm.all.count > before,
+            "Expected at least one new notebook after addNotebookCommand")
     }
 
     // MARK: - Children accessor
@@ -145,14 +148,16 @@ final class NotebooksRootVMTests: XCTestCase {
         try vm.construct()
         try await vm.populate()
 
-        guard let work  = vm.all.first(where: { $0.model.id == "nb-work" }),
-              let specs = vm.all.first(where: { $0.model.id == "nb-specs" }) else {
+        guard let work = vm.all.first(where: { $0.model.id == "nb-work" }),
+            let specs = vm.all.first(where: { $0.model.id == "nb-specs" })
+        else {
             return XCTFail("nb-work / nb-specs not found")
         }
 
         // Specs must appear in Work's children.
-        XCTAssertTrue(work.children.contains { $0 === specs },
-                      "Expected nb-specs in nb-work.children")
+        XCTAssertTrue(
+            work.children.contains { $0 === specs },
+            "Expected nb-specs in nb-work.children")
         XCTAssertEqual(1, work.children.count)
         // Leaf notebooks (no children) return an empty list.
         XCTAssertTrue(specs.children.isEmpty)
@@ -163,7 +168,7 @@ final class NotebooksRootVMTests: XCTestCase {
     func testAddNotebookPublishesNotebookAddedNotificationWhenHubWired() async throws {
         let repo = makeRepo()
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let notifHub = NotificationHub()
         defer { notifHub.dispose() }
 
@@ -192,10 +197,14 @@ final class NotebooksRootVMTests: XCTestCase {
         // NotificationHub.post would suspend until the toast resolves), so
         // wait briefly for its arrival.
         await waitUntil {
-            observed.contains(where: { $0.message.contains("Notebook added") && $0.message.contains("Inbox") })
+            observed.contains(where: {
+                $0.message.contains("Notebook added") && $0.message.contains("Inbox")
+            })
         }
         XCTAssertTrue(
-            observed.contains(where: { $0.message.contains("Notebook added") && $0.message.contains("Inbox") }),
+            observed.contains(where: {
+                $0.message.contains("Notebook added") && $0.message.contains("Inbox")
+            }),
             "Expected 'Notebook added: \"Inbox\"' notification; got: \(observed.map(\.message))"
         )
     }
@@ -217,8 +226,9 @@ final class NotebooksRootVMTests: XCTestCase {
             return XCTFail("Subspecs not found after addNotebook")
         }
         XCTAssertEqual("nb-work", added.model.parentId)
-        XCTAssertTrue(work.children.contains { $0 === added },
-                      "Expected Subspecs in nb-work.children")
+        XCTAssertTrue(
+            work.children.contains { $0 === added },
+            "Expected Subspecs in nb-work.children")
         XCTAssertEqual(beforeCount + 1, work.children.count)
     }
 
@@ -241,8 +251,9 @@ final class NotebooksRootVMTests: XCTestCase {
 
         try await vm.populate()
 
-        XCTAssertTrue(raisedProps.contains("roots"),
-                      "Expected 'roots' in raised property names; got \(raisedProps)")
+        XCTAssertTrue(
+            raisedProps.contains("roots"),
+            "Expected 'roots' in raised property names; got \(raisedProps)")
     }
 
     func testAddNotebookRootLevelRaisesPropertyChangedForRoots() async throws {
@@ -261,7 +272,8 @@ final class NotebooksRootVMTests: XCTestCase {
 
         try await vm.addNotebook(parentId: nil, name: "Fresh Root")
 
-        XCTAssertTrue(raisedProps.contains("roots"),
-                      "Expected 'roots' in raised property names; got \(raisedProps)")
+        XCTAssertTrue(
+            raisedProps.contains("roots"),
+            "Expected 'roots' in raised property names; got \(raisedProps)")
     }
 }

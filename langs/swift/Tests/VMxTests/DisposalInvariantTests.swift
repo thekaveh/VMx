@@ -1,6 +1,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 private final class LockedCounter: @unchecked Sendable {
@@ -47,7 +48,7 @@ private final class BlockingOwnershipParent: ParentVM, OwnershipParentVM, @unche
 final class DisposalInvariantTests: XCTestCase {
     func testDisposalClosesChildAdmissionBeforeSnapshot() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let child = try ComponentVM.builder()
             .name("child").services(hub: hub, dispatcher: dispatcher).build()
         let late = try ComponentVM.builder()
@@ -61,7 +62,8 @@ final class DisposalInvariantTests: XCTestCase {
             .compactMap { $0 as? ConstructionStatusChangedMessage }
             .sink { message in
                 if message.senderName == "child", message.status == .disposed,
-                   case .failure = parent.addResult(late) {
+                    case .failure = parent.addResult(late)
+                {
                     admissionFailed = true
                 }
             }
@@ -76,7 +78,7 @@ final class DisposalInvariantTests: XCTestCase {
 
     func testFactoryOutputAfterReentrantDisposalIsRejected() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let lateComposite = try ComponentVM.builder()
             .name("late-composite").services(hub: hub, dispatcher: dispatcher).build()
         var composite: CompositeVM<ComponentVM>!
@@ -108,7 +110,7 @@ final class DisposalInvariantTests: XCTestCase {
 
     func testFactoryPopulationRejectsDuplicateIdentityInBothContainers() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let child = try ComponentVM.builder()
             .name("duplicate").services(hub: hub, dispatcher: dispatcher).build()
         let composite = try CompositeVM<ComponentVM>.builder()
@@ -126,7 +128,7 @@ final class DisposalInvariantTests: XCTestCase {
 
     func testAutoConstructHookCannotReparentBeforeAdmissionCommits() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let source = try CompositeVM<ComponentVM>.builder()
             .name("source").services(hub: hub, dispatcher: dispatcher)
             .autoConstructOnAdd(true).children { [] }.build()
@@ -151,7 +153,7 @@ final class DisposalInvariantTests: XCTestCase {
 
     func testConcurrentCompositeAndGroupAdmissionCannotEscapeDisposalSnapshot() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
 
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("composite").services(hub: hub, dispatcher: dispatcher)
@@ -197,7 +199,7 @@ final class DisposalInvariantTests: XCTestCase {
     /// DISP-001 — VM disposal and owned child cascades are observably idempotent.
     func testDisp001RepeatedParentDisposeEmitsOneTerminalTransitionPerNode() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let child = try ComponentVM.builder()
             .name("child").services(hub: hub, dispatcher: dispatcher).build()
         let childCleanups = LockedCounter()
@@ -390,5 +392,38 @@ final class DisposalInvariantTests: XCTestCase {
 
         XCTAssertEqual(events.map(\.action), [.reset])
         cancellable.cancel()
+    }
+
+    /// DISP-015 — a subscription made after disposal receives completion only.
+    func testDisp015LateSubscriptionToDisposedStreamsCompletesWithoutValue() {
+        let hub = MessageHub()
+        let expansion = ExpandableState()
+        let command = AsyncRelayCommand.builder().build()
+        hub.dispose()
+        expansion.dispose()
+        command.dispose()
+
+        func lateSubscriberCounts<P: Publisher>(
+            _ publisher: P
+        ) -> (values: Int, completions: Int) where P.Failure == Never {
+            let values = LockedCounter()
+            let completions = LockedCounter()
+            let cancellable = publisher.sink(
+                receiveCompletion: { _ in completions.increment() },
+                receiveValue: { _ in values.increment() }
+            )
+            cancellable.cancel()
+            return (values.value, completions.value)
+        }
+
+        let late = [
+            ("messages", lateSubscriberCounts(hub.messages)),
+            ("isExpandedChanged", lateSubscriberCounts(expansion.isExpandedChanged)),
+            ("errors", lateSubscriberCounts(command.errors)),
+        ]
+        for (name, counts) in late {
+            XCTAssertEqual(counts.values, 0, "\(name) sent a value to a late subscriber")
+            XCTAssertEqual(counts.completions, 1, "\(name) did not complete a late subscriber once")
+        }
     }
 }

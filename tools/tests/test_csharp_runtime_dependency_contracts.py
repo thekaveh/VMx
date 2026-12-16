@@ -165,6 +165,8 @@ def test_netstandard_switch_adds_the_packages_the_netstandard_build_needs() -> N
     # #1863: NuGet restore ignores SetTargetFramework, so the test graph carries no
     # System.Text.Json for the netstandard2.0 build. Without a package reference
     # the net8.0 test host loads the framework's copy, not the 10.x one.
+    # #1939: the netstandard2.0 build no longer declares System.Collections.Immutable,
+    # so the switched graph does not name it.
     root = ET.parse(C_SHARP / "tests" / "Directory.Build.targets").getroot()
     switched = [
         group
@@ -176,10 +178,11 @@ def test_netstandard_switch_adds_the_packages_the_netstandard_build_needs() -> N
         for group in switched
         for reference in group.findall("PackageReference")
     }
-    for name in ("System.Text.Json", "System.Collections.Immutable"):
-        assert name in packages, name
-        assert packages[name] is None, f"{name} must take its central version"
-        assert name in PINS, name
+    name = "System.Text.Json"
+    assert name in packages, name
+    assert packages[name] is None, f"{name} must take its central version"
+    assert name in PINS, name
+    assert "System.Collections.Immutable" not in packages
 
 
 def test_ledger_names_the_version_source_and_the_hold() -> None:

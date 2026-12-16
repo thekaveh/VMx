@@ -1,4 +1,4 @@
-"""Conformance tests for the message hub — HUB-001 through HUB-013.
+"""Conformance tests for the message hub — HUB-001 through HUB-017.
 
 HUB-006 is fixture-driven from spec/fixtures/message-ordering.json.
 All other tests are implemented directly.
@@ -6,8 +6,9 @@ All other tests are implemented directly.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from threading import Barrier, Condition, Event, Lock, Thread, current_thread, get_ident
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -15,7 +16,10 @@ from tests.conformance.fixtures.loader import load
 from tests.liveness import HANG_GUARD, join_thread, wait_event
 from tests.wait_graph_seams import WaitDecisions, wait_until_waiting
 from vmx.messages.property_changed import PropertyChangedMessage
+from vmx.messages.protocols import Message
+from vmx.messages.when_property_changed import when_property_changed
 from vmx.services.message_hub import MessageHub
+from vmx.services.null_message_hub import NullMessageHub
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -31,6 +35,16 @@ def _fresh_hub() -> MessageHub[PropertyChangedMessage[object]]:
     return MessageHub()
 
 
+def _property_name(message: Message) -> str:
+    """Return the property name of a hub message the test publishes as a PropertyChangedMessage."""
+    return cast(PropertyChangedMessage[object], message).property_name
+
+
+def _name_recorder(names: list[str]) -> Callable[[Message], None]:
+    """Return a hub subscriber that appends each message's property name to *names*."""
+    return lambda message: names.append(_property_name(message))
+
+
 # ---------------------------------------------------------------------------
 # HUB-001 — Send delivers to current subscribers
 # ---------------------------------------------------------------------------
@@ -39,7 +53,7 @@ def _fresh_hub() -> MessageHub[PropertyChangedMessage[object]]:
 @pytest.mark.conformance("HUB-001")
 def test_HUB_001_send_delivers_to_current_subscriber() -> None:
     hub = _fresh_hub()
-    received: list[PropertyChangedMessage[object]] = []
+    received: list[Message] = []
     hub.messages.subscribe(received.append)
 
     msg = _make_msg("X")
@@ -62,11 +76,11 @@ def test_HUB_002_late_subscriber_does_not_see_prior_messages() -> None:
 
     hub.send(msg_a)  # before subscription
 
-    received: list[PropertyChangedMessage[object]] = []
+    received: list[Message] = []
     hub.messages.subscribe(received.append)
     hub.send(msg_b)  # after subscription
 
-    assert [m.property_name for m in received] == ["B"]
+    assert [_property_name(m) for m in received] == ["B"]
     hub.dispose()
 
 
@@ -79,7 +93,7 @@ def test_HUB_002_late_subscriber_does_not_see_prior_messages() -> None:
 def test_HUB_003_single_producer_fifo_order() -> None:
     hub = _fresh_hub()
     received: list[str] = []
-    hub.messages.subscribe(lambda m: received.append(m.property_name))  # type: ignore[union-attr]
+    hub.messages.subscribe(lambda m: received.append(_property_name(m)))
 
     for tag in ["A", "B", "C"]:
         hub.send(_make_msg(tag))
@@ -126,7 +140,7 @@ def test_HUB_005_multiple_subscribers_each_see_every_message() -> None:
     buckets: list[list[str]] = [[], [], []]
 
     for bucket in buckets:
-        hub.messages.subscribe(lambda m, b=bucket: b.append(m.property_name))  # type: ignore[union-attr]
+        hub.messages.subscribe(_name_recorder(bucket))
 
     for tag in ["A", "B"]:
         hub.send(_make_msg(tag))
@@ -159,7 +173,7 @@ def test_HUB_006_fixture_scenarios(scenario_id: str, scenario: dict[str, Any]) -
 
     if scenario_id == "single-producer-fifo":
         received: list[str] = []
-        hub.messages.subscribe(lambda m: received.append(m.property_name))  # type: ignore[union-attr]
+        hub.messages.subscribe(lambda m: received.append(_property_name(m)))
         for tag in scenario["producer_sends"]:
             hub.send(_make_msg(tag))
         assert received == scenario["expected_observed"]
@@ -168,7 +182,7 @@ def test_HUB_006_fixture_scenarios(scenario_id: str, scenario: dict[str, Any]) -
         for tag in scenario["producer_sends_before_subscribe"]:
             hub.send(_make_msg(tag))
         received2: list[str] = []
-        hub.messages.subscribe(lambda m: received2.append(m.property_name))  # type: ignore[union-attr]
+        hub.messages.subscribe(lambda m: received2.append(_property_name(m)))
         for tag in scenario["producer_sends_after_subscribe"]:
             hub.send(_make_msg(tag))
         assert received2 == scenario["expected_observed"]
@@ -177,7 +191,7 @@ def test_HUB_006_fixture_scenarios(scenario_id: str, scenario: dict[str, Any]) -
         count: int = scenario["subscriber_count"]
         buckets2: list[list[str]] = [[] for _ in range(count)]
         for bucket in buckets2:
-            hub.messages.subscribe(lambda m, b=bucket: b.append(m.property_name))  # type: ignore[union-attr]
+            hub.messages.subscribe(_name_recorder(bucket))
         for tag in scenario["producer_sends"]:
             hub.send(_make_msg(tag))
         expected = scenario["expected_observed_per_subscriber"]
@@ -223,7 +237,7 @@ def test_HUB_007_raising_subscriber_does_not_break_hub() -> None:
 
     good_received: list[str] = []
     hub.messages.subscribe(bad_handler)
-    hub.messages.subscribe(lambda m: good_received.append(m.property_name))  # type: ignore[union-attr]
+    hub.messages.subscribe(lambda m: good_received.append(_property_name(m)))
 
     hub.send(_make_msg("M1"))
     hub.send(_make_msg("M2"))
@@ -240,7 +254,7 @@ def test_HUB_007_raising_subscriber_does_not_break_hub() -> None:
 def test_HUB_008_nested_batches_defer_and_preserve_fifo() -> None:
     hub = _fresh_hub()
     received: list[str] = []
-    hub.messages.subscribe(lambda m: received.append(m.property_name))  # type: ignore[union-attr]
+    hub.messages.subscribe(lambda m: received.append(_property_name(m)))
 
     with hub.batch():
         hub.send(_make_msg("A"))
@@ -256,7 +270,7 @@ def test_HUB_008_nested_batches_defer_and_preserve_fifo() -> None:
 def test_HUB_009_batch_error_drains_then_reraises_original() -> None:
     hub = _fresh_hub()
     received: list[str] = []
-    hub.messages.subscribe(lambda m: received.append(m.property_name))  # type: ignore[union-attr]
+    hub.messages.subscribe(lambda m: received.append(_property_name(m)))
     sentinel = RuntimeError("sentinel")
 
     with pytest.raises(RuntimeError) as raised:
@@ -279,7 +293,7 @@ def test_HUB_010_reentrant_send_joins_iterative_fifo_drain() -> None:
             hub.send(_make_msg("B"))
 
     hub.messages.subscribe(first)
-    hub.messages.subscribe(lambda m: trace.append(f"second:{m.property_name}"))  # type: ignore[union-attr]
+    hub.messages.subscribe(lambda m: trace.append(f"second:{_property_name(m)}"))
 
     hub.send(_make_msg("A"))
 
@@ -295,7 +309,7 @@ def test_HUB_011_subscriber_failure_does_not_abort_batch_drain() -> None:
         raise ValueError("subscriber explodes")
 
     hub.messages.subscribe(bad_handler)
-    hub.messages.subscribe(lambda m: received.append(m.property_name))  # type: ignore[union-attr]
+    hub.messages.subscribe(lambda m: received.append(_property_name(m)))
 
     with hub.batch():
         hub.send(_make_msg("A"))
@@ -310,7 +324,7 @@ def test_HUB_012_dispose_during_batch_drops_queued_messages() -> None:
     received: list[str] = []
     completed: list[bool] = []
     hub.messages.subscribe(
-        lambda m: received.append(m.property_name),  # type: ignore[union-attr]
+        lambda m: received.append(_property_name(m)),
         on_completed=lambda: completed.append(True),
     )
 
@@ -351,9 +365,9 @@ def test_opposing_hub_callbacks_do_not_deadlock() -> None:
         source: MessageHub[PropertyChangedMessage[object]],
         target: MessageHub[PropertyChangedMessage[object]],
     ) -> None:
-        def callback(message: PropertyChangedMessage[object]) -> None:
+        def callback(message: Message) -> None:
             nonlocal inner_deliveries
-            if message.property_name == "outer":
+            if _property_name(message) == "outer":
                 callbacks_entered.wait(HANG_GUARD)
                 target.send(_make_msg("inner"))
             else:
@@ -391,9 +405,9 @@ def test_opposing_hub_callback_batches_do_not_deadlock() -> None:
         source: MessageHub[PropertyChangedMessage[object]],
         target: MessageHub[PropertyChangedMessage[object]],
     ) -> None:
-        def callback(message: PropertyChangedMessage[object]) -> None:
+        def callback(message: Message) -> None:
             nonlocal inner_deliveries
-            if message.property_name == "outer":
+            if _property_name(message) == "outer":
                 callbacks_entered.wait(HANG_GUARD)
                 with target.batch():
                     target.send(_make_msg("inner"))
@@ -428,7 +442,7 @@ def test_unrelated_hub_callback_send_waits_for_busy_target() -> None:
     release_batch = Event()
     callback_returned = Event()
     deliveries: list[str] = []
-    target.messages.subscribe(lambda message: deliveries.append(message.property_name))
+    target.messages.subscribe(lambda message: deliveries.append(_property_name(message)))
 
     def hold_batch() -> None:
         with target.batch():
@@ -470,8 +484,8 @@ def test_cyclic_dispose_of_batched_hub_completes_on_batch_exit() -> None:
     errors: list[BaseException] = []
     batched.messages.subscribe(on_completed=completed.set)
 
-    def dispose_batched(message: PropertyChangedMessage[object]) -> None:
-        if message.property_name != "outer":
+    def dispose_batched(message: Message) -> None:
+        if _property_name(message) != "outer":
             return
         callback_entered.set()
         try:
@@ -577,7 +591,7 @@ def _thread_log(
 ) -> list[tuple[str, str]]:
     log: list[tuple[str, str]] = []
     hub.messages.subscribe(
-        lambda message: log.append((message.property_name, current_thread().name))
+        lambda message: log.append((_property_name(message), current_thread().name))
     )
     return log
 
@@ -660,7 +674,7 @@ def test_a_wait_for_a_borrower_closes_a_visible_cycle(operation: str) -> None:
     h.messages.subscribe(on_completed=lambda: h_completed.append(True))
     p_draining = Event()
     h.messages.subscribe(
-        lambda message: early.append(message.property_name) if borrow_open.is_set() else None
+        lambda message: early.append(_property_name(message)) if borrow_open.is_set() else None
     )
 
     def on_h2(message: PropertyChangedMessage[object]) -> None:
@@ -724,7 +738,7 @@ def test_a_borrowers_own_hub_calls_do_not_wait_for_its_borrow(operation: str) ->
     h_completed: list[bool] = []
     h.messages.subscribe(on_completed=lambda: h_completed.append(True))
     h.messages.subscribe(
-        lambda message: early.append(message.property_name) if borrow_open.is_set() else None
+        lambda message: early.append(_property_name(message)) if borrow_open.is_set() else None
     )
     p_draining = Event()
 
@@ -1027,7 +1041,7 @@ def test_a_drainer_with_queued_messages_releases_the_drain_on_a_cycle() -> None:
     borrow_open = Event()
     early: list[str] = []
     h.messages.subscribe(
-        lambda message: early.append(message.property_name) if borrow_open.is_set() else None
+        lambda message: early.append(_property_name(message)) if borrow_open.is_set() else None
     )
     b_owns_h2 = Event()
     log_when_d_send_returned: list[tuple[str, str]] = []
@@ -1155,3 +1169,320 @@ def test_a_batch_owners_cyclic_nested_batch_borrows(monkeypatch: pytest.MonkeyPa
     assert nested_borrowed == [True]
     assert h_log == [("o1", "B")]
     assert h3_log == [("b3", "B")]
+
+
+@pytest.mark.conformance("HUB-014")
+def test_HUB_014_development_drain_bound_reports_a_publish_cycle() -> None:
+    hub: MessageHub[Message] = MessageHub(development_diagnostics=True)
+    hub.messages.subscribe(lambda message: hub.send(message))
+
+    with pytest.raises(RuntimeError, match="PropertyChangedMessage"):
+        hub.send(_make_msg("cycle"))
+
+
+@pytest.mark.conformance("HUB-015")
+def test_HUB_015_disabled_diagnostics_deliver_a_long_finite_drain() -> None:
+    hub: MessageHub[PropertyChangedMessage[object]] = MessageHub(development_diagnostics=False)
+    delivered = 0
+
+    def count(_: object) -> None:
+        nonlocal delivered
+        delivered += 1
+
+    hub.messages.subscribe(count)
+    with hub.batch():
+        for index in range(10_001):
+            hub.send(_make_msg(str(index)))
+
+    assert delivered == 10_001
+
+
+# ---------------------------------------------------------------------------
+# Sender-keyed route (spec/03 §3.7): HUB-016 delivery, HUB-017 release and completion
+# ---------------------------------------------------------------------------
+
+
+def _sent_by(sender: object, tag: str) -> PropertyChangedMessage[object]:
+    return PropertyChangedMessage.create(sender, "hub-test", tag)
+
+
+class _PlainHub:
+    """A hub from before the route: it has ``messages`` and ``send``, and no ``messages_from``."""
+
+    def __init__(self, inner: MessageHub[Message]) -> None:
+        self._inner = inner
+
+    @property
+    def messages(self) -> Any:
+        return self._inner.messages
+
+    def send(self, message: Message) -> None:
+        self._inner.send(message)
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_sender_subscribers_get_only_their_senders_messages_once() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    a, b = object(), object()
+    all_seen: list[str] = []
+    a_first: list[str] = []
+    a_second: list[str] = []
+    b_seen: list[str] = []
+    hub.messages.subscribe(lambda m: all_seen.append(_property_name(m)))
+    hub.messages_from(a).subscribe(lambda m: a_first.append(_property_name(m)))
+    hub.messages_from(a).subscribe(lambda m: a_second.append(_property_name(m)))
+    hub.messages_from(b).subscribe(lambda m: b_seen.append(_property_name(m)))
+
+    hub.send(_sent_by(a, "a1"))
+    hub.send(_sent_by(b, "b1"))
+
+    assert all_seen == ["a1", "b1"]
+    assert a_first == ["a1"]
+    assert a_second == ["a1"]
+    assert b_seen == ["b1"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_raising_sender_subscriber_does_not_stop_the_others() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    raised: list[str] = []
+    received: list[str] = []
+
+    def raising(message: Message) -> None:
+        raised.append(_property_name(message))
+        raise ValueError("subscriber explodes")
+
+    hub.messages_from(sender).subscribe(raising)
+    hub.messages_from(sender).subscribe(lambda m: received.append(_property_name(m)))
+
+    hub.send(_sent_by(sender, "m1"))
+    hub.send(_sent_by(sender, "m2"))
+
+    assert received == ["m1", "m2"]
+    # As HUB-007 requires for the messages channel, the raising subscriber stays attached.
+    assert raised == ["m1", "m2"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_null_hub_sender_stream_emits_nothing() -> None:
+    received: list[object] = []
+    hub = NullMessageHub()
+    hub.messages_from(object()).subscribe(received.append)
+
+    hub.send(_sent_by(object(), "ignored"))
+
+    assert received == []
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_subscriber_added_during_a_delivery_misses_that_message() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    joined: list[str] = []
+    added: list[bool] = []
+
+    def join_on_first(_: Message) -> None:
+        if not added:
+            added.append(True)
+            hub.messages_from(sender).subscribe(lambda m: joined.append(_property_name(m)))
+
+    # Subscribed first, so it runs before the route in the hub's order.
+    hub.messages.subscribe(join_on_first)
+    hub.messages_from(object()).subscribe(lambda _: None)
+
+    hub.send(_sent_by(sender, "first"))
+    assert joined == []
+    hub.send(_sent_by(sender, "second"))
+    assert joined == ["second"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_sender_subscriber_gets_no_replay() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    hub.send(_sent_by(sender, "early"))
+    late: list[str] = []
+
+    hub.messages_from(sender).subscribe(lambda m: late.append(_property_name(m)))
+    hub.send(_sent_by(sender, "late"))
+
+    assert late == ["late"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_message_without_a_sender_reaches_only_the_messages_subscribers() -> None:
+    hub: MessageHub[Any] = MessageHub()
+    keyed: list[object] = []
+    everything: list[object] = []
+    hub.messages_from(object()).subscribe(keyed.append)
+    hub.messages.subscribe(everything.append)
+    sentinel = object()
+
+    hub.send(sentinel)
+
+    assert everything == [sentinel]
+    assert keyed == []
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_thousand_senders_send_reaches_only_the_sender_helper() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    senders = [object() for _ in range(1_000)]
+    calls = [0] * len(senders)
+
+    def counter(index: int) -> Callable[[object], None]:
+        def count(_: object) -> None:
+            calls[index] += 1
+
+        return count
+
+    subscriptions = [
+        when_property_changed(hub, sender, "value").subscribe(counter(index))
+        for index, sender in enumerate(senders)
+    ]
+
+    hub.send(_sent_by(senders[7], "value"))
+
+    assert calls[7] == 1
+    assert sum(calls) == 1
+    for subscription in subscriptions:
+        subscription.dispose()
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-016")
+def test_HUB_016_hub_without_a_route_still_serves_the_sender_helpers() -> None:
+    inner: MessageHub[Message] = MessageHub()
+    hub = _PlainHub(inner)
+    sender = object()
+    seen: list[str] = []
+
+    when_property_changed(hub, sender, "value").subscribe(lambda m: seen.append(m.property_name))
+    inner.send(_sent_by(sender, "value"))
+    inner.send(_sent_by(object(), "value"))
+
+    assert seen == ["value"]
+    inner.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_disposing_the_last_keyed_subscription_removes_the_entry_and_detaches() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    subscription = hub.messages_from(object()).subscribe(lambda _: None)
+    assert hub._keyed_sender_count_for_testing() == 1
+    assert hub._is_route_attached_for_testing()
+
+    subscription.dispose()
+
+    assert hub._keyed_sender_count_for_testing() == 0
+    assert not hub._is_route_attached_for_testing()
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_disposing_one_of_two_keyed_subscriptions_keeps_the_entry() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    first = hub.messages_from(sender).subscribe(lambda _: None)
+    received: list[str] = []
+    hub.messages_from(sender).subscribe(lambda m: received.append(_property_name(m)))
+
+    first.dispose()
+
+    assert hub._keyed_sender_count_for_testing() == 1
+    assert hub._is_route_attached_for_testing()
+    hub.send(_sent_by(sender, "still"))
+    assert received == ["still"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_router_stays_attached_while_another_sender_has_a_subscription() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    a_subscription = hub.messages_from(object()).subscribe(lambda _: None)
+    b_subscription = hub.messages_from(object()).subscribe(lambda _: None)
+
+    a_subscription.dispose()
+
+    assert hub._keyed_sender_count_for_testing() == 1
+    assert hub._is_route_attached_for_testing()
+    b_subscription.dispose()
+    assert hub._keyed_sender_count_for_testing() == 0
+    assert not hub._is_route_attached_for_testing()
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_a_later_keyed_subscription_attaches_the_router_again() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    hub.messages_from(sender).subscribe(lambda _: None).dispose()
+    assert not hub._is_route_attached_for_testing()
+    received: list[str] = []
+
+    hub.messages_from(sender).subscribe(lambda m: received.append(_property_name(m)))
+
+    assert hub._is_route_attached_for_testing()
+    hub.send(_sent_by(sender, "again"))
+    assert received == ["again"]
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_keyed_subscriber_disposed_during_a_delivery_gets_nothing_more() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    sender = object()
+    later: list[object] = []
+    later_subscription: list[Any] = []
+
+    def dispose_later(_: Message) -> None:
+        for subscription in later_subscription:
+            subscription.dispose()
+
+    hub.messages_from(sender).subscribe(dispose_later)
+    later_subscription.append(hub.messages_from(sender).subscribe(lambda m: later.append(m)))
+
+    hub.send(_sent_by(sender, "m1"))
+    hub.send(_sent_by(sender, "m2"))
+
+    assert later == []
+    hub.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_disposing_the_hub_completes_every_keyed_subscriber() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    completed: list[str] = []
+    a, b = object(), object()
+    hub.messages.subscribe(on_completed=lambda: completed.append("messages"))
+    keyed_a = hub.messages_from(a).subscribe(on_completed=lambda: completed.append("a"))
+    hub.messages_from(b).subscribe(on_completed=lambda: completed.append("b"))
+
+    hub.dispose()
+
+    assert sorted(completed) == ["a", "b", "messages"]
+    assert hub._keyed_sender_count_for_testing() == 0
+    assert not hub._is_route_attached_for_testing()
+    keyed_a.dispose()
+
+
+@pytest.mark.conformance("HUB-017")
+def test_HUB_017_keyed_subscription_on_a_disposed_hub_completes_at_once() -> None:
+    hub: MessageHub[Message] = MessageHub()
+    hub.dispose()
+    received: list[object] = []
+    completed: list[bool] = []
+
+    hub.messages_from(object()).subscribe(
+        on_next=received.append, on_completed=lambda: completed.append(True)
+    )
+
+    assert completed == [True]
+    assert received == []
+    assert not hub._is_route_attached_for_testing()

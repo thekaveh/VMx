@@ -42,14 +42,24 @@ def test_HIER_015_missing_children_factory_raises() -> None:
     h = _hub()
     d = _dispatcher()
     with pytest.raises(BuilderValidationError) as exc_info:
-        (HierarchicalVMBuilder().model("root").services(h, d).build())
+        (
+            HierarchicalVMBuilder[str, HierarchicalVM[str, Any]]()
+            .model("root")
+            .services(h, d)
+            .build()
+        )
     assert exc_info.value.missing_field == "children_factory"
 
 
 @pytest.mark.conformance("HIER-015")
 def test_HIER_015_missing_services_raises() -> None:
     with pytest.raises(BuilderValidationError) as exc_info:
-        (HierarchicalVMBuilder().model("root").children_factory(lambda _parent: []).build())
+        (
+            HierarchicalVMBuilder[str, HierarchicalVM[str, Any]]()
+            .model("root")
+            .children_factory(lambda _parent: [])
+            .build()
+        )
     # missing_field will be either "hub" or "dispatcher"
     assert exc_info.value.missing_field in {"hub", "dispatcher"}
 
@@ -75,7 +85,7 @@ def test_HIER_016_repeated_build_produces_distinct_equivalent_nodes() -> None:
         return [builder_ref[0].model(f"{parent.model}/{i}").build() for i in range(2 - depth)]
 
     b = (
-        HierarchicalVMBuilder()
+        HierarchicalVMBuilder[str, HierarchicalVM[str, Any]]()
         .model("root")
         .children_factory(factory)
         .services(h, d)
@@ -120,7 +130,7 @@ def test_HIER_017_defaults_applied_when_not_set() -> None:
     d = _dispatcher()
     factory_calls = 0
     child = (
-        HierarchicalVMBuilder()
+        HierarchicalVMBuilder[str, HierarchicalVM[str, Any]]()
         .model("child")
         .children_factory(lambda _p: [])
         .services(h, d)
@@ -132,7 +142,13 @@ def test_HIER_017_defaults_applied_when_not_set() -> None:
         factory_calls += 1
         return [child]
 
-    node = HierarchicalVMBuilder().model("root").children_factory(factory).services(h, d).build()
+    node = (
+        HierarchicalVMBuilder[str, HierarchicalVM[str, Any]]()
+        .model("root")
+        .children_factory(factory)
+        .services(h, d)
+        .build()
+    )
     assert node.hint == ""
     assert node.name == HierarchicalVM.__name__  # default to class name
     # eager_children defaults to False: children stay unmaterialized through
@@ -157,7 +173,7 @@ def test_with_default_services_wires_defaults() -> None:
     TS HierarchicalVM visible at the call site).
     """
     node = (
-        HierarchicalVMBuilder()
+        HierarchicalVMBuilder[str, HierarchicalVM[str, Any]]()
         .model("root")
         .children_factory(lambda _parent: [])
         .with_default_services()
@@ -172,7 +188,11 @@ def test_with_default_services_wires_defaults() -> None:
 def test_with_default_services_returns_new_builder_instance() -> None:
     """``with_default_services()`` adheres to BLD-001: returns a new builder
     instance rather than mutating the original."""
-    b1 = HierarchicalVMBuilder().model("root").children_factory(lambda _parent: [])
+    b1 = (
+        HierarchicalVMBuilder[str, HierarchicalVM[str, Any]]()
+        .model("root")
+        .children_factory(lambda _parent: [])
+    )
     b2 = b1.with_default_services()
     assert b1 is not b2
     # b1 still has no services wired — building it raises

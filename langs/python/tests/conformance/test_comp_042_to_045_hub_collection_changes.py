@@ -98,7 +98,8 @@ def _interleaved(hub: MessageHub[Any], *containers: Any) -> list[_Entry]:
         if not isinstance(message, CollectionChangedMessage):
             return
         for container in containers:
-            if message.sender is container:
+            owner: Any = container
+            if message.sender is owner:
                 log.append(
                     (
                         f"hub:{container.name}",
@@ -215,7 +216,7 @@ def test_COMP_042_modeled_composite_population_publishes_each_add() -> None:
         return _child(hub, model)
 
     parent: CompositeVMOf[str, _ComponentVMBase] = (
-        CompositeVMOfBuilder()
+        CompositeVMOfBuilder[str, _ComponentVMBase]()
         .name("modeled")
         .services(hub, _DISPATCHER)
         .children_models(lambda: ["x", "y"])
@@ -231,6 +232,17 @@ def test_COMP_042_modeled_composite_population_publishes_each_add() -> None:
         ("add", 0, ("x",)),
         ("add", 1, ("y",)),
     ]
+
+
+@pytest.mark.conformance("COMP-042")
+def test_COMP_042_empty_clear_publishes_nothing() -> None:
+    hub: MessageHub[Any] = MessageHub()
+    parent = _composite(hub, "empty")
+    log = _interleaved(hub, parent)
+
+    parent.clear()
+
+    assert log == []
 
 
 def test_failing_local_subscriber_does_not_suppress_the_hub_message() -> None:
@@ -279,11 +291,14 @@ def test_COMP_043_empty_or_same_index_move_batch_publishes_nothing() -> None:
     hub: MessageHub[Any] = MessageHub()
     parent = _composite(hub)
     parent.add(_child(hub, "a"))
+    empty = _composite(hub, "empty")
     messages = _hub_messages(hub)
 
     parent.batch_update().dispose()
     with parent.batch_update():
         parent.move(0, 0)
+    with empty.batch_update():
+        empty.clear()
 
     assert messages == []
 
@@ -508,6 +523,17 @@ def test_GRP_012_publishes_one_hub_message_after_each_local_event() -> None:
 
 
 @pytest.mark.conformance("GRP-012")
+def test_GRP_012_empty_clear_publishes_nothing() -> None:
+    hub: MessageHub[Any] = MessageHub()
+    peers = _group(hub, "empty")
+    log = _interleaved(hub, peers)
+
+    peers.clear()
+
+    assert log == []
+
+
+@pytest.mark.conformance("GRP-012")
 def test_GRP_012_disposed_group_publishes_nothing() -> None:
     hub: MessageHub[Any] = MessageHub()
     peers = _group(hub)
@@ -573,11 +599,14 @@ def test_GRP_013_empty_or_same_index_move_batch_publishes_nothing() -> None:
     hub: MessageHub[Any] = MessageHub()
     peers = _group(hub)
     peers.add(_child(hub, "a"))
+    empty = _group(hub, "empty")
     messages = _hub_messages(hub)
 
     with peers.batch_update():
         pass
     with peers.batch_update():
         peers.move(0, 0)
+    with empty.batch_update():
+        empty.clear()
 
     assert messages == []

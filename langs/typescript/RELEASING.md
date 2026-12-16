@@ -133,6 +133,13 @@ npm deprecate @thekaveh/vmx@X.Y.Z "broken release; use A.B.C"
 Unpublish only when npm policy and a security incident require it; document the
 decision publicly. Never silently replace or retag an accepted version.
 
+### 4.4 GitHub Release failed
+
+`typescript-release-notes` failed after npm accepted the package and the
+consumer check passed. Follow [CONTRIBUTING
+§4.6](../../CONTRIBUTING.md#46-failed-github-release-step) with the title
+`TypeScript vX.Y.Z (npm)` and `langs/typescript/CHANGELOG.md`.
+
 ## 5. Compatibility
 
 TypeScript uses `typescript-v<X.Y.Z>`. The package's `__minSpecVersion__`

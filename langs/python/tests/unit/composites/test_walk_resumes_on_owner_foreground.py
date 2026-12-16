@@ -78,7 +78,7 @@ def _wait_for_status(vm: ComponentVM | CompositeVM[ComponentVM], status: S) -> N
 def test_walk_resumes_on_the_owner_foreground(loops: dict[str, EventLoopScheduler]) -> None:
     d1 = RxDispatcher(loops["FG"], loops["BG"])
     d2 = RxDispatcher(loops["CHILD_FG"], loops["CHILD_BG"])
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     log = _Log()
 
     b = ComponentVMBuilder().name("B").services(hub, d2).background(True).build()
@@ -130,7 +130,7 @@ def test_walk_whose_children_settle_at_once_finishes_on_the_caller(
     loops: dict[str, EventLoopScheduler],
 ) -> None:
     d1 = RxDispatcher(loops["FG"], loops["BG"])
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     log = _Log()
     x = ComponentVMBuilder().name("X").services(hub, d1).build()
     c = (

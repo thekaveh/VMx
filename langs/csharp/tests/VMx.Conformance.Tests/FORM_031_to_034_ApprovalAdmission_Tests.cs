@@ -7,7 +7,8 @@ using static VMx.Tests.Helpers.Liveness;
 namespace VMx.Conformance.Tests;
 
 /// <summary>
-/// Conformance tests: FORM-031..FORM-034 — single-flight approval admission.
+/// Conformance tests: FORM-031..FORM-034 — single-flight approval admission, and
+/// FORM-051..FORM-052 — the in-flight approval state and the per-call approve result.
 /// See spec/20-form-vm.md §5.3 and ADR-0143. Every wait on the persister uses a
 /// <see cref="TaskCompletionSource"/> gate bounded by <see cref="HangGuard"/>.
 /// </summary>
@@ -511,34 +512,25 @@ public sealed class FORM_031_to_034_ApprovalAdmission_Tests
     // #732: observers that saw the admission edge's false also see the release
     // when a later admission observer throws and abandons the approval.
     [Fact, Trait("Conformance", "FORM-032")]
-    public async Task FORM_032_Throwing_Admission_Observer_Releases_Earlier_Observers()
+    public async Task FORM_032_Throwing_Admission_Observer_Does_Not_Stop_The_Persister()
     {
-        var boom = new InvalidOperationException("admission observer failed");
         var persister = new GatedPersister();
         using var form = new FormVM<Model>(new("initial"), persister.Persist);
         var seen = new List<bool>();
         form.ApproveCommand.CanExecuteChanged += (_, _) => seen.Add(form.ApproveCommand.CanExecute(null));
-        var failures = new Queue<Exception>([boom, new InvalidOperationException("release observer failed")]);
+        var failures = new Queue<Exception>([new InvalidOperationException("admission observer failed")]);
         form.ApproveCommand.CanExecuteChanged += (_, _) =>
         {
             if (failures.Count > 0) throw failures.Dequeue();
         };
 
-        var approve = () => form.ApproveAsync();
-
-        (await approve.Should().ThrowAsync<InvalidOperationException>()).Which.Should().BeSameAs(
-            boom, "a failing release notification does not replace the admission failure");
-        failures.Clear();
-        persister.Calls.Should().Be(0);
-        seen.Should().HaveCountGreaterThan(1);
-        seen[0].Should().BeFalse();
-        seen[^1].Should().BeTrue("the release notification reports the form approvable again");
-
         var approval = form.ApproveAsync();
         await persister.Entered(0);
+        seen[0].Should().BeFalse("the admission notification reports the approval in flight");
         persister.Succeed(0);
         await approval.WaitAsync(HangGuard);
         persister.Calls.Should().Be(1);
+        seen[^1].Should().BeTrue("the completion notification reports the form approvable again");
     }
 
     [Fact, Trait("Conformance", "FORM-033")]
@@ -711,6 +703,169 @@ public sealed class FORM_031_to_034_ApprovalAdmission_Tests
         firedOutcomes.ApproveErrors.Should().BeEmpty("a failure after disposal is not re-surfaced");
         await fired.ApproveAsync().WaitAsync(HangGuard);
         command.Calls.Should().Be(1);
+    }
+
+    // ── FORM-051 ──────────────────────────────────────────────────────────────
+
+    [Fact, Trait("Conformance", "FORM-051")]
+    public async Task FORM_051_IsApproving_Follows_The_InFlight_Approval()
+    {
+        var persister = new GatedPersister();
+        using var form = new FormVM<Model>(new("initial"), persister.Persist, validators: ValueRequired);
+        form.SetModel(new("edited"));
+        using var outcomes = new Outcomes(form);
+        var seenInPersister = new List<bool>();
+        persister.Inside = (_, _) => seenInPersister.Add(form.IsApproving);
+        form.IsApproving.Should().BeFalse("no approval has been admitted");
+        var notificationsBefore = outcomes.CanExecuteChanged;
+
+        var approval = form.ApproveAsync();
+        await persister.Entered(0);
+        form.IsApproving.Should().BeTrue("the admitted approval is in flight");
+        seenInPersister.Should().ContainSingle("the persister ran once")
+            .Which.Should().BeTrue("the persister runs while IsApproving is true");
+        outcomes.CanExecuteChanged.Should().Be(notificationsBefore + 1, "admission notifies once");
+
+        persister.Succeed(0);
+        await approval.WaitAsync(HangGuard);
+        form.IsApproving.Should().BeFalse("settlement clears the in-flight mark");
+        outcomes.CanExecuteChanged.Should().Be(notificationsBefore + 2, "settlement notifies once");
+        outcomes.Approved.Should().Equal(new Model("edited"));
+
+        // Disposal makes IsApproving false at once, while the persister still runs.
+        form.SetModel(new("again"));
+        var pending = form.ApproveAsync();
+        await persister.Entered(1);
+        form.IsApproving.Should().BeTrue("the second approval is in flight");
+        form.Dispose();
+        form.IsApproving.Should().BeFalse("IsApproving is false after Dispose");
+        persister.Succeed(1);
+        await pending.WaitAsync(HangGuard);
+        form.IsApproving.Should().BeFalse("a disposed form does not report an approval in flight");
+        outcomes.Approved.Should().HaveCount(1, "a disposed form publishes no settlement");
+    }
+
+    // ── FORM-052 ──────────────────────────────────────────────────────────────
+
+    [Fact, Trait("Conformance", "FORM-052")]
+    public async Task FORM_052_TryApproveAsync_Returns_True_When_This_Call_Saves()
+    {
+        var persister = new GatedPersister();
+        using var form = new FormVM<Model>(new("initial"), persister.Persist, validators: ValueRequired);
+        form.SetModel(new("edited"));
+        using var outcomes = new Outcomes(form);
+
+        var saving = form.TryApproveAsync();
+        await persister.Entered(0);
+        persister.Succeed(0);
+
+        (await saving.WaitAsync(HangGuard)).Should().BeTrue("this call's persister completed and its commit was applied");
+        outcomes.Approved.Should().Equal(new[] { new Model("edited") }, "OnApproved delivers the saved model");
+        form.Snapshot.Should().Be(new Model("edited"));
+    }
+
+    [Fact, Trait("Conformance", "FORM-052")]
+    public async Task FORM_052_TryApproveAsync_Returns_False_When_Refused_While_InFlight()
+    {
+        var persister = new GatedPersister();
+        using var form = new FormVM<Model>(new("initial"), persister.Persist, validators: ValueRequired);
+        form.SetModel(new("edited"));
+        using var outcomes = new Outcomes(form);
+        Task<bool>? refused = null;
+        persister.Inside = (call, _) =>
+        {
+            if (call == 0) refused = form.TryApproveAsync();
+        };
+
+        var first = form.TryApproveAsync();
+        await persister.Entered(0);
+
+        (await refused!.WaitAsync(HangGuard)).Should().BeFalse("a call made while another approval is in flight is refused");
+        persister.Calls.Should().Be(1, "the refused call never invokes the persister");
+
+        persister.Succeed(0);
+        (await first.WaitAsync(HangGuard)).Should().BeTrue("the admitted call is the one that saves");
+        outcomes.Approved.Should().Equal(new Model("edited"));
+    }
+
+    [Fact, Trait("Conformance", "FORM-052")]
+    public async Task FORM_052_TryApproveAsync_Returns_False_When_Invalid_Or_Disposed()
+    {
+        var persisted = 0;
+        Func<Model, Task> persist = _ =>
+        {
+            Interlocked.Increment(ref persisted);
+            return Task.CompletedTask;
+        };
+
+        using var invalid = new FormVM<Model>(new(""), persist, validators: ValueRequired);
+        (await invalid.TryApproveAsync()).Should().BeFalse("an invalid form refuses the call");
+
+        using var disposed = new FormVM<Model>(new("initial"), persist);
+        disposed.Dispose();
+        (await disposed.TryApproveAsync()).Should().BeFalse("a disposed form refuses the call");
+
+        persisted.Should().Be(0, "a refused call never invokes the persister");
+    }
+
+    [Fact, Trait("Conformance", "FORM-052")]
+    public async Task FORM_052_TryApproveAsync_Throws_The_Persister_Error()
+    {
+        var boom = new InvalidOperationException("persist failed");
+        var persister = new GatedPersister();
+        using var form = new FormVM<Model>(new("initial"), persister.Persist, validators: ValueRequired);
+        form.SetModel(new("edited"));
+        using var outcomes = new Outcomes(form);
+
+        var failing = form.TryApproveAsync();
+        await persister.Entered(0);
+        persister.Fail(0, boom);
+
+        (await failing.Invoking(task => task.WaitAsync(HangGuard)).Should().ThrowAsync<InvalidOperationException>())
+            .Which.Should().BeSameAs(boom);
+        outcomes.Approved.Should().BeEmpty("a failed save commits nothing");
+        form.Snapshot.Should().Be(new Model("initial"));
+        form.IsApproving.Should().BeFalse("settlement clears the in-flight mark after a failure");
+    }
+
+    [Fact, Trait("Conformance", "FORM-052")]
+    public async Task FORM_052_TryApproveAsync_Returns_False_When_Disposal_Suppresses_The_Commit()
+    {
+        var persister = new GatedPersister();
+        using var form = new FormVM<Model>(new("initial"), persister.Persist, validators: ValueRequired);
+        form.SetModel(new("edited"));
+        using var outcomes = new Outcomes(form);
+
+        var saving = form.TryApproveAsync();
+        await persister.Entered(0);
+        form.Dispose();
+        persister.Succeed(0);
+
+        (await saving.WaitAsync(HangGuard)).Should().BeFalse("disposal suppressed the commit");
+        persister.Calls.Should().Be(1, "the persister ran before disposal");
+        outcomes.Approved.Should().BeEmpty("a disposed form publishes no settlement");
+    }
+
+    [Fact, Trait("Conformance", "FORM-052")]
+    public async Task FORM_052_TryApproveAsync_Returns_False_When_A_Reset_Supersedes_The_Commit()
+    {
+        var persister = new GatedPersister();
+        using var form = new FormVM<Model>(new("initial"), persister.Persist, validators: ValueRequired);
+        form.SetModel(new("edited"));
+        using var outcomes = new Outcomes(form);
+
+        var saving = form.TryApproveAsync();
+        await persister.Entered(0);
+        form.Reset(new("fresh"));
+        persister.Succeed(0);
+
+        (await saving.WaitAsync(HangGuard)).Should().BeFalse("a reset that committed in flight superseded this call's commit");
+        persister.Calls.Should().Be(1, "the persister ran once");
+        outcomes.Approved.Should().Equal(new[] { new Model("edited") }, "the approval still reports the model it saved");
+        form.Model.Should().Be(new Model("fresh"), "the reset that committed in flight is not overwritten");
+        form.Snapshot.Should().Be(new Model("fresh"), "the superseded approval does not install its snapshot");
+        form.IsDirty.Should().BeFalse();
+        form.IsApproving.Should().BeFalse("settlement clears the in-flight mark");
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

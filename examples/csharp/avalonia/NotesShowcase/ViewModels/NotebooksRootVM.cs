@@ -201,7 +201,7 @@ public sealed class NotebooksRootVM
             Index: -1));
 
         // Roots is a computed snapshot: a TreeView bound before this populate
-        // completed (the App sets DataContext without awaiting ConstructAsync)
+        // completed (the App sets DataContext without awaiting ConstructAndLoadAsync)
         // only re-reads it on an explicit raise. Marshal to the foreground —
         // this continuation runs off the UI thread after ConfigureAwait(false).
         var roots = _all.Where(nb => nb.Model.ParentId is null).ToList();
@@ -227,10 +227,11 @@ public sealed class NotebooksRootVM
         _notificationHub = notificationHub;
         _rootsView = new ReadOnlyObservableCollection<NotebookVM>(_roots);
 
-        AddNotebookCommand = AsyncRelayCommand.Builder()
+        var addNotebookCommand = Own(AsyncRelayCommand.Builder()
             .Predicate(CanCreateNew)
             .Task(_ => AddNotebookAsync(parentId: null, name: "New Notebook"))
-            .Build();
+            .Build());
+        AddNotebookCommand = addNotebookCommand;
     }
 
     /// <inheritdoc/>
@@ -243,8 +244,9 @@ public sealed class NotebooksRootVM
     /// <inheritdoc/>
     protected override void OnDispose()
     {
+        // kept in the hook: the notebooks are the children this collection holds
+        // and replaces, so the hook disposes them rather than registering each one.
         foreach (var nb in _all) nb.Dispose();
-        (AddNotebookCommand as IDisposable)?.Dispose();
         base.OnDispose();
     }
 

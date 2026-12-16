@@ -109,9 +109,10 @@ public final class NotebookApp {
             }
             .triggers(changes)
             .build()
-        cancellables.append(saveCurrent.errors.sink { [weak self] error in
-            self?.errors.append(error)
-        })
+        cancellables.append(
+            saveCurrent.errors.sink { [weak self] error in
+                self?.errors.append(error)
+            })
     }
 
     /// Construct the notebook (and its notes) and select the first note.

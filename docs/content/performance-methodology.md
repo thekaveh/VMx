@@ -1,12 +1,14 @@
 # 12. Performance Methodology
 
-VMx keeps a small benchmark suite for the TypeScript, Python, and Rust flavors
-under `benchmarks/`, committed baselines under `benchmarks/baselines/`, and a
-comparison tool at `tools/compare-benchmarks.py`. The suite gives each change a
-review signal: a person compares a run against the baseline and looks at any
-case outside its noise band. It is not a CI gate, it promises no absolute speed,
-and it does not rank languages. The flavors run different runtimes and
-harnesses, so only runs of the same flavor on the same machine are compared.
+VMx keeps a small benchmark suite for the TypeScript, Python, Rust, C#, and
+Swift flavors under `benchmarks/`, committed baselines under
+`benchmarks/baselines/`, and a comparison tool at `tools/compare-benchmarks.py`.
+The suite gives each change a review signal: a person compares a run against the
+baseline and looks at any case outside its noise band. It is not a CI gate: CI
+runs each harness with `--quick` only to check that it still runs, and never
+compares a timing. It promises no absolute speed, and it does not rank
+languages. The flavors run different runtimes and harnesses, so only runs of the
+same flavor on the same machine are compared.
 
 Nothing in `benchmarks/` ships in a published package, and the harnesses use
 no benchmark libraries: each one uses its runtime's own timer and allocator
@@ -28,9 +30,16 @@ uv run --project langs/python python benchmarks/python/run.py --out py.json
 
 # Rust
 cargo run --release --locked --manifest-path benchmarks/rust/Cargo.toml -- --out rust.json
+
+# C#: the harness targets net8.0. With only a newer .NET runtime installed,
+# set DOTNET_ROLL_FORWARD=Major.
+dotnet run -c Release --project benchmarks/csharp/VMx.Benchmarks.csproj -- --out cs.json
+
+# Swift (macOS)
+swift run -c release --package-path benchmarks/swift/VMxBenchmarks VMxBenchmarks --out swift.json
 ```
 
-All three harnesses accept the same options:
+All harnesses accept the same options:
 
 | Option          | Effect                                                                 |
 | --------------- | ---------------------------------------------------------------------- |
@@ -70,8 +79,8 @@ a baseline.
   the clock starts and times the one `attach_many` call.
 - **Cleanup.** After each round the case unsubscribes, disposes its
   view-models, observers, and hub outside the timed region. TypeScript (with
-  `--expose-gc`) and Python collect garbage before each round; Rust frees
-  memory deterministically.
+  `--expose-gc`), Python, and C# collect garbage before each round; Rust and
+  Swift free memory deterministically.
 - **Seeds.** `property.set` assigns values from a seeded generator, so every
   run assigns the same sequence and every assignment changes the model.
 
@@ -83,12 +92,14 @@ line up the same workload across reports without comparing their numbers.
 | Case                                            | Workload                                                                                                    |
 | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `hub.send/subscribers=0`, `1`, `100`            | Send one property-change message to a hub with no, one, or 100 subscribers.                                 |
+| `hub.filtered/senders=1000`                     | One property-change message from one of 1,000 senders, each with one `value` helper subscription.           |
 | `hub.observer/plain`                            | The same send with nothing observing the hub.                                                               |
 | `hub.observer/disconnected` (TS)                | `connectReduxDevtools(hub, { extension: null })` attached: disabled observing.                              |
 | `hub.observer/active` (TS, Python)              | An observer that reads each message: `observeHub` in TypeScript.                                            |
 | `hub.observer/recorder` (Rust)                  | A `MessageRecorder` of capacity 1,024 attached (ADR-0141).                                                  |
 | `hub.batch/size=100`, `1000`                    | Bursts of 100 or 1,000 sends inside one `batch` transaction, one subscriber.                                |
 | `property.set`                                  | Assign a new model to a component view-model whose hub has one subscriber.                                  |
+| `property.set/idle_components=1000`             | The `property.set` workload with 1,000 idle component view-models on the same hub.                          |
 | `collection.push/size=…`                        | Fill an observable list to 1,000, 10,000, or 100,000 items by appending.                                    |
 | `collection.insert0/size=…`                     | Fill a list to 1,000 or 10,000 items by inserting at the front.                                             |
 | `lifecycle.construct_dispose`                   | Build, construct, and dispose a component view-model on a shared hub.                                       |
@@ -99,6 +110,18 @@ line up the same workload across reports without comparing their numbers.
 | `hierarchical.build/nodes=10000`                | Build 10,000 nodes in 100 chains of 100 with `addChild`, then construct each, then dispose each in reverse. |
 | `hierarchical.attach_many/order=parents_first`  | One batch attach of the same 10,000 nodes, each parent listed before its children.                          |
 | `hierarchical.attach_many/order=children_first` | The same batch attach with the list reversed, each child before its parent.                                 |
+| `composite.add/children=1000`, `5000`           | Add 1,000 or 5,000 constructed component view-models, in order, to a constructed composite.                 |
+| `composite.set_current/children=1000`, `5000`   | Make a seeded pick of those children the composite's current item, 500 times.                               |
+| `derived.diamond`                               | Write to source A of a diamond: B and C derive from A, and D from the change streams of B and C.            |
+| `rts.plain_copy/units=2000`, `10000`            | One tick of a 2,000- or 10,000-unit world, copied into the view buffer without VMx (the control).           |
+| `rts.vm_per_entity/units=2000`, `10000`         | One tick through a component view-model per unit, per structure, and for the player, all on one hub.        |
+| `rts.visible_vms/units=2000`, `10000`           | The same tick with view-models only for units 0 to 199, structures 0 to 19, and the player.                 |
+| `rts.store_change_set/units=2000`, `10000`      | One tick delivered as one change set in one hub message, then a player view-model.                          |
+
+One `rts.*` tick moves every unit, damages one in ten, advances 10 of 60
+structures and adds credits; the four `rts.*` families deliver that change to a
+view buffer in four ways. `derived.diamond` prints how often D is evaluated per
+update.
 
 The cases cover disabled observer overhead (`disconnected` against `plain`),
 large subscriber counts (`subscribers=100`), transaction bursts (`hub.batch`),
@@ -119,32 +142,35 @@ comparison tool compares each case only with itself.
 
 Every full run also runs the `lifecycle.memory` probe. It builds, constructs,
 and disposes a component view-model over six batches on one hub with one
-subscriber: 20,000 cycles per batch in TypeScript and Rust, 5,000 in Python.
-After each batch it sends one message and records how many sent messages were
-still undelivered (the queue depth). It then measures retained memory: V8
-`heapUsed` after a forced collection in TypeScript, `tracemalloc` traced bytes
-in Python, and live bytes from a counting global allocator in Rust. The first
-batch is warm-up, so growth runs from the end of the first batch to the end of
-the last.
+subscriber: 20,000 cycles per batch in TypeScript, Rust, C#, and Swift, 5,000
+in Python. After each batch it sends one message and records how many sent
+messages were still undelivered (the queue depth). It then measures retained
+memory: V8 `heapUsed` after a forced collection in TypeScript, `tracemalloc`
+traced bytes in Python, live bytes from a counting global allocator in Rust,
+in C# `GC.GetTotalMemory(true)`, which forces a full collection first, and in
+Swift the `size_in_use` that `malloc_zone_statistics` sums over every malloc
+zone. The first batch is warm-up, so growth runs from the end of the first
+batch to the end of the last.
 
 The probe reports `bounded: true` only when growth stays under its limit and
-the queue depth stays zero. The growth limit is 4 MiB in TypeScript, 2 MiB in
-Python, and 1 MiB in Rust. A harness exits 1 when its probe is not bounded.
+the queue depth stays zero. The growth limit is 4 MiB in TypeScript and C#,
+2 MiB in Python and Swift, and 1 MiB in Rust. A harness exits 1 when its probe
+is not bounded.
 
 ## 12.5. Report Format
 
 Every harness writes a `vmx-bench/1` JSON report:
 
-| Field             | Contents                                                                                    |
-| ----------------- | ------------------------------------------------------------------------------------------- |
-| `flavor`          | `typescript`, `python`, or `rust`.                                                          |
-| `commit`, `dirty` | `git rev-parse HEAD` and whether `git status --porcelain` was non-empty.                    |
-| `package_version` | The flavor's package version from its manifest.                                             |
-| `runtime`         | Runtime name and version: Node and V8, CPython and implementation, or rustc.                |
-| `hardware`        | CPU model, logical cores, architecture, and platform; Node and Python add the OS release.   |
-| `workload`        | Seed, warm-up and measured rounds, order, `quick`, garbage collection, and any slowdown.    |
-| `cases`           | Per case: id, unit, parameters, operation count, median, MAD, `rel_mad`, min, max, samples. |
-| `probes`          | The `lifecycle.memory` result described above.                                              |
+| Field             | Contents                                                                                                                                     |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `flavor`          | `typescript`, `python`, `rust`, `csharp`, or `swift`.                                                                                        |
+| `commit`, `dirty` | `git rev-parse HEAD` and whether `git status --porcelain` was non-empty.                                                                     |
+| `package_version` | The flavor's package version from its manifest; Swift, which has none, reads `VMxVersion.current`.                                           |
+| `runtime`         | Runtime name and version: Node and V8, CPython and implementation, rustc, swiftc, or .NET with its target framework and build configuration. |
+| `hardware`        | CPU model, logical cores, architecture, and platform; Node and Python add the OS release, and C# and Swift the OS description.               |
+| `workload`        | Seed, warm-up and measured rounds, order, `quick`, garbage collection, and any slowdown.                                                     |
+| `cases`           | Per case: id, unit, parameters, operation count, median, MAD, `rel_mad`, min, max, samples.                                                  |
+| `probes`          | The `lifecycle.memory` result described above.                                                                                               |
 
 ## 12.6. Review Thresholds
 
@@ -193,8 +219,10 @@ baseline's recorded `commit` and `package_version`. The committed baselines
 were recorded on 2026-12-02 and record TypeScript 3.31.0, Python 3.30.0, and
 Rust 0.37.0. All three record commit `31e3d85f`, the harness commit they were
 recorded from. If a merge does not keep that commit on `develop`, fetch it from
-its pull request with `git fetch origin refs/pull/<number>/head`. Compare a
-change against the baseline of its flavor:
+its pull request with `git fetch origin refs/pull/<number>/head`. C# and
+Swift have no committed baseline yet; record one from the base branch as
+described below.
+Compare a change against the baseline of its flavor:
 
 ```bash
 node --expose-gc benchmarks/typescript/run.mjs --out ts.json
@@ -216,9 +244,5 @@ request why the old one no longer represents the code.
   an Apple M2 Ultra with 24 logical cores, Node v26.12.1, CPython 3.10.12 and
   rustc 1.99.1. Their bands may be wider than a dedicated machine's would be.
   The method is the same on any machine; only the numbers change.
-- C# and Swift have no harness. Their runtimes need their own tooling
-  (BenchmarkDotNet-style harnesses for .NET, XCTest `measure` blocks or a
-  release-mode executable for Swift) and would be compared only with
-  themselves.
 - The numbers describe the recording machine and these workloads. Applications
   should measure their own message shapes, subscribers, and observers.

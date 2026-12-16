@@ -70,7 +70,9 @@ def test_can_search_true_when_first_item_is_none() -> None:
 
 
 def test_can_search_false_when_empty() -> None:
-    s = SearchableState(items=lambda: [], predicate=lambda i, t: True, debounce_seconds=0)
+    s: SearchableState[object] = SearchableState(
+        items=lambda: [], predicate=lambda i, t: True, debounce_seconds=0
+    )
     assert s.can_search() is False
     s.dispose()
 

@@ -23,7 +23,11 @@ def _setup() -> tuple[Any, ComponentVM]:
     a = ComponentVMBuilder().name("a").services(hub, dispatcher).build()
     b = ComponentVMBuilder().name("b").services(hub, dispatcher).build()
     composite: Any = (
-        CompositeVMBuilder().name("c").services(hub, dispatcher).children(lambda: [a, b]).build()
+        CompositeVMBuilder[ComponentVM]()
+        .name("c")
+        .services(hub, dispatcher)
+        .children(lambda: [a, b])
+        .build()
     )
     composite.construct()
     return composite, a

@@ -182,11 +182,12 @@ export abstract class ComponentVMBase {
   /** The foreground work whose subscription `_scheduleForeground` reports (#1052). */
   #foregroundTracking: ForegroundTracking | null = null;
 
-  readonly #selectCommand: RelayCommand;
-  readonly #deselectCommand: RelayCommand;
-  readonly #selectNextCommand: RelayCommand;
-  readonly #selectPreviousCommand: RelayCommand;
-  readonly #reconstructCommand: RelayCommand;
+  // The built-in commands are built on their first read (#1609). A command that was never read has no field value.
+  #selectCommand: RelayCommand | null = null;
+  #deselectCommand: RelayCommand | null = null;
+  #selectNextCommand: RelayCommand | null = null;
+  #selectPreviousCommand: RelayCommand | null = null;
+  #reconstructCommand: RelayCommand | null = null;
 
   constructor(opts: {
     name: string;
@@ -206,51 +207,7 @@ export abstract class ComponentVMBase {
     this.#onDestructCb = opts.onDestruct ?? null;
     this.#background = opts.background ?? false;
 
-    const trigger = this.#statusTrigger.asObservable();
-    const selectionTrigger = this.#selectionTrigger.asObservable();
-
-    this.#selectCommand = RelayCommand.builder()
-      .predicate(() => this.canSelect())
-      .task(() => this.select())
-      .triggers(trigger)
-      .triggers(selectionTrigger)
-      .build();
-
-    this.#deselectCommand = RelayCommand.builder()
-      .predicate(() => this.canDeselect())
-      .task(() => this.deselect())
-      .triggers(trigger)
-      .triggers(selectionTrigger)
-      .build();
-
-    // SelectNext / SelectPrevious are placeholder stubs on the leaf base —
-    // sibling navigation requires parent enumeration, which Composite/Group
-    // override. The hardcoded `predicate(() => false)` makes the command's
-    // canExecute report false for any orphan leaf, mirroring GRP-002's
-    // "predicates always return false when there's no navigation slot"
-    // pattern (spec/12-conformance.md §9 GRP-002).
-    //
-    // VMX-104: the status trigger is wired here too (matching select/deselect
-    // and the C#/Python/Swift flavors) so canExecuteChanged fires on lifecycle
-    // transitions. The predicate still returns false, but a bound view's
-    // "next/previous" affordance now refreshes on status changes instead of
-    // going stale — the prior TS-only omission left these commands without any
-    // canExecuteChanged signal.
-    this.#selectNextCommand = RelayCommand.builder()
-      .predicate(() => false)
-      .triggers(trigger)
-      .build();
-
-    this.#selectPreviousCommand = RelayCommand.builder()
-      .predicate(() => false)
-      .triggers(trigger)
-      .build();
-
-    this.#reconstructCommand = RelayCommand.builder()
-      .predicate(() => this.canReconstruct())
-      .task(() => this.reconstruct())
-      .triggers(trigger)
-      .build();
+    // The built-in commands are built on their first read, by the getters below (#1609).
 
     // Lifecycle capabilities are baseline per spec/14-capabilities.md rule 2.
     declareCapabilities(
@@ -422,23 +379,59 @@ export abstract class ComponentVMBase {
   // ── Built-in commands ────────────────────────────────────────────────────
 
   get selectCommand(): RelayCommand {
-    return this.#selectCommand;
+    return (this.#selectCommand ??= this.#buildCommand(
+      () => this.canSelect(),
+      () => this.select(),
+      true,
+    ));
   }
 
   get deselectCommand(): RelayCommand {
-    return this.#deselectCommand;
+    return (this.#deselectCommand ??= this.#buildCommand(
+      () => this.canDeselect(),
+      () => this.deselect(),
+      true,
+    ));
   }
 
+  // SelectNext / SelectPrevious are placeholder stubs on the leaf base — sibling navigation requires parent
+  // enumeration, which Composite/Group override. The hardcoded `predicate(() => false)` makes the command's
+  // canExecute report false for any orphan leaf, mirroring GRP-002's "predicates always return false when there's no
+  // navigation slot" pattern (spec/12-conformance.md §9 GRP-002).
+  //
+  // VMX-104: the status trigger is wired too (matching select/deselect and the C#/Python/Swift flavors) so
+  // canExecuteChanged fires on lifecycle transitions.
   get selectNextCommand(): RelayCommand {
-    return this.#selectNextCommand;
+    return (this.#selectNextCommand ??= this.#buildCommand(() => false, null, false));
   }
 
   get selectPreviousCommand(): RelayCommand {
-    return this.#selectPreviousCommand;
+    return (this.#selectPreviousCommand ??= this.#buildCommand(() => false, null, false));
   }
 
   get reconstructCommand(): RelayCommand {
-    return this.#reconstructCommand;
+    return (this.#reconstructCommand ??= this.#buildCommand(
+      () => this.canReconstruct(),
+      () => this.reconstruct(),
+      false,
+    ));
+  }
+
+  /**
+   * Builds one built-in command on its first read (#1609). While the triggers are live, the command subscribes to the
+   * status trigger, and also to the selection trigger when it is selection-driven. A command built after the triggers
+   * have completed is disposed before it is returned, so a first read after disposal returns a disposed command.
+   */
+  #buildCommand(predicate: () => boolean, task: (() => void) | null, selectionDriven: boolean): RelayCommand {
+    let builder = RelayCommand.builder().predicate(predicate);
+    if (task !== null) builder = builder.task(task);
+    if (!this.#triggersDisposed) {
+      builder = builder.triggers(this.#statusTrigger.asObservable());
+      if (selectionDriven) builder = builder.triggers(this.#selectionTrigger.asObservable());
+    }
+    const command = builder.build();
+    if (this.#triggersDisposed) command.dispose();
+    return command;
   }
 
   // ── Lifecycle predicates ─────────────────────────────────────────────────
@@ -1115,11 +1108,12 @@ export abstract class ComponentVMBase {
           }
         }
       },
-      () => this.#selectCommand.dispose(),
-      () => this.#deselectCommand.dispose(),
-      () => this.#selectNextCommand.dispose(),
-      () => this.#selectPreviousCommand.dispose(),
-      () => this.#reconstructCommand.dispose(),
+      // Only the commands that were read exist; disposal builds none (#1609).
+      () => this.#selectCommand?.dispose(),
+      () => this.#deselectCommand?.dispose(),
+      () => this.#selectNextCommand?.dispose(),
+      () => this.#selectPreviousCommand?.dispose(),
+      () => this.#reconstructCommand?.dispose(),
     ]);
   }
 

@@ -1,6 +1,6 @@
 # ADR 0204 — Rust containers populate on construct and own members
 
-- **Status:** Accepted
+- **Status:** Accepted (Decision rule 1 extended by ADR-0299)
 - **Date:** 2026-11-09
 - **Spec version:** 3.30.0 (removes the Rust gap notes in chapter 06 §1 and
   chapter 07 §3; no conformance ID changes)

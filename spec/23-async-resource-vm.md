@@ -7,8 +7,9 @@ retry, cancellation, stale-result suppression, and optional value ownership.
 ## 1. Scope
 
 The primitive owns one loader and at most one current operation. It exposes an
-immutable state snapshot plus load, reload, and cancel intents. It composes the
-ordinary component hub/property-change surface and existing command types.
+immutable state snapshot plus load, reload, refresh, ensure-loaded, cancel, and
+reset intents. It composes the ordinary component hub/property-change surface and
+existing command types.
 
 It does not own routes, caches, pages, product factories, transport clients, or
 child viewmodels. It does not start automatically during component construction
@@ -47,6 +48,12 @@ Construction requires a component name, hub, dispatcher, and loader. Rust
 explicitly. Retention defaults to `DiscardPrevious`; cleanup is absent by
 default.
 
+`AsyncResourceVM` is constructor-only: no flavor offers a builder or a `create` factory
+(ADR-0296). The constructors are C# `new AsyncResourceVM<T>(name, loader, hub, dispatcher, hint, retention, cleanupValue)`, Python `AsyncResourceVM(name=, loader=, hub=, dispatcher=, hint=, retention=, cleanup_value=)`, TypeScript `new AsyncResourceVM<T>(options)`, and Swift
+`AsyncResourceVM(name:loader:hub:dispatcher:hint:retention:cleanupValue:)`. Rust
+`AsyncResourceVm::with_hint(name, hint, hub, dispatcher, loader, retention, cleanup)` sets the hint.
+The seeded forms take an initial value: C# `new AsyncResourceVM<T>(name, initialValue, loader, hub, dispatcher, hint, retention, cleanupValue)`, Python with the keyword `initial_value=`, TypeScript with the option `initialValue`, Swift `AsyncResourceVM(name:initialValue:loader:hub:dispatcher:hint:retention:cleanupValue:)`, and Rust `AsyncResourceVm::with_initial_value(name, hint, hub, dispatcher, loader, initial_value, retention, cleanup)`.
+
 | Flavor     | Loader shape                                            |
 | ---------- | ------------------------------------------------------- |
 | C#         | `Func<CancellationToken, Task<T>>`                      |
@@ -58,17 +65,52 @@ default.
 Per-flavor public names follow ADR-0006. The host error is `Exception`,
 `BaseException`, `unknown`, `Error`, or `VmxError`, respectively.
 
+**Initial value.** An initial value is absent by default. A seeded form gives the
+VM an initial value `v`, and the seeded VM starts in `Ready(v)`: its state and
+its stable state are `Ready(v)`. Construction calls no loader and publishes no
+notification. Load is disabled, reload is enabled and cancel is disabled, so the
+first new value comes from a reload. The option is named `initialValue` in C#,
+Swift and TypeScript, and `initial_value` in Python and Rust. Its presence
+decides seeding, not its value, so a `null`, `None` or `undefined` seed gives
+`Ready` where `T` admits it (ADR-0336).
+
 ## 4. Intents and commands
 
 ```
-Load / LoadAsync       // admitted only from Idle
-Reload / ReloadAsync   // admitted from Ready, Error, or Loading
-Cancel                 // effective only while Loading
+Load / LoadAsync                 // admitted only from Idle
+Reload / ReloadAsync             // admitted from Ready, Error, or Loading
+Refresh / RefreshAsync           // decides from the status, per the rules below
+EnsureLoaded / EnsureLoadedAsync // decides from the status, per the rules below
+Cancel                           // effective only while Loading
+Reset                            // effective from Loading, Ready, or Error; no command
 
 LoadCommand    : AsyncRelayCommand
 ReloadCommand  : AsyncRelayCommand
 CancelCommand  : RelayCommand
 ```
+
+`Refresh` and `EnsureLoaded` are intents, not commands, and no command wraps
+either. Each takes the same cancellation input as `Load` in its flavor. Each
+reads the status and admits its operation in one step, under the lock that
+`Load` and `Reload` use, so a concurrent call cannot make a stale choice.
+
+- `Refresh` from `Idle` starts a load, as `Load` does. From `Loading`, `Ready`,
+  or `Error` it starts a reload, as `Reload` does. A reload from `Loading`
+  supersedes the current operation (§6), and a reload from `Error` is a retry
+  (§7).
+- `EnsureLoaded` from `Idle` starts a load, as `Load` does. From `Error` it
+  starts a reload, as a retry (§7). From `Loading` or `Ready` it starts nothing
+  and completes at once. It does not wait for the current operation, which stays
+  current.
+
+`Reset` returns the resource to `Idle`. It advances the operation identity (§6),
+cancels the current operation and both async commands, releases the accepted or
+retained value through `CleanupValue` (§9), installs `Idle` as both the visible
+and the stable state, and publishes one `State` property-change that also
+invalidates the three command predicates. Like `Cancel`, it does not throw. A
+reset from `Idle` and a reset after disposal are silent no-ops; a reset never
+calls the loader. `Reset` has no command. An awaited `Load` or `Reload` that a
+reset supersedes completes normally, as a stale completion (§6, §7).
 
 The command predicates mirror intent eligibility. The existing per-command
 in-flight guard still applies, so the same async command instance cannot
@@ -95,6 +137,10 @@ no-ops.
 | `Loading` | current success           | `Ready(newValue)`                    |
 | `Loading` | current failure           | `Error(previous?, error)`            |
 | `Loading` | current cancellation      | saved stable state, or `Idle`        |
+| `Loading` | Reset                     | `Idle`, new identity                 |
+| `Ready`   | Reset                     | `Idle`, new identity                 |
+| `Error`   | Reset                     | `Idle`, new identity                 |
+| `Idle`    | Reset                     | unchanged                            |
 | any       | stale completion          | unchanged                            |
 | any       | Dispose                   | externally unchanged, terminal/inert |
 
@@ -120,6 +166,9 @@ An older loader that ignores cancellation MAY return, but its result cannot
 mutate state, invalidate commands, publish notifications, or become current.
 Identity equality, not numeric ordering, decides currency; flavors use their
 normal large-integer or wrapping increment idiom.
+
+A reset advances the identity without starting an operation, so every in-flight
+completion is stale.
 
 ## 7. Failure, retry, and cancellation
 
@@ -174,18 +223,25 @@ keeps its stable state as the cancellation baseline until a newer value is
 accepted. Retention is presentation policy only. The loader receives no cached
 value, validator, ETag, or retry count.
 
+A construction seed is an accepted value under both policies: `DiscardPrevious`
+relinquishes it at reload start, and `RetainPrevious` keeps it in `Loading` and
+`Error` (ADR-0336).
+
 ## 9. Optional value ownership
 
 An optional `CleanupValue(T)` callback defines acquisition-based ownership.
 Each successful loader return transfers one ownership unit, even if two returns
 are equal or reference-identical. A caller using cleanup MUST NOT transfer the
-same independently owned resource twice.
+same independently owned resource twice. A seed given at construction transfers
+one ownership unit when construction returns, the rules below then apply to it,
+and VMx does not clean it if construction throws (ADR-0336).
 
 Cleanup runs exactly once when an ownership unit is:
 
 - discarded at reload start;
 - replaced by a newer current success;
-- produced by a stale or post-dispose success; or
+- produced by a stale or post-dispose success;
+- released by `Reset`; or
 - retained when the VM is disposed.
 
 Without the callback VMx does not inspect or dispose `T`. Cleanup failure is
@@ -217,12 +273,15 @@ mapping adds no general VM/observer thread-safety or UI scheduling guarantee.
 Chapter 12 §32 holds the `ARES` IDs. The table maps each ID to the rules of
 this chapter, and chapter 12 states the behavior of each ID.
 
-| IDs                                | Rules                                              |
-| ---------------------------------- | -------------------------------------------------- |
-| `ARES-001`                         | §2 state, §3 construction, §4 intents and commands |
-| `ARES-002`                         | §5 transitions                                     |
-| `ARES-003`..`ARES-005`, `ARES-012` | §7 failure, retry, and cancellation                |
-| `ARES-006`, `ARES-007`, `ARES-013` | §8 previous-value policy                           |
-| `ARES-008`, `ARES-009`             | §6 latest-start-wins                               |
-| `ARES-010`                         | §9 optional value ownership                        |
-| `ARES-011`                         | §10 disposal and scheduling                        |
+| IDs                                | Rules                                                                     |
+| ---------------------------------- | ------------------------------------------------------------------------- |
+| `ARES-001`                         | §2 state, §3 construction, §4 intents and commands                        |
+| `ARES-002`                         | §5 transitions                                                            |
+| `ARES-003`..`ARES-005`, `ARES-012` | §7 failure, retry, and cancellation                                       |
+| `ARES-006`, `ARES-007`, `ARES-013` | §8 previous-value policy                                                  |
+| `ARES-008`, `ARES-009`             | §6 latest-start-wins                                                      |
+| `ARES-010`                         | §9 optional value ownership                                               |
+| `ARES-011`                         | §10 disposal and scheduling                                               |
+| `ARES-014`, `ARES-015`             | §4 intents and commands                                                   |
+| `ARES-016`, `ARES-017`             | §4 reset intent, §5 transitions, §6 latest-start-wins, §9 value ownership |
+| `ARES-018`, `ARES-019`             | §3 construction, §8 previous-value policy, §9 optional value ownership    |

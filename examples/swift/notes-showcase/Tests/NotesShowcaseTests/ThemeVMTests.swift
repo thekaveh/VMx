@@ -1,6 +1,7 @@
-import XCTest
 import Combine
 import VMx
+import XCTest
+
 @testable import NotesShowcaseCore
 
 // MARK: - Recorder
@@ -31,7 +32,7 @@ final class ThemeVMTests: XCTestCase {
         systemThemeProvider: (() -> String)? = nil
     ) throws -> (ThemeVM, MessageHub) {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         var b = ThemeVM.builder()
             .name("theme")
             .services(hub: hub, dispatcher: dispatcher)
@@ -191,7 +192,10 @@ final class ThemeVMTests: XCTestCase {
         let recorder = capture(hub)
         let before = try vm.currentTheme.value
 
-        for bad in ["not-a-color", "#12345", "", "#GGGGGG", "123456", "#1234567", "#\u{FF21}\u{FF22}\u{FF23}"] {
+        for bad in [
+            "not-a-color", "#12345", "", "#GGGGGG", "123456", "#1234567",
+            "#\u{FF21}\u{FF22}\u{FF23}",
+        ] {
             vm.setAccentColor.execute(bad)
         }
 

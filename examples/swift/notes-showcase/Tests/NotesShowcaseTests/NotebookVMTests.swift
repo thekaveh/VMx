@@ -1,3 +1,5 @@
+import Combine
+import VMx
 //
 // NotebookVMTests — scenario tests for NotebookVM.
 //
@@ -5,8 +7,7 @@
 // No conformance-ID markers (scenario IDs live in THEME-00x only).
 //
 import XCTest
-import Combine
-import VMx
+
 @testable import NotesShowcaseCore
 
 // MARK: - PropertyChangedRecorder
@@ -29,7 +30,7 @@ final class NotebookVMTests: XCTestCase {
         initiallyExpanded: Bool = false
     ) throws -> (NotebookVM, MessageHub) {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let vm = try NotebookVM.builder()
             .name("nb")
             .services(hub: hub, dispatcher: dispatcher)
@@ -73,8 +74,9 @@ final class NotebookVMTests: XCTestCase {
 
         vm.toggleExpansion()
 
-        XCTAssertTrue(recorder.propertyNames.contains("isExpanded"),
-                      "Expected 'isExpanded' in \(recorder.propertyNames)")
+        XCTAssertTrue(
+            recorder.propertyNames.contains("isExpanded"),
+            "Expected 'isExpanded' in \(recorder.propertyNames)")
         XCTAssertTrue(vm.isExpanded)
     }
 
@@ -104,10 +106,12 @@ final class NotebookVMTests: XCTestCase {
 
         vm.model = NotebookModel(id: vm.model.id, name: "New Name", parentId: vm.model.parentId)
 
-        XCTAssertTrue(recorder.propertyNames.contains("model"),
-                      "Expected 'model' in \(recorder.propertyNames)")
-        XCTAssertTrue(recorder.propertyNames.contains("notebookName"),
-                      "Expected 'notebookName' in \(recorder.propertyNames)")
+        XCTAssertTrue(
+            recorder.propertyNames.contains("model"),
+            "Expected 'model' in \(recorder.propertyNames)")
+        XCTAssertTrue(
+            recorder.propertyNames.contains("notebookName"),
+            "Expected 'notebookName' in \(recorder.propertyNames)")
         XCTAssertEqual("New Name", vm.notebookName)
     }
 
@@ -119,8 +123,9 @@ final class NotebookVMTests: XCTestCase {
         // Re-assign the exact same model — equality guard must suppress emission.
         vm.model = vm.model
 
-        XCTAssertFalse(recorder.propertyNames.contains("model"),
-                       "Expected no 'model' emission for equal value; got \(recorder.propertyNames)")
+        XCTAssertFalse(
+            recorder.propertyNames.contains("model"),
+            "Expected no 'model' emission for equal value; got \(recorder.propertyNames)")
     }
 
     // MARK: - Children
@@ -137,8 +142,9 @@ final class NotebookVMTests: XCTestCase {
 
         vm.setChildrenGetter({ _ in [] })
 
-        XCTAssertTrue(recorder.propertyNames.contains("children"),
-                      "Expected 'children' in \(recorder.propertyNames)")
+        XCTAssertTrue(
+            recorder.propertyNames.contains("children"),
+            "Expected 'children' in \(recorder.propertyNames)")
     }
 
     // MARK: - Lifecycle

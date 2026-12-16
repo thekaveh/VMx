@@ -1,9 +1,10 @@
 import XCTest
+
 @testable import VMx
 
 final class ModalPresentationTests: XCTestCase {
     /// DIA-009 — present returns modal result.
-    func testDIA009PresentReturnsModalResult() async {
+    func testDia009PresentReturnsModalResult() async {
         let modal = BasicModalVM(cancellationResult: "cancel")
         let service = HostDialogService()
 
@@ -14,10 +15,10 @@ final class ModalPresentationTests: XCTestCase {
     }
 
     /// DIA-010 — null present uses cancellation result.
-    func testDIA010NullPresentUsesCancellationResult() async {
+    func testDia010NullPresentUsesCancellationResult() async {
         let modal = BasicModalVM(cancellationResult: "cancel")
 
-        let result = await NullDialogService.INSTANCE.present(modal)
+        let result = await NullDialogService.shared.present(modal)
 
         XCTAssertEqual(result, "cancel")
         XCTAssertTrue(modal.isDismissed)
@@ -25,18 +26,18 @@ final class ModalPresentationTests: XCTestCase {
     }
 
     /// DIA-010 — null present keeps an earlier result.
-    func testDIA010NullPresentKeepsAnEarlierResult() async {
+    func testDia010NullPresentKeepsAnEarlierResult() async {
         let modal = BasicModalVM(cancellationResult: "cancel")
         modal.dismiss("chosen")
 
-        let result = await NullDialogService.INSTANCE.present(modal)
+        let result = await NullDialogService.shared.present(modal)
 
         XCTAssertEqual(result, "chosen")
         XCTAssertEqual(modal.result, "chosen")
     }
 
     /// DIA-011 — modal dispose completes with cancellation result.
-    func testDIA011ModalDisposeCompletesWithCancellationResult() async {
+    func testDia011ModalDisposeCompletesWithCancellationResult() async {
         let modal = BasicModalVM(cancellationResult: "cancel")
 
         modal.dispose()
@@ -47,7 +48,7 @@ final class ModalPresentationTests: XCTestCase {
     }
 
     /// DIA-012 — modal dismiss is idempotent.
-    func testDIA012ModalDismissIsIdempotent() async {
+    func testDia012ModalDismissIsIdempotent() async {
         let modal = BasicModalVM(cancellationResult: "cancel")
 
         modal.dismiss("first")
@@ -88,8 +89,8 @@ final class ModalPresentationTests: XCTestCase {
     }
 
     /// DIA-013 — existing dialog methods remain source-compatible.
-    func testDIA013ExistingDialogMethodsRemainSourceCompatible() async {
-        let sut: any DialogService = NullDialogService.INSTANCE
+    func testDia013ExistingDialogMethodsRemainSourceCompatible() async {
+        let sut: any DialogService = NullDialogService.shared
 
         let openPath = await sut.pickFileToOpen()
         let savePath = await sut.pickFileToSave()
@@ -117,7 +118,9 @@ private final class LockedModalResults {
 
 private final class HostDialogService: DialogService {
     func pickFileToOpen(filter: FileFilter?, title: String?) async -> String? { nil }
-    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? { nil }
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    { nil }
     func confirm(_ message: String, title: String?) async -> Bool { false }
     func notify(_ message: String, title: String?, severity: NotificationSeverity) async {}
 

@@ -15,6 +15,7 @@ public sealed record TokenPage<TVM, TToken>(IReadOnlyList<TVM> Items, TToken? Ne
 
 /// <summary>
 /// Accumulates pages fetched by an opaque forward-only token.
+/// The caller owns the items: the composition never disposes an item (spec 21 §6.2, ADR-0273).
 /// </summary>
 /// <typeparam name="TVM">Item type.</typeparam>
 /// <typeparam name="TToken">
@@ -32,6 +33,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
     private readonly Func<TToken?, Task<TokenPage<TVM, TToken>>> _fetchNext;
     private readonly bool _autoConstructOnAdd;
     private readonly Func<IReadOnlyList<TVM>, IReadOnlyList<TVM>, bool> _pagesEqual;
+    private readonly Action<TVM>? _cleanupItem;
     private readonly object _gate = new();
     private readonly List<TVM> _items = [];
     // Shared re-signal for BOTH commands: a change driven by one command (e.g.
@@ -44,7 +46,11 @@ public sealed class TokenPagedComposition<TVM, TToken> :
     private bool _disposed;
 
     /// <summary>
-    /// Creates a token-paged composition.
+    /// Creates a token-paged composition. The optional <paramref name="cleanupItem"/> callback
+    /// (ADR-0301) runs once for each item that the composition displaces, does not commit, or
+    /// holds at <see cref="Dispose"/>. It runs outside the composition's lock, after the
+    /// notifications of the releasing operation. A failing callback is isolated and skips no
+    /// later item.
     /// </summary>
     /// <exception cref="NotSupportedException">
     /// <typeparamref name="TToken"/> is a non-nullable value type, which cannot
@@ -53,7 +59,8 @@ public sealed class TokenPagedComposition<TVM, TToken> :
     public TokenPagedComposition(
         Func<TToken?, Task<TokenPage<TVM, TToken>>> fetchNext,
         bool autoConstructOnAdd = false,
-        Func<IReadOnlyList<TVM>, IReadOnlyList<TVM>, bool>? pagesEqual = null)
+        Func<IReadOnlyList<TVM>, IReadOnlyList<TVM>, bool>? pagesEqual = null,
+        Action<TVM>? cleanupItem = null)
     {
         if (typeof(TToken).IsValueType && Nullable.GetUnderlyingType(typeof(TToken)) is null)
         {
@@ -65,6 +72,7 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         _fetchNext = fetchNext ?? throw new ArgumentNullException(nameof(fetchNext));
         _autoConstructOnAdd = autoConstructOnAdd;
         _pagesEqual = pagesEqual ?? DefaultPagesEqual;
+        _cleanupItem = cleanupItem;
         LoadMoreCommand = AsyncRelayCommand.Builder()
             .Predicate(CanLoadMore)
             .Task(_ => LoadMoreAsync())
@@ -140,19 +148,43 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         }
         var page = await _fetchNext(token).ConfigureAwait(false);
         var additions = page.Items.ToArray();
+        if (!IsCurrent(generation))
+        {
+            CleanupItems(additions);
+            return;
+        }
+        try
+        {
+            ConstructIfNeeded(additions, generation);
+        }
+        catch
+        {
+            // The auto-construct rolled back, so the page was never committed (ADR-0301).
+            CleanupItems(additions);
+            throw;
+        }
+        bool committed;
         lock (_gate)
         {
-            if (_disposed || generation != _operationGeneration) return;
+            committed = !_disposed && generation == _operationGeneration;
+            if (committed)
+            {
+                _items.AddRange(additions);
+                _currentToken = page.NextToken;
+                _loadedOnce = true;
+            }
         }
-        ConstructIfNeeded(additions, generation);
-        lock (_gate)
+        if (!committed)
         {
-            if (_disposed || generation != _operationGeneration) return;
-            _items.AddRange(additions);
-            _currentToken = page.NextToken;
-            _loadedOnce = true;
+            CleanupItems(additions);
+            return;
         }
-        NotifyResetIfLive();
+        // A page with no items mutates nothing, so it publishes no Reset; the
+        // property notifications and the command signal still follow (spec/21 §6.2, ADR-0287).
+        if (additions.Length == 0)
+            NotifyPropertiesIfLive()?.Throw();
+        else
+            NotifyResetIfLive();
     }
 
     private async Task RefreshAsync()
@@ -165,42 +197,92 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         }
         var page = await _fetchNext(default).ConfigureAwait(false);
         var fresh = page.Items.ToArray();
-        TVM[] head;
-        int retainedCount;
+        TVM[] head = [];
+        int retainedCount = 0;
+        var current = false;
         lock (_gate)
         {
-            if (_disposed || generation != _operationGeneration) return;
-            head = _items.Take(fresh.Length).ToArray();
-            retainedCount = _items.Count;
+            if (!_disposed && generation == _operationGeneration)
+            {
+                current = true;
+                head = _items.Take(fresh.Length).ToArray();
+                retainedCount = _items.Count;
+            }
+        }
+        if (!current)
+        {
+            CleanupItems(fresh);
+            return;
         }
 
         // Items and CurrentToken must describe one loaded prefix (spec 21 §6.2,
         // ADR-0136). A matching page as long as the accumulator refreshes its
         // continuation; a shorter matching non-terminal page keeps the prior one,
         // because its token addresses items the accumulator already holds.
-        var headMatches = _pagesEqual(fresh, head) && head.Length == fresh.Length;
-        var sameLength = fresh.Length == retainedCount;
-        var retain = headMatches && (sameLength || (fresh.Length > 0 && page.NextToken is not null));
-        if (!retain)
-            ConstructIfNeeded(fresh, generation);
-
-        lock (_gate)
+        bool retain;
+        bool sameLength;
+        try
         {
-            if (_disposed || generation != _operationGeneration) return;
+            var headMatches = _pagesEqual(fresh, head) && head.Length == fresh.Length;
+            sameLength = fresh.Length == retainedCount;
+            retain = headMatches && (sameLength || (fresh.Length > 0 && page.NextToken is not null));
             if (!retain)
-            {
-                _items.Clear();
-                _items.AddRange(fresh);
-            }
-            if (!retain || sameLength)
-                _currentToken = page.NextToken;
-            _loadedOnce = true;
+                ConstructIfNeeded(fresh, generation);
+        }
+        catch
+        {
+            // The page was not committed: an equality hook or a rolled-back construct failed (ADR-0301).
+            CleanupItems(fresh);
+            throw;
         }
 
+        TVM[] displaced = [];
+        bool committed;
+        lock (_gate)
+        {
+            committed = !_disposed && generation == _operationGeneration;
+            if (committed)
+            {
+                if (!retain)
+                {
+                    displaced = _items.ToArray();
+                    _items.Clear();
+                    _items.AddRange(fresh);
+                }
+                if (!retain || sameLength)
+                    _currentToken = page.NextToken;
+                _loadedOnce = true;
+            }
+        }
+        if (!committed)
+        {
+            CleanupItems(fresh);
+            return;
+        }
+
+        // The released units leave only after the notifications that drop them (ADR-0301).
         if (retain)
-            NotifyPropertiesIfLive()?.Throw();
+        {
+            try
+            {
+                NotifyPropertiesIfLive()?.Throw();
+            }
+            finally
+            {
+                CleanupItems(fresh);
+            }
+        }
         else
-            NotifyResetIfLive();
+        {
+            try
+            {
+                NotifyResetIfLive();
+            }
+            finally
+            {
+                CleanupItems(displaced);
+            }
+        }
     }
 
     private void ConstructIfNeeded(IReadOnlyList<TVM> items, long generation)
@@ -295,25 +377,56 @@ public sealed class TokenPagedComposition<TVM, TToken> :
         }
     }
 
+    // An operation may commit only while it is the latest one and the composition is live.
+    private bool IsCurrent(long generation)
+    {
+        lock (_gate)
+        {
+            return !_disposed && generation == _operationGeneration;
+        }
+    }
+
+    // Best-effort like spec 23 §9 cleanup: a failing callback skips no later item and no
+    // later step. Callers invoke this outside _gate, so the callback never runs under it.
+    private void CleanupItems(IEnumerable<TVM> items)
+    {
+        if (_cleanupItem is null) return;
+        foreach (var item in items)
+        {
+            try { _cleanupItem(item); }
+            catch { /* best-effort ownership cleanup, matching AsyncResourceVM.Cleanup */ }
+        }
+    }
+
     private static bool DefaultPagesEqual(IReadOnlyList<TVM> left, IReadOnlyList<TVM> right) =>
         left.SequenceEqual(right, EqualityComparer<TVM>.Default);
 
     /// <inheritdoc/>
     public void Dispose()
     {
+        TVM[] held;
         lock (_gate)
         {
             if (_disposed) return;
             _disposed = true;
+            held = _items.ToArray();
         }
-        // Best-effort teardown: a throwing command dispose must not skip the
-        // remaining command and the command-changed completion, leaking the
-        // second command's trigger subscriptions and the subject. Capture the
-        // first failure, run every step, then rethrow (mirrors FormVM.TearDown).
-        ExceptionDispatchInfo? firstError = null;
-        FirstFailure.Capture(ref firstError, LoadMoreCommand.Dispose);
-        FirstFailure.Capture(ref firstError, RefreshCommand.Dispose);
-        FirstFailure.Capture(ref firstError, _commandChanged.OnCompleted);
-        firstError?.Throw();
+        try
+        {
+            // Best-effort teardown: a throwing command dispose must not skip the
+            // remaining command and the command-changed completion, leaking the
+            // second command's trigger subscriptions and the subject. Capture the
+            // first failure, run every step, then rethrow (mirrors FormVM.TearDown).
+            ExceptionDispatchInfo? firstError = null;
+            FirstFailure.Capture(ref firstError, LoadMoreCommand.Dispose);
+            FirstFailure.Capture(ref firstError, RefreshCommand.Dispose);
+            FirstFailure.Capture(ref firstError, _commandChanged.OnCompleted);
+            firstError?.Throw();
+        }
+        finally
+        {
+            // The items held at disposal are released once, here (ADR-0301).
+            CleanupItems(held);
+        }
     }
 }

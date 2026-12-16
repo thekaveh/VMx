@@ -43,6 +43,13 @@ export interface AsyncResourceVMOptions<T> {
   readonly hint?: string;
   readonly retention?: AsyncResourceRetention;
   readonly cleanupValue?: (value: T) => void;
+  /**
+   * A seed. When the key is present, even with `undefined` or `null`, the resource
+   * starts in `Ready` with this value and calls no loader (ARES-018). Presence
+   * decides, not the value. The seed is an accepted value for retention and
+   * cleanup (ARES-019).
+   */
+  readonly initialValue?: T;
 }
 
 interface PresentValue<T> {
@@ -117,6 +124,17 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
       .task(() => this.cancel())
       .predicate(() => this.#canCancel())
       .build();
+
+    // The seed is the last step, so nothing above can throw after it is taken
+    // over: a construction that throws leaves no seed for VMx to clean (ARES-019).
+    if ("initialValue" in options) {
+      const seeded: StableAsyncResourceState<T> = Object.freeze({
+        status: AsyncResourceStatus.Ready,
+        value: options.initialValue,
+      });
+      this.#state = seeded;
+      this.#stableState = seeded;
+    }
   }
 
   get type(): ViewModelType {
@@ -137,12 +155,60 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
     await this.#start(signal);
   }
 
+  /**
+   * Loads from Idle and reloads from Loading, Ready or Error; a reload from
+   * Loading supersedes the current operation (chapter 23 §4, ARES-014). A
+   * disposed VM is a silent no-op. Admission reads the status once, before
+   * the first await.
+   */
+  async refresh(signal?: AbortSignal): Promise<void> {
+    if (this.#isInert()) return;
+    await this.#start(signal);
+  }
+
+  /**
+   * Loads from Idle, retries from Error, and does nothing from Loading or
+   * Ready. It never waits for a running operation (chapter 23 §4, ARES-015).
+   * A disposed VM is a silent no-op.
+   */
+  async ensureLoaded(signal?: AbortSignal): Promise<void> {
+    if (!this.#canEnsureLoaded()) return;
+    await this.#start(signal);
+  }
+
   cancel(): void {
     if (!this.#canCancel()) return;
     const controller = this.#controller;
     this.loadCommand.cancel();
     this.reloadCommand.cancel();
     controller?.abort();
+  }
+
+  /**
+   * Returns a loaded, failed or loading resource to Idle and releases its value
+   * (chapter 23 §4, ARES-016, ARES-017). It has no command. A reset from Idle and
+   * a reset after disposal are silent no-ops that never call the loader. Like
+   * cancel(), it does not throw.
+   */
+  reset(): void {
+    if (this.#isInert() || this.#state.status === AsyncResourceStatus.Idle) return;
+
+    this.#operationId += 1;
+    const operationId = this.#operationId;
+    const controller = this.#controller;
+    this.#controller = null;
+    const accepted = valueOf(this.#stableState);
+    const idle = idleState<T>();
+    this.#stableState = idle;
+    this.#state = idle;
+
+    controller?.abort();
+    this.loadCommand.cancel();
+    this.reloadCommand.cancel();
+    if (accepted.present) this.#cleanup(accepted.value);
+    if (!this.#isInert() && this.#operationId === operationId && this.#state === idle) {
+      this.#notifyStateChanged();
+    }
   }
 
   protected override _onDispose(): void {
@@ -177,6 +243,12 @@ export class AsyncResourceVM<T> extends ComponentVMBase {
 
   #canReload(): boolean {
     return !this.#isInert() && this.#state.status !== AsyncResourceStatus.Idle;
+  }
+
+  #canEnsureLoaded(): boolean {
+    if (this.#isInert()) return false;
+    const status = this.#state.status;
+    return status === AsyncResourceStatus.Idle || status === AsyncResourceStatus.Error;
   }
 
   #canCancel(): boolean {

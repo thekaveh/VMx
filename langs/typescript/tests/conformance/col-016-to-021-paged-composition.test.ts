@@ -256,3 +256,35 @@ describe("COL-074", () => {
     }
   });
 });
+
+describe("COL-076", () => {
+  it("each paging trigger publishes its property sequence in order", () => {
+    const source = new ObservableList<number>();
+    for (let i = 0; i < 6; i++) source.push(i);
+    const sut = new PagedComposition<number>(source, 2);
+    const names: string[] = [];
+    const sub = sut.propertyChanged.subscribe((name) => names.push(name));
+
+    sut.pageSize = 2;
+    sut.moveToPreviousPage();
+    expect(names).toEqual([]);
+
+    sut.pageSize = 3;
+    expect(names).toEqual(["pageSize", "isPagingEnabled", "pageCount", "currentPageIndex", "items"]);
+    names.length = 0;
+
+    sut.moveToNextPage();
+    expect(names).toEqual(["currentPageIndex", "items"]);
+    names.length = 0;
+
+    source.replace(0, 10);
+    expect(names).toEqual(["pageCount", "items"]);
+    names.length = 0;
+
+    source.removeAt(5);
+    source.removeAt(4);
+    source.removeAt(3);
+    expect(names).toEqual(["pageCount", "items", "pageCount", "items", "pageCount", "currentPageIndex", "items"]);
+    sub.unsubscribe();
+  });
+});

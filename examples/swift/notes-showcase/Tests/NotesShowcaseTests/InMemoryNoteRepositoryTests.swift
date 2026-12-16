@@ -1,4 +1,5 @@
 import XCTest
+
 @testable import NotesShowcaseCore
 
 /// Repository tests — port of C# `InMemoryNoteRepositoryTests.cs`.

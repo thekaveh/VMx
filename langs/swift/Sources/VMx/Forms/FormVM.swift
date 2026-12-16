@@ -23,8 +23,8 @@ import Foundation
 /// call made while another is in flight does nothing (spec/20-form-vm.md
 /// §5.3, ADR-0143).
 ///
-/// `setModel` and ``denyCommand`` prepare before they commit: the equality,
-/// snapshotter, and validator callbacks run first without changing form
+/// `setModel`, ``denyCommand`` and ``reset(_:)`` prepare before they commit:
+/// the equality, snapshotter, and validator callbacks run first without changing form
 /// state, and only then is the result committed in one step and published.
 /// The form holds no lock while a callback runs, so another thread's reads
 /// and calls never wait for one. Commits stay serialized: an update that
@@ -44,6 +44,10 @@ public final class FormVM<Model> {
     // result is stale and dropped. When another thread committed meanwhile,
     // the update runs again as a new call.
     private var commitGeneration: UInt64 = 0
+    // Resets committed (§5.6). A reset advances this under `stateGate`. An
+    // approval compares it with the count it captured at admission, and
+    // commits nothing when a reset came between (§5.6 rule 7).
+    private var resetCommits: UInt64 = 0
     // Counts the updates in progress and the deliveries outside a publication
     // scope: an admission's `canExecuteChanged` and an `approveErrors` send
     // (§5.5, #1228).
@@ -105,9 +109,11 @@ public final class FormVM<Model> {
     // entry.
     private var scopedDeliveryThreads = Set<UInt64>()
     private var scopedNotices: [UInt64: Notices] = [:]
-    // Test seam: the update scopes that `setModel` and deny have opened
-    // (§5.5, #1426).
-    internal private(set) var updateScopesOpenedForTesting = 0
+    #if DEBUG
+        // Test seam: the update scopes that `setModel` and deny have opened
+        // (§5.5, #1426).
+        internal private(set) var updateScopesOpenedForTesting = 0
+    #endif
 
     private let persister: (Model) async throws -> Void
     private let hub: MessageHubProtocol
@@ -142,7 +148,7 @@ public final class FormVM<Model> {
     /// - Parameters:
     ///   - initial: The starting model value; also forms the initial snapshot.
     ///   - persister: Async closure invoked on approve. Throw on failure.
-    ///   - hub: Message hub (default: `NullMessageHub.INSTANCE`).
+    ///   - hub: Message hub (default: `NullMessageHub.shared`).
     ///   - strict: When `true`, approve is disabled while `isDirty` is false.
     ///   - snapshotter: Function that produces a snapshot copy of the model.
     ///     Defaults to identity `{ $0 }`, which is correct for value types
@@ -154,7 +160,7 @@ public final class FormVM<Model> {
     public init(
         initial: Model,
         persister: @escaping (Model) async throws -> Void,
-        hub: MessageHubProtocol = NullMessageHub.INSTANCE,
+        hub: MessageHubProtocol = NullMessageHub.shared,
         strict: Bool = false,
         snapshotter: @escaping (Model) -> Model = { $0 },
         validators: [String: (Model) -> String?] = [:],
@@ -229,6 +235,15 @@ public final class FormVM<Model> {
         withStateGate { _errors.isEmpty }
     }
 
+    /// `true` from an approval's admission until its settlement, and `false`
+    /// after ``dispose()``. It is read under the lock that admission uses, and
+    /// it has no change channel of its own: ``approveCommand`` raises
+    /// `canExecuteChanged` at admission and at settlement, and a binding
+    /// re-reads it there (spec/20-form-vm.md §5.3).
+    public var isApproving: Bool {
+        withStateGate { !_disposed && approvalInFlight }
+    }
+
     /// Emits the persisted model value after each successful ``approveAsync()``
     /// call (including the command path). Does NOT emit on failure.
     public var onApproved: AnyPublisher<Model, Never> {
@@ -287,6 +302,23 @@ public final class FormVM<Model> {
         while runUpdate(.setModel(newModel)) {}
     }
 
+    /// Replaces the model and the snapshot with `initial` in one step, without
+    /// persisting. Afterwards `isDirty` is `false`, and `errors` holds the
+    /// validation result for the new model (spec/20-form-vm.md §5.6, ADR-0332).
+    ///
+    /// A reset always commits, even to a model equal to the current one. It
+    /// publishes in the order of ``setModel(_:)``: the error map when it
+    /// changed, one `approveCommand` `canExecuteChanged` when validity or, in
+    /// strict mode, dirty state changed, then one model `PropertyChangedMessage`.
+    /// It sends no `FormRevertedMessage` and calls no persister. A reset that
+    /// commits while an approval is in flight supersedes that approval's
+    /// post-persist commit: the approval still settles and publishes
+    /// ``onApproved``, and the state stays as the reset left it. Nesting,
+    /// queueing and disposal follow the rules of ``setModel(_:)``.
+    public func reset(_ initial: Model) {
+        while runUpdate(.reset(initial)) {}
+    }
+
     // ── Async core ────────────────────────────────────────────────────────────
 
     /// Awaitable approve flow. Captures the current model **before** awaiting
@@ -300,6 +332,19 @@ public final class FormVM<Model> {
     public func approveAsync() async throws {
         guard let admission = admitApproval() else { return }
         try await runApproval(admission)
+    }
+
+    /// Like ``approveAsync()``, but reports whether this call saved. It returns
+    /// `true` when this call's persister completed and its commit was applied.
+    /// It returns `false` when the call was refused (disposed, invalid, or an
+    /// approval in flight), when disposal stopped it before its persister
+    /// started or suppressed its commit, or when a reset superseded its commit
+    /// (spec/20-form-vm.md §5.3, ADR-0334). A persister failure throws, as in
+    /// ``approveAsync()``.
+    @discardableResult
+    public func tryApproveAsync() async throws -> Bool {
+        guard let admission = admitApproval() else { return false }
+        return try await runApproval(admission)
     }
 
     // ── Dispose ───────────────────────────────────────────────────────────────
@@ -406,6 +451,8 @@ public final class FormVM<Model> {
     /// A completed preparation, ready to commit.
     private struct PreparedUpdate {
         let model: Model
+        // Set only by a reset, which replaces the snapshot too (§5.6).
+        let snapshot: Model?
         let errors: [String: String]
         let canExecuteChanged: Bool
     }
@@ -416,7 +463,7 @@ public final class FormVM<Model> {
     /// committed during the preparation: the caller then runs the update
     /// again as a new call.
     private func runUpdate(_ update: DeferredUpdate) -> Bool {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         stateGate.lock()
         let queueOwner = admitUpdateLocked()
         guard !_disposed else {
@@ -456,28 +503,45 @@ public final class FormVM<Model> {
     /// whose candidate equals the live model; a queued call is never skipped
     /// for equality, because earlier queued calls can change the live model
     /// before it replays (§5.3).
-    private func prepare(_ update: DeferredUpdate, against base: UpdateBase, queued: Bool) -> PreparedUpdate? {
+    private func prepare(_ update: DeferredUpdate, against base: UpdateBase, queued: Bool)
+        -> PreparedUpdate?
+    {
         let nextModel: Model
         let nextErrors: [String: String]
+        var nextSnapshot: Model?
         var wasDirty = false
         var nextDirty = false
         switch update {
         case .setModel(let candidate):
             guard !equals(base.model, candidate) || queued else { return nil }
             if strict { wasDirty = !equals(base.model, base.snapshot) }
-            nextErrors = Self.validate(candidate, validators: validators, modelValidator: modelValidator)
+            nextErrors = Self.validate(
+                candidate, validators: validators, modelValidator: modelValidator)
             if strict { nextDirty = !equals(candidate, base.snapshot) }
             nextModel = candidate
         case .deny:
             nextModel = snapshotter(base.snapshot)
-            nextErrors = Self.validate(nextModel, validators: validators, modelValidator: modelValidator)
+            nextErrors = Self.validate(
+                nextModel, validators: validators, modelValidator: modelValidator)
             if strict {
                 wasDirty = !equals(base.model, base.snapshot)
                 nextDirty = !equals(nextModel, base.snapshot)
             }
+        case .reset(let initial):
+            // Both copies are new, so the result is never a no-op (§5.6 rule 2).
+            nextModel = snapshotter(initial)
+            let snapshot = snapshotter(initial)
+            nextSnapshot = snapshot
+            nextErrors = Self.validate(
+                nextModel, validators: validators, modelValidator: modelValidator)
+            if strict {
+                wasDirty = !equals(base.model, base.snapshot)
+                nextDirty = !equals(nextModel, snapshot)
+            }
         }
         return PreparedUpdate(
             model: nextModel,
+            snapshot: nextSnapshot,
             errors: nextErrors,
             canExecuteChanged: nextDirty != wasDirty || nextErrors.isEmpty != base.errors.isEmpty
         )
@@ -496,11 +560,11 @@ public final class FormVM<Model> {
         queueOwner: UInt64?,
         notices: inout Notices
     ) -> Bool {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         guard !_disposed,
-              let frame = frames[caller],
-              frame.commits == base.ownCommits,
-              frame.queued == base.ownQueued
+            let frame = frames[caller],
+            frame.commits == base.ownCommits,
+            frame.queued == base.ownQueued
         else { return false }
 
         if let queueOwner {
@@ -518,30 +582,43 @@ public final class FormVM<Model> {
         commitGeneration &+= 1
         updateFrameLocked(caller) { $0.commits &+= 1 }
         _model = prepared.model
+        if let snapshot = prepared.snapshot {
+            _snapshot = snapshot
+            resetCommits &+= 1
+        }
         let errorsChanged = prepared.errors != _errors
         _errors = prepared.errors
         // Only an error-map change opens an update scope (§5.5, ADR-0215).
         if errorsChanged {
             enterPublicationLocked()
-            updateScopesOpenedForTesting += 1
+            #if DEBUG
+                updateScopesOpenedForTesting += 1
+            #endif
             notices.scopes += 1
             notices.errors.append(Queued(prepared.errors))
         }
         switch update {
-        case .setModel:
+        case .setModel, .reset:
             if prepared.canExecuteChanged {
                 notices.afterScope.append(Queued(.canExecuteChanged))
             }
-            notices.afterScope.append(Queued(.message(PropertyChangedMessage(
-                sender: self,
-                senderName: "FormVM",
-                propertyName: "model"
-            ))))
+            notices.afterScope.append(
+                Queued(
+                    .message(
+                        PropertyChangedMessage(
+                            sender: self,
+                            senderName: "FormVM",
+                            propertyName: "model"
+                        ))))
         case .deny:
-            notices.afterScope.append(Queued(.message(FormRevertedMessage(senderObject: self, senderName: "FormVM"))))
-            notices.afterScope.append(Queued(.message(
-                PropertyChangedMessage(sender: self, senderName: "FormVM", propertyName: "model")
-            )))
+            notices.afterScope.append(
+                Queued(.message(FormRevertedMessage(senderObject: self, senderName: "FormVM"))))
+            notices.afterScope.append(
+                Queued(
+                    .message(
+                        PropertyChangedMessage(
+                            sender: self, senderName: "FormVM", propertyName: "model")
+                    )))
             if prepared.canExecuteChanged {
                 notices.afterScope.append(Queued(.canExecuteChanged))
             }
@@ -602,7 +679,7 @@ public final class FormVM<Model> {
     /// frame queues that queue for the delivery instead. Both cases mark the
     /// queued notices as nested.
     private func takeNoticesLocked(_ notices: Notices) -> Notices {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         if frameDepthLocked(caller) > 0 {
             updateFrameLocked(caller) { $0.pending.append(notices.markedNested()) }
             return Notices()
@@ -627,7 +704,7 @@ public final class FormVM<Model> {
     /// silently and never calls the persister (§10).
     private func deliver(_ notices: Notices) {
         var notices = notices
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         if !notices.errors.isEmpty {
             withStateGate { _ = scopedDeliveryThreads.insert(caller) }
             var sent = 0
@@ -641,9 +718,10 @@ public final class FormVM<Model> {
                     // An `errorsChanged` sink may have updated the form on
                     // this thread. Its queued error maps go out inside the
                     // scopes that are still open.
-                    notices.append(withStateGate {
-                        scopedNotices.removeValue(forKey: caller) ?? Notices()
-                    })
+                    notices.append(
+                        withStateGate {
+                            scopedNotices.removeValue(forKey: caller) ?? Notices()
+                        })
                 }
             }
             withStateGate { _ = scopedDeliveryThreads.remove(caller) }
@@ -696,6 +774,7 @@ public final class FormVM<Model> {
     private enum DeferredUpdate {
         case setModel(Model)
         case deny
+        case reset(Model)
     }
 
     /// Reads the committed state for an update on `caller` to prepare
@@ -720,7 +799,7 @@ public final class FormVM<Model> {
     /// refused wait returns the publisher its edge named. The caller holds
     /// `stateGate`.
     private func admitUpdateLocked() -> UInt64? {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         if prePublishingThreads.contains(caller) { return caller }
         return awaitForeignScopesLocked()
     }
@@ -733,6 +812,7 @@ public final class FormVM<Model> {
             switch update {
             case .setModel(let model): setModel(model)
             case .deny: performDeny()
+            case .reset(let initial): reset(initial)
             }
         }
     }
@@ -740,6 +820,8 @@ public final class FormVM<Model> {
     /// The model captured by an admitted approval.
     private struct ApprovalAdmission {
         let captured: Model
+        // `resetCommits` at admission. A later reset supersedes the approval (§5.6).
+        let resetCommits: UInt64
     }
 
     /// Admits an approval when the form is not disposed, is valid, and has no
@@ -766,7 +848,7 @@ public final class FormVM<Model> {
         }
         approvalInFlight = true
         activeMutations += 1
-        let admission = ApprovalAdmission(captured: _model)
+        let admission = ApprovalAdmission(captured: _model, resetCommits: resetCommits)
         var notices = Notices()
         notices.afterScope.append(Queued(.canExecuteChanged))
         if startingCommandTask {
@@ -781,7 +863,8 @@ public final class FormVM<Model> {
 
     /// Starts the task of a command-path approval. Tests replace it to hold
     /// the start back until `dispose()` returns (FORM-042).
-    internal var commandApprovalTaskStarter: (@escaping @Sendable () async -> Void) -> Void = { operation in
+    internal var commandApprovalTaskStarter: (@escaping @Sendable () async -> Void) -> Void = {
+        operation in
         Task { await operation() }
     }
 
@@ -791,7 +874,7 @@ public final class FormVM<Model> {
         commandApprovalTaskStarter { [context] in
             let (form, admitted) = context.value
             do {
-                try await form.runApproval(admitted)
+                _ = try await form.runApproval(admitted)
             } catch {
                 form.emitApproveError(error)
             }
@@ -801,7 +884,12 @@ public final class FormVM<Model> {
     /// Persists an admitted approval and settles it. A persister failure or
     /// cancellation, or a failed reset, settles before it is rethrown, so the
     /// caller routes it to exactly one channel.
-    private func runApproval(_ admission: ApprovalAdmission) async throws {
+    ///
+    /// Returns `true` when the persister completed and its commit was applied.
+    /// It returns `false` when disposal stopped the call before its persister
+    /// or suppressed its commit, and when a reset superseded the commit.
+    @discardableResult
+    private func runApproval(_ admission: ApprovalAdmission) async throws -> Bool {
         let captured = admission.captured
         // A form disposed since admission never starts the persister, an
         // external side effect (§10), and settles silently.
@@ -810,7 +898,7 @@ public final class FormVM<Model> {
             approvalInFlight = false
             return true
         }
-        guard !disposedBeforePersist else { return }
+        guard !disposedBeforePersist else { return false }
 
         do {
             // Throw path — no state mutation if this throws.
@@ -822,11 +910,12 @@ public final class FormVM<Model> {
 
         // Commit under the gate, then publish outside it: an observer may hand
         // work to another thread that reads this form (#533).
-        switch commitApproval(captured) {
+        switch commitApproval(admission) {
         case .published(let publication):
             publishApproval(publication)
+            return publication.committed
         case .suppressed:
-            return
+            return false
         case .failed(let error, let scopeOpened):
             if scopeOpened { finishFailedSettlement() }
             throw error
@@ -851,7 +940,7 @@ public final class FormVM<Model> {
         approvalInFlight = false
         guard !_disposed else {
             // A replay after disposal does nothing.
-            deferredUpdates.removeValue(forKey: Self.currentThread)
+            deferredUpdates.removeValue(forKey: ThreadWaitGraph.currentThread)
             return false
         }
         enterPublicationLocked()
@@ -873,6 +962,9 @@ public final class FormVM<Model> {
     private struct ApprovalPublication {
         let approved: Model
         let errors: [String: String]?
+        /// `false` when a reset superseded the commit: the approval still
+        /// publishes, but its commit was not applied.
+        let committed: Bool
     }
 
     /// The result of a post-persist commit.
@@ -899,12 +991,18 @@ public final class FormVM<Model> {
     /// Settlement step 1 first waits for other threads' publication scopes.
     /// A wait that would close a wait-for cycle is refused, and the commit
     /// proceeds at once: two threads then hold scopes (§5.5).
-    private func commitApproval(_ captured: Model) -> ApprovalCommit {
-        let caller = Self.currentThread
+    ///
+    /// A reset that committed since admission supersedes the commit (§5.6
+    /// rule 7). The callbacks are not run, or their result is dropped at
+    /// settlement step 1. The approval still settles and publishes
+    /// `onApproved`, and it commits nothing.
+    private func commitApproval(_ admission: ApprovalAdmission) -> ApprovalCommit {
+        let captured = admission.captured
+        let caller = ThreadWaitGraph.currentThread
         withStateGate { _ = prePublishingThreads.insert(caller) }
         let prepared: PreparedApproval?
         do {
-            prepared = try prepareApproval(captured)
+            prepared = try prepareApproval(admission)
         } catch {
             // The window ends with the failure; `finishFailedSettlement`
             // replays what the commit queued.
@@ -915,35 +1013,45 @@ public final class FormVM<Model> {
             }
         }
 
-        stateGate.lock()
-        defer { stateGate.unlock() }
-        _ = awaitForeignScopesLocked()
-        guard let prepared, !_disposed else {
-            // Disposal suppressed the commit, and a replay after disposal
-            // does nothing.
-            prePublishingThreads.remove(caller)
-            deferredUpdates.removeValue(forKey: caller)
+        return stateGate.withLock {
+            _ = awaitForeignScopesLocked()
+            guard let prepared, !_disposed else {
+                // Disposal suppressed the commit, and a replay after disposal
+                // does nothing.
+                prePublishingThreads.remove(caller)
+                deferredUpdates.removeValue(forKey: caller)
+                approvalInFlight = false
+                return .suppressed
+            }
+            // Settlement step 1 (§5.6 rule 7). `prepared.snapshot` is `nil` when
+            // the approval skipped its callbacks, which means a reset superseded it.
+            guard resetCommits == admission.resetCommits, let snapshot = prepared.snapshot else {
+                approvalInFlight = false
+                enterPublicationLocked()
+                return .published(
+                    ApprovalPublication(approved: captured, errors: nil, committed: false))
+            }
+            let committedErrors = prepared.errors ?? _errors
+            let errorsChanged = committedErrors != _errors
+            // Like every commit, the approval advances the generation (§5.4) and
+            // counts as a commit by this thread; it remains authoritative over
+            // earlier edits (§5.1, §5.3).
+            commitGeneration &+= 1
+            updateFrameLocked(caller) { $0.commits &+= 1 }
+            if let model = prepared.model { _model = model }
+            _snapshot = snapshot
+            _errors = committedErrors
+            // Settlement clears the mark before publishing, so every observer
+            // below sees an idle form and may start the next approval (§5.3).
             approvalInFlight = false
-            return .suppressed
+            enterPublicationLocked()
+            return .published(
+                ApprovalPublication(
+                    approved: captured,
+                    errors: errorsChanged ? committedErrors : nil,
+                    committed: true
+                ))
         }
-        let committedErrors = prepared.errors ?? _errors
-        let errorsChanged = committedErrors != _errors
-        // Like every commit, the approval advances the generation (§5.4) and
-        // counts as a commit by this thread; it remains authoritative over
-        // earlier edits (§5.1, §5.3).
-        commitGeneration &+= 1
-        updateFrameLocked(caller) { $0.commits &+= 1 }
-        if let model = prepared.model { _model = model }
-        _snapshot = prepared.snapshot
-        _errors = committedErrors
-        // Settlement clears the mark before publishing, so every observer
-        // below sees an idle form and may start the next approval (§5.3).
-        approvalInFlight = false
-        enterPublicationLocked()
-        return .published(ApprovalPublication(
-            approved: captured,
-            errors: errorsChanged ? committedErrors : nil
-        ))
     }
 
     /// Delivers a committed approval without holding `stateGate`, then admits
@@ -962,7 +1070,7 @@ public final class FormVM<Model> {
         guard !isDisposed else { return }
         // The window ends when `onApproved` delivery starts: an update from
         // an `onApproved` sink is an ordinary update.
-        withStateGate { _ = prePublishingThreads.remove(Self.currentThread) }
+        withStateGate { _ = prePublishingThreads.remove(ThreadWaitGraph.currentThread) }
         _onApproved.send(publication.approved)
     }
 
@@ -972,7 +1080,7 @@ public final class FormVM<Model> {
     /// its own task after awaiting the persister, so its scope never nests in
     /// another scope on this thread.
     private func finishApprovalPublication() {
-        withStateGate { _ = prePublishingThreads.remove(Self.currentThread) }
+        withStateGate { _ = prePublishingThreads.remove(ThreadWaitGraph.currentThread) }
         replay(exitPublication())
     }
 
@@ -980,7 +1088,7 @@ public final class FormVM<Model> {
     /// after its scope wait, so no other thread holds a scope unless that
     /// wait was refused (§5.5). A same-thread scope nests.
     private func enterPublicationLocked() {
-        scopeDepths[Self.currentThread, default: 0] += 1
+        scopeDepths[ThreadWaitGraph.currentThread, default: 0] += 1
     }
 
     /// Closes one scope on this thread. When it was the thread's outermost
@@ -989,7 +1097,7 @@ public final class FormVM<Model> {
     /// waited for the scopes, and returns this thread's queue for the caller
     /// to replay (§5.5).
     private func exitPublication() -> [DeferredUpdate] {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         let closed = withStateGate { () -> (deferred: [DeferredUpdate], tearDown: Bool)? in
             let depth = (scopeDepths[caller] ?? 1) - 1
             guard depth == 0 else {
@@ -1033,10 +1141,11 @@ public final class FormVM<Model> {
     /// Otherwise the caller holds `stateGate` exactly once: a scope opens
     /// only under the gate, so no other thread can be inside it.
     private func awaitForeignScopesLocked() -> UInt64? {
-        let caller = Self.currentThread
+        let caller = ThreadWaitGraph.currentThread
         while !_disposed, let owner = scopeDepths.keys.first(where: { $0 != caller }) {
             guard frameDepthLocked(caller) == 0,
-                  ThreadWaitGraph.shared.beginWait(caller: caller, owner: owner, resource: scopeResource)
+                ThreadWaitGraph.shared.beginWait(
+                    caller: caller, owner: owner, resource: scopeResource)
             else { return owner }
             scopeWaitsRecorded = true
             scopeFinished.lock()
@@ -1055,8 +1164,9 @@ public final class FormVM<Model> {
     /// publication scope. After a refused disposal wait, no thread may hold
     /// one (§5.5, §10). The caller holds `stateGate`.
     private func takeTeardownLocked() -> Bool {
-        let caller = Self.currentThread
-        let scopesEnded = teardownAfterScopes
+        let caller = ThreadWaitGraph.currentThread
+        let scopesEnded =
+            teardownAfterScopes
             ? scopeDepths.isEmpty
             : scopeDepths.keys.allSatisfy { $0 == caller }
         guard teardownPending, activeMutations == 0, scopesEnded else { return false }
@@ -1066,22 +1176,30 @@ public final class FormVM<Model> {
 
     private var isDisposed: Bool { withStateGate { _disposed } }
 
-    private static var currentThread: UInt64 {
-        UInt64(pthread_mach_thread_np(pthread_self()))
-    }
-
     /// The state a successful approval commits. `model` and `errors` are
-    /// `nil` without a reset.
+    /// `nil` without a reset. `snapshot` is `nil` only when the approval was
+    /// superseded before its callbacks ran (§5.6 rule 7).
     private struct PreparedApproval {
         let model: Model?
-        let snapshot: Model
+        let snapshot: Model?
         let errors: [String: String]?
     }
 
+    /// `true` when a reset has committed since `admission` (§5.6 rule 7).
+    private func isSuperseded(_ admission: ApprovalAdmission) -> Bool {
+        withStateGate { resetCommits != admission.resetCommits }
+    }
+
     /// Runs the post-persist commit's callbacks with no form lock held
-    /// (§5.1, ADR-0215). Returns `nil` once the form is disposed.
-    private func prepareApproval(_ captured: Model) throws -> PreparedApproval? {
+    /// (§5.1, ADR-0215). Returns `nil` once the form is disposed. A reset
+    /// that has already committed supersedes the approval, so no callback
+    /// runs (§5.6 rule 7).
+    private func prepareApproval(_ admission: ApprovalAdmission) throws -> PreparedApproval? {
         guard !isDisposed else { return nil }
+        guard !isSuperseded(admission) else {
+            return PreparedApproval(model: nil, snapshot: nil, errors: nil)
+        }
+        let captured = admission.captured
         guard let resetOnApproved else {
             let snapshot = snapshotter(captured)
             guard !isDisposed else { return nil }
@@ -1129,9 +1247,9 @@ public final class FormVM<Model> {
     }
 
     private func withStateGate<T>(_ action: () throws -> T) rethrows -> T {
-        stateGate.lock()
-        defer { stateGate.unlock() }
-        return try action()
+        return try stateGate.withLock {
+            return try action()
+        }
     }
 
     private static func validate(
@@ -1197,7 +1315,7 @@ extension FormVM where Model: Equatable {
     public convenience init(
         initial: Model,
         persister: @escaping (Model) async throws -> Void,
-        hub: MessageHubProtocol = NullMessageHub.INSTANCE,
+        hub: MessageHubProtocol = NullMessageHub.shared,
         strict: Bool = false,
         snapshotter: @escaping (Model) -> Model = { $0 },
         validators: [String: (Model) -> String?] = [:],

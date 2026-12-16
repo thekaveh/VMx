@@ -14,6 +14,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 // ── Concrete CRTP node + model used across the suite ────────────────────────
@@ -67,15 +68,17 @@ final class HierarchicalConstructionTests: XCTestCase {
             model: MyModel(value: "root"),
             childrenFactory: { _ in
                 factoryCallCount += 1
-                return [MyNode(
-                    model: MyModel(value: "child"),
-                    childrenFactory: { _ in [] },
-                    hub: hub,
-                    dispatcher: ImmediateDispatcher.INSTANCE
-                )]
+                return [
+                    MyNode(
+                        model: MyModel(value: "child"),
+                        childrenFactory: { _ in [] },
+                        hub: hub,
+                        dispatcher: ImmediateDispatcher.shared
+                    )
+                ]
             },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
 
         // Factory must not be called before first access.
@@ -112,7 +115,7 @@ final class HierarchicalConstructionTests: XCTestCase {
                     ]
                 },
                 hub: hub,
-                dispatcher: ImmediateDispatcher.INSTANCE,
+                dispatcher: ImmediateDispatcher.shared,
                 eagerChildren: true
             )
             all.append(node)
@@ -130,9 +133,11 @@ final class HierarchicalConstructionTests: XCTestCase {
         XCTAssertEqual(all.count, 7)
         XCTAssertEqual(invocations.count, 7)
         for node in all {
-            XCTAssertEqual(invocations[node.model.value], 1,
+            XCTAssertEqual(
+                invocations[node.model.value], 1,
                 "factory must run exactly once for \(node.model.value)")
-            XCTAssertEqual(node.status, .constructed,
+            XCTAssertEqual(
+                node.status, .constructed,
                 "\(node.model.value) must be Constructed")
         }
         let expected: Set<String> = [
@@ -155,13 +160,13 @@ final class HierarchicalConstructionTests: XCTestCase {
             model: MyModel(value: "shared"),
             childrenFactory: { _ in [] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
         let root = MyNode(
             model: MyModel(value: "root"),
             childrenFactory: { _ in [shared, shared] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             eagerChildren: true
         )
 
@@ -183,7 +188,8 @@ final class HierarchicalConstructionTests: XCTestCase {
         let cancel = hub.messages
             .compactMap { msg -> String? in
                 guard let m = msg as? ConstructionStatusChangedMessage,
-                      m.status == .constructed else { return nil }
+                    m.status == .constructed
+                else { return nil }
                 return m.senderName
             }
             .sink { order.append($0) }
@@ -192,7 +198,7 @@ final class HierarchicalConstructionTests: XCTestCase {
             model: MyModel(value: "grandchild"),
             childrenFactory: { _ in [] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: "grandchild",
             eagerChildren: true
         )
@@ -200,7 +206,7 @@ final class HierarchicalConstructionTests: XCTestCase {
             model: MyModel(value: "child"),
             childrenFactory: { _ in [grandchild] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: "child",
             eagerChildren: true
         )
@@ -208,7 +214,7 @@ final class HierarchicalConstructionTests: XCTestCase {
             model: MyModel(value: "root"),
             childrenFactory: { _ in [child] },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: "root",
             eagerChildren: true
         )
@@ -225,15 +231,18 @@ final class HierarchicalConstructionTests: XCTestCase {
     /// as the child-transition walk does in the other flavors (spec/18 §3,
     /// ADR-0258). The parent's later `construct()` succeeds, and no lifecycle
     /// operation reaches the disposed child.
-    func testEagerConstructSkipsDisposedChild() throws {
+    func testHier045EagerConstructSkipsDisposedChild() throws {
         let hub = MessageHub()
-        let a = MyNode(model: MyModel(value: "a"), childrenFactory: { _ in [] },
-                       hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, name: "a")
-        let b = MyNode(model: MyModel(value: "b"), childrenFactory: { _ in [] },
-                       hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, name: "b")
-        let root = MyNode(model: MyModel(value: "root"), childrenFactory: { _ in [a, b] },
-                          hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, name: "root",
-                          eagerChildren: true)
+        let a = MyNode(
+            model: MyModel(value: "a"), childrenFactory: { _ in [] },
+            hub: hub, dispatcher: ImmediateDispatcher.shared, name: "a")
+        let b = MyNode(
+            model: MyModel(value: "b"), childrenFactory: { _ in [] },
+            hub: hub, dispatcher: ImmediateDispatcher.shared, name: "b")
+        let root = MyNode(
+            model: MyModel(value: "root"), childrenFactory: { _ in [a, b] },
+            hub: hub, dispatcher: ImmediateDispatcher.shared, name: "root",
+            eagerChildren: true)
 
         var started: [String] = []
         root.childStartProbeForTesting = { started.append($0.name) }
@@ -257,15 +266,18 @@ final class HierarchicalConstructionTests: XCTestCase {
     /// HIER-045 — `reconstruct()` of an eager parent also skips a disposed child:
     /// its destruct phase and its construct phase both complete (spec/18 §3,
     /// ADR-0258).
-    func testEagerReconstructSkipsDisposedChild() throws {
+    func testHier045EagerReconstructSkipsDisposedChild() throws {
         let hub = MessageHub()
-        let a = MyNode(model: MyModel(value: "a"), childrenFactory: { _ in [] },
-                       hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, name: "a")
-        let b = MyNode(model: MyModel(value: "b"), childrenFactory: { _ in [] },
-                       hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, name: "b")
-        let root = MyNode(model: MyModel(value: "root"), childrenFactory: { _ in [a, b] },
-                          hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, name: "root",
-                          eagerChildren: true)
+        let a = MyNode(
+            model: MyModel(value: "a"), childrenFactory: { _ in [] },
+            hub: hub, dispatcher: ImmediateDispatcher.shared, name: "a")
+        let b = MyNode(
+            model: MyModel(value: "b"), childrenFactory: { _ in [] },
+            hub: hub, dispatcher: ImmediateDispatcher.shared, name: "b")
+        let root = MyNode(
+            model: MyModel(value: "root"), childrenFactory: { _ in [a, b] },
+            hub: hub, dispatcher: ImmediateDispatcher.shared, name: "root",
+            eagerChildren: true)
 
         var started: [String] = []
         root.childStartProbeForTesting = { started.append($0.name) }
@@ -289,14 +301,17 @@ final class HierarchicalConstructionTests: XCTestCase {
     func testEagerConstructStopsWhenChildHookDisposesParent() throws {
         let hub = MessageHub()
         var parent: HookNode?
-        let a = HookNode(model: MyModel(value: "a"), childrenFactory: { _ in [] },
-                         hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, name: "a")
+        let a = HookNode(
+            model: MyModel(value: "a"), childrenFactory: { _ in [] },
+            hub: hub, dispatcher: ImmediateDispatcher.shared, name: "a")
         a.onConstruct = { parent?.dispose() }
-        let b = HookNode(model: MyModel(value: "b"), childrenFactory: { _ in [] },
-                         hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, name: "b")
-        let root = HookNode(model: MyModel(value: "root"), childrenFactory: { _ in [a, b] },
-                            hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, name: "root",
-                            eagerChildren: true)
+        let b = HookNode(
+            model: MyModel(value: "b"), childrenFactory: { _ in [] },
+            hub: hub, dispatcher: ImmediateDispatcher.shared, name: "b")
+        let root = HookNode(
+            model: MyModel(value: "root"), childrenFactory: { _ in [a, b] },
+            hub: hub, dispatcher: ImmediateDispatcher.shared, name: "root",
+            eagerChildren: true)
         parent = root
 
         try root.construct()
@@ -317,12 +332,14 @@ final class HierarchicalConstructionTests: XCTestCase {
             .services(hub: hub, dispatcher: dispatcher)
             .background(true)
             .build()
-        let child = HookNode(model: MyModel(value: "child"), childrenFactory: { _ in [] },
-                             hub: hub, dispatcher: dispatcher, name: "child")
+        let child = HookNode(
+            model: MyModel(value: "child"), childrenFactory: { _ in [] },
+            hub: hub, dispatcher: dispatcher, name: "child")
         child.deferredChildren = [grandchild]
-        let root = HookNode(model: MyModel(value: "root"), childrenFactory: { _ in [child] },
-                            hub: hub, dispatcher: dispatcher, name: "root",
-                            eagerChildren: true)
+        let root = HookNode(
+            model: MyModel(value: "root"), childrenFactory: { _ in [child] },
+            hub: hub, dispatcher: dispatcher, name: "root",
+            eagerChildren: true)
 
         try root.construct()
         XCTAssertEqual(child.status, .constructing)
@@ -345,12 +362,14 @@ final class HierarchicalConstructionTests: XCTestCase {
             .services(hub: hub, dispatcher: dispatcher)
             .background(true)
             .build()
-        let child = HookNode(model: MyModel(value: "child"), childrenFactory: { _ in [] },
-                             hub: hub, dispatcher: dispatcher, name: "child")
+        let child = HookNode(
+            model: MyModel(value: "child"), childrenFactory: { _ in [] },
+            hub: hub, dispatcher: dispatcher, name: "child")
         child.deferredChildren = [grandchild]
-        let root = HookNode(model: MyModel(value: "root"), childrenFactory: { _ in [child] },
-                            hub: hub, dispatcher: dispatcher, name: "root",
-                            eagerChildren: true)
+        let root = HookNode(
+            model: MyModel(value: "root"), childrenFactory: { _ in [child] },
+            hub: hub, dispatcher: dispatcher, name: "root",
+            eagerChildren: true)
 
         try child.construct()
         XCTAssertEqual(child.status, .constructing)
@@ -370,20 +389,23 @@ final class HierarchicalConstructionTests: XCTestCase {
     /// so the outer walk rolls back with that error.
     func testEagerConstructRejectsFactoryThatListsItsOwnNode() throws {
         let hub = MessageHub()
-        let root = MyNode(model: MyModel(value: "root"), childrenFactory: { parent in [parent] },
-                          hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, name: "root",
-                          eagerChildren: true)
+        let root = MyNode(
+            model: MyModel(value: "root"), childrenFactory: { parent in [parent] },
+            hub: hub, dispatcher: ImmediateDispatcher.shared, name: "root",
+            eagerChildren: true)
         XCTAssertThrowsError(try root.construct()) { error in
             XCTAssertEqual(error as? HierarchyError, .invalidFactoryOutput)
         }
         XCTAssertEqual(root.status, .destructed)
 
-        let inner = MyNode(model: MyModel(value: "inner"), childrenFactory: { parent in [parent] },
-                           hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, name: "inner",
-                           eagerChildren: true)
-        let outer = MyNode(model: MyModel(value: "outer"), childrenFactory: { _ in [inner] },
-                           hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, name: "outer",
-                           eagerChildren: true)
+        let inner = MyNode(
+            model: MyModel(value: "inner"), childrenFactory: { parent in [parent] },
+            hub: hub, dispatcher: ImmediateDispatcher.shared, name: "inner",
+            eagerChildren: true)
+        let outer = MyNode(
+            model: MyModel(value: "outer"), childrenFactory: { _ in [inner] },
+            hub: hub, dispatcher: ImmediateDispatcher.shared, name: "outer",
+            eagerChildren: true)
         XCTAssertThrowsError(try outer.construct()) { error in
             XCTAssertEqual(error as? HierarchyError, .invalidFactoryOutput)
         }
@@ -404,12 +426,14 @@ final class HierarchicalConstructionTests: XCTestCase {
             .background(true)
             .onConstruct { throw ConstructBoom() }
             .build()
-        let child = HookNode(model: MyModel(value: "child"), childrenFactory: { _ in [] },
-                             hub: hub, dispatcher: dispatcher, name: "child")
+        let child = HookNode(
+            model: MyModel(value: "child"), childrenFactory: { _ in [] },
+            hub: hub, dispatcher: dispatcher, name: "child")
         child.deferredChildren = [grandchild]
-        let root = HookNode(model: MyModel(value: "root"), childrenFactory: { _ in [child] },
-                            hub: hub, dispatcher: dispatcher, name: "root",
-                            eagerChildren: true)
+        let root = HookNode(
+            model: MyModel(value: "root"), childrenFactory: { _ in [child] },
+            hub: hub, dispatcher: dispatcher, name: "root",
+            eagerChildren: true)
 
         try root.construct()
         XCTAssertEqual(child.status, .constructing)

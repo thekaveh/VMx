@@ -237,6 +237,41 @@ describe("upgrade recipe: hub-first store lifetime", () => {
     expect(subscriptions()).toBe(0);
   });
 
+  it("holds no hub subscription and runs no selector while a useVm source is null", async () => {
+    const { hub, subscriptions } = countingHub();
+    const vm = ComponentVMOf.create({
+      name: "value",
+      hub,
+      dispatcher: NullDispatcher.INSTANCE,
+      model: 1,
+    });
+    let selectorCalls = 0;
+    function Probe({ source }: { source: ComponentVMOf<number> | null }): JSX.Element {
+      const whole = useVm(source);
+      const model = useVm(source, (current) => {
+        selectorCalls += 1;
+        return current.model;
+      });
+      return <span>{whole === null ? `none:${model}` : `vm:${model}`}</span>;
+    }
+
+    const mounted = render(<Probe source={null} />);
+    await act(async () => {});
+    expect(subscriptions()).toBe(0);
+    expect(selectorCalls).toBe(0);
+    expect(screen.getByText("none:null")).toBeTruthy();
+
+    mounted.rerender(<Probe source={vm} />);
+    await act(async () => {});
+    expect(subscriptions()).toBeGreaterThan(0);
+    expect(screen.getByText("vm:1")).toBeTruthy();
+
+    mounted.rerender(<Probe source={null} />);
+    await act(async () => {});
+    expect(subscriptions()).toBe(0);
+    expect(screen.getByText("none:null")).toBeTruthy();
+  });
+
   it("keeps the whole-VM tracker across a StrictMode remount", async () => {
     const { hub, subscriptions } = countingHub();
     const vm = new RunVM(hub, run);

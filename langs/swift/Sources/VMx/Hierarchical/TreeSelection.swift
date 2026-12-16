@@ -1,3 +1,4 @@
+import Combine
 //
 // TreeSelection<TModel, TVM> — opt-in "one current node per tree" helper.
 //
@@ -22,7 +23,7 @@
 //
 // See spec/18-hierarchical-vm.md §10 and ADR-0164.
 //
-import Combine
+import Foundation
 
 /// Errors from `TreeSelection`.
 ///
@@ -32,6 +33,16 @@ import Combine
 ///   invalid-operation error the other flavors raise (ADR-0053).
 public enum TreeSelectionError: Error, Equatable {
     case notInTree
+}
+
+extension TreeSelectionError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .notInTree:
+            return "The node cannot be selected: it is not in the root's materialized tree, "
+                + "or it or one of its ancestors is disposed."
+        }
+    }
 }
 
 /// Tracks one current node in the materialized tree under a root node
@@ -168,7 +179,8 @@ public final class TreeSelection<TModel, TVM: AnyObject> {
             // Every TVM is a HierarchicalVM<TModel, TVM> (see HierarchicalVM's
             // header); the conditional cast keeps a foreign object non-fatal.
             guard let treeNode = vm as? Node,
-                  treeNode.status != .disposed else { return nil }
+                treeNode.status != .disposed
+            else { return nil }
             path.append(treeNode)
             if treeNode === root { return path }
             cursor = treeNode.parent

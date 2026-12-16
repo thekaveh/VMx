@@ -8,18 +8,23 @@ from collections.abc import Callable
 
 import pytest
 from reactivex.scheduler import ImmediateScheduler
-from vmx import AsyncRelayCommand, ConstructionStatus, MessageHub, RxDispatcher
+from vmx import AsyncRelayCommand, AsyncResourceStatus, ConstructionStatus, MessageHub, RxDispatcher
 from vmx.messages.protocols import Message
 from vmx.notifications import Notification, NotificationHub, NotificationType
+from vmx.services.dispatcher import Dispatcher
 
 from notes_showcase.models.in_memory_repository import InMemoryNoteRepository
 from notes_showcase.models.note_model import NoteModel
 from notes_showcase.models.seed import build_seed
+from notes_showcase.models.theme_model import DARK_PRESET
 from notes_showcase.viewmodels.dialog_service import IDialogService
-from notes_showcase.viewmodels.workspace_vm import WorkspaceVM
+from notes_showcase.viewmodels.theme_vm import ThemeVM
+from notes_showcase.viewmodels.workspace_vm import ThemeFactory, WorkspaceVM
 
 
-def _build(*, with_notification_hub: bool = True) -> WorkspaceVM:
+def _build(
+    *, with_notification_hub: bool = True, theme_factory: ThemeFactory | None = None
+) -> WorkspaceVM:
     repo = InMemoryNoteRepository(
         build_seed(),
         load_all_delay=0.0,
@@ -39,6 +44,8 @@ def _build(*, with_notification_hub: bool = True) -> WorkspaceVM:
     )
     if with_notification_hub:
         builder = builder.notification_hub(NotificationHub())
+    if theme_factory is not None:
+        builder = builder.theme_factory(theme_factory)
     return builder.build()
 
 
@@ -51,6 +58,15 @@ async def test_construct_async_populates_notebooks_and_binds_first() -> None:
     assert ws.notebooks_root.current is not None
     first = ws.notebooks_root.current
     assert ws.notes_view.bound_notebook_id == first.model.id
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    """Yield to the loop until *condition* holds."""
+    for _ in range(100):
+        if condition():
+            return
+        await asyncio.sleep(0)
+    raise AssertionError("condition was not reached")
 
 
 async def test_failed_selection_bind_is_observed_and_retryable() -> None:
@@ -72,23 +88,56 @@ async def test_failed_selection_bind_is_observed_and_retryable() -> None:
     try:
         repo.fail_next(RuntimeError("transient load failure"))
         ws.notebooks_root.current = personal
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
+        await _until(lambda: ws.notes_view.notes_load_status is AsyncResourceStatus.LOADING)
+        await _until(lambda: ws.notes_view.notes_load_status is AsyncResourceStatus.ERROR)
 
         assert unhandled == []
+        assert ws.notes_view.notes_status_text == "Could not load notes."
 
         work = next(
             notebook for notebook in ws.notebooks_root.roots if notebook.model.id == "nb-work"
         )
         ws.notebooks_root.current = work
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
+        await _until(lambda: ws.notes_view.bound_notebook_id == "nb-work")
         ws.notebooks_root.current = personal
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-        assert ws.notes_view.bound_notebook_id == "nb-personal"
+        await _until(lambda: ws.notes_view.bound_notebook_id == "nb-personal")
+        assert ws.notes_view.notes_load_status is AsyncResourceStatus.READY
     finally:
         loop.set_exception_handler(previous_handler)
+        ws.dispose()
+
+
+async def test_reselecting_the_bound_notebook_after_a_failed_load_reloads_it() -> None:
+    repo = InMemoryNoteRepository(
+        build_seed(),
+        load_all_delay=0.0,
+        load_notes_delay=0.0,
+        failure_mode=None,
+    )
+    ws = WorkspaceVM.builder().repository(repo).build()
+    await ws.construct_async()
+    notebooks = {notebook.model.id: notebook for notebook in ws.notebooks_root.roots}
+    try:
+        ws.notebooks_root.current = notebooks["nb-personal"]
+        await _until(
+            lambda: (
+                ws.notes_view.bound_notebook_id == "nb-personal"
+                and ws.notes_view.notes_load_status is AsyncResourceStatus.READY
+            )
+        )
+
+        repo.fail_next(RuntimeError("transient load failure"))
+        ws.notebooks_root.current = notebooks["nb-work"]
+        await _until(lambda: ws.notes_view.notes_load_status is AsyncResourceStatus.ERROR)
+        assert ws.notes_view.bound_notebook_id == "nb-personal"
+
+        # The bound notes are not the failed request's, so reselecting the
+        # bound notebook loads it again. That clears the error.
+        ws.notebooks_root.current = notebooks["nb-personal"]
+        await _until(lambda: ws.notes_view.notes_load_status is AsyncResourceStatus.READY)
+        assert ws.notes_view.notes_status_text == ""
+        assert ws.notes_view.inner.count == 2
+    finally:
         ws.dispose()
 
 
@@ -158,6 +207,36 @@ async def test_dispose_propagates_through_aggregate() -> None:
     await ws.construct_async()
     ws.dispose()
     assert ws.status == ConstructionStatus.DISPOSED
+
+
+def test_root_status_follows_construct_destruct_and_dispose() -> None:
+    ws = _build()
+    assert ws.status == ConstructionStatus.DESTRUCTED
+    ws.construct()
+    assert ws.status == ConstructionStatus.CONSTRUCTED
+    ws.destruct()
+    assert ws.status == ConstructionStatus.DESTRUCTED
+    ws.dispose()
+    assert ws.status == ConstructionStatus.DISPOSED
+
+
+def test_failed_theme_construct_rolls_the_root_back_to_destructed() -> None:
+    class _FailingThemeVM(ThemeVM):
+        def _on_construct(self) -> None:
+            raise RuntimeError("theme failed to construct")
+
+    def _failing_theme(hub: MessageHub[Message], dispatcher: Dispatcher) -> ThemeVM:
+        return _FailingThemeVM(
+            name="theme", hint="", initial=DARK_PRESET, hub=hub, dispatcher=dispatcher
+        )
+
+    ws = _build(theme_factory=_failing_theme)
+    with pytest.raises(RuntimeError, match="theme failed to construct"):
+        ws.construct()
+    # Only the root's status is asserted: spec/02 §6.1 does not undo the
+    # aggregate, which constructed before the theme failed.
+    assert ws.status == ConstructionStatus.DESTRUCTED
+    ws.dispose()
 
 
 def test_builder_requires_repository() -> None:

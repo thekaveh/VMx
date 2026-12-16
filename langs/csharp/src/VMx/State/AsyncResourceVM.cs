@@ -117,6 +117,26 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
             .Build();
     }
 
+    /// <summary>
+    /// Creates an async resource VM that starts in <c>Ready</c> with <paramref name="initialValue"/>
+    /// as its accepted value (spec/23 §3, ARES-018, ARES-019). Construction calls no loader and
+    /// publishes nothing. The seed is an ordinary accepted value: retention and cleanup treat it
+    /// as they treat a loaded value, and the first new value comes from a reload.
+    /// </summary>
+    public AsyncResourceVM(
+        string name,
+        T initialValue,
+        Func<CancellationToken, Task<T>> loader,
+        IMessageHub hub,
+        IDispatcher dispatcher,
+        string hint = "",
+        AsyncResourceRetention retention = AsyncResourceRetention.DiscardPrevious,
+        Action<T>? cleanupValue = null)
+        : this(name, loader, hub, dispatcher, hint, retention, cleanupValue)
+    {
+        _state = _stableState = AsyncResourceState<T>.Ready(initialValue);
+    }
+
     /// <inheritdoc/>
     public override ViewModelType Type => ViewModelType.Component;
 
@@ -144,6 +164,22 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
     public Task ReloadAsync(CancellationToken cancellationToken = default) =>
         StartAsync(StartIntent.Reload, cancellationToken);
 
+    /// <summary>
+    /// Loads from <c>Idle</c> and reloads from <c>Loading</c>, <c>Ready</c> or <c>Error</c>,
+    /// superseding a current operation (spec/23 §4, ARES-014). Decided and admitted in one
+    /// step under the resource gate. A disposed resource is a silent no-op.
+    /// </summary>
+    public Task RefreshAsync(CancellationToken cancellationToken = default) =>
+        StartAsync(StartIntent.Refresh, cancellationToken);
+
+    /// <summary>
+    /// Loads from <c>Idle</c> and retries from <c>Error</c>. In <c>Loading</c> or <c>Ready</c>
+    /// it starts nothing and completes at once without waiting for the current operation
+    /// (spec/23 §4, ARES-015). A disposed resource is a silent no-op.
+    /// </summary>
+    public Task EnsureLoadedAsync(CancellationToken cancellationToken = default) =>
+        StartAsync(StartIntent.EnsureLoaded, cancellationToken);
+
     /// <summary>Cancels the current operation and restores its stable baseline.</summary>
     public void Cancel()
     {
@@ -160,6 +196,40 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
         catch { /* Attempt every cancellation path. */ }
         try { ReloadCommand.Cancel(); }
         catch { /* Attempt every cancellation path. */ }
+    }
+
+    /// <summary>
+    /// Returns a loaded, failed or loading resource to <c>Idle</c>, releases its accepted or
+    /// retained value once, and makes in-flight work stale (spec/23 §4, ARES-016, ARES-017).
+    /// It never calls the loader and has no command. From <c>Idle</c> or after disposal it is a
+    /// silent no-op. Like <see cref="Cancel"/>, it does not throw.
+    /// </summary>
+    public void Reset()
+    {
+        ResourceOperation? operation;
+        bool hasAccepted;
+        T? accepted;
+        lock (_resourceGate)
+        {
+            if (_resourceDisposed || Status == ConstructionStatus.Disposed) return;
+            if (_state.Status == AsyncResourceStatus.Idle) return;
+            unchecked { _operationIdentity++; }
+            operation = _operation;
+            _operation = null;
+            hasAccepted = TryGetValue(_stableState, out accepted);
+            _stableState = AsyncResourceState<T>.Idle();
+            _state = _stableState;
+        }
+
+        try { operation?.Cancel(); }
+        catch { /* Reset remains nonthrowing. */ }
+        try { LoadCommand.Cancel(); }
+        catch { /* Attempt every cancellation path. */ }
+        try { ReloadCommand.Cancel(); }
+        catch { /* Attempt every cancellation path. */ }
+        if (hasAccepted) Cleanup(accepted!);
+        try { NotifyStateChanged(); }
+        catch { /* Reset remains nonthrowing. */ }
     }
 
     /// <inheritdoc/>
@@ -228,6 +298,10 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
             if (externalToken.IsCancellationRequested) return;
             if (intent == StartIntent.Load && _state.Status != AsyncResourceStatus.Idle) return;
             if (intent == StartIntent.Reload && _state.Status == AsyncResourceStatus.Idle) return;
+            // Refresh loads from Idle and reloads otherwise, so it is always admitted here.
+            if (intent == StartIntent.EnsureLoaded &&
+                (_state.Status == AsyncResourceStatus.Loading || _state.Status == AsyncResourceStatus.Ready))
+                return;
 
             previousOperation = _operation;
             unchecked { _operationIdentity++; }
@@ -270,14 +344,15 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
                 return;
             }
         }
+        // The Loading publication is stream-fed: a failing observer is discarded and
+        // the loader still runs (spec/03 §3.6, ADR-0276).
         try
         {
             NotifyStateChanged();
         }
-        catch (Exception error)
+        catch (Exception)
         {
-            RollBackStart(operation, error).Throw();
-            throw;
+            // stream-fed route: discard
         }
         // An observer of the Loading publication may have disposed the VM or
         // started a newer operation; a stale start never calls the loader.
@@ -502,6 +577,8 @@ public sealed class AsyncResourceVM<T> : ComponentVMBase
     {
         Load,
         Reload,
+        Refresh,
+        EnsureLoaded,
     }
 
     private sealed class ResourceOperation : IDisposable

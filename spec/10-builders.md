@@ -1,6 +1,6 @@
 # 10 — Builders
 
-Every VMx VM and command can be constructed via a fluent immutable builder. This
+Every VMx VM and command can be constructed via a fluent immutable builder, except the types that their chapters name as constructor-only, such as `AsyncResourceVM` (chapter 23 §3). This
 document describes the shared builder semantics; specific builder fields are
 documented in each VM's spec file. The common leaf/container VMs additionally
 offer a positional-options construction form (§7) as an additive shortcut over the
@@ -39,6 +39,8 @@ the prior value (e.g., calling `.Name("a").Name("b")` results in `Name == "b"`).
 The one exception is additive setters like `Triggers` on `RelayCommand` — see
 `04-commands.md`.
 
+A flavor whose type system cannot infer a generic builder's type arguments from later setters may accept the carrying setter values as optional arguments of the builder entry, for example TypeScript `ComponentVMOf.builder(model)` (ADR-0328). The result equals calling those setters on the empty builder.
+
 ## 3. Validation
 
 `Build()` MUST validate required fields:
@@ -51,12 +53,15 @@ The one exception is additive setters like `Triggers` on `RelayCommand` — see
 | `AggregateVMN`                                                                 | additionally: every `ComponentI` factory for `I = 1..N`                                                                         |
 | `FormVM<TM>`                                                                   | `Initial(TM)`, `Persister(Func<TM, Task>)` (the typed `IFormPersister<TM>` overload is offered via a Wither in C#)              |
 | `HierarchicalVM<M, VM>`                                                        | `Model(M)`, `ChildrenFactory(self -> children)`, `Services(IMessageHub, IDispatcher)`                                           |
+| `AsyncResourceVM<T>`                                                           | no builder; constructor-only (chapter 23 §3)                                                                                    |
 | `RelayCommand`, `RelayCommand<T>`                                              | (no required fields; a no-op command is valid)                                                                                  |
 
 If a required field is missing, `Build()` raises a `BuilderValidationError`
 (Python / TS / Swift) / `BuilderValidationException` (C#, sealed subclass of
 `InvalidOperationException`) / returns `Err(VmxError::BuilderValidation(..))`
 (Rust) whose message identifies the missing field.
+
+This table governs `Build()` and the options form of §7. Public constructors follow §7.1.
 
 ## 4. Default values
 
@@ -74,6 +79,7 @@ Optional fields have these defaults if not set:
 - `OnConstruct`, `OnDestruct` → no-op callbacks
 - `ModeledHinter` → `(m) -> ""` (modeled variants only)
 - `OnModelChanged` → no-op callback (modeled variants only)
+- `ModelEquals` → the flavor's default equality (writable modeled variants; Rust uses `M: PartialEq` and has no step; chapter 05 §3.4)
 - `Predicate` (commands) → returns `true`
 - `Task` (commands) → no-op
 - `Triggers` (commands) → empty set
@@ -153,3 +159,26 @@ This is a public-surface addition only (ADR-0055 / VMX-020). No behaviour of the
 existing builders changes, and the equivalence above is pinned by the `BLD-006`
 conformance ID (added in ADR-0079; it was originally left to per-flavor
 construction-equivalence tests before Swift parity required an explicit catalog ID).
+
+### 7.1 Constructors
+
+Python, TypeScript and Swift expose public constructors (initializers) for
+`ComponentVM<M>`, `ReadonlyComponentVM<M>`, `CompositeVM<VM>`,
+`CompositeVM<M, VM>`, `GroupVM<VM>` and `AggregateVMN`, because subclasses call
+them. A constructor MUST name each option as the builder setter names it, in the
+flavor's idiom (ADR-0006): `model`, `children`, `current`,
+`childModelToChildViewModel` (`child_model_to_child_view_model` in Python), and
+`component1` to `component6` (`component_1` to `component_6` in Python). A
+flavor MAY keep an earlier constructor name as a deprecated alias until its next
+major version. A call that passes both a name and its alias fails. C#
+constructors of these types are not public, and Rust constructors are
+positional, so this rule does not apply to them.
+
+A constructor without a children source constructs a `CompositeVM<VM>` or
+`GroupVM<VM>` with no children. The builder (§3) and the options form (§7)
+still require `Children`.
+
+A field that a flavor's options type requires at compile time cannot be
+missing. The `BuilderValidationError` rule of §7 therefore applies to each
+required field that the flavor's options type lets a caller omit (ADR-0325
+records these fields per flavor).

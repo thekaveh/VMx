@@ -50,6 +50,23 @@ may supersede active work: the latest admitted start wins, so a loader that
 ignores cancellation cannot overwrite newer state. Loader faults become Error
 state and do not also escape through the async command error channel.
 
+Pass an initial value to start in `Ready` without loading; the first new value then comes from `reload`.
+
+The `refresh` and `ensureLoaded` intents (`refresh_async` and
+`ensure_loaded_async` in Rust, `RefreshAsync` and `EnsureLoadedAsync` in C#,
+`ensure_loaded` in Python) choose the admitted operation from the status, and
+neither is a command (ADR-0302, `ARES-014`, `ARES-015`). `refresh` loads from
+Idle and reloads from Loading, Ready, or Error; from Loading the reload
+supersedes the current operation. `ensureLoaded` loads from Idle, retries from
+Error, and starts nothing from Loading or Ready: it completes at once and does
+not wait for the current operation. Both are silent no-ops after disposal. Use
+`ensureLoaded` for "load when needed" and `refresh` when the caller always
+wants a new value.
+
+The `reset` intent (`Reset()` in C#) returns a loaded, failed, or loading
+resource to Idle and releases its value. It has no command (ADR-0303,
+`ARES-016`, `ARES-017`).
+
 Retention defaults to `DiscardPrevious`, which releases an accepted value
 before the replacement load. `RetainPrevious` keeps that value visible while
 loading and restores it on cancellation. An optional cleanup callback makes
@@ -290,6 +307,23 @@ copy(): void {
 Dispose the task with the view-model. A test advances the virtual-time
 scheduler by two seconds and checks that the label is gone.
 
+### 6.5.3.4. Returning To Idle On A Context Change
+
+When the context changes, for example when a pane is re-pointed to another
+item, call `reset()` instead of disposing the resource and building a new one.
+The reset cancels in-flight work, releases the value, and leaves the resource
+Idle, so the next `refresh()` or `ensureLoaded()` starts from a clean state. A
+late result from the cancelled work is stale: its value is cleaned and never
+shown. A reset from Idle, or after disposal, publishes nothing.
+
+| Flavor     | Call      |
+| ---------- | --------- |
+| C#         | `Reset()` |
+| Python     | `reset()` |
+| TypeScript | `reset()` |
+| Swift      | `reset()` |
+| Rust       | `reset()` |
+
 ## 6.5.4. Reactive Search Sources
 
 `SearchableState<TItem>` always keeps its existing lazy item supplier. Add the
@@ -426,6 +460,8 @@ for the helper name in each flavor.
 is the matching `can*` check, and its `CanExecuteChanged` fires on every
 expansion change. The helper builds each command on its first read and owns
 it: disposing the helper disposes the commands, which are then inert.
+`SetExpanded(value)` sets the state from a Boolean and behaves as `Expand()`
+or `Collapse()`.
 
 The helper publishes nothing to a message hub. The owning VM publishes
 `isExpanded` with a one-line forwarder, and re-exports the commands it binds:
@@ -482,14 +518,14 @@ commands use as their trigger.
 
 ## 6.5.6. Cross-Language Surface
 
-| Helper                    | Key surface                                       |
-| ------------------------- | ------------------------------------------------- |
-| `SearchableState<TItem>`  | search term, filtered view, force-search          |
-| `ExpandableState`         | expanded flag, expand/collapse/toggle + commands  |
-| `DerivedProperty<TValue>` | value, value-changed, optional write-back         |
-| `DiscriminatorVM<TKey>`   | active key, modal depth, clear/open/close helpers |
-| `FormVM<TM>`              | model, snapshot, dirty/valid state, approve/deny  |
-| `AsyncResourceVM<T>`      | state snapshot, load/reload/cancel commands       |
+| Helper                    | Key surface                                                            |
+| ------------------------- | ---------------------------------------------------------------------- |
+| `SearchableState<TItem>`  | search term, filtered view, force-search                               |
+| `ExpandableState`         | expanded flag, expand/collapse/toggle/set + commands                   |
+| `DerivedProperty<TValue>` | value, value-changed, optional write-back                              |
+| `DiscriminatorVM<TKey>`   | active key, modal depth, clear/open/close helpers                      |
+| `FormVM<TM>`              | model, snapshot, dirty/valid state, approve/deny                       |
+| `AsyncResourceVM<T>`      | state, load/reload/cancel commands, refresh/ensureLoaded/reset intents |
 
 ## 6.5.7. Example
 

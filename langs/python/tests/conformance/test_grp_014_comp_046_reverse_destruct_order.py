@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from reactivex.scheduler import ImmediateScheduler
 
+from tests.schedulers import QueueScheduler
 from vmx import ChildOrder
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
@@ -33,7 +34,7 @@ class _Recorder:
     """Records child hook calls and the Disposed messages on the hub."""
 
     def __init__(self) -> None:
-        self.hub: MessageHub[object] = MessageHub()
+        self.hub: MessageHub = MessageHub()
         self.dispatcher = RxDispatcher.immediate()
         self.events: list[str] = []
         self.disposed: list[str] = []
@@ -216,20 +217,6 @@ def test_COMP_046_default_order_is_child_order(factory: Factory) -> None:
 # ---------------------------------------------------------------------------
 
 
-class _FifoScheduler:
-    """Queues background work until the test runs it, oldest first."""
-
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        self.actions.append(action)
-
-    def run_all(self) -> None:
-        while self.actions:
-            self.actions.pop(0)(self, None)
-
-
 @pytest.mark.parametrize(
     ("marker", "kind"),
     [
@@ -238,9 +225,9 @@ class _FifoScheduler:
     ],
 )
 def test_reverse_order_waits_on_background_children_last_first(marker: str, kind: str) -> None:
-    bg = _FifoScheduler()
-    dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    bg = QueueScheduler()
+    dispatcher = RxDispatcher(ImmediateScheduler(), bg)
+    hub: MessageHub = MessageHub()
     events: list[str] = []
 
     def child(name: str) -> ComponentVM:

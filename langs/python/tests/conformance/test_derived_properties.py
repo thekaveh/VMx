@@ -1,4 +1,4 @@
-"""Conformance tests: DPROP-001..013 — derived properties.
+"""Conformance tests: DPROP-001..014 — derived properties.
 
 Per spec/15-derived-properties.md, ADR-0011 and ADR-0191.
 """
@@ -11,7 +11,7 @@ from functools import reduce
 from typing import Any
 
 import pytest
-from reactivex.subject import BehaviorSubject
+from reactivex.subject import BehaviorSubject, Subject
 
 from tests.conformance.fixtures.loader import load
 from vmx.properties import (
@@ -180,6 +180,27 @@ def test_DPROP_009_value_changed_emits_on_recompute() -> None:
 
 
 # ---------------------------------------------------------------------------
+# DPROP-014 — Value raises until every source has emitted; the first value is silent
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("DPROP-014")
+def test_DPROP_014_no_value_until_every_source_emits() -> None:
+    s1: Subject[int] = Subject()
+    s2: Subject[int] = Subject()
+    dp: DerivedProperty[int] = from_sources(s1, s2, transform=lambda a, b: a + b)
+    observed: list[int] = []
+    dp.value_changed.subscribe(on_next=observed.append)
+    s1.on_next(1)
+    with pytest.raises(RuntimeError):
+        _ = dp.value
+    s2.on_next(2)
+    assert dp.value == 3
+    assert observed == []
+    dp.dispose()
+
+
+# ---------------------------------------------------------------------------
 # DPROP-010 — ValueChanged does not emit if transform output unchanged
 # ---------------------------------------------------------------------------
 
@@ -322,15 +343,12 @@ def test_from_five_typed_arity() -> None:
     dp.dispose()
 
 
-def test_from_many_alias_matches_from_sources() -> None:
-    """``from_many`` is an alias for ``from_sources`` (parity with C# ``FromMany`` /
-    TS ``fromMany``).
-    """
-    assert from_many is from_sources
-
+def test_from_many_is_a_deprecated_alias_of_from_sources() -> None:
+    """``from_many`` warns with ``DeprecationWarning`` and returns a ``from_sources`` result."""
     s1: BehaviorSubject[int] = BehaviorSubject(1)
     s2: BehaviorSubject[int] = BehaviorSubject(2)
-    dp: DerivedProperty[int] = from_many(s1, s2, transform=lambda a, b: a + b)
+    with pytest.warns(DeprecationWarning, match="use from_sources"):
+        dp: DerivedProperty[int] = from_many(s1, s2, transform=lambda a, b: a + b)
     assert dp.value == 3
     dp.dispose()
 

@@ -229,7 +229,7 @@ public class AsyncRelayCommandTests
     }
 
     [Fact]
-    public async Task Start_Observer_Failure_Restores_Idle_Without_Running_Task()
+    public async Task Start_Observer_Failure_Runs_The_Task_And_Restores_Idle()
     {
         var calls = 0;
         var command = AsyncRelayCommand.Builder()
@@ -245,7 +245,7 @@ public class AsyncRelayCommandTests
 
         await act.Should().ThrowAsync<InvalidOperationException>()
             .WithMessage("start observer");
-        calls.Should().Be(0);
+        calls.Should().Be(1);
         command.IsExecuting.Should().BeFalse();
         command.CanExecute(null).Should().BeTrue();
     }
@@ -315,6 +315,46 @@ public class AsyncRelayCommandTests
     }
 
     [Fact]
+    public void Dispose_Of_An_Idle_Command_Notifies_Once_While_Inert()
+    {
+        var command = AsyncRelayCommand.Builder().Build();
+        var seen = new List<bool>();
+        command.CanExecuteChanged += (_, _) => seen.Add(command.CanExecute(null));
+
+        command.Dispose();
+        command.Dispose();
+
+        seen.Should().HaveCount(1, "one disposal notification (CMD-025)")
+            .And.OnlyContain(canExecute => !canExecute, "it is read after the command is inert");
+    }
+
+    [Fact]
+    public async Task Dispose_In_Flight_Notifies_Once_And_Drops_The_Cancelled_Completion()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var command = AsyncRelayCommand.Builder()
+            .Task(async token =>
+            {
+                started.TrySetResult();
+                await Task.Delay(Timeout.Infinite, token);
+            })
+            .Build();
+        var seen = new List<bool>();
+        command.CanExecuteChanged += (_, _) => seen.Add(command.CanExecute(null));
+
+        var run = command.ExecuteAsync();
+        await started.Task;
+        command.Dispose();
+        command.Dispose();
+        await run;
+
+        seen.Should().HaveCount(
+            2,
+            "the execution-start notification, then one disposal notification; the cancelled run's completion is not sent (CMD-025)")
+            .And.OnlyContain(canExecute => !canExecute, "both are read while the command is inert");
+    }
+
+    [Fact]
     public void Triggers_Are_Immutable_Per_Builder_Step()
     {
         var first = new Subject<Unit>();
@@ -337,5 +377,25 @@ public class AsyncRelayCommandTests
 
         firstNotifications.Should().Be(1, "the earlier builder step never gained the second trigger");
         bothNotifications.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task BlockedReason_That_Throws_Blocks_Admission_And_Reports_No_Reason()
+    {
+        var ran = false;
+        var command = AsyncRelayCommand.Builder()
+            .Task(_ =>
+            {
+                ran = true;
+                return Task.CompletedTask;
+            })
+            .BlockedReason(() => throw new InvalidOperationException("reason failed"))
+            .Build();
+
+        command.CanExecute(null).Should().BeFalse("a throwing reason function is treated like a throwing predicate");
+        command.BlockedReason().Should().BeNull("a throwing reason function reports no reason");
+        await command.ExecuteAsync();
+        command.IsExecuting.Should().BeFalse("admission is refused when the reason function throws");
+        ran.Should().BeFalse("the task must not run when the reason function throws");
     }
 }

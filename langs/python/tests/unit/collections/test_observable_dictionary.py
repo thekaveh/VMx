@@ -401,14 +401,14 @@ def _dispose_during_delivery_case(
     if operation != "add":
         sut.add("a", 1, 1.0)
     received: list[object] = []
-    hub.messages.subscribe(received.append)  # type: ignore[arg-type]
+    hub.messages.subscribe(received.append)
     stream = {
         "add": sut.on_item_added,
         "remove": sut.on_item_removed,
         "replace": sut.on_item_replaced,
         "clear": sut.on_reset,
     }[operation]
-    stream.subscribe(lambda _e: sut.dispose())  # type: ignore[attr-defined]
+    stream.subscribe(lambda _e: sut.dispose())
 
     def act() -> None:
         if operation == "add":
@@ -479,7 +479,7 @@ def test_hub_add_index_is_captured_before_a_reentrant_add() -> None:
         for item in message.new_items:
             indices[item] = message.index
 
-    hub.messages.subscribe(record)
+    hub.messages.subscribe(record)  # type: ignore[arg-type]
 
     def add_nested(entry: tuple[str, str, int]) -> None:
         if entry[0] == "a":
@@ -502,7 +502,7 @@ def test_hub_add_index_is_captured_before_a_key_view_reentrant_add(view: str) ->
         for item in message.new_items:
             indices[item] = message.index
 
-    hub.messages.subscribe(record)
+    hub.messages.subscribe(record)  # type: ignore[arg-type]
     nested: list[bool] = []
 
     def add_nested(_: object) -> None:
@@ -532,7 +532,7 @@ def test_hub_add_index_follows_a_key_view_reentrant_remove_or_clear(
         for item in message.new_items:
             indices[item] = message.index
 
-    hub.messages.subscribe(record)
+    hub.messages.subscribe(record)  # type: ignore[arg-type]
     done: list[bool] = []
 
     def mutate(_: object) -> None:
@@ -786,7 +786,12 @@ def test_replace_position_is_the_entry_position_when_the_message_is_sent() -> No
     d.add("c", 3, "three")
     messages: list[CollectionChangedMessage[object]] = []
     hub.messages.subscribe(messages.append)  # type: ignore[arg-type]
-    d.on_item_replaced.subscribe(lambda _: d.remove("a", 1) if ("a", 1) in d else None)
+
+    def _remove_a(_: object) -> None:
+        if ("a", 1) in d:
+            d.remove("a", 1)
+
+    d.on_item_replaced.subscribe(_remove_a)
 
     d["c", 3] = "z"
 
@@ -801,7 +806,11 @@ def test_replace_position_is_minus_one_when_a_local_handler_removes_the_entry() 
     d.add("b", 2, "two")
     messages: list[CollectionChangedMessage[object]] = []
     hub.messages.subscribe(messages.append)  # type: ignore[arg-type]
-    d.on_item_replaced.subscribe(lambda _: d.remove("b", 2))
+
+    def _remove_b(_: object) -> None:
+        d.remove("b", 2)
+
+    d.on_item_replaced.subscribe(_remove_b)
 
     d["b", 2] = "z"
 

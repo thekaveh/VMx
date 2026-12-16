@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from contextlib import suppress
 
-from vmx.components.base import _ComponentVMBase, _ParentCompositeVM
+from vmx.components._ownership import _ParentCompositeVM
+from vmx.components.base import _ComponentVMBase
 from vmx.components.protocols import ComponentVMProto
 
 

@@ -702,12 +702,17 @@ async def test_form_034_disposal_during_flight_suppresses_settlement(
 ) -> None:
     persister = GatedPersister()
     resets: list[Model] = []
+
+    def reset_on_approved(model: Model) -> Model:
+        resets.append(model)
+        return Model("")
+
     form = FormVM(
         Model("initial"),
         persister,
         validators={"value": _required},
         # Would change the error map, so a leaked settlement would emit.
-        reset_on_approved=lambda model: (resets.append(model), Model(""))[1],
+        reset_on_approved=reset_on_approved,
     )
     form.set_model(Model("edited"))
     signals = Signals(form)
@@ -764,11 +769,10 @@ async def test_dispose_from_admission_notification_skips_persister() -> None:
     assert form.snapshot == Model("initial")
 
 
-async def test_failing_admission_observer_does_not_wedge_the_form() -> None:
+async def test_failing_admission_observer_runs_the_persister_and_does_not_wedge_the_form() -> None:
     persister = GatedPersister()
     form = FormVM(Model("initial"), persister)
-    boom = RuntimeError("observer failed")
-    failures = [boom]
+    failures = [RuntimeError("observer failed")]
 
     def fail_once(_: None) -> None:
         if failures:
@@ -776,26 +780,20 @@ async def test_failing_admission_observer_does_not_wedge_the_form() -> None:
 
     form.approve_command.can_execute_changed.subscribe(fail_once)
 
-    with pytest.raises(RuntimeError) as raised:
-        await asyncio.wait_for(form.approve_async(), HANG_GUARD)
-    assert raised.value is boom
-    assert persister.calls == []
-    assert form.approve_command.can_execute()
-
     approval = asyncio.create_task(form.approve_async())
     await persister.wait_entered(1)
     persister.release(0)
     await asyncio.wait_for(approval, HANG_GUARD)
     assert persister.calls == [Model("initial")]
+    assert form.approve_command.can_execute()
 
 
-async def test_failing_admission_observer_releases_earlier_observers() -> None:
-    # #732: observers that saw the admission's False also see the release.
+async def test_failing_admission_observer_does_not_stop_later_observers_or_the_persister() -> None:
+    # #732 / #1909: the earlier observer sees the admission and the completion.
     persister = GatedPersister()
     form = FormVM(Model("initial"), persister)
-    boom = RuntimeError("observer failed")
     seen: list[bool] = []
-    failures = [boom]
+    failures = [RuntimeError("observer failed")]
     form.approve_command.can_execute_changed.subscribe(
         lambda _: seen.append(form.approve_command.can_execute())
     )
@@ -806,25 +804,20 @@ async def test_failing_admission_observer_releases_earlier_observers() -> None:
 
     form.approve_command.can_execute_changed.subscribe(fail_once)
 
-    with pytest.raises(RuntimeError) as raised:
-        await asyncio.wait_for(form.approve_async(), HANG_GUARD)
-    assert raised.value is boom
-    assert persister.calls == []
-    assert seen[0] is False
-    assert seen[-1] is True
-
     approval = asyncio.create_task(form.approve_async())
     await persister.wait_entered(1)
+    assert seen[0] is False
     persister.release(0)
     await asyncio.wait_for(approval, HANG_GUARD)
+    assert seen[-1] is True
     assert persister.calls == [Model("initial")]
 
 
-async def test_release_notification_failure_does_not_replace_the_admission_failure() -> None:
+async def test_completion_observer_failure_surfaces_after_the_persister_runs() -> None:
     persister = GatedPersister()
     form = FormVM(Model("initial"), persister)
-    boom = RuntimeError("admission observer failed")
-    errors = [boom, RuntimeError("release observer failed")]
+    completion_error = RuntimeError("completion observer failed")
+    errors = [RuntimeError("admission observer failed"), completion_error]
 
     def fail_twice(_: None) -> None:
         if errors:
@@ -832,10 +825,13 @@ async def test_release_notification_failure_does_not_replace_the_admission_failu
 
     form.approve_command.can_execute_changed.subscribe(fail_twice)
 
+    approval = asyncio.create_task(form.approve_async())
+    await persister.wait_entered(1)
+    persister.release(0)
     with pytest.raises(RuntimeError) as raised:
-        await asyncio.wait_for(form.approve_async(), HANG_GUARD)
-    assert raised.value is boom
-    assert persister.calls == []
+        await asyncio.wait_for(approval, HANG_GUARD)
+    assert raised.value is completion_error
+    assert persister.calls == [Model("initial")]
     assert form.approve_command.can_execute()
 
 
@@ -861,3 +857,140 @@ async def test_failure_settlement_observer_error_does_not_replace_persister_fail
     assert raised.value is boom
     assert len(notifications) == 2
     assert form.approve_command.can_execute()
+
+
+# ---------------------------------------------------------------------------
+# FORM-051 — IsApproving is true from admission until settlement
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("FORM-051")
+async def test_form_051_is_approving_follows_the_in_flight_approval() -> None:
+    persister = GatedPersister()
+    form = FormVM(Model("initial"), persister)
+    form.set_model(Model("edited"))
+    seen: list[bool] = []
+    form.approve_command.can_execute_changed.subscribe(lambda _: seen.append(form.is_approving))
+
+    assert not form.is_approving
+    approval = asyncio.create_task(form.approve_async())
+    await persister.wait_entered(1)
+    assert form.is_approving
+    assert seen == [True], "the admission notification reads the in-flight mark"
+
+    persister.release(0)
+    await asyncio.wait_for(approval, HANG_GUARD)
+    assert not form.is_approving
+    assert seen == [True, False], "the settlement notification reads it cleared"
+
+    form.set_model(Model("second"))
+    second = asyncio.create_task(form.approve_async())
+    await persister.wait_entered(2)
+    assert form.is_approving
+    form.dispose()
+    assert not form.is_approving
+    persister.release(1)
+    await asyncio.wait_for(second, HANG_GUARD)
+    assert not form.is_approving
+
+
+# ---------------------------------------------------------------------------
+# FORM-052 — TryApproveAsync reports whether this call committed
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("FORM-052")
+async def test_form_052_try_approve_reports_a_committed_save() -> None:
+    persister = GatedPersister()
+    form = FormVM(Model("initial"), persister)
+    form.set_model(Model("edited"))
+    signals = Signals(form)
+
+    approval = asyncio.create_task(form.try_approve_async())
+    await persister.wait_entered(1)
+    persister.release(0)
+
+    assert await asyncio.wait_for(approval, HANG_GUARD) is True
+    assert signals.approved == [Model("edited")]
+    assert form.snapshot == Model("edited")
+
+
+@pytest.mark.conformance("FORM-052")
+async def test_form_052_call_refused_inside_the_persister_reports_false() -> None:
+    persister = GatedPersister()
+    form = FormVM(Model("initial"), persister)
+    form.set_model(Model("edited"))
+    refused: list[bool] = []
+
+    async def refuse_from_persister(_: Model) -> None:
+        refused.append(await form.try_approve_async())
+
+    persister.on_enter = refuse_from_persister
+    approval = asyncio.create_task(form.try_approve_async())
+    await persister.wait_entered(1)
+    assert refused == [False]
+
+    persister.release(0)
+    assert await asyncio.wait_for(approval, HANG_GUARD) is True
+    assert persister.calls == [Model("edited")]
+
+
+@pytest.mark.conformance("FORM-052")
+async def test_form_052_invalid_form_reports_false_without_persisting() -> None:
+    persister = GatedPersister()
+    form = FormVM(Model("initial"), persister, validators={"value": _required})
+    form.set_model(Model(""))
+    assert not form.is_valid
+
+    assert await asyncio.wait_for(form.try_approve_async(), HANG_GUARD) is False
+    assert persister.calls == []
+
+
+@pytest.mark.conformance("FORM-052")
+async def test_form_052_persister_failure_raises_the_persister_error() -> None:
+    persister = GatedPersister()
+    form = FormVM(Model("initial"), persister)
+    form.set_model(Model("edited"))
+    boom = RuntimeError("persist failed")
+
+    approval = asyncio.create_task(form.try_approve_async())
+    await persister.wait_entered(1)
+    persister.release(0, boom)
+    with pytest.raises(RuntimeError) as raised:
+        await asyncio.wait_for(approval, HANG_GUARD)
+
+    assert raised.value is boom
+    assert form.snapshot == Model("initial")
+    assert not form.is_approving
+
+
+@pytest.mark.conformance("FORM-052")
+async def test_form_052_reset_during_the_approval_reports_false() -> None:
+    persister = GatedPersister()
+    form = FormVM(Model("initial"), persister)
+    form.set_model(Model("edited"))
+    signals = Signals(form)
+
+    approval = asyncio.create_task(form.try_approve_async())
+    await persister.wait_entered(1)
+    form.reset(Model("record"))
+    persister.release(0)
+
+    assert await asyncio.wait_for(approval, HANG_GUARD) is False
+    assert form.snapshot == Model("record"), "the reset supersedes the approval's commit"
+    assert signals.approved == [Model("edited")], "on_approved still carries the persisted value"
+
+
+@pytest.mark.conformance("FORM-052")
+async def test_form_052_disposal_during_the_approval_reports_false() -> None:
+    persister = GatedPersister()
+    form = FormVM(Model("initial"), persister)
+    form.set_model(Model("edited"))
+
+    approval = asyncio.create_task(form.try_approve_async())
+    await persister.wait_entered(1)
+    form.dispose()
+    persister.release(0)
+
+    assert await asyncio.wait_for(approval, HANG_GUARD) is False
+    assert form.snapshot == Model("initial"), "disposal suppressed the commit"

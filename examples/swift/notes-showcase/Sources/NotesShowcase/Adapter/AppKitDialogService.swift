@@ -21,7 +21,9 @@ final class AppKitDialogService: DialogService {
         }
     }
 
-    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? {
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    {
         await MainActor.run {
             let panel = NSSavePanel()
             panel.title = title ?? "Save"
@@ -57,7 +59,8 @@ final class AppKitDialogService: DialogService {
     private static func contentTypes(from filter: FileFilter?) -> [UTType] {
         guard let filter else { return [] }
         return filter.extensions.compactMap { pattern in
-            let ext = pattern
+            let ext =
+                pattern
                 .replacingOccurrences(of: "*.", with: "")
                 .replacingOccurrences(of: ".", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)

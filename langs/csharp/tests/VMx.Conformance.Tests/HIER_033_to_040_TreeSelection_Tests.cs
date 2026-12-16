@@ -57,6 +57,8 @@ public class HIER_033_to_040_TreeSelectionTests
         }
     }
 
+    private sealed class SubscriberFailure() : Exception("subscriber failed");
+
     private static (TreeSelection<Model, Node> Selection, List<Node?> Seen) SelectAA(Tree tree)
     {
         var selection = new TreeSelection<Model, Node>(tree.Root);
@@ -280,5 +282,47 @@ public class HIER_033_to_040_TreeSelectionTests
 
         selection.Current.Should().BeNull();
         seen.Should().BeEmpty();
+    }
+
+    [Fact, Trait("Conformance", "HIER-046")]
+    public void HIER_046_Failing_CurrentChanged_Subscriber_Stops_No_Other_Subscriber()
+    {
+        var tree = new Tree();
+        var selection = new TreeSelection<Model, Node>(tree.Root);
+        var failing = new List<Node?>();
+        var seen = new List<Node?>();
+        selection.CurrentChanged.Subscribe(node =>
+        {
+            failing.Add(node);
+            throw new SubscriberFailure();
+        });
+        selection.CurrentChanged.Subscribe(seen.Add);
+
+        // Call-fed: each Select and Clear rethrows the failure after every subscriber ran.
+        selection.Invoking(s => s.Select(tree.A)).Should().Throw<SubscriberFailure>();
+        selection.Invoking(s => s.Clear()).Should().Throw<SubscriberFailure>();
+        selection.Invoking(s => s.Select(tree.AA)).Should().Throw<SubscriberFailure>();
+
+        // Stream-fed: removing the selected ancestor clears the selection and discards the failure.
+        tree.Root.Invoking(r => r.RemoveChild(tree.A)).Should().NotThrow();
+
+        failing.Should().Equal(tree.A, null, tree.AA, null);
+        seen.Should().Equal(tree.A, null, tree.AA, null);
+        selection.Current.Should().BeNull();
+    }
+
+    [Fact, Trait("Conformance", "HIER-046")]
+    public void HIER_046_Failing_Completion_Observer_Stops_No_Later_Completion()
+    {
+        var tree = new Tree();
+        var selection = new TreeSelection<Model, Node>(tree.Root);
+        var laterCompleted = false;
+        selection.CurrentChanged.Subscribe(_ => { }, () => throw new SubscriberFailure());
+        selection.CurrentChanged.Subscribe(_ => { }, () => laterCompleted = true);
+
+        selection.Invoking(s => s.Dispose()).Should().Throw<SubscriberFailure>();
+
+        laterCompleted.Should().BeTrue();
+        selection.Current.Should().BeNull();
     }
 }

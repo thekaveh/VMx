@@ -18,6 +18,7 @@ import pytest
 from reactivex.scheduler import ImmediateScheduler
 
 from tests.liveness import join_thread, wait_event
+from tests.schedulers import QueueScheduler
 from vmx.components._late_child_starts import _LateChildStage, _LateChildStarts
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
@@ -29,26 +30,6 @@ from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
 
 S = ConstructionStatus
-
-
-class _QueueScheduler:
-    """Queues background work so a test decides when each item runs."""
-
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        self.actions.append(action)
-
-    def run_first(self) -> None:
-        self.actions.pop(0)(self, None)
-
-    def run_last(self) -> None:
-        self.actions.pop()(self, None)
-
-    def run_all(self) -> None:
-        while self.actions:
-            self.run_first()
 
 
 class _Container(Protocol):
@@ -69,18 +50,18 @@ ChildFactory = Callable[..., ComponentVM]
 
 def _setup(
     kind: str, *, auto_construct: bool = True
-) -> tuple[_QueueScheduler, ChildFactory, ComponentVM, _Container]:
+) -> tuple[QueueScheduler, ChildFactory, ComponentVM, _Container]:
     bg, child, first, root, _statuses = _setup_recorded(kind, auto_construct=auto_construct)
     return bg, child, first, root
 
 
 def _setup_recorded(
     kind: str, *, auto_construct: bool = True
-) -> tuple[_QueueScheduler, ChildFactory, ComponentVM, _Container, list[str]]:
+) -> tuple[QueueScheduler, ChildFactory, ComponentVM, _Container, list[str]]:
     """Like ``_setup``, plus each ``name:STATUS`` the hub carries, in order."""
-    bg = _QueueScheduler()
-    dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    bg = QueueScheduler()
+    dispatcher = RxDispatcher(ImmediateScheduler(), bg)
+    hub: MessageHub = MessageHub()
     statuses: list[str] = []
     statuses_lock = threading.Lock()
 
@@ -223,7 +204,7 @@ def _pause_add_after_attach(root: _Container, late: ComponentVM, pause: _Pause) 
 
 
 def _add_while_walk_pulls(
-    bg: _QueueScheduler,
+    bg: QueueScheduler,
     root: _Container,
     late: ComponentVM,
     pause: _Pause,
@@ -357,9 +338,9 @@ def test_failed_add_started_late_child_undoes_the_add_and_root_constructs(kind: 
 
 @KINDS
 def test_failed_walk_never_clears_the_next_walks_records(kind: str) -> None:
-    bg = _QueueScheduler()
-    dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    bg = QueueScheduler()
+    dispatcher = RxDispatcher(ImmediateScheduler(), bg)
+    hub: MessageHub = MessageHub()
     fail_once = [True]
 
     def flaky() -> None:

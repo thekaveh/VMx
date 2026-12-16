@@ -33,6 +33,7 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     private readonly TimeSpan _lifespan;
     private readonly TimeSpan _tickInterval;
     private readonly bool _emitsDecayTicks;
+    private readonly bool _expires;
     private readonly DateTimeOffset _start;
     private IDisposable? _timerSub;
     private IDisposable? _pendingSub;
@@ -65,13 +66,25 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
         IScheduler scheduler,
         TimeSpan? lifespan = null,
         TimeSpan? tickInterval = null)
+        : this(notification, hub, scheduler, lifespan, tickInterval, expires: true)
+    {
+    }
+
+    private NotificationVM(
+        Notification notification,
+        INotificationHub hub,
+        IScheduler scheduler,
+        TimeSpan? lifespan,
+        TimeSpan? tickInterval,
+        bool expires)
     {
         Notification = notification ?? throw new ArgumentNullException(nameof(notification));
         _hub = hub ?? throw new ArgumentNullException(nameof(hub));
         _scheduler = scheduler ?? throw new ArgumentNullException(nameof(scheduler));
         _lifespan = lifespan ?? TimeSpan.FromSeconds(60);
         _tickInterval = tickInterval ?? TimeSpan.Zero;
-        _emitsDecayTicks = _tickInterval > TimeSpan.Zero && _lifespan > TimeSpan.Zero;
+        _expires = expires;
+        _emitsDecayTicks = expires && _tickInterval > TimeSpan.Zero && _lifespan > TimeSpan.Zero;
         _start = _scheduler.Now;
 
         // Every owned command reports CanExecute false from the start of
@@ -85,9 +98,11 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
         // asynchronous (the production default is): a synchronous scheduler
         // would block this constructor for the whole lifespan and invoke the
         // virtual OnExpire on a partially-constructed derived instance.
-        AttachSubscription(
-            ref _timerSub,
-            _scheduler.Schedule(_lifespan, Expire));
+        // A WithoutExpiry VM arms no lifespan timer (spec/16 §6, ADR-0320).
+        if (expires)
+            AttachSubscription(
+                ref _timerSub,
+                _scheduler.Schedule(_lifespan, Expire));
 
         // VMX-135: when a tick cadence is requested, periodically raise
         // PropertyChanged for the decaying state so bound views repaint the
@@ -109,6 +124,23 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
                 .Take(1)
                 .Subscribe(_ => NotifyExternalResolve()));
     }
+
+    /// <summary>
+    /// Creates a <see cref="NotificationVM"/> that never auto-dismisses
+    /// (spec/16-notifications.md §6, ADR-0320). It arms no lifespan timer and no
+    /// decay tick. <see cref="Lifespan"/> is the 60-second default,
+    /// <see cref="RemainingTime"/> always equals it and <see cref="Opacity"/> is
+    /// always 1.0, until the notification is resolved by the application or the user.
+    /// </summary>
+    /// <param name="notification">The notification to render.</param>
+    /// <param name="hub">Hub used to resolve the notification.</param>
+    /// <param name="scheduler">Scheduler for time advancement. Inject a TestScheduler in tests.</param>
+    /// <returns>A view-model that stays at full opacity.</returns>
+    public static NotificationVM WithoutExpiry(
+        Notification notification,
+        INotificationHub hub,
+        IScheduler scheduler)
+        => new(notification, hub, scheduler, null, null, expires: false);
 
     /// <summary>The notification datum consumed by this VM.</summary>
     public Notification Notification { get; }
@@ -133,13 +165,18 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     }
 
     /// <summary>
-    /// Opacity derived as <c>RemainingTime / Lifespan</c>. Range [0.0, 1.0].
+    /// Opacity derived as <c>RemainingTime / Lifespan</c>, clamped to [0.0, 1.0].
     /// Linear decay from 1.0 to 0.0 over <see cref="Lifespan"/>.
     /// </summary>
-    public double Opacity =>
-        _lifespan.TotalMilliseconds <= 0.0
-            ? 0.0
-            : RemainingTime.TotalMilliseconds / _lifespan.TotalMilliseconds;
+    public double Opacity
+    {
+        get
+        {
+            if (_lifespan.TotalMilliseconds <= 0.0) return 0.0;
+            var ratio = RemainingTime.TotalMilliseconds / _lifespan.TotalMilliseconds;
+            return Math.Min(1.0, Math.Max(0.0, ratio));
+        }
+    }
 
     /// <summary>True once the notification has been resolved (manually or by timer).</summary>
     public bool IsResolved
@@ -313,8 +350,8 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     {
         if (!TryClaimResolution(out var timerSub, out var tickSub)) return;
         DisposeResolutionSubscriptions(timerSub, tickSub);
-        _hub.Resolve(Notification, reaction);
-        RaiseResolvedChanges();
+        try { _hub.Resolve(Notification, reaction); }
+        finally { RaiseResolvedChanges(); }
     }
 
     /// <summary>
@@ -345,12 +382,16 @@ public class NotificationVM : IDisposable, INotifyPropertyChanged
     /// <summary>
     /// Reads the remaining time from the scheduler clock. Returns zero once the
     /// timer has fired, because a real timer can fire before the clock reaches
-    /// expiry (ADR-0197).
+    /// expiry (ADR-0197). A clock that reads before the start instant counts as the
+    /// start instant, so the result stays within [0, Lifespan] (ADR-0262).
+    /// A VM that does not expire keeps <see cref="Lifespan"/> (ADR-0320).
     /// </summary>
     private TimeSpan ComputeRemaining()
     {
+        if (!_expires) return _lifespan;
         if (_expired) return TimeSpan.Zero;
         var elapsed = _scheduler.Now - _start;
+        if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
         var remaining = _lifespan - elapsed;
         return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
     }

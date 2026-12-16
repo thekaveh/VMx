@@ -5,19 +5,27 @@ names shift only to match the host language idiom.
 
 ## 7.7.1. Core Translation Table
 
-| Concept            | C#                         | Python                        | TypeScript                 | Swift                      | Rust                           |
-| ------------------ | -------------------------- | ----------------------------- | -------------------------- | -------------------------- | ------------------------------ |
-| Casing             | PascalCase                 | snake_case                    | camelCase                  | camelCase                  | snake_case methods, Rust types |
-| Modeled leaf       | `ComponentVM<M>`           | `ComponentVMOf[M]`            | `ComponentVMOf<M>`         | `ComponentVMOf<M>`         | `ComponentVm<M>`               |
-| Builder entry      | `Builder()`                | `builder()`                   | `builder()`                | `builder()`                | direct constructors / builders |
-| Command requery    | `RaiseCanExecuteChanged()` | `raise_can_execute_changed()` | `raiseCanExecuteChanged()` | `raiseCanExecuteChanged()` | `raise_can_execute_changed()`  |
-| Status property    | `Status`                   | `status`                      | `status`                   | `status`                   | `status()`                     |
-| Null hub singleton | `NullMessageHub.Instance`  | `NULL_MESSAGE_HUB`            | `NullMessageHub.INSTANCE`  | `NullMessageHub.INSTANCE`  | `NullMessageHub::hub()`        |
+<!-- naming-table:start 7.7.1 -->
+
+| Concept            | C#                                           | Python                        | TypeScript                 | Swift                                        | Rust                                   |
+| ------------------ | -------------------------------------------- | ----------------------------- | -------------------------- | -------------------------------------------- | -------------------------------------- |
+| Casing             | PascalCase                                   | snake_case                    | camelCase                  | camelCase                                    | snake_case methods, Rust types         |
+| Unmodeled VM       | `ComponentVM`                                | `ComponentVM`                 | `ComponentVM`              | `ComponentVM`                                | `ComponentVm`                          |
+| Modeled leaf       | `ComponentVM<M>`                             | `ComponentVMOf[M]`            | `ComponentVMOf<M>`         | `ComponentVMOf<M>`                           | `ComponentVm<M>`                       |
+| Builder entry      | `Builder()`                                  | `builder()`                   | `builder()`                | `builder()`                                  | direct constructors / builders         |
+| Command requery    | `RaiseCanExecuteChanged()`                   | `raise_can_execute_changed()` | `raiseCanExecuteChanged()` | `raiseCanExecuteChanged()`                   | `raise_can_execute_changed()`          |
+| Status property    | `Status`                                     | `status`                      | `status`                   | `status`                                     | `status()`                             |
+| Null hub singleton | `NullMessageHub.Instance`                    | `NULL_MESSAGE_HUB`            | `NullMessageHub.INSTANCE`  | `NullMessageHub.shared`                      | `NullMessageHub::hub()`                |
+| Two-key dictionary | `ObservableDictionary<TKey1, TKey2, TValue>` | `ObservableDictionary`        | `ObservableDictionary`     | `ObservableDictionary<TKey1, TKey2, TValue>` | `ObservableMultiDictionary<K1, K2, V>` |
+
+<!-- naming-table:end 7.7.1 -->
 
 ## 7.7.2. Serviced Collection Mutations
 
 `ServicedObservableCollection` has the same seven mutation concepts in every
 flavor. Array- or indexer-style aliases are also available where shown.
+
+<!-- naming-table:start 7.7.2 -->
 
 | Concept      | C#                  | Python        | TypeScript                   | Swift                                  | Rust          |
 | ------------ | ------------------- | ------------- | ---------------------------- | -------------------------------------- | ------------- |
@@ -29,6 +37,8 @@ flavor. Array- or indexer-style aliases are also available where shown.
 | Move         | `Move`              | `move`        | `move`                       | `move(from:to:)`                       | `move_item`   |
 | Clear        | `Clear`             | `clear`       | `clear`                      | `clear`                                | `clear`       |
 
+<!-- naming-table:end 7.7.2 -->
+
 The keyed serviced type inherits this ordered shape. Host-specific conveniences
 also remain available: C# `Insert`, Python integer/slice `MutableSequence`
 operations and `reverse`, TypeScript `pop` and `splice`, and Swift
@@ -37,6 +47,8 @@ have no positional insert; the separate `ObservableList` type in each flavor
 has one.
 
 ## 7.7.3. Keyed Serviced Collections
+
+<!-- naming-table:start 7.7.3 -->
 
 | Concept            | C#                           | Python         | TypeScript | Swift         | Rust           |
 | ------------------ | ---------------------------- | -------------- | ---------- | ------------- | -------------- |
@@ -48,6 +60,8 @@ has one.
 | Keyed deletion     | `RemoveKey`                  | `delete`       | `delete`   | `delete`      | `remove_key`   |
 | Missing delete     | `false`                      | `false`        | `false`    | `false`       | `None`         |
 | Upsert result      | `true` Add / `false` Replace | same           | same       | same          | same           |
+
+<!-- naming-table:end 7.7.3 -->
 
 Construction is `new ...(keySelector, hub?, comparer?)` in C#,
 `...(key_of, hub=None)` in Python, `new ...({ keyOf, hub? })` in TypeScript,
@@ -84,6 +98,8 @@ gives the behavior that these spellings share.
 ## 7.7.5. How To Use This Page
 
 - Translate a snippet with this table first.
+- The tables are generated from `docs/naming.yaml`; edit that file and run
+  `python -m scripts.docs.naming --write`.
 - Confirm the full local surface in the flavor README when the example moves
   beyond the shared core shape.
 - Use [Quickstart](../getting-started/index.md) when you want same-concept examples across

@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from reactivex.scheduler import ImmediateScheduler
 
+from tests.schedulers import QueueScheduler
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder
@@ -27,27 +28,13 @@ S = ConstructionStatus
 DISPOSING = "disposing"
 
 
-class _Queue:
-    """Queues background work so the test decides when it runs."""
-
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        self.actions.append(action)
-
-    def run_all(self) -> None:
-        while self.actions:
-            self.actions.pop(0)(self, None)
-
-
 class _Scene:
     """A container with auto-construct-on-add and a queued background scheduler."""
 
     def __init__(self, kind: str, *, constructing: bool) -> None:
-        self.bg = _Queue()
-        self.hub: MessageHub[object] = MessageHub()
-        self.dispatcher = RxDispatcher(ImmediateScheduler(), self.bg)  # type: ignore[arg-type]
+        self.bg = QueueScheduler()
+        self.hub: MessageHub = MessageHub()
+        self.dispatcher = RxDispatcher(ImmediateScheduler(), self.bg)
         builder: Any = (
             CompositeVMBuilder[ComponentVM]()
             if kind == "composite"

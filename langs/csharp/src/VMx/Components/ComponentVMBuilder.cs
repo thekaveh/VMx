@@ -24,6 +24,7 @@ public sealed class ComponentVMBuilder<M>
         public string Hint { get; init; } = "";
         public ViewModelType Type { get; init; } = ViewModelType.Component;
         public Func<M, string> ModeledHinter { get; init; } = _ => "";
+        public Func<M, M, bool>? ModelEquals { get; init; }
         public Action<M>? OnModelChanged { get; init; }
         public Action? OnConstruct { get; init; }
         public Action? OnDestruct { get; init; }
@@ -54,6 +55,13 @@ public sealed class ComponentVMBuilder<M>
     /// <summary>Sets the optional ModeledHinter function (default: _ => "").</summary>
     public ComponentVMBuilder<M> ModeledHinter(Func<M, string> hinter)
         => new(_state with { ModeledHinter = hinter ?? _state.ModeledHinter });
+
+    /// <summary>
+    /// Sets the optional model equality, called as <c>equals(current, candidate)</c> before
+    /// each assignment; true makes the assignment silent (default: <c>EqualityComparer&lt;M&gt;.Default</c>).
+    /// </summary>
+    public ComponentVMBuilder<M> ModelEquals(Func<M, M, bool> equals)
+        => new(_state with { ModelEquals = equals ?? _state.ModelEquals });
 
     /// <summary>Sets the optional OnModelChanged callback.</summary>
     public ComponentVMBuilder<M> OnModelChanged(Action<M> callback)

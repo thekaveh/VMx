@@ -2,11 +2,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use vmx::{
-    AggregateVm1, AggregateVm2, AggregateVm3, AggregateVm4, AggregateVm5, AggregateVm6,
-    AsyncResourceVm, Command, ComponentVm, CompositeVm, ConstructionStatus, FilteredCompositeVm,
-    FormVm, ForwardingComponentVm, ForwardingCompositeVm, GroupVm, HierarchicalVm, Message,
-    MessageHub, ModeledCompositeVm, NullDispatcher, NullMessageHub, ReadonlyComponentVm, TreeNode,
-    ViewModelType, VmNode,
+    observe_property, observe_property_with, AggregateVm1, AggregateVm2, AggregateVm3,
+    AggregateVm4, AggregateVm5, AggregateVm6, AsyncResourceVm, ComponentVm, CompositeVm,
+    ConstructionStatus, FilteredCompositeVm, FormVm, ForwardingComponentVm, ForwardingCompositeVm,
+    GroupVm, HierarchicalVm, Message, MessageHub, ModeledCompositeVm, NullDispatcher,
+    NullMessageHub, ReadonlyComponentVm, TreeNode, ViewModelType, VmNode,
 };
 
 /// CVM-001 — Construct emits ConstructionStatusChangedMessage(Constructed)
@@ -778,6 +778,94 @@ fn modeled_components_explicitly_republish_the_retained_model() {
     );
 }
 
+/// CVM-017 — A model equality that compares only `id` makes an equal-id candidate silent
+#[test]
+fn model_equality_comparing_only_the_key_keeps_equal_candidates_silent() {
+    type Comparison = (&'static str, &'static str);
+
+    #[derive(Clone)]
+    struct Keyed {
+        id: u32,
+        content: &'static str,
+        comparisons: Arc<Mutex<Vec<Comparison>>>,
+    }
+
+    impl PartialEq for Keyed {
+        // `install_model` compares `live == model`, so `self` is the current model.
+        fn eq(&self, other: &Self) -> bool {
+            self.comparisons
+                .lock()
+                .unwrap()
+                .push((self.content, other.content));
+            self.id == other.id
+        }
+    }
+
+    let comparisons = Arc::new(Mutex::new(Vec::new()));
+    let callbacks = Arc::new(Mutex::new(Vec::new()));
+    let callbacks_for_vm = callbacks.clone();
+    let hub = MessageHub::new();
+    let recorder = hub.record(1024);
+    let vm = ComponentVm::<Keyed>::builder()
+        .name("keyed")
+        .model(Keyed {
+            id: 1,
+            content: "first",
+            comparisons: comparisons.clone(),
+        })
+        .model_hint(|value| format!("hint:{}", value.content))
+        .on_model_changed(move |model| callbacks_for_vm.lock().unwrap().push(model.content))
+        .services(hub.clone(), NullDispatcher::new())
+        .build()
+        .unwrap();
+    let local_names = Arc::new(Mutex::new(Vec::new()));
+    let local_names_clone = local_names.clone();
+    let _local_subscription = vm
+        .property_changed()
+        .subscribe(move |name| local_names_clone.lock().unwrap().push(name.to_string()));
+    let model_messages = || {
+        recorder
+            .messages()
+            .iter()
+            .filter(|message| {
+                matches!(message, Message::PropertyChanged(change) if change.property_name == "model")
+            })
+            .count()
+    };
+
+    vm.set_model(Keyed {
+        id: 1,
+        content: "changed",
+        comparisons: comparisons.clone(),
+    });
+
+    assert_eq!(*comparisons.lock().unwrap(), vec![("first", "changed")]);
+    assert_eq!(vm.model().content, "first");
+    assert_eq!(vm.modeled_hint(), "hint:first");
+    assert!(callbacks.lock().unwrap().is_empty());
+    assert_eq!(model_messages(), 0);
+    assert!(local_names.lock().unwrap().is_empty());
+
+    vm.set_model(Keyed {
+        id: 2,
+        content: "other",
+        comparisons: comparisons.clone(),
+    });
+
+    assert_eq!(vm.model().id, 2);
+    assert_eq!(vm.modeled_hint(), "hint:other");
+    assert_eq!(*callbacks.lock().unwrap(), vec!["other"]);
+    assert_eq!(model_messages(), 1);
+    // The changed hint also publishes `modeled_hint`; only `model` counts here.
+    let local_model_changes = local_names
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|name| name.as_str() == "model")
+        .count();
+    assert_eq!(local_model_changes, 1);
+}
+
 #[test]
 fn a_disposed_view_model_ignores_expansion() {
     let vm = vmx::ComponentVm::<i32>::with_model(
@@ -980,4 +1068,409 @@ fn options_on_model_changed_runs_on_model_assignment() {
     vm.set_model(5);
 
     assert_eq!(*seen.lock().unwrap(), vec![5]);
+}
+
+/// CVM-013 — A model observer reads the new modeled hint
+#[test]
+fn model_observer_reads_the_new_modeled_hint() {
+    let vm = ComponentVm::<i32>::builder()
+        .name("vm")
+        .model(1)
+        .model_hint(|model| format!("hint:{model}"))
+        .services(MessageHub::new(), NullDispatcher::new())
+        .build()
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = seen.clone();
+    let observer = vm.clone();
+    let _subscription = vm.property_changed().subscribe(move |name| {
+        if name == "model" {
+            sink.lock()
+                .unwrap()
+                .push((observer.model(), observer.modeled_hint()));
+        }
+    });
+
+    vm.set_model(2);
+
+    assert_eq!(*seen.lock().unwrap(), vec![(2, "hint:2".to_string())]);
+}
+
+/// CVM-013 — A hinter failure for the new model leaves the model and hint unchanged
+#[test]
+fn hinter_failure_for_the_new_model_changes_nothing() {
+    let vm = ComponentVm::<i32>::builder()
+        .name("vm")
+        .model(2)
+        .model_hint(|model| {
+            assert_ne!(*model, 3, "hinter failed for model 3");
+            format!("hint:{model}")
+        })
+        .services(MessageHub::new(), NullDispatcher::new())
+        .build()
+        .unwrap();
+
+    let assign = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vm.set_model(3)));
+
+    assert!(assign.is_err(), "the hinter failure must propagate");
+    assert_eq!(vm.model(), 2);
+    assert_eq!(vm.modeled_hint(), "hint:2");
+}
+
+/// CVM-013 — A nested assignment from a model observer supersedes the outer call
+#[test]
+fn nested_assignment_from_a_model_observer_supersedes_the_outer_call() {
+    let trace = Arc::new(Mutex::new(Vec::new()));
+    let callbacks = Arc::new(Mutex::new(Vec::new()));
+    let callback_sink = callbacks.clone();
+    let vm = ComponentVm::<i32>::builder()
+        .name("vm")
+        .model(1)
+        .model_hint(|model| format!("hint:{model}"))
+        .on_model_changed(move |model| callback_sink.lock().unwrap().push(*model))
+        .services(MessageHub::new(), NullDispatcher::new())
+        .build()
+        .unwrap();
+    let observer = vm.clone();
+    let observer_trace = trace.clone();
+    let _subscription = vm.property_changed().subscribe(move |name| {
+        observer_trace.lock().unwrap().push(name.to_string());
+        if name == "model" && observer.model() == 2 {
+            observer.set_model(3);
+        }
+    });
+
+    vm.set_model(2);
+
+    assert_eq!(vm.model(), 3);
+    assert_eq!(vm.modeled_hint(), "hint:3");
+    assert_eq!(
+        *callbacks.lock().unwrap(),
+        vec![3],
+        "the nested assignment ran the callback for the newer model only"
+    );
+    assert_eq!(
+        *trace.lock().unwrap(),
+        vec!["model", "model", "modeled_hint"],
+        "the outer call publishes no modeled_hint after the nested assignment"
+    );
+}
+
+/// CVM-013 — A failing local model observer does not stop the remaining steps
+#[test]
+fn failing_local_model_observer_does_not_stop_the_remaining_steps() {
+    let callbacks = Arc::new(Mutex::new(Vec::new()));
+    let callback_sink = callbacks.clone();
+    let vm = ComponentVm::<i32>::builder()
+        .name("vm")
+        .model(1)
+        .model_hint(|model| format!("hint:{model}"))
+        .on_model_changed(move |model| callback_sink.lock().unwrap().push(*model))
+        .services(MessageHub::new(), NullDispatcher::new())
+        .build()
+        .unwrap();
+    let hints = Arc::new(Mutex::new(Vec::new()));
+    let hint_sink = hints.clone();
+    let observer = vm.clone();
+    let _subscription = vm.property_changed().subscribe(move |name| {
+        if name == "model" {
+            panic!("local model observer failed");
+        }
+        if name == "modeled_hint" {
+            hint_sink.lock().unwrap().push(observer.modeled_hint());
+        }
+    });
+
+    // A failing local subscriber is isolated on the Rust notification path, so the
+    // assignment returns normally and the remaining steps still run.
+    vm.set_model(2);
+
+    assert_eq!(vm.model(), 2);
+    assert_eq!(vm.modeled_hint(), "hint:2");
+    assert_eq!(*callbacks.lock().unwrap(), vec![2]);
+    assert_eq!(*hints.lock().unwrap(), vec!["hint:2".to_string()]);
+}
+
+/// A model whose `Clone` counts calls, for the clone-budget tests (#2513).
+#[derive(Debug)]
+struct Counted {
+    value: u32,
+    clones: Arc<AtomicUsize>,
+}
+
+impl Clone for Counted {
+    fn clone(&self) -> Self {
+        self.clones.fetch_add(1, Ordering::SeqCst);
+        Self {
+            value: self.value,
+            clones: self.clones.clone(),
+        }
+    }
+}
+
+impl PartialEq for Counted {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+fn counted(value: u32, clones: &Arc<AtomicUsize>) -> Counted {
+    Counted {
+        value,
+        clones: clones.clone(),
+    }
+}
+
+#[test]
+fn replace_model_returns_previous_after_effective_change() {
+    let vm = ComponentVm::with_model("note", 1, MessageHub::new(), NullDispatcher::new());
+
+    assert_eq!(vm.replace_model(2), Some(1));
+    assert_eq!(vm.model(), 2);
+}
+
+#[test]
+fn replace_model_returns_none_for_equal_value() {
+    let vm = ComponentVm::with_model("note", 1, MessageHub::new(), NullDispatcher::new());
+
+    assert_eq!(vm.replace_model(1), None);
+    assert_eq!(vm.model(), 1);
+}
+
+#[test]
+fn replace_model_returns_none_after_disposal() {
+    let vm = ComponentVm::with_model("note", 1, MessageHub::new(), NullDispatcher::new());
+    vm.dispose().unwrap();
+
+    assert_eq!(vm.replace_model(2), None);
+}
+
+#[test]
+fn replace_model_does_not_run_hinter_on_equal_assignment() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counter = calls.clone();
+    let vm = ComponentVm::with_model("note", 1, MessageHub::new(), NullDispatcher::new())
+        .with_model_hint(move |model: &i32| {
+            counter.fetch_add(1, Ordering::SeqCst);
+            model.to_string()
+        });
+
+    assert_eq!(vm.replace_model(1), None);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "an equal assignment runs no hinter"
+    );
+    assert_eq!(vm.replace_model(2), Some(1));
+    assert!(
+        calls.load(Ordering::SeqCst) > 0,
+        "a changed model runs the hinter"
+    );
+}
+
+#[test]
+fn replace_model_forwarding_returns_previous_after_effective_change() {
+    let forwarding = ForwardingComponentVm::new(ComponentVm::with_model(
+        "note",
+        1,
+        MessageHub::new(),
+        NullDispatcher::new(),
+    ));
+
+    assert_eq!(forwarding.replace_model(1), None);
+    assert_eq!(forwarding.replace_model(2), Some(1));
+    assert_eq!(forwarding.model(), 2);
+}
+
+#[test]
+fn clone_count_equal_assignment_clones_once_with_or_without_a_callback() {
+    let clones = Arc::new(AtomicUsize::new(0));
+    let plain = ComponentVm::with_model(
+        "plain",
+        counted(1, &clones),
+        MessageHub::new(),
+        NullDispatcher::new(),
+    );
+    let with_callback = ComponentVm::builder()
+        .name("callback")
+        .model(counted(1, &clones))
+        .services(MessageHub::new(), NullDispatcher::new())
+        .on_model_changed(|_| {})
+        .build()
+        .unwrap();
+
+    for vm in [&plain, &with_callback] {
+        clones.store(0, Ordering::SeqCst);
+        assert_eq!(vm.replace_model(counted(1, &clones)), None);
+        assert!(
+            clones.load(Ordering::SeqCst) <= 1,
+            "equal assignment clones at most once"
+        );
+    }
+}
+
+#[test]
+fn clone_count_changed_model_without_hinter_or_callback_clones_at_most_once() {
+    let clones = Arc::new(AtomicUsize::new(0));
+    let vm = ComponentVm::with_model(
+        "note",
+        counted(1, &clones),
+        MessageHub::new(),
+        NullDispatcher::new(),
+    );
+
+    clones.store(0, Ordering::SeqCst);
+    assert!(vm.replace_model(counted(2, &clones)).is_some());
+    assert!(clones.load(Ordering::SeqCst) <= 1);
+}
+
+#[test]
+fn clone_count_changed_model_with_callback_clones_at_most_twice() {
+    let clones = Arc::new(AtomicUsize::new(0));
+    let vm = ComponentVm::builder()
+        .name("callback")
+        .model(counted(1, &clones))
+        .services(MessageHub::new(), NullDispatcher::new())
+        .on_model_changed(|_| {})
+        .build()
+        .unwrap();
+
+    clones.store(0, Ordering::SeqCst);
+    assert!(vm.replace_model(counted(2, &clones)).is_some());
+    assert!(clones.load(Ordering::SeqCst) <= 2);
+}
+
+#[test]
+fn clone_count_changed_model_with_hinter_clones_at_most_twice() {
+    let clones = Arc::new(AtomicUsize::new(0));
+    let vm = ComponentVm::with_model(
+        "note",
+        counted(1, &clones),
+        MessageHub::new(),
+        NullDispatcher::new(),
+    )
+    .with_model_hint(|model: &Counted| model.value.to_string());
+
+    clones.store(0, Ordering::SeqCst);
+    assert!(vm.replace_model(counted(2, &clones)).is_some());
+    assert!(clones.load(Ordering::SeqCst) <= 2);
+}
+
+#[test]
+fn clone_count_modeled_hint_without_hinter_clones_nothing() {
+    let clones = Arc::new(AtomicUsize::new(0));
+    let vm = ComponentVm::with_model(
+        "note",
+        counted(1, &clones),
+        MessageHub::new(),
+        NullDispatcher::new(),
+    );
+
+    clones.store(0, Ordering::SeqCst);
+    assert_eq!(vm.modeled_hint(), "");
+    assert_eq!(clones.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn send_sync_cell_model_component_is_send_and_sync() {
+    fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<ComponentVm<std::cell::Cell<u32>>>();
+}
+
+/// CVM-014 — A typed property stream emits the current value during subscribe, then each changed value; a notification of another name emits nothing
+#[test]
+fn typed_property_stream_starts_with_the_current_value() {
+    let vm = ComponentVm::with_model("vm", 1, MessageHub::new(), NullDispatcher::new());
+    let observable = observe_property(&vm, "model", |vm: &ComponentVm<i32>| vm.model());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    let _subscription = observable.subscribe(move |value| sink.lock().unwrap().push(value));
+
+    assert_eq!(*seen.lock().unwrap(), vec![1]);
+
+    vm.set_model(2);
+    assert_eq!(*seen.lock().unwrap(), vec![1, 2]);
+
+    vm.notify_property_changed("other");
+    assert_eq!(*seen.lock().unwrap(), vec![1, 2]);
+}
+
+/// CVM-015 — An unchanged value emits nothing; a custom equality suppresses a custom-equal value; a second subscriber starts from its own current value
+#[test]
+fn typed_property_stream_suppresses_equal_values_per_subscription() {
+    let vm = ComponentVm::with_model("vm", 1, MessageHub::new(), NullDispatcher::new());
+    let observable = observe_property_with(
+        &vm,
+        "model",
+        |vm: &ComponentVm<i32>| vm.model(),
+        |current: &i32, next: &i32| current % 10 == next % 10,
+    );
+    let first = Arc::new(Mutex::new(Vec::new()));
+    let first_sink = Arc::clone(&first);
+    let _first = observable.subscribe(move |value| first_sink.lock().unwrap().push(value));
+
+    vm.notify_property_changed("model");
+    assert_eq!(*first.lock().unwrap(), vec![1]);
+
+    vm.set_model(11);
+    assert_eq!(*first.lock().unwrap(), vec![1]);
+
+    vm.set_model(12);
+    assert_eq!(*first.lock().unwrap(), vec![1, 12]);
+
+    let second = Arc::new(Mutex::new(Vec::new()));
+    let second_sink = Arc::clone(&second);
+    let _second = observable.subscribe(move |value| second_sink.lock().unwrap().push(value));
+    assert_eq!(*second.lock().unwrap(), vec![12]);
+    assert_eq!(*first.lock().unwrap(), vec![1, 12]);
+}
+
+/// CVM-016 — Disposal completes a typed property stream: an `is_constructed` stream receives false before completion; a subscription made after disposal emits nothing and completes at once; a disposed subscription receives nothing more
+#[test]
+fn typed_property_stream_completes_on_disposal() {
+    let vm = ComponentVm::with_model("vm", 1, MessageHub::new(), NullDispatcher::new());
+    vm.construct().unwrap();
+    let observable = observe_property(&vm, "is_constructed", |vm: &ComponentVm<i32>| {
+        vm.is_constructed()
+    });
+
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let value_events = Arc::clone(&events);
+    let completion_events = Arc::clone(&events);
+    let _subscription = observable.subscribe_with_completion(
+        move |value: bool| value_events.lock().unwrap().push(value.to_string()),
+        move || {
+            completion_events
+                .lock()
+                .unwrap()
+                .push("complete".to_owned())
+        },
+    );
+
+    let early = Arc::new(Mutex::new(Vec::new()));
+    let early_sink = Arc::clone(&early);
+    let mut early_subscription =
+        observable.subscribe(move |value: bool| early_sink.lock().unwrap().push(value));
+    early_subscription.dispose();
+
+    vm.dispose().unwrap();
+
+    assert_eq!(*events.lock().unwrap(), vec!["true", "false", "complete"]);
+    assert_eq!(*early.lock().unwrap(), vec![true]);
+
+    let late = Arc::new(Mutex::new(Vec::new()));
+    let late_sink = Arc::clone(&late);
+    let late_completions = Arc::new(AtomicUsize::new(0));
+    let late_completed = Arc::clone(&late_completions);
+    let _late = observable.subscribe_with_completion(
+        move |value: bool| late_sink.lock().unwrap().push(value),
+        move || {
+            late_completed.fetch_add(1, Ordering::SeqCst);
+        },
+    );
+
+    assert!(late.lock().unwrap().is_empty());
+    assert_eq!(late_completions.load(Ordering::SeqCst), 1);
+    assert_eq!(*early.lock().unwrap(), vec![true]);
+    assert_eq!(*events.lock().unwrap(), vec!["true", "false", "complete"]);
 }

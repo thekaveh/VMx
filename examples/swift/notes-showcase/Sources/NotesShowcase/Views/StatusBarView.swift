@@ -1,3 +1,5 @@
+import Combine
+import NotesShowcaseCore
 //
 // StatusBarView — three DerivedProperty<String> slots for the status bar.
 //
@@ -6,20 +8,18 @@
 // recompute. Mirrors C# Avalonia StatusBarView.
 //
 import SwiftUI
-import Combine
 import VMx
-import NotesShowcaseCore
 
 struct StatusBarView: View {
     @StateObject private var noteCount: BindableDerived<String>
-    @StateObject private var starred:   BindableDerived<String>
-    @StateObject private var editing:   BindableDerived<String>
+    @StateObject private var starred: BindableDerived<String>
+    @StateObject private var editing: BindableDerived<String>
     @EnvironmentObject private var theme: ThemeAdapter
 
     init(vm: StatusBarVM) {
         _noteCount = StateObject(wrappedValue: BindableDerived(vm.noteCountText))
-        _starred   = StateObject(wrappedValue: BindableDerived(vm.starredText))
-        _editing   = StateObject(wrappedValue: BindableDerived(vm.editingText))
+        _starred = StateObject(wrappedValue: BindableDerived(vm.starredText))
+        _editing = StateObject(wrappedValue: BindableDerived(vm.editingText))
     }
 
     var body: some View {

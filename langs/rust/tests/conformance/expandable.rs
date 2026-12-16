@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use vmx::{
-    walk_expanded, Command, ComponentVm, ExpandableState, HierarchicalVm, Message, TreeNodeRef,
+    walk_expanded, ComponentVm, ExpandableState, HierarchicalVm, Message, TreeNodeRef,
     ValueSubscription,
 };
 
@@ -143,7 +143,7 @@ fn expandable_state_dispose_is_idempotent_and_makes_changes_inert() {
     state.collapse();
     changes.send(Message::Custom {
         sender_id: 0,
-        sender_name: "test".to_string(),
+        sender_name: "test".into(),
         name: "after_dispose".to_string(),
     });
 
@@ -359,4 +359,52 @@ fn disposing_the_helper_makes_expansion_commands_inert() {
         command.execute();
     }
     assert!(!late.is_expanded());
+}
+
+/// EXP-009 — a failing change subscriber does not stop the expansion command triggers
+#[test]
+fn exp_009_failing_change_subscriber_does_not_stop_the_triggers() {
+    let state = ExpandableState::new();
+    let _failing = state
+        .expansion_changes()
+        .subscribe(|_| panic!("consumer fails"));
+    let (changes, _subscription) = record_expansion_changes(&state);
+    let signals = state.expand_command().can_execute_changed().record(16);
+
+    state.expand();
+    state.collapse();
+
+    assert_eq!(*changes.lock().unwrap(), vec![true, false]);
+    assert_eq!(signals.messages().len(), 2);
+}
+
+/// EXP-010 — set_expanded sets the state from a bool; the current value publishes nothing and a call after dispose changes nothing
+#[test]
+fn exp_010_set_expanded_sets_from_a_bool() {
+    let state = ExpandableState::new();
+    let (changes, _subscription) = record_expansion_changes(&state);
+    let hub = state.expanded_changed().record(16);
+    let signals = state.expand_command().can_execute_changed().record(16);
+
+    state.set_expanded(false);
+    assert!(!state.is_expanded());
+    assert!(changes.lock().unwrap().is_empty());
+    assert!(hub.messages().is_empty());
+    assert!(signals.messages().is_empty());
+
+    state.set_expanded(true);
+    state.set_expanded(true);
+    assert!(state.is_expanded());
+    assert_eq!(*changes.lock().unwrap(), vec![true]);
+    assert_eq!(hub.messages().len(), 1);
+    assert_eq!(signals.messages().len(), 1);
+
+    state.dispose();
+    let signals_at_dispose = signals.messages().len();
+    let hub_at_dispose = hub.messages().len();
+    state.set_expanded(false);
+    assert!(state.is_expanded());
+    assert_eq!(*changes.lock().unwrap(), vec![true]);
+    assert_eq!(hub.messages().len(), hub_at_dispose);
+    assert_eq!(signals.messages().len(), signals_at_dispose);
 }

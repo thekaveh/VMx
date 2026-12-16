@@ -13,6 +13,7 @@ Tests verify:
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from threading import Event, Thread
 
 import pytest
@@ -20,10 +21,11 @@ import pytest
 from tests.liveness import join_thread, wait_event
 from vmx.builders.exceptions import BuilderValidationError
 from vmx.collections import CollectionChangedEvent
+from vmx.components import _container_helpers
+from vmx.components.base import _ParentCompositeVM, _ParentTransfer
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.components.protocols import ViewModelType
-from vmx.groups import group_vm as group_module
 from vmx.groups.builders import GroupVMBuilder
 from vmx.groups.group_vm import GroupVM
 from vmx.lifecycle.status import ConstructionStatus
@@ -35,7 +37,7 @@ from vmx.services.message_hub import MessageHub
 # ---------------------------------------------------------------------------
 
 
-def _hub() -> MessageHub[object]:
+def _hub() -> MessageHub:
     return MessageHub()
 
 
@@ -43,7 +45,7 @@ def _dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def _make_child(name: str = "child", hub: MessageHub[object] | None = None) -> object:
+def _make_child(name: str = "child", hub: MessageHub | None = None) -> ComponentVM:
     h = hub if hub is not None else _hub()
     d = _dispatcher()
     return ComponentVMBuilder().name(name).services(h, d).build()
@@ -51,11 +53,13 @@ def _make_child(name: str = "child", hub: MessageHub[object] | None = None) -> o
 
 def _make_group(
     name: str = "grp",
-    hub: MessageHub[object] | None = None,
-) -> tuple[GroupVM[object], MessageHub[object]]:
+    hub: MessageHub | None = None,
+) -> tuple[GroupVM[ComponentVM], MessageHub]:
     h = hub if hub is not None else _hub()
     d = _dispatcher()
-    vm: GroupVM[object] = GroupVMBuilder().name(name).services(h, d).children(lambda: ()).build()
+    vm: GroupVM[ComponentVM] = (
+        GroupVMBuilder[ComponentVM]().name(name).services(h, d).children(lambda: ()).build()
+    )
     return vm, h
 
 
@@ -68,13 +72,19 @@ def test_factory_output_after_reentrant_disposal_is_rejected() -> None:
     hub = _hub()
     dispatcher = _dispatcher()
     late = _make_child("late", hub)
-    group: GroupVM[object]
+    group: GroupVM[ComponentVM]
 
-    def children() -> tuple[object, ...]:
+    def children() -> tuple[ComponentVM, ...]:
         group.dispose()
         return (late,)
 
-    group = GroupVMBuilder().name("group").services(hub, dispatcher).children(children).build()
+    group = (
+        GroupVMBuilder[ComponentVM]()
+        .name("group")
+        .services(hub, dispatcher)
+        .children(children)
+        .build()
+    )
 
     with pytest.raises(RuntimeError, match="disposing"):
         group.construct()
@@ -87,7 +97,7 @@ def test_factory_rejects_duplicate_child_identity_without_partial_membership() -
     dispatcher = _dispatcher()
     child = _make_child("duplicate", hub)
     group = (
-        GroupVMBuilder()
+        GroupVMBuilder[ComponentVM]()
         .name("group")
         .services(hub, dispatcher)
         .children(lambda: (child, child))
@@ -153,14 +163,14 @@ def test_concurrent_admission_cannot_escape_disposal_snapshot(
     release = Event()
     disposal_done = Event()
     failures: list[BaseException] = []
-    original = group_module._begin_parent_transfer
+    original = _container_helpers._begin_parent_transfer
 
-    def blocked_transfer(child: object, parent: object) -> object:
+    def blocked_transfer(child: ComponentVM, parent: _ParentCompositeVM) -> _ParentTransfer:
         entered.set()
         assert wait_event(release)
-        return original(child, parent)  # type: ignore[arg-type]
+        return original(child, parent)
 
-    monkeypatch.setattr(group_module, "_begin_parent_transfer", blocked_transfer)
+    monkeypatch.setattr(_container_helpers, "_begin_parent_transfer", blocked_transfer)
 
     def admit() -> None:
         try:
@@ -207,8 +217,13 @@ class TestGroupVMIdentity:
     def test_hint_set_via_builder(self) -> None:
         h = _hub()
         d = _dispatcher()
-        grp: GroupVM[object] = (
-            GroupVMBuilder().name("g").hint("tip").services(h, d).children(lambda: ()).build()
+        grp: GroupVM[ComponentVM] = (
+            GroupVMBuilder[ComponentVM]()
+            .name("g")
+            .hint("tip")
+            .services(h, d)
+            .children(lambda: ())
+            .build()
         )
         assert grp.hint == "tip"
 
@@ -402,7 +417,7 @@ class TestGroupVMCollection:
 
 
 class TestCollectionChangedEvents:
-    def _collect_events(self, grp: GroupVM[object]) -> list[CollectionChangedEvent]:
+    def _collect_events(self, grp: GroupVM[ComponentVM]) -> list[CollectionChangedEvent]:
         events: list[CollectionChangedEvent] = []
         grp.on_collection_changed.subscribe(lambda e: events.append(e))
         return events
@@ -523,7 +538,7 @@ class TestGroupVMLifecycle:
             grp.add(c)
         grp.construct()
         for c in children:
-            assert c.is_constructed is True  # type: ignore[union-attr]
+            assert c.is_constructed is True
 
     def test_destruct_destructs_children(self) -> None:
         grp, _ = _make_group()
@@ -533,7 +548,7 @@ class TestGroupVMLifecycle:
         grp.construct()
         grp.destruct()
         for c in children:
-            assert c.status == ConstructionStatus.DESTRUCTED  # type: ignore[union-attr]
+            assert c.status == ConstructionStatus.DESTRUCTED
         assert grp.status == ConstructionStatus.DESTRUCTED
 
     def test_children_factory_evaluated_on_construct(self) -> None:
@@ -541,11 +556,13 @@ class TestGroupVMLifecycle:
         d = _dispatcher()
         factory_calls: list[int] = []
 
-        def _factory() -> list[object]:
+        def _factory() -> list[ComponentVM]:
             factory_calls.append(1)
             return [_make_child("fc")]
 
-        grp: GroupVM[object] = GroupVMBuilder().name("g").services(h, d).children(_factory).build()
+        grp: GroupVM[ComponentVM] = (
+            GroupVMBuilder[ComponentVM]().name("g").services(h, d).children(_factory).build()
+        )
         assert len(grp) == 0
         assert factory_calls == []
         grp.construct()
@@ -557,11 +574,13 @@ class TestGroupVMLifecycle:
         d = _dispatcher()
         factory_calls: list[int] = []
 
-        def _factory() -> list[object]:
+        def _factory() -> list[ComponentVM]:
             factory_calls.append(1)
             return []
 
-        grp: GroupVM[object] = GroupVMBuilder().name("g").services(h, d).children(_factory).build()
+        grp: GroupVM[ComponentVM] = (
+            GroupVMBuilder[ComponentVM]().name("g").services(h, d).children(_factory).build()
+        )
         grp.construct()
         grp.reconstruct()
         # Factory should be called only once.
@@ -574,7 +593,7 @@ class TestGroupVMLifecycle:
         child_b = _make_child("b", hub=h)
         calls = 0
 
-        def _factory() -> object:
+        def _factory() -> Iterator[ComponentVM]:
             nonlocal calls
             calls += 1
             yield child_a
@@ -582,7 +601,9 @@ class TestGroupVMLifecycle:
                 raise RuntimeError("transient factory failure")
             yield child_b
 
-        grp: GroupVM[object] = GroupVMBuilder().name("g").services(h, d).children(_factory).build()
+        grp: GroupVM[ComponentVM] = (
+            GroupVMBuilder[ComponentVM]().name("g").services(h, d).children(_factory).build()
+        )
 
         with pytest.raises(RuntimeError, match="transient factory failure"):
             grp.construct()
@@ -604,7 +625,7 @@ class TestGroupVMLifecycle:
         grp.construct()
         grp.dispose()
         for c in children:
-            assert c.status == ConstructionStatus.DISPOSED  # type: ignore[union-attr]
+            assert c.status == ConstructionStatus.DISPOSED
         assert grp.status == ConstructionStatus.DISPOSED
 
     def test_dispose_continues_after_child_failure_and_reraises_first_error(self) -> None:
@@ -619,7 +640,7 @@ class TestGroupVMLifecycle:
             grp.dispose()
 
         assert throwing.status == ConstructionStatus.DISPOSED
-        assert sibling.status == ConstructionStatus.DISPOSED  # type: ignore[union-attr]
+        assert sibling.status == ConstructionStatus.DISPOSED
         assert grp.status == ConstructionStatus.DISPOSED
 
     def test_dispose_cascade_is_depth_first(self) -> None:
@@ -653,8 +674,8 @@ class TestGroupVMLifecycle:
         calls: list[int] = []
         h = _hub()
         d = _dispatcher()
-        grp: GroupVM[object] = (
-            GroupVMBuilder()
+        grp: GroupVM[ComponentVM] = (
+            GroupVMBuilder[ComponentVM]()
             .name("g")
             .services(h, d)
             .on_construct(lambda: calls.append(1))
@@ -668,8 +689,8 @@ class TestGroupVMLifecycle:
         calls: list[int] = []
         h = _hub()
         d = _dispatcher()
-        grp: GroupVM[object] = (
-            GroupVMBuilder()
+        grp: GroupVM[ComponentVM] = (
+            GroupVMBuilder[ComponentVM]()
             .name("g")
             .services(h, d)
             .on_destruct(lambda: calls.append(1))
@@ -688,7 +709,7 @@ class TestGroupVMLifecycle:
 
 class TestGroupVMBuilder:
     def test_setter_returns_new_instance(self) -> None:
-        b1 = GroupVMBuilder()
+        b1 = GroupVMBuilder[ComponentVM]()
         b2 = b1.name("x")
         assert b1 is not b2
         assert b1._name is None
@@ -698,12 +719,12 @@ class TestGroupVMBuilder:
         h = _hub()
         d = _dispatcher()
         with pytest.raises(BuilderValidationError) as exc_info:
-            GroupVMBuilder().services(h, d).build()
+            GroupVMBuilder[ComponentVM]().services(h, d).build()
         assert exc_info.value.missing_field == "name"
 
     def test_missing_hub_raises(self) -> None:
         with pytest.raises(BuilderValidationError) as exc_info:
-            GroupVMBuilder().name("g").build()
+            GroupVMBuilder[ComponentVM]().name("g").build()
         assert exc_info.value.missing_field == "hub"
 
     def test_missing_dispatcher_raises(self) -> None:
@@ -711,7 +732,7 @@ class TestGroupVMBuilder:
 
         h = _hub()
         with pytest.raises(BuilderValidationError) as exc_info:
-            dataclasses.replace(GroupVMBuilder(), _name="g", _hub=h).build()
+            dataclasses.replace(GroupVMBuilder[ComponentVM](), _name="g", _hub=h).build()
         assert exc_info.value.missing_field == "dispatcher"
 
     def test_missing_children_raises(self) -> None:
@@ -722,13 +743,13 @@ class TestGroupVMBuilder:
         h = _hub()
         d = _dispatcher()
         with pytest.raises(BuilderValidationError) as exc_info:
-            GroupVMBuilder().name("g").services(h, d).build()
+            GroupVMBuilder[ComponentVM]().name("g").services(h, d).build()
         assert exc_info.value.missing_field == "children"
 
     def test_repeated_build_distinct_groups(self) -> None:
         h = _hub()
         d = _dispatcher()
-        b = GroupVMBuilder().name("g").services(h, d).children(lambda: ())
+        b = GroupVMBuilder[ComponentVM]().name("g").services(h, d).children(lambda: ())
         g1 = b.build()
         g2 = b.build()
         assert g1 is not g2
@@ -737,8 +758,8 @@ class TestGroupVMBuilder:
     def test_defaults_applied(self) -> None:
         h = _hub()
         d = _dispatcher()
-        grp: GroupVM[object] = (
-            GroupVMBuilder().name("g").services(h, d).children(lambda: ()).build()
+        grp: GroupVM[ComponentVM] = (
+            GroupVMBuilder[ComponentVM]().name("g").services(h, d).children(lambda: ()).build()
         )
         assert grp.hint == ""
         assert grp.type == ViewModelType.GROUP
@@ -750,10 +771,50 @@ def test_on_construct_iterates_snapshot_when_child_mutates_group() -> None:
     d = _dispatcher()
     group, _ = _make_group(hub=h)
     b = _make_child("b", hub=h)
-    a = ComponentVMBuilder().name("a").services(h, d).on_construct(lambda: group.remove(a)).build()
+
+    def remove_a() -> None:
+        group.remove(a)
+
+    a = ComponentVMBuilder().name("a").services(h, d).on_construct(remove_a).build()
     group.add(a)
     group.add(b)
 
     group.construct()
 
-    assert b.status is ConstructionStatus.CONSTRUCTED  # type: ignore[attr-defined]
+    assert b.status is ConstructionStatus.CONSTRUCTED
+
+
+def test_population_publication_skips_a_child_that_left_the_group() -> None:
+    """A population child that is no longer a member publishes no add (spec/06 §4.3).
+
+    The composite skips such a child, so the group now does too. Only private
+    code can remove a population child before its add publishes: the
+    transaction refuses the public mutations.
+    """
+    hub = _hub()
+    first = _make_child("a", hub)
+    second = _make_child("b", hub)
+    group: GroupVM[ComponentVM] = (
+        GroupVMBuilder[ComponentVM]()
+        .name("grp")
+        .services(hub, _dispatcher())
+        .children(lambda: (first, second))
+        .build()
+    )
+    published: list[CollectionChangedEvent] = []
+
+    def on_changed(event: CollectionChangedEvent) -> None:
+        published.append(event)
+        if event.action == "add" and event.new_items[0] is first:
+            with group._membership_gate:
+                position = next(i for i, child in enumerate(group._children) if child is second)
+                del group._children[position]
+
+    group.on_collection_changed.subscribe(on_changed)
+
+    group.construct()
+
+    adds = [event for event in published if event.action == "add"]
+    assert len(adds) == 1
+    assert adds[0].new_items[0] is first
+    assert group.status is ConstructionStatus.CONSTRUCTED

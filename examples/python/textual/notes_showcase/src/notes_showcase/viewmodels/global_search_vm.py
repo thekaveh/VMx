@@ -5,14 +5,12 @@ from __future__ import annotations
 import dataclasses
 import threading
 
-from reactivex.abc import SchedulerBase
 from vmx import (
     AsyncRelayCommand,
     ComponentVM,
     MessageHub,
     MessageHubProto,
     RxDispatcher,
-    SearchableState,
     TokenPagedComposition,
 )
 from vmx.messages.protocols import Message
@@ -20,10 +18,8 @@ from vmx.services.dispatcher import Dispatcher
 
 from notes_showcase.models.note_repository import INoteRepository
 from notes_showcase.viewmodels.note_vm import NoteVM
-from notes_showcase.viewmodels.notes_view_vm import default_search_scheduler
 
 _DEFAULT_PAGE_SIZE = 5
-_DEFAULT_SEARCH_DEBOUNCE_S = 0.150
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -35,7 +31,7 @@ class _SearchCursor:
 
 
 class GlobalSearchVM(ComponentVM):
-    """Token-paged search that owns every result VM it creates."""
+    """Token-paged search. The pager releases each result VM it drops or holds at dispose."""
 
     def __init__(
         self,
@@ -46,24 +42,15 @@ class GlobalSearchVM(ComponentVM):
         dispatcher: Dispatcher,
         repository: INoteRepository,
         page_size: int = _DEFAULT_PAGE_SIZE,
-        search_debounce_seconds: float = _DEFAULT_SEARCH_DEBOUNCE_S,
-        search_scheduler: SchedulerBase | None = None,
     ) -> None:
         super().__init__(name=name, hint=hint, hub=hub, dispatcher=dispatcher)
         self._repo = repository
         self._page_size = page_size
-        self._search = SearchableState[str](
-            items=lambda: ["global-search"],
-            predicate=lambda _item, _term: True,
-            debounce_seconds=search_debounce_seconds,
-            scheduler=search_scheduler
-            or default_search_scheduler(dispatcher, search_debounce_seconds),
-        )
+        self._search_term = ""
         self._owned_results_lock = threading.Lock()
-        self._owned_results: dict[int, NoteVM] = {}
-        # The search term that fetched each owned result, by ``id``.
+        # The search term that fetched each result, by ``id``. The pager
+        # releases a result through ``_release_result``, which removes its entry.
         self._result_terms: dict[int, str] = {}
-        self._owned_results_disposed = False
         self._paged: TokenPagedComposition[NoteVM, _SearchCursor] = TokenPagedComposition(
             self._fetch_next,
             auto_construct_on_add=True,
@@ -72,6 +59,7 @@ class GlobalSearchVM(ComponentVM):
             pages_equal=lambda left, right: (
                 [self._result_key(n) for n in left] == [self._result_key(n) for n in right]
             ),
+            cleanup_item=self._release_result,
         )
         self._collection_sub = self._paged.on_collection_changed.subscribe(
             lambda _event: self._notify_results()
@@ -108,22 +96,21 @@ class GlobalSearchVM(ComponentVM):
 
     @property
     def search_term(self) -> str:
-        return self._search.search_term
+        return self._search_term
 
     @search_term.setter
     def search_term(self, value: str) -> None:
-        if self._search.search_term == value:
+        if self._search_term == value:
             return
-        self._search.search_term = value
+        self._search_term = value
         self._notify_property_changed("search_term")
 
     def can_search(self) -> bool:
-        return self._search.can_search()
+        return True
 
     def search(self) -> None:
         """Requests a refresh for the current term. A request made while a
         refresh runs is recorded and runs once that refresh settles."""
-        self._search.search()
         self._search_pending = True
         self._run_pending_search()
 
@@ -163,11 +150,12 @@ class GlobalSearchVM(ComponentVM):
         return (
             [
                 self._own_result(
-                    NoteVM.builder()
-                    .name(f"global-{note.id}")
-                    .services(self._hub, self._dispatcher)
-                    .model(note)
-                    .build(),
+                    NoteVM(
+                        name=f"global-{note.id}",
+                        hub=self._hub,
+                        dispatcher=self._dispatcher,
+                        model=note,
+                    ),
                     term,
                 )
                 for note in page
@@ -189,22 +177,15 @@ class GlobalSearchVM(ComponentVM):
 
     def _own_result(self, result: NoteVM, term: str) -> NoteVM:
         with self._owned_results_lock:
-            dispose_immediately = self._owned_results_disposed
-            if not dispose_immediately:
-                self._owned_results[id(result)] = result
-                self._result_terms[id(result)] = term
-        if dispose_immediately:
-            result.dispose()
+            self._result_terms[id(result)] = term
         return result
 
-    def _dispose_owned_results(self) -> None:
+    def _release_result(self, result: NoteVM) -> None:
+        # The pager calls this once for each result it displaces, does not
+        # commit, or holds at dispose (ADR-0301). The term entry goes first.
         with self._owned_results_lock:
-            self._owned_results_disposed = True
-            owned = list(self._owned_results.values())
-            self._owned_results.clear()
-            self._result_terms.clear()
-        for result in owned:
-            result.dispose()
+            self._result_terms.pop(id(result), None)
+        result.dispose()
 
     def _notify_results(self) -> None:
         self._notify_property_changed("results")
@@ -213,13 +194,12 @@ class GlobalSearchVM(ComponentVM):
         self._notify_property_changed("has_more")
 
     def dispose(self) -> None:
+        # kept in the hook: subscriptions release before the pager they read.
         self._collection_sub.dispose()
         self._property_sub.dispose()
         self._refresh_settled_sub.dispose()
-        self._dispose_owned_results()
         self._load_more_command.dispose()
         self._paged.dispose()
-        self._search.dispose()
         super().dispose()
 
     @staticmethod
@@ -235,8 +215,6 @@ class GlobalSearchVMBuilder:
     _dispatcher: Dispatcher | None = None
     _repo: INoteRepository | None = None
     _page_size: int = _DEFAULT_PAGE_SIZE
-    _search_debounce_seconds: float = _DEFAULT_SEARCH_DEBOUNCE_S
-    _search_scheduler: SchedulerBase | None = None
 
     def name(self, value: str) -> GlobalSearchVMBuilder:
         return dataclasses.replace(self, _name=value)
@@ -255,12 +233,6 @@ class GlobalSearchVMBuilder:
     def page_size(self, value: int) -> GlobalSearchVMBuilder:
         return dataclasses.replace(self, _page_size=value)
 
-    def search_debounce_seconds(self, value: float) -> GlobalSearchVMBuilder:
-        return dataclasses.replace(self, _search_debounce_seconds=value)
-
-    def search_scheduler(self, scheduler: SchedulerBase) -> GlobalSearchVMBuilder:
-        return dataclasses.replace(self, _search_scheduler=scheduler)
-
     def build(self) -> GlobalSearchVM:
         if self._name is None:
             raise ValueError("name is required")
@@ -275,6 +247,4 @@ class GlobalSearchVMBuilder:
             dispatcher=dispatcher,
             repository=self._repo,
             page_size=self._page_size,
-            search_debounce_seconds=self._search_debounce_seconds,
-            search_scheduler=self._search_scheduler,
         )

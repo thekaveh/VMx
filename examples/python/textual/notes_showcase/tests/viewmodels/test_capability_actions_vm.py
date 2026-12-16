@@ -46,22 +46,20 @@ def _build_notebook_vm() -> NotebookVM:
 
 
 def _build_note_vm() -> NoteVM:
-    return (
-        NoteVM.builder()
-        .name("note")
-        .model(
-            NoteModel(
-                id="n",
-                notebook_id="nb",
-                title="T",
-                tags=(),
-                body="b",
-                starred=False,
-                created_at=datetime(2026, 5, 29, tzinfo=timezone.utc),
-                updated_at=datetime(2026, 5, 29, tzinfo=timezone.utc),
-            )
-        )
-        .build()
+    return NoteVM(
+        name="note",
+        hub=MessageHub[Message](),
+        dispatcher=RxDispatcher(foreground=ImmediateScheduler(), background=ImmediateScheduler()),
+        model=NoteModel(
+            id="n",
+            notebook_id="nb",
+            title="T",
+            tags=(),
+            body="b",
+            starred=False,
+            created_at=datetime(2026, 5, 29, tzinfo=timezone.utc),
+            updated_at=datetime(2026, 5, 29, tzinfo=timezone.utc),
+        ),
     )
 
 
@@ -169,27 +167,24 @@ def _make_note_with_confirm(
     async def _confirm(_vm: NoteVM) -> bool:
         return confirm_result
 
-    builder = (
-        NoteVM.builder()
-        .name("note")
-        .model(
-            NoteModel(
-                id="n",
-                notebook_id="nb",
-                title="T",
-                tags=(),
-                body="b",
-                starred=False,
-                created_at=datetime(2026, 5, 29, tzinfo=timezone.utc),
-                updated_at=datetime(2026, 5, 29, tzinfo=timezone.utc),
-            )
-        )
-        .on_delete(lambda _vm: deleted.append(True))
-        .confirm_delete(_confirm)
+    note = NoteVM(
+        name="note",
+        hub=MessageHub[Message](),
+        dispatcher=RxDispatcher(foreground=ImmediateScheduler(), background=ImmediateScheduler()),
+        model=NoteModel(
+            id="n",
+            notebook_id="nb",
+            title="T",
+            tags=(),
+            body="b",
+            starred=False,
+            created_at=datetime(2026, 5, 29, tzinfo=timezone.utc),
+            updated_at=datetime(2026, 5, 29, tzinfo=timezone.utc),
+        ),
+        on_delete=lambda _vm: deleted.append(True),
+        confirm_delete=_confirm,
+        notification_hub=nh,
     )
-    if nh is not None:
-        builder = builder.notification_hub(nh)
-    note = builder.build()
     note.construct()
     return note, deleted
 

@@ -1,10 +1,11 @@
 //! Every awaited `AsyncResourceVm` load completes promptly, and every accepted
 //! value is cleaned exactly once, whatever ends the load (#356).
 
+use super::support::wait_until;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Barrier, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use vmx::{
     AsyncResourceRetention, AsyncResourceState, AsyncResourceStatus, AsyncResourceVm, VmxError,
     VmxResult,
@@ -24,14 +25,6 @@ fn join_within(handle: JoinHandle<VmxResult<()>>) -> thread::Result<VmxResult<()
     joined
         .recv_timeout(BOUND)
         .expect("the awaited handle completed within the bound")
-}
-
-fn wait_until(predicate: impl Fn() -> bool) {
-    let deadline = Instant::now() + BOUND;
-    while !predicate() {
-        assert!(Instant::now() < deadline, "condition did not settle");
-        thread::sleep(Duration::from_millis(1));
-    }
 }
 
 fn cleaned_values(cleaned: &Cleaned) -> Vec<i32> {
@@ -178,7 +171,7 @@ fn cancelling_the_load_command_wakes_its_worker_promptly() {
     join_within(load).unwrap().unwrap();
     assert_eq!(resource.state(), AsyncResourceState::Idle);
     loader.send(Ok(3)).unwrap();
-    wait_until(|| cleaned_values(&cleaned) == [3]);
+    wait_until(BOUND, || cleaned_values(&cleaned) == [3]);
     assert_eq!(resource.state(), AsyncResourceState::Idle);
 }
 
@@ -198,7 +191,7 @@ fn an_uncooperative_late_success_is_cleaned_once_and_not_committed() {
     let after_cancel = *notifications.lock().unwrap();
     loader.send(Ok(7)).unwrap();
 
-    wait_until(|| cleaned_values(&cleaned) == [7]);
+    wait_until(BOUND, || cleaned_values(&cleaned) == [7]);
     assert_eq!(resource.state(), AsyncResourceState::Idle);
     assert_eq!(*notifications.lock().unwrap(), after_cancel);
     resource.dispose().unwrap();
@@ -215,7 +208,7 @@ fn disposal_wakes_the_awaited_load_and_cleans_its_late_value_once() {
 
     join_within(load).unwrap().unwrap();
     loader.send(Ok(9)).unwrap();
-    wait_until(|| cleaned_values(&cleaned) == [9]);
+    wait_until(BOUND, || cleaned_values(&cleaned) == [9]);
     resource.dispose().unwrap();
     assert_eq!(cleaned_values(&cleaned), vec![9]);
 }
@@ -233,7 +226,7 @@ fn a_superseding_reload_wakes_the_previous_awaited_load() {
     older_loader.send(Ok(1)).unwrap();
     newer_loader.send(Ok(2)).unwrap();
     join_within(newer).unwrap().unwrap();
-    wait_until(|| cleaned_values(&cleaned) == [1]);
+    wait_until(BOUND, || cleaned_values(&cleaned) == [1]);
     assert_eq!(resource.state(), AsyncResourceState::Ready { value: 2 });
 }
 
@@ -265,7 +258,7 @@ fn cancellation_racing_completion_settles_each_value_once() {
 
         // Either the value committed, or the cancellation won and the late
         // value is cleaned by the loader worker.
-        wait_until(|| {
+        wait_until(BOUND, || {
             resource.state() == AsyncResourceState::Ready { value: round }
                 || cleaned_values(&cleaned) == [round]
         });

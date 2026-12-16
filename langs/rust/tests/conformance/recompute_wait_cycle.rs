@@ -7,9 +7,10 @@
 //!
 //! The threads are ordered by observed wait registrations, not by sleeps.
 
+use super::support::eventually;
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, ThreadId};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use vmx::{wait_registered_for_testing, DerivedProperty, Message, MessageHub};
 
 const BOUND: Duration = Duration::from_secs(5);
@@ -24,19 +25,6 @@ fn custom(name: &str) -> Message {
 
 fn is_named(message: &Message, expected: &str) -> bool {
     matches!(message, Message::Custom { name, .. } if name == expected)
-}
-
-/// Polls `condition` until it holds or the bound passes, and reports whether
-/// it held, so a handler or a transform never panics inside the library.
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + BOUND;
-    while !condition() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(1));
-    }
-    true
 }
 
 /// Which wait closes the cycle.
@@ -77,7 +65,7 @@ fn recompute_cycle(closing: Closing) -> (i32, Vec<i32>) {
             let mut in_order = a_in_transform.lock().unwrap().recv_timeout(BOUND).is_ok();
             if closing == Closing::GateWait {
                 let a = *thread_a.lock().unwrap();
-                in_order &= a.is_some_and(|a| eventually(|| wait_registered_for_testing(a)));
+                in_order &= a.is_some_and(|a| eventually(BOUND, || wait_registered_for_testing(a)));
             }
             *ordered.lock().unwrap() &= in_order;
             property.recompute(|value| value + 10);
@@ -110,7 +98,8 @@ fn recompute_cycle(closing: Closing) -> (i32, Vec<i32>) {
                 let _ = in_transform.send(());
                 if closing == Closing::HubSend {
                     let b = *thread_b.lock().unwrap();
-                    let in_order = b.is_some_and(|b| eventually(|| wait_registered_for_testing(b)));
+                    let in_order =
+                        b.is_some_and(|b| eventually(BOUND, || wait_registered_for_testing(b)));
                     *ordered.lock().unwrap() &= in_order;
                 }
                 hub.send(custom("from-transform"));

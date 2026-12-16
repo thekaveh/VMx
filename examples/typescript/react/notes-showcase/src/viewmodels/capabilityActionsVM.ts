@@ -4,13 +4,15 @@
  *
  * VMx-API adaptation: TypeScript's interfaces are structural, but the
  * capability registry (CAP-020) requires explicit `declareCapabilities`
- * markers — we use `hasCapability` instead of `instanceof` checks for
- * capability discovery. NoteVM (the only example-defined target of
+ * markers — we use `asCapability` instead of `instanceof` checks for
+ * capability discovery, so each capability arrives typed with no local shape
+ * or cast. NoteVM (the only example-defined target of
  * `IDeletable<NoteVM>` / `ISavable<NoteVM>`) is detected by `instanceof`
  * so we can wire the right argument.
  */
 import { BehaviorSubject, map } from "rxjs";
 import {
+  asCapability,
   AsyncRelayCommand,
   ComponentVMBase,
   DerivedProperty,
@@ -26,51 +28,6 @@ import { type ActionVM, makeActionVM } from "./actionVM.js";
 import { NoteVM } from "./noteVM.js";
 
 type FocusedGetter = () => object | null;
-
-interface SelectionShape {
-  canSelect(): boolean;
-  select(): void;
-}
-interface DeselectionShape {
-  canDeselect(): boolean;
-  deselect(): void;
-}
-interface ToggleSelectionShape {
-  canToggleSelection(): boolean;
-  toggleSelection(): void;
-}
-interface ExpandShape {
-  canExpand(): boolean;
-  expand(): void;
-}
-interface CollapseShape {
-  canCollapse(): boolean;
-  collapse(): void;
-}
-interface ToggleExpansionShape {
-  canToggleExpansion(): boolean;
-  toggleExpansion(): void;
-}
-interface ClosableShape {
-  canClose(): boolean;
-  close(): void;
-}
-interface ApprovableShape {
-  canApprove(): boolean;
-  approve(): void;
-}
-interface CancelableShape {
-  canCancel(): boolean;
-  cancel(): void;
-}
-interface NewCreatableShape {
-  canCreateNew(): boolean;
-  createNew(): void;
-}
-interface ReconstructShape {
-  canReconstruct(): boolean;
-  reconstruct(): void;
-}
 
 export class CapabilityActionsVM extends ComponentVMBase {
   readonly #focusedGetter: FocusedGetter;
@@ -102,17 +59,23 @@ export class CapabilityActionsVM extends ComponentVMBase {
     this.#focusSubject = new BehaviorSubject<object | null>(
       opts.focusedGetter(),
     );
-    this.#actionsDerived = new DerivedProperty<readonly ActionVM[]>(
-      this.#focusSubject.pipe(map((f) => CapabilityActionsVM.project(f))),
-      null,
-      null,
+    // Registered first, so it completes after the derived property is released.
+    this.own(() => this.#focusSubject.complete());
+    this.#actionsDerived = this.own(
+      new DerivedProperty<readonly ActionVM[]>(
+        this.#focusSubject.pipe(map((f) => CapabilityActionsVM.project(f))),
+        null,
+        null,
+      ),
     );
     const addNoteAction = opts.addNoteAction ?? ((): void => undefined);
     const canAddNote = opts.canAddNote ?? ((): boolean => true);
-    this.#addNoteCommand = AsyncRelayCommand.builder()
-      .predicate(canAddNote)
-      .task(async () => { await addNoteAction(); })
-      .build();
+    this.#addNoteCommand = this.own(
+      AsyncRelayCommand.builder()
+        .predicate(canAddNote)
+        .task(async () => { await addNoteAction(); })
+        .build(),
+    );
   }
 
   get type(): ViewModelType {
@@ -156,122 +119,122 @@ export class CapabilityActionsVM extends ComponentVMBase {
     if (focused === null) return [];
     const out: ActionVM[] = [];
 
-    if (hasCapability(focused, "ISelectable")) {
-      const f = focused as SelectionShape;
+    const selectable = asCapability(focused, "ISelectable");
+    if (selectable !== undefined) {
       out.push(
         makeActionVM(
           "Select",
           RelayCommand.builder()
-            .predicate(() => f.canSelect())
-            .task(() => f.select())
+            .predicate(() => selectable.canSelect())
+            .task(() => selectable.select())
             .build(),
         ),
       );
     }
-    if (hasCapability(focused, "IDeselectable")) {
-      const f = focused as DeselectionShape;
+    const deselectable = asCapability(focused, "IDeselectable");
+    if (deselectable !== undefined) {
       out.push(
         makeActionVM(
           "Deselect",
           RelayCommand.builder()
-            .predicate(() => f.canDeselect())
-            .task(() => f.deselect())
+            .predicate(() => deselectable.canDeselect())
+            .task(() => deselectable.deselect())
             .build(),
         ),
       );
     }
-    if (hasCapability(focused, "ISelectionTogglable")) {
-      const f = focused as ToggleSelectionShape;
+    const selectionTogglable = asCapability(focused, "ISelectionTogglable");
+    if (selectionTogglable !== undefined) {
       out.push(
         makeActionVM(
           "Toggle Selection",
           RelayCommand.builder()
-            .predicate(() => f.canToggleSelection())
-            .task(() => f.toggleSelection())
+            .predicate(() => selectionTogglable.canToggleSelection())
+            .task(() => selectionTogglable.toggleSelection())
             .build(),
         ),
       );
     }
-    if (hasCapability(focused, "IExpandable")) {
-      const f = focused as ExpandShape;
+    const expandable = asCapability(focused, "IExpandable");
+    if (expandable !== undefined) {
       out.push(
         makeActionVM(
           "Expand",
           RelayCommand.builder()
-            .predicate(() => f.canExpand())
-            .task(() => f.expand())
+            .predicate(() => expandable.canExpand())
+            .task(() => expandable.expand())
             .build(),
         ),
       );
     }
-    if (hasCapability(focused, "ICollapsible")) {
-      const f = focused as CollapseShape;
+    const collapsible = asCapability(focused, "ICollapsible");
+    if (collapsible !== undefined) {
       out.push(
         makeActionVM(
           "Collapse",
           RelayCommand.builder()
-            .predicate(() => f.canCollapse())
-            .task(() => f.collapse())
+            .predicate(() => collapsible.canCollapse())
+            .task(() => collapsible.collapse())
             .build(),
         ),
       );
     }
-    if (hasCapability(focused, "IExpansionTogglable")) {
-      const f = focused as ToggleExpansionShape;
+    const expansionTogglable = asCapability(focused, "IExpansionTogglable");
+    if (expansionTogglable !== undefined) {
       out.push(
         makeActionVM(
           "Toggle Expansion",
           RelayCommand.builder()
-            .predicate(() => f.canToggleExpansion())
-            .task(() => f.toggleExpansion())
+            .predicate(() => expansionTogglable.canToggleExpansion())
+            .task(() => expansionTogglable.toggleExpansion())
             .build(),
         ),
       );
     }
-    if (hasCapability(focused, "IClosable")) {
-      const f = focused as ClosableShape;
+    const closable = asCapability(focused, "IClosable");
+    if (closable !== undefined) {
       out.push(
         makeActionVM(
           "Close",
           RelayCommand.builder()
-            .predicate(() => f.canClose())
-            .task(() => f.close())
+            .predicate(() => closable.canClose())
+            .task(() => closable.close())
             .build(),
         ),
       );
     }
-    if (hasCapability(focused, "IApprovable")) {
-      const f = focused as ApprovableShape;
+    const approvable = asCapability(focused, "IApprovable");
+    if (approvable !== undefined) {
       out.push(
         makeActionVM(
           "Approve",
           RelayCommand.builder()
-            .predicate(() => f.canApprove())
-            .task(() => f.approve())
+            .predicate(() => approvable.canApprove())
+            .task(() => approvable.approve())
             .build(),
         ),
       );
     }
-    if (hasCapability(focused, "ICancelable")) {
-      const f = focused as CancelableShape;
+    const cancelable = asCapability(focused, "ICancelable");
+    if (cancelable !== undefined) {
       out.push(
         makeActionVM(
           "Cancel",
           RelayCommand.builder()
-            .predicate(() => f.canCancel())
-            .task(() => f.cancel())
+            .predicate(() => cancelable.canCancel())
+            .task(() => cancelable.cancel())
             .build(),
         ),
       );
     }
-    if (hasCapability(focused, "INewCreatable")) {
-      const f = focused as NewCreatableShape;
+    const creatable = asCapability(focused, "INewCreatable");
+    if (creatable !== undefined) {
       out.push(
         makeActionVM(
           "New",
           RelayCommand.builder()
-            .predicate(() => f.canCreateNew())
-            .task(() => f.createNew())
+            .predicate(() => creatable.canCreateNew())
+            .task(() => creatable.createNew())
             .build(),
         ),
       );
@@ -293,14 +256,14 @@ export class CapabilityActionsVM extends ComponentVMBase {
         out.push(makeActionVM("Delete", note.deleteCommand));
       }
     }
-    if (hasCapability(focused, "IReconstructable")) {
-      const f = focused as ReconstructShape;
+    const reconstructable = asCapability(focused, "IReconstructable");
+    if (reconstructable !== undefined) {
       out.push(
         makeActionVM(
           "Reconstruct",
           RelayCommand.builder()
-            .predicate(() => f.canReconstruct())
-            .task(() => f.reconstruct())
+            .predicate(() => reconstructable.canReconstruct())
+            .task(() => reconstructable.reconstruct())
             .build(),
         ),
       );
@@ -308,12 +271,6 @@ export class CapabilityActionsVM extends ComponentVMBase {
     return out;
   }
 
-  protected override _onDispose(): void {
-    this.#actionsDerived.dispose();
-    this.#addNoteCommand.dispose();
-    this.#focusSubject.complete();
-    super._onDispose();
-  }
 
   static builder(): CapabilityActionsVMBuilder {
     return new CapabilityActionsVMBuilder();

@@ -3,8 +3,9 @@
 //! it records the intent, and the transaction owner disposes the container
 //! when its transaction ends (ADR-0153, ADR-0167, #1058).
 
+use super::support::join_by;
 use std::sync::{Arc, Barrier};
-use std::thread::{self, JoinHandle};
+use std::thread;
 use std::time::{Duration, Instant};
 use vmx::{
     AggregateVm1, ComponentVm, CompositeVm, ConstructionStatus, GroupVm, Message, MessageHub,
@@ -74,19 +75,9 @@ fn disposals(recorder: &MessageRecorder, name: &str) -> usize {
         .iter()
         .filter(|message| {
             matches!(message, Message::ConstructionStatusChanged(changed)
-                if changed.sender_name == name && changed.status == ConstructionStatus::Disposed)
+                if &*changed.sender_name == name && changed.status == ConstructionStatus::Disposed)
         })
         .count()
-}
-
-/// Joins `handle`, failing instead of hanging when it does not return by
-/// `deadline`.
-fn join_by<T>(handle: JoinHandle<T>, deadline: Instant, what: &str) -> T {
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not return: deadlock");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap()
 }
 
 /// Each thread holds one container's transaction (its child's construct hook

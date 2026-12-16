@@ -18,7 +18,8 @@ struct LifecycleTransitionTable {
 
     private init() {
         guard
-            let url = Bundle.module.url(forResource: "lifecycle-transitions", withExtension: "json"),
+            let url = Bundle.module.url(
+                forResource: "lifecycle-transitions", withExtension: "json"),
             let data = try? Data(contentsOf: url),
             let fixture = try? JSONDecoder().decode(Fixture.self, from: data)
         else {

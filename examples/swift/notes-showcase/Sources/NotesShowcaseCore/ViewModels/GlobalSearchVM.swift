@@ -4,21 +4,12 @@ import VMx
 
 private final class GlobalSearchResultOwner: @unchecked Sendable {
     private let lock = NSLock()
-    private var results: [ObjectIdentifier: NoteVM] = [:]
-    /// The search term that fetched each owned result.
+    /// The search term that fetched each result the pager holds. The pager's
+    /// cleanup callback forgets a result's term when it releases the result.
     private var terms: [ObjectIdentifier: String] = [:]
-    private var disposed = false
 
     func track(_ result: NoteVM, term: String) -> NoteVM {
-        let disposeImmediately = lock.withLock { () -> Bool in
-            guard !disposed else { return true }
-            results[ObjectIdentifier(result)] = result
-            terms[ObjectIdentifier(result)] = term
-            return false
-        }
-        if disposeImmediately {
-            result.dispose()
-        }
+        lock.withLock { terms[ObjectIdentifier(result)] = term }
         return result
     }
 
@@ -26,18 +17,9 @@ private final class GlobalSearchResultOwner: @unchecked Sendable {
         lock.withLock { terms[ObjectIdentifier(result)] }
     }
 
-    func disposeAll() {
-        let owned = lock.withLock { () -> [NoteVM] in
-            disposed = true
-            defer {
-                results.removeAll()
-                terms.removeAll()
-            }
-            return Array(results.values)
-        }
-        for result in owned {
-            result.dispose()
-        }
+    /// Forgets the term of a result that the pager releases.
+    func forget(_ result: NoteVM) {
+        lock.withLock { terms[ObjectIdentifier(result)] = nil }
     }
 }
 
@@ -104,6 +86,19 @@ private final class SearchRequests: @unchecked Sendable {
     }
 }
 
+/// The search term. The UI thread sets it, and the first-page fetch reads it on a
+/// cooperative-pool thread, so the lock guards it. A fetch closure captures this
+/// box, because it runs during `init` and cannot capture `self` yet.
+private final class SearchTermBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var term = ""
+
+    var value: String {
+        get { lock.withLock { term } }
+        set { lock.withLock { term = newValue } }
+    }
+}
+
 /// The cursor for the next page. It keeps the term of the loaded pages.
 private struct SearchCursor: Sendable {
     let term: String
@@ -114,11 +109,11 @@ private struct SearchCursor: Sendable {
 public final class GlobalSearchVM: ComponentVMBase {
     private let repo: any NoteRepository
     private let pageSize: Int
-    private let search: SearchableState<String>
+    /// The search term that the first-page fetch reads.
+    private let termBox: SearchTermBox
     private let paged: TokenPagedComposition<NoteVM, SearchCursor>
     private let resultOwner: GlobalSearchResultOwner
     private let searchRequests = SearchRequests()
-    private var cancellables: Set<AnyCancellable> = []
     /// Guards `searchPending` and `searchDisposed`. `searchNow()` runs on the
     /// UI thread, and the refresh command settles on a cooperative-pool thread.
     private let pendingSearchLock = NSLock()
@@ -132,16 +127,12 @@ public final class GlobalSearchVM: ComponentVMBase {
         hub: MessageHubProtocol,
         dispatcher: Dispatcher,
         repository: any NoteRepository,
-        pageSize: Int,
-        searchDebounce: DispatchQueue.SchedulerTimeType.Stride
+        pageSize: Int
     ) {
         self.repo = repository
         self.pageSize = pageSize
-        self.search = SearchableState<String>(
-            items: { ["global-search"] },
-            predicate: { _, _ in true },
-            debounce: searchDebounce
-        )
+        self.termBox = SearchTermBox()
+        let termBox = self.termBox
         let resultOwner = GlobalSearchResultOwner()
         self.resultOwner = resultOwner
         let searchRequests = self.searchRequests
@@ -149,10 +140,10 @@ public final class GlobalSearchVM: ComponentVMBase {
         let hubRef = hub
         let dispatcherRef = dispatcher
         let paged = TokenPagedComposition<NoteVM, SearchCursor>(
-            fetchNext: { [search] cursor in
+            fetchNext: { [termBox] cursor in
                 // The first page uses the current term. A later page uses the term in
                 // the cursor, so "Load more" continues the term of the loaded pages.
-                let term = cursor?.term ?? search.searchTerm
+                let term = cursor?.term ?? termBox.value
                 let fetch = cursor == nil ? searchRequests.recordFirstPageFetch() : nil
                 let page: (items: [NoteModel], nextToken: String?)
                 do {
@@ -170,13 +161,14 @@ public final class GlobalSearchVM: ComponentVMBase {
                         fetch: fetch, term: term, ids: page.items.map(\.id)
                     )
                 }
-                let items = try page.items.map { model in
+                let items = page.items.map { model in
                     resultOwner.track(
-                        try NoteVM.builder()
-                            .name("global-\(model.id)")
-                            .services(hub: hubRef, dispatcher: dispatcherRef)
-                            .model(model)
-                            .build(),
+                        NoteVM(
+                            name: "global-\(model.id)",
+                            model: model,
+                            hub: hubRef,
+                            dispatcher: dispatcherRef
+                        ),
                         term: term
                     )
                 }
@@ -191,6 +183,12 @@ public final class GlobalSearchVM: ComponentVMBase {
                         pair.0.model.id == pair.1.model.id
                             && resultOwner.term(of: pair.0) == resultOwner.term(of: pair.1)
                     }
+            },
+            // The pager releases each result it displaces, drops uncommitted or holds
+            // at disposal, once (ADR-0301). The callback forgets the term and disposes it.
+            cleanupItem: { result in
+                resultOwner.forget(result)
+                result.dispose()
             }
         )
         self.paged = paged
@@ -227,36 +225,39 @@ public final class GlobalSearchVM: ComponentVMBase {
             self?.dispatcher.scheduleForeground { [weak self] in self?.searchAgainIfDiscarded() }
         }
 
-        paged.collectionChanged
-            .sink { [weak self] _ in self?.notifyResults() }
-            .store(in: &cancellables)
+        own(
+            paged.collectionChanged
+                .sink { [weak self] _ in self?.notifyResults() })
         // Re-run a search refused during a fetch once the refresh command is
         // idle again. The command reports that through `canExecuteChanged`.
         // The sink also checks for a refresh that a load discarded.
-        paged.refreshCommand.canExecuteChanged
-            .sink { [weak self] in
-                self?.runPendingSearch()
-                self?.searchRequests.rerun()
-            }
-            .store(in: &cancellables)
-        paged.propertyChanged
-            .sink { [weak self] name in
-                if name == "hasMore" { self?.notifyHasMore() }
-            }
-            .store(in: &cancellables)
+        own(
+            paged.refreshCommand.canExecuteChanged
+                .sink { [weak self] in
+                    self?.runPendingSearch()
+                    self?.searchRequests.rerun()
+                })
+        own(
+            paged.propertyChanged
+                .sink { [weak self] name in
+                    if name == "hasMore" { self?.notifyHasMore() }
+                })
+        own { [paged = self.paged] in paged.dispose() }
+        own { [loadMoreCommand = self.loadMoreCommand] in loadMoreCommand.dispose() }
     }
 
     public var searchTerm: String {
-        get { search.searchTerm }
+        get { termBox.value }
         set {
-            guard search.searchTerm != newValue else { return }
-            search.searchTerm = newValue
+            guard termBox.value != newValue else { return }
+            termBox.value = newValue
             _notifyPropertyChanged("searchTerm")
         }
     }
 
+    /// Always true: a search can run for any term, including an empty one.
     public func canSearch() -> Bool {
-        search.canSearch()
+        true
     }
 
     /// Refreshes the results for the current term.
@@ -267,7 +268,6 @@ public final class GlobalSearchVM: ComponentVMBase {
     /// term when it starts, so the latest term always wins. Several calls
     /// made during one fetch cause one more fetch.
     public func searchNow() {
-        search.search()
         pendingSearchLock.withLock { searchPending = true }
         runPendingSearch()
     }
@@ -281,9 +281,11 @@ public final class GlobalSearchVM: ComponentVMBase {
         guard !refreshCommand.isExecuting, !paged.loadMoreCommand.isExecuting else { return }
         guard searchRequests.takeOverlap() else { return }
         guard !searchRequests.lastFirstPageFetchFailed,
-              let firstPage = searchRequests.latestFirstPage else { return }
+            let firstPage = searchRequests.latestFirstPage
+        else { return }
         let shown = paged.items
-        let startsWithFirstPage = shown.count >= firstPage.ids.count
+        let startsWithFirstPage =
+            shown.count >= firstPage.ids.count
             && zip(shown, firstPage.ids).allSatisfy { result, id in
                 result.model.id == id && resultOwner.term(of: result) == firstPage.term
             }
@@ -331,11 +333,6 @@ public final class GlobalSearchVM: ComponentVMBase {
             searchDisposed = true
             searchPending = false
         }
-        cancellables.removeAll()
-        resultOwner.disposeAll()
-        loadMoreCommand.dispose()
-        paged.dispose()
-        search.dispose()
         super._onDispose()
     }
 
@@ -350,38 +347,48 @@ public final class GlobalSearchVM: ComponentVMBase {
         private var _dispatcher: Dispatcher?
         private var _repo: (any NoteRepository)?
         private var _pageSize = 5
-        private var _searchDebounce: DispatchQueue.SchedulerTimeType.Stride = .milliseconds(150)
 
         fileprivate init() {}
 
         public func name(_ value: String) -> GlobalSearchVMBuilder {
-            var c = self; c._name = value; return c
+            var c = self
+            c._name = value
+            return c
         }
 
         public func hint(_ value: String) -> GlobalSearchVMBuilder {
-            var c = self; c._hint = value; return c
+            var c = self
+            c._hint = value
+            return c
         }
 
-        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher) -> GlobalSearchVMBuilder {
-            var c = self; c._hub = hub; c._dispatcher = dispatcher; return c
+        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher)
+            -> GlobalSearchVMBuilder
+        {
+            var c = self
+            c._hub = hub
+            c._dispatcher = dispatcher
+            return c
         }
 
         public func repository(_ value: any NoteRepository) -> GlobalSearchVMBuilder {
-            var c = self; c._repo = value; return c
+            var c = self
+            c._repo = value
+            return c
         }
 
         public func pageSize(_ value: Int) -> GlobalSearchVMBuilder {
-            var c = self; c._pageSize = value; return c
-        }
-
-        public func searchDebounce(_ value: DispatchQueue.SchedulerTimeType.Stride) -> GlobalSearchVMBuilder {
-            var c = self; c._searchDebounce = value; return c
+            var c = self
+            c._pageSize = value
+            return c
         }
 
         public func build() throws -> GlobalSearchVM {
             guard let name = _name else { throw BuilderValidationError(missingField: "name") }
             guard let hub = _hub else { throw BuilderValidationError(missingField: "hub") }
-            guard let dispatcher = _dispatcher else { throw BuilderValidationError(missingField: "dispatcher") }
+            guard let dispatcher = _dispatcher else {
+                throw BuilderValidationError(missingField: "dispatcher")
+            }
             guard let repo = _repo else { throw BuilderValidationError(missingField: "repository") }
             return GlobalSearchVM(
                 name: name,
@@ -389,8 +396,7 @@ public final class GlobalSearchVM: ComponentVMBase {
                 hub: hub,
                 dispatcher: dispatcher,
                 repository: repo,
-                pageSize: _pageSize,
-                searchDebounce: _searchDebounce
+                pageSize: _pageSize
             )
         }
     }

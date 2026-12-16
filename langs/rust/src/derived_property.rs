@@ -6,7 +6,7 @@ use super::{
     lock, Arc, AtomicUsize, Condvar, Message, MessageHub, Mutex, Ordering, PropertyChangedMessage,
     ThreadId, ValueStream, ValueSubscription, VmxError, VmxResult,
 };
-use crate::runtime::wait_for_owner;
+use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 
 #[derive(Default)]
@@ -461,8 +461,8 @@ impl<T: Clone + PartialEq + Send + 'static> DerivedProperty<T> {
         self.value_changed
             .send(Message::PropertyChanged(PropertyChangedMessage {
                 sender_id: 0,
-                sender_name: "DerivedProperty".to_string(),
-                property_name: "value".to_string(),
+                sender_name: "DerivedProperty".into(),
+                property_name: "value".into(),
             }));
     }
 

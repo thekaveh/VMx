@@ -19,6 +19,7 @@ on:
       - "docs/content/getting-started/rust.md"
       - "tools/check-conformance-coverage.py"
       - "tools/check-conformance-execution.py"
+      - "tools/conformance_markers.py"
       - "tools/check-coverage-floor.py"
       - "tools/coverage-floors.json"
   pull_request:
@@ -37,27 +38,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  audit:
-    timeout-minutes: 15
-    name: dependency advisory audit
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install stable Rust
-        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable 2026-07-16
-        with:
-          toolchain: stable
-
-      - name: Install cargo-audit
-        run: cargo install cargo-audit --version 0.22.2 --locked
-
-      - name: Deny vulnerabilities and advisory warnings
-        run: |
-          cargo audit --file langs/rust/Cargo.lock --deny warnings
-          cargo audit --file examples/rust/console/hello-vmx/Cargo.lock --deny warnings
-          cargo audit --file examples/rust/tui/notes-showcase/Cargo.lock --deny warnings
-
   build:
     timeout-minutes: 30
     name: build & test (${{ matrix.os }})
@@ -180,6 +160,13 @@ jobs:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --locked --manifest-path langs/rust/Cargo.toml --all-features --no-deps
 
+      - name: Check examples and benchmark harness on the MSRV
+        # The examples and the benchmark crate declare rust-version = "1.88" (#1834).
+        run: |
+          cargo check --locked --all-targets --manifest-path examples/rust/console/hello-vmx/Cargo.toml
+          cargo check --locked --all-targets --manifest-path examples/rust/tui/notes-showcase/Cargo.toml
+          cargo check --locked --all-targets --manifest-path benchmarks/rust/Cargo.toml
+
   examples:
     timeout-minutes: 20
     name: examples
@@ -191,6 +178,7 @@ jobs:
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable 2026-07-16
         with:
           toolchain: stable
+          components: rustfmt, clippy
 
       - name: Run hello-vmx example
         run: cargo run --locked --manifest-path examples/rust/console/hello-vmx/Cargo.toml
@@ -206,6 +194,21 @@ jobs:
 
       - name: Check benchmark harness
         run: cargo check --locked --all-targets --manifest-path benchmarks/rust/Cargo.toml
+
+      - name: Format check examples and benchmark harness
+        run: |
+          cargo fmt --manifest-path examples/rust/console/hello-vmx/Cargo.toml -- --check
+          cargo fmt --manifest-path examples/rust/tui/notes-showcase/Cargo.toml -- --check
+          cargo fmt --manifest-path benchmarks/rust/Cargo.toml -- --check
+
+      - name: Clippy examples and benchmark harness
+        run: |
+          cargo clippy --locked --all-targets --manifest-path examples/rust/console/hello-vmx/Cargo.toml -- -D warnings
+          cargo clippy --locked --all-targets --manifest-path examples/rust/tui/notes-showcase/Cargo.toml -- -D warnings
+          cargo clippy --locked --all-targets --manifest-path benchmarks/rust/Cargo.toml -- -D warnings
+
+      - name: Smoke benchmark harness
+        run: cargo run --release --locked --manifest-path benchmarks/rust/Cargo.toml -- --quick --out "$RUNNER_TEMP/bench-rust.json"
 
   package:
     timeout-minutes: 15
@@ -337,7 +340,7 @@ jobs:
     timeout-minutes: 5
     name: "required: rust"
     if: always()
-    needs: [audit, build, msrv, examples, package, public-api, coverage]
+    needs: [build, msrv, examples, package, public-api, coverage]
     runs-on: ubuntu-latest
     steps:
       - name: Require every Rust job

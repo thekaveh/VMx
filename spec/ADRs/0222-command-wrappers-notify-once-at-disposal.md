@@ -1,6 +1,6 @@
 # ADR 0222 — Command wrappers notify `CanExecuteChanged` once at disposal
 
-- **Status:** Accepted
+- **Status:** Accepted (relay clause amended by ADR-0311)
 - **Date:** 2026-11-09
 - **Spec version:** 3.30.0 (chapter 04 §8.4, §11 and `CMDD-019`)
 - **Extends:** [ADR-0134](0134-disposed-command-wrappers-are-inert.md) Decision

@@ -93,7 +93,7 @@ examples/typescript/react/notes-showcase/
 | #   | Feature                                                  | Where                                                                                                                                                                                                                                                           |
 | --- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | Notebook tree projection                                 | `viewmodels/notebooksRootVM.ts`, `viewmodels/notebookVM.ts` (`HierarchicalVM` nodes under a hidden root; a `TreeSelection` holds `current`)                                                                         |
-| 2   | App-owned `current` selection (models `CompositeVM.Current`, ch. 6) | `viewmodels/notesViewVM.ts` (app-owned `current` slot)                                                                                                                                                                                                          |
+| 2   | `CompositeVM.Current` selection (ch. 6) — notes selection | `viewmodels/notesViewVM.ts` (`current` reads and writes the `#inner` `CompositeVM<NoteVM>`; visible notes come from a `FilteredCompositeVM<NoteVM>` `#view`)                                                                                                                                                                                                          |
 | 3   | `ComponentVMOf<M>` modeled                               | `viewmodels/noteVM.ts`, `viewmodels/notebookVM.ts`                                                                                                                                                                                                              |
 | 4   | `FormVM` snapshot / revert / validation                  | `viewmodels/noteFormVM.ts` (owns a strict `FormVM<NoteModel>`)                                                                                                                                                                                                  |
 | 5   | `DerivedProperty`                                        | `viewmodels/statusBarVM.ts`, `capabilityActionsVM.actions`                                                                                                                                                                                                      |
@@ -129,7 +129,9 @@ orphans an earlier one.
 `Mod` is `Cmd` or `Ctrl` on every platform. The new-note and new-notebook keys
 use `Alt`, because Chromium reserves `Ctrl+N` and `Ctrl+Shift+N` on Windows and
 Linux. They match the physical `N` key, so Option on macOS does not change
-them. `Layout.tsx` calls `useHotkeys` (`src/views/hooks/useHotkeys.ts`) with the
+them. On Windows, AltGr reports Ctrl and Alt together. A press with AltGr active
+types its character and runs no shortcut, so use the left Ctrl and Alt keys for
+these bindings. `Layout.tsx` calls `useHotkeys` (`src/views/hooks/useHotkeys.ts`) with the
 bindings. Each entry calls a VM command's `execute()` only when its `canExecute`
 predicate is truthy, so the bindings keep the Pure-VM contract.
 

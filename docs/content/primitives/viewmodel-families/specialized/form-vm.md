@@ -29,8 +29,8 @@ Important members:
 - `Model` plus `SetModel(...)`
 - `Snapshot`
 - `IsDirty`
-- `Errors`, `IsValid`, `FieldError(...)`
-- `ApproveCommand`, `ApproveAsync()`, `ApproveErrors`
+- `Errors`, `IsValid`, `IsApproving`, `FieldError(...)`
+- `ApproveCommand`, `ApproveAsync()`, `TryApproveAsync()`, `ApproveErrors`
 - `DenyCommand`
 - optional builder `resetOnApproved` / `ResetOnApproved` /
   `reset_on_approved`
@@ -95,6 +95,10 @@ other threads do not wait for these callbacks:
   update runs again against the new state.
 - A `Dispose()` from another thread returns at once. The preparing update
   commits nothing, and the teardown runs when that update returns.
+
+**Switching records.** To bind the form to another record, call `reset(record)`
+instead of rebuilding the form. A save in flight still reports `OnApproved` for
+the record it saved.
 
 If a validator itself disposes the form or makes another edit, the interrupted
 update commits nothing and the newest edit stands.
@@ -188,6 +192,16 @@ or the code awaiting `ApproveAsync`, sees an idle form and can approve again.
 To save again after the current save, await it (or react to `OnApproved`) and
 then approve; do not rely on a second call made during the save.
 
+`IsApproving` is true from admission until the approval settles, and false after
+disposal. Bind it to a busy indicator on the save button: `ApproveCommand`
+announces each change through `CanExecuteChanged`, at admission and at
+settlement. `TryApproveAsync()` runs the same approval as `ApproveAsync()`, but
+resolves `true` only when this call's save committed. Use it when the caller
+must know that its call saved, for example before it shows "Saved". It resolves
+`false` when the call was refused, released before its persister started,
+superseded by a reset, or suppressed by disposal. Its failures throw, as
+`ApproveAsync()` does.
+
 ## 6.2.9.2.4. Cross-Language Surface
 
 | Concept                  | C#                          | Python                       | TypeScript                  | Swift                     | Rust                      |
@@ -198,6 +212,9 @@ then approve; do not rely on a second call made during the save.
 | Awaitable/direct approve | `ApproveAsync()`            | `approve_async()`            | `approveAsync()`            | `approveAsync()`          | `approve()`               |
 | Reset builder            | `ResetOnApproved`           | `reset_on_approved`          | `resetOnApproved`           | `resetOnApproved`         | `reset_on_approved`       |
 | Approval subscription    | `OnApproved.Subscribe(...)` | `on_approved.subscribe(...)` | `onApproved.subscribe(...)` | `onApproved.sink { ... }` | `subscribe_approved(...)` |
+| Error map                | `Errors`                    | `errors`                     | `errors`                    | `errors`                  | `error_map()`             |
+| Errors changed           | `ErrorsChanged`             | `errors_changed`             | `errorsChanged`             | `errorsChanged`           | `error_map_changes()`     |
+| Approve errors           | `ApproveErrors`             | `approve_errors`             | `approveErrors`             | `approveErrors`           | `approve_error_stream()`  |
 
 Each approval subscription detaches on its own: dispose the C# `IDisposable`,
 Python disposable, or TypeScript `Subscription`, cancel the Swift

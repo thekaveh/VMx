@@ -414,3 +414,59 @@ def test_csharp_global_using_of_messages_is_flagged(tmp_path: Path) -> None:
     violations = cli.check_flavor("csharp", cfg, tmp_path)
     assert len(violations) == 1
     assert "global using of NotesShowcase.Messages" in violations[0]
+
+
+_CSHARP_ROOT_APP = """\
+    namespace NotesShowcase;
+    public class App { }
+    """
+
+
+def test_csharp_viewmodel_naming_a_root_namespace_type_is_flagged(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    base = tmp_path / cfg["root"]
+    _write(base / "App.axaml.cs", _CSHARP_ROOT_APP)
+    _write(
+        base / "ViewModels" / "Vm.cs",
+        """\
+        namespace NotesShowcase.ViewModels;
+        public class Vm { public object Owner => App.Current; }
+        """,
+    )
+    violations = cli.check_flavor("csharp", cfg, tmp_path)
+    assert any("Vm.cs:2: forbidden import of a module outside every layer" in v for v in violations)
+
+
+def test_csharp_root_namespace_type_in_block_namespace_is_found(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    base = tmp_path / cfg["root"]
+    _write(
+        base / "Program.cs", "namespace NotesShowcase\n{\n    public static class Program { }\n}\n"
+    )
+    _write(base / "Models" / "Note.cs", "public class Note { string N => nameof(Program); }\n")
+    violations = cli.check_flavor("csharp", cfg, tmp_path)
+    assert any("outside every layer from Models" in v for v in violations)
+
+
+def test_csharp_views_may_name_a_root_namespace_type(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    base = tmp_path / cfg["root"]
+    _write(base / "App.axaml.cs", _CSHARP_ROOT_APP)
+    _write(
+        base / "Views" / "MainWindow.cs", "public class MainWindow { object A => App.Current; }\n"
+    )
+    assert cli.check_flavor("csharp", cfg, tmp_path) == []
+
+
+def test_csharp_root_namespace_type_in_member_access_or_comment_passes(tmp_path: Path) -> None:
+    cfg = cli.FLAVORS["csharp"]
+    base = tmp_path / cfg["root"]
+    _write(base / "App.axaml.cs", _CSHARP_ROOT_APP)
+    _write(
+        base / "ViewModels" / "Vm.cs",
+        """\
+        /// <see cref="App"/> sets the DataContext.
+        public class Vm { object Read(Settings s) => s.App; string Name => "App"; }
+        """,
+    )
+    assert cli.check_flavor("csharp", cfg, tmp_path) == []

@@ -16,7 +16,7 @@ let package = Package(
         .watchOS(.v9),
     ],
     products: [
-        .library(name: "VMx", targets: ["VMx"]),
+        .library(name: "VMx", targets: ["VMx"])
     ],
     targets: [
         // Shared conformance fixtures live in the library bundle. The tests load

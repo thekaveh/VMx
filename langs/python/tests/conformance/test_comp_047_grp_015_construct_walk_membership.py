@@ -17,6 +17,7 @@ import pytest
 from reactivex.scheduler import ImmediateScheduler
 
 from tests.liveness import HANG_GUARD, join_thread, wait_event
+from tests.schedulers import QueueScheduler
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder
@@ -28,35 +29,23 @@ from vmx.services.message_hub import MessageHub
 S = ConstructionStatus
 
 
-class _Queue:
-    """Queues background work so the test decides when each item runs."""
+class _HookFailureQueue(QueueScheduler):
+    """Queues background work; a failing child hook re-raises here."""
 
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        self.actions.append(action)
-
-    def run(self, index: int) -> None:
-        """Run one queued item; a failing child hook re-raises here."""
-        action = self.actions.pop(index)
+    def _invoke(self, action: Any) -> None:
         try:
             action(self, None)
         except RuntimeError as error:
             assert "hook failed" in str(error)
-
-    def run_all(self) -> None:
-        while self.actions:
-            self.run(0)
 
 
 class _Scene:
     """A container with a background anchor and children whose hook fails."""
 
     def __init__(self, kind: str, extra: Callable[[_Scene], list[ComponentVM]]) -> None:
-        self.bg = _Queue()
-        self.hub: MessageHub[object] = MessageHub()
-        self.dispatcher = RxDispatcher(ImmediateScheduler(), self.bg)  # type: ignore[arg-type]
+        self.bg = _HookFailureQueue()
+        self.hub: MessageHub = MessageHub()
+        self.dispatcher = RxDispatcher(ImmediateScheduler(), self.bg)
         self.runs: dict[str, int] = {}
         self.anchor = self.child("anchor", background=True)
         self.extra = extra(self)

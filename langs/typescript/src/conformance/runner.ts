@@ -178,7 +178,7 @@ function resolveJsonPointer(root: JsonValue, pointer: string): JsonPointerResult
     if (
       current === null ||
       typeof current !== "object" ||
-      !Object.prototype.hasOwnProperty.call(current, segment)
+      !Object.hasOwn(current, segment)
     ) {
       return { found: false, value: null };
     }

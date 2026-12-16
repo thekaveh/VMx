@@ -1,6 +1,6 @@
 use vmx::{
-    Command, ComponentVm, CompositeVm, FilteredCompositeVm, MessageHub, NullDispatcher,
-    RelayCommand, VmxResult,
+    ComponentVm, CompositeVm, FilteredCompositeVm, MessageHub, NullDispatcher, RelayCommand,
+    VmxResult,
 };
 
 fn main() -> VmxResult<()> {
