@@ -242,6 +242,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Changed
 
+- The free-threaded build of CPython 3.14 (`3.14t`) runs the full test suite in an advisory CI job; it is not yet supported (#1867).
+
 - Container membership checks use an identity index (#2503).
 
 - The hub keeps one subscriber tuple that subscribe and unsubscribe replace, and a message's delivery reads it without a copy. `MessageHub.messages` is one cached observable, not a new one per read (#2499). Delivery order, detachment and the completion of late subscriptions (ADR-0310) are unchanged.

@@ -10,7 +10,8 @@ spec-compatible with the C#, TypeScript, Swift, and Rust flavors.
 ## 1. Status
 
 **v3.30.0** — implements spec 3.30.0 end-to-end. Every library conformance ID
-passes. Supports Python 3.10–3.14.
+passes. Supports Python 3.10–3.14. The free-threaded build of CPython 3.14 (`3.14t`)
+runs the full test suite in an advisory CI job; it is not yet supported.
 `mypy --strict` clean. Opt-in `vmx.notifications` subpackage ships an
 `INotificationHub` for async confirmations.
 

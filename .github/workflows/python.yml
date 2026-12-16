@@ -163,6 +163,80 @@ jobs:
           flags: python
           fail_ci_if_error: false
 
+  free-threaded:
+    # Advisory: not in required.needs, and continue-on-error keeps the workflow run green
+    # until the free-threaded races in #2850 are fixed. The job still shows its result.
+    timeout-minutes: 30
+    name: build & test (ubuntu-latest / py3.14t, advisory)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        id: setup-uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.28"
+          python-version: "3.14t"
+          enable-cache: true
+          cache-dependency-glob: |
+            langs/python/pyproject.toml
+            langs/python/uv.lock
+
+      - name: Set up Python
+        run: uv python install 3.14t
+
+      - name: Sync dependencies
+        run: uv sync --locked --all-extras
+
+      - name: Assert selected Python identity
+        id: interpreter
+        run: uv run python ../../tools/check-python-interpreter.py --venv .venv --capture-output
+
+      - name: Assert the GIL is disabled
+        run: >-
+          uv run python ../../tools/check-python-interpreter.py --venv .venv --
+          -c 'import sys, sysconfig; f = sysconfig.get_config_var("Py_GIL_DISABLED"); g = sys._is_gil_enabled(); print("Py_GIL_DISABLED", f, "GIL enabled", g); raise SystemExit(0 if f == 1 and not g else 1)'
+
+      - name: Pytest
+        run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m pytest -v --junitxml=conformance-results.xml -o junit_family=xunit1
+
+      - name: Check executed conformance evidence
+        # Every library ID needs a passing executed case in pytest's own report,
+        # not just a marker in the sources (tools/check-conformance-coverage.py).
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(uv run python ../../tools/check-python-interpreter.py --venv .venv -- -c 'import platform; print(platform.python_implementation(), platform.python_version())')"
+          uv run python ../../tools/check-python-interpreter.py --venv .venv -- ../../tools/check-conformance-execution.py --flavor python --report conformance-results.xml --evidence conformance-evidence.json --commit "${{ github.sha }}" --toolchain "$version" --configuration "ubuntu-latest py3.14t"
+
+      - name: Publish conformance evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-evidence-python-ubuntu-latest-py3.14t
+          path: |
+            langs/python/conformance-results.xml
+            langs/python/conformance-evidence.json
+          if-no-files-found: warn
+
+      - name: Repeat controlled lifecycle interleaving
+        shell: bash
+        run: |
+          set -euo pipefail
+          vmx_cpu="$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')"
+          for vmx_mode in normal single-cpu; do
+            vmx_prefix=()
+            if [[ "$vmx_mode" == single-cpu ]]; then
+              vmx_prefix=(taskset -c "$vmx_cpu")
+            fi
+            for vmx_run in 1 2 3; do
+              echo "VMx controlled interleaving: mode=$vmx_mode run=$vmx_run cpu=$vmx_cpu"
+              timeout --kill-after=5s 120s "${vmx_prefix[@]}" uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m pytest tests/unit/components/test_lifecycle_race.py -k foreign_dispose_waits
+            done
+          done
+
   examples:
     timeout-minutes: 30
     # Syncs + tests the Notes-Showcase Textual example (Phase 8 of the

@@ -4,7 +4,9 @@
 
 - Install and package status: see [Installation](../installation.md) and
   [Availability](../index.md#11-availability).
-- Supported Python: 3.10 through 3.14; the package is `mypy --strict` clean
+- Supported Python: 3.10 through 3.14; the package is `mypy --strict` clean.
+  The free-threaded build of CPython 3.14 (`3.14t`) runs the full test suite in
+  an advisory CI job; it is not yet supported.
 - Notifications: the opt-in `vmx.notifications` subpackage
 - Reactive primitive: `reactivex`
 - Naming idiom: snake_case
