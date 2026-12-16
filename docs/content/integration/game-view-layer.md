@@ -199,6 +199,73 @@ const changes = facade.propertyChanged.subscribe((name) => {
 facade.model = projectUnit(entity, unit, facade.model);
 ```
 
+The Python facade is a `ComponentVMOf` with an inert hub. Its `property_changed`
+stream names each property that changed. A frozen dataclass compares by value,
+so an equal projection publishes nothing:
+
+<!-- checked-snippet: langs/python/tests/unit/components/test_game_view_layer_recipe.py#py-facade -->
+
+```python
+# A facade for the selected unit, keyed by its entity id. The inert hub
+# keeps per-entity changes off the shared UI hub.
+facade: ComponentVMOf[UnitView] = (
+    ComponentVMOf[UnitView]
+    .builder()
+    .name(f"unit-{entity}")
+    .model(project_unit(entity, unit))
+    .services(NullMessageHub(), NULL_DISPATCHER)
+    .build()
+)
+facade.construct()
+
+def redraw(name: str) -> None:
+    if name == "model":
+        redraws.append(facade.model.entity)
+
+changes = facade.property_changed.subscribe(redraw)
+```
+
+The C# facade is a `ComponentVMBaseOfM` over a `record struct`. The base class
+compares models with `EqualityComparer`, so an equal projection raises no
+`PropertyChanged`:
+
+<!-- checked-snippet: langs/csharp/tests/VMx.Tests/Integration/GameViewLayerRecipeTests.cs#cs-facade -->
+
+```csharp
+// A facade for the selected unit, keyed by its entity id. The inert hub
+// keeps per-entity changes off the shared UI hub.
+var facade = new UnitFacade(ProjectUnit(entity, unit), NullMessageHub.Instance, NullDispatcher.Instance);
+facade.Construct();
+facade.PropertyChanged += (_, e) =>
+{
+    if (e.PropertyName == "Model")
+    {
+        redraws.Add(facade.Model.Entity);
+    }
+};
+```
+
+The Swift facade is a `ComponentVMOf` over an `Equatable` struct. Its default
+model comparison is `==`, so an equal projection publishes nothing:
+
+<!-- checked-snippet: langs/swift/Tests/VMxTests/GameViewLayerRecipeTests.swift#swift-facade -->
+
+```swift
+// A facade for the selected unit, keyed by its entity id. The inert hub
+// keeps per-entity changes off the shared UI hub.
+let facade = try ComponentVMOf<UnitView>.builder()
+    .name("unit-\(entity)")
+    .model(GameViewLayerRecipeTests.projectUnit(entity, unit))
+    .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
+    .build()
+try facade.construct()
+let changes = facade.propertyChanged.sink { name in
+    if name == "model" {
+        redraws.append(facade.model.entity)
+    }
+}
+```
+
 ## 9.14.6. Commands Push Orders
 
 A command never changes the world. It queues an order, and the simulation
