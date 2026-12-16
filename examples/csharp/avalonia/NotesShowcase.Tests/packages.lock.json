@@ -4,11 +4,11 @@
     "net10.0": {
       "Avalonia.Headless.XUnit": {
         "type": "Direct",
-        "requested": "[12.1.6, )",
-        "resolved": "12.1.6",
-        "contentHash": "A+fhTWp+z5tGfYtF/kIHv1vFLEJekVao7txQ1dbNVVdlAIZ81gCy9n1LjSrpRVAyMB8S5uuraf9J7RrNOiZ9yw==",
+        "requested": "[12.2.1, )",
+        "resolved": "12.2.1",
+        "contentHash": "IWJz+rGvnKkkkqcda6s6SsC+vsxbB9wbPsX+dfDOF2GmrDCUa34dG1PeiVi+9NKG4wsHLgOhJgv1xC1ZStK+Qw==",
         "dependencies": {
-          "Avalonia.Headless": "12.1.6",
+          "Avalonia.Headless": "12.2.1",
           "xunit.v3.extensibility.core": "3.2.2"
         }
       },
@@ -124,12 +124,12 @@
       },
       "Avalonia.Headless": {
         "type": "Transitive",
-        "resolved": "12.1.6",
-        "contentHash": "xnhxqnaumfhd0i6TVQ1CCtAYJcQNZLqsNuE3UKslgaiDS5Vx4wCQ0YJ8G+eDqL4LDJOCbGF88Dzf8gDTskVvZQ==",
+        "resolved": "12.2.1",
+        "contentHash": "yJ0oD8NXmoatTN7hXFh/pMFyu+eIFo8uyMZpqr3+Q0eGRx5bFd/0UavRgBvOjF2zZHLZy/7VLDAuo5chVk0sTg==",
         "dependencies": {
-          "Avalonia": "12.1.6",
-          "Avalonia.Fonts.Inter": "12.1.6",
-          "Avalonia.HarfBuzz": "12.1.6"
+          "Avalonia": "12.2.1",
+          "Avalonia.Fonts.Inter": "12.2.1",
+          "Avalonia.HarfBuzz": "12.2.1"
         }
       },
       "Avalonia.Native": {
