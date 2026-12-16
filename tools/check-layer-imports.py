@@ -29,7 +29,10 @@ the language allows:
 * C#: ``using`` (plain, ``static``, ``global`` and alias forms) and every
   namespace-qualified reference such as ``NotesShowcase.Views.Foo`` or
   ``Views.Foo`` in code. A member access such as ``this.Views.Count`` is not a
-  layer reference. Comments and string literals are ignored.
+  layer reference. A type declared in the root namespace ``NotesShowcase`` (such
+  as ``App``) belongs to no layer, and C# lets a nested namespace name it without
+  a qualifier, so a bare use of its name is also a reference. Comments and string
+  literals are ignored.
 * TypeScript: ``import``, ``export ... from``, side-effect ``import "x"`` and
   dynamic ``import("x")``, including forms that span several lines. Comments
   are ignored; string specifiers are kept.
@@ -105,6 +108,13 @@ _CSHARP_NAMESPACE_RE = re.compile(
 # The head segment is the module name.
 _CSHARP_UNLAYERED_RE = re.compile(
     r"(?<![\w.])NotesShowcase\.(?!(?:Models|Messages|ViewModels|Views)\b)(\w+)"
+)
+# C#: a file whose namespace is the project root, as in `namespace NotesShowcase;` or
+# `namespace NotesShowcase {`. Its types (today `App` and `Program`) belong to no layer.
+_CSHARP_ROOT_NAMESPACE_RE = re.compile(r"(?m)^[ \t]*namespace\s+NotesShowcase\s*[;{]")
+# C#: the name of each type that such a file declares.
+_CSHARP_TYPE_DECLARATION_RE = re.compile(
+    r"\b(?:class|struct|interface|enum|record(?:\s+(?:class|struct))?)\s+([A-Za-z_]\w*)"
 )
 # C#: `global using NotesShowcase.Views;` (also static, alias and `global::` forms). Such a
 # using makes the Views, ViewModels or Messages namespace visible to every layer. The
@@ -305,8 +315,30 @@ def _is_adapter(target: str, adapter_segment: str, sep: str) -> bool:
     return target == adapter_segment or target.startswith(adapter_segment + sep)
 
 
-def _refs(flavor: str, src: Path, base: Path, text: str) -> list[tuple[int, str]]:
+def _csharp_root_types(base: Path) -> frozenset[str]:
+    """Names of the types declared in the project's root namespace (``NotesShowcase``).
+
+    A file in a nested namespace, such as ``NotesShowcase.ViewModels``, can name these
+    types without a qualifier or a ``using``, because C# looks a name up in every
+    enclosing namespace. They belong to no layer.
+    """
+    names: set[str] = set()
+    for src in base.rglob("*.cs"):
+        if any(part in _BUILD_DIRS for part in src.parts) or not src.is_file():
+            continue
+        masked = _mask_source(src.read_text(encoding="utf-8"), keep_strings=False)
+        if _CSHARP_ROOT_NAMESPACE_RE.search(masked):
+            names.update(_CSHARP_TYPE_DECLARATION_RE.findall(masked))
+    return frozenset(names)
+
+
+def _refs(
+    flavor: str, src: Path, base: Path, text: str, root_types: frozenset[str] = frozenset()
+) -> list[tuple[int, str]]:
     """Return (line, target) for each reference to another module in one file.
+
+    For C#, ``root_types`` are the type names of the project root namespace; a bare
+    use of one is returned as a reference to that unlayered name.
 
     Raises SyntaxError when a Python file does not parse.
     """
@@ -323,7 +355,12 @@ def _refs(flavor: str, src: Path, base: Path, text: str) -> list[tuple[int, str]
     if flavor == "csharp":
         masked = _mask_source(text, keep_strings=False)
         csharp_refs: list[tuple[int, str]] = []
-        for regex in (_CSHARP_QUALIFIED_RE, _CSHARP_NAMESPACE_RE, _CSHARP_UNLAYERED_RE):
+        regexes = [_CSHARP_QUALIFIED_RE, _CSHARP_NAMESPACE_RE, _CSHARP_UNLAYERED_RE]
+        if root_types:
+            names = "|".join(sorted(re.escape(name) for name in root_types))
+            # A bare root type name; `x.App` is a member access, not the type.
+            regexes.append(re.compile(rf"(?<!\w)(?<!\.)({names})\b"))
+        for regex in regexes:
             for m in regex.finditer(masked):
                 csharp_refs.append((masked.count("\n", 0, m.start()) + 1, m.group(1)))
         return csharp_refs
@@ -409,6 +446,7 @@ def check_flavor(flavor: str, cfg: dict, repo_root: Path) -> list[str]:
 
     layers: list[str] = cfg["layers"]
     violations: list[str] = []
+    root_types = _csharp_root_types(base) if flavor == "csharp" else frozenset()
 
     for src in base.rglob("*"):
         if src.suffix not in cfg["suffixes"]:
@@ -448,7 +486,7 @@ def check_flavor(flavor: str, cfg: dict, repo_root: Path) -> list[str]:
         forbidden_layers = layers[own_idx + 1 :]  # everything strictly above
 
         try:
-            refs = _refs(flavor, src, base, text)
+            refs = _refs(flavor, src, base, text, root_types)
         except (SyntaxError, ValueError) as exc:
             line_no = getattr(exc, "lineno", None) or 1
             violations.append(f"{flavor}: {rel}:{line_no}: syntax error: {exc}")
