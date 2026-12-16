@@ -834,6 +834,7 @@ def test_python_free_threaded_job_is_advisory_and_asserts_the_gil() -> None:
     job = workflow_job(workflow, "free-threaded")
     commands = "\n".join(run_commands(job))
     assert 'python-version: "3.14t"' in job
+    assert "continue-on-error: true" in job
     assert "Py_GIL_DISABLED" in commands
     assert "check-conformance-execution.py" in commands
     assert "test_lifecycle_race.py" in commands
