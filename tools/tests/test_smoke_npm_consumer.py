@@ -1,6 +1,7 @@
 """Unit tests for tools/smoke-npm-consumer.py."""
 
 import json
+from pathlib import Path
 
 import pytest
 import smoke_npm_consumer as smoke
@@ -154,3 +155,14 @@ def test_main_handles_command_timeout_without_traceback(
 def test_renderers_reject_non_release_semver(version: str) -> None:
     with pytest.raises(ValueError, match=r"X\.Y\.Z"):
         smoke.render_esm(version)
+
+
+def test_packed_package_must_not_install_ajv(tmp_path: Path) -> None:
+    (tmp_path / "node_modules" / "ajv").mkdir(parents=True)
+    with pytest.raises(RuntimeError, match="must not install ajv"):
+        smoke.assert_no_runtime_ajv(tmp_path)
+
+
+def test_packed_package_without_ajv_passes(tmp_path: Path) -> None:
+    (tmp_path / "node_modules").mkdir()
+    smoke.assert_no_runtime_ajv(tmp_path)
