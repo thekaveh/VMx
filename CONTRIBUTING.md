@@ -236,6 +236,8 @@ uv --project langs/python run python tools/check-python-interpreter.py --venv la
 # Ruff lint and format check of the Python starter, which is its own project.
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff check --config langs/python/pyproject.toml --config "lint.isort.known-first-party = ['notes_app']" --config "lint.isort.known-third-party = ['vmx']" starters/python-console/
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff format --check --config langs/python/pyproject.toml starters/python-console/
+# Mypy type check of tools/ and scripts/docs, configured by tools/mypy.ini.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m mypy --config-file tools/mypy.ini tools scripts/docs
 # The tools' own tests. The generated-site tests in tools/tests/test_docs_code_tabs.py
 # skip until the docs site is built: python -m scripts.docs.build_docs --site
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m pytest tools/tests/ -v

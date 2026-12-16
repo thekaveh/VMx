@@ -14,8 +14,9 @@ ROOT = Path(__file__).resolve().parents[2]
 PRE_COMMIT = ROOT / ".pre-commit-config.yaml"
 PYTHON_LOCK = ROOT / "langs/python/uv.lock"
 
-# uv.lock is TOML, but tomllib needs Python 3.11 and the tools tests also run
-# on the 3.10 floor. Each `[[package]]` table starts with `name` then `version`.
+# uv.lock is TOML, but tomllib needs Python 3.11. CI runs these tests on Python 3.12
+# (conformance.yml); the regex keeps them runnable on the 3.10 floor of langs/python.
+# Each `[[package]]` table starts with `name` then `version`.
 _LOCKED_PACKAGE = re.compile(
     r'^name = "(?P<name>[^"]+)"\nversion = "(?P<version>[^"]+)"', re.MULTILINE
 )
