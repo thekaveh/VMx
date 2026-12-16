@@ -118,6 +118,11 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.node-version == '26'
         run: python3 ../../tools/check-typescript-api.py
 
+      - name: Check bundle size budgets
+        # Locked tsup and esbuild versions: one combination is enough.
+        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '26'
+        run: npm run check:size
+
       - name: Test
         # On the matrix combination that uploads coverage, run with --coverage
         # so coverage-final.json is generated for codecov. Coverage runs on

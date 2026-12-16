@@ -42,6 +42,19 @@ consumer and VMx share one rxjs instance. VMx exposes rxjs types, such as
 `Observable<T>`, in its public API. Install rxjs beside `@thekaveh/vmx`. This
 also satisfies pnpm strict isolation and prevents a second rxjs copy.
 
+### Bundle size
+
+Gzip size (level 9) of each entry point, measured for 3.31.0 with `npm run check:size`,
+with `rxjs` excluded:
+
+| Entry                          | Gzip bytes |
+| ------------------------------ | ---------: |
+| `@thekaveh/vmx`                |     35,990 |
+| `@thekaveh/vmx/notifications`  |      2,000 |
+| `@thekaveh/vmx/conformance`    |      4,788 |
+| `@thekaveh/vmx/testing`        |      7,844 |
+| `@thekaveh/vmx/devtools`       |      3,301 |
+
 ## 3. Quick start
 
 The minimum-viable shape is `imports → services → builder
@@ -216,6 +229,8 @@ Jest API and does not parse YAML. See the
 [v1 schema](https://github.com/thekaveh/VMx/blob/main/spec/schemas/consumer-conformance-v1.schema.json),
 ADR-0102, and
 [TypeScript consumer conformance adapter](https://thekaveh.github.io/VMx/flavors/typescript/#746-consumer-conformance-adapter).
+
+The validator is compiled at build time, so the package has no runtime dependency.
 
 ### 4.5 Testing utilities
 
