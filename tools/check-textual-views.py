@@ -36,6 +36,7 @@ import argparse
 import ast
 import sys
 from pathlib import Path
+from typing import cast
 
 # Framework-controlled lifecycle hooks: statement counts are exempt (Textual
 # decides when they run), but the hub rule still applies. get_default_screen
@@ -150,8 +151,10 @@ def _nested_bodies(stmt: ast.stmt) -> list[list[ast.stmt]] | None:
     if isinstance(stmt, ast.With | ast.AsyncWith):
         return [stmt.body]
     if isinstance(stmt, _TRY_TYPES):
-        handlers = [handler.body for handler in stmt.handlers]
-        return [stmt.body, *handlers, stmt.orelse, stmt.finalbody]
+        # ast.Try and ast.TryStar have the same fields; mypy sees only ast.stmt here.
+        try_stmt = cast("ast.Try", stmt)
+        handlers = [handler.body for handler in try_stmt.handlers]
+        return [try_stmt.body, *handlers, try_stmt.orelse, try_stmt.finalbody]
     if isinstance(stmt, ast.Match):
         return [case.body for case in stmt.cases]
     return None

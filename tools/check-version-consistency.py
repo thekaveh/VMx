@@ -899,6 +899,14 @@ def _strip_html_comments(value: str) -> str:
     return value
 
 
+def _versions(row: dict[str, object], key: str) -> list[str]:
+    """Return the versions in one cell of a parsed matrix row; a missing cell is empty."""
+    value = row.get(key, [])
+    if not isinstance(value, list):
+        raise TypeError(f"compatibility-matrix.md cell {key!r} is not a list: {value!r}")
+    return [str(version) for version in value]
+
+
 def parse_matrix(matrix_path: Path) -> list[dict[str, object]]:
     """Parse the main table from ``compatibility-matrix.md``.
 
@@ -1136,7 +1144,7 @@ def find_missing_tags(
         # A historical row may record a source-only, pre-1.0 Rust line even
         # when no repository/spec release was tagged. Stable-flavor claims
         # are what promote the row to a tagged repository release.
-        rust_versions = [str(version) for version in row.get("rust", [])]  # type: ignore[union-attr]
+        rust_versions = _versions(row, "rust")
         rust_has_stable_release = any(not version.startswith("0.") for version in rust_versions)
         has_stable_release = rust_has_stable_release or any(
             row.get(flavor, []) for flavor in FLAVORS if flavor != "rust"
@@ -1149,7 +1157,7 @@ def find_missing_tags(
                 )
 
         for flavor in FLAVORS:
-            for ver in row.get(flavor, []):  # type: ignore[union-attr]
+            for ver in _versions(row, flavor):
                 _want(
                     f"{flavor}-v{ver}",
                     f"compatibility-matrix.md row {spec_row!r} [{flavor}={ver!r}]",
@@ -1191,7 +1199,7 @@ def current_development_versions(
         return versions
 
     for flavor in FLAVORS:
-        versions.update(str(version) for version in row.get(flavor, []))
+        versions.update(_versions(row, flavor))
 
     for flavor in FLAVORS:
         manifest = manifests.get(flavor)
@@ -1225,8 +1233,8 @@ def current_development_tags(
             canonical = f"{spec_parts[0]}.{spec_parts[1]}.0"
             tags.add(f"spec-v{canonical}")
             for flavor in FLAVORS:
-                tags.update(f"{flavor}-v{version}" for version in row.get(flavor, []))  # type: ignore[union-attr]
-            tags.update(f"v{version}" for version in row.get("swift", []))
+                tags.update(f"{flavor}-v{version}" for version in _versions(row, flavor))
+            tags.update(f"v{version}" for version in _versions(row, "swift"))
 
     for flavor, info in manifests.items():
         version = info.get("version", "")
@@ -1262,7 +1270,7 @@ def validate_semver_values(
         if not _SPEC_ROW_RE.fullmatch(spec_row):
             issues.append(f"  compatibility-matrix.md spec row {spec_row!r} is not exact X.Y.x")
         for flavor in FLAVORS:
-            for version in row.get(flavor, []):  # type: ignore[union-attr]
+            for version in _versions(row, flavor):
                 check(
                     f"compatibility-matrix.md row {spec_row!r} {flavor} version",
                     version,
