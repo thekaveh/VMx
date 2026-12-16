@@ -144,7 +144,8 @@ def check(repo_root: Path = REPO_ROOT) -> list[str]:
             )
     api = public_api(repo_root)
     for entry in entries:
-        skipped = set(entry.get("no_symbols", []))
+        no_symbols = entry.get("no_symbols", [])
+        skipped = set(no_symbols) if isinstance(no_symbols, list) else set()
         for flavor in FLAVORS:
             if flavor in skipped:
                 continue
