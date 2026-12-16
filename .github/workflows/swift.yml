@@ -53,7 +53,7 @@ jobs:
       # for now. A Combine-shim layer (or migration to swift-async-algorithms)
       # would re-enable ubuntu-latest in a follow-up PR.
       # Pushes also test the Xcode 16.0 floor and the newest generally available image (#1837).
-      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"os":"macos-15","label":"default-xcode","xcode":"default"}]}' || '{"include":[{"os":"macos-15","label":"default-xcode","xcode":"default"},{"os":"macos-15","label":"oldest-hosted-xcode","xcode":"/Applications/Xcode_16.0.app"},{"os":"macos-26","label":"newest-hosted-xcode","xcode":"default"}]}') }}
+      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"os":"macos-15","label":"default-xcode","xcode":"default"},{"os":"macos-26","label":"newest-hosted-xcode","xcode":"default"}]}' || '{"include":[{"os":"macos-15","label":"default-xcode","xcode":"default"},{"os":"macos-15","label":"oldest-hosted-xcode","xcode":"/Applications/Xcode_16.0.app"},{"os":"macos-26","label":"newest-hosted-xcode","xcode":"default"}]}') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Select oldest hosted Xcode
