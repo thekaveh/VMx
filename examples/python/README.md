@@ -4,6 +4,8 @@ Five demos of the [VMx Python library](../../langs/python/).
 The [Example Diagram Gallery](../../docs/content/examples/example-diagram-gallery.md)
 collects the generated architecture diagrams for all examples.
 
+Prerequisite: Python 3.10 or later. The `requires-python` field of `pyproject.toml` sets this floor.
+
 ## 1. Setup
 
 The console and tkinter examples share the root `examples/python` environment.

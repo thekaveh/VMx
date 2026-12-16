@@ -34,7 +34,8 @@ def test_typescript_ci_covers_both_supported_react_majors_on_every_node_line() -
     assert "python3 tools/check-react-package.py" in commands
     assert "python3 tools/smoke-react-consumer.py" in commands
     assert (
-        "needs: [build, runtime-floor, react, react-runtime-floor, package, examples]" in workflow
+        "needs: [build, runtime-floor, react, react-runtime-floor, package, examples, "
+        "example-floor]" in workflow
     )
 
 

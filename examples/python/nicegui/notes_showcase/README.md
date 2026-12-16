@@ -5,6 +5,8 @@ A NiceGUI web page over the same workspace view-models as the
 project's models and view-models and duplicates none of them; only the host,
 the page, and a small adapter live here.
 
+Prerequisite: Python 3.10 or later. The `requires-python` field of `pyproject.toml` sets this floor.
+
 ## 1. Run
 
 ```bash
