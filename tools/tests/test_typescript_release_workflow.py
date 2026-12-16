@@ -23,7 +23,9 @@ def test_typescript_example_locks_embed_current_local_vmx_metadata() -> None:
         "peerDependencies",
         "peerDependenciesMeta",
     )
-    expected = {field: manifest[field] for field in stored_fields}
+    # A package with no runtime dependencies has no dependencies field (#1720), so an
+    # absent field compares as absent on both sides.
+    expected = {field: manifest.get(field) for field in stored_fields}
     linked_locks: list[Path] = []
 
     for path in sorted((REPO_ROOT / "examples/typescript").rglob("package-lock.json")):
@@ -39,7 +41,7 @@ def test_typescript_example_locks_embed_current_local_vmx_metadata() -> None:
         linked_locks.append(path)
         package = lock["packages"]["node_modules/@thekaveh/vmx"]
         assert package["resolved"] == local_spec, path.relative_to(REPO_ROOT)
-        assert {field: package[field] for field in stored_fields} == expected, path.relative_to(
+        assert {field: package.get(field) for field in stored_fields} == expected, path.relative_to(
             REPO_ROOT
         )
 
