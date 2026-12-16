@@ -1,23 +1,28 @@
-"""Message hub — Protocol and concrete Subject-backed implementation."""
+"""Message hub — Protocol and concrete implementation."""
 
 from __future__ import annotations
 
 import logging
+import sys
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from functools import partial
 from threading import Condition, RLock, get_ident
 from typing import Generic, Protocol, runtime_checkable
 
 import reactivex as rx
 from reactivex.abc import DisposableBase, ObserverBase
-from reactivex.subject import Subject
+from reactivex.disposable import Disposable
 from typing_extensions import TypeVar
 
+from vmx._subscriber_failures import log_stream_fed_failure
 from vmx._wait_for_graph import WAITS
 from vmx.messages.protocols import Message
 
 _logger = logging.getLogger(__name__)
+# Stands in for the sender of a message that has no ``sender_object``. No route holds it.
+_NO_SENDER: object = object()
 
 
 # ``default=Message`` (PEP 696) makes a bare ``MessageHub`` or ``MessageHubProto``
@@ -57,15 +62,100 @@ class TransactionalMessageHubProto(MessageHubProto[TMessage], Protocol[TMessage]
 _THubMessage = TypeVar("_THubMessage", bound=Message, default=Message)
 
 
+class _HubObserver(Protocol):
+    """What the hub calls on one of its subscriptions: a value, then completion."""
+
+    def on_next(self, value: Message) -> None: ...
+
+    def on_completed(self) -> None: ...
+
+
+class _IsolatedObserver:
+    """One hub subscription: delivers to its observer and isolates its failures (HUB-007)."""
+
+    __slots__ = ("observer",)
+
+    def __init__(self, observer: _HubObserver) -> None:
+        self.observer = observer
+
+    def on_next(self, value: Message) -> None:
+        try:
+            self.observer.on_next(value)
+        except Exception:
+            # Isolate the failing subscriber (HUB-007): the exception is
+            # swallowed so it cannot terminate the stream for other
+            # subscribers (spec/03-messages.md §Subscriber resilience). It
+            # is logged (not silently discarded) so the failure is still
+            # observable to operators via the logging framework.
+            log_stream_fed_failure(
+                _logger,
+                "MessageHub.messages",
+                "MessageHub subscriber raised while handling %r; isolating per HUB-007",
+                type(value).__name__,
+            )
+
+
+class _SenderObserver(_IsolatedObserver):
+    """One sender-keyed subscription: isolated like a messages subscriber, joined at a count."""
+
+    __slots__ = ("joined",)
+
+    def __init__(self, observer: _HubObserver, joined: int) -> None:
+        super().__init__(observer)
+        # The hub's delivery count when the subscription joined. The route skips
+        # the message being delivered at that count (spec/03 §3.7, rule 4).
+        self.joined = joined
+
+
+class _SenderRoute:
+    """The subscriptions of one sender identity, replaced as a tuple under the hub's gate."""
+
+    __slots__ = ("entries", "identity")
+
+    def __init__(self, identity: object) -> None:
+        # The route holds the identity, so the identity's id() stays unique while it exists.
+        self.identity = identity
+        self.entries: tuple[_SenderObserver, ...] = ()
+
+
+class _SenderRouter:
+    """The one hub subscription that feeds the sender-keyed routes (spec/03 §3.7)."""
+
+    __slots__ = ("complete", "route")
+
+    def __init__(self, route: Callable[[Message], None], complete: Callable[[], None]) -> None:
+        self.route = route
+        self.complete = complete
+
+    def on_next(self, value: Message) -> None:
+        self.route(value)
+
+    def on_completed(self) -> None:
+        self.complete()
+
+
 class MessageHub(Generic[_THubMessage]):
-    """Default Subject-backed hub.  Hot stream — no replay buffer.
+    """Default hub.  Hot stream — no replay buffer.
 
     Subscriber-handler exceptions are isolated per-subscription so a raising
     handler does not terminate the stream for other subscribers (HUB-007).
+
+    The development drain bound (spec/03 §3.3, ADR-0082 §2.4) is opt-in:
+    ``development_diagnostics=None`` enables it only under ``python -X dev``
+    (``sys.flags.dev_mode``), ``True`` enables it, and ``False`` disables it.
     """
 
-    def __init__(self) -> None:
-        self._subject: Subject[Message] = Subject()
+    def __init__(self, *, development_diagnostics: bool | None = None) -> None:
+        self._development_diagnostics: bool = (
+            sys.flags.dev_mode if development_diagnostics is None else development_diagnostics
+        )
+        # The subscriber list is an immutable tuple that subscribe and
+        # unsubscribe replace under ``_gate``. A drain reads it without a copy.
+        self._observers: tuple[_IsolatedObserver, ...] = ()
+        # Set when termination releases the subscriber list. A subscription
+        # made after that completes only (ADR-0310).
+        self._terminated = False
+        self._messages: rx.Observable[Message] = rx.create(self._subscribe_safely)
         self._gate = Condition(RLock())
         self._pending: deque[Message] = deque()
         self._disposed: bool = False
@@ -76,6 +166,12 @@ class MessageHub(Generic[_THubMessage]):
         # Open borrowed scopes per borrower thread. A borrower owns the hub
         # with the batch owner and the drainer (spec/03 §4.2, ADR-0172).
         self._borrowers: dict[int, int] = {}
+        # Sender-keyed routes (spec/03 §3.7). The router is one hub subscription,
+        # attached while a route has a subscriber. The delivery count is the number
+        # of messages the drain has taken for delivery.
+        self._sender_routes: dict[int, _SenderRoute] = {}
+        self._router: _IsolatedObserver | None = None
+        self._delivery_count = 0
 
     def _foreign_owner_locked(self, caller: int) -> int | None:
         """Return the owner that *caller* waits for, or None when it can proceed.
@@ -129,32 +225,118 @@ class MessageHub(Generic[_THubMessage]):
     @property
     def messages(self) -> rx.Observable[Message]:
         """Per HUB-007: wrap each subscription so exceptions are swallowed."""
-        return rx.create(self._subscribe_safely)
+        return self._messages
+
+    def messages_from(self, sender: object) -> rx.Observable[Message]:
+        """Return the messages whose sender is *sender*'s canonical identity (spec/03 §3.7).
+
+        The identity is resolved once, when this is called. Each subscription gets
+        such a message once, in the hub's order, and a message from another sender
+        runs none of its code.
+        """
+        # Imported here: vmx.messages._sender imports vmx.components.base, which
+        # imports the messages package that imports this module.
+        from vmx.messages._sender import canonical_sender
+
+        identity = canonical_sender(sender)
+
+        def subscribe(observer: ObserverBase[Message], scheduler: object = None) -> DisposableBase:
+            return self._subscribe_sender(identity, observer)
+
+        return rx.create(subscribe)
 
     def _subscribe_safely(
         self,
         observer: ObserverBase[Message],
         scheduler: object = None,
     ) -> DisposableBase:
-        def on_next(value: Message) -> None:
-            try:
-                observer.on_next(value)
-            except Exception:
-                # Isolate the failing subscriber (HUB-007): the exception is
-                # swallowed so it cannot terminate the stream for other
-                # subscribers (spec/03-messages.md §Subscriber resilience). It
-                # is logged (not silently discarded) so the failure is still
-                # observable to operators via the logging framework.
-                _logger.exception(
-                    "MessageHub subscriber raised while handling %r; isolating per HUB-007",
-                    type(value).__name__,
-                )
+        entry = _IsolatedObserver(observer)
+        with self._gate:
+            terminated = self._terminated
+            if not terminated:
+                self._observers = (*self._observers, entry)
+        if terminated:
+            # A subscription made after termination completes only (ADR-0310).
+            observer.on_completed()
+            return Disposable()
 
-        return self._subject.subscribe(
-            on_next=on_next,
-            on_error=observer.on_error,
-            on_completed=observer.on_completed,
-        )
+        def unsubscribe() -> None:
+            with self._gate:
+                self._observers = tuple(item for item in self._observers if item is not entry)
+
+        return Disposable(unsubscribe)
+
+    def _subscribe_sender(
+        self, identity: object, observer: ObserverBase[Message]
+    ) -> DisposableBase:
+        key = id(identity)
+        with self._gate:
+            entry = None if self._terminated else self._join_sender_locked(key, identity, observer)
+        if entry is None:
+            # A subscription made after termination completes only (ADR-0310).
+            observer.on_completed()
+            return Disposable()
+        return Disposable(partial(self._leave_sender, key, entry))
+
+    def _join_sender_locked(
+        self, key: int, identity: object, observer: ObserverBase[Message]
+    ) -> _SenderObserver:
+        route = self._sender_routes.get(key)
+        if route is None:
+            route = _SenderRoute(identity)
+            self._sender_routes[key] = route
+        entry = _SenderObserver(observer, self._delivery_count)
+        route.entries = (*route.entries, entry)
+        if self._router is None:
+            router = _IsolatedObserver(
+                _SenderRouter(self._route_to_senders, self._complete_sender_routes)
+            )
+            self._router = router
+            self._observers = (*self._observers, router)
+        return entry
+
+    def _leave_sender(self, key: int, entry: _SenderObserver) -> None:
+        with self._gate:
+            route = self._sender_routes.get(key)
+            if route is None:
+                return
+            route.entries = tuple(item for item in route.entries if item is not entry)
+            if route.entries:
+                return
+            del self._sender_routes[key]
+            if not self._sender_routes and self._router is not None:
+                router = self._router
+                self._router = None
+                self._observers = tuple(item for item in self._observers if item is not router)
+
+    def _route_to_senders(self, message: Message) -> None:
+        """Deliver *message* to the subscribers of its sender (spec/03 §3.7)."""
+        sender = getattr(message, "sender_object", _NO_SENDER)
+        route = self._sender_routes.get(id(sender))
+        if route is None or route.identity is not sender:
+            return
+        delivery = self._delivery_count
+        for entry in route.entries:
+            # A subscription that joined during this delivery misses this message.
+            if entry.joined < delivery:
+                entry.on_next(message)
+
+    def _complete_sender_routes(self) -> None:
+        """Complete the sender-keyed subscribers when the hub terminates (spec/03 §3.7)."""
+        with self._gate:
+            entries = [entry for route in self._sender_routes.values() for entry in route.entries]
+            self._sender_routes = {}
+            self._router = None
+        for entry in entries:
+            entry.observer.on_completed()
+
+    def _keyed_sender_count_for_testing(self) -> int:
+        with self._gate:
+            return len(self._sender_routes)
+
+    def _is_route_attached_for_testing(self) -> bool:
+        with self._gate:
+            return self._router is not None
 
     def send(self, message: _THubMessage) -> None:
         """Publish *message* synchronously to all current subscribers."""
@@ -292,23 +474,27 @@ class MessageHub(Generic[_THubMessage]):
                     stop_draining = True
                 else:
                     message = self._pending.popleft()
+                    self._delivery_count += 1
             if should_terminate_subject:
                 self._terminate_subject()
             if stop_draining:
                 return
-            if __debug__:
+            if self._development_diagnostics:
                 assert message is not None
                 message_types.add(type(message).__name__)
             try:
                 assert message is not None
-                self._subject.on_next(message)
+                # One read of the tuple: a subscriber added during this message
+                # gets only the next one (HUB-002).
+                for entry in self._observers:
+                    entry.on_next(message)
             except BaseException:
                 try:
                     self._abandon_pending()
                 except BaseException:
                     pass  # Preserve the original delivery failure.
                 raise
-            if __debug__:
+            if self._development_diagnostics:
                 delivered += 1
                 with self._gate:
                     has_pending = bool(self._pending)
@@ -350,13 +536,15 @@ class MessageHub(Generic[_THubMessage]):
         return should_terminate_subject
 
     def _terminate_subject(self) -> None:
-        try:
-            self._subject.on_completed()
-        finally:
-            self._subject.dispose()
+        with self._gate:
+            observers = self._observers
+            self._observers = ()
+            self._terminated = True
+        for entry in observers:
+            entry.observer.on_completed()
 
     def dispose(self) -> None:
-        """Complete and dispose the underlying subject."""
+        """Complete the subscribers and release the subscriber list."""
         caller = get_ident()
         should_terminate_subject = False
         with self._gate:

@@ -1,7 +1,9 @@
 // VMx capability micro-interfaces. See spec/14-capabilities.md and ADR-0010.
 
 export {
+  asCapability,
   CAPABILITIES,
+  type CapabilityMap,
   type CapabilityName,
   declareCapabilities,
   hasCapability,

@@ -16,14 +16,21 @@ default or an explicit equality function such as `shallowEqual`.
 
 ## 9.8.2. Mapping
 
-| React binding                           | VMx source                                                                    |
-| --------------------------------------- | ----------------------------------------------------------------------------- |
-| `createVmxStore` / `useVmx`             | one shared `IMessageHub` selector boundary                                    |
-| `useVm`                                 | every hub message sent by one VM, or by the VM a forwarding decorator wraps   |
-| `useCommand`                            | `ICommand.canExecuteChanged`, stable execution, and an optional `errors` hook |
-| `useObservableList` / `useVmCollection` | identity-preserving collection snapshots                                      |
-| `useDerivedProperty`                    | first and later derived values; unseeded state                                |
-| `useAsyncResource`                      | discriminated async-resource state                                            |
+| React binding                           | VMx source                                                                                                                               |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `createVmxStore` / `useVmx`             | one shared `IMessageHub` selector boundary                                                                                               |
+| `useVm`                                 | every hub message sent by one VM, or by the VM a forwarding decorator wraps (needs 0.1.3; 0.1.1 re-renders on property changes only)     |
+| `useCommand`                            | `ICommand.canExecuteChanged`, stable execution, and an optional `errors` hook (needs 0.1.3)                                              |
+| `useParameterizedCommand`               | `canExecuteChanged` for the parameter, an `execute` that changes when the parameter changes, and an optional `errors` hook (needs 0.1.3) |
+| `useVmChildren`                         | `HierarchicalVM` children snapshot, refreshed on add, remove, and reparent (needs 0.1.3)                                                 |
+| `useObservableList` / `useVmCollection` | identity-preserving collection snapshots                                                                                                 |
+| `useObservableState`                    | change stream of a hub-less VMx object, with its read value (needs 0.1.3)                                                                |
+| `useDerivedProperty`                    | first and later derived values; unseeded state                                                                                           |
+| `useAsyncResource`                      | discriminated async-resource state                                                                                                       |
+
+Text marked *needs 0.1.3* describes the unreleased `@thekaveh/vmx-react` 0.1.3
+source line. npm serves 0.1.1, so that text does not apply to the published
+package.
 
 ## 9.8.3. Install And Create The Shared Store
 
@@ -44,9 +51,11 @@ To use an unreleased source line, follow the
 do not link a live adapter checkout into a React 18 application. Apps moving
 from local binding hooks or an older VMx line can follow
 [Upgrading TypeScript and React Consumers](../getting-started/upgrading-typescript.md). The snippets
-on this page use `app`, `noteVm`, `workspace`, `screen`, `EditorVM`, `Editor`,
-and `EmptyEditor` for your application's own objects and components. Create
-one store at the application composition root:
+on this page use `app`, `noteVm`, `workspace`, `screen`, `deleteNoteCommand`,
+`note`, `folderNode`, `EditorVM`, `Editor`, and `EmptyEditor` for your
+application's own objects and components. Create one store at the application
+composition root. The checked code on this page is tested with React 19.2.8, the
+locked version in `examples/typescript/react/notes-showcase`:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-store -->
 
@@ -88,7 +97,10 @@ stable callback returned by the binding; the equivalent direct VMx intent is
 
 `execute()` of an `AsyncRelayCommand` returns before its task settles, so a
 rejected task goes to the command's `errors` channel, not to the caller. Pass
-`onError` to observe each failure while the component is mounted:
+`onError` (needs 0.1.3) to observe each failure while the component is
+mounted:
+
+<!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-command-errors -->
 
 ```tsx
 const save = useCommand(noteVm.saveCommand, {
@@ -96,17 +108,34 @@ const save = useCommand(noteVm.saveCommand, {
 });
 ```
 
-The hook subscribes to `errors` only when the command has that channel and an
+The `onError` option needs 0.1.3. The hook subscribes to `errors` only when the
+command has that channel and an
 `onError` is given, and it unsubscribes on unmount. A command with no `errors`
 channel, such as `RelayCommand`, binds as before. The hook always calls the
 latest `onError`, so the function does not need to be memoized.
 
-`useVm` also re-renders a component bound to a forwarding decorator. The
+`useParameterizedCommand` binds a parameterized command to the parameter it runs
+with, and `useVmChildren` returns a snapshot of a `HierarchicalVM`'s children. Both hooks
+need 0.1.3:
+
+<!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-parameterized-children -->
+
+```tsx
+const del = useParameterizedCommand(deleteNoteCommand, note);
+const kids = useVmChildren(folderNode);
+```
+
+A new parameter reference gives a new `execute` callback. Core `RelayCommandOf`
+has no `errors` channel: its `execute` throws, so handle that error at the call
+site. `onError` applies only to a custom command that exposes `errors`.
+
+`useVm` also re-renders a component bound to a forwarding decorator (needs
+0.1.3). The
 wrapped VM sends every hub message the decorator causes, so the hook matches
 the senders that the decorator's `wrappedBase` chain reaches (ADR-0213).
 `ForwardingComponentVM` works with every supported `@thekaveh/vmx`.
-`ForwardingCompositeVM` needs an `@thekaveh/vmx` release that contains
-ADR-0213; 3.30.0 does not.
+`ForwardingCompositeVM` needs `@thekaveh/vmx` 3.31.0, not yet on npm; 3.30.0
+does not contain ADR-0213.
 
 `useDerivedProperty` returns `undefined` until the property holds a value and
 renders the first value as soon as a delayed source emits it. A
@@ -132,8 +161,10 @@ function Total() {
 A source that emits `undefined` as its value renders the same as an unseeded
 property.
 
-Never call a hook conditionally or pass `null`. Mount a child which owns one
-unconditional binding when a VM is optional:
+Do not call a hook conditionally. A hook may take `null`: `useVm` and
+`useObservableState` then return `null` without calling a selector or
+subscribing, and `useObservableList` returns an empty array. When a VM is
+optional, mount a child which owns one unconditional binding:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-optional-vm -->
 
@@ -147,11 +178,30 @@ function BoundEditor({ vm }: { vm: EditorVM }) {
 }
 ```
 
-`FormVM` has no public hub, so `useVm` cannot bind it directly, and an approve
-publishes nothing on the hub (spec/20 §8). Wrap the form in an application VM
-that republishes its state, as the Notes showcase `NoteFormVM` does, or
-subscribe in an effect to `onApproved`, `approveErrors` (approve failures),
-and `errorsChanged` (validation errors).
+`useFormVm(form, store)` binds a `FormVM`. The store must wrap the hub the form
+was built with; the hook adds the approve and validation signals, which the hub
+does not carry (spec/20 §8). `approveError` holds the last failure of
+`approveCommand`.
+
+<!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-form -->
+
+```tsx
+function NoteForm({ form }: { form: FormVM<Titled> }) {
+  const state = useFormVm(form, store);
+  const save = useCommand(form.approveCommand);
+  return (
+    <div>
+      <input
+        value={state.model.title}
+        onChange={(event) => form.setModel({ title: event.target.value })}
+      />
+      {state.isDirty ? <span>unsaved</span> : null}
+      {state.approveError === undefined ? null : <p role="alert">Save failed</p>}
+      <button disabled={!save.canExecute} onClick={save.execute}>Save</button>
+    </div>
+  );
+}
+```
 
 ## 9.8.5. StrictMode, SSR, Hydration, And Virtualization
 
@@ -164,6 +214,12 @@ rendering.
 Virtualized lists should bind once with `useVmCollection` or
 `useObservableList`, use stable model keys, and pass item identities into rows.
 Rows that display mutable VM state may call `useVm` locally.
+
+A list that changes once per message or tick can pass `{ schedule: "frame" }` to
+`useObservableList` or `useVmCollection`. The hook then renders at most once per
+animation frame and reads the current list, so no item is lost. Without
+`requestAnimationFrame` (server rendering, some tests) it renders after each
+change.
 
 ## 9.8.6. Flagship And Release Policy
 

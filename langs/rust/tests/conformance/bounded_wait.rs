@@ -40,7 +40,7 @@ pub(super) fn within_timeout<R: Send + 'static>(
 }
 
 /// The text of a panic payload, or a placeholder for a non-string payload.
-fn panic_message(payload: &(dyn Any + Send)) -> String {
+pub(super) fn panic_message(payload: &(dyn Any + Send)) -> String {
     payload
         .downcast_ref::<&str>()
         .map(|text| (*text).to_string())

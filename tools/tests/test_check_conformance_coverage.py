@@ -9,6 +9,7 @@ import textwrap
 from pathlib import Path
 
 import check_conformance_coverage as ccc
+import conformance_markers as cm
 import pytest
 
 
@@ -36,7 +37,7 @@ def test_parse_catalog_extracts_ids(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    ids = ccc.parse_catalog_ids(catalog)
+    ids = cm.parse_catalog_ids(catalog)
 
     assert ids == {"LIFE-001", "LIFE-002", "CMD-001"}
 
@@ -61,9 +62,57 @@ def test_parse_catalog_ignores_prefix_table(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    ids = ccc.parse_catalog_ids(catalog)
+    ids = cm.parse_catalog_ids(catalog)
 
     assert ids == {"LIFE-001"}
+
+
+def test_six_letter_prefix_is_read_from_catalog(tmp_path: Path) -> None:
+    # RSTATE is the six-letter prefix of chapter 24 (#2116). A seven-letter
+    # prefix is still not an ID.
+    catalog = tmp_path / "12-conformance.md"
+    catalog.write_text(
+        "### RSTATE-001 — registers\n### RSTATES-001 — too long\n",
+        encoding="utf-8",
+    )
+
+    assert cm.parse_catalog_ids(catalog) == {"RSTATE-001"}
+
+
+def test_six_letter_prefix_is_read_from_markers_of_each_flavor(tmp_path: Path) -> None:
+    cases = {
+        "python": (
+            ccc.scrape_python_conformance_ids,
+            "test_rstate.py",
+            '@pytest.mark.conformance("RSTATE-001")\ndef test_registers():\n    pass\n',
+        ),
+        "csharp": (
+            ccc.scrape_csharp_conformance_ids,
+            "RStateTests.cs",
+            '[Trait("Conformance", "RSTATE-001")]\npublic class RStateTests {}\n',
+        ),
+        "typescript": (
+            ccc.scrape_typescript_conformance_ids,
+            "rstate.test.ts",
+            'describe("RSTATE-001", () => {});\n',
+        ),
+        "swift": (
+            ccc.scrape_swift_conformance_ids,
+            "RStateTests.swift",
+            "/// RSTATE-001 — registers\nfunc testRstate001() {}\n",
+        ),
+        "rust": (
+            ccc.scrape_rust_conformance_ids,
+            "rstate.rs",
+            "/// RSTATE-001 — registers\n#[test]\nfn registers() {}\n",
+        ),
+    }
+    for flavor, (scrape, name, text) in cases.items():
+        directory = tmp_path / flavor
+        directory.mkdir()
+        (directory / name).write_text(text, encoding="utf-8")
+
+        assert scrape(directory) == {"RSTATE-001"}, flavor
 
 
 def test_scrape_python_tests_finds_marks(tmp_path: Path) -> None:
@@ -509,6 +558,38 @@ def test_swift_header_summary_does_not_count_as_marker(tmp_path: Path) -> None:
     assert rc == 1
 
 
+def test_swift_marker_on_mismatched_name_fails(tmp_path: Path) -> None:
+    """A marked test whose name omits its ID (`testConstructs` for LIFE-001) fails
+    even though the marker still covers the ID."""
+    test_with_mismatched_name = (
+        "/// LIFE-001 — construct transitions\n"
+        "func testConstructs() {}\n"
+        "/// LIFE-002 — destruct transitions\n"
+        "func testLife002() {}\n"
+    )
+    _make_swift_fixture(tmp_path, _SWIFT_CATALOG_TEXT, test_with_mismatched_name)
+
+    rc = ccc.main(["--repo-root", str(tmp_path), "--require", "swift"])
+
+    assert rc == 1
+
+
+def test_swift_upper_case_id_name_fails(tmp_path: Path) -> None:
+    """A test name that spells the ID in upper case (`testLIFE001`) fails: the
+    rule is title case, so `swift test --filter Life001` must select it."""
+    test_with_upper_case_name = (
+        "/// LIFE-001 — construct transitions\n"
+        "func testLIFE001() {}\n"
+        "/// LIFE-002 — destruct transitions\n"
+        "func testLife002() {}\n"
+    )
+    _make_swift_fixture(tmp_path, _SWIFT_CATALOG_TEXT, test_with_upper_case_name)
+
+    rc = ccc.main(["--repo-root", str(tmp_path), "--require", "swift"])
+
+    assert rc == 1
+
+
 _SWIFT_TESTS_WITH_ORPHAN = (
     "/// LIFE-001 — construct transitions\n"
     "func testLife001() {}\n"
@@ -727,7 +808,7 @@ def test_duplicate_catalog_headings_are_reported(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    assert ccc.find_duplicate_catalog_ids(catalog) == ["LIFE-001"]
+    assert cm.find_duplicate_catalog_ids(catalog) == ["LIFE-001"]
 
 
 def test_parse_scenario_ids_is_the_complement_of_catalog_ids(tmp_path: Path) -> None:
@@ -737,19 +818,5 @@ def test_parse_scenario_ids_is_the_complement_of_catalog_ids(tmp_path: Path) -> 
         encoding="utf-8",
     )
 
-    assert ccc.parse_scenario_ids(catalog) == {"THEME-001", "THEME-002"}
-    assert ccc.parse_catalog_ids(catalog) == {"LIFE-001"}
-
-
-def test_print_scenario_prefixes_prints_the_single_source(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    assert ccc.main(["--print-scenario-prefixes"]) == 0
-    assert capsys.readouterr().out == "THEME\n"
-
-
-def test_print_scenario_prefixes_needs_no_catalog(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert ccc.main(["--repo-root", str(tmp_path), "--print-scenario-prefixes"]) == 0
-    assert capsys.readouterr().out == "THEME\n"
+    assert cm.parse_scenario_ids(catalog) == {"THEME-001", "THEME-002"}
+    assert cm.parse_catalog_ids(catalog) == {"LIFE-001"}

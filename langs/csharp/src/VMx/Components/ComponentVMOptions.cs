@@ -8,7 +8,7 @@ namespace VMx.Components;
 /// <see cref="ComponentVM.Create(ComponentVMOptions)"/> as a one-call alternative
 /// to the fluent <see cref="ComponentVMBuilder"/>; the
 /// factory delegates to that builder, so validation and the resulting VM are
-/// identical (ADR-0055 / VMX-020).
+/// identical (ADR-0055; spec/10-builders.md §7).
 /// </summary>
 public sealed record ComponentVMOptions
 {
@@ -39,7 +39,7 @@ public sealed record ComponentVMOptions
 /// <see cref="ComponentVM{M}"/> (modeled). Pass to
 /// <see cref="ComponentVM{M}.Create(ComponentVMOptions{M})"/> as a one-call alternative to the fluent
 /// <see cref="ComponentVMBuilder{M}"/>; the factory delegates to that builder, so
-/// validation and the resulting VM are identical (ADR-0055 / VMX-020).
+/// validation and the resulting VM are identical (ADR-0055; spec/10-builders.md §7).
 /// </summary>
 /// <typeparam name="M">The model type.</typeparam>
 public sealed record ComponentVMOptions<M>
@@ -63,6 +63,12 @@ public sealed record ComponentVMOptions<M>
 
     /// <summary>Optional OnModelChanged callback.</summary>
     public Action<M>? OnModelChanged { get; init; }
+
+    /// <summary>
+    /// Optional model equality, called as <c>equals(current, candidate)</c> before each
+    /// assignment; true makes the assignment silent (default: <c>EqualityComparer&lt;M&gt;.Default</c>).
+    /// </summary>
+    public Func<M, M, bool>? ModelEquals { get; init; }
 
     /// <summary>Required message hub.</summary>
     public IMessageHub? Hub { get; init; }

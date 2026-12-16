@@ -18,10 +18,11 @@ from vmx.commands.fluent import (
     confirm_with_dialog_service,
     precede_with,
     succeed_with,
+    with_parameter,
     wrap_with,
 )
 from vmx.commands.modeled_crud_commands import ModeledCrudCommands
-from vmx.commands.protocols import Command, ParameterizedCommand
+from vmx.commands.protocols import Command, ParameterizedCommand, ReasonedCommand
 from vmx.commands.relay_command import (
     RelayCommand,
     RelayCommandBuilder,
@@ -38,6 +39,7 @@ __all__ = [
     "DecoratorCommand",
     "ModeledCrudCommands",
     "ParameterizedCommand",
+    "ReasonedCommand",
     "RelayCommand",
     "RelayCommandBuilder",
     "RelayCommandOf",
@@ -46,5 +48,6 @@ __all__ = [
     "confirm_with_dialog_service",
     "precede_with",
     "succeed_with",
+    "with_parameter",
     "wrap_with",
 ]

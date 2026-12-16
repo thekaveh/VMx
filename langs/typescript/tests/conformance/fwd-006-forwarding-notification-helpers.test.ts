@@ -5,7 +5,6 @@
 import { describe, it, expect } from "vitest";
 import {
   MessageHub,
-  RxDispatcher,
   ComponentVMOf,
   CompositeVM,
   ForwardingComponentVM,
@@ -13,9 +12,7 @@ import {
   PropertyChangedMessage,
   type IComponentVMOf,
 } from "../../src/index.js";
-
-function makeHub() { return new MessageHub(); }
-function makeDisp() { return RxDispatcher.immediate(); }
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
 class NotifyingComponent extends ForwardingComponentVM<string> {
   notify(name: string): void { this._notifyPropertyChanged(name); }
@@ -35,7 +32,7 @@ describe("FWD-006", () => {
         const inner = ComponentVMOf.builder<string>()
           .name("inner")
           .model("m")
-          .services(hub, makeDisp())
+          .services(hub, makeDispatcher())
           .build();
         return { inner, decorator: new NotifyingComponent(inner) };
       },
@@ -45,7 +42,7 @@ describe("FWD-006", () => {
       make(hub: MessageHub) {
         const inner = CompositeVM.builder<ComponentVMOf<string>>()
           .name("inner")
-          .services(hub, makeDisp())
+          .services(hub, makeDispatcher())
           .children(() => [])
           .build();
         return { inner, decorator: new NotifyingComposite(inner) };
@@ -93,7 +90,7 @@ describe("forwarding decorator helpers over a plain IComponentVMOf (#1352)", () 
     const inner = ComponentVMOf.builder<string>()
       .name("inner")
       .model("m")
-      .services(makeHub(), makeDisp())
+      .services(makeHub(), makeDispatcher())
       .build();
     // Delegates every member to `inner` but is not a VMx ComponentVMBase.
     const plain = new Proxy(inner, {

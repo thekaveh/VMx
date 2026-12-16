@@ -1,20 +1,24 @@
-"""PropertyBridge — VMx ``PropertyChangedMessage`` → Textual widget attribute.
+"""PropertyBridge — VMx ``property_changed`` → Textual widget attribute.
 
 See scenario §7.1 (PropertyBridge) and plan §4.b.
 
-A single hub subscription (per call) feeds one widget attribute. The bridge
-filters on ``isinstance(message, PropertyChangedMessage)`` *and* identity of
-``message.sender`` so cross-VM updates published to the same hub do not leak
-into unrelated widgets. The widget's attribute is seeded with the current VM
-value *before* subscribing — that mirrors INPC's "initial render" guarantee
-and means callers do not need a separate read after binding.
+The notification path is the VM's ``property_changed`` stream. It emits the
+snake_case name of each property change, and each lifecycle ``status`` change,
+on the thread that made the change. The hub carries no ``status``, and it carries
+the changes of every VM, so a bridge reads its own VM through that stream.
 
-``bind_derived_property`` is the companion bridge for :class:`DerivedProperty`
-values (Phase 5.b binding gap #3). ``DerivedProperty`` does **not** publish
-``PropertyChangedMessage`` on its owner's hub — it exposes its own
-``value_changed`` observable. The status-bar reads (``note_count_text``,
-``editing_text``, …) and ``NoteFormVM.is_dirty`` / ``is_valid`` are all
-``DerivedProperty`` instances, so the view-layer subscribes here instead.
+A bridge reads the VM and writes the widget on the App thread. A change from
+another thread is queued on the App thread by :class:`AppThreadHandoff` (issues
+#1642 and #1669). The widget's attribute is seeded with the current VM value
+*before* subscribing, so callers do not need a separate read after binding.
+
+:func:`bind_derived_property` and :func:`on_derived_change` are the companion
+bridges for :class:`DerivedProperty` values (Phase 5.b binding gap #3).
+``DerivedProperty`` does **not** publish ``PropertyChangedMessage`` on its owner's
+hub. It exposes its own ``value_changed`` observable, which they subscribe to. The
+status-bar reads and ``NoteFormVM.is_dirty`` / ``is_valid`` are such values. These
+bridges assign on the thread that emits the value. The App-thread rule of #1669 does
+not cover them.
 """
 
 from __future__ import annotations
@@ -25,12 +29,10 @@ from collections.abc import Callable
 from typing import Any
 
 from reactivex.abc import DisposableBase
-from reactivex.disposable import Disposable
-from vmx.messages.property_changed import PropertyChangedMessage
+from reactivex.disposable import CompositeDisposable, Disposable
 from vmx.properties.derived import DerivedProperty
 
 from notes_showcase.views.adapter._app_thread import AppThreadHandoff
-from notes_showcase.views.adapter._hub_accessor import resolve_hub
 
 
 def _assign(widget: Any, attr: str, value: object) -> None:
@@ -83,11 +85,11 @@ def bind_property(
 ) -> DisposableBase:
     """One-way bind ``vm.<vm_property>`` → ``widget.<attr>``.
 
-    Seeds ``widget.attr`` from the VM, then subscribes to the VM's hub. On
-    each ``PropertyChangedMessage`` whose ``sender`` is ``vm`` and whose
-    ``property_name`` equals ``vm_property``, re-reads the VM and assigns the
-    fresh value to the widget. An optional *transform* maps the VM value to
-    the widget value (e.g. an ``ObservableList`` → a display string).
+    Seeds ``widget.attr`` from the VM, then subscribes to the VM's
+    ``property_changed`` stream. On each emission of ``vm_property``, it re-reads
+    the VM and assigns the fresh value to the widget, on the App thread. An
+    optional *transform* maps the VM value to the widget value (e.g. an
+    ``ObservableList`` → a display string).
 
     Returns the subscription (a :class:`reactivex.abc.DisposableBase`). Call
     ``dispose()`` to unbind.
@@ -98,26 +100,15 @@ def bind_property(
         return transform(value) if transform is not None else value
 
     _assign(widget, attr, _read())
-    # A change from a worker thread is queued on the App thread (#1642). The VM
-    # read and the widget write run together there.
+    # The VM read and the widget write run together on the App thread.
     handoff = AppThreadHandoff()
 
-    def _on_next(message: object) -> None:
-        if not isinstance(message, PropertyChangedMessage):
-            return
-        if message.sender is not vm:
-            return
-        if message.property_name != vm_property:
-            return
-        handoff.run(lambda: _assign(widget, attr, _read()))
+    def _on_next(name: str) -> None:
+        if name == vm_property:
+            handoff.run(lambda: _assign(widget, attr, _read()))
 
-    subscription = resolve_hub(vm).messages.subscribe(on_next=_on_next)
-
-    def _dispose() -> None:
-        handoff.dispose()
-        subscription.dispose()
-
-    return Disposable(_dispose)
+    subscription = vm.property_changed.subscribe(on_next=_on_next)
+    return CompositeDisposable(subscription, Disposable(handoff.dispose))
 
 
 def on_vm_property_change(
@@ -125,28 +116,24 @@ def on_vm_property_change(
     property_names: str | set[str],
     callback: Callable[[str | None], None],
 ) -> DisposableBase:
-    """Invoke ``callback(property_name)`` on hub ``PropertyChangedMessage``
-    events from *vm* whose name is in *property_names*.
+    """Invoke ``callback(property_name)`` on the App thread for each ``vm.property_changed``
+    emission whose name is in *property_names*.
 
     The free-form companion to :func:`bind_property` for views that must
     *react* (e.g. rebuild list rows) rather than assign a single attribute.
     Fires once eagerly with ``None`` so callers don't need a separate initial
-    render. Widgets delegate here rather than touching the hub directly so
-    the "no hub subscriptions in views" contract check stays green.
+    render. Widgets delegate here rather than subscribing to the VM themselves.
     """
     names = {property_names} if isinstance(property_names, str) else property_names
     callback(None)
+    handoff = AppThreadHandoff()
 
-    def _on_next(message: object) -> None:
-        if not isinstance(message, PropertyChangedMessage):
-            return
-        if message.sender is not vm:
-            return
-        if message.property_name not in names:
-            return
-        callback(message.property_name)
+    def _on_next(name: str) -> None:
+        if name in names:
+            handoff.run(lambda: callback(name))
 
-    return resolve_hub(vm).messages.subscribe(on_next=_on_next)
+    subscription = vm.property_changed.subscribe(on_next=_on_next)
+    return CompositeDisposable(subscription, Disposable(handoff.dispose))
 
 
 def bind_property_two_way(

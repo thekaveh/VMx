@@ -1,3 +1,4 @@
+import Darwin
 //
 // ThreadWaitGraph — the one process-wide wait-for graph for synchronous VMx
 // waits that another thread resolves (spec/03 §4.1, ADR-0172): message-hub
@@ -33,7 +34,6 @@
 // the graph never takes another lock or calls out while it holds its own.
 //
 import Foundation
-import Darwin
 
 final class ThreadWaitGraph: @unchecked Sendable {
     static let shared = ThreadWaitGraph()
@@ -54,22 +54,26 @@ final class ThreadWaitGraph: @unchecked Sendable {
     private var waitingOn: [UInt64: Edge] = [:]
     // The holder thread of each resource that resource-named edges wait on.
     private var holders: [ObjectIdentifier: UInt64] = [:]
-    private var waitDecidedHook: ((UInt64, Bool) -> Void)?
-    private var membershipWaitWokeHook: (() -> Void)?
+    #if DEBUG
+        private var waitDecidedHook: ((UInt64, Bool) -> Void)?
+        private var membershipWaitWokeHook: (() -> Void)?
+    #endif
 
-    // Test-only seam: called with the caller and the decision after each
-    // `beginWait` and `beginResourceWait`, outside the graph lock.
-    var onWaitDecidedForTesting: ((UInt64, Bool) -> Void)? {
-        get { lock.withLock { waitDecidedHook } }
-        set { lock.withLock { waitDecidedHook = newValue } }
-    }
+    #if DEBUG
+        // Test-only seam: called with the caller and the decision after each
+        // `beginWait` and `beginResourceWait`, outside the graph lock.
+        var onWaitDecidedForTesting: ((UInt64, Bool) -> Void)? {
+            get { lock.withLock { waitDecidedHook } }
+            set { lock.withLock { waitDecidedHook = newValue } }
+        }
 
-    // Test-only seam: called on a woken membership waiter before it ends its
-    // own edge, so a test can hold the interval between wake and `endWait`.
-    var onMembershipWaitWokeForTesting: (() -> Void)? {
-        get { lock.withLock { membershipWaitWokeHook } }
-        set { lock.withLock { membershipWaitWokeHook = newValue } }
-    }
+        // Test-only seam: called on a woken membership waiter before it ends its
+        // own edge, so a test can hold the interval between wake and `endWait`.
+        var onMembershipWaitWokeForTesting: (() -> Void)? {
+            get { lock.withLock { membershipWaitWokeHook } }
+            set { lock.withLock { membershipWaitWokeHook = newValue } }
+        }
+    #endif
 
     /// Records that `caller` waits for `owner` to free `resource`. Returns
     /// `false`, and records nothing, when the edge would close a cycle.
@@ -77,9 +81,13 @@ final class ThreadWaitGraph: @unchecked Sendable {
         lock.lock()
         let accepted = !reaches(caller, from: owner)
         if accepted { waitingOn[caller] = Edge(owner: owner, resource: resource) }
-        let hook = waitDecidedHook
+        #if DEBUG
+            let hook = waitDecidedHook
+        #endif
         lock.unlock()
-        hook?(caller, accepted)
+        #if DEBUG
+            hook?(caller, accepted)
+        #endif
         return accepted
     }
 
@@ -92,9 +100,13 @@ final class ThreadWaitGraph: @unchecked Sendable {
         lock.lock()
         let accepted = holders[resource].map { !reaches(caller, from: $0) } ?? true
         if accepted { waitingOn[caller] = Edge(owner: nil, resource: resource) }
-        let hook = waitDecidedHook
+        #if DEBUG
+            let hook = waitDecidedHook
+        #endif
         lock.unlock()
-        hook?(caller, accepted)
+        #if DEBUG
+            hook?(caller, accepted)
+        #endif
         return accepted
     }
 
@@ -123,8 +135,9 @@ final class ThreadWaitGraph: @unchecked Sendable {
         var visited = Set<UInt64>()
         while cursor != target {
             guard visited.insert(cursor).inserted,
-                  let next = waitingOn[cursor],
-                  let owner = next.owner ?? holders[next.resource] else {
+                let next = waitingOn[cursor],
+                let owner = next.owner ?? holders[next.resource]
+            else {
                 return false
             }
             cursor = owner
@@ -137,15 +150,15 @@ final class ThreadWaitGraph: @unchecked Sendable {
     /// Returns `true`, and records nothing, when `caller` has no edge on
     /// `resource`.
     func redirectWait(caller: UInt64, resource: ObjectIdentifier, to newOwner: UInt64) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let edge = waitingOn[caller], edge.resource == resource, edge.owner != nil else {
+        return lock.withLock {
+            guard let edge = waitingOn[caller], edge.resource == resource, edge.owner != nil else {
+                return true
+            }
+            waitingOn.removeValue(forKey: caller)
+            guard !reaches(caller, from: newOwner) else { return false }
+            waitingOn[caller] = Edge(owner: newOwner, resource: resource)
             return true
         }
-        waitingOn.removeValue(forKey: caller)
-        guard !reaches(caller, from: newOwner) else { return false }
-        waitingOn[caller] = Edge(owner: newOwner, resource: resource)
-        return true
     }
 
     /// Removes the edge of `caller`, if any.

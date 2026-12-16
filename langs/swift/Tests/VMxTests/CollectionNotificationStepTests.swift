@@ -15,6 +15,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class CollectionNotificationStepTests: XCTestCase {
@@ -38,7 +39,7 @@ final class CollectionNotificationStepTests: XCTestCase {
 
     /// COL-072 — structural: no `ObservableList` or key-view subscriber can
     /// fail, so no notification step can be skipped by a failing subscriber.
-    func testCOL072ListAndKeyViewPublishersCannotFail() {
+    func testCol072ListAndKeyViewPublishersCannotFail() {
         let list = ObservableList<Int>()
         let dictionary = ObservableDictionary<String, Int, String>()
 
@@ -53,19 +54,33 @@ final class CollectionNotificationStepTests: XCTestCase {
 
     /// COL-072 — each list mutation reaches two subscribers of its event once,
     /// then sends `Count` once.
-    func testCOL072ListMutationRunsEveryStepOnce() {
-        let cases: [(String, Int, (ObservableList<Int>) -> AnyPublisher<Void, Never>, (ObservableList<Int>) -> Void, Int)] = [
-            ("append", 0, { $0.itemAdded.map { _ in () }.eraseToAnyPublisher() }, { $0.append(1) }, 1),
-            ("insert", 0, { $0.itemAdded.map { _ in () }.eraseToAnyPublisher() }, { $0.insert(1, at: 0) }, 1),
-            ("removeAt", 1, { $0.itemRemoved.map { _ in () }.eraseToAnyPublisher() }, { $0.removeAt(0) }, 0),
-            ("clear", 1, { $0.reset }, { $0.clear() }, 0),
-            ("replaceAll", 1, { $0.reset }, { $0.replaceAll([1, 2]) }, 2),
-            ("withBatch", 0, { $0.reset }, { list in list.withBatch { list.append(1) } }, 1),
-        ]
+    func testCol072ListMutationRunsEveryStepOnce() {
+        let cases:
+            [(
+                String, Int, (ObservableList<Int>) -> AnyPublisher<Void, Never>,
+                (ObservableList<Int>) -> Void, Int
+            )] = [
+                (
+                    "append", 0, { $0.itemAdded.map { _ in () }.eraseToAnyPublisher() },
+                    { $0.append(1) }, 1
+                ),
+                (
+                    "insert", 0, { $0.itemAdded.map { _ in () }.eraseToAnyPublisher() },
+                    { $0.insert(1, at: 0) }, 1
+                ),
+                (
+                    "removeAt", 1, { $0.itemRemoved.map { _ in () }.eraseToAnyPublisher() },
+                    { $0.removeAt(0) }, 0
+                ),
+                ("clear", 1, { $0.reset }, { $0.clear() }, 0),
+                ("replaceAll", 1, { $0.reset }, { $0.replaceAll([1, 2]) }, 2),
+                ("withBatch", 0, { $0.reset }, { list in list.withBatch { list.append(1) } }, 1),
+            ]
         for (name, initial, event, act, finalCount) in cases {
             let list = ObservableList<Int>()
             for _ in 0..<initial { list.append(1) }
-            var first = 0, second = 0
+            var first = 0
+            var second = 0
             var names: [String] = []
             event(list).sink { first += 1 }.store(in: &cancellables)
             event(list).sink { second += 1 }.store(in: &cancellables)
@@ -81,7 +96,7 @@ final class CollectionNotificationStepTests: XCTestCase {
 
     /// COL-072 — a key-view notification is followed by the dictionary event
     /// and one hub message, and both views match the entries.
-    func testCOL072KeyViewNotificationPrecedesEveryDictionaryStep() throws {
+    func testCol072KeyViewNotificationPrecedesEveryDictionaryStep() throws {
         let cases: [(String, (ObservableDictionary<String, Int, String>) throws -> Void)] = [
             ("add", { try $0.add("b", 2, "x") }),
             ("set", { $0.set("b", 2, "x") }),

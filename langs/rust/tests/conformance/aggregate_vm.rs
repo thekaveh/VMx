@@ -5,8 +5,8 @@ use std::sync::{
 use std::time::Duration;
 
 use vmx::{
-    Command, ConstructionStatus, ForwardingComponentVm, Message, MessageHub, NullDispatcher,
-    ParentHandle, VmNode, VmxError,
+    ConstructionStatus, ForwardingComponentVm, Message, MessageHub, NullDispatcher, ParentHandle,
+    VmNode, VmxError,
 };
 
 type TextVm = vmx::ComponentVm<&'static str>;

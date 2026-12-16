@@ -131,12 +131,12 @@ container, with the same action, positions, and (in typed flavors) items as the
 local event; replacement keeps each flavor's local decomposition. The local
 event is delivered first. A batch publishes nothing inside its scope and one
 `Reset` after the local `Reset` on outermost completion; a mutation that raises
-no local event publishes nothing. An ownership transfer publishes the old
+no local event publishes nothing. `Clear()` on an empty container is such a
+mutation: it raises no local event and does not dirty a batch (ADR-0292). An ownership transfer publishes the old
 container's `Remove` before the new container's `Add`. Publication uses the
 hub's ordinary `Send`, so hub transactions defer it (chapter 03 §3.3); a
 disposed container publishes nothing, and a forwarding wrapper publishes
-nothing of its own. Rust additionally publishes `PropertyChanged("Count")` when
-the size changes (ADR-0085). `COMP-042..045` and `GRP-012..013` are normative.
+nothing of its own. No flavor sends a hub `Count` message for a container (ADR-0298). `COMP-042..045` and `GRP-012..013` are normative.
 
 A container sends no hub message once its disposal is requested, also when it
 defers the disposal (chapter 06 §4.2, §4.3 rule 5). It checks after its local
@@ -145,8 +145,7 @@ that disposes the container suppresses the hub message of the change it
 observes, and the local event is still delivered. The result is the same
 whether the disposal runs at once or is deferred. In a transfer whose old
 container requests its own disposal before its `Remove` publication, the hub
-receives only the new container's `Add`. Rust's `Count` message follows the
-same rule (ADR-0190, `COMP-049`).
+receives only the new container's `Add` (ADR-0190, `COMP-049`).
 
 A failing local subscriber does not undo the committed change and does not
 suppress its hub message. The container still sends exactly one
@@ -173,13 +172,13 @@ completeness does not claim member-for-member API identity. Identifier casing
 follows the per-language idiom of ADR-0006. The same logical type appears under
 the following names:
 
-| Concept            | C#                        | Python             | TypeScript                | Swift                     | Rust                    |
-| ------------------ | ------------------------- | ------------------ | ------------------------- | ------------------------- | ----------------------- |
-| Unmodeled VM       | `ComponentVM`             | `ComponentVM`      | `ComponentVM`             | `ComponentVM`             | `ComponentVm`           |
-| Modeled VM         | `ComponentVM<M>`          | `ComponentVMOf[M]` | `ComponentVMOf<M>`        | `ComponentVMOf<M>`        | `ComponentVm<M>`        |
-| Status property    | `Status`                  | `status`           | `status`                  | `status`                  | `status()`              |
-| Builder entrypoint | `Builder()`               | `builder()`        | `builder()`               | `builder()`               | `builder()`             |
-| Null hub singleton | `NullMessageHub.Instance` | `NULL_MESSAGE_HUB` | `NullMessageHub.INSTANCE` | `NullMessageHub.INSTANCE` | `NullMessageHub::hub()` |
+| Concept            | C#                        | Python             | TypeScript                | Swift                   | Rust                    |
+| ------------------ | ------------------------- | ------------------ | ------------------------- | ----------------------- | ----------------------- |
+| Unmodeled VM       | `ComponentVM`             | `ComponentVM`      | `ComponentVM`             | `ComponentVM`           | `ComponentVm`           |
+| Modeled VM         | `ComponentVM<M>`          | `ComponentVMOf[M]` | `ComponentVMOf<M>`        | `ComponentVMOf<M>`      | `ComponentVm<M>`        |
+| Status property    | `Status`                  | `status`           | `status`                  | `status`                | `status()`              |
+| Builder entrypoint | `Builder()`               | `builder()`        | `builder()`               | `builder()`             | `builder()`             |
+| Null hub singleton | `NullMessageHub.Instance` | `NULL_MESSAGE_HUB` | `NullMessageHub.INSTANCE` | `NullMessageHub.shared` | `NullMessageHub::hub()` |
 
 C# uses PascalCase, Python and Rust methods use snake_case, TypeScript and
 Swift use camelCase. C# and Rust keep the same public type name for modeled and
@@ -266,10 +265,16 @@ inventory and per-type behaviors are published in the
 [Disposal Contract](../docs/content/primitives/disposal-contract.md). See
 ADR-0084 and `DISP-001..006`.
 
+A subscription made after `Dispose()` has returned, to a stream that its owner
+completes at disposal, receives completion only. It receives no value and no
+error, and the subscribe call does not raise. A subscription that races a
+dispose on another thread MAY first receive a value. The subject stays
+released (ADR-0310, `DISP-015`).
+
 ## 5. Conformance
 
-Chapter 12 §30 states the cross-cutting `DISP-001` to `DISP-006` IDs. They
-check the §4 invariant for VM cascades, commands, hubs, interaction owners,
+Chapter 12 §30 states the cross-cutting `DISP-001` to `DISP-006` IDs and
+`DISP-015`. They check the §4 invariant for VM cascades, commands, hubs, interaction owners,
 reactive helpers, and collection and projection helpers. The Conformance
 section of each owning chapter maps them to its rules.
 

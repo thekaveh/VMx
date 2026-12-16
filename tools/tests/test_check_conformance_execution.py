@@ -7,6 +7,7 @@ import textwrap
 from pathlib import Path
 
 import check_conformance_execution as cce
+import conformance_markers as cm
 import pytest
 
 CATALOG = """\
@@ -261,6 +262,27 @@ def test_vitest_ids_come_from_exact_describe_titles(tmp_path: Path) -> None:
         "LIFE-004": "failed",
     }
     assert len(data["ids"]["LIFE-004"]["cases"]) == 1  # prose never maps
+
+
+def test_vitest_credits_a_six_letter_id(tmp_path: Path) -> None:
+    # The execution check reads the six-letter RSTATE prefix (#2116).
+    (tmp_path / "spec").mkdir()
+    (tmp_path / "spec" / "12-conformance.md").write_text("### RSTATE-001\n", encoding="utf-8")
+    report = _write(
+        tmp_path / "vitest.xml",
+        """\
+        <testsuites tests="1">
+          <testsuite name="tests/conformance/rstate.test.ts" tests="1">
+            <testcase classname="rstate.test.ts" name="RSTATE-001 &gt; registers"/>
+          </testsuite>
+        </testsuites>
+        """,
+    )
+
+    rc, data = _run(tmp_path, "typescript", report)
+
+    assert rc == 0
+    assert data["ids"]["RSTATE-001"]["status"] == "passed"
 
 
 def test_vitest_file_load_failure_is_rejected(tmp_path: Path) -> None:
@@ -731,7 +753,7 @@ def test_marker_without_a_test_function_is_rejected(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("skipped", [False, True], ids=["all-pass", "one-skipped"])
 def test_real_catalog_requires_every_library_id(tmp_path: Path, skipped: bool) -> None:
-    required = sorted(cce.ccc.parse_catalog_ids(cce.REPO_ROOT / cce.CATALOG_REL))
+    required = sorted(cm.parse_catalog_ids(cce.REPO_ROOT / cce.CATALOG_REL))
     assert len(required) > 400
     cases = [
         _pytest_case(f"test_{n}", ident, "<skipped/>" if skipped and n == 0 else "")

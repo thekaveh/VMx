@@ -113,7 +113,7 @@
 <rect x="120" y="558" width="1590" height="138" rx="8" fill="#0f172a"/>
 <rect x="120" y="558" width="1590" height="138" rx="8" fill="rgba(15, 23, 42, 0.94)" stroke="#fb923c" stroke-width="1.2"/>
 <text x="136" y="582" fill="#f8fafc" font-size="13" font-weight="700" text-anchor="start">Cross-flavor parity facts</text>
-<text x="136" y="604" fill="#cbd5e1" font-size="12" font-weight="400" text-anchor="start">The Notes Workspace portfolio exercises 19 VMx features in every flagship host.</text>
+<text x="136" y="604" fill="#cbd5e1" font-size="12" font-weight="400" text-anchor="start">Every flagship host runs the same Notes Workspace scenario.</text>
 <text x="136" y="622" fill="#cbd5e1" font-size="12" font-weight="400" text-anchor="start">ThemeVM remains a workspace-owned sibling rather than an AggregateVM7 child, while GlobalSearchVM demonstrates TokenPagedComposition.</text>
 <text x="136" y="640" fill="#cbd5e1" font-size="12" font-weight="400" text-anchor="start">Views stay thin; adapter code owns the framework-native property, command, collection, dialog, and dispatcher bridges.</text>
 <rect x="288" y="280" width="88" height="20" rx="10" fill="#0f172a" stroke="#22d3ee" stroke-width="1"/>

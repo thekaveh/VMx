@@ -1,6 +1,7 @@
 using System.Reactive.Linq;
 using VMx.Components;
 using VMx.Internal;
+using VMx.Services;
 
 namespace VMx.Messages;
 
@@ -40,12 +41,10 @@ public static class SubscribeValueExtensions
         var comparer = equalityComparer ?? EqualityComparer<TValue>.Default;
         var current = selector(source);
         if (fireImmediately) callback(current, current);
-        var identity = SenderIdentity.Of(source);
 
-        return source.Hub.Messages.Subscribe(message =>
+        return source.Hub.MessagesFrom(source).Subscribe(message =>
         {
-            if (message is not IPropertyChangedMessage<object> propertyChanged ||
-                !ReferenceEquals(propertyChanged.SenderObject, identity))
+            if (message is not IPropertyChangedMessage<object>)
             {
                 return;
             }

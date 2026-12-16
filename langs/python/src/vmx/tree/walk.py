@@ -18,7 +18,7 @@ class _AggregateComponents(Protocol):
     """The typed accessor an aggregate VM exposes for tree traversal — its
     component slots in declaration order.
 
-    VMX-137: walking via this method (instead of probing ``component_{i}`` name
+    Walking via this method (instead of probing ``component_{i}`` name
     strings bounded at ``range(1, 7)``) keeps ``walk``/``walk_expanded``/``find``
     correct for any arity, including a future AggregateVM7+.
     """

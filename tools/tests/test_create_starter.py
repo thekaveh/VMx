@@ -477,6 +477,14 @@ def test_every_channel_has_an_allowlist_and_a_manifest() -> None:
     assert set(starter.MANIFEST_FILES) == set(starter.CHANNELS)
 
 
+def test_starters_readme_names_every_channel_and_no_version() -> None:
+    text = (REPO_ROOT / "starters" / "README.md").read_text(encoding="utf-8")
+    for channel in starter.CHANNELS:
+        assert f"`{channel}`" in text, channel
+    # The page links the integration guide for versions; it must not copy one.
+    assert not re.search(r"(?<![\d.])\d+\.\d+\.\d+(?![\d.])", text)
+
+
 @pytest.mark.parametrize("channel", sorted(EXPECTED_TEMPLATES))
 def test_each_template_holds_only_its_version_free_allowlist(channel: str) -> None:
     files = {path.as_posix() for path in starter.template_files(channel)}

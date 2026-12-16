@@ -3,10 +3,12 @@
  * docs/content/integration/index.md. The docs-snippet regions
  * are shown there verbatim, dedented, and `make docs-check` keeps them equal.
  * No conformance ID: this is a recipe over ComponentVMOf, not a primitive.
+ * The discriminator-mode region backs docs/content/primitives/patterns-and-anti-patterns.md.
  */
 import { describe, expect, it } from "vitest";
 import {
   ComponentVMOf,
+  DiscriminatorVM,
   type IMessage,
   MessageHub,
   PropertyChangedMessage,
@@ -95,5 +97,19 @@ describe("connection-state recipe", () => {
 
     expect(changes).toHaveLength(3);
     expect(feed.model).toEqual({ status: "disconnected", reason: "closed by server" });
+  });
+});
+
+describe("one active key recipe", () => {
+  it("holds the feed mode in one key instead of several booleans", () => {
+    // docs-snippet:start discriminator-mode
+    type FeedMode = "connected" | "reconnecting" | "disconnected";
+    const mode = new DiscriminatorVM<FeedMode>("connected");
+    mode.setActiveKey("reconnecting");
+    // One key holds the mode, so no second flag can disagree with it.
+    expect(mode.isActive("reconnecting")).toBe(true);
+    expect(mode.activeKey).toBe("reconnecting");
+    // docs-snippet:end discriminator-mode
+    mode.dispose();
   });
 });

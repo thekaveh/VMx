@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-labelledby="diagram-title diagram-description" style="font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;">
   <title id="diagram-title">Notes Showcase VM Hierarchy</title>
-  <desc id="diagram-description">19-feature flagship hierarchy across C#, Python, TypeScript, and Swift</desc>
+  <desc id="diagram-description">Flagship hierarchy across C#, Python, TypeScript, and Swift</desc>
   <defs>
     <style>text { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }</style>
     <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
@@ -13,7 +13,7 @@
   <rect width="100%" height="100%" fill="#020617"/>
   <rect width="100%" height="100%" fill="url(#grid)"/>
   <text x="40" y="54" fill="white" font-size="28" font-weight="700" text-anchor="start">Notes Showcase VM Hierarchy</text>
-  <text x="40" y="84" fill="#94a3b8" font-size="15" font-weight="400" text-anchor="start">19-feature flagship hierarchy across C#, Python, TypeScript, and Swift</text>
+  <text x="40" y="84" fill="#94a3b8" font-size="15" font-weight="400" text-anchor="start">Flagship hierarchy across C#, Python, TypeScript, and Swift</text>
   <path d="M240,230 C240,230 240,310 240,310" fill="none" stroke="#64748b" stroke-width="2.2" marker-end="url(#arrowhead)"/>
 <rect x="196.5" y="245" width="87.0" height="20" rx="3" fill="#020617"/>
 <text x="240" y="260" fill="#94a3b8" font-size="12" font-weight="400" text-anchor="middle">Component1</text>
@@ -51,8 +51,8 @@
 <rect x="80" y="310" width="320" height="295" rx="12" fill="#0f172a"/>
 <rect x="80" y="310" width="320" height="295" rx="12" fill="rgba(8, 51, 68, 0.42)" stroke="#22d3ee" stroke-width="2"/>
 <text x="240" y="342" fill="white" font-size="18" font-weight="700" text-anchor="middle">NotebooksRootVM</text>
-<text x="240" y="368" fill="#cbd5e1" font-size="14" font-weight="400" text-anchor="middle">TS: HierarchicalVM nodes</text>
-<text x="240" y="392" fill="#cbd5e1" font-size="14" font-weight="400" text-anchor="middle">C# / Py / Swift: flat parent-id</text>
+<text x="240" y="368" fill="#cbd5e1" font-size="14" font-weight="400" text-anchor="middle">Py, TS: HierarchicalVM nodes</text>
+<text x="240" y="392" fill="#cbd5e1" font-size="14" font-weight="400" text-anchor="middle">C#, Swift: flat parent-id</text>
 <text x="240" y="416" fill="#cbd5e1" font-size="14" font-weight="400" text-anchor="middle">recursive notebook relationships</text>
 <text x="240" y="440" fill="#cbd5e1" font-size="14" font-weight="400" text-anchor="middle">current notebook selection</text>
 <text x="240" y="464" fill="#cbd5e1" font-size="14" font-weight="400" text-anchor="middle">walk / children accessors</text>

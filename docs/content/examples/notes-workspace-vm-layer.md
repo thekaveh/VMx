@@ -28,8 +28,8 @@ Rust-specific adapter rather than one of the four UI-backed flagship hosts:
 
 - `WorkspaceVM` is the composition root. It wraps an `AggregateVM6` over the
   six primary children.
-- `NotebooksRootVM` and `NotebookVM` project the notebook tree. TypeScript
-  uses `HierarchicalVM` nodes and a `TreeSelection`. C#, Python, and Swift use
+- `NotebooksRootVM` and `NotebookVM` project the notebook tree. Python and
+  TypeScript use `HierarchicalVM` nodes and a `TreeSelection`. C# and Swift use
   flat `ComponentVM`-based adapters that keep the
   `TreeStructureChangedMessage` behavior.
 - `NotesViewVM` owns selection, filtering, and paging over notes.

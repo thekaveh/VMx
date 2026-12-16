@@ -9,14 +9,14 @@ import type { IMessageHub } from "../services/messageHub.js";
 import type { IDispatcher } from "../services/dispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
+import { NOT_SET, patchState } from "../builders/builderState.js";
 import {
   AggregateParent,
   buildAggregateCandidate,
   replaceAggregateSlots,
+  type AggregateVMInit,
 } from "./ownership.js";
 import { disposeBestEffort } from "../components/disposal.js";
-
-const SENTINEL = Symbol("not-set");
 
 export class AggregateVM3<
   VM1 extends ComponentVMBase,
@@ -31,13 +31,24 @@ export class AggregateVM3<
   #component2: VM2 | null = null;
   #component3: VM3 | null = null;
 
-  constructor(opts: {
-    name: string; hint?: string; hub: IMessageHub; dispatcher: IDispatcher;
-    factory1: () => VM1; factory2: () => VM2; factory3: () => VM3;
-  }) {
+  /**
+   * @deprecated `factory1` to `factory3` are renamed `component1` to
+   * `component3`, the builder names. 4.0.0 removes this signature (#1593).
+   */
+  constructor(opts: AggregateVMInit & { factory1: () => VM1; factory2: () => VM2; factory3: () => VM3 });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: AggregateVMInit & { component1: () => VM1; component2: () => VM2; component3: () => VM3 });
+  constructor(opts: AggregateVMInit & (
+    | { factory1: () => VM1; factory2: () => VM2; factory3: () => VM3 }
+    | { component1: () => VM1; component2: () => VM2; component3: () => VM3 }
+  )) {
     super(opts);
     this.#aggregateParent = new AggregateParent(this, () => this.components());
-    this.#factory1 = opts.factory1; this.#factory2 = opts.factory2; this.#factory3 = opts.factory3;
+    if ("component1" in opts) {
+      this.#factory1 = opts.component1; this.#factory2 = opts.component2; this.#factory3 = opts.component3;
+    } else {
+      this.#factory1 = opts.factory1; this.#factory2 = opts.factory2; this.#factory3 = opts.factory3;
+    }
   }
 
   get type(): ViewModelType { return ViewModelType.Aggregate; }
@@ -46,7 +57,7 @@ export class AggregateVM3<
   get component3(): VM3 | null { return this.#component3; }
 
   /**
-   * VMX-023: component slots in declaration order (null slots omitted). Tree
+   * Component slots in declaration order (null slots omitted). Tree
    * traversal uses this typed accessor instead of `component${i}` reflection.
    */
   components(): readonly ComponentVMBase[] {
@@ -98,13 +109,47 @@ export class AggregateVM3<
     ]);
   }
 
+  /**
+   * Starts an empty builder. Each argument sets its factory, as the matching
+   * `.componentN()` setter does, so the type arguments are inferred (ADR-0328).
+   */
   static builder<
     VM1 extends ComponentVMBase,
     VM2 extends ComponentVMBase,
     VM3 extends ComponentVMBase,
-  >(): AggregateVM3Builder<VM1, VM2, VM3> {
-    return new AggregateVM3Builder<VM1, VM2, VM3>();
+  >(
+    component1?: () => VM1,
+    component2?: () => VM2,
+    component3?: () => VM3,
+  ): AggregateVM3Builder<VM1, VM2, VM3> {
+    let b = new AggregateVM3Builder<VM1, VM2, VM3>();
+    if (arguments.length > 0) b = b.component1(component1 as () => VM1);
+    if (arguments.length > 1) b = b.component2(component2 as () => VM2);
+    if (arguments.length > 2) b = b.component3(component3 as () => VM3);
+    return b;
   }
+}
+
+interface AggregateVM3BuilderState<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase> {
+  name: string | null;
+  hint: string;
+  hub: IMessageHub | null;
+  dispatcher: IDispatcher | null;
+  factory1: (() => VM1) | typeof NOT_SET;
+  factory2: (() => VM2) | typeof NOT_SET;
+  factory3: (() => VM3) | typeof NOT_SET;
+}
+
+function aggregateVM3BuilderDefaults<VM1 extends ComponentVMBase, VM2 extends ComponentVMBase, VM3 extends ComponentVMBase>(): AggregateVM3BuilderState<VM1, VM2, VM3> {
+  return {
+    name: null,
+    hint: "",
+    hub: null,
+    dispatcher: null,
+    factory1: NOT_SET,
+    factory2: NOT_SET,
+    factory3: NOT_SET,
+  };
 }
 
 export class AggregateVM3Builder<
@@ -112,42 +157,38 @@ export class AggregateVM3Builder<
   VM2 extends ComponentVMBase,
   VM3 extends ComponentVMBase,
 > {
-  #name: string | null = null;
-  #hint = "";
-  #hub: IMessageHub | null = null;
-  #dispatcher: IDispatcher | null = null;
-  #factory1: (() => VM1) | typeof SENTINEL = SENTINEL;
-  #factory2: (() => VM2) | typeof SENTINEL = SENTINEL;
-  #factory3: (() => VM3) | typeof SENTINEL = SENTINEL;
+  #state: Readonly<AggregateVM3BuilderState<VM1, VM2, VM3>>;
 
   constructor(from?: AggregateVM3Builder<VM1, VM2, VM3>) {
-    if (from) {
-      this.#name = from.#name; this.#hint = from.#hint;
-      this.#hub = from.#hub; this.#dispatcher = from.#dispatcher;
-      this.#factory1 = from.#factory1; this.#factory2 = from.#factory2;
-      this.#factory3 = from.#factory3;
-    }
+    this.#state = from ? from.#state : aggregateVM3BuilderDefaults<VM1, VM2, VM3>();
   }
 
-  name(v: string): AggregateVM3Builder<VM1, VM2, VM3> { const b = new AggregateVM3Builder<VM1, VM2, VM3>(this); b.#name = v; return b; }
-  hint(v: string): AggregateVM3Builder<VM1, VM2, VM3> { const b = new AggregateVM3Builder<VM1, VM2, VM3>(this); b.#hint = v; return b; }
-  services(hub: IMessageHub, disp: IDispatcher): AggregateVM3Builder<VM1, VM2, VM3> { const b = new AggregateVM3Builder<VM1, VM2, VM3>(this); b.#hub = hub; b.#dispatcher = disp; return b; }
-  component1(f: () => VM1): AggregateVM3Builder<VM1, VM2, VM3> { const b = new AggregateVM3Builder<VM1, VM2, VM3>(this); b.#factory1 = f; return b; }
-  component2(f: () => VM2): AggregateVM3Builder<VM1, VM2, VM3> { const b = new AggregateVM3Builder<VM1, VM2, VM3>(this); b.#factory2 = f; return b; }
-  component3(f: () => VM3): AggregateVM3Builder<VM1, VM2, VM3> { const b = new AggregateVM3Builder<VM1, VM2, VM3>(this); b.#factory3 = f; return b; }
+  #with(patch: Partial<AggregateVM3BuilderState<VM1, VM2, VM3>>): AggregateVM3Builder<VM1, VM2, VM3> {
+    const b = new AggregateVM3Builder<VM1, VM2, VM3>();
+    b.#state = patchState(this.#state, patch);
+    return b;
+  }
+
+  name(v: string): AggregateVM3Builder<VM1, VM2, VM3> { return this.#with({ name: v }); }
+  hint(v: string): AggregateVM3Builder<VM1, VM2, VM3> { return this.#with({ hint: v }); }
+  services(hub: IMessageHub, disp: IDispatcher): AggregateVM3Builder<VM1, VM2, VM3> { return this.#with({ hub, dispatcher: disp }); }
+  component1(f: () => VM1): AggregateVM3Builder<VM1, VM2, VM3> { return this.#with({ factory1: f }); }
+  component2(f: () => VM2): AggregateVM3Builder<VM1, VM2, VM3> { return this.#with({ factory2: f }); }
+  component3(f: () => VM3): AggregateVM3Builder<VM1, VM2, VM3> { return this.#with({ factory3: f }); }
 
   build(): AggregateVM3<VM1, VM2, VM3> {
-    if (isUnset(this.#name)) throw new BuilderValidationError("name");
-    if (isUnset(this.#hub) || isUnset(this.#dispatcher)) throw new BuilderValidationError("services");
-    if (this.#factory1 === SENTINEL || isUnset(this.#factory1)) throw new BuilderValidationError("component1");
-    if (this.#factory2 === SENTINEL || isUnset(this.#factory2)) throw new BuilderValidationError("component2");
-    if (this.#factory3 === SENTINEL || isUnset(this.#factory3)) throw new BuilderValidationError("component3");
-    const factory1 = this.#factory1;
-    const factory2 = this.#factory2;
-    const factory3 = this.#factory3;
+    const s = this.#state;
+    if (isUnset(s.name)) throw new BuilderValidationError("name");
+    if (isUnset(s.hub) || isUnset(s.dispatcher)) throw new BuilderValidationError("services");
+    if (s.factory1 === NOT_SET || isUnset(s.factory1)) throw new BuilderValidationError("component1");
+    if (s.factory2 === NOT_SET || isUnset(s.factory2)) throw new BuilderValidationError("component2");
+    if (s.factory3 === NOT_SET || isUnset(s.factory3)) throw new BuilderValidationError("component3");
+    const factory1 = s.factory1;
+    const factory2 = s.factory2;
+    const factory3 = s.factory3;
     return new AggregateVM3<VM1, VM2, VM3>({
-      name: this.#name, hint: this.#hint, hub: this.#hub, dispatcher: this.#dispatcher,
-      factory1, factory2, factory3,
+      name: s.name, hint: s.hint, hub: s.hub, dispatcher: s.dispatcher,
+      component1: factory1, component2: factory2, component3: factory3,
     });
   }
 }

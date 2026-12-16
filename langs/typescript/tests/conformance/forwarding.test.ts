@@ -1,7 +1,5 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
-  MessageHub,
-  RxDispatcher,
   ComponentVMOf,
   CompositeVM,
   ComponentVM,
@@ -10,9 +8,7 @@ import {
   ForwardingCompositeVM,
   GroupVM,
 } from "../../src/index.js";
-
-function makeHub() { return new MessageHub(); }
-function makeDisp() { return RxDispatcher.immediate(); }
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
 // ---------------------------------------------------------------------------
 // FWD-001
@@ -25,7 +21,7 @@ describe("FWD-001", () => {
       .name("inner")
       .hint("inner-hint")
       .model("inner-model")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .build();
 
     class NoopForwarding extends ForwardingComponentVM<string> {
@@ -79,7 +75,7 @@ describe("FWD-001", () => {
     const inner = ComponentVMOf.builder<string>()
       .name("inner")
       .model("before")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .build();
 
     class NoopForwarding extends ForwardingComponentVM<string> {
@@ -102,11 +98,11 @@ describe("FWD-001", () => {
     const inner = ComponentVMOf.builder<string>()
       .name("inner")
       .model("model")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .build();
     const parent = CompositeVM.builder<ComponentVMOf<string>>()
       .name("parent")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [inner])
       .build();
     parent.construct();
@@ -129,12 +125,12 @@ describe("FWD-001", () => {
     const inner = ComponentVMOf.builder<string>()
       .name("inner")
       .model("model")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .build();
     const forwarding = new ForwardingComponentVM(inner);
     const parent = CompositeVM.builder<ForwardingComponentVM<string>>()
       .name("parent")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [])
       .build();
 
@@ -151,7 +147,7 @@ describe("FWD-001", () => {
 describe("FWD-004", () => {
   it("transfers one underlying owner when an already-owned component is wrapped", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const inner = ComponentVMOf.builder<string>()
       .name("inner").model("model").services(hub, dispatcher).build();
     const oldParent = CompositeVM.builder<ComponentVMOf<string>>()
@@ -211,7 +207,7 @@ describe("FWD-004", () => {
 
   it("transfers a wrapped composite that another composite owns", () => {
     const hub = makeHub();
-    const dispatcher = makeDisp();
+    const dispatcher = makeDispatcher();
     const inner = CompositeVM.builder<ComponentVM>()
       .name("inner").services(hub, dispatcher).children(() => []).build();
     const old = CompositeVM.builder<CompositeVM<ComponentVM>>()
@@ -254,7 +250,7 @@ describe("FWD-002", () => {
       .name("inner")
       .hint("inner-hint")
       .model("m")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .build();
 
     class OverrideHint extends ForwardingComponentVM<string> {
@@ -293,7 +289,7 @@ describe("FWD-002", () => {
 describe("FWD-003", () => {
   it("ForwardingCompositeVM forwards iteration", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const vm1 = ComponentVM.builder().name("vm1").services(hub, disp).build();
     const vm2 = ComponentVM.builder().name("vm2").services(hub, disp).build();
     const composite = CompositeVM.builder<ComponentVM>()
@@ -315,7 +311,7 @@ describe("FWD-003", () => {
 
   it("ForwardingCompositeVM forwards setAt to wrapped (parity with C# this[int] setter)", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const vm1 = ComponentVM.builder().name("vm1").services(hub, disp).build();
     const vm2 = ComponentVM.builder().name("vm2").services(hub, disp).build();
     const vm3 = ComponentVM.builder().name("vm3").services(hub, disp).build();
@@ -338,7 +334,7 @@ describe("FWD-003", () => {
 
   it("ForwardingCompositeVM delegates the complete composite surface", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const vm1 = ComponentVM.builder().name("vm1").services(hub, disp).build();
     const vm2 = ComponentVM.builder().name("vm2").services(hub, disp).build();
     const composite = CompositeVM.builder<ComponentVM>()
@@ -371,6 +367,47 @@ describe("FWD-003", () => {
     expect(membershipChanges).toBe(1);
     membership.unsubscribe();
   });
+
+  it("ForwardingCompositeVM forwards the eleven lifecycle and selection methods to the wrapped composite", () => {
+    const hub = makeHub();
+    const disp = makeDispatcher();
+    const vm1 = ComponentVM.builder().name("vm1").services(hub, disp).build();
+    const composite = CompositeVM.builder<ComponentVM>()
+      .name("composite")
+      .services(hub, disp)
+      .children(() => [vm1])
+      .build();
+    const fwd = new ForwardingCompositeVM(composite);
+    const spies = {
+      canConstruct: vi.spyOn(composite, "canConstruct").mockReturnValue(true),
+      construct: vi.spyOn(composite, "construct").mockImplementation(() => {}),
+      canDestruct: vi.spyOn(composite, "canDestruct").mockReturnValue(true),
+      destruct: vi.spyOn(composite, "destruct").mockImplementation(() => {}),
+      canReconstruct: vi.spyOn(composite, "canReconstruct").mockReturnValue(true),
+      reconstruct: vi.spyOn(composite, "reconstruct").mockImplementation(() => {}),
+      dispose: vi.spyOn(composite, "dispose").mockImplementation(() => {}),
+      canSelect: vi.spyOn(composite, "canSelect").mockReturnValue(true),
+      select: vi.spyOn(composite, "select").mockImplementation(() => {}),
+      canDeselect: vi.spyOn(composite, "canDeselect").mockReturnValue(true),
+      deselect: vi.spyOn(composite, "deselect").mockImplementation(() => {}),
+    };
+
+    expect(fwd.canConstruct()).toBe(true);
+    fwd.construct();
+    expect(fwd.canDestruct()).toBe(true);
+    fwd.destruct();
+    expect(fwd.canReconstruct()).toBe(true);
+    fwd.reconstruct();
+    fwd.dispose();
+    expect(fwd.canSelect()).toBe(true);
+    fwd.select();
+    expect(fwd.canDeselect()).toBe(true);
+    fwd.deselect();
+
+    for (const spy of Object.values(spies)) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -394,7 +431,7 @@ describe("FWD-005", () => {
     return ComponentVMOf.builder<string>()
       .name("inner")
       .model("m")
-      .services(makeHub(), makeDisp())
+      .services(makeHub(), makeDispatcher())
       .build();
   }
 
@@ -438,7 +475,7 @@ describe("FWD-005", () => {
 
   it("composite decorators register owned resources on the wrapped composite", () => {
     const inner = CompositeVM.builder<ComponentVM>()
-      .name("inner").services(makeHub(), makeDisp()).children(() => []).build();
+      .name("inner").services(makeHub(), makeDispatcher()).children(() => []).build();
     const decorator = new OwningCompositeDecorator(inner);
     const released: string[] = [];
     decorator.register(() => released.push("r1"));

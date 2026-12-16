@@ -13,6 +13,8 @@ this package also contains the changes in the 0.1.2 section of
 
 ### Added
 
+- `useCommand` and `useParameterizedCommand` return `blockedReason` and re-render when it changes (#616).
+
 - `useParameterizedCommand(command, parameter, options?)` binds an
   `ICommandOf<T>`. `canExecute` re-reads `canExecute(parameter)` on
   `canExecuteChanged` and when `parameter` changes, and `execute` passes
@@ -26,9 +28,32 @@ this package also contains the changes in the 0.1.2 section of
   the command sends on its `errors` channel while the component is mounted
   (#1394). The new `UseCommandOptions` type describes the option.
 
+- `useFormVm(form, store)` binds a `FormVM`: `model`, `snapshot`, `isDirty`,
+  `isValid`, `errors`, and the last command-path `approveError` (#1651).
+
+- `useObservableList` and `useVmCollection` take `{ schedule: "frame" }` and
+  re-render at most once per animation frame (#1662).
+
+- `useObservableState(source, changed, read, equality?)` binds a VMx object
+  without a hub (#1663).
+
+- `useVm`, `useObservableList` and `useObservableState` accept a `null` source
+  (#1663).
+
 ### Changed
 
-- The `@thekaveh/vmx` peer range is now `^3.30.0`; it was `^3.24.1` (#1357).
+- `useObservableList` takes `ListSource<T>`, so the read-only key views of
+  `ObservableDictionary` bind without a cast (#1663).
+
+- `useObservableList` and `useVmCollection` copy the collection once per render
+  instead of once per event (#1662).
+
+- `useObservableList` subscribes once, to `ObservableList.collectionChanged`
+  (ADR-0304, #1632), instead of its four granular streams. It re-renders on the
+  same changes. The member first ships in `@thekaveh/vmx` 3.31.0, so the peer
+  range moved to `^3.31.0`; with `^3.30.0` the hook would fail on an older core.
+
+- The `@thekaveh/vmx` peer range is now `^3.31.0`; it was `^3.24.1` (#1357).
   `useVm` and `createVmxStore` see `CompositeVM` and `GroupVM` membership
   changes only through hub messages, and the core sends those messages from
   3.27.0. Version 3.30.0 is the lowest published core that sends them. With
@@ -37,10 +62,11 @@ this package also contains the changes in the 0.1.2 section of
 
 ### Fixed
 
-- The locked development dependency graph now uses `minimatch` 11.0.3 through
-  an `overrides` entry. This removes the glob-pattern denial-of-service
-  advisory GHSA-g3hv-75wg-m249. The published package does not depend on
-  `minimatch`.
+- The locked development dependency graph uses `minimatch` 11.0.10, which removes the
+  glob-pattern denial-of-service advisories GHSA-g3hv-75wg-m249 and
+  GHSA-cf2h-pxjq-68xw (#2413). ESLint 10.15.0 and typescript-eslint 8.73.0
+  declare `minimatch` `^11`, so no `overrides` entry is needed (#1389). The
+  published package does not depend on `minimatch`.
 - A `useCommand` binding to a disposed `DecoratorCommand`, `CompositeCommand`
   or `ConfirmationDecoratorCommand` now renders as disabled. The adapter code
   is unchanged; this needs the next `@thekaveh/vmx` release, where those
@@ -63,9 +89,18 @@ this package also contains the changes in the 0.1.2 section of
   forced a re-render at subscribe. A VM mutation between render and
   subscription still shows, and a message from another VM on the same hub
   in that interval still causes no render (#1661).
+- The sender tracker's TSDoc and README §3 now say that a whole-VM `useVm` render
+  creates the hub's message counter and its subscription. A render that never
+  commits leaves at most one such subscription per hub, and the next whole-VM
+  mount and unmount on that hub releases it. A test pins this bound (#2301).
 - `LICENSE` is again the canonical Apache-2.0 text, a byte copy of the
   repository root file. The published 0.1.1 tarball began `LICENSE` with a
   shell startup error line; this version does not (#1815).
+- `useVmChildren` checks a hub message against a set of the children in the last
+  committed render, not a scan of the whole list, and it records that set after
+  commit. Before, the selector wrote the list during render, so a render that
+  React discarded could change which children the check saw (#2313). The hook's
+  return value is unchanged.
 
 ## [0.1.2] - 2026-10-21
 
@@ -101,7 +136,7 @@ First version published to npm. It also contains everything listed under
   internal first-value seam, so the `@thekaveh/vmx` peer minimum rises to
   3.24.1 (#415).
 
-## [0.1.0] - 2026-08-10
+## [0.1.0] - source version of 2026-08-10, not tagged
 
 ### Added
 

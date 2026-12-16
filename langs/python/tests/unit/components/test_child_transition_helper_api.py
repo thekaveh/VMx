@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from tests.liveness import join_thread, wait_event
+from tests.schedulers import QueueScheduler
 from vmx import (
     AggregateVM1Builder,
     ComponentVM,
@@ -31,23 +32,11 @@ from vmx import (
 )
 
 
-class _Queue:
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        self.actions.append(action)
-
-
 class _Env:
     def __init__(self, *, manual: bool = False) -> None:
-        self.fg = _Queue()
-        self.bg = _Queue()
-        self.dispatcher = (
-            RxDispatcher(self.fg, self.bg)  # type: ignore[arg-type]
-            if manual
-            else RxDispatcher.immediate()
-        )
+        self.fg = QueueScheduler()
+        self.bg = QueueScheduler()
+        self.dispatcher = RxDispatcher(self.fg, self.bg) if manual else RxDispatcher.immediate()
         self.hub: MessageHub[Any] = MessageHub()
         self.log: list[str] = []
         self.hub.messages.subscribe(self._record)

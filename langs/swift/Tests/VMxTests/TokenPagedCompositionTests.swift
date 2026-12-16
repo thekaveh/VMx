@@ -1,3 +1,4 @@
+import Combine
 //
 // TokenPagedCompositionTests.swift — COL-024..COL-031.
 //
@@ -5,8 +6,65 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
+
+/// Errors a scripted COL-075 child throws from its construct or destruct hook.
+private enum Col075Error: Error, Equatable {
+    case constructFailed
+    case destructFailed
+}
+
+/// A component whose construct or destruct hook throws on demand (COL-075).
+private final class Col075Child: ComponentVMBase {
+    init(_ name: String, constructError: Col075Error? = nil, destructError: Col075Error? = nil) {
+        super.init(
+            name: name,
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared,
+            onConstruct: { if let constructError { throw constructError } },
+            onDestruct: { if let destructError { throw destructError } }
+        )
+    }
+}
+
+/// Hands out a scripted page sequence to the fetch of a COL-075 refresh test.
+private final class Col075Pages: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pages: [([ComponentVMBase], String?)]
+
+    init(_ pages: [([ComponentVMBase], String?)]) {
+        self.pages = pages
+    }
+
+    func next() -> ([ComponentVMBase], String?) {
+        lock.withLock { pages.removeFirst() }
+    }
+}
+
+/// A fixture item for the cleanupItem tests (COL-079..COL-081). Each instance is its own
+/// ownership unit (ADR-0301).
+private final class CleanupFixture {
+    let name: String
+
+    init(_ name: String) {
+        self.name = name
+    }
+}
+
+/// Records the cleanupItem calls and notifications of one test, in order.
+private final class CleanupTrace: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [String] = []
+
+    func append(_ entry: String) {
+        lock.withLock { recorded.append(entry) }
+    }
+
+    var entries: [String] {
+        lock.withLock { recorded }
+    }
+}
 
 final class TokenPagedCompositionTests: XCTestCase {
     private var cancellables: Set<AnyCancellable> = []
@@ -17,7 +75,7 @@ final class TokenPagedCompositionTests: XCTestCase {
     }
 
     /// COL-024 — token-paged initial state.
-    func testCOL024InitialState() {
+    func testCol024InitialState() {
         let sut = TokenPagedComposition<Int, String>(
             fetchNext: { token in token == nil ? ([1, 2], "next") : ([], nil) }
         )
@@ -29,7 +87,7 @@ final class TokenPagedCompositionTests: XCTestCase {
     }
 
     /// COL-025 — loadMore appends returned items and advances token.
-    func testCOL025LoadMoreAppendsAndAdvancesToken() async throws {
+    func testCol025LoadMoreAppendsAndAdvancesToken() async throws {
         var calls: [String?] = []
         let sut = TokenPagedComposition<Int, String>(fetchNext: { token in
             calls.append(token)
@@ -104,7 +162,7 @@ final class TokenPagedCompositionTests: XCTestCase {
     }
 
     /// COL-026 — terminal token disables loadMore.
-    func testCOL026TerminalTokenDisablesLoadMore() async throws {
+    func testCol026TerminalTokenDisablesLoadMore() async throws {
         let sut = TokenPagedComposition<Int, String>(
             fetchNext: { _ in ([1], nil) }
         )
@@ -182,7 +240,7 @@ final class TokenPagedCompositionTests: XCTestCase {
     /// there before the body task starts. A GCD thread calls it, so the
     /// admission window blocks that thread and never a Swift concurrency
     /// thread; the refreshes run on the cooperative pool meanwhile.
-    func testCOL026GatedOutLoadFetchesNothingAndDoesNotSupersedeALaterRefresh() async throws {
+    func testCol026GatedOutLoadFetchesNothingAndDoesNotSupersedeALaterRefresh() async throws {
         let harness = TerminalAfterAdmissionHarness()
         let sut = TokenPagedComposition<Int, String>(fetchNext: harness.fetch)
         try await sut.loadMoreCommand.executeAsync()
@@ -259,7 +317,7 @@ final class TokenPagedCompositionTests: XCTestCase {
     }
 
     /// COL-027 — refresh clears and refetches first page.
-    func testCOL027RefreshRefetchesFirstPage() async throws {
+    func testCol027RefreshRefetchesFirstPage() async throws {
         var pages: [([Int], String?)] = [([1, 2], "next"), ([9], nil)]
         let sut = TokenPagedComposition<Int, String>(fetchNext: { token in
             XCTAssertNil(token)
@@ -357,7 +415,7 @@ final class TokenPagedCompositionTests: XCTestCase {
     }
 
     /// COL-028 — refresh dedup guard suppresses redundant mutation.
-    func testCOL028RefreshDedupSuppressesRedundantMutation() async throws {
+    func testCol028RefreshDedupSuppressesRedundantMutation() async throws {
         let sut = TokenPagedComposition<Int, String>(
             fetchNext: { _ in ([1, 2], "next") },
             pagesEqual: { $0 == $1 }
@@ -373,7 +431,7 @@ final class TokenPagedCompositionTests: XCTestCase {
     }
 
     /// COL-029 — collectionChanged uses reset events.
-    func testCOL029CollectionChangedUsesReset() async throws {
+    func testCol029CollectionChangedUsesReset() async throws {
         let sut = TokenPagedComposition<Int, String>(
             fetchNext: { _ in ([1, 2], nil) }
         )
@@ -402,7 +460,7 @@ final class TokenPagedCompositionTests: XCTestCase {
     /// COL-030 — autoConstructOnAdd constructs component VMs added by a page.
     /// Catalog: the added VMs are constructed BEFORE subscribers observe the
     /// reset, so construction is checked inside the observer.
-    func testCOL030AutoConstructsAddedComponentVMs() async throws {
+    func testCol030AutoConstructsAddedComponentVMs() async throws {
         let first = try ComponentVM.builder().name("first").withNullServices().build()
         let second = try ComponentVM.builder().name("second").withNullServices().build()
         let sut = TokenPagedComposition<ComponentVM, String>(
@@ -420,14 +478,147 @@ final class TokenPagedCompositionTests: XCTestCase {
         try await sut.loadMoreCommand.executeAsync()
 
         XCTAssertEqual(resetsObserved, 1)
-        XCTAssertEqual(constructedAtReset, [true, true],
+        XCTAssertEqual(
+            constructedAtReset, [true, true],
             "children must be Constructed before subscribers see the Reset")
         XCTAssertTrue(first.isConstructed)
         XCTAssertTrue(second.isConstructed)
     }
 
+    /// COL-075 — a failed auto-construct load rolls the page back and publishes nothing.
+    /// Catalog: the second of three construct hooks throws, so the load throws. The
+    /// first item, which the load constructed, is Destructed and the third never
+    /// constructs. Items, the token and hasMore are unchanged, and no Reset or
+    /// property event is sent.
+    func testCol075FailedAutoConstructLoadRollsBackThePage() async throws {
+        let first = Col075Child("first")
+        let second = Col075Child("second", constructError: .constructFailed)
+        let third = Col075Child("third")
+        let page: [ComponentVMBase] = [first, second, third]
+        let sut = TokenPagedComposition<ComponentVMBase, String>(
+            fetchNext: { _ in (page, "next") },
+            autoConstructOnAdd: true
+        )
+        var resets = 0
+        var propertyEvents: [String] = []
+        sut.collectionChanged.sink { event in
+            if event.action == .reset { resets += 1 }
+        }.store(in: &cancellables)
+        sut.propertyChanged.sink { propertyEvents.append($0) }.store(in: &cancellables)
+
+        do {
+            try await sut.loadMoreCommand.executeAsync()
+            XCTFail("a failed construct must fail the load")
+        } catch {
+            XCTAssertEqual(error as? Col075Error, .constructFailed)
+        }
+
+        XCTAssertEqual(sut.items.count, 0)
+        XCTAssertNil(sut.currentToken)
+        XCTAssertTrue(sut.hasMore)
+        XCTAssertEqual(resets, 0)
+        XCTAssertEqual(propertyEvents, [])
+        XCTAssertEqual(
+            [first.status, second.status, third.status],
+            [.destructed, .destructed, .destructed]
+        )
+    }
+
+    /// COL-075 — a failed auto-construct refresh keeps the accumulator and publishes nothing.
+    /// Catalog: a refresh that replaces the accumulator constructs its fresh page. When
+    /// one construct throws, the refresh throws, the fresh items it constructed are
+    /// Destructed, and Items, the token and the notifications are unchanged.
+    func testCol075FailedAutoConstructRefreshKeepsTheAccumulator() async throws {
+        let kept = Col075Child("kept")
+        let fresh = [
+            Col075Child("fresh-1"),
+            Col075Child("fresh-2", constructError: .constructFailed),
+            Col075Child("fresh-3"),
+        ]
+        let pages = Col075Pages([([kept], "next"), (fresh, nil)])
+        let sut = TokenPagedComposition<ComponentVMBase, String>(
+            fetchNext: { _ in pages.next() },
+            autoConstructOnAdd: true
+        )
+        try await sut.loadMoreCommand.executeAsync()
+        var resets = 0
+        var propertyEvents: [String] = []
+        sut.collectionChanged.sink { event in
+            if event.action == .reset { resets += 1 }
+        }.store(in: &cancellables)
+        sut.propertyChanged.sink { propertyEvents.append($0) }.store(in: &cancellables)
+
+        do {
+            try await sut.refreshCommand.executeAsync()
+            XCTFail("a failed construct must fail the refresh")
+        } catch {
+            XCTAssertEqual(error as? Col075Error, .constructFailed)
+        }
+
+        XCTAssertEqual(sut.items.count, 1)
+        XCTAssertTrue(sut.items.first === kept)
+        XCTAssertEqual(sut.currentToken, "next")
+        XCTAssertEqual(resets, 0)
+        XCTAssertEqual(propertyEvents, [])
+        XCTAssertEqual(fresh.map(\.status), [.destructed, .destructed, .destructed])
+        XCTAssertEqual(kept.status, .constructed)
+    }
+
+    /// COL-075 — a failed auto-construct load keeps an item constructed before it.
+    /// Catalog: an item that was Constructed before the load keeps that status when a
+    /// later construct fails. Only the item the load constructed is Destructed.
+    func testCol075FailedAutoConstructLoadKeepsAnItemConstructedBeforeIt() async throws {
+        let prior = Col075Child("prior")
+        try prior.construct()
+        let fresh = Col075Child("fresh")
+        let bad = Col075Child("bad", constructError: .constructFailed)
+        let sut = TokenPagedComposition<ComponentVMBase, String>(
+            fetchNext: { _ in ([prior, fresh, bad], nil) },
+            autoConstructOnAdd: true
+        )
+
+        do {
+            try await sut.loadMoreCommand.executeAsync()
+            XCTFail("a failed construct must fail the load")
+        } catch {
+            XCTAssertEqual(error as? Col075Error, .constructFailed)
+        }
+
+        XCTAssertEqual(sut.items.count, 0)
+        XCTAssertEqual(prior.status, .constructed)
+        XCTAssertEqual(fresh.status, .destructed)
+        XCTAssertEqual(bad.status, .destructed)
+    }
+
+    /// COL-075 — a failed rollback throws the rollback failure once, with both errors.
+    /// Catalog: the first item constructs, then the second construct fails. The rollback
+    /// destruct of the first item also fails, so the load throws a ContainerRollbackError
+    /// that keeps the construct failure as its original error and the destruct failure
+    /// as its compensation error. Nothing is committed.
+    func testCol075FailedRollbackThrowsTheRollbackFailureOnce() async throws {
+        let stuck = Col075Child("stuck", destructError: .destructFailed)
+        let bad = Col075Child("bad", constructError: .constructFailed)
+        let sut = TokenPagedComposition<ComponentVMBase, String>(
+            fetchNext: { _ in ([stuck, bad], "next") },
+            autoConstructOnAdd: true
+        )
+
+        do {
+            try await sut.loadMoreCommand.executeAsync()
+            XCTFail("a failed rollback must fail the load")
+        } catch let rollback as ContainerRollbackError {
+            XCTAssertEqual(rollback.originalError as? Col075Error, .constructFailed)
+            XCTAssertEqual(rollback.compensationError as? Col075Error, .destructFailed)
+        } catch {
+            XCTFail("expected ContainerRollbackError, got \(error)")
+        }
+
+        XCTAssertEqual(sut.items.count, 0)
+        XCTAssertNil(sut.currentToken)
+    }
+
     /// COL-031 — PagedComposition observes CompositeVM collection changes.
-    func testCOL031PagedCompositionObservesCompositeChanges() throws {
+    func testCol031PagedCompositionObservesCompositeChanges() throws {
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("source")
             .withNullServices()
@@ -441,6 +632,218 @@ final class TokenPagedCompositionTests: XCTestCase {
 
         XCTAssertEqual(sut.pageCount, 1)
         XCTAssertTrue(seen.contains("items"))
+    }
+
+    /// COL-077 — a token pager never disposes the items it holds or drops.
+    func testCol077TokenPagerNeverDisposesItsItems() async throws {
+        let a1 = try ComponentVM.builder().name("a1").withNullServices().build()
+        let a2 = try ComponentVM.builder().name("a2").withNullServices().build()
+        let b1 = try ComponentVM.builder().name("b1").withNullServices().build()
+        let b2 = try ComponentVM.builder().name("b2").withNullServices().build()
+        var pages: [([ComponentVM], String?)] = [([a1, a2], "next"), ([b1, b2], nil)]
+        let sut = TokenPagedComposition<ComponentVM, String>(
+            fetchNext: { _ in pages.removeFirst() },
+            autoConstructOnAdd: true
+        )
+
+        try await sut.loadMoreCommand.executeAsync()
+        try await sut.refreshCommand.executeAsync()
+
+        XCTAssertEqual(a1.status, .constructed)
+        XCTAssertEqual(a2.status, .constructed)
+        sut.dispose()
+        sut.dispose()
+        XCTAssertEqual(
+            [a1, a2, b1, b2].map(\.status),
+            [.constructed, .constructed, .constructed, .constructed])
+    }
+
+    /// COL-078 — a token-paged load of an empty page publishes no Reset.
+    func testCol078EmptyPagePublishesNoReset() async throws {
+        let sut = TokenPagedComposition<Int, String>(
+            fetchNext: { _ in ([], nil) }
+        )
+        var events: [String] = []
+        sut.collectionChanged.sink { _ in events.append("reset") }.store(in: &cancellables)
+        sut.propertyChanged.sink { events.append($0) }.store(in: &cancellables)
+
+        try await sut.loadMoreCommand.executeAsync()
+
+        XCTAssertEqual(events, ["items", "currentToken", "hasMore"])
+        XCTAssertFalse(sut.hasMore)
+    }
+
+    /// COL-079 — cleanupItem runs once for each displaced and each held item
+    func testCol079CleanupItemRunsOncePerDisplacedAndHeldItem() async throws {
+        let trace = CleanupTrace()
+        var pages: [([CleanupFixture], String?)] = [
+            ([CleanupFixture("a1"), CleanupFixture("a2")], "t1"),
+            ([CleanupFixture("b1"), CleanupFixture("b2")], nil),
+        ]
+        let sut = TokenPagedComposition<CleanupFixture, String>(
+            fetchNext: { _ in pages.removeFirst() },
+            autoConstructOnAdd: false,
+            pagesEqual: { _, _ in false },
+            cleanupItem: { trace.append($0.name) }
+        )
+
+        try await sut.loadMoreCommand.executeAsync()
+        try await sut.refreshCommand.executeAsync()
+        XCTAssertEqual(trace.entries, ["a1", "a2"])
+
+        sut.dispose()
+        XCTAssertEqual(trace.entries, ["a1", "a2", "b1", "b2"])
+        sut.dispose()
+        XCTAssertEqual(trace.entries, ["a1", "a2", "b1", "b2"])
+    }
+
+    /// COL-080 — cleanupItem runs once for each fetched item that is not committed
+    func testCol080RetainedRefreshPageIsReleasedOnce() async throws {
+        let trace = CleanupTrace()
+        var pages: [([CleanupFixture], String?)] = [
+            ([CleanupFixture("a1"), CleanupFixture("a2")], "t1"),
+            ([CleanupFixture("a1")], "t2"),
+        ]
+        let sut = TokenPagedComposition<CleanupFixture, String>(
+            fetchNext: { _ in pages.removeFirst() },
+            autoConstructOnAdd: false,
+            pagesEqual: { fetched, held in fetched.map(\.name) == held.map(\.name) },
+            cleanupItem: { trace.append($0.name) }
+        )
+
+        try await sut.loadMoreCommand.executeAsync()
+        try await sut.refreshCommand.executeAsync()
+
+        XCTAssertEqual(sut.items.map(\.name), ["a1", "a2"])
+        XCTAssertEqual(sut.currentToken, "t1")
+        XCTAssertEqual(trace.entries, ["a1"])
+    }
+
+    /// COL-080 — cleanupItem runs once for each fetched item that is not committed
+    func testCol080StaleLoadPageIsReleasedOnce() async throws {
+        let trace = CleanupTrace()
+        let gate = NSLock()
+        var call = 0
+        var loadContinuation: CheckedContinuation<([CleanupFixture], String?), Error>?
+        var refreshContinuation: CheckedContinuation<([CleanupFixture], String?), Error>?
+        let loadStarted = expectation(description: "loadMore fetch started")
+        let refreshStarted = expectation(description: "refresh fetch started")
+        let sut = TokenPagedComposition<CleanupFixture, String>(
+            fetchNext: { _ in
+                try await withCheckedThrowingContinuation { continuation in
+                    gate.lock()
+                    defer { gate.unlock() }
+                    if call == 0 {
+                        loadContinuation = continuation
+                        loadStarted.fulfill()
+                    } else {
+                        refreshContinuation = continuation
+                        refreshStarted.fulfill()
+                    }
+                    call += 1
+                }
+            },
+            autoConstructOnAdd: false,
+            pagesEqual: { _, _ in false },
+            cleanupItem: { trace.append($0.name) }
+        )
+
+        let load = Task { try await sut.loadMoreCommand.executeAsync() }
+        await fulfillment(of: [loadStarted], timeout: hangGuard)
+        let refresh = Task { try await sut.refreshCommand.executeAsync() }
+        await fulfillment(of: [refreshStarted], timeout: hangGuard)
+
+        refreshContinuation?.resume(
+            returning: ([CleanupFixture("b1"), CleanupFixture("b2")], "fresh"))
+        try await refresh.value
+        loadContinuation?.resume(returning: ([CleanupFixture("s1")], "stale"))
+        try await load.value
+
+        XCTAssertEqual(sut.items.map(\.name), ["b1", "b2"])
+        XCTAssertEqual(trace.entries, ["s1"])
+    }
+
+    /// COL-080 — cleanupItem runs once for each fetched item that is not committed
+    func testCol080PostDisposePageIsReleasedOnce() async throws {
+        let trace = CleanupTrace()
+        var composition: TokenPagedComposition<CleanupFixture, String>?
+        let sut = TokenPagedComposition<CleanupFixture, String>(
+            fetchNext: { _ in
+                composition?.dispose()
+                return ([CleanupFixture("late")], "next")
+            },
+            autoConstructOnAdd: false,
+            pagesEqual: { _, _ in false },
+            cleanupItem: { trace.append($0.name) }
+        )
+        composition = sut
+
+        // The fetch disposes the composition, so the command may report a cancellation.
+        // The released page is the assertion here, not the command's result.
+        _ = try? await sut.loadMoreCommand.executeAsync()
+
+        XCTAssertEqual(sut.items.count, 0)
+        XCTAssertEqual(trace.entries, ["late"])
+    }
+
+    /// COL-080 — cleanupItem runs once for each fetched item that is not committed
+    func testCol080RolledBackAutoConstructPageIsReleasedAfterRollback() async throws {
+        let trace = CleanupTrace()
+        let first = Col075Child("first")
+        let second = Col075Child("second", constructError: .constructFailed)
+        let page: [ComponentVMBase] = [first, second]
+        let sut = TokenPagedComposition<ComponentVMBase, String>(
+            fetchNext: { _ in (page, "next") },
+            autoConstructOnAdd: true,
+            pagesEqual: { _, _ in false },
+            cleanupItem: { item in
+                let rolledBack = item.status == .destructed
+                trace.append("\(item.name):\(rolledBack ? "rolled-back" : "live")")
+            }
+        )
+
+        do {
+            try await sut.loadMoreCommand.executeAsync()
+            XCTFail("a failed construct must fail the load")
+        } catch {
+            XCTAssertEqual(error as? Col075Error, .constructFailed)
+        }
+
+        XCTAssertEqual(trace.entries, ["first:rolled-back", "second:rolled-back"])
+    }
+
+    /// COL-081 — a failing cleanupItem skips no later cleanup. Swift's callback cannot
+    /// throw, so this test asserts the order of the calls only.
+    func testCol081CleanupRunsAfterTheNotificationStepsInOrder() async throws {
+        let trace = CleanupTrace()
+        var pages: [([CleanupFixture], String?)] = [
+            ([CleanupFixture("a1"), CleanupFixture("a2")], "t1"),
+            ([CleanupFixture("b1"), CleanupFixture("b2")], "t2"),
+        ]
+        let sut = TokenPagedComposition<CleanupFixture, String>(
+            fetchNext: { _ in pages.removeFirst() },
+            autoConstructOnAdd: false,
+            pagesEqual: { _, _ in false },
+            cleanupItem: { trace.append("cleanup:\($0.name)") }
+        )
+        try await sut.loadMoreCommand.executeAsync()
+        sut.collectionChanged.sink { _ in trace.append("reset") }.store(in: &cancellables)
+        sut.propertyChanged.sink { trace.append("property:\($0)") }.store(in: &cancellables)
+
+        try await sut.refreshCommand.executeAsync()
+
+        XCTAssertEqual(
+            trace.entries,
+            [
+                "reset",
+                "property:items",
+                "property:currentToken",
+                "property:hasMore",
+                "cleanup:a1",
+                "cleanup:a2",
+            ]
+        )
+        XCTAssertEqual(sut.items.map(\.name), ["b1", "b2"])
     }
 }
 

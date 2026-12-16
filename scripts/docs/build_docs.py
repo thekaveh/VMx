@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
+import re
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -26,6 +29,7 @@ DIAGRAMS_DIR = REPO_ROOT / "docs/assets/diagrams"
 MKDOCS_TEMPLATE = """site_name: VMx
 site_description: Language-neutral MVVM framework in C#, Python, TypeScript, Swift, and Rust
 site_url: https://thekaveh.github.io/VMx/
+copyright: "VMx · Apache-2.0 · built from commit {revision}"
 docs_dir: generated/site
 site_dir: site
 use_directory_urls: true
@@ -121,7 +125,9 @@ def copy_site_static(target: Path, repo_root: Path = REPO_ROOT) -> None:
             shutil.copytree(source, target / dirname, dirs_exist_ok=True)
 
 
-def render_site(manifest: Manifest, out_dir: Path, repo_root: Path = REPO_ROOT) -> None:
+def render_site(
+    manifest: Manifest, out_dir: Path, repo_root: Path = REPO_ROOT, *, revision: str
+) -> None:
     clean_dir(out_dir)
     source_map = build_source_map(manifest, "site")
     for source, output in source_map.items():
@@ -142,6 +148,7 @@ def render_site(manifest: Manifest, out_dir: Path, repo_root: Path = REPO_ROOT) 
     copy_site_static(out_dir, repo_root)
     copy_project_poster(out_dir, repo_root)
     copy_diagrams(out_dir, repo_root)
+    (out_dir / "revision.txt").write_text(f"{revision}\n", encoding="utf-8")
 
 
 def _wiki_sidebar(
@@ -159,7 +166,9 @@ def _wiki_sidebar(
     return lines
 
 
-def render_wiki(manifest: Manifest, out_dir: Path, repo_root: Path = REPO_ROOT) -> None:
+def render_wiki(
+    manifest: Manifest, out_dir: Path, repo_root: Path = REPO_ROOT, *, revision: str
+) -> None:
     clean_dir(out_dir)
     source_map = build_source_map(manifest, "wiki")
     for source, output in source_map.items():
@@ -181,7 +190,8 @@ def render_wiki(manifest: Manifest, out_dir: Path, repo_root: Path = REPO_ROOT) 
     )
     spec_version = (repo_root / "spec/VERSION").read_text(encoding="utf-8").strip()
     (out_dir / "_Footer.md").write_text(
-        f"VMx · Specification {spec_version} · Apache-2.0 · thekaveh/VMx\n",
+        f"VMx · Specification {spec_version} · Apache-2.0 · thekaveh/VMx · "
+        f"built from commit {revision[:12]}\n",
         encoding="utf-8",
     )
     copy_project_poster(out_dir, repo_root)
@@ -194,12 +204,12 @@ def _nav_item(section: Section, source_map: dict[Path, Path]) -> dict[str, objec
     return {section.label: [_nav_item(child, source_map) for child in section.children]}
 
 
-def render_mkdocs_yml(manifest: Manifest, path: Path) -> None:
+def render_mkdocs_yml(manifest: Manifest, path: Path, *, revision: str) -> None:
     source_map = build_source_map(manifest, "site")
     nav = [_nav_item(section, source_map) for section in manifest.sections]
     nav_yaml = yaml.safe_dump(nav, sort_keys=False, allow_unicode=True).rstrip()
     indented = "\n".join(f"  {line}" for line in nav_yaml.splitlines())
-    path.write_text(MKDOCS_TEMPLATE.format(nav=indented), encoding="utf-8")
+    path.write_text(MKDOCS_TEMPLATE.format(nav=indented, revision=revision[:12]), encoding="utf-8")
 
 
 def _file_hashes(root: Path) -> dict[str, str]:
@@ -223,22 +233,49 @@ def assert_dirs_equal(a: Path, b: Path) -> None:
         )
 
 
-def build(*, site: bool, wiki: bool, check: bool, repo_root: Path = REPO_ROOT) -> None:
+def resolve_revision(option: str | None, repo_root: Path) -> str:
+    """Return the full commit SHA that stamps a build: option, GITHUB_SHA, then git HEAD."""
+    revision = option or os.environ.get("GITHUB_SHA")
+    if not revision:
+        result = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+        revision = result.stdout.strip() if result.returncode == 0 else ""
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError(
+            f"cannot determine the build revision ({revision!r}); pass --revision <full SHA>"
+        )
+    return revision
+
+
+def build(
+    *,
+    site: bool,
+    wiki: bool,
+    check: bool,
+    repo_root: Path = REPO_ROOT,
+    revision: str | None = None,
+) -> None:
+    revision = resolve_revision(revision, repo_root)
     manifest = load_manifest(repo_root / "docs/manifest.yaml", repo_root)
     generated_root = repo_root / "generated"
     if site:
-        render_site(manifest, generated_root / "site", repo_root)
-        render_mkdocs_yml(manifest, repo_root / "mkdocs.yml")
+        render_site(manifest, generated_root / "site", repo_root, revision=revision)
+        render_mkdocs_yml(manifest, repo_root / "mkdocs.yml", revision=revision)
     if wiki:
-        render_wiki(manifest, generated_root / "wiki", repo_root)
+        render_wiki(manifest, generated_root / "wiki", repo_root, revision=revision)
     if check:
         with tempfile.TemporaryDirectory() as tmp:
             temp_root = Path(tmp)
             if site:
-                render_site(manifest, temp_root / "site", repo_root)
+                render_site(manifest, temp_root / "site", repo_root, revision=revision)
                 assert_dirs_equal(temp_root / "site", generated_root / "site")
             if wiki:
-                render_wiki(manifest, temp_root / "wiki", repo_root)
+                render_wiki(manifest, temp_root / "wiki", repo_root, revision=revision)
                 assert_dirs_equal(temp_root / "wiki", generated_root / "wiki")
 
 
@@ -247,10 +284,13 @@ def main() -> int:
     parser.add_argument("--site", action="store_true")
     parser.add_argument("--wiki", action="store_true")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument(
+        "--revision", help="full commit SHA to stamp; default GITHUB_SHA, then git HEAD"
+    )
     args = parser.parse_args()
     site = args.site or not args.wiki
     wiki = args.wiki
-    build(site=site, wiki=wiki, check=args.check)
+    build(site=site, wiki=wiki, check=args.check, revision=args.revision)
     return 0
 
 

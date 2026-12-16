@@ -72,12 +72,19 @@ export class ModeledCrudCommands<M, VM> {
 
     this.#innerRelays = [create, update, remove];
 
+    // The prompt names the item current when it opens; a later selection change skips the action (spec/06 §7, ADR-0283).
+    const bind = (confirm: ConfirmDelegate): ConfirmDelegate => async () => {
+      const target = opts.current();
+      const approved = await confirm();
+      return approved && target != null && opts.current() === target;
+    };
+
     this.createNewCommand = create;
     this.updateCurrentCommand = opts.confirmUpdate
-      ? new ConfirmationDecoratorCommand(update, opts.confirmUpdate)
+      ? new ConfirmationDecoratorCommand(update, bind(opts.confirmUpdate))
       : update;
     this.deleteCurrentCommand = opts.confirmDelete
-      ? new ConfirmationDecoratorCommand(remove, opts.confirmDelete)
+      ? new ConfirmationDecoratorCommand(remove, bind(opts.confirmDelete))
       : remove;
   }
 

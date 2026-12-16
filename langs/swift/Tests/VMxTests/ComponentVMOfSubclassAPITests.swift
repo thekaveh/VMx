@@ -1,3 +1,5 @@
+import Combine
+import VMx
 //
 // API tests for consumer subclasses of `ComponentVMOf` whose model is
 // `Equatable` (issue #1600). The file imports VMx without @testable, so the
@@ -10,8 +12,6 @@
 // the builder path is already covered for in `ComponentVMTests`.
 //
 import XCTest
-import Combine
-import VMx
 
 private struct Draft: Equatable {
     var title: String
@@ -26,7 +26,7 @@ private final class DraftVM: ComponentVMOf<Draft> {
         revision = 1
         super.init(
             name: "draft", initialModel: Draft(title: "a"),
-            hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            hub: hub, dispatcher: ImmediateDispatcher.shared
         )
     }
 }
@@ -37,7 +37,7 @@ private final class PlainDraftVM: ComponentVMOf<Draft> {
     init(hub: MessageHubProtocol) {
         super.init(
             name: "plain", initialModel: Draft(title: "a"),
-            hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            hub: hub, dispatcher: ImmediateDispatcher.shared
         )
     }
 }
@@ -49,10 +49,10 @@ final class ComponentVMOfSubclassAPITests: XCTestCase {
         let cancel = vm.propertyChanged.sink { seen.append($0) }
         defer { cancel.cancel() }
 
-        vm.model = Draft(title: "a") // equal: the == default suppresses it
+        vm.model = Draft(title: "a")  // equal: the == default suppresses it
         XCTAssertFalse(seen.contains("model"))
 
-        vm.model = Draft(title: "b") // different: publishes once
+        vm.model = Draft(title: "b")  // different: publishes once
         XCTAssertEqual(seen.filter { $0 == "model" }.count, 1)
     }
 
@@ -62,10 +62,10 @@ final class ComponentVMOfSubclassAPITests: XCTestCase {
         let cancel = vm.propertyChanged.sink { seen.append($0) }
         defer { cancel.cancel() }
 
-        vm.model = Draft(title: "a") // equal: the == default suppresses it
+        vm.model = Draft(title: "a")  // equal: the == default suppresses it
         XCTAssertFalse(seen.contains("model"))
 
-        vm.model = Draft(title: "b") // different: publishes once
+        vm.model = Draft(title: "b")  // different: publishes once
         XCTAssertEqual(seen.filter { $0 == "model" }.count, 1)
     }
 }

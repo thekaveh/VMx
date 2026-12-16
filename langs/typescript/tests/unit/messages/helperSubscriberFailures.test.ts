@@ -2,29 +2,16 @@
 // stays attached and receives every matching message (ADR-0191, #1304).
 // rxjs reports each failure through onUnhandledError.
 
-import { config, type Observable } from "rxjs";
+import { type Observable } from "rxjs";
 import { describe, expect, it } from "vitest";
 import { MessageHub } from "../../../src/services/messageHub.js";
 import { PropertyChangedMessage } from "../../../src/messages/propertyChanged.js";
 import { propertyValueChangedMessagesFor } from "../../../src/messages/propertyValueChanged.js";
 import { whenPropertyChanged } from "../../../src/messages/whenPropertyChanged.js";
+import { withUnhandledErrors } from "../../support/helpers.js";
 
 class Source {
   count = 0;
-}
-
-/** Runs `act` with rxjs unhandled-error reports recorded, then drains them. */
-async function withUnhandledErrors(act: () => void): Promise<unknown[]> {
-  const unhandled: unknown[] = [];
-  const previous = config.onUnhandledError;
-  config.onUnhandledError = (error) => unhandled.push(error);
-  try {
-    act();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  } finally {
-    config.onUnhandledError = previous;
-  }
-  return unhandled;
 }
 
 const helpers: ReadonlyArray<

@@ -235,10 +235,23 @@ def test_COL_015_clear_empties_key_views() -> None:
     keys_events: dict[str, list[str]] = {"keys1": [], "keys2": []}
     for label, view in (("keys1", sut.keys1), ("keys2", sut.keys2)):
         log = keys_events[label]
-        view.on_item_added.subscribe(lambda _, log=log: log.append("added"))
-        view.on_item_removed.subscribe(lambda _, log=log: log.append("removed"))
-        view.on_reset.subscribe(lambda _, log=log: log.append("reset"))
-        view.on_property_changed.subscribe(lambda name, log=log: log.append(f"prop:{name}"))
+
+        def on_added(_: object, log: list[str] = log) -> None:
+            log.append("added")
+
+        def on_removed(_: object, log: list[str] = log) -> None:
+            log.append("removed")
+
+        def on_reset(_: object, log: list[str] = log) -> None:
+            log.append("reset")
+
+        def on_property_changed(name: str, log: list[str] = log) -> None:
+            log.append(f"prop:{name}")
+
+        view.on_item_added.subscribe(on_added)
+        view.on_item_removed.subscribe(on_removed)
+        view.on_reset.subscribe(on_reset)
+        view.on_property_changed.subscribe(on_property_changed)
     assert list(sut.keys1) == ["alpha", "beta"]
     assert list(sut.keys2) == [1, 2]
 
@@ -332,6 +345,28 @@ def test_COL_022_hub_publication_mutations_publish_to_hub() -> None:
     assert len(received) == 1
     assert received[0].new_items == ()
     assert received[0].old_items == ()
+
+
+@pytest.mark.conformance("COL-022")
+def test_COL_022_empty_clear_publishes_nothing() -> None:
+    """COL-022: Clear() on an empty dictionary raises no local event and sends no hub message."""
+    hub: MessageHub[CollectionChangedMessage[object]] = MessageHub()
+    sut: ObservableDictionary[str, int, float] = ObservableDictionary(hub=hub)
+
+    log: list[str] = []
+
+    def on_hub(m: object) -> None:
+        if isinstance(m, CollectionChangedMessage):
+            log.append(f"hub:{m.action}")
+
+    hub.messages.subscribe(on_hub)
+    sut.on_reset.subscribe(lambda _: log.append("local:reset"))
+    sut.keys1.on_reset.subscribe(lambda _: log.append("keys1:reset"))
+    sut.keys2.on_reset.subscribe(lambda _: log.append("keys2:reset"))
+
+    sut.clear()
+
+    assert log == []
 
 
 @pytest.mark.conformance("COL-022")

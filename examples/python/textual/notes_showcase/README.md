@@ -2,7 +2,7 @@
 
 VMx flagship example — Notes Workspace, the Python / Textual flavor. This
 TUI is built on Textual ≥ 0.80. It drives a single `WorkspaceVM` that
-exercises 19 VMx features. The
+exercises the shared Notes Workspace scenario. The
 [parity matrix](../../../notes-showcase-parity.md) has the full feature table.
 
 The [VM hierarchy diagram](../../../assets/notes-showcase-vm-hierarchy.svg)
@@ -16,10 +16,13 @@ contract lives at
 [`spec/proposals/2026-05-29-notes-showcase-scenario.md`](../../../../spec/proposals/2026-05-29-notes-showcase-scenario.md);
 this README documents how the Textual implementation maps onto it.
 
-The package is strictly partitioned into `models/`, `viewmodels/`, and
-`views/`. Widget classes in `views/` expose only `compose()` /
-`on_mount()` / one-statement `action_*()` methods — enforced by
-`tools/check-textual-views.py`.
+The package is strictly partitioned into `models/`, `messages/`, `viewmodels/`,
+and `views/`. Widget classes in `views/` may define only the lifecycle hooks
+(`__init__`, `compose`, `on_mount`, `on_unmount`, `render`,
+`get_default_screen`), one-statement `action_*` and `on_*` handlers, and no
+direct hub subscription. `tools/check-textual-views.py` enforces this.
+
+Prerequisite: Python 3.10 or later. The `requires-python` field of `pyproject.toml` sets this floor.
 
 ## 1. Run
 
@@ -77,16 +80,16 @@ examples/python/textual/notes_showcase/
 │       │   status_bar.py, notifications.py, capability_actions.py,
 │       │   global_search.py, theme_controls.py  ← theme strip (row 16)
 │       └── modals/{confirm_modal,save_file_modal,notify_modal}.py
-└── tests/{conformance,models,viewmodels,views}/  ← conformance/ holds THEME-001..005
+└── tests/{conformance,models,viewmodels,views}/  ← conformance/ holds THEME-NNN
 ```
 
 ## 3. Feature traceability
 
 | #   | Feature                                                  | Where                                                                                                                                                                                                                                                                 |
 | --- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Notebook tree projection                                 | `viewmodels/notebooks_root_vm.py`, `viewmodels/notebook_vm.py` (flat `ComponentVM`-based adapters representing the `HierarchicalVM` capability and emitting `TreeStructureChangedMessage`)                                                                            |
-| 2   | App-owned `current` selection (models `CompositeVM.Current`, ch. 6) | `viewmodels/notes_view_vm.py` (`current` two-way binding)                                                                                                                                                                                                             |
-| 3   | `ComponentVMOf[M]` modeled                               | `viewmodels/note_vm.py`, `viewmodels/notebook_vm.py`                                                                                                                                                                                                                  |
+| 1   | Notebook tree projection                                 | `viewmodels/notebooks_root_vm.py`, `viewmodels/notebook_vm.py` (`HierarchicalVM` nodes under a hidden root; a `TreeSelection` holds `current`)                                                                                                                        |
+| 2   | `CompositeVM.Current` selection (ch. 6) — notes selection | `viewmodels/notes_view_vm.py` (`current` reads and writes the `_inner` `CompositeVM[NoteVM]`; visible notes come from a `FilteredCompositeVM[NoteVM]` `_view`)                                                                                                                                                                                                             |
+| 3   | `ComponentVMOf[M]` modeled                               | `viewmodels/note_vm.py`                                                                                                                                                                                                                                               |
 | 4   | `FormVM` snapshot / revert / validation                  | `viewmodels/note_form_vm.py` (owns a strict `FormVM[NoteModel]`)                                                                                                                                                                                                      |
 | 5   | `DerivedProperty`                                        | `viewmodels/status_bar_vm.py`, `note_form_vm.is_dirty`, `capability_actions_vm.actions`                                                                                                                                                                               |
 | 6   | `RelayCommand` + `AsyncRelayCommand` reactive            | Persistence-backed workspace, notebook, form, capability, save, and delete actions use `AsyncRelayCommand`; repository failures remain observable and success notifications follow persistence                                                                       |
@@ -99,7 +102,7 @@ examples/python/textual/notes_showcase/
 | 13  | `IDialogService`                                         | `viewmodels/dialog_service.py`; `views/adapter/dialog.py` implements confirm / notify / save-file modals used by the scenario and returns the safe cancellation result for the unused open-file path                                                                  |
 | 14  | Capability-aware UI                                      | `viewmodels/capability_actions_vm.py` + `views/capability_actions.py`                                                                                                                                                                                                 |
 | 15  | `AggregateVM6` (ch. 8, ADR-0034)                         | `viewmodels/workspace_vm.py` (wraps an `AggregateVM6[…]` of the six children)                                                                                                                                                                                         |
-| 16  | `ThemeVM` scenario contract (THEME-001..005)             | `models/theme_model.py`, `viewmodels/theme_vm.py`, `messages/theme_changed.py`, `views/adapter/theme_adapter.py`, `views/theme_controls.py` (the ADR-0201 §2.4 theme control strip; workspace-owned `ThemeVM` sibling bound through the Textual adapter; outside the `AggregateVM6` child list; see the parity matrix theme footnote) |
+| 16  | `ThemeVM` scenario contract (THEME-NNN)                  | `models/theme_model.py`, `viewmodels/theme_vm.py`, `messages/theme_changed.py`, `views/adapter/theme_adapter.py`, `views/theme_controls.py` (the ADR-0201 §2.4 theme control strip; workspace-owned `ThemeVM` sibling bound through the Textual adapter; outside the `AggregateVM6` child list; see the parity matrix theme footnote) |
 | 17  | `TokenPagedComposition`                                  | `viewmodels/global_search_vm.py` + repository token-paged `search_notes`                                                                                                                                                                                              |
 | 18  | `DiscriminatorVM`                                        | `viewmodels/note_form_vm.py` edit/preview editor mode                                                                                                                                                                                                                 |
 | 19  | Tag autocomplete                                         | `viewmodels/note_form_vm.py` composes `SearchableState[str]` over workspace tags                                                                                                                                                                                      |

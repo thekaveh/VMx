@@ -116,6 +116,8 @@ public class COL_073_TokenPagingFailingSubscriber_Tests
 
         await sut.LoadMoreCommand.ExecuteAsync();
 
-        trace.Should().Equal("collection:Reset");
+        // The disposing handler runs first, so the refresh command's disposal
+        // notification (CMD-025) precedes the reset it interrupted.
+        trace.Should().Equal("command:CanExecuteChanged", "collection:Reset");
     }
 }

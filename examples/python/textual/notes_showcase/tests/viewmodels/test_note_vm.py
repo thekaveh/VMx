@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from reactivex.scheduler import ImmediateScheduler
@@ -41,13 +41,10 @@ def _model(*, note_id: str = "note-01", title: str = "Hello", starred: bool = Fa
     )
 
 
-def _build(**kwargs: object) -> NoteVM:
+def _build(**kwargs: Any) -> NoteVM:
     hub = MessageHub[Message]()
     dispatcher = RxDispatcher(foreground=ImmediateScheduler(), background=ImmediateScheduler())
-    builder = NoteVM.builder().name("note").services(hub, dispatcher).model(_model())
-    for k, v in kwargs.items():
-        builder = getattr(builder, k)(v)
-    return builder.build()
+    return NoteVM(name="note", model=_model(), hub=hub, dispatcher=dispatcher, **kwargs)
 
 
 def test_capability_set_is_exactly_the_five_declared_interfaces() -> None:
@@ -146,13 +143,16 @@ def test_dispose_disposes_owned_commands() -> None:
     assert vm.status == ConstructionStatus.DISPOSED
 
 
-def test_builder_requires_name_and_model() -> None:
-    import pytest
+def test_constructor_requires_hub_and_model() -> None:
+    dispatcher = RxDispatcher(foreground=ImmediateScheduler(), background=ImmediateScheduler())
+    with pytest.raises(TypeError, match="hub"):
+        NoteVM(name="x", model=_model(), dispatcher=dispatcher)  # type: ignore[call-arg]
+    with pytest.raises(TypeError, match="model"):
+        NoteVM(name="x", hub=MessageHub[Message](), dispatcher=dispatcher)  # type: ignore[call-arg]
 
-    with pytest.raises(ValueError, match="name"):
-        NoteVM.builder().build()
-    with pytest.raises(ValueError, match="model"):
-        NoteVM.builder().name("x").build()
+
+def test_constructor_defaults_hint_to_empty() -> None:
+    assert _build().hint == ""
 
 
 # ── confirmation-decorator parity: ConfirmationDecoratorCommand parity with C# trio ──
@@ -179,18 +179,15 @@ def _build_with_confirm(
     async def _confirm(_vm: NoteVM) -> bool:
         return confirm
 
-    builder = (
-        NoteVM.builder()
-        .name("note")
-        .services(hub, dispatcher)
-        .model(_model())
-        .confirm_delete(_confirm)
+    vm = NoteVM(
+        name="note",
+        hub=hub,
+        dispatcher=dispatcher,
+        model=_model(),
+        confirm_delete=_confirm,
+        on_delete=on_delete,  # type: ignore[arg-type]
+        notification_hub=notification_hub,  # type: ignore[arg-type]
     )
-    if on_delete is not None:
-        builder = builder.on_delete(on_delete)  # type: ignore[arg-type]
-    if notification_hub is not None:
-        builder = builder.notification_hub(notification_hub)  # type: ignore[arg-type]
-    vm = builder.build()
     vm.construct()
     return vm
 
@@ -220,14 +217,13 @@ async def test_disposing_the_vm_while_a_delete_confirmation_is_pending_deletes_n
 
     hub = MessageHub[Message]()
     dispatcher = RxDispatcher(foreground=ImmediateScheduler(), background=ImmediateScheduler())
-    vm = (
-        NoteVM.builder()
-        .name("note")
-        .services(hub, dispatcher)
-        .model(_model())
-        .on_delete(lambda v: captured.append(v))
-        .confirm_delete(_confirm)
-        .build()
+    vm = NoteVM(
+        name="note",
+        hub=hub,
+        dispatcher=dispatcher,
+        model=_model(),
+        on_delete=lambda v: captured.append(v),
+        confirm_delete=_confirm,
     )
     vm.construct()
     assert isinstance(vm.delete_command, ConfirmationDecoratorCommand)

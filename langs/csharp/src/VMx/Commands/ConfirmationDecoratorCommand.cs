@@ -1,4 +1,3 @@
-using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
@@ -23,13 +22,14 @@ namespace VMx.Commands;
 /// admission or cancellation of its own beyond confirmation and disposal, and it
 /// never owns, cancels, or disposes the inner command.
 /// </summary>
-public sealed class ConfirmationDecoratorCommand : ICommand, IDisposable
+public sealed class ConfirmationDecoratorCommand : ICommand, IReasonedCommand, IDisposable
 {
     private readonly ICommand _inner;
     private readonly Func<Task<bool>> _confirm;
     private readonly EventHandler _innerHandler;
     private readonly Subject<Exception> _errors = new();
     private readonly object _errorGate = new();
+    // Read together with other state under _errorGate; see ADR-0068.
     private volatile bool _disposed;
 
     /// <summary>Creates a new <see cref="ConfirmationDecoratorCommand"/>.</summary>
@@ -53,19 +53,33 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IDisposable
     /// failure across the async confirm gate the way <see cref="RelayCommand"/>'s
     /// task does; instead of swallowing it (a discarded faulted <see cref="Task"/>
     /// would otherwise surface only as an <c>UnobservedTaskException</c> at GC) the
-    /// error is emitted here (VMX-009). An asynchronous inner command started on
+    /// error is emitted here (spec/04-commands.md §8.3.1). An asynchronous inner command started on
     /// that path reports its own operation's faults on its own error channel, so
     /// they are not re-emitted here (spec §8.3.2, ADR-0145). The awaitable
     /// <see cref="ExecuteAsync"/> path keeps its throw behavior — await it directly
     /// to handle the error inline. Completes on <see cref="Dispose"/>.
     /// </summary>
-    public IObservable<Exception> Errors => _errors.AsObservable();
+    public IObservable<Exception> Errors => _errors.CompletesAfterDispose();
 
     /// <inheritdoc/>
     /// <remarks>Re-checks disposal after the call-out, because the inner predicate
     /// may dispose this wrapper (spec/04 §8.4).</remarks>
     public bool CanExecute(object? parameter) =>
         !_disposed && _inner.CanExecute(parameter) && !_disposed;
+
+    /// <summary>
+    /// Returns the inner command's blocked reason for <paramref name="parameter"/>, or null when
+    /// the decorator is disposed (it reads no inner command then) or the inner command reports
+    /// none. The confirm delegate gives no reason (spec/04 §8.3, ADR-0331).
+    /// </summary>
+    /// <param name="parameter">The parameter that the inner command's reason receives.</param>
+    public string? BlockedReason(object? parameter)
+    {
+        if (_disposed) return null;
+        var reason = (_inner as IReasonedCommand)?.BlockedReason(parameter);
+        // The inner reason function may dispose the decorator.
+        return _disposed ? null : reason;
+    }
 
     /// <inheritdoc/>
     /// <remarks>
@@ -77,7 +91,7 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IDisposable
     /// which starts an asynchronous inner command without awaiting it; that inner
     /// command reports its operation's faults on its own error channel (spec §8.3.2,
     /// ADR-0145). A rejecting confirm delegate or a throwing synchronous inner command
-    /// is routed to <see cref="Errors"/> rather than swallowed (VMX-009). Use
+    /// is routed to <see cref="Errors"/> rather than swallowed (spec/04-commands.md §8.3.1). Use
     /// <see cref="ExecuteAsync"/> to await the full sequence and observe the failure inline.
     /// </remarks>
     public void Execute(object? parameter) =>
@@ -106,7 +120,7 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IDisposable
     /// inner reports it. The decorator passes no cancellation token of its own, and
     /// disposing it neither cancels nor disposes an inner operation already started.
     /// </remarks>
-    public Task ExecuteAsync(object? parameter) => RunAsync(parameter, awaitInner: true);
+    public Task ExecuteAsync(object? parameter = null) => RunAsync(parameter, awaitInner: true);
 
     private async Task RunAsync(object? parameter, bool awaitInner)
     {

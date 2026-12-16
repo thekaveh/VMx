@@ -102,7 +102,7 @@ def test_none_child_leaves_no_open_membership_transaction(kind: str, mutation: s
 
 def _mutate_with_invalid(container: Any, mutation: str, seed: ComponentVM) -> None:
     if mutation == "add":
-        _add(container, 42)
+        _add(container, 42)  # type: ignore[arg-type]
     elif mutation == "insert":
         container.insert(0, "x")
     elif mutation == "setitem":

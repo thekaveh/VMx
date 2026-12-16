@@ -1,6 +1,6 @@
 """when_property_changed — typed observable of PropertyChangedMessage events.
 
-Convenience helper over the message hub (VMX-017). Replaces the hand-wired
+Convenience helper over the message hub (spec/03-messages.md §7.2). Replaces the hand-wired
 ``hub.messages.pipe(ops.filter(lambda m: isinstance(m, PropertyChangedMessage)
 and m.sender is x and m.property_name == "p"))`` filter that otherwise gets
 copy-pasted into every cross-VM binding. Unlike
@@ -19,7 +19,7 @@ from typing import Any
 from reactivex import Observable
 from reactivex import operators as ops
 
-from vmx.messages._sender import canonical_sender
+from vmx.messages._sender import canonical_sender, sender_messages
 from vmx.messages.property_changed import PropertyChangedMessage
 
 
@@ -58,7 +58,8 @@ def when_property_changed(
     Returns
     -------
     Observable[PropertyChangedMessage[Any]]
-        Cold observable; each subscription attaches one filter to ``hub.messages``.
+        Cold observable; each subscription filters the sender's messages from the hub's
+        sender-keyed route (spec/03 §3.7), or from ``hub.messages`` when the hub has none.
     """
     names = (property_name, *property_names)
     identity = canonical_sender(sender)
@@ -70,5 +71,7 @@ def when_property_changed(
             and msg.property_name in names
         )
 
-    result: Observable[PropertyChangedMessage[Any]] = hub.messages.pipe(ops.filter(_is_matching))
+    result: Observable[PropertyChangedMessage[Any]] = sender_messages(hub, sender).pipe(
+        ops.filter(_is_matching)
+    )
     return result

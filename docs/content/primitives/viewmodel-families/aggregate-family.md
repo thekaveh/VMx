@@ -1,6 +1,6 @@
-# 6.2.3. Aggregate Family
+# 6.2.4. Aggregate Family
 
-## 6.2.3.1. When To Use It
+## 6.2.4.1. When To Use It
 
 Use `AggregateVM1` through `AggregateVM6` when the parent owns a fixed set of
 heterogeneous children and each slot has a stable semantic role: workspace
@@ -19,7 +19,7 @@ things and variable-length child lists would weaken the contract.
   <a href="../../../assets/diagrams/aggregate-family.png">PNG</a>
 </p>
 
-## 6.2.3.2. Shape And Ownership
+## 6.2.4.2. Shape And Ownership
 
 An aggregate is a component-shaped parent with named child slots:
 
@@ -37,7 +37,7 @@ already-owned component, or an ownership cycle rejects the population without
 changing prior slots. A populated aggregate child cannot be transferred into a
 mutable container because that would leave an invalid empty slot.
 
-## 6.2.3.3. Lifecycle And Messaging
+## 6.2.4.3. Lifecycle And Messaging
 
 Construction and destruction cascade through the slot children:
 
@@ -59,7 +59,7 @@ Factory or ownership preflight failure leaves all old slots and parent links
 unchanged. Concurrent disposal disposes no slot before this decision, so it
 never observes a half-replaced aggregate.
 
-## 6.2.3.4. Cross-Language Surface
+## 6.2.4.4. Cross-Language Surface
 
 | Concept              | C#                  | Python              | TypeScript          | Swift               | Rust                |
 | -------------------- | ------------------- | ------------------- | ------------------- | ------------------- | ------------------- |
@@ -67,7 +67,7 @@ never observes a half-replaced aggregate.
 | Slot builder setters | `Component1(...)`   | `component_1(...)`  | `component1(...)`   | `component1(...)`   | `component_1(...)`  |
 | Slot property        | `Component1`        | `component_1`       | `component1`        | `component1`        | `component_1()`     |
 
-## 6.2.3.5. Example
+## 6.2.4.5. Example
 
 - `C#`: `AggregateVM6<...>.Builder().Name("workspace").Services(hub, dispatcher).Component1(() => notebooks).Component2(() => notes).Build()`
 - `Python`: `AggregateVM6Builder[...]().name("workspace").services(hub, dispatcher).component_1(lambda: notebooks).component_2(lambda: notes).build()`
@@ -81,7 +81,7 @@ Python, TypeScript, and Swift examples. The Rust TUI companion also uses an
 
 Rust implements the same aggregate type and builder shape.
 
-## 6.2.3.6. Common Pitfalls
+## 6.2.4.6. Common Pitfalls
 
 - Using an aggregate when the child set is variable or homogeneous. Prefer
   `CompositeVM` or `GroupVM`.
@@ -92,7 +92,7 @@ Rust implements the same aggregate type and builder shape.
 - Treating slot children as selectable peers. Aggregates own structure, not a
   `Current` selection slot.
 
-## 6.2.3.7. Related Primitives
+## 6.2.4.7. Related Primitives
 
 - [Component Family](component-family.md)
 - [Composite Family](composite-family.md)

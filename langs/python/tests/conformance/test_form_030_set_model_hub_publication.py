@@ -169,10 +169,11 @@ def test_concurrent_dispose_during_preparation_returns_and_the_update_commits_no
     setter.start()
     assert wait_event(validation_started)
 
-    disposer = Thread(
-        target=lambda: (form.dispose(), dispose_finished.set()),
-        daemon=True,
-    )
+    def dispose_form() -> None:
+        form.dispose()
+        dispose_finished.set()
+
+    disposer = Thread(target=dispose_form, daemon=True)
     disposer.start()
     try:
         assert wait_event(dispose_finished)

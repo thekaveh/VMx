@@ -1,7 +1,5 @@
 import { describe, it, expect } from "vitest";
 import {
-  MessageHub,
-  RxDispatcher,
   ComponentVM,
   ComponentVMOf,
   CompositeVM,
@@ -12,9 +10,7 @@ import {
   ConstructionStatus,
   ViewModelType,
 } from "../../src/index.js";
-
-function makeHub() { return new MessageHub(); }
-function makeDisp() { return RxDispatcher.immediate(); }
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
 // ---------------------------------------------------------------------------
 // BLD-001
@@ -29,7 +25,7 @@ describe("BLD-001", () => {
     // b1 should not have the name set; b2 should.
     // We verify indirectly: b1.build() should throw (no name set), b2 with services should work.
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     expect(() => b1.services(hub, disp).build()).toThrow(/name/);
     expect(() => b2.services(hub, disp).build()).not.toThrow();
   });
@@ -43,7 +39,7 @@ describe("BLD-002", () => {
   it("Required fields validated on Build", () => {
     // Missing name
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     expect(() =>
       ComponentVM.builder().services(hub, disp).build()
     ).toThrow(/name/);
@@ -67,7 +63,7 @@ describe("BLD-002", () => {
 describe("BLD-003", () => {
   it("Repeated identical Build calls produce equivalent VMs", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const builder = ComponentVM.builder().name("v").hint("h").services(hub, disp);
 
     const vmA = builder.build();
@@ -96,7 +92,7 @@ describe("BLD-003", () => {
 describe("BLD-004", () => {
   it("Field defaults applied when not set", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
     const vm = ComponentVM.builder().name("v").services(hub, disp).build();
 
     expect(vm.hint).toBe("");
@@ -163,7 +159,7 @@ describe("BLD-005", () => {
 describe("BLD-006", () => {
   it("Common VM create(options) factories delegate to builder validation and defaults", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
 
     const component = ComponentVM.create({ name: "component", hint: "h", hub, dispatcher: disp });
     expect(component.name).toBe("component");

@@ -7,6 +7,7 @@ export { TreeStructureChangedMessage } from "./treeStructureChanged.js";
 export type { TreeStructureChange } from "./treeStructureChanged.js";
 export { FormRevertedMessage } from "./formReverted.js";
 export { propertyValueChangedMessagesFor } from "./propertyValueChanged.js";
+export { whenPropertyChanged } from "./whenPropertyChanged.js";
 export {
   subscribeValue,
   type SubscribeValueOptions,

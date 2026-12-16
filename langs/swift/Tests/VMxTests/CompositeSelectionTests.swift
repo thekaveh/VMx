@@ -9,6 +9,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
+
 @testable import VMx
 
 /// A leaf whose next `status` read, once armed, destructs it and still
@@ -19,7 +20,7 @@ private final class DestructAfterStatusRead: ComponentVM {
     private var armed = false
 
     init(_ name: String) {
-        super.init(name: name, hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+        super.init(name: name, hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
     }
 
     func arm() { lock.withLock { armed = true } }
@@ -36,13 +37,6 @@ private final class DestructAfterStatusRead: ComponentVM {
 }
 
 final class CompositeSelectionTests: XCTestCase {
-
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder()
-            .name(name)
-            .withNullServices()
-            .build()
-    }
 
     /// COMP-008 — canSelectComponent returns false for non-children, and
     /// selectComponent throws CompositeMembershipError on a non-member.
@@ -89,7 +83,9 @@ final class CompositeSelectionTests: XCTestCase {
 
     /// A Constructed composite holding the Constructed `vm`, armed so that it
     /// reaches Destructed after the next status read.
-    private func armedScenario() throws -> (CompositeVM<DestructAfterStatusRead>, DestructAfterStatusRead) {
+    private func armedScenario() throws -> (
+        CompositeVM<DestructAfterStatusRead>, DestructAfterStatusRead
+    ) {
         let vm = DestructAfterStatusRead("vm")
         let composite = try CompositeVM<DestructAfterStatusRead>.builder()
             .name("c")
@@ -156,11 +152,11 @@ final class CompositeSelectionTests: XCTestCase {
         let dispatcher = ManualDispatcher()
         let vm = try ComponentVM.builder()
             .name("vm")
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: dispatcher)
+            .services(hub: NullMessageHub.shared, dispatcher: dispatcher)
             .build()
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("c")
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: dispatcher)
+            .services(hub: NullMessageHub.shared, dispatcher: dispatcher)
             .asyncSelection(true)
             .children { [vm] }
             .build()

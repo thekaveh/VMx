@@ -10,7 +10,8 @@ spec-compatible with the C#, TypeScript, Swift, and Rust flavors.
 ## 1. Status
 
 **v3.30.0** — implements spec 3.30.0 end-to-end. Every library conformance ID
-passes. Supports Python 3.10–3.14.
+passes. Supports Python 3.10–3.14. The free-threaded build of CPython 3.14 (`3.14t`)
+runs the full test suite in an advisory CI job; it is not yet supported.
 `mypy --strict` clean. Opt-in `vmx.notifications` subpackage ships an
 `INotificationHub` for async confirmations.
 
@@ -93,7 +94,7 @@ tabs = (
 
 # 4. Transition the lifecycle from DESTRUCTED → CONSTRUCTED before use.
 tabs.construct()
-print(tabs.status)  # ConstructionStatus.CONSTRUCTED
+print(tabs.status.name)  # CONSTRUCTED
 
 tabs.current = settings
 print(tabs.current.model.title)  # "Settings"
@@ -114,14 +115,14 @@ hub.dispose()
 >   `null_message_hub_of(MyMessage)` factory (imported from `vmx.services`) for
 >   a narrower message type.
 
-See [Getting Started with VMx — Python](https://github.com/thekaveh/VMx/blob/main/docs/content/getting-started/python.md)
+See [Getting Started with VMx — Python](https://thekaveh.github.io/VMx/getting-started/python/)
 for the full walkthrough.
 
 ### 3.1 Cross-language naming
 
 The concepts and the quick-start shape are identical across the five flavors.
 Identifier casing follows each language idiom (ADR-0006). See the
-[cross-language naming table](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/cross-language-naming.md).
+[cross-language naming table](https://thekaveh.github.io/VMx/flavors/cross-language-naming/).
 
 ## 4. API surface
 
@@ -137,6 +138,7 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 | `ComponentVMOf[M]`                                | Leaf viewmodel with a typed model                                                   |
 | `ReadonlyComponentVMOf[M]`                        | Leaf VM with read-only model                                                        |
 | `CompositeVM[VM]` / `CompositeVMOf[M,VM]`         | Ordered collection + current slot                                                   |
+| `FilteredCompositeVM[VM]` | Filtered, cursor-owning view over a source composite (spec/06) |
 | `GroupVM[VM]`                                     | Collection without current selection                                                |
 | `ChildOrder`                                      | Group/composite `destruct_order(...)` option: `INSERTION` (default) or `REVERSE`    |
 | `VmCollectionProto[VM]`                           | Shared group/composite collection + atomic move                                     |
@@ -169,7 +171,9 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 | `HierarchicalVM[TModel, TVM]`                     | Recursive tree VM with key-aware `attach_many`                                      |
 | `TreeSelection[TVM]`                              | One current node per tree; clears when the node leaves the tree         |
 | `TreeStructureChangedMessage`                     | Tree-structural-change notification                                     |
+| `DiscriminatorVM[TKey]` | Single active-key coordinator (spec/22) |
 | `FormVM[TM]`                                      | Snapshot/revert form lifecycle                                          |
+| `ModalVM[T]` | Result-bearing modal viewmodel base (spec/19) |
 | `DialogService` / `NullDialogService`             | File/confirm/notify dialogs + null                                      |
 | `ServicedObservableCollection[T]`                 | Complete local-before-hub mutation surface                              |
 | `KeyedServicedObservableCollection[TKey, T]`      | Ordered serviced surface plus captured-key index                        |
@@ -179,6 +183,7 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 | `PagedComposition[TVM]`                           | Pageable iterable decorator                                             |
 | Fluent command helpers                            | `confirm` / `precede_with` / `succeed_with` / `wrap_with` over commands |
 | `property_value_changed_messages_for`             | Hub helper yielding an observable of property-value snapshots           |
+| `messages_of`                                     | Hub helper yielding a typed observable of one message class             |
 | `subscribe_value`                                 | Fixed-VM selected-state bridge returning `DisposableBase`              |
 
 ### 4.1 Serviced collections
@@ -192,14 +197,14 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 Empty Clear and empty-to-empty replacement are no-ops. Messages expose `index`,
 `old_index`, and `new_index`. Use `ObservableList[T]` when you need batch scopes
 and the `Count` channel. See
-[Python serviced collections](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/python.md#733-serviced-collections).
+[Python serviced collections](https://thekaveh.github.io/VMx/flavors/python/#733-serviced-collections).
 
 ### 4.2 Imperative engine bridge
 
 `subscribe_value` pushes a selected value from one fixed VM into an imperative
 host as `(current, previous)`. It returns a `DisposableBase` that the host owns;
 VMx does not attach it to the observed VM's lifetime. See
-[Python imperative engine bridge](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/python.md#734-imperative-engine-bridge).
+[Python imperative engine bridge](https://thekaveh.github.io/VMx/flavors/python/#734-imperative-engine-bridge).
 
 ### 4.3 Async resource operation loops
 
@@ -207,9 +212,9 @@ A synchronous caller without a running asyncio loop can start `AsyncResourceVM`
 with `load_command.execute()`; VMx runs the operation on its shared daemon loop.
 Application-owned loops must stay runnable until resource work is cancelled and
 drained. See
-[Python async resource operation loops](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/python.md#735-async-resource-operation-loops)
+[Python async resource operation loops](https://thekaveh.github.io/VMx/flavors/python/#735-async-resource-operation-loops)
 and the
-[asyncio ownership guidance](https://github.com/thekaveh/VMx/blob/main/docs/content/primitives/services-messages-dispatching.md#669-python-asyncio-dispatcher-ownership).
+[asyncio ownership guidance](https://thekaveh.github.io/VMx/primitives/services-messages-dispatching/#669-python-asyncio-dispatcher-ownership).
 
 ## 5. Notifications
 
@@ -235,11 +240,12 @@ the conformance suite with the unit tests.
 
 ```bash
 # From this directory; run the sync once in every new git worktree
-uv sync --locked --all-extras
+uv sync --locked --all-groups
 uv run python -m pytest
 uv run ruff check
 uv run ruff format --check
 uv run mypy --strict src/vmx
+uv run mypy --config-file mypy-tests.ini tests
 ```
 
 The `lifecycle-transitions.json` fixture from `spec/fixtures/` is tracked under

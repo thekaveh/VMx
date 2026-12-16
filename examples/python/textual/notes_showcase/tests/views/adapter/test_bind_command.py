@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from typing import Any
 
 from reactivex.subject import Subject
@@ -182,4 +183,50 @@ async def test_bind_command_dispose_stops_failure_notifications() -> None:
             assert app.shown == []
         finally:
             observer.dispose()
+            cmd.dispose()
+
+
+class _ThreadRecordingButton(Button):
+    """A Button that records the thread of each ``disabled`` change."""
+
+    def __init__(self) -> None:
+        super().__init__("go", id="go")
+        self.disabled_threads: list[int] = []
+
+    def watch_disabled(self, disabled: bool) -> None:
+        self.disabled_threads.append(threading.get_ident())
+        super().watch_disabled(disabled)
+
+
+class _ButtonHost(App[None]):
+    def __init__(self) -> None:
+        super().__init__()
+        self.thread_id = 0
+
+    def compose(self) -> ComposeResult:
+        yield _ThreadRecordingButton()
+
+    def on_mount(self) -> None:
+        self.thread_id = threading.get_ident()
+
+
+async def test_a_can_execute_change_from_a_worker_thread_disables_on_the_app_thread() -> None:
+    state = [True]
+    trigger: Subject[object] = Subject()
+    cmd = _build_command(predicate_state=state, invocations=[], trigger=trigger)
+    app = _ButtonHost()
+    async with app.run_test() as pilot:
+        button = app.query_one("#go", _ThreadRecordingButton)
+        sub = bind_command(button, cmd)
+        try:
+            state[0] = False
+            worker = threading.Thread(target=lambda: trigger.on_next(object()))
+            worker.start()
+            worker.join()
+            await pilot.pause()
+
+            assert button.disabled is True
+            assert set(button.disabled_threads) == {app.thread_id}
+        finally:
+            sub.dispose()
             cmd.dispose()

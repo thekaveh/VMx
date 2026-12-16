@@ -18,24 +18,25 @@
     <p>Install a public package or reference a VMx checkout, flavor by flavor.</p>
   </div>
   <div class="vmx-card">
-    <p class="vmx-card-title"><a href="getting-started/index.md">Quickstart</a></p>
+    <p class="vmx-card-title"><a href="getting-started/index.md">Getting Started</a></p>
     <p>Build the shared component-plus-composite contract in each idiomatic flavor.</p>
   </div>
   <div class="vmx-card">
     <p class="vmx-card-title"><a href="architecture/index.md">Architecture Map</a></p>
-    <p>Walk the system, class, and lifecycle diagrams, then browse the full gallery.</p>
+    <p>Walk the system, class, and lifecycle diagrams, then browse the primitive diagram gallery.</p>
   </div>
   <div class="vmx-card">
     <p class="vmx-card-title"><a href="core-concepts.md">Core Concepts</a></p>
-    <p>Learn the lifecycle, ownership, messaging, and the complete framework surface.</p>
+    <p>Learn the lifecycle, ownership, messaging, and a summary of the framework surface.</p>
   </div>
 </div>
 
 ## 1.1. Availability
 
-Python, Swift, TypeScript, and the React adapter install from public registries.
-C# and Rust are complete in source but not yet published, so a project uses
-them from a VMx checkout.
+Python, TypeScript, and the React adapter install from PyPI and npm. Swift
+resolves through SwiftPM from the repository's Git tags. C# and Rust are
+complete in source but not yet published, so a project uses them from a VMx
+checkout until their first registry release.
 
 | Flavor        | Public package                     | Source line |
 | ------------- | ---------------------------------- | ----------- |
@@ -61,3 +62,6 @@ or from a VMx checkout.
 - The core makes no UI assumption; the
   [integration recipes](integration/index.md) bind it to desktop, terminal, and
   web hosts.
+
+To choose the shipped view-model, helper or collection for a screen or workflow,
+read [Choosing A Type](primitives/viewmodel-families/choosing-a-type.md).

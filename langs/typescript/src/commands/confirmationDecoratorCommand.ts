@@ -37,7 +37,7 @@ export class ConfirmationDecoratorCommand implements ICommand {
    * path — either the confirm delegate rejecting or a synchronous inner command
    * throwing. `execute()` is synchronous and runs the confirm gate
    * asynchronously, so it cannot propagate the way the base `RelayCommand`'s
-   * task does; instead of swallowing the error it is emitted here (VMX-009).
+   * task does; instead of swallowing the error it is emitted here (spec/04-commands.md §8.3.1).
    * An asynchronous inner command reports its own failures on its own error
    * channel, so they never arrive here. Await {@link executeAsync} to observe
    * failures inline. Completes on {@link dispose}.
@@ -50,6 +50,15 @@ export class ConfirmationDecoratorCommand implements ICommand {
     // Re-check after the call-out: the inner predicate may dispose this
     // wrapper (spec/04 §8.4).
     return !this.#disposed && this.#inner.canExecute() && !this.#disposed;
+  }
+
+  /**
+   * Why the confirmation decorator is blocked (spec 04 §8.3, ADR-0331): its
+   * inner command's reason. Null when disposed, before the inner command is read.
+   */
+  blockedReason(): string | null {
+    if (this.#disposed) return null;
+    return this.#inner.blockedReason?.() ?? null;
   }
 
   /**

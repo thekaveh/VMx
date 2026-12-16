@@ -12,6 +12,7 @@ See spec/05-component-vm.md and spec/02-lifecycle.md.
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 import weakref
 from abc import ABC, abstractmethod
@@ -22,12 +23,22 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Protocol, TypeVar
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.abc import SchedulerBase
 from reactivex.subject import Subject
 
+from vmx._disposal_scope import _DisposalScope
+from vmx._late_subscription import completes_after_dispose
 from vmx._wait_for_graph import WAITS
 from vmx.commands.relay_command import RelayCommand
+
+# Four of these names exist here only as re-exports for the tests that import them.
+from vmx.components._ownership import (
+    _OWNERSHIP_TRANSACTION_GATE,  # noqa: F401
+    _hold_ownership_identity,  # noqa: F401
+    _ParentCompositeVM,
+    _ParentTransfer,  # noqa: F401
+    _release_ownership_identity,  # noqa: F401
+)
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.lifecycle.transition_validator import require
@@ -41,112 +52,28 @@ if TYPE_CHECKING:
     from vmx.components.protocols import ComponentVMProto, ViewModelType
 
 
-# Ownership tokens retain their child reservation through construction and
-# commit/rollback. The coordinator serializes only non-blocking lock-set
-# attempts; no thread may wait for a child identity while retaining it.
-_OWNERSHIP_TRANSACTION_GATE = threading.RLock()
+@dataclasses.dataclass(frozen=True)
+class _Transition:
+    """The statuses of one lifecycle direction (spec/02 §2.4, §2.5)."""
+
+    operation: str
+    transient: ConstructionStatus
+    settled: ConstructionStatus
+    rollback: ConstructionStatus
 
 
-def _hold_ownership_identity(identity: _ComponentVMBase) -> bool:
-    """Take one hold of *identity*'s ownership lock without waiting.
-
-    The first hold records the calling thread as the lock's holder in the
-    wait-for graph, so a thread that waits for the lock can see the cycle
-    (spec/03 §4.1, #1155). The lock is recursive, so the count keeps the
-    holder recorded until its last hold is released.
-    """
-    if not identity._ownership_lock.acquire(blocking=False):
-        return False
-    identity._ownership_holds += 1
-    if identity._ownership_holds == 1:
-        WAITS.acquire(identity._ownership_lock, threading.get_ident())
-    return True
-
-
-def _release_ownership_identity(identity: _ComponentVMBase) -> None:
-    """Release one hold; the last one clears the holder before it wakes waiters."""
-    identity._ownership_holds -= 1
-    if identity._ownership_holds == 0:
-        WAITS.release(identity._ownership_lock)
-    identity._ownership_lock.release()
-
-
-def _wait_for_ownership_identity(identity: _ComponentVMBase) -> None:
-    """Wait until another thread releases *identity*'s ownership lock.
-
-    The wait records an edge in the wait-for graph. When that edge would close
-    a cycle, raise ``RuntimeError`` before any mutation instead of waiting
-    (spec/03 §4.1, ADR-0172).
-    """
-    caller = threading.get_ident()
-    if not WAITS.try_begin_wait(identity._ownership_lock, caller):
-        raise RuntimeError(
-            "ownership transaction is in progress on a thread that waits for this "
-            "one; waiting would deadlock"
-        )
-    try:
-        identity._ownership_lock.acquire()
-        identity._ownership_lock.release()
-    finally:
-        WAITS.end_wait(caller)
-
-
-def _acquire_ownership_identities(
-    identities: Iterable[_ComponentVMBase],
-) -> list[_ComponentVMBase]:
-    """Acquire a complete identity set without hold-and-wait deadlocks."""
-    ordered = sorted({id(identity): identity for identity in identities}.values(), key=id)
-    while True:
-        acquired: list[_ComponentVMBase] = []
-        blocked: _ComponentVMBase | None = None
-        with _OWNERSHIP_TRANSACTION_GATE:
-            for identity in ordered:
-                if _hold_ownership_identity(identity):
-                    acquired.append(identity)
-                else:
-                    blocked = identity
-                    break
-            if blocked is None:
-                return acquired
-            for identity in reversed(acquired):
-                _release_ownership_identity(identity)
-
-        # Wait outside the coordinator and without retaining any child that
-        # this call acquired. Once the blocker moves, retry the complete set
-        # atomically.
-        _wait_for_ownership_identity(blocked)
-
-
-@contextmanager
-def _ownership_reservation_batch(children: Iterable[_ComponentVMBase]) -> Iterator[None]:
-    """Pre-acquire a multi-child identity set without waiting under the coordinator."""
-    identities = _acquire_ownership_identities(child._ownership_identity for child in children)
-    try:
-        yield
-    finally:
-        for identity in reversed(identities):
-            _release_ownership_identity(identity)
-
-
-@contextmanager
-def _exclusive_ownership_reservation_batch(
-    children: Iterable[_ComponentVMBase],
-) -> Iterator[None]:
-    """Reserve identities and reject same-thread nested ownership mutations."""
-    identities = _acquire_ownership_identities(child._ownership_identity for child in children)
-    if any(identity._ownership_in_progress for identity in identities):
-        for identity in reversed(identities):
-            _release_ownership_identity(identity)
-        raise RuntimeError("ownership transaction is already in progress")
-    for identity in identities:
-        identity._ownership_in_progress = True
-    try:
-        yield
-    finally:
-        for identity in identities:
-            identity._ownership_in_progress = False
-        for identity in reversed(identities):
-            _release_ownership_identity(identity)
+_CONSTRUCT = _Transition(
+    "construct",
+    ConstructionStatus.CONSTRUCTING,
+    ConstructionStatus.CONSTRUCTED,
+    ConstructionStatus.DESTRUCTED,
+)
+_DESTRUCT = _Transition(
+    "destruct",
+    ConstructionStatus.DESTRUCTING,
+    ConstructionStatus.DESTRUCTED,
+    ConstructionStatus.CONSTRUCTED,
+)
 
 
 # Child-walk futures that ``_transition_children`` creates. Only these are
@@ -173,41 +100,6 @@ def _lifecycle_hook_owners() -> list[_ComponentVMBase]:
 def _lifecycle_hook_is_running() -> bool:
     """True while a construct or destruct hook runs on the calling thread."""
     return bool(_lifecycle_hook_owners())
-
-
-# The lock that guards every walk target (ADR-0255). It is a leaf lock: it is
-# held only to read or write ``_walk_target``, and no lifecycle lock is taken
-# while it is held, so the two cannot deadlock.
-_WALK_TARGET_LOCK = threading.Lock()
-
-
-def _claim_walk_target(owner: _ComponentVMBase, target: _ComponentVMBase) -> None:
-    """Record that the walk of ``owner`` starts or joins ``target`` (ADR-0255).
-
-    A walk cannot wait on itself. Before ``owner`` starts or joins ``target``,
-    the walk targets reached from ``target`` are followed. When that chain
-    leads back to ``owner``, the walk would wait on itself through other walks,
-    so this raises ``RuntimeError`` and leaves ``owner`` without a target. The
-    caller then starts and joins no child.
-    """
-    if target is owner:
-        raise RuntimeError(f"a walk cannot transition its own view-model '{owner.name}'")
-    with _WALK_TARGET_LOCK:
-        owner._walk_target = target
-        current: _ComponentVMBase | None = target
-        while current is not None:
-            if current is owner:
-                owner._walk_target = None
-                raise RuntimeError(
-                    f"joining '{target.name}' would close a walk cycle through '{owner.name}'"
-                )
-            current = current._walk_target
-
-
-def _release_walk_target(owner: _ComponentVMBase) -> None:
-    """Clear the walk target of ``owner`` once its walk settled or ended (ADR-0255)."""
-    with _WALK_TARGET_LOCK:
-        owner._walk_target = None
 
 
 # The per-thread selection-input scope (ADR-0242). A container membership
@@ -379,139 +271,11 @@ def _dispose_children_then_self(
 
 
 # ---------------------------------------------------------------------------
-# Internal parent interface (mirrors C# IParentCompositeVM)
-# ---------------------------------------------------------------------------
-
-
-class _ParentCompositeVM(ABC):
-    """Minimal parent interface used by a child VM for selection delegation.
-
-    Implemented by composite and group base classes. Not part of the public API.
-    """
-
-    @property
-    @abstractmethod
-    def owner(self) -> _ComponentVMBase: ...
-
-    @property
-    @abstractmethod
-    def owner_parent(self) -> _ParentCompositeVM | None: ...
-
-    @property
-    @abstractmethod
-    def current_child(self) -> object | None: ...
-
-    @property
-    def supports_child_selection(self) -> bool:
-        """Whether a child of this parent can meaningfully be selected.
-
-        ``True`` for composites (which own a Current slot); ``False`` for
-        groups, whose children are peers with no selection slot. A child uses
-        this to keep ``can_select`` honest — a group child reported
-        ``can_select == True`` while ``select()`` was an inert no-op (VMX-077).
-        """
-        return True
-
-    @abstractmethod
-    def select_child(self, vm: _ComponentVMBase) -> None: ...
-
-    @abstractmethod
-    def deselect_child(self, vm: _ComponentVMBase) -> None: ...
-
-    def _child_disposed(self, vm: _ComponentVMBase) -> None:  # noqa: B027
-        """Called once after *vm* published Disposed from its own ``dispose()``.
-
-        A composite clears ``current`` while *vm* is still current (spec/06
-        §4.3 rule 9, ADR-0189). Other parents keep this no-op.
-        """
-
-    @abstractmethod
-    def contains_child(self, vm: _ComponentVMBase) -> bool: ...
-
-    @abstractmethod
-    def detach_for_transfer(self, vm: _ComponentVMBase) -> _ParentTransfer: ...
-
-
-class _ParentTransfer:
-    """One-shot staged removal that can be committed or rolled back."""
-
-    def __init__(self, commit: Callable[[], None], rollback: Callable[[], None]) -> None:
-        self._commit = commit
-        self._rollback = rollback
-        self._finished = False
-
-    def commit(self) -> None:
-        if self._finished:
-            raise RuntimeError("parent transfer is already finished")
-        self._finished = True
-        self._commit()
-
-    def rollback(self) -> None:
-        if self._finished:
-            raise RuntimeError("parent transfer is already finished")
-        self._finished = True
-        self._rollback()
-
-
-def _commit_parent_transfer(transfer: _ParentTransfer | None) -> BaseException | None:
-    """Commit ownership, retaining a late failure until destination publication."""
-    if transfer is None:
-        return None
-    try:
-        transfer.commit()
-    except BaseException as error:
-        return error
-    return None
-
-
-def _begin_parent_transfer(
-    child: _ComponentVMBase, destination: _ParentCompositeVM
-) -> _ParentTransfer:
-    """Validate exclusive ownership/cycles and stage any old-parent removal."""
-    identity = child._ownership_identity
-    _acquire_ownership_identities((identity,))
-    if identity._ownership_in_progress:
-        _release_ownership_identity(identity)
-        raise RuntimeError(f"Cannot transfer {child.name!r}: ownership transaction is in progress")
-    identity._ownership_in_progress = True
-    try:
-        if destination.contains_child(child):
-            raise ValueError(
-                f"Cannot add {child.name!r}: destination already contains that identity"
-            )
-
-        cursor: _ParentCompositeVM | None = destination
-        while cursor is not None:
-            if cursor.owner._ownership_identity is identity:
-                raise ValueError(
-                    f"Cannot add {child.name!r}: operation would create a parent cycle"
-                )
-            cursor = cursor.owner_parent
-
-        ownership_parent = child._ownership_parent
-        staged = None if ownership_parent is None else ownership_parent.detach_for_transfer(child)
-    except BaseException:
-        identity._ownership_in_progress = False
-        _release_ownership_identity(identity)
-        raise
-
-    def finish(commit: bool) -> None:
-        try:
-            if staged is not None:
-                (staged.commit if commit else staged.rollback)()
-        finally:
-            identity._ownership_in_progress = False
-            _release_ownership_identity(identity)
-
-    return _ParentTransfer(lambda: finish(True), lambda: finish(False))
-
-
-# ---------------------------------------------------------------------------
 # _ComponentVMBase
 # ---------------------------------------------------------------------------
 
 
-class _ComponentVMBase(ABC):
+class ComponentVMBase(ABC, _DisposalScope):
     """Abstract base class for all ComponentVM variants.
 
     Subclasses must implement the ``type`` property (returns ViewModelType) and
@@ -521,7 +285,8 @@ class _ComponentVMBase(ABC):
     """
 
     # The view-model that this VM's child-transition walk is starting or
-    # joining (ADR-0255). Read and written under _WALK_TARGET_LOCK only.
+    # joining (ADR-0255). Read and written under the walk-target lock in
+    # vmx.components._child_walk only.
     _walk_target: _ComponentVMBase | None = None
 
     # ── Constructor ──────────────────────────────────────────────────────────
@@ -670,11 +435,6 @@ class _ComponentVMBase(ABC):
         """True when this VM is the current selection of its parent."""
         return self._is_current
 
-    def _set_is_current(self, value: bool) -> None:
-        """Called by the parent composite when selection changes."""
-        if self._commit_is_current(value):
-            self._publish_is_current()
-
     def _commit_is_current(self, value: bool) -> bool:
         """Commit the current flag without invoking consumer notification code."""
         # Post-dispose guard: spec/02 invariant 3 — Disposed is terminal. A
@@ -749,9 +509,9 @@ class _ComponentVMBase(ABC):
 
         The backing :class:`~reactivex.subject.Subject` is sealed behind
         ``as_observable`` so external subscribers cannot ``on_next``/``dispose``
-        the internal stream and corrupt other subscribers (VMX-013).
+        the internal stream and corrupt other subscribers.
         """
-        return self._property_changed_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._property_changed_subject)
 
     def _raise_property_changed(self, property_name: str) -> None:
         """Emit *property_name* only on the VM-local property_changed subject."""
@@ -765,21 +525,18 @@ class _ComponentVMBase(ABC):
                 return
             self._active_property_notifications += 1
         first_error: BaseException | None = None
-
-        def attempt(action: Callable[[], None]) -> None:
-            nonlocal first_error
-            try:
-                action()
-            except BaseException as error:
-                if first_error is None:
-                    first_error = error
-
-        attempt(
-            lambda: self._hub.send(PropertyChangedMessage.create(self, self._name, property_name))
-        )
+        try:
+            self._hub.send(PropertyChangedMessage.create(self, self._name, property_name))
+        except BaseException as error:
+            if first_error is None:
+                first_error = error
         # This call was admitted before disposal. Its local half must still run
         # if a hub observer disposes the VM re-entrantly.
-        attempt(lambda: self._property_changed_subject.on_next(property_name))
+        try:
+            self._property_changed_subject.on_next(property_name)
+        except BaseException as error:
+            if first_error is None:
+                first_error = error
         with self._lifecycle_lock:
             self._active_property_notifications -= 1
             if (
@@ -787,8 +544,15 @@ class _ComponentVMBase(ABC):
                 and self._property_notification_teardown_pending
             ):
                 self._property_notification_teardown_pending = False
-                attempt(self._property_changed_subject.on_completed)
-                attempt(self._property_changed_subject.dispose)
+                for step in (
+                    self._property_changed_subject.on_completed,
+                    self._property_changed_subject.dispose,
+                ):
+                    try:
+                        step()
+                    except BaseException as error:
+                        if first_error is None:
+                            first_error = error
         if first_error is not None:
             raise first_error
 
@@ -803,7 +567,7 @@ class _ComponentVMBase(ABC):
         """Build a built-in RelayCommand, wiring the status trigger when live.
 
         The status trigger re-fires ``can_execute_changed`` on every lifecycle
-        transition (VMX-104).  After the VM is disposed the trigger Subject is
+        transition.  After the VM is disposed the trigger Subject is
         completed/disposed, so a command built post-dispose is built without it
         rather than subscribing to a disposed Subject.  ``selection_inputs``
         adds the selection trigger for select and deselect (ADR-0242).
@@ -877,247 +641,161 @@ class _ComponentVMBase(ABC):
             and self._status == ConstructionStatus.CONSTRUCTED
         )
 
-    # ── Lifecycle: construct ─────────────────────────────────────────────────
+    # ── Lifecycle: construct and destruct ────────────────────────────────────
     def construct(self) -> None:
         """Transitions Destructed → Constructing → Constructed.
 
         Idempotent from Constructed (no-op, no message emitted).
         """
-        with self._lifecycle_lock:
-            self._refuse_during_inline_cascade_locked("construct")
-            # Idempotent: already Constructed → no-op (no message). A committed
-            # Constructed whose publication is pending is still in flight.
-            if self._status == ConstructionStatus.CONSTRUCTED:
-                if self._construct_publication_pending:
-                    raise StatusTransitionError(self._status, "construct")
-                return
+        self._run_transition(_CONSTRUCT, self._on_construct)
 
-            # Validate transition (raises StatusTransitionError for illegal states).
-            require(self._status, "construct")
-
-            # Concurrency guard.
-            if self._in_flight:
-                raise StatusTransitionError(self._status, "construct")
-            self._in_flight = True
-
-        try:
-            admitted = self._set_status(ConstructionStatus.CONSTRUCTING)
-        except BaseException as error:
-            self._restore_status_after_publication_failure(ConstructionStatus.DESTRUCTED)
-            self._fail_in_flight(error)
-            raise
-        if not admitted:
-            self._clear_in_flight()
-            return
-
-        if self._background:
-            # Emit Constructing synchronously so subscribers immediately see
-            # the transition starting, then schedule work on background.
-            def _bg_construct(scheduler: SchedulerBase, state: object | None) -> None:
-                # dispose() may have run between scheduling and execution.
-                # Re-check the terminal state under the lock and abort if disposed
-                # (spec/02 invariant 3): no _on_construct(), no marshalled emission.
-                if self._is_disposed():
-                    self._clear_in_flight()
-                    return
-
-                try:
-                    if not self._invoke_lifecycle_hook(
-                        self._on_construct, ConstructionStatus.CONSTRUCTING
-                    ):
-                        self._clear_in_flight()
-                        return
-                except BaseException:
-                    # VMX-007: a throwing background construct hook must not wedge
-                    # the VM in the transient Constructing state. Roll _status back
-                    # to the prior settled state (Destructed) — marshalled onto the
-                    # foreground per VMX-025 and re-checking Disposed under the lock
-                    # inside _set_status — and clear the in-flight guard so the VM is
-                    # recoverable, then re-raise. Under the immediate dispatcher the
-                    # rollback runs inline and the exception surfaces to the caller;
-                    # on a real background scheduler it is unobserved on the pool
-                    # thread (delivering it to an awaiter is tracked by VMX-049).
-                    def _fg_rollback(_scheduler: SchedulerBase, _state: object | None) -> None:
-                        try:
-                            self._set_status(ConstructionStatus.DESTRUCTED, unless_abandoned=True)
-                        finally:
-                            self._clear_in_flight()
-
-                    self._dispatcher.foreground.schedule(_fg_rollback)
-                    raise
-
-                deferred = self._take_deferred_lifecycle_future()
-                if deferred is not None:
-                    self._complete_deferred_lifecycle(
-                        deferred,
-                        success=ConstructionStatus.CONSTRUCTED,
-                        rollback=ConstructionStatus.DESTRUCTED,
-                    )
-                    return
-
-                # VMX-025: marshal the terminal Constructed emission onto the
-                # foreground scheduler so subscribers observe the status change on
-                # the foreground (UI) thread, not the background (pool) thread.
-                # _set_status re-checks DISPOSED under the lock, so a dispose()
-                # landing before this marshalled emission runs still aborts the
-                # transition — no resurrection, no post-dispose publish, no on_next
-                # on a disposed Subject (VMX-004).
-                def _fg_construct(_scheduler: SchedulerBase, _state: object | None) -> None:
-                    try:
-                        self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
-                    finally:
-                        self._clear_in_flight()
-
-                self._dispatcher.foreground.schedule(_fg_construct)
-
-            self._dispatcher.background.schedule(_bg_construct)
-        else:
-            completion_deferred = False
-            try:
-                if self._is_disposed():
-                    return
-                try:
-                    if not self._invoke_lifecycle_hook(
-                        self._on_construct, ConstructionStatus.CONSTRUCTING
-                    ):
-                        return
-                except BaseException:
-                    # VMX-007: roll _status back to the prior settled state
-                    # (Destructed) under the same lock _set_status uses, then
-                    # re-raise so the caller sees the original failure. The VM is
-                    # left recoverable instead of wedged in Constructing.
-                    self._set_status(ConstructionStatus.DESTRUCTED, unless_abandoned=True)
-                    raise
-                deferred = self._take_deferred_lifecycle_future()
-                if deferred is not None:
-                    completion_deferred = True
-                    self._complete_deferred_lifecycle(
-                        deferred,
-                        success=ConstructionStatus.CONSTRUCTED,
-                        rollback=ConstructionStatus.DESTRUCTED,
-                    )
-                    return
-                # A dispose() whose inline cascade started after the hook
-                # returned drops this commit (spec/02 §7.2, #1167).
-                self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
-            finally:
-                if not completion_deferred:
-                    self._clear_in_flight()
-
-    # ── Lifecycle: destruct ──────────────────────────────────────────────────
     def destruct(self) -> None:
         """Transitions Constructed → Destructing → Destructed.
 
         Idempotent from Destructed (no-op, no message emitted).
         """
+        self._run_transition(_DESTRUCT, self._on_destruct)
+
+    def _run_transition(self, transition: _Transition, hook: Callable[[], None]) -> None:
+        """The one body of construct and destruct, run for one direction value."""
         with self._lifecycle_lock:
-            self._refuse_during_inline_cascade_locked("destruct")
-            if self._status == ConstructionStatus.DESTRUCTED:
+            if not self._admit_transition_locked(transition.operation, transition.settled):
                 return
+        if not self._publish_transient(transition):
+            return
+        if self._background:
+            self._schedule_background_transition(transition, hook)
+        else:
+            self._run_transition_inline(transition, hook)
 
-            require(self._status, "destruct")
+    def _admit_transition_locked(
+        self, operation: str, idempotent: ConstructionStatus | None
+    ) -> bool:
+        """Admit a lifecycle transition. Caller holds the lifecycle lock.
 
-            if self._in_flight:
-                raise StatusTransitionError(self._status, "destruct")
-            self._in_flight = True
+        Returns ``False`` for an idempotent no-op, when the VM already has the
+        status the transition settles at. Construct and destruct pass that status;
+        reconstruct passes ``None``.
+        """
+        self._refuse_during_inline_cascade_locked(operation)
+        if idempotent is not None and self._status == idempotent:
+            # A committed Constructed whose publication is pending is still in flight.
+            if idempotent is ConstructionStatus.CONSTRUCTED and self._construct_publication_pending:
+                raise StatusTransitionError(self._status, operation)
+            return False
 
+        # Validate transition (raises StatusTransitionError for illegal states).
+        require(self._status, operation)
+
+        # Concurrency guard.
+        if self._in_flight:
+            raise StatusTransitionError(self._status, operation)
+        self._in_flight = True
+        return True
+
+    def _publish_transient(self, transition: _Transition) -> bool:
+        """Publish the transient status. Returns ``False`` when disposal won."""
         try:
-            admitted = self._set_status(ConstructionStatus.DESTRUCTING)
+            admitted = self._set_status(transition.transient)
         except BaseException as error:
-            self._restore_status_after_publication_failure(ConstructionStatus.CONSTRUCTED)
+            self._restore_status_after_publication_failure(transition.rollback)
             self._fail_in_flight(error)
             raise
         if not admitted:
             self._clear_in_flight()
-            return
+            return False
+        return True
 
-        if self._background:
+    def _schedule_background_transition(
+        self, transition: _Transition, hook: Callable[[], None]
+    ) -> None:
+        # The transient status was already published synchronously (by the caller),
+        # so subscribers see the transition start, then the hook runs on background.
+        def _bg(scheduler: SchedulerBase, state: object | None) -> None:
+            # dispose() may have run between scheduling and execution.
+            # Re-check the terminal state under the lock and abort if disposed
+            # (spec/02 invariant 3): no hook, no marshalled emission.
+            if self._is_disposed():
+                self._clear_in_flight()
+                return
 
-            def _bg_destruct(scheduler: SchedulerBase, state: object | None) -> None:
-                # dispose() may have run between scheduling and execution.
-                # Re-check the terminal state under the lock and abort if disposed
-                # (spec/02 invariant 3): no _on_destruct(), no marshalled emission.
-                if self._is_disposed():
+            try:
+                if not self._invoke_lifecycle_hook(hook, transition.transient):
                     self._clear_in_flight()
                     return
-
-                try:
-                    if not self._invoke_lifecycle_hook(
-                        self._on_destruct, ConstructionStatus.DESTRUCTING
-                    ):
-                        self._clear_in_flight()
-                        return
-                except BaseException:
-                    # VMX-007: a throwing background destruct hook must not wedge
-                    # the VM in the transient Destructing state. Roll _status back
-                    # to the prior settled state (Constructed) — marshalled onto the
-                    # foreground per VMX-025 and re-checking Disposed under the lock
-                    # inside _set_status — and clear the in-flight guard so the VM is
-                    # recoverable, then re-raise (unobserved on a real pool thread;
-                    # VMX-049 tracks delivering it to an awaiter).
-                    def _fg_rollback(_scheduler: SchedulerBase, _state: object | None) -> None:
-                        try:
-                            self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
-                        finally:
-                            self._clear_in_flight()
-
-                    self._dispatcher.foreground.schedule(_fg_rollback)
-                    raise
-
-                deferred = self._take_deferred_lifecycle_future()
-                if deferred is not None:
-                    self._complete_deferred_lifecycle(
-                        deferred,
-                        success=ConstructionStatus.DESTRUCTED,
-                        rollback=ConstructionStatus.CONSTRUCTED,
-                    )
-                    return
-
-                # VMX-025: marshal the terminal Destructed emission onto the
-                # foreground scheduler so subscribers observe the status change on
-                # the foreground (UI) thread, not the background (pool) thread.
-                # _set_status re-checks DISPOSED under the lock, so a dispose()
-                # landing before this marshalled emission runs still aborts the
-                # transition — no resurrection, no post-dispose publish, no on_next
-                # on a disposed Subject (VMX-004).
-                def _fg_destruct(_scheduler: SchedulerBase, _state: object | None) -> None:
+            except BaseException:
+                # VMX-007: a throwing background hook must not wedge the VM in the
+                # transient status. Roll _status back to the prior settled state
+                # — marshalled onto the foreground per VMX-025 and re-checking
+                # Disposed under the lock inside _set_status — and clear the
+                # in-flight guard so the VM is recoverable, then re-raise. Under the
+                # immediate dispatcher the rollback runs inline and the exception
+                # surfaces to the caller; on a real background scheduler it is
+                # unobserved on the pool thread (delivering it to an awaiter is
+                # tracked by VMX-049).
+                def _fg_rollback(_scheduler: SchedulerBase, _state: object | None) -> None:
                     try:
-                        self._set_status(ConstructionStatus.DESTRUCTED, unless_abandoned=True)
+                        self._set_status(transition.rollback, unless_abandoned=True)
                     finally:
                         self._clear_in_flight()
 
-                self._dispatcher.foreground.schedule(_fg_destruct)
+                self._dispatcher.foreground.schedule(_fg_rollback)
+                raise
 
-            self._dispatcher.background.schedule(_bg_destruct)
-        else:
-            completion_deferred = False
-            try:
-                if self._is_disposed():
-                    return
+            deferred = self._take_deferred_lifecycle_future()
+            if deferred is not None:
+                self._complete_deferred_lifecycle(
+                    deferred,
+                    success=transition.settled,
+                    rollback=transition.rollback,
+                )
+                return
+
+            # VMX-025: marshal the terminal emission onto the foreground scheduler so
+            # subscribers observe the status change on the foreground (UI) thread, not
+            # the background (pool) thread. _set_status re-checks DISPOSED under the
+            # lock, so a dispose() landing before this marshalled emission runs still
+            # aborts the transition — no resurrection, no post-dispose publish, no
+            # on_next on a disposed Subject (VMX-004).
+            def _fg_settle(_scheduler: SchedulerBase, _state: object | None) -> None:
                 try:
-                    if not self._invoke_lifecycle_hook(
-                        self._on_destruct, ConstructionStatus.DESTRUCTING
-                    ):
-                        return
-                except BaseException:
-                    # VMX-007: roll _status back to the prior settled state
-                    # (Constructed) under the lock, then re-raise. The VM is left
-                    # recoverable instead of wedged in Destructing.
-                    self._set_status(ConstructionStatus.CONSTRUCTED, unless_abandoned=True)
-                    raise
-                deferred = self._take_deferred_lifecycle_future()
-                if deferred is not None:
-                    completion_deferred = True
-                    self._complete_deferred_lifecycle(
-                        deferred,
-                        success=ConstructionStatus.DESTRUCTED,
-                        rollback=ConstructionStatus.CONSTRUCTED,
-                    )
-                    return
-                self._set_status(ConstructionStatus.DESTRUCTED, unless_abandoned=True)
-            finally:
-                if not completion_deferred:
+                    self._set_status(transition.settled, unless_abandoned=True)
+                finally:
                     self._clear_in_flight()
+
+            self._dispatcher.foreground.schedule(_fg_settle)
+
+        self._dispatcher.background.schedule(_bg)
+
+    def _run_transition_inline(self, transition: _Transition, hook: Callable[[], None]) -> None:
+        completion_deferred = False
+        try:
+            if self._is_disposed():
+                return
+            try:
+                if not self._invoke_lifecycle_hook(hook, transition.transient):
+                    return
+            except BaseException:
+                # VMX-007: roll _status back to the prior settled state under the same
+                # lock _set_status uses, then re-raise so the caller sees the original
+                # failure. The VM is left recoverable instead of wedged in the transient.
+                self._set_status(transition.rollback, unless_abandoned=True)
+                raise
+            deferred = self._take_deferred_lifecycle_future()
+            if deferred is not None:
+                completion_deferred = True
+                self._complete_deferred_lifecycle(
+                    deferred,
+                    success=transition.settled,
+                    rollback=transition.rollback,
+                )
+                return
+            # A dispose() whose inline cascade started after the hook returned drops
+            # this commit (spec/02 §7.2, #1167).
+            self._set_status(transition.settled, unless_abandoned=True)
+        finally:
+            if not completion_deferred:
+                self._clear_in_flight()
 
     # ── Lifecycle: reconstruct ───────────────────────────────────────────────
     def reconstruct(self) -> None:
@@ -1126,23 +804,11 @@ class _ComponentVMBase(ABC):
         Emits four messages: Destructing, Destructed, Constructing, Constructed.
         """
         with self._lifecycle_lock:
-            self._refuse_during_inline_cascade_locked("reconstruct")
-            require(self._status, "reconstruct")
-
-            if self._in_flight:
-                raise StatusTransitionError(self._status, "reconstruct")
-            self._in_flight = True
+            self._admit_transition_locked("reconstruct", None)
 
         # Destruct phase. Publication must happen after releasing the state
         # lock so opposing lifecycle observers cannot retain two VM locks.
-        try:
-            admitted = self._set_status(ConstructionStatus.DESTRUCTING)
-        except BaseException as error:
-            self._restore_status_after_publication_failure(ConstructionStatus.CONSTRUCTED)
-            self._fail_in_flight(error)
-            raise
-        if not admitted:
-            self._clear_in_flight()
+        if not self._publish_transient(_DESTRUCT):
             return
 
         completion_deferred = False
@@ -1421,7 +1087,7 @@ class _ComponentVMBase(ABC):
 
         A parent that owns no selection slot (e.g. a group — see
         ``supports_child_selection``) yields ``False`` so the inherited
-        ``select_command`` is not enabled-but-inert (VMX-077).
+        ``select_command`` is not enabled-but-inert.
         """
         return (
             self._parent is not None
@@ -1654,215 +1320,11 @@ class _ComponentVMBase(ABC):
             RuntimeError: When no construct or destruct hook is running on the
                 calling thread. No child is started.
         """
-        return _ComponentVMBase._transition_container_children(
-            children, construct=construct, after=after
-        )
+        from vmx.components._child_walk import transition_container_children
 
-    @staticmethod
-    def _transition_container_children(
-        children: Iterable[ComponentVMProto],
-        *,
-        construct: bool,
-        after: Callable[[], None] | None = None,
-        joined: Iterable[object] = (),
-        join: Callable[[object], Future[None] | None] | None = None,
-        seal: Callable[[], ComponentVMProto | None] | None = None,
-        is_member: Callable[[object], bool] | None = None,
-    ) -> Future[None]:
-        """Internal: the containers' variant of :meth:`_transition_children`.
+        return transition_container_children(children, construct=construct, after=after)
 
-        Not supported API (ADR-0162 §2.1). The extra parameters serve
-        composites and groups only. A child in ``joined`` already started
-        this transition (factory population) or is a late auto-constructed
-        add: it is joined through ``join`` when that returns a future
-        (default: join only), and its settled status is final, so it is never
-        restarted once started. ``children`` is pulled lazily, one child at a
-        time, and a ``joined`` list is read live, so a container can extend
-        its walk while it runs.
-
-        After the children and ``after`` (which runs once), a container's
-        commit step ``seal`` returns a child added after the walk's last scan,
-        which the walk then joins, or commits the Constructed state and returns
-        ``None`` (spec/06 §5.1).
-
-        With ``is_member``, the walk counts members only (ADR-0186). It skips
-        a child that is no longer a member before it starts or joins it, and
-        it ignores the result of a child that left the container while the
-        walk waited on it.
-        """
-        if not _lifecycle_hook_is_running():
-            raise RuntimeError(
-                "_transition_children must be called from a construct or destruct hook"
-            )
-        # The VM whose hook drives this walk. Captured now, so a walk that
-        # resumes on another thread still reads its owner.
-        owner = _lifecycle_hook_owners()[-1]
-        result: Future[None] = Future()
-        # A walk that ends, by success or failure, waits on no child (ADR-0255).
-        result.add_done_callback(lambda _settled: _release_walk_target(owner))
-        _CHILD_WALK_FUTURES.add(result)
-        iterator = iter(children)
-        joined_live = joined if isinstance(joined, list) else list(joined)
-        joined_ids: set[int] = set()
-        joined_seen = 0
-
-        def is_joined(child: object) -> bool:
-            nonlocal joined_seen
-            for entry in joined_live[joined_seen:]:
-                joined_ids.add(id(entry))
-            joined_seen = len(joined_live)
-            return id(child) in joined_ids
-
-        expected = ConstructionStatus.CONSTRUCTED if construct else ConstructionStatus.DESTRUCTED
-        transient = ConstructionStatus.CONSTRUCTING if construct else ConstructionStatus.DESTRUCTING
-
-        walked_all = False
-
-        def fail(error: BaseException) -> None:
-            # A walk cancelled meanwhile (#745) stays cancelled.
-            if not result.done():
-                result.set_exception(error)
-
-        def stopped() -> bool:
-            # A foreign dispose() published DISPOSED while the owner's hook
-            # ran: the walk starts no further child, runs no ``after`` and
-            # does not commit. It completes without error, and the owner's
-            # commit then observes DISPOSED and publishes nothing (spec/02
-            # §2.4, LIFE-015, #1163). C#, Swift and Rust stop the same way.
-            if not owner._is_disposed():
-                return False
-            if not result.done():
-                result.set_result(None)
-            return True
-
-        def advance() -> None:
-            nonlocal walked_all
-            while not result.done():
-                if stopped():
-                    return
-                if not walked_all:
-                    try:
-                        child = next(iterator)
-                    except StopIteration:
-                        walked_all = True
-                        # The iterator may have cancelled the walk as it
-                        # ended; a cancelled walk never starts ``after``.
-                        if result.done() or stopped():
-                            return
-                        try:
-                            if after is not None:
-                                after()
-                        except BaseException as error:
-                            fail(error)
-                            return
-                if walked_all:
-                    # ``after`` may have cancelled the walk; then it does not
-                    # commit (#745).
-                    if result.done() or stopped():
-                        return
-                    try:
-                        late = seal() if seal is not None else None
-                    except BaseException as error:
-                        fail(error)
-                        return
-                    if late is None:
-                        if not result.done():
-                            result.set_result(None)
-                        return
-                    child = late
-
-                if stopped():
-                    return
-                if child.status is ConstructionStatus.DISPOSED:
-                    # No lifecycle call on a Disposed child (spec/02 §6, ADR-0189).
-                    continue
-                try:
-                    if is_member is not None and not is_member(child):
-                        continue
-                    if isinstance(child, _ComponentVMBase):
-                        # Refuse a self-walk or a walk cycle before the walk
-                        # starts or joins the child (ADR-0255).
-                        _claim_walk_target(owner, child._ownership_identity)
-                    child_joined = is_joined(child)
-                    joining = join(child) if child_joined and join is not None else None
-                    if joining is not None:
-                        pending = joining
-                    elif child_joined and isinstance(child, _ComponentVMBase):
-                        # Check and join under the child's lifecycle lock so a
-                        # child that settles meanwhile is never started again.
-                        pending = child._join_transition_future(construct=construct)
-                    elif child_joined and child.status not in (expected, transient):
-                        raise RuntimeError(f"child '{child.name}' did not reach {expected.name}")
-                    elif isinstance(child, _ComponentVMBase):
-                        pending = (
-                            child._construct_future() if construct else child._destruct_future()
-                        )
-                    else:
-                        pending = Future()
-                        if construct:
-                            child.construct()
-                        else:
-                            child.destruct()
-                        pending.set_result(None)
-                except BaseException as error:
-                    fail(error)
-                    return
-
-                def child_reached_expected(
-                    completed: Future[None],
-                    current: ComponentVMProto = child,
-                ) -> bool:
-                    # The walk no longer waits on this child (ADR-0255).
-                    _release_walk_target(owner)
-                    # A child that reached Disposed during the wait is skipped
-                    # as a success (spec/02 §6, ADR-0189).
-                    if current.status is ConstructionStatus.DISPOSED:
-                        return True
-                    try:
-                        completed.result()
-                        if current.status is not expected:
-                            raise RuntimeError(
-                                f"child '{current.name}' did not reach {expected.name}"
-                            )
-                    except BaseException as error:
-                        failure: BaseException = error
-                        try:
-                            # A child that left the container while the walk
-                            # waited on it does not fail the walk (ADR-0186).
-                            if is_member is not None and not is_member(current):
-                                return True
-                        except BaseException as member_error:
-                            failure = member_error
-                        fail(failure)
-                        return False
-                    return True
-
-                if pending.done():
-                    # Settle inline and keep this loop as the only walker. A
-                    # nested advance() here would walk the remaining children
-                    # and then let this loop complete the result early.
-                    if not child_reached_expected(pending):
-                        return
-                    continue
-
-                def child_settled(completed: Future[None]) -> None:
-                    if not child_reached_expected(completed):
-                        return
-                    # The walk waited, so it continues on its owner's
-                    # foreground, not on the thread that settled the child
-                    # (spec/02 §6, spec/11 §4, ADR-0218).
-                    try:
-                        owner._dispatcher.foreground.schedule(lambda _s, _st: advance())
-                    except BaseException as error:
-                        fail(error)
-
-                pending.add_done_callback(child_settled)
-                return
-
-        advance()
-        return result
-
-    def _on_dispose(self) -> None:  # noqa: B027  — intentional override hook
+    def _on_dispose(self) -> None:  # intentional override hook
         """Called by dispose() after status reaches Disposed. Override for cleanup."""
 
     def _own(self, resource: _OwnedResourceT) -> _OwnedResourceT:
@@ -1951,13 +1413,13 @@ class _ComponentVMBase(ABC):
     def _can_select_next(self) -> bool:
         return False
 
-    def _select_next(self) -> None:  # noqa: B027
+    def _select_next(self) -> None:
         pass
 
     def _can_select_previous(self) -> bool:
         return False
 
-    def _select_previous(self) -> None:  # noqa: B027
+    def _select_previous(self) -> None:
         pass
 
     # ── Internal helpers ─────────────────────────────────────────────────────
@@ -1978,7 +1440,7 @@ class _ComponentVMBase(ABC):
 
         Lets a background completion observe a concurrently in-progress
         ``dispose()`` and abort its transition rather than resurrecting the VM
-        (VMX-004).
+        (spec/11-threading.md §4).
         """
         with self._lifecycle_lock:
             return self._status is ConstructionStatus.DISPOSED
@@ -2115,9 +1577,10 @@ class _ComponentVMBase(ABC):
         transition of that child is in flight (spec/02 §6, ADR-0218). When
         the start call is refused because another caller started the same
         transition after the read, this returns a waiter of that
-        transition. It returns ``None`` when no such transition is in
-        flight, and once the inline dispose cascade started (LIFE-021), so
-        the caller re-raises the refusal.
+        transition. When that transition already finished at the target status, it returns a
+        completed future. It returns ``None`` when no such transition is in
+        flight or finished, and once the inline dispose cascade started
+        (LIFE-021), so the caller re-raises the refusal.
         """
         with self._lifecycle_lock:
             if self._hook_admission_closed:
@@ -2137,7 +1600,18 @@ class _ComponentVMBase(ABC):
                     status is ConstructionStatus.CONSTRUCTED and self._in_flight and not pending
                 )
             if not in_flight:
-                return None
+                # The raced transition already finished: the child is at the
+                # walk's target, so the walk accepts it (spec/02 §6, ADR-0227 §5).
+                finished = (
+                    status is ConstructionStatus.CONSTRUCTED and not pending
+                    if construct
+                    else status is ConstructionStatus.DESTRUCTED
+                )
+                if not finished:
+                    return None
+                done: Future[None] = Future()
+                done.set_result(None)
+                return done
             waiter: Future[None] = Future()
             self._lifecycle_waiters.append(waiter)
             return waiter
@@ -2408,3 +1882,7 @@ class _ComponentVMBase(ABC):
                 self._property_changed_subject.dispose()
             except BaseException:
                 pass
+
+
+# The private name stays for existing imports inside and outside the package.
+_ComponentVMBase = ComponentVMBase

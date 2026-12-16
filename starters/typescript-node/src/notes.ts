@@ -12,8 +12,8 @@ import {
   AsyncRelayCommand,
   ComponentVMOf,
   CompositeVM,
+  isPropertyChanged,
   MessageHub,
-  PropertyChangedMessage,
   RxDispatcher,
 } from "@thekaveh/vmx";
 import { filter, type Subscription } from "rxjs";
@@ -85,9 +85,7 @@ export class NotebookApp {
       .build();
 
     // Re-evaluate `canExecute` whenever any VM on this hub reports a change.
-    const changes = this.hub.messages.pipe(
-      filter((message) => message instanceof PropertyChangedMessage),
-    );
+    const changes = this.hub.messages.pipe(filter(isPropertyChanged));
     this.saveCurrent = AsyncRelayCommand.builder()
       .predicate(() => {
         const current = this.notebook.current;

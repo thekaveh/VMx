@@ -14,6 +14,8 @@ and services:
   the component, aggregate, group, composite, hierarchical, and
   forwarding-wrapper families, and the specialized workflow VMs such as
   `FormVM` and `ModalVM`.
+- [Choosing A Type](viewmodel-families/choosing-a-type.md): one decision tree and
+  one comparison table for the shipped view-model, helper and collection types.
 - [Command Families](command-families.md): executable, bindable behavior and
   its decorators.
 - [Capability Families](capability-families.md): opt-in behavior interfaces
@@ -29,6 +31,9 @@ and services:
   type, and the differences between flavors.
 - [VM Collection Contract](vm-collection-contract.md): the ordered child
   collection that composites and groups share.
+- [Patterns And Anti-Patterns](patterns-and-anti-patterns.md): misuses with
+  their shipped replacements and checked snippets, and the patterns that the
+  primitives support.
 
 ## 6.1.2. Cross-Language Surface
 

@@ -23,9 +23,11 @@ repository root. SwiftPM resolves the immutable semantic tag `v3.24.0`; the
 matching operational tag `swift-v3.24.0` provides the
 [GitHub Release](https://github.com/thekaveh/VMx/releases/tag/swift-v3.24.0).
 
-Add VMx as a Swift Package dependency in `Package.swift`:
+Add VMx as a Swift Package dependency in `Package.swift`. The manifest must
+declare platforms at or above the VMx minimums:
 
 ```swift
+platforms: [.iOS(.v16), .macOS(.v13), .tvOS(.v16), .watchOS(.v9)],
 dependencies: [
     .package(url: "https://github.com/thekaveh/VMx.git", from: "3.24.0")
 ],
@@ -57,7 +59,7 @@ struct TabModel: Equatable {
 
 // 1. Services (a hub + a dispatcher).
 let hub = MessageHub()
-let dispatcher = ImmediateDispatcher.INSTANCE
+let dispatcher = ImmediateDispatcher.shared
 
 // 2. Build leaves: name, model, services, optional modeledHinter.
 let tab1 = try ComponentVMOf<TabModel>.builder()
@@ -118,21 +120,28 @@ Key exports:
 | `ComponentVMOf<M>`              | Leaf viewmodel with a typed model                |
 | `ReadonlyComponentVMOf<M>`      | Leaf VM with externally read-only model          |
 | `CompositeVM<VM>`               | Homogeneous-child container + `current` slot     |
+| `FilteredCompositeVM<Child>`    | Filtered, cursor-owning view over a source composite (spec/06) |
 | `GroupVM<VM>`                   | Homogeneous peer container (no current)          |
 | `VMCollection`                  | Shared group/composite collection + atomic move  |
 | `SelectableVMCollection`       | Composite-only current-selection extension       |
 | `AggregateVM1..6<...>`          | Fixed-arity heterogeneous component slots        |
 | `RelayCommand`                  | Executable command with `canExecute`             |
-| `MessageHub` / `NullMessageHub.INSTANCE` | Combine-backed pub/sub + null variant   |
+| `MessageHub` / `NullMessageHub.shared` | Combine-backed pub/sub + null variant   |
 | `Dispatcher`                    | Foreground/background work scheduler protocol    |
 | `DefaultDispatcher`             | Main + global-userInitiated Dispatch wrapper     |
-| `ImmediateDispatcher.INSTANCE`  | Synchronous test dispatcher                      |
-| `NullDispatcher.INSTANCE`       | Null-object variant per ADR-0017                 |
+| `ImmediateDispatcher.shared`  | Synchronous test dispatcher                      |
+| `NullDispatcher.shared`       | Null-object variant per ADR-0017                 |
 | `DelayedTask`                   | One replaceable delayed action on an injected Combine scheduler (spec/11 §6.3) |
 | `ConstructionStatus`            | 5-state lifecycle enum                           |
 | `StatusTransitionError`         | Thrown on an illegal lifecycle op / `LIFE-008` guard (catchable — ADR-0053) |
 | `CompositeMembershipError`      | Thrown by `CompositeVM.setCurrent(_:)` and the select calls on a refused selection (ADR-0053, ADR-0173) |
 | `BuilderValidationError`        | Thrown when a builder is missing a required field |
+| `DiscriminatorVM<Key>`          | Single active-key coordinator (spec/22)          |
+| `FormVM<Model>`                 | Snapshot/revert form lifecycle (spec/20)         |
+| `ModalVM` / `BasicModalVM<Result>` | Result-bearing modal protocol and its final implementation (spec/19) |
+| `HierarchicalVM<TModel, TVM>`   | Recursive tree VM with key-aware attach (spec/18) |
+| `DerivedProperty<TValue>`       | N-source computed value (spec/15)                |
+| `AsyncResourceVM<Value>`        | Cancellable latest-wins async value state (spec/23) |
 | `ServicedObservableCollection<T>` | Complete local-before-hub mutation surface |
 | `KeyedServicedObservableCollection<Key, T>` | Ordered serviced surface plus captured-key index |
 | `ObservableMembershipSource` / `AggregateChangeStream<Item>` | Dynamic membership-and-item fan-in with provenance |
@@ -167,6 +176,11 @@ Swift implements every library conformance ID. The
 [`spec/HISTORY.md`](../../spec/HISTORY.md) for the release that added each
 group of IDs.
 
+Each test function that carries a conformance marker names every marked ID in
+title case without the hyphen, for example `testLife015…` for `LIFE-015`;
+`tools/check-conformance-coverage.py --require swift` enforces it. Run one ID's
+tests with `swift test --filter Life015` in this directory.
+
 Known Swift divergences:
 
 - A Swift setter cannot throw, so some operations trap on input that the
@@ -191,8 +205,9 @@ Known Swift divergences:
 
 ```bash
 # From this directory
-swift build
-swift test
+swift build -c release
+swift test --parallel
+swift format lint --strict --recursive --parallel .
 ```
 
 See [`CONTRIBUTING.md`](../../CONTRIBUTING.md) for the contributor workflow,

@@ -25,7 +25,6 @@ Usage:
 
 import argparse
 import bisect
-import importlib.util
 import re
 import sys
 from collections import defaultdict
@@ -33,23 +32,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-
-def _load_coverage_module():  # type: ignore[no-untyped-def]
-    # Reuse the coverage tool's ID pattern, scenario prefixes and catalog parser.
-    name = "check_conformance_coverage"
-    if name in sys.modules:
-        return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(
-        name, Path(__file__).resolve().parent / "check-conformance-coverage.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-ccc = _load_coverage_module()
+import conformance_markers as cm
 
 CATALOG_REL = Path("spec/12-conformance.md")
 # Chapter 00 has no Conformance section, and chapter 12 is the catalog itself.
@@ -62,15 +45,15 @@ SETUP_ONLY_WHEN = "**When** (setup only)"
 _SECTION_HEADING = re.compile(r"^## (\d+)\. ")
 _CONFORMANCE_HEADING = re.compile(r"^## \d+\. Conformance\s*$")
 _NUMBERED_HEADING = re.compile(r"^#{2,4} (\d+(?:\.\d+)*)\.? ")
-_PREFIX_ROW = re.compile(r"^\|\s*`([A-Z]{3,5})-NNN`")
-_TABLE_ID = re.compile(r"`([A-Z]{3,5})-(\d{3})`(?:\s*\.\.\s*`([A-Z]{3,5})-(\d{3})`)?")
+_PREFIX_ROW = re.compile(r"^\|\s*`([A-Z]{3,6})-NNN`")
+_TABLE_ID = re.compile(r"`([A-Z]{3,6})-(\d{3})`(?:\s*\.\.\s*`([A-Z]{3,6})-(\d{3})`)?")
 _TABLE_REF = re.compile(r"§(\d+(?:\.\d+)*)")
 _CHAPTER_REF_BEFORE = re.compile(r"chapter \d+ $", re.IGNORECASE)
 _CATALOG_SENTENCE = re.compile(r"Chapter 12 (§[^.]*)\.")
 _CLAUSE_SPLIT = re.compile(r",\s*(?:and\s+)?")
 _CLAUSE_SECTION = re.compile(r"§(\d+)")
-_CLAUSE_PREFIX = re.compile(r"`([A-Z]{3,5})(?:-\d{3})?`")
-_CLAUSE_RANGE = re.compile(r"`([A-Z]{3,5})-(\d{3})` to `([A-Z]{3,5})-(\d{3})`")
+_CLAUSE_PREFIX = re.compile(r"`([A-Z]{3,6})(?:-\d{3})?`")
+_CLAUSE_RANGE = re.compile(r"`([A-Z]{3,6})-(\d{3})` to `([A-Z]{3,6})-(\d{3})`")
 _GIVEN = "**Given**"
 _THEN = "**Then**"
 _WHEN = "**When**"
@@ -125,7 +108,7 @@ def _scan_catalog(lines: list[str]) -> Catalog:
                 prefixes.add(prefix_match.group(1))
         if not text.startswith("### "):
             continue
-        for match in ccc._ID_PATTERN.finditer(text):
+        for match in cm.ID_PATTERN.finditer(text):
             catalog_id = _id_text(match)
             all_ids.add(catalog_id)
             heading_line.setdefault(catalog_id, number)
@@ -338,7 +321,7 @@ def _check_entries(rel: str, catalog: Catalog) -> list[Problem]:
         if section is None or section < _FIRST_ENTRY_SECTION or not text.startswith("###"):
             continue
         number = index + 1
-        matches = list(ccc._ID_PATTERN.finditer(text))
+        matches = list(cm.ID_PATTERN.finditer(text))
         well_formed = text.startswith("### ") and len(matches) == 1 and matches[0].start() == 4
         if not well_formed:
             problems.append(
@@ -383,7 +366,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     if not catalog.prefixes:
         print(f"ERROR: no ID prefix table in {catalog_path} section 1", file=sys.stderr)
         return 2
-    library_ids = ccc.parse_catalog_ids(catalog_path)
+    library_ids = cm.parse_catalog_ids(catalog_path)
 
     chapters = sorted(
         path

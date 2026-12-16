@@ -32,15 +32,15 @@ resource cancellation.
 
 ## 6.8.2. The Seven Disposal Families
 
-| Family                        | Representative surfaces                                               | Cross-cutting ID | Detailed coverage                                                     |
-| ----------------------------- | --------------------------------------------------------------------- | ---------------- | --------------------------------------------------------------------- |
-| VM and owner cascades         | Component, composite, group, aggregate, hierarchy, forwarding         | `DISP-001`       | `LIFE-004`, `LIFE-012`, `LIFE-013`, `LIFE-018`, `LIFE-021`, `CVM-009` |
-| Commands                      | Relay, async relay, composite/decorator, modeled CRUD                 | `DISP-002`       | `CMD-012`, `CMD-013`, `CMDD-010`..`CMDD-013`                          |
-| Hubs and services             | Message hub, notification hub                                         | `DISP-003`       | `HUB-012`, `NOTIF-017`, `NOTIF-020`                                   |
-| Interaction owners            | Form, modal, notification rendering VMs                               | `DISP-004`       | `DIA-011`, `DIA-012`, `FORM-014`, `NOTIF-017`, `NOTIF-019`            |
-| Reactive helpers              | Derived property, expansion/search state, discriminator, delayed task | `DISP-005`       | `DPROP-011`, `DLY-004`                                                |
-| Collection/projection helpers | Batch handles, paging, filtered projections, disposable collections   | `DISP-006`       | `COMP-013`, `COMP-035`, `GRP-006`, `COL-024..031`                     |
-| Async resource owners         | AsyncResourceVM loader, commands, and accepted value                  | `ARES-010..011`  | `ARES-005`, `ARES-008`, `ARES-009`                                    |
+| Family                        | Representative surfaces                                                                | Cross-cutting ID | Detailed coverage                                                                                                                                                                                                              |
+| ----------------------------- | -------------------------------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| VM and owner cascades         | Component, composite, group, aggregate, hierarchy, forwarding                          | `DISP-001`       | `AGG-007`, `AGG-008`, `COMP-045`, `COMP-049`, `COMP-050`, `CVM-009`, `CVM-016`, `HIER-030`, `HIER-038`, `HIER-041`, `HIER-045`, `LIFE-004`, `LIFE-005`, `LIFE-006`, `LIFE-012`, `LIFE-013`, `LIFE-018`, `LIFE-021`, `LIFE-022` |
+| Commands                      | Relay, async relay, composite/decorator, modeled CRUD                                  | `DISP-002`       | `CMD-013`, `CMD-016`, `CMD-025`, `CMD-028`, `CMDD-011`..`CMDD-013`, `CMDD-017`, `CMDD-019`                                                                                                                                     |
+| Hubs and services             | Message hub, notification hub                                                          | `DISP-003`       | `HUB-004`, `HUB-012`, `NOTIF-017`, `NOTIF-020`, `SUBV-003`                                                                                                                                                                     |
+| Interaction owners            | Form, modal, notification rendering VMs                                                | `DISP-004`       | `DIA-011`, `FORM-014`, `FORM-028`, `FORM-034`, `FORM-048`, `FORM-038`, `FORM-042`, `NOTIF-017`, `NOTIF-018`, `NOTIF-019`                                                                                                       |
+| Reactive helpers              | Derived property, expansion/search state, discriminator, delayed task, `TreeSelection` | `DISP-005`       | `DLY-004`, `DPROP-011`, `EXP-008`, `HIER-040`, `SRCH-006`                                                                                                                                                                      |
+| Collection/projection helpers | Batch handles, paging, filtered projections, disposable collections                    | `DISP-006`       | `COMP-013`, `COMP-035`, `GRP-006`                                                                                                                                                                                              |
+| Async resource owners         | AsyncResourceVM loader, commands, and accepted value                                   | `ARES-010..011`  | —                                                                                                                                                                                                                              |
 
 `AggregateChangeStream` disposal is covered by `AGCH-010`.
 
@@ -129,6 +129,9 @@ model.
 - `ServicedObservableCollection` and `KeyedServicedObservableCollection` never
   own or dispose their items and do not implement VM child-collection lifecycle
   interfaces.
+- `PagedComposition` and `TokenPagedComposition` never own or dispose their items. A token
+  pager destructs only items that its own failed auto-construct operation constructed
+  (ADR-0261). The caller owns every item that the fetch returns (`COL-077`, ADR-0273).
 - Subscription and batch handles release only the registration or batch scope
   they represent.
 - `AsyncResourceVM` cancels active acquisition and releases its last accepted
@@ -151,7 +154,7 @@ flavor-specific difference.
 | Type                                                                           | Dispose behavior                                                                | Later calls                                                                               | Released                                                                                                                                                                                           | Readable state            |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
 | VM families: component, read-only, composite, group, aggregate 1–6             | One `Disposed` transition; VM-local streams complete                            | Lifecycle calls other than dispose fail; container changes can refuse                     | Children depth-first, then subclass hook, LIFO owned registrations, stream completion, commands                                                                                                    | Status                    |
-| `HierarchicalVM`                                                               | One `Disposed` transition; VM-local streams complete                            | Lifecycle calls other than dispose fail; structural calls refuse; other changes are inert | No children, which stay live (see [Disposing A Subtree](viewmodel-families/hierarchical-family.md#6264-disposing-a-subtree)); subclass hook, LIFO owned registrations, stream completion, commands | Status                    |
+| `HierarchicalVM`                                                               | One `Disposed` transition; VM-local streams complete                            | Lifecycle calls other than dispose fail; structural calls refuse; other changes are inert | No children, which stay live (see [Disposing A Subtree](viewmodel-families/hierarchical-family.md#6274-disposing-a-subtree)); subclass hook, LIFO owned registrations, stream completion, commands | Status                    |
 | Forwarding component and composite VMs                                         | Delegates to the wrapped VM, which completes once                               | Wrapped VM contract                                                                       | Delegates to the wrapped VM                                                                                                                                                                        | Wrapped VM contract       |
 | Message hub                                                                    | Message stream completes once                                                   | Sends are ignored                                                                         | Pending transaction queue and subject                                                                                                                                                              | —                         |
 | Relay command, with and without parameter                                      | Terminal disabled state                                                         | `CanExecute` is false; execute is inert                                                   | Trigger subscriptions                                                                                                                                                                              | —                         |
@@ -164,11 +167,12 @@ flavor-specific difference.
 | `DerivedProperty`                                                              | Value-change stream completes once                                              | No recompute emission                                                                     | Source subscriptions                                                                                                                                                                               | Last value                |
 | `ExpandableState`                                                              | Expansion stream completes once                                                 | Mutations and commands are inert                                                          | Expansion subscribers; expand, collapse, and toggle commands that were read                                                                                                                        | Last expansion value      |
 | `TreeSelection`                                                                | Change stream completes once, without a value                                   | `Current` is null; select and clear are inert                                             | Hub subscriptions on the watched path; never a node                                                                                                                                                | —                         |
+| `SelectionSet<TKey>`                                                           | Change stream completes once, without a value                                   | The selection is emptied; add, remove, toggle and the other operations are inert          | No hub subscriptions; no source                                                                                                                                                                    | —                         |
 | `SearchableState`                                                              | Search streams complete once                                                    | Setters and search are inert                                                              | Search and source subscriptions                                                                                                                                                                    | Search term reads empty   |
 | `DelayedTask`                                                                  | Cancels the pending action once                                                 | Schedule and cancel are inert                                                             | The pending scheduler handle                                                                                                                                                                       | `IsPending` is false      |
-| `FilteredCompositeVM`, `ScoredFilteredCompositeVM`                             | Projection stream completes once                                                | The projection stops changing                                                             | Source subscription                                                                                                                                                                                | Frozen visible projection |
+| `FilteredCompositeVM`, `ScoredFilteredCompositeVM`                             | Projection and `Reset` streams complete once                                    | The projection stops changing                                                             | Source subscription                                                                                                                                                                                | Frozen visible projection |
 | `PagedComposition`                                                             | Paging streams complete where exposed                                           | Paging calls are inert; page reads remain                                                 | Source subscription                                                                                                                                                                                | Page reads                |
-| `TokenPagedComposition`                                                        | Command stream completes once                                                   | Late fetch results cannot mutate or publish                                               | Load-more and refresh commands                                                                                                                                                                     | Accumulated state         |
+| `TokenPagedComposition`                                                        | Command stream completes once                                                   | Late fetch results cannot mutate or publish                                               | Load-more and refresh commands; held items through `cleanupItem`, when set                                                                                                                         | Accumulated state         |
 | Batch handles from list, composite, and group operations                       | At most one Reset at outer batch exit                                           | The handle has no other behavior                                                          | One batch depth claim                                                                                                                                                                              | —                         |
 | `AggregateChangeStream`                                                        | Output subscriptions complete once                                              | New subscriptions complete at once; membership and item changes are ignored               | Structural subscription and selected item subscriptions; never source items                                                                                                                        | —                         |
 | `DiscriminatorVM`                                                              | Active-change stream completes once                                             | Mutations are inert                                                                       | Stream subject                                                                                                                                                                                     | Reads                     |
@@ -181,12 +185,19 @@ flavor-specific difference.
 In the VM families row, a container change is a composite or group membership
 or selection change: add, insert, remove, remove by index, replace, clear,
 move, or a selection. These changes can refuse after disposal; the flavor
-exceptions below state the result in each flavor. Every other change is inert.
+exceptions below state the result in each flavor. The refusal of `add`,
+`remove`, `clear` and `move` is normative as `COMP-057` (chapter 06 §4.4).
+A refused `CompositeVMOf` projection disposes the candidates nobody owns, as `COMP-058` (chapter 06 §6) states.
+Every other change is inert.
 
 In the `AggregateChangeStream` row, a reconciliation that runs at the same
 time as disposal can hold a selected-item subscription that it staged but did
 not commit. That reconciliation releases the subscription when it sees the
 disposal, and the aggregate ignores its values (ADR-0214).
+
+A subscription made after disposal to any stream in this table that its owner
+completes at disposal receives completion only: no value, no error, and no
+raise (ADR-0310, `DISP-015`).
 
 Rows marked "only" exist in the named flavor. Every other row applies to every
 flavor unless the exceptions below say otherwise.
@@ -202,8 +213,8 @@ flavor unless the exceptions below say otherwise.
   and the indexer setter raise `ObjectDisposedException`. A composite selection
   raises `ObjectDisposedException`, a null clear included, unless it assigns the
   child that is already current, which changes nothing.
-- `RelayCommand` and `RelayCommand<T>` can raise one final `CanExecuteChanged`
-  before the terminal disabled state.
+- `RelayCommand`, `RelayCommand<T>` and `AsyncRelayCommand` raise one final
+  `CanExecuteChanged` once they are inert (ADR-0311).
 - The message stream is `Messages`; the derived-property stream is
   `ValueChanged`. Post-dispose `DerivedProperty<T>` writes follow the
   type-specific validator contract.
@@ -217,6 +228,10 @@ flavor unless the exceptions below say otherwise.
   registration.
 - `AggregateChangeStream<T>.Batch` throws `ObjectDisposedException` after
   disposal.
+- Disposing a command rethrows the first `CanExecuteChanged` handler failure after the
+  triggers are released. `NotificationHub` `Post`, `Resolve` and `Dispose` rethrow the
+  first `Pending` subscriber failure after the hub state is committed (chapter 03 §3.6
+  call-fed route, ADR-0278, `NOTIF-023`).
 
 ### 6.8.5.2. Python
 
@@ -236,12 +251,22 @@ flavor unless the exceptions below say otherwise.
   exposed and release source subscriptions and paging commands. Reads remain;
   late token fetches cannot mutate. After disposal, `PagedComposition`
   `page_size` and `current_page_index` writes and the four move calls change no
-  state and emit nothing (ADR-0214).
+  state and emit nothing (ADR-0214). After disposal, `refresh()` also changes
+  nothing and publishes nothing (`COL-087`, ADR-0308).
+- `ChangeSet` clears its marks and completes `Pending` on disposal; a later mark
+  or take changes nothing (`COL-092`, ADR-0309).
+- `SelectionSet` empties its keys and completes `Changed` on disposal; a later
+  operation changes nothing, and `add`, `remove` and `toggle` return false
+  (`COL-097`, ADR-0324).
 - `ObservableList` and `ObservableDictionary` are disposable only in Python.
 - `AsyncResourceVM` invalidates the active operation synchronously. Native
   cancellation and late-value cleanup run on the operation loop; see
   [Ownership Rules](#683-ownership-rules).
 - `AggregateChangeStream.batch()` raises `RuntimeError` after disposal.
+- Disposing a command rethrows the first `CanExecuteChanged` handler failure after the
+  triggers are released. `NotificationHub` `post`, `resolve` and `dispose` rethrow the
+  first `Pending` subscriber failure after the hub state is committed (chapter 03 §3.6
+  call-fed route, ADR-0278, `NOTIF-023`).
 
 ### 6.8.5.3. TypeScript
 
@@ -286,9 +311,8 @@ flavor unless the exceptions below say otherwise.
   its state queue.
 - `MessageHub` releases only its pending transaction queue.
 - Commands release cancellables and one active task.
-- `NotificationHub` continuations resume `.pending`, and post returns
-  `.pending`. `NotificationVM` and `ConfirmationVM` release a timer, tick,
-  pending subscription, and commands.
+- `NotificationHub` continuations resume `.pending`, `post` returns `.pending`,
+  and `postWithoutWaiting` enqueues nothing.
 - The modal type is `BasicModalVM`; its continuations resume once.
 - `PagedComposition` finishes its property-change publisher once and releases
   the source-composite cancellable. Reads remain available. `pageSize` and

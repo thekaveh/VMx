@@ -20,12 +20,17 @@ shape the bridge doesn't recognise — e.g. WPF-style ``move``) it rebuilds.
 
 Selection is two-way:
 
-* ``vm_collection.current`` change → ``list_view.index``.
+* ``vm_collection.current`` change → ``list_view.index``. The bridge reads the
+  collection's ``property_changed`` stream, and it sets the index on the App thread.
 * ``list_view.index`` change → ``vm_collection.current``.
 
 The widget→VM direction is wired through a Textual ``watch_index`` override,
 which keeps the bridge framework-idiomatic. (See ``property.bind_property_two_way``
 for the same pattern at the property level.)
+
+Threading (#1669): the selection mirror and :func:`on_tree_structure_changed` write on
+the App thread. The row updates of :func:`bind_collection` (``on_collection_changed``)
+and of :func:`bind_observable_list` still write on the emitting thread.
 """
 
 from __future__ import annotations
@@ -34,11 +39,11 @@ from collections.abc import Callable
 from typing import Any
 
 from reactivex.abc import DisposableBase
-from reactivex.disposable import CompositeDisposable
+from reactivex.disposable import CompositeDisposable, Disposable
 from vmx.collections.collection_changed import CollectionChangedEvent
-from vmx.messages.property_changed import PropertyChangedMessage
 from vmx.messages.tree_structure_changed import TreeStructureChangedMessage
 
+from notes_showcase.views.adapter._app_thread import AppThreadHandoff
 from notes_showcase.views.adapter._hub_accessor import resolve_hub
 from notes_showcase.views.adapter.property import _invoke_class_watcher
 
@@ -63,8 +68,8 @@ def bind_collection(
     factory:
         Maps a child VM to the corresponding ``ListItem`` (or other widget).
 
-    Returns a composite disposable holding the collection-changed subscription
-    and (if available) the hub subscription that mirrors ``current``.
+    Returns a composite disposable holding the collection-changed subscription,
+    the ``property_changed`` subscription that mirrors ``current``, and the hand-off.
     """
     # Initial population.
     _rebuild(list_view, vm_collection, factory)
@@ -91,17 +96,19 @@ def bind_collection(
 
     subscriptions.add(vm_collection.on_collection_changed.subscribe(on_next=_on_event))
 
-    # VM→widget selection: mirror "current" via the hub.
-    def _on_message(message: object) -> None:
-        if not isinstance(message, PropertyChangedMessage):
-            return
-        if message.sender is not vm_collection:
-            return
-        if message.property_name != "current":
-            return
+    # VM→widget selection: mirror "current" from the VM's property_changed stream.
+    # The VM read and the widget write run on the App thread.
+    handoff = AppThreadHandoff()
+
+    def _mirror_current() -> None:
         list_view.index = _index_of_current(vm_collection)
 
-    subscriptions.add(resolve_hub(vm_collection).messages.subscribe(on_next=_on_message))
+    def _on_property(name: str) -> None:
+        if name == "current":
+            handoff.run(_mirror_current)
+
+    subscriptions.add(vm_collection.property_changed.subscribe(on_next=_on_property))
+    subscriptions.add(Disposable(handoff.dispose))
 
     # Seed list_view.index from the VM (None → -1 / first row blank).
     list_view.index = _index_of_current(vm_collection)
@@ -145,19 +152,22 @@ def _index_of_current(vm_collection: Any) -> int | None:
 
 
 def on_tree_structure_changed(vm: Any, callback: Callable[[], None]) -> DisposableBase:
-    """Invoke ``callback()`` whenever *vm* publishes a
-    :class:`~vmx.TreeStructureChangedMessage` on its hub.
+    """Invoke ``callback()`` on the App thread whenever *vm* publishes
+    a :class:`~vmx.TreeStructureChangedMessage` on its hub.
 
-    Lets a tree view repopulate on structural changes (notebook add/remove)
-    without subscribing to the hub itself — the "no hub subscriptions in
-    views" contract check stays green.
+    A tree change is a hub-only message, so this bridge keeps its hub subscription.
+    The hub carries every VM's messages, so the sender is checked. Views call this
+    bridge rather than subscribing to the hub themselves (the "no hub subscriptions
+    in views" contract check stays green).
     """
+    handoff = AppThreadHandoff()
 
     def _on_message(message: object) -> None:
         if isinstance(message, TreeStructureChangedMessage) and message.sender is vm:
-            callback()
+            handoff.run(callback)
 
-    return resolve_hub(vm).messages.subscribe(on_next=_on_message)
+    subscription = resolve_hub(vm).messages.subscribe(on_next=_on_message)
+    return CompositeDisposable(subscription, Disposable(handoff.dispose))
 
 
 def bind_observable_list(

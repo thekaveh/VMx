@@ -14,6 +14,7 @@ import type { IMessageHub } from "../services/messageHub.js";
 import { ComponentVMBase, type IOwningParentVM } from "../components/componentVMBase.js";
 import { NullDispatcher } from "../services/nullDispatcher.js";
 import { forwardingParentOf, setForwardingParent } from "./forwardingParents.js";
+import { ForwardingVMBase } from "./forwardingVMBase.js";
 
 /** Return `wrapped` as a VMx `ComponentVMBase`, or throw a TypeError naming `action`. */
 function requireComponentVMBase(wrapped: unknown, action: string): ComponentVMBase {
@@ -23,7 +24,7 @@ function requireComponentVMBase(wrapped: unknown, action: string): ComponentVMBa
   return wrapped;
 }
 
-export class ForwardingComponentVM<M> extends ComponentVMBase implements IComponentVMOf<M> {
+export class ForwardingComponentVM<M> extends ForwardingVMBase implements IComponentVMOf<M> {
   protected readonly _wrapped: IComponentVMOf<M>;
 
   constructor(wrapped: IComponentVMOf<M>) {
@@ -95,6 +96,7 @@ export class ForwardingComponentVM<M> extends ComponentVMBase implements ICompon
   get modeledHint(): string { return this._wrapped.modeledHint; }
   republishModel(): void { this._wrapped.republishModel(); }
   get propertyChanged(): Observable<string> { return this._wrapped.propertyChanged; }
+  /* eslint-disable @typescript-eslint/no-unsafe-class-instance-assignment -- the wrapped VM's command members are RelayCommand instances; the decorator forwards them unchanged */
   get selectCommand(): RelayCommand { return this._wrapped.selectCommand as RelayCommand; }
   get deselectCommand(): RelayCommand { return this._wrapped.deselectCommand as RelayCommand; }
   get selectNextCommand(): RelayCommand { return this._wrapped.selectNextCommand as RelayCommand; }
@@ -102,9 +104,14 @@ export class ForwardingComponentVM<M> extends ComponentVMBase implements ICompon
     return this._wrapped.selectPreviousCommand as RelayCommand;
   }
   get reconstructCommand(): RelayCommand { return this._wrapped.reconstructCommand as RelayCommand; }
+  /* eslint-enable @typescript-eslint/no-unsafe-class-instance-assignment */
 
+  /** @deprecated Forwards `ComponentVMBase._setIsCurrent` to the wrapped VM. */
   override _setIsCurrent(value: boolean): void {
-    if (this._wrapped instanceof ComponentVMBase) this._wrapped._setIsCurrent(value);
+    if (this._wrapped instanceof ComponentVMBase) {
+      // eslint-disable-next-line @typescript-eslint/no-deprecated -- the decorator forwards the deprecated member unchanged
+      this._wrapped._setIsCurrent(value);
+    }
   }
 
   override _commitIsCurrent(value: boolean): boolean {
@@ -114,16 +121,4 @@ export class ForwardingComponentVM<M> extends ComponentVMBase implements ICompon
   override _publishIsCurrent(): void {
     if (this._wrapped instanceof ComponentVMBase) this._wrapped._publishIsCurrent();
   }
-
-  canConstruct(): boolean { return this._wrapped.canConstruct(); }
-  construct(): void { this._wrapped.construct(); }
-  canDestruct(): boolean { return this._wrapped.canDestruct(); }
-  destruct(): void { this._wrapped.destruct(); }
-  canReconstruct(): boolean { return this._wrapped.canReconstruct(); }
-  reconstruct(): void { this._wrapped.reconstruct(); }
-  dispose(): void { this._wrapped.dispose(); }
-  canSelect(): boolean { return this._wrapped.canSelect(); }
-  select(): void { this._wrapped.select(); }
-  canDeselect(): boolean { return this._wrapped.canDeselect(); }
-  deselect(): void { this._wrapped.deselect(); }
 }

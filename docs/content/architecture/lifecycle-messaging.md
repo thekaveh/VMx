@@ -71,3 +71,12 @@ for the full rule.
 Swift notification replay also avoids lock cycles. The hub registers a pending
 subscriber atomically, then attaches it outside the hub lock before
 `CurrentValueSubject` replays the pending list.
+
+## 5.4.3. C# Async Lifecycle Methods
+
+The C#-specific `ConstructAsync()`, `DestructAsync()`, and
+`ReconstructAsync()` methods complete after terminal lifecycle publication. If
+a background hook or deferred child cascade fails, the VM publishes its
+transactional rollback first and the returned task then faults with the
+original exception (ADR-0109). If terminal disposal wins the race, the waiter
+completes at `Disposed` and the abandoned transition cannot overwrite it.

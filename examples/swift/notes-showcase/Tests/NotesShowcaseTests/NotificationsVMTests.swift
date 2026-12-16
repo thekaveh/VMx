@@ -1,3 +1,5 @@
+import Combine
+import VMx
 //
 // NotificationsVMTests — scenario tests for NotificationsVM.
 //
@@ -11,8 +13,7 @@
 //   resumes any pending continuations so Tasks complete cleanly.
 //
 import XCTest
-import Combine
-import VMx
+
 @testable import NotesShowcaseCore
 
 // MARK: - Test dispatcher
@@ -61,7 +62,7 @@ final class NotificationsVMTests: XCTestCase {
 
     private func build(cap: Int = 5, lifespan: TimeInterval = 5) throws -> Fixture {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
         let notifHub = NotificationHub()
         let scheduler = VirtualTimeScheduler()
         let vm = try NotificationsVM.builder()
@@ -104,7 +105,7 @@ final class NotificationsVMTests: XCTestCase {
     // MARK: - Delivery racing disposal
 
     func testDeliveryHeldAcrossDisposeLeavesVisibleEmpty() throws {
-        // `publishNotification` posts from a Task, so with an inline dispatcher
+        // A post from a `Task`, so with an inline dispatcher
         // a pending snapshot can reach the VM on another thread while it is
         // disposed (#547). That late delivery must change nothing.
         let dispatcher = GatedDispatcher()
@@ -154,10 +155,12 @@ final class NotificationsVMTests: XCTestCase {
 
         XCTAssertEqual(5, f.vm.visible.count, "Expected cap of 5 after 7 posts")
         // Two oldest dropped; survivors start at n2.
-        XCTAssertEqual("n2", f.vm.visible.first?.notification.message,
-                       "Expected oldest surviving notification to be 'n2'")
-        XCTAssertEqual("n6", f.vm.visible.last?.notification.message,
-                       "Expected newest notification to be 'n6'")
+        XCTAssertEqual(
+            "n2", f.vm.visible.first?.notification.message,
+            "Expected oldest surviving notification to be 'n2'")
+        XCTAssertEqual(
+            "n6", f.vm.visible.last?.notification.message,
+            "Expected newest notification to be 'n6'")
     }
 
     // MARK: - Dropped notifications are dismissed
@@ -194,8 +197,9 @@ final class NotificationsVMTests: XCTestCase {
 
         f.notifHub.resolve(notification, .approve)
 
-        XCTAssertTrue(f.vm.visible.isEmpty,
-                      "Expected visible to be empty after resolve")
+        XCTAssertTrue(
+            f.vm.visible.isEmpty,
+            "Expected visible to be empty after resolve")
     }
 
     // MARK: - Auto-dismiss on lifespan expiry
@@ -218,8 +222,9 @@ final class NotificationsVMTests: XCTestCase {
         f.scheduler.advance(by: .seconds(6))
         await waitUntil { f.vm.visible.isEmpty }
 
-        XCTAssertTrue(f.vm.visible.isEmpty,
-                      "Expected empty visible after lifespan expiry")
+        XCTAssertTrue(
+            f.vm.visible.isEmpty,
+            "Expected empty visible after lifespan expiry")
     }
 
     // MARK: - Dispose
@@ -248,7 +253,8 @@ final class NotificationsVMTests: XCTestCase {
         Task { _ = await f.notifHub.post(n2) }
         await waitUntil { pending.contains { $0 === n2 } }
         XCTAssertTrue(pending.contains { $0 === n2 }, "the post reached the hub")
-        XCTAssertTrue(f.vm.visible.isEmpty,
-                      "Expected visible to stay empty for new post after dispose")
+        XCTAssertTrue(
+            f.vm.visible.isEmpty,
+            "Expected visible to stay empty for new post after dispose")
     }
 }

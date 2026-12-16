@@ -11,6 +11,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 private enum MembershipTestError: Error {
@@ -74,7 +75,9 @@ final class CompositeVMMembershipTests: XCTestCase {
     // MARK: — insert and replace
 
     func testInsertPlacesTheChildAtItsIndexAndAnnouncesIt() throws {
-        let a = try leaf("a"), b = try leaf("b"), c = try leaf("c")
+        let a = try leaf("a")
+        let b = try leaf("b")
+        let c = try leaf("c")
         let sut = try composite([a, c])
         let events = record(sut)
 
@@ -86,12 +89,13 @@ final class CompositeVMMembershipTests: XCTestCase {
     }
 
     func testInsertAndReplaceOutsideTheMembersAreRejectedAndChangeNothing() throws {
-        let a = try leaf("a"), stray = try leaf("stray")
+        let a = try leaf("a")
+        let stray = try leaf("stray")
         let sut = try composite([a])
         let events = record(sut)
 
         for result in [sut.insertResult(stray, at: 2), sut.replaceResult(at: 1, with: stray)] {
-            guard case let .failure(.attachmentFailed(error)) = result else {
+            guard case .failure(.attachmentFailed(let error)) = result else {
                 XCTFail("expected an index rejection, got \(result)")
                 continue
             }
@@ -104,14 +108,15 @@ final class CompositeVMMembershipTests: XCTestCase {
     }
 
     func testAFailedConstructOnInsertLeavesTheCompositeUnchanged() throws {
-        let a = try leaf("a"), failing = try leaf("failing", failConstruct: true)
+        let a = try leaf("a")
+        let failing = try leaf("failing", failConstruct: true)
         let sut = try composite([a], autoConstructOnAdd: true)
         try sut.construct()
         let events = record(sut)
 
         let result = sut.insertResult(failing, at: 0)
 
-        guard case let .failure(.attachmentFailed(error)) = result else {
+        guard case .failure(.attachmentFailed(let error)) = result else {
             return XCTFail("expected the construct failure, got \(result)")
         }
         XCTAssertEqual(error as? MembershipTestError, .constructFailed)
@@ -121,7 +126,9 @@ final class CompositeVMMembershipTests: XCTestCase {
     }
 
     func testReplacingTheCurrentChildFreesItAndClearsCurrentOnce() throws {
-        let a = try leaf("a"), b = try leaf("b"), replacement = try leaf("replacement")
+        let a = try leaf("a")
+        let b = try leaf("b")
+        let replacement = try leaf("replacement")
         let sut = try composite([a, b])
         sut.current = a
         currentChanges.removeAll()
@@ -148,8 +155,11 @@ final class CompositeVMMembershipTests: XCTestCase {
     /// replacement's transaction.
     private func replacementScenario(
         hook: @escaping (ComponentVM, CompositeVM<ComponentVM>) throws -> Void
-    ) throws -> (sut: CompositeVM<ComponentVM>, a: ComponentVM, b: ComponentVM, replacement: ComponentVM) {
-        let a = try leaf("a"), b = try leaf("b")
+    ) throws -> (
+        sut: CompositeVM<ComponentVM>, a: ComponentVM, b: ComponentVM, replacement: ComponentVM
+    ) {
+        let a = try leaf("a")
+        let b = try leaf("b")
         let sut = try composite([a, b], autoConstructOnAdd: true)
         try sut.construct()
         try sut.setCurrent(a)
@@ -219,7 +229,7 @@ final class CompositeVMMembershipTests: XCTestCase {
 
         let result = sut.replaceResult(at: 0, with: replacement)
 
-        guard case let .failure(.attachmentFailed(error)) = result else {
+        guard case .failure(.attachmentFailed(let error)) = result else {
             return XCTFail("expected the hook failure, got \(result)")
         }
         XCTAssertEqual(error as? MembershipTestError, .hookFailed)
@@ -256,7 +266,8 @@ final class CompositeVMMembershipTests: XCTestCase {
     // MARK: — removeAt and clear
 
     func testRemovingTheCurrentChildByIndexClearsCurrentOnce() throws {
-        let a = try leaf("a"), b = try leaf("b")
+        let a = try leaf("a")
+        let b = try leaf("b")
         let sut = try composite([a, b])
         sut.current = b
         currentChanges.removeAll()
@@ -273,7 +284,8 @@ final class CompositeVMMembershipTests: XCTestCase {
     }
 
     func testRemovingASiblingByIndexKeepsCurrent() throws {
-        let a = try leaf("a"), b = try leaf("b")
+        let a = try leaf("a")
+        let b = try leaf("b")
         let sut = try composite([a, b])
         sut.current = a
         currentChanges.removeAll()
@@ -286,7 +298,8 @@ final class CompositeVMMembershipTests: XCTestCase {
     }
 
     func testClearFreesEveryChildAndClearsCurrentOnce() throws {
-        let a = try leaf("a"), b = try leaf("b")
+        let a = try leaf("a")
+        let b = try leaf("b")
         let sut = try composite([a, b])
         sut.current = b
         currentChanges.removeAll()
@@ -305,7 +318,9 @@ final class CompositeVMMembershipTests: XCTestCase {
     // MARK: — population and selection
 
     func testPopulationMovesSeveralChildrenOutOfOneCompositeInOneTransaction() throws {
-        let first = try leaf("first"), second = try leaf("second"), later = try leaf("later")
+        let first = try leaf("first")
+        let second = try leaf("second")
+        let later = try leaf("later")
         let source = try composite([first, second])
         let sourceEvents = record(source)
         let destination = try CompositeVM<ComponentVM>.builder()
@@ -336,7 +351,8 @@ final class CompositeVMMembershipTests: XCTestCase {
     }
 
     func testSelectingAConstructedNonMemberKeepsCurrent() throws {
-        let a = try leaf("a"), stranger = try leaf("stranger")
+        let a = try leaf("a")
+        let stranger = try leaf("stranger")
         let sut = try composite([a])
         sut.current = a
         currentChanges.removeAll()

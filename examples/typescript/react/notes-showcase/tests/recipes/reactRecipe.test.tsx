@@ -5,27 +5,37 @@
  * recipe leaves to the application (`app`, `noteVm`, `workspace`, `screen`,
  * `EditorVM`, `Editor`, `EmptyEditor`) are defined here first.
  */
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import type { JSX } from "react";
 import { BehaviorSubject, defer, finalize, Subject } from "rxjs";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AsyncRelayCommand,
   AsyncResourceStatus,
   AsyncResourceVM,
   ComponentVM,
   ComponentVMOf,
   CompositeVM,
   DerivedProperty,
+  FormVM,
+  HierarchicalVM,
+  HierarchicalVMBuilder,
+  HierarchicalVMConstructionContext,
   MessageHub,
   NullDispatcher,
   RelayCommand,
+  RelayCommandOf,
+  ViewModelType,
   type IMessageHub,
 } from "@thekaveh/vmx";
 import {
   useAsyncResource,
   useCommand,
   useDerivedProperty,
+  useFormVm,
+  useParameterizedCommand,
   useVm,
+  useVmChildren,
   useVmCollection,
 } from "@thekaveh/vmx-react";
 
@@ -72,6 +82,26 @@ function EmptyEditor(): JSX.Element {
 function Editor({ title }: { title: string }): JSX.Element {
   return <h2>{title}</h2>;
 }
+
+const deleteNoteCommand = RelayCommandOf.builder<Titled>().task(() => undefined).build();
+const note: Titled = { title: "Groceries" };
+
+class TreeNode extends HierarchicalVM<string, TreeNode> {
+  constructor(context: HierarchicalVMConstructionContext<string, TreeNode>) {
+    super(context);
+  }
+
+  override get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+}
+
+const folderNode = new HierarchicalVMBuilder<string, TreeNode>()
+  .model("folder")
+  .childrenFactory(() => [])
+  .services(hub, dispatcher)
+  .vmFactory((context) => new TreeNode(context))
+  .build();
 
 // docs-snippet:start react-store
 import { createVmxStore, shallowEqual, useVmx } from "@thekaveh/vmx-react";
@@ -215,5 +245,84 @@ describe("react recipe: optional VM", () => {
       editor.model = { title: "After unmount" };
     });
     expect(view.container.textContent).toBe("No note");
+  });
+});
+
+describe("react recipe: command errors", () => {
+  it("passes each failure of an async command to onError while mounted", async () => {
+    const showToast = vi.fn();
+    const noteVm = {
+      saveCommand: AsyncRelayCommand.builder().task(async () => {
+        throw new Error("disk full");
+      }).build(),
+    };
+    function CommandErrors(): JSX.Element {
+      // docs-snippet:start react-command-errors
+      const save = useCommand(noteVm.saveCommand, {
+        onError: (error) => showToast(`Save failed: ${String(error)}`),
+      });
+      // docs-snippet:end react-command-errors
+      return <button onClick={save.execute}>save</button>;
+    }
+    const view = render(<CommandErrors />);
+    fireEvent.click(view.getByRole("button"));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(showToast).toHaveBeenCalledWith("Save failed: Error: disk full");
+  });
+});
+
+describe("react recipe: parameterized command and tree children", () => {
+  it("binds a parameterized command and reads the children of a tree node", () => {
+    function Children(): JSX.Element {
+      // docs-snippet:start react-parameterized-children
+      const del = useParameterizedCommand(deleteNoteCommand, note);
+      const kids = useVmChildren(folderNode);
+      // docs-snippet:end react-parameterized-children
+      return <p>{`${kids.length}|${del.canExecute ? "enabled" : "disabled"}`}</p>;
+    }
+    const view = render(<Children />);
+    expect(view.container.textContent).toBe("0|enabled");
+  });
+});
+
+describe("react recipe: form", () => {
+  it("binds a FormVM through useFormVm and saves it through its approve command", async () => {
+    // docs-snippet:start react-form
+    function NoteForm({ form }: { form: FormVM<Titled> }) {
+      const state = useFormVm(form, store);
+      const save = useCommand(form.approveCommand);
+      return (
+        <div>
+          <input
+            value={state.model.title}
+            onChange={(event) => form.setModel({ title: event.target.value })}
+          />
+          {state.isDirty ? <span>unsaved</span> : null}
+          {state.approveError === undefined ? null : <p role="alert">Save failed</p>}
+          <button disabled={!save.canExecute} onClick={save.execute}>Save</button>
+        </div>
+      );
+    }
+    // docs-snippet:end react-form
+    const form = FormVM.builder<Titled>()
+      .initial({ title: "Draft" })
+      .persister(async () => {})
+      .hub(hub)
+      .build();
+    const view = render(<NoteForm form={form} />);
+    expect(view.queryByText("unsaved")).toBeNull();
+
+    await act(async () => {
+      fireEvent.change(view.getByRole("textbox"), { target: { value: "Groceries" } });
+    });
+    expect(view.getByText("unsaved")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(view.getByText("Save"));
+    });
+    await waitFor(() => expect(view.queryByText("unsaved")).toBeNull());
+    expect(form.snapshot.title).toBe("Groceries");
   });
 });

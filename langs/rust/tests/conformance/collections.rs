@@ -1,8 +1,9 @@
+use super::support::eventually;
 use vmx::{
-    CollectionChangeAction, ComponentVm, ConstructionStatus, KeyedServicedObservableCollection,
-    Message, MessageHub, ObservableDictionary, ObservableList, ObservableMultiDictionary,
-    PagedComposition, SearchableState, ServicedObservableCollection, TokenPagedComposition,
-    VmxError,
+    CollectionChangeAction, ComponentVm, ConstructionStatus, FilteredCompositeVm,
+    KeyedServicedObservableCollection, Message, MessageHub, ObservableDictionary, ObservableList,
+    ObservableMultiDictionary, PagedComposition, SearchableState, ServicedObservableCollection,
+    TokenPagedComposition, VmxError,
 };
 
 fn collection_actions(recorder: &vmx::MessageRecorder) -> Vec<CollectionChangeAction> {
@@ -64,8 +65,46 @@ fn serviced_collection_add_publishes_to_hub() {
         collection_messages(&external_recorder),
         vec![vmx::CollectionChangedMessage {
             sender_id: 1,
-            sender_name: "ServicedObservableCollection".to_string(),
-            property_name: "items".to_string(),
+            sender_name: "ServicedObservableCollection".into(),
+            property_name: "items".into(),
+            action: CollectionChangeAction::Add,
+            old_index: None,
+            new_index: Some(0),
+        }]
+    );
+}
+
+/// Each serviced collection type names itself in the change messages it sends.
+#[test]
+fn serviced_collection_types_send_their_own_sender_names() {
+    let plain_hub = MessageHub::new();
+    let plain_recorder = plain_hub.record(1024);
+    let plain = ServicedObservableCollection::with_hub(3, plain_hub);
+    plain.push("a");
+
+    let keyed_hub = MessageHub::new();
+    let keyed_recorder = keyed_hub.record(1024);
+    let keyed =
+        KeyedServicedObservableCollection::with_hub(4, keyed_hub, |item: &KeyedItem| Ok(item.key));
+    keyed.push(keyed_item("a", 1)).unwrap();
+
+    assert_eq!(
+        collection_messages(&plain_recorder),
+        vec![vmx::CollectionChangedMessage {
+            sender_id: 3,
+            sender_name: "ServicedObservableCollection".into(),
+            property_name: "items".into(),
+            action: CollectionChangeAction::Add,
+            old_index: None,
+            new_index: Some(0),
+        }]
+    );
+    assert_eq!(
+        collection_messages(&keyed_recorder),
+        vec![vmx::CollectionChangedMessage {
+            sender_id: 4,
+            sender_name: "KeyedServicedObservableCollection".into(),
+            property_name: "items".into(),
             action: CollectionChangeAction::Add,
             old_index: None,
             new_index: Some(0),
@@ -88,24 +127,24 @@ fn serviced_collection_publishes_remove_and_replace() {
         vec![
             vmx::CollectionChangedMessage {
                 sender_id: 1,
-                sender_name: "ServicedObservableCollection".to_string(),
-                property_name: "items".to_string(),
+                sender_name: "ServicedObservableCollection".into(),
+                property_name: "items".into(),
                 action: CollectionChangeAction::Add,
                 old_index: None,
                 new_index: Some(0),
             },
             vmx::CollectionChangedMessage {
                 sender_id: 1,
-                sender_name: "ServicedObservableCollection".to_string(),
-                property_name: "items".to_string(),
+                sender_name: "ServicedObservableCollection".into(),
+                property_name: "items".into(),
                 action: CollectionChangeAction::Replace,
                 old_index: Some(0),
                 new_index: Some(0),
             },
             vmx::CollectionChangedMessage {
                 sender_id: 1,
-                sender_name: "ServicedObservableCollection".to_string(),
-                property_name: "items".to_string(),
+                sender_name: "ServicedObservableCollection".into(),
+                property_name: "items".into(),
                 action: CollectionChangeAction::Remove,
                 old_index: Some(0),
                 new_index: None,
@@ -571,7 +610,7 @@ fn serviced_collection_delivery_recovers_after_debug_hub_unwind() {
     let cycle = hub.subscribe(move |_| {
         cycling_hub.send(Message::Custom {
             sender_id: 20,
-            sender_name: "cycling".to_string(),
+            sender_name: "cycling".into(),
             name: "cycle".to_string(),
         });
     });
@@ -1869,6 +1908,7 @@ fn observable_dictionary_publishes_to_hub() {
     dictionary.remove(&"a", &1);
     dictionary.add("b", 2, "z").unwrap();
     dictionary.clear();
+    // The second clear finds the dictionary empty and publishes nothing.
     dictionary.clear();
 
     assert_eq!(
@@ -1878,7 +1918,6 @@ fn observable_dictionary_publishes_to_hub() {
             CollectionChangeAction::Replace,
             CollectionChangeAction::Remove,
             CollectionChangeAction::Add,
-            CollectionChangeAction::Reset,
             CollectionChangeAction::Reset,
         ]
     );
@@ -2027,7 +2066,7 @@ fn observable_list_replace_only_batch_emits_reset_without_count() {
 /// COL-024 — TokenPagedComposition<TVM,TToken> initial state
 #[test]
 fn token_paged_initial_state_is_empty_and_loadable() {
-    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| (vec![1], Some(1)));
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| Ok((vec![1], Some(1))));
 
     assert!(pages.items().is_empty());
     assert_eq!(pages.current_token(), None);
@@ -2043,17 +2082,17 @@ fn token_load_more_appends_and_passes_next_token() {
     let pages = TokenPagedComposition::with_loader(Some(999), move |token| {
         seen.lock().unwrap().push(token);
         match token {
-            None => (vec![1, 2], Some(7)),
-            Some(7) => (vec![3], None),
-            _ => (Vec::new(), None),
+            None => Ok((vec![1, 2], Some(7))),
+            Some(7) => Ok((vec![3], None)),
+            _ => Ok((Vec::new(), None)),
         }
     });
 
-    pages.load_next();
+    pages.load_next().unwrap();
     assert_eq!(pages.items(), vec![1, 2]);
     assert_eq!(pages.current_token(), Some(7));
 
-    pages.load_next();
+    pages.load_next().unwrap();
     assert_eq!(pages.items(), vec![1, 2, 3]);
     assert_eq!(*seen_tokens.lock().unwrap(), vec![None, Some(7)]);
 }
@@ -2061,9 +2100,9 @@ fn token_load_more_appends_and_passes_next_token() {
 /// COL-026 — terminal token disables load-more
 #[test]
 fn token_terminal_token_disables_load_more() {
-    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| (vec![1], None));
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| Ok((vec![1], None)));
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert!(!pages.has_more());
     assert!(!pages.load_more_command().can_execute());
@@ -2077,13 +2116,13 @@ fn token_refresh_refetches_from_initial_token() {
     let pages = TokenPagedComposition::with_loader(Some(999), move |token| {
         seen.lock().unwrap().push(token);
         match seen.lock().unwrap().len() {
-            1 => (vec![1, 2], Some(9)),
-            _ => (vec![5], Some(3)),
+            1 => Ok((vec![1, 2], Some(9))),
+            _ => Ok((vec![5], Some(3))),
         }
     });
 
-    pages.load_next();
-    pages.refresh();
+    pages.load_next().unwrap();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![5]);
     assert_eq!(pages.current_token(), Some(3));
@@ -2097,17 +2136,17 @@ fn token_refresh_dedup_suppresses_redundant_reset() {
     let pages = TokenPagedComposition::with_loader_and_hub(
         None,
         |token| match token {
-            None => (vec![1, 2], Some(1)),
-            Some(1) => (vec![3], Some(2)),
-            _ => (Vec::new(), None),
+            None => Ok((vec![1, 2], Some(1))),
+            Some(1) => Ok((vec![3], Some(2))),
+            _ => Ok((Vec::new(), None)),
         },
         hub,
     );
     let pages_hub_record = pages.hub().record(1024);
 
-    pages.load_next();
-    pages.load_next();
-    pages.refresh();
+    pages.load_next().unwrap();
+    pages.load_next().unwrap();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![1, 2, 3]);
     assert_eq!(
@@ -2124,16 +2163,16 @@ fn token_auto_refresh_dedups_against_the_accumulator_head() {
         let first = first.clone();
         let second = second.clone();
         move |token| match token {
-            None => (vec![first.clone()], Some(1)),
-            Some(1) => (vec![second.clone()], Some(2)),
-            _ => (Vec::new(), None),
+            None => Ok((vec![first.clone()], Some(1))),
+            Some(1) => Ok((vec![second.clone()], Some(2))),
+            _ => Ok((Vec::new(), None)),
         }
     });
     let pages_hub_record = pages.hub().record(1024);
 
-    pages.load_next();
-    pages.load_next();
-    pages.refresh();
+    pages.load_next().unwrap();
+    pages.load_next().unwrap();
+    pages.refresh().unwrap();
 
     assert_eq!(pages.items(), vec![first, second]);
     assert_eq!(
@@ -2155,9 +2194,9 @@ fn token_commands_are_single_flight_and_publish_eligibility_changes() {
             if call == 0 {
                 started_tx.send(()).unwrap();
                 release_rx.lock().unwrap().recv().unwrap();
-                (vec![1], None)
+                Ok((vec![1], None))
             } else {
-                (vec![1], Some(1))
+                Ok((vec![1], Some(1)))
             }
         }
     });
@@ -2188,7 +2227,7 @@ fn token_commands_are_single_flight_and_publish_eligibility_changes() {
     let after_terminal = eligibility_events.load(std::sync::atomic::Ordering::SeqCst);
     assert!(after_terminal > 0);
 
-    pages.refresh();
+    pages.refresh().unwrap();
 
     assert!(load.can_execute());
     assert!(eligibility_events.load(std::sync::atomic::Ordering::SeqCst) > after_terminal);
@@ -2196,7 +2235,7 @@ fn token_commands_are_single_flight_and_publish_eligibility_changes() {
 
 #[test]
 fn token_reset_observer_disposal_stops_later_notifications() {
-    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| (vec![1], Some(1)));
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| Ok((vec![1], Some(1))));
     let pages_hub_record = pages.hub().record(1024);
     let load = pages.load_more_command();
     let eligibility_events = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2211,15 +2250,16 @@ fn token_reset_observer_disposal_stops_later_notifications() {
         }
     });
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert!(pages_hub_record
         .messages()
         .iter()
         .all(|message| !matches!(message, Message::PropertyChanged(_))));
+    // The load command's own one disposal notification (CMD-025) is the second.
     assert_eq!(
         eligibility_events.load(std::sync::atomic::Ordering::SeqCst),
-        1
+        2
     );
 }
 
@@ -2229,8 +2269,8 @@ fn token_reset_observer_can_start_refresh_without_deadlock() {
     let pages = TokenPagedComposition::with_loader(None, {
         let calls = calls.clone();
         move |_| match calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
-            0 => (vec![1], Some(1)),
-            _ => (vec![2], Some(2)),
+            0 => Ok((vec![1], Some(1))),
+            _ => Ok((vec![2], Some(2))),
         }
     });
     let callback_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2243,14 +2283,14 @@ fn token_reset_observer_can_start_refresh_without_deadlock() {
                 return;
             }
             if callback_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-                callback_pages.refresh();
+                callback_pages.refresh().unwrap();
             } else {
                 finished_tx.send(()).unwrap();
             }
         }
     });
 
-    pages.load_next();
+    pages.load_next().unwrap();
     finished_rx
         .recv_timeout(std::time::Duration::from_secs(1))
         .expect("reentrant refresh completed");
@@ -2261,15 +2301,39 @@ fn token_reset_observer_can_start_refresh_without_deadlock() {
 /// COL-029 — token-paged collection changes use reset semantics
 #[test]
 fn token_load_uses_reset_collection_event() {
-    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| (vec![1], Some(1)));
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| Ok((vec![1], Some(1))));
     let pages_hub_record = pages.hub().record(1024);
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert_eq!(
         collection_actions(&pages_hub_record),
         vec![CollectionChangeAction::Reset]
     );
+}
+
+/// COL-078 — a token-paged load of an empty page publishes no Reset
+#[test]
+fn token_load_of_an_empty_page_publishes_no_reset() {
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| Ok((Vec::new(), None)));
+    let pages_hub_record = pages.hub().record(1024);
+
+    pages.load_next().unwrap();
+
+    assert_eq!(
+        collection_actions(&pages_hub_record),
+        Vec::<CollectionChangeAction>::new()
+    );
+    let property_names = pages_hub_record
+        .messages()
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::PropertyChanged(change) => Some(change.property_name),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(property_names, vec!["items", "current_token", "has_more"]);
+    assert!(!pages.has_more());
 }
 
 /// COL-030 — token-paged auto-construct-on-add
@@ -2280,7 +2344,7 @@ fn token_auto_construct_constructs_before_reset_event() {
     let observed = observed_status.clone();
     let pages = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
         None,
-        move |_| (vec![child.clone()], None),
+        move |_| Ok((vec![child.clone()], None)),
     );
     let pages_for_observer = pages.clone();
 
@@ -2293,7 +2357,7 @@ fn token_auto_construct_constructs_before_reset_event() {
         }
     });
 
-    pages.load_next();
+    pages.load_next().unwrap();
 
     assert_eq!(
         *observed_status.lock().unwrap(),
@@ -2301,18 +2365,264 @@ fn token_auto_construct_constructs_before_reset_event() {
     );
 }
 
+/// COL-075 — a failed auto-construct load rolls the page back and publishes nothing.
+/// Catalog: the second of three construct hooks fails, so the load fails. The first
+/// item, which the load constructed, is Destructed and the third never constructs.
+/// Items, the token and hasMore are unchanged, and no hub notification is sent.
+#[test]
+fn token_failed_auto_construct_load_rolls_back_the_page() {
+    let first = ComponentVm::with_model("first", "model", MessageHub::new(), vmx::NullDispatcher);
+    let second = ComponentVm::with_model("second", "model", MessageHub::new(), vmx::NullDispatcher);
+    second.on_construct(|| Err(VmxError::Other("construct failed".to_string())));
+    let third = ComponentVm::with_model("third", "model", MessageHub::new(), vmx::NullDispatcher);
+    let page = vec![first.clone(), second.clone(), third.clone()];
+    let pages = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
+        None,
+        move |_| Ok((page.clone(), Some(1))),
+    );
+    let notifications = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = notifications.clone();
+    let _subscription = pages.hub().subscribe(move |message| {
+        if matches!(
+            message,
+            Message::CollectionChanged(_) | Message::PropertyChanged(_)
+        ) {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+
+    let outcome = pages
+        .load_more_command()
+        .execute_async()
+        .join()
+        .expect("the load does not panic");
+
+    assert_eq!(
+        outcome,
+        Err(VmxError::Other("construct failed".to_string()))
+    );
+    assert!(pages.items().is_empty());
+    assert_eq!(pages.current_token(), None);
+    assert!(pages.has_more());
+    assert_eq!(notifications.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(
+        vec![first.status(), second.status(), third.status()],
+        vec![ConstructionStatus::Destructed; 3]
+    );
+}
+
+/// COL-075 — a failed auto-construct refresh keeps the accumulator and publishes nothing.
+/// Catalog: a refresh that replaces the accumulator constructs its fresh page. When one
+/// construct fails, the refresh fails, the fresh items it constructed are Destructed, and
+/// Items, the token and the notifications are unchanged.
+#[test]
+fn token_failed_auto_construct_refresh_keeps_the_accumulator() {
+    let kept = ComponentVm::with_model("kept", "model", MessageHub::new(), vmx::NullDispatcher);
+    let fresh_first =
+        ComponentVm::with_model("fresh-1", "model", MessageHub::new(), vmx::NullDispatcher);
+    let fresh_second =
+        ComponentVm::with_model("fresh-2", "model", MessageHub::new(), vmx::NullDispatcher);
+    fresh_second.on_construct(|| Err(VmxError::Other("construct failed".to_string())));
+    let fresh_third =
+        ComponentVm::with_model("fresh-3", "model", MessageHub::new(), vmx::NullDispatcher);
+    let fresh = vec![
+        fresh_first.clone(),
+        fresh_second.clone(),
+        fresh_third.clone(),
+    ];
+    let first_page = vec![kept.clone()];
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let loader_calls = calls.clone();
+    let pages = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
+        None,
+        move |_| {
+            if loader_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                Ok((first_page.clone(), Some(1)))
+            } else {
+                Ok((fresh.clone(), None))
+            }
+        },
+    );
+    pages.load_next().unwrap();
+    let notifications = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = notifications.clone();
+    let _subscription = pages.hub().subscribe(move |message| {
+        if matches!(
+            message,
+            Message::CollectionChanged(_) | Message::PropertyChanged(_)
+        ) {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+
+    let outcome = pages
+        .refresh_command()
+        .execute_async()
+        .join()
+        .expect("the refresh does not panic");
+
+    assert_eq!(
+        outcome,
+        Err(VmxError::Other("construct failed".to_string()))
+    );
+    assert_eq!(
+        pages
+            .items()
+            .iter()
+            .map(|item| item.id())
+            .collect::<Vec<_>>(),
+        vec![kept.id()]
+    );
+    assert_eq!(pages.current_token(), Some(1));
+    assert_eq!(notifications.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(
+        vec![
+            fresh_first.status(),
+            fresh_second.status(),
+            fresh_third.status()
+        ],
+        vec![ConstructionStatus::Destructed; 3]
+    );
+    assert_eq!(kept.status(), ConstructionStatus::Constructed);
+}
+
+/// COL-075 — a failed auto-construct load keeps an item constructed before it.
+/// Catalog: an item that was Constructed before the load keeps that status when a
+/// later construct fails. Only the item the load constructed is Destructed.
+#[test]
+fn token_failed_auto_construct_load_keeps_an_item_constructed_before_it() {
+    let prior = ComponentVm::with_model("prior", "model", MessageHub::new(), vmx::NullDispatcher);
+    prior.construct().expect("the prior item constructs");
+    let fresh = ComponentVm::with_model("fresh", "model", MessageHub::new(), vmx::NullDispatcher);
+    let bad = ComponentVm::with_model("bad", "model", MessageHub::new(), vmx::NullDispatcher);
+    bad.on_construct(|| Err(VmxError::Other("construct failed".to_string())));
+    let page = vec![prior.clone(), fresh.clone(), bad.clone()];
+    let pages = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
+        None,
+        move |_| Ok((page.clone(), None)),
+    );
+
+    let outcome = pages
+        .load_more_command()
+        .execute_async()
+        .join()
+        .expect("the load does not panic");
+
+    assert_eq!(
+        outcome,
+        Err(VmxError::Other("construct failed".to_string()))
+    );
+    assert!(pages.items().is_empty());
+    assert_eq!(prior.status(), ConstructionStatus::Constructed);
+    assert_eq!(fresh.status(), ConstructionStatus::Destructed);
+    assert_eq!(bad.status(), ConstructionStatus::Destructed);
+}
+
+/// COL-075 — a failed rollback returns the rollback failure once, with both errors.
+/// Catalog: the first item constructs, then the second construct fails. The destruct of
+/// the first item also fails, so the load fails with a ContainerRollback error that
+/// holds both failures. Through execute(), the error stream receives that error once.
+#[test]
+fn token_failed_rollback_returns_the_rollback_failure_once() {
+    let expected = VmxError::ContainerRollback {
+        original: Box::new(VmxError::Other("construct failed".to_string())),
+        compensation: Box::new(VmxError::Other("destruct failed".to_string())),
+    };
+    assert_eq!(
+        expected.to_string(),
+        "lifecycle operation failed: construct failed; \
+         lifecycle compensation also failed: destruct failed"
+    );
+    let stuck_page = || {
+        let stuck =
+            ComponentVm::with_model("stuck", "model", MessageHub::new(), vmx::NullDispatcher);
+        stuck.on_destruct(|| Err(VmxError::Other("destruct failed".to_string())));
+        let bad = ComponentVm::with_model("bad", "model", MessageHub::new(), vmx::NullDispatcher);
+        bad.on_construct(|| Err(VmxError::Other("construct failed".to_string())));
+        vec![stuck, bad]
+    };
+
+    let by_join = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
+        None,
+        move |_| Ok((stuck_page(), Some(1))),
+    );
+    let outcome = by_join
+        .load_more_command()
+        .execute_async()
+        .join()
+        .expect("the load does not panic");
+    assert_eq!(outcome, Err(expected.clone()));
+    assert!(by_join.items().is_empty());
+    assert_eq!(by_join.current_token(), None);
+
+    let by_execute = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
+        None,
+        move |_| Ok((stuck_page(), Some(1))),
+    );
+    let errors = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = errors.clone();
+    let _subscription = by_execute
+        .load_more_command()
+        .error_stream()
+        .subscribe(move |error| observed.lock().unwrap().push(error));
+    by_execute.load_more_command().execute();
+
+    assert!(eventually(std::time::Duration::from_secs(5), || !errors
+        .lock()
+        .unwrap()
+        .is_empty()));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(*errors.lock().unwrap(), vec![expected]);
+}
+
+/// A page item that is already Disposed fails the load with its construct error,
+/// and the items constructed before it are destructed, as for any failed construct
+/// (spec 21 §6.2, ADR-0261).
+#[test]
+fn token_failed_auto_construct_load_rejects_a_disposed_item() {
+    let first = ComponentVm::with_model("first", "model", MessageHub::new(), vmx::NullDispatcher);
+    let disposed =
+        ComponentVm::with_model("disposed", "model", MessageHub::new(), vmx::NullDispatcher);
+    disposed.dispose().expect("the item disposes");
+    let page = vec![first.clone(), disposed.clone()];
+    let pages = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
+        None,
+        move |_| Ok((page.clone(), None)),
+    );
+
+    let outcome = pages
+        .load_more_command()
+        .execute_async()
+        .join()
+        .expect("the load does not panic");
+
+    assert!(
+        matches!(
+            outcome,
+            Err(VmxError::InvalidLifecycleTransition {
+                from: ConstructionStatus::Disposed,
+                operation: "construct",
+            })
+        ),
+        "a disposed page item fails the load with its construct error, got {outcome:?}"
+    );
+    assert!(pages.items().is_empty());
+    assert_eq!(first.status(), ConstructionStatus::Destructed);
+    assert_eq!(disposed.status(), ConstructionStatus::Disposed);
+}
+
 /// DISP-006 — token paging disposal terminally disables owned commands and direct loading
 #[test]
 fn token_paging_dispose_is_idempotent_and_terminal() {
-    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| (vec![1], Some(1)));
+    let pages = TokenPagedComposition::<i32, usize>::with_loader(None, |_| Ok((vec![1], Some(1))));
     let load_more = pages.load_more_command();
     let refresh = pages.refresh_command();
 
     pages.dispose();
     pages.dispose();
-    pages.load_next();
-    pages.refresh();
-    pages.load_more(|_| (vec![2], Some(2)));
+    pages.load_next().unwrap();
+    pages.refresh().unwrap();
+    pages.load_more(|_| Ok((vec![2], Some(2)))).unwrap();
     load_more.execute();
     refresh.execute();
 
@@ -2329,10 +2639,10 @@ fn token_paging_dispose_wins_against_an_in_flight_loader() {
     let pages = TokenPagedComposition::<i32, usize>::with_loader(None, move |_| {
         started_tx.send(()).unwrap();
         release_rx.lock().unwrap().recv().unwrap();
-        (vec![1], Some(1))
+        Ok((vec![1], Some(1)))
     });
     let loading = pages.clone();
-    let worker = std::thread::spawn(move || loading.load_next());
+    let worker = std::thread::spawn(move || loading.load_next().unwrap());
 
     started_rx.recv().unwrap();
     pages.dispose();
@@ -2356,11 +2666,11 @@ fn token_paging_dispose_prevents_late_auto_construction_and_commit() {
         move |_| {
             started_tx.send(()).unwrap();
             release_rx.lock().unwrap().recv().unwrap();
-            (vec![loaded_child.clone()], Some(1))
+            Ok((vec![loaded_child.clone()], Some(1)))
         },
     );
     let loading = pages.clone();
-    let worker = std::thread::spawn(move || loading.load_next());
+    let worker = std::thread::spawn(move || loading.load_next().unwrap());
 
     started_rx.recv().unwrap();
     pages.dispose();
@@ -2443,4 +2753,142 @@ fn observable_multi_dictionary_add_publishes_its_insertion_index() {
         })
         .collect();
     assert_eq!(indices, vec![Some(0), Some(1)]);
+}
+
+/// COL-077 — a token pager never disposes the items it holds or drops.
+#[test]
+fn token_pager_never_disposes_the_items_it_holds_or_drops() {
+    let a1 = ComponentVm::with_model("a1", "model", MessageHub::new(), vmx::NullDispatcher);
+    let a2 = ComponentVm::with_model("a2", "model", MessageHub::new(), vmx::NullDispatcher);
+    let b1 = ComponentVm::with_model("b1", "model", MessageHub::new(), vmx::NullDispatcher);
+    let b2 = ComponentVm::with_model("b2", "model", MessageHub::new(), vmx::NullDispatcher);
+    let first = vec![a1.clone(), a2.clone()];
+    let second = vec![b1.clone(), b2.clone()];
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = calls.clone();
+    let pages = TokenPagedComposition::<ComponentVm<&str>, usize>::with_auto_construct_loader(
+        None,
+        move |_| {
+            if counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                Ok((first.clone(), Some(1)))
+            } else {
+                Ok((second.clone(), None))
+            }
+        },
+    );
+
+    pages.load_next().unwrap();
+    pages.refresh().unwrap();
+
+    assert_eq!(a1.status(), ConstructionStatus::Constructed);
+    assert_eq!(a2.status(), ConstructionStatus::Constructed);
+    pages.dispose();
+    pages.dispose();
+    for vm in [&a1, &a2, &b1, &b2] {
+        assert_eq!(vm.status(), ConstructionStatus::Constructed);
+    }
+}
+
+/// The events a filtered view's paging stream and changed stream send, in order.
+type ViewEvents = std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>;
+
+fn filtered_child(model: i32) -> ComponentVm<i32> {
+    ComponentVm::with_model(
+        "child",
+        model,
+        MessageHub::new(),
+        vmx::NullDispatcher::new(),
+    )
+}
+
+/// Records `view`'s paging stream and changed stream in one log, each with a
+/// completion marker. The returned subscriptions must stay alive.
+fn record_view_events(
+    view: &vmx::FilteredCompositeVm<ComponentVm<i32>>,
+) -> (ViewEvents, Vec<vmx::ValueSubscription>) {
+    let events = ViewEvents::default();
+    let streams = [
+        (view.visible_changed(), "reset", "reset-completed"),
+        (view.changed(), "changed", "changed-completed"),
+    ];
+    let mut subscriptions = Vec::new();
+    for (stream, name, completed) in streams {
+        let (log, done) = (events.clone(), events.clone());
+        subscriptions.push(stream.subscribe_with_completion(
+            move |()| log.lock().unwrap().push(name),
+            move || done.lock().unwrap().push(completed),
+        ));
+    }
+    (events, subscriptions)
+}
+
+fn take_view_events(events: &ViewEvents) -> Vec<&'static str> {
+    std::mem::take(&mut events.lock().unwrap())
+}
+
+/// COL-084 — a filtered view publishes a collection Reset after each recompute
+#[test]
+fn col_084_filtered_view_publishes_one_reset_per_recompute_before_changed() {
+    let source = vmx::CompositeVm::new("source");
+    for model in 1..=4 {
+        source.add(filtered_child(model)).unwrap();
+    }
+    let view = FilteredCompositeVm::new(source.clone(), |_: &ComponentVm<i32>| true);
+    let (events, _subscriptions) = record_view_events(&view);
+
+    view.set_predicate(|vm: &ComponentVm<i32>| vm.model() % 2 == 0);
+    assert_eq!(take_view_events(&events), ["reset", "changed"]);
+
+    source.add(filtered_child(6)).unwrap();
+    assert_eq!(take_view_events(&events), ["reset", "changed"]);
+
+    let scored =
+        FilteredCompositeVm::scored(source.clone(), |vm: &ComponentVm<i32>| Some(vm.model()));
+    let (scored_events, _scored_subscriptions) = record_view_events(&scored);
+    scored.refresh_scores();
+    assert_eq!(take_view_events(&scored_events), ["reset", "changed"]);
+
+    let other = view.visible()[1].clone();
+    view.set_current(Some(other)).unwrap();
+    assert_eq!(take_view_events(&events), ["changed"]);
+
+    view.dispose();
+    assert_eq!(
+        take_view_events(&events),
+        ["reset-completed", "changed-completed"]
+    );
+    view.set_predicate(|_: &ComponentVm<i32>| true);
+    source.add(filtered_child(7)).unwrap();
+    assert!(take_view_events(&events).is_empty());
+}
+
+fn models(items: &[ComponentVm<i32>]) -> Vec<i32> {
+    items.iter().map(ComponentVm::model).collect()
+}
+
+/// COL-085 — a pager over a filtered view follows Visible
+#[test]
+fn col_085_pager_over_filtered_view_follows_visible_and_leaves_current_alone() {
+    let source = vmx::CompositeVm::new("source");
+    for model in 1..=10 {
+        source.add(filtered_child(model)).unwrap();
+    }
+    let view = FilteredCompositeVm::new(source.clone(), |_: &ComponentVm<i32>| true);
+    let pages = PagedComposition::from_filtered(&view, 3);
+    pages.set_current_page_index(3);
+    assert_eq!(pages.page_count(), 4);
+    assert_eq!(models(&pages.current_page()), [10]);
+    source.set_current(Some(source.items()[1].clone())).unwrap();
+
+    view.set_predicate(|vm: &ComponentVm<i32>| vm.model() <= 4);
+
+    assert_eq!(pages.page_count(), 2);
+    assert_eq!(pages.current_page_index(), 1);
+    assert_eq!(models(&pages.current_page()), [4]);
+    assert_eq!(source.current().map(|vm| vm.model()), Some(2));
+
+    view.dispose();
+    source.add(filtered_child(11)).unwrap();
+    assert_eq!(pages.page_count(), 2);
+    assert_eq!(models(&pages.current_page()), [4]);
 }

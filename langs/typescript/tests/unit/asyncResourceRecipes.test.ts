@@ -4,10 +4,12 @@
  * failure recipe in docs/content/primitives/builders-collections-tree-utilities.md.
  * The docs-snippet regions are shown there verbatim, dedented, and
  * `make docs-check` keeps them equal. No conformance ID (recipes; #657).
+ * The async-command region backs docs/content/primitives/patterns-and-anti-patterns.md.
  */
 import { asyncScheduler, type SchedulerLike } from "rxjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  AsyncRelayCommand,
   AsyncResourceRetention,
   AsyncResourceStatus,
   AsyncResourceVM,
@@ -370,5 +372,32 @@ describe("TokenPagedComposition failure recipe", () => {
 
     expect(pager.items).toEqual([]); // the older load's page is dropped
     pager.dispose();
+  });
+});
+
+describe("async command recipe", () => {
+  it("keeps IsExecuting true until the awaited work completes", async () => {
+    let finish: () => void = () => undefined;
+    const api = {
+      exportNotes: () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    };
+
+    // docs-snippet:start async-command
+    const exportCommand = AsyncRelayCommand.builder()
+      .task(async () => {
+        await api.exportNotes();
+      })
+      .build();
+    // docs-snippet:end async-command
+
+    const running = exportCommand.executeAsync();
+    expect(exportCommand.isExecuting).toBe(true);
+    finish();
+    await running;
+    expect(exportCommand.isExecuting).toBe(false);
+    exportCommand.dispose();
   });
 });

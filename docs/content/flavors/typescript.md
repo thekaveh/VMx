@@ -11,6 +11,8 @@
 - Package name: `@thekaveh/vmx`
 - Bundles: dual ESM + CJS, with `notifications`, `conformance`, `testing`, and
   `devtools` subpaths
+- Bundle size (gzip, `rxjs` excluded, 3.31.0 from `npm run check:size`): root 35,990;
+  notifications 2,000; conformance 4,788; testing 7,844; devtools 3,301 bytes
 - Naming idiom: camelCase
 
 ## 7.4.2. What To Reach For
@@ -98,6 +100,7 @@ The package root and message barrel export four filter-safe type predicates:
 | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `isPropertyChanged(message)` or `isPropertyChanged(message, { propertyName? })`     | `PropertyChangedMessage<unknown>`                                  |
 | `isPropertyChanged(message, { sender, propertyName? })`                             | `PropertyChangedMessage<TSender>` inferred from the checked sender |
+| `isPropertyChanged(message, { sender, propertyName })` with a key of the sender     | `PropertyChangedMessage<TSender>`; editors offer the sender's keys |
 | `isCollectionChanged(message)` or any source/action constraints                     | `CollectionChangedMessage<unknown>`                                |
 | `isConstructionStatusChanged(message)` or its sender/status constraints             | `ConstructionStatusChangedMessage`                                 |
 | `isTreeStructureChanged(message)` or `isTreeStructureChanged(message, { change? })` | `TreeStructureChangedMessage<unknown, unknown>`                    |
@@ -117,11 +120,14 @@ Use these predicates for mixed raw message arrays and streams. When the hub,
 sender, and property are already known, `whenPropertyChanged` is the shorter
 message-returning helper; it also takes an array of property names for one
 sender (ADR-0160), while `propertyValueChangedMessagesFor` emits the
-property's current value.
+property's current value. With a typed sender, both helpers offer the
+sender's property names in the editor; any other string still compiles.
 
-`isTreeStructureChanged` also matches a tree message from a second copy of the
-package. It classifies by class, then by shape, while the other three predicates use
-`instanceof`.
+Each predicate also matches a message from a second copy of the package: it
+classifies by class, then by shape (ADR-0163 for trees; for the other three, the
+message's own fields must be exactly those of the class, ADR-0342).
+`subscribeValue`, `whenPropertyChanged`, `propertyValueChangedMessagesFor` and the
+testing recorders use the predicates, so they accept such a message too.
 
 These predicates are TypeScript-only; see ADR-0094 and ADR-0163.
 
@@ -133,6 +139,8 @@ a test framework. It is isolated from the root runtime entry. Full schema,
 factory, teardown, diagnostics, and non-goal guidance lives in
 [Specification & Conformance](../specification-conformance.md).
 
+The validator is compiled at build time, so the package has no runtime dependency.
+
 ## 7.4.7. Runner-Neutral Testing Support
 
 The `@thekaveh/vmx/testing` subpath is isolated from the root runtime entry.
@@ -141,7 +149,8 @@ remains `sideEffects: false`. The subpath adds:
 
 - `RecordingMessageHub`, which retains real delivery order;
 - `createTestServices()` and `ManualDispatcher`, which separates explicitly
-  flushed foreground and background queues;
+  flushed foreground and background queues and counts the work waiting in each
+  (`queuedCount`, `foregroundQueuedCount`, `backgroundQueuedCount`);
 - semantic property, serviced-collection, and `ObservableList` recorders that
   own their subscriptions;
 - parameterless, parameterized, and async command doubles that control
@@ -153,6 +162,12 @@ The helpers return ordinary readonly records and import no Vitest or Jest API,
 so they work with any runner. Every disposable helper has idempotent
 `dispose()`. `RecordingMessageHub`, the recorders, the command doubles, and the
 form harness also expose `clear()`, which drops recorded history.
+
+To check a test's messages, compare the whole recorded list, for example
+`expect(changes.propertyNames).toEqual(["total"])`, so an extra message fails
+the test. A test that uses `ManualDispatcher` ends with
+`expect(dispatcher.queuedCount).toBe(0)`, so work still queued at the end
+cannot hide.
 
 The subpath follows TypeScript-package SemVer. Incompatible removal waits for a
 major release. Replacements are deprecated in declarations, documentation, and
@@ -178,13 +193,13 @@ messages of every sender on a shared hub, in delivery order:
 const services = createTestServices();
 const first = new ComponentVMOf({
   name: "first",
-  initialModel: 1,
+  model: 1,
   hub: services.hub,
   dispatcher: services.dispatcher,
 });
 const second = new ComponentVMOf({
   name: "second",
-  initialModel: 1,
+  model: 1,
   hub: services.hub,
   dispatcher: services.dispatcher,
 });
@@ -252,7 +267,29 @@ state reconstruction are out of scope. See the
 [TypeScript getting-started guide](../getting-started/typescript.md#349-observe-a-hub-safely)
 for a complete example.
 
-## 7.4.9. Pointers
+## 7.4.9. Compiler Options For Subclasses
+
+A subclass getter can redefine a member that `ComponentVMBase` owns, such as
+`name`, and TypeScript compiles it without a diagnostic. VMx error texts and
+the collection-change messages that a composite or group sends read the
+getter, so they show the redefined value. Turn on `noImplicitOverride` in
+your `tsconfig.json`. It reports each such redefinition as error TS4114:
+
+```json
+{
+  "compilerOptions": {
+    "noImplicitOverride": true
+  }
+}
+```
+
+With the option on, a member that overrides a concrete base member needs the
+`override` modifier, for example `protected override _onConstruct()`.
+Implementing an abstract member does not need it. The
+[reserved-name pitfall](../primitives/viewmodel-families/component-family.md#62312-common-pitfalls)
+lists the members that the base class owns.
+
+## 7.4.10. Pointers
 
 - Flavor README:
   [langs/typescript/README.md](../../../langs/typescript/README.md)
@@ -265,7 +302,7 @@ for a complete example.
 - React recipe:
   [React Integration](../integration/react.md)
 
-## 7.4.10. Current Example Coverage
+## 7.4.11. Current Example Coverage
 
 - Console: `examples/typescript/console/hello-vmx/`
 - React flagship: `examples/typescript/react/notes-showcase/`

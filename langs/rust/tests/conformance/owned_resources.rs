@@ -100,7 +100,7 @@ fn injected_hub_is_publicly_visible() {
     let vm = probe(hub.clone());
     vm.hub().send(Message::Custom {
         sender_id: vm.id(),
-        sender_name: vm.name(),
+        sender_name: vm.name().into(),
         name: "visible".to_string(),
     });
     assert_eq!(recorder.messages().len(), 1);
@@ -117,7 +117,7 @@ fn vm_disposal_does_not_dispose_hub() {
 
     hub.send(Message::Custom {
         sender_id: vm.id(),
-        sender_name: vm.name(),
+        sender_name: vm.name().into(),
         name: "still-alive".to_string(),
     });
 

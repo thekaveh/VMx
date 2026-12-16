@@ -4,6 +4,9 @@ Each setter returns a NEW builder instance via ``dataclasses.replace`` (BLD-001)
 ``build()`` validates required fields and raises ``BuilderValidationError`` on failure
 (BLD-002).
 
+The ``name``, ``hint`` and ``services`` setters and their state come from
+:class:`vmx.builders._serviced._ServicedBuilder`.
+
 See spec/10-builders.md.
 """
 
@@ -11,15 +14,16 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable, Iterable
-from typing import Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar
 
 from vmx.builders import _validation
+from vmx.builders._serviced import _ServicedBuilder
 from vmx.builders.exceptions import BuilderValidationError
 from vmx.components.base import _ComponentVMBase
 from vmx.components.child_order import ChildOrder, _require_child_order
-from vmx.messages.protocols import Message
-from vmx.services.dispatcher import Dispatcher
-from vmx.services.message_hub import MessageHubProto
+
+if TYPE_CHECKING:
+    from vmx.composites.composite_vm import CompositeVM, CompositeVMOf
 
 VM = TypeVar("VM", bound=_ComponentVMBase)
 M = TypeVar("M")
@@ -31,17 +35,12 @@ M = TypeVar("M")
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class CompositeVMBuilder(Generic[VM]):
+class CompositeVMBuilder(_ServicedBuilder, Generic[VM]):
     """Immutable fluent builder for :class:`~vmx.composites.composite_vm.CompositeVM`.
 
-    Required fields: ``name``, ``services(hub, dispatcher)``.
+    Required fields: ``name``, ``services(hub, dispatcher)``, ``children(factory)``.
     """
 
-    __orig_class__: object = dataclasses.field(init=False, repr=False, compare=False)
-    _name: str | None = dataclasses.field(default=None)
-    _hint: str = dataclasses.field(default="")
-    _hub: MessageHubProto[Message] | None = dataclasses.field(default=None)
-    _dispatcher: Dispatcher | None = dataclasses.field(default=None)
     _async_selection: bool = dataclasses.field(default=False)
     _auto_construct_on_add: bool = dataclasses.field(default=False)
     _children_factory: Callable[[], Iterable[VM]] | None = dataclasses.field(default=None)
@@ -52,28 +51,6 @@ class CompositeVMBuilder(Generic[VM]):
     _destruct_order: ChildOrder = dataclasses.field(default=ChildOrder.INSERTION)
 
     # ── Fluent setters ───────────────────────────────────────────────────────
-
-    def name(self, value: str) -> CompositeVMBuilder[VM]:
-        """Set the required ``name`` field."""
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> CompositeVMBuilder[VM]:
-        """Set the optional ``hint`` field (default: empty string)."""
-        return dataclasses.replace(self, _hint=value)
-
-    def services(
-        self, hub: MessageHubProto[Message], dispatcher: Dispatcher
-    ) -> CompositeVMBuilder[VM]:
-        """Set the required hub and dispatcher."""
-        return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
-
-    def _option_hub(self, hub: MessageHubProto[Message]) -> CompositeVMBuilder[VM]:
-        """Retain a hub supplied through the options factory until build validation."""
-        return dataclasses.replace(self, _hub=hub)
-
-    def _option_dispatcher(self, dispatcher: Dispatcher) -> CompositeVMBuilder[VM]:
-        """Retain a dispatcher supplied through the options factory until build validation."""
-        return dataclasses.replace(self, _dispatcher=dispatcher)
 
     def async_selection(self, value: bool) -> CompositeVMBuilder[VM]:
         """Enable/disable async selection dispatch (default: False)."""
@@ -156,10 +133,10 @@ class CompositeVMBuilder(Generic[VM]):
             dispatcher=dispatcher,
             async_selection=self._async_selection,
             auto_construct_on_add=self._auto_construct_on_add,
-            children_factory=children_factory,
+            children=children_factory,
             on_construct=self._on_construct,
             on_destruct=self._on_destruct,
-            current_selector=self._current_selector,
+            current=self._current_selector,
             on_current_changed=self._on_current_changed,
             destruct_order=self._destruct_order,
         )
@@ -171,18 +148,13 @@ class CompositeVMBuilder(Generic[VM]):
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class CompositeVMOfBuilder(Generic[M, VM]):
+class CompositeVMOfBuilder(_ServicedBuilder, Generic[M, VM]):
     """Immutable fluent builder for :class:`~vmx.composites.composite_vm.CompositeVMOf`.
 
     Required fields: ``name``, ``services(hub, dispatcher)``,
     ``children_models``, ``child_model_to_child_view_model``.
     """
 
-    __orig_class__: object = dataclasses.field(init=False, repr=False, compare=False)
-    _name: str | None = dataclasses.field(default=None)
-    _hint: str = dataclasses.field(default="")
-    _hub: MessageHubProto[Message] | None = dataclasses.field(default=None)
-    _dispatcher: Dispatcher | None = dataclasses.field(default=None)
     _async_selection: bool = dataclasses.field(default=False)
     _auto_construct_on_add: bool = dataclasses.field(default=False)
     _children_models: Callable[[], Iterable[M]] | None = dataclasses.field(default=None)
@@ -194,17 +166,6 @@ class CompositeVMOfBuilder(Generic[M, VM]):
     _destruct_order: ChildOrder = dataclasses.field(default=ChildOrder.INSERTION)
 
     # ── Fluent setters ───────────────────────────────────────────────────────
-
-    def name(self, value: str) -> CompositeVMOfBuilder[M, VM]:
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> CompositeVMOfBuilder[M, VM]:
-        return dataclasses.replace(self, _hint=value)
-
-    def services(
-        self, hub: MessageHubProto[Message], dispatcher: Dispatcher
-    ) -> CompositeVMOfBuilder[M, VM]:
-        return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
 
     def async_selection(self, value: bool) -> CompositeVMOfBuilder[M, VM]:
         return dataclasses.replace(self, _async_selection=value)
@@ -292,17 +253,14 @@ class CompositeVMOfBuilder(Generic[M, VM]):
             async_selection=self._async_selection,
             auto_construct_on_add=self._auto_construct_on_add,
             children_models=self._children_models,
-            child_model_to_child_vm=self._child_model_to_child_vm,
+            child_model_to_child_view_model=self._child_model_to_child_vm,
             on_construct=self._on_construct,
             on_destruct=self._on_destruct,
-            current_selector=self._current_selector,
+            current=self._current_selector,
             on_current_changed=self._on_current_changed,
             destruct_order=self._destruct_order,
         )
 
-
-# Forward references
-from vmx.composites.composite_vm import CompositeVM, CompositeVMOf  # noqa: E402
 
 __all__ = [
     "CompositeVMBuilder",

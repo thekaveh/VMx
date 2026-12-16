@@ -10,6 +10,7 @@ import pytest
 from vmx.collections.keyed_serviced_observable_collection import (
     KeyedServicedObservableCollection,
 )
+from vmx.collections.serviced_observable_collection import ServicedObservableCollection
 from vmx.messages.collection_changed import CollectionChangedMessage
 
 
@@ -20,6 +21,11 @@ class _Item:
 
 def _keyed() -> KeyedServicedObservableCollection[str, _Item]:
     return KeyedServicedObservableCollection(lambda candidate: candidate.key)
+
+
+def test_keyed_type_is_distinct_from_the_unkeyed_serviced_collection() -> None:
+    # ADR-0097 §2.1: the keyed type is its own public type, not a mode of the unkeyed one.
+    assert isinstance(_keyed(), ServicedObservableCollection) is False
 
 
 def test_integer_indices_follow_python_semantics_but_move_is_strict() -> None:
@@ -56,7 +62,7 @@ def test_extended_slice_shape_failure_and_unhashable_keys_are_atomic() -> None:
     assert list(sut) == [a, b, c]
     assert events == []
 
-    bad = KeyedServicedObservableCollection[list[str], _Item](lambda candidate: [candidate.key])
+    bad = KeyedServicedObservableCollection[list[str], _Item](lambda candidate: [candidate.key])  # type: ignore[type-var]
     with pytest.raises(TypeError):
         bad.append(a)
     assert list(bad) == []
@@ -219,7 +225,8 @@ def _int_keyed(
 ) -> tuple[KeyedServicedObservableCollection[int, int], list[CollectionChangedMessage[int]], _Hub]:
     hub = _Hub()
     sut: KeyedServicedObservableCollection[int, int] = KeyedServicedObservableCollection(
-        key_of, hub=hub
+        key_of,
+        hub=hub,  # type: ignore[arg-type]
     )
     sut.append(1)
     sut.append(3)

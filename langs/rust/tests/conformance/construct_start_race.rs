@@ -10,10 +10,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, ThreadId};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use vmx::{
-    ComponentVm, CompositeVm, ConstructionStatus, GroupVm, LifecycleSettleCallback, MessageHub,
-    NullDispatcher, ParentHandle, VmNode, VmxResult,
+    AggregateVm1, ComponentVm, CompositeVm, ConstructionStatus, GroupVm, LifecycleSettleCallback,
+    MessageHub, NullDispatcher, ParentHandle, VmNode, VmxResult,
 };
 
 const BOUND: Duration = Duration::from_secs(5);
@@ -28,6 +28,7 @@ struct Gated {
     vm: ComponentVm<i32>,
     hooks: Arc<AtomicUsize>,
     gates: Arc<Mutex<HashMap<ThreadId, Gate>>>,
+    refusals: Arc<Mutex<HashMap<ThreadId, Gate>>>,
 }
 
 impl Gated {
@@ -50,6 +51,7 @@ impl Gated {
             vm,
             hooks,
             gates: Arc::default(),
+            refusals: Arc::default(),
         };
         (gated, entered, release)
     }
@@ -60,6 +62,18 @@ impl Gated {
         let (reached, reached_rx) = mpsc::channel();
         let (release_tx, release) = mpsc::channel();
         self.gates
+            .lock()
+            .unwrap()
+            .insert(thread::current().id(), (reached, release));
+        (reached_rx, release_tx)
+    }
+
+    /// Pauses the calling thread once after its next refused `construct()`,
+    /// before the error returns to the caller. Returns the report and release.
+    fn arm_refusal(&self) -> (Receiver<()>, Sender<()>) {
+        let (reached, reached_rx) = mpsc::channel();
+        let (release_tx, release) = mpsc::channel();
+        self.refusals
             .lock()
             .unwrap()
             .insert(thread::current().id(), (reached, release));
@@ -83,7 +97,19 @@ impl VmNode for Gated {
             let _ = reached.send(());
             let _ = release.recv_timeout(BOUND);
         }
-        VmNode::construct(&self.vm)
+        let result = VmNode::construct(&self.vm);
+        if result.is_err() {
+            let gate = self
+                .refusals
+                .lock()
+                .unwrap()
+                .remove(&thread::current().id());
+            if let Some((reached, release)) = gate {
+                let _ = reached.send(());
+                let _ = release.recv_timeout(BOUND);
+            }
+        }
+        result
     }
     fn destruct(&self) -> VmxResult<()> {
         VmNode::destruct(&self.vm)
@@ -349,4 +375,93 @@ fn composite_walk_joins_a_construct_the_add_started() {
 #[test]
 fn group_walk_joins_a_construct_the_add_started() {
     walk_loses_the_start::<GroupVm<Gated>>();
+}
+
+/// The status of the container under test, read after its walk returned.
+type StatusOf = Box<dyn Fn() -> ConstructionStatus + Send>;
+
+/// A walk reads the child `Destructed` and pauses before its `construct()`
+/// call. Another thread then starts the child's construct and holds it in
+/// flight, so the walk's call is refused. The walk joins that construct
+/// instead of failing (ADR-0218 rule 6, ADR-0227 §5). `walk` builds the
+/// container around `child`, runs its construct walk, and returns the walk's
+/// result and a reader of the container's status.
+fn walk_joins_a_refused_construct<F>(walk: F)
+where
+    F: FnOnce(Gated) -> (VmxResult<()>, StatusOf) + Send + 'static,
+{
+    let (child, other_entered, release_other) = Gated::new();
+    let (armed_tx, armed) = mpsc::channel();
+    let (walk_tx, walk_done) = mpsc::channel();
+    {
+        let child = child.clone();
+        thread::spawn(move || {
+            let _ = armed_tx.send((child.arm(), child.arm_refusal()));
+            let _ = walk_tx.send(walk(child));
+        });
+    }
+    let ((read, release_read), (refused, release_refused)) =
+        armed.recv_timeout(BOUND).expect("the walk arms");
+    recv(&read, "the walk pauses before its construct call");
+    assert_eq!(child.status(), ConstructionStatus::Destructed);
+
+    let (other_tx, other) = mpsc::channel();
+    {
+        let child = child.clone();
+        thread::spawn(move || {
+            let _ = other_tx.send(VmNode::construct(&child));
+        });
+    }
+    recv(&other_entered, "the other starter's construct is in flight");
+    let _ = release_read.send(());
+    recv(&refused, "the walk's construct call is refused");
+    let _ = release_refused.send(());
+    let _ = release_other.send(());
+
+    assert_eq!(
+        other
+            .recv_timeout(BOUND)
+            .expect("the other construct returns"),
+        Ok(())
+    );
+    let (result, status) = walk_done.recv_timeout(BOUND).expect("the walk returns");
+    assert_eq!(
+        result,
+        Ok(()),
+        "the walk joins the construct in flight instead of failing"
+    );
+    // A joined walk can finish on its own dispatcher after the call returns.
+    let deadline = Instant::now() + BOUND;
+    while status() != ConstructionStatus::Constructed && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(status(), ConstructionStatus::Constructed);
+    assert_eq!(child.status(), ConstructionStatus::Constructed);
+    assert_eq!(
+        child.hooks.load(Ordering::SeqCst),
+        1,
+        "the child constructs once"
+    );
+}
+
+/// A `ComponentVm` leaf walk joins a child construct that another thread
+/// started after the walk read the status.
+#[test]
+fn leaf_walk_joins_a_construct_started_after_its_read() {
+    walk_joins_a_refused_construct(|child| {
+        let leaf = ComponentVm::with_model("leaf", (), MessageHub::new(), NullDispatcher::new());
+        let result = leaf.construct_with_children(move |walk| walk.transition(&child));
+        (result, Box::new(move || leaf.status()))
+    });
+}
+
+/// An aggregate construct walk joins a child construct that another thread
+/// started after the walk read the status.
+#[test]
+fn aggregate_walk_joins_a_construct_started_after_its_read() {
+    walk_joins_a_refused_construct(|child| {
+        let aggregate = AggregateVm1::new("aggregate", child);
+        let result = aggregate.construct();
+        (result, Box::new(move || aggregate.status()))
+    });
 }

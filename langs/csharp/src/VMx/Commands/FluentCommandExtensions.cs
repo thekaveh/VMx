@@ -1,3 +1,5 @@
+using System.Reactive;
+using System.Reactive.Linq;
 using System.Windows.Input;
 using VMx.Dialogs;
 
@@ -17,7 +19,7 @@ namespace VMx.Commands;
 /// <c>track</c> collection (e.g. a
 /// <see cref="System.Reactive.Disposables.CompositeDisposable"/>): each created
 /// decorator registers itself, so disposing the collection tears down the whole
-/// chain in one call (VMX-012).
+/// chain in one call.
 /// </para>
 /// </summary>
 public static class FluentCommandExtensions
@@ -84,6 +86,30 @@ public static class FluentCommandExtensions
         => Tracked(
             new DecoratorCommand(command, preExecute: pre, postExecute: post, extraPredicate: predicate),
             track);
+
+    /// <summary>
+    /// Returns a relay command that runs <paramref name="command"/> with the value
+    /// that <paramref name="parameter"/> returns at each call (spec/04-commands.md §9.5,
+    /// ADR-0329). Disposing the result does not dispose <paramref name="command"/>.
+    /// </summary>
+    public static ICommand WithParameter<T>(
+        this RelayCommand<T> command,
+        Func<T> parameter,
+        ICollection<IDisposable>? track = null)
+    {
+        var changes = Observable
+            .FromEventPattern<EventHandler, EventArgs>(
+                handler => command.CanExecuteChanged += handler,
+                handler => command.CanExecuteChanged -= handler)
+            .Select(_ => Unit.Default);
+        return Tracked(
+            RelayCommand.Builder()
+                .Predicate(() => command.CanExecute(parameter()))
+                .Task(() => command.Execute(parameter()))
+                .Triggers(changes)
+                .Build(),
+            track);
+    }
 
     /// <summary>
     /// Registers <paramref name="decorator"/> into <paramref name="track"/> (when

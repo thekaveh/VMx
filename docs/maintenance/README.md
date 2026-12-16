@@ -17,6 +17,9 @@ Maintainers keep these files current.
   ledger.
 - [Open cross-flavor decisions](2026-10-18-open-cross-flavor-decisions.md):
   known flavor differences and spec gaps that wait for an owner decision.
+- [Application starters](2026-10-27-application-starters.md): starter
+  decision, stop condition, pilot evidence and remaining channels (issue 410;
+  issues 1037 and 1038).
 - [Dependency lock regeneration](2026-11-09-dependency-lock-regeneration.md):
   the regeneration command of each lock file and the CI check that names it.
 
@@ -35,8 +38,6 @@ can be out of date.
   testing-utility validation for issue 84.
 - [Concurrency test audit](2026-09-24-controlled-interleavings-audit.md):
   controlled-interleaving work for issue 348.
-- [Application starters](2026-10-27-application-starters.md): starter
-  decision, stop condition and TypeScript pilot for issue 410.
 - [Rust ownership-test evidence](2026-11-10-rust-ownership-test-evidence.md):
   test-internal evidence and limits for the Rust serviced-collection ownership
   tests (`COL-055` and `COL-062`).

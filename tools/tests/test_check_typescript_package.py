@@ -34,8 +34,8 @@ def _valid_paths() -> set[str]:
         "dist/chunk-BBBB2222.cjs.map",
         "dist/relayCommand-Ab12Cd34.d.ts",
         "dist/relayCommand-Ab12Cd34.d.cts",
-        "dist/formVm-Ab12Cd34.d.ts",
-        "dist/formVm-Ef56Gh78.d.cts",
+        "dist/formVM-Ab12Cd34.d.ts",
+        "dist/formVM-Ef56Gh78.d.cts",
         "dist/messageHub-Ab12Cd34.d.ts",
         "dist/messageHub-Ab12Cd34.d.cts",
     }
@@ -103,7 +103,7 @@ def test_validate_paths_reports_missing_entry_declaration() -> None:
 
 
 def test_validate_paths_requires_form_harness_declaration_chunks() -> None:
-    paths = {path for path in _valid_paths() if not path.startswith("dist/formVm-")}
+    paths = {path for path in _valid_paths() if not path.startswith("dist/formVM-")}
 
     assert ctsp.validate_paths(paths) == ["missing generated declaration chunk pair"]
 

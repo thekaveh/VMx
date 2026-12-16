@@ -7,15 +7,16 @@ import { Subject } from "rxjs";
 import type { Observable, Subscription } from "rxjs";
 import { ComponentVMBase } from "../components/componentVMBase.js";
 import type { IOwningParentVM } from "../components/componentVMBase.js";
+import { ParentTransfer } from "../components/parentTransfer.js";
 import {
-  beginParentTransfer,
-  captureParentTransferCommit,
-  compensateAutoConstruct,
-  ContainerRollbackError,
-  ParentTransfer,
-} from "../components/parentTransfer.js";
+  attachChild,
+  attachPopulation,
+  MemberIndex,
+  MembershipTransaction,
+} from "../components/membershipTransaction.js";
 import { disposeBestEffort } from "../components/disposal.js";
-import { emittedIndex } from "../collections/emittedIndex.js";
+import { requireChild } from "../components/requireChild.js";
+import { emittedIndex, indexOutOfRange } from "../collections/emittedIndex.js";
 import {
   constructWalk,
   ContainerBatch,
@@ -27,11 +28,11 @@ import {
 import { ViewModelType } from "../components/types.js";
 import type { ChildOrder } from "../components/types.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
-import { enterSelectionScope, leaveSelectionScope } from "../components/selectionInputScope.js";
 import type { IMessageHub } from "../services/messageHub.js";
 import type { IDispatcher } from "../services/dispatcher.js";
 import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
+import { patchState } from "../builders/builderState.js";
 
 const optionHub = Symbol("optionHub");
 const optionDispatcher = Symbol("optionDispatcher");
@@ -65,6 +66,20 @@ class GroupParent<VM extends ComponentVMBase> implements IOwningParentVM {
   }
 }
 
+/** Constructor options that do not change with the option vocabulary (#1593). */
+export interface GroupVMInit {
+  name: string;
+  /** Defaults to `""`. */
+  hint?: string;
+  hub: IMessageHub;
+  dispatcher: IDispatcher;
+  autoConstructOnAdd?: boolean;
+  /** Defaults to `"insertion"` (spec/07 §2, ADR-0161). */
+  destructOrder?: ChildOrder;
+  onConstruct?: (() => void) | null;
+  onDestruct?: (() => void) | null;
+}
+
 export class GroupVM<VM extends ComponentVMBase>
   extends ComponentVMBase
   implements IBatchable, IVmCollection<VM>, ObservableMembershipSource<VM>
@@ -72,35 +87,47 @@ export class GroupVM<VM extends ComponentVMBase>
   readonly #autoConstructOnAdd: boolean;
   readonly #destructOrder: ChildOrder;
   readonly #childrenFactory: (() => Iterable<VM>) | null;
+  /**
+   * The ordered children. Write it only through the container's methods; a
+   * direct write skips the membership index (#2503).
+   */
   protected _children: VM[] = [];
+  /**
+   * Each member's ownership identity mapped to the member (#2503). It changes
+   * only with `_children`, under the same gate, so membership checks are O(1).
+   */
+  readonly #members = new MemberIndex<VM>();
   #populated = false;
   /** Collects the children population started constructing (see `_onConstruct`). */
   #populationJoined: Set<ComponentVMBase> | null = null;
-  readonly #batch = new ContainerBatch((event) => this.#deliverCollectionChanged(event));
-  #disposeRequested = false;
-  #disposeDeferred = false;
-  #membershipTransactionActive = false;
+  /** The membership transaction flags and guards, shared with CompositeVMBase. */
+  readonly #membership = new MembershipTransaction(() => this.dispose());
+  readonly #batch = new ContainerBatch(
+    (event) => this.#deliverCollectionChanged(event),
+    this.#membership,
+  );
   readonly #collectionChangedSubject = new Subject<CollectionChangedEvent>();
   readonly #groupParent: GroupParent<VM>;
 
-  constructor(opts: {
-    name: string;
-    /** Defaults to `""`. */
-    hint?: string;
-    hub: IMessageHub;
-    dispatcher: IDispatcher;
-    autoConstructOnAdd?: boolean;
-    /** Defaults to `"insertion"` (spec/07 §2, ADR-0161). */
-    destructOrder?: ChildOrder;
+  /**
+   * @deprecated `childrenFactory` is renamed `children`, the builder and
+   * `create()` name. 4.0.0 removes this signature (#1593).
+   */
+  constructor(opts: GroupVMInit & { childrenFactory: (() => Iterable<VM>) | null });
+  // eslint-disable-next-line @typescript-eslint/unified-signatures -- the old signature keeps its own @deprecated tag until 4.0.0 (#1593)
+  constructor(opts: GroupVMInit & {
+    /** Without `children`, the group constructs with no children. */
+    children?: (() => Iterable<VM>) | null;
+  });
+  constructor(opts: GroupVMInit & {
+    children?: (() => Iterable<VM>) | null;
     childrenFactory?: (() => Iterable<VM>) | null;
-    onConstruct?: (() => void) | null;
-    onDestruct?: (() => void) | null;
   }) {
     super(opts);
     this.#groupParent = new GroupParent(this);
     this.#autoConstructOnAdd = opts.autoConstructOnAdd ?? false;
     this.#destructOrder = requireChildOrder(opts.destructOrder ?? "insertion");
-    this.#childrenFactory = opts.childrenFactory ?? null;
+    this.#childrenFactory = opts.children ?? opts.childrenFactory ?? null;
   }
 
   get type(): ViewModelType {
@@ -133,102 +160,30 @@ export class GroupVM<VM extends ComponentVMBase>
 
   at(index: number): VM {
     const item = this._children[index];
-    if (item === undefined) throw new RangeError(`Index ${String(index)} out of range`);
+    if (item === undefined) throw indexOutOfRange(index);
     return item;
   }
 
   add(item: VM): void {
-    if ((item as unknown) == null) throw new Error("child must not be null");
-    this.#beginMembershipTransaction();
-    const idx = this._children.length;
-    let transfer: ParentTransfer | null = null;
-    let attached = false;
-    const originalStatus = item.status;
-    try {
-      transfer = beginParentTransfer(item, this.#groupParent);
-      this.#requireTransactionCanContinue();
-      this._children.push(item);
-      item._parent = this.#groupParent;
-      attached = true;
-      this._maybeAutoConstruct(item);
-      this.#requireTransactionCanContinue();
-    } catch (error) {
-      let compensationError: unknown;
-      if (attached) {
-        const index = this._children.indexOf(item);
-        if (index >= 0) this._children.splice(index, 1);
-        if (item._parent === this.#groupParent) item._parent = null;
-      }
-      compensationError = compensateAutoConstruct(item, originalStatus);
-      try { transfer?.rollback(); } finally { this.#endMembershipTransaction(false); }
-      if (compensationError !== undefined) {
-        throw new ContainerRollbackError(error, compensationError);
-      }
-      throw error;
-    }
-    const commitError = captureParentTransferCommit(transfer);
-    try {
-      this._emitCollectionChanged(
-        makeCollectionChangedEvent("add", { newItems: [item], newIndex: idx }),
-      );
-      if (commitError !== undefined) throw commitError;
-    } catch (error) {
-      this.#endMembershipTransaction(false);
-      throw error;
-    }
-    this.#endMembershipTransaction();
+    requireChild(item);
+    this.#membership.begin();
+    this.#attachAt(item, this._children.length);
   }
 
   insert(index: number, item: VM): void {
-    if ((item as unknown) == null) throw new Error("child must not be null");
-    this.#beginMembershipTransaction();
+    requireChild(item);
+    this.#membership.begin();
     // splice would silently normalize/clamp while the emitted newIndex
     // carried the raw argument (spec/21 §3.2); `length` appends.
     if (!Number.isInteger(index) || index < 0 || index > this._children.length) {
-      this.#endMembershipTransaction();
-      throw new RangeError(`Index ${String(index)} out of range`);
+      this.#membership.end();
+      throw indexOutOfRange(index);
     }
-    index = emittedIndex(index);
-    let transfer: ParentTransfer | null = null;
-    let attached = false;
-    const originalStatus = item.status;
-    try {
-      transfer = beginParentTransfer(item, this.#groupParent);
-      this.#requireTransactionCanContinue();
-      this._children.splice(index, 0, item);
-      item._parent = this.#groupParent;
-      attached = true;
-      this._maybeAutoConstruct(item);
-      this.#requireTransactionCanContinue();
-    } catch (error) {
-      let compensationError: unknown;
-      if (attached) {
-        const actual = this._children.indexOf(item);
-        if (actual >= 0) this._children.splice(actual, 1);
-        if (item._parent === this.#groupParent) item._parent = null;
-      }
-      compensationError = compensateAutoConstruct(item, originalStatus);
-      try { transfer?.rollback(); } finally { this.#endMembershipTransaction(false); }
-      if (compensationError !== undefined) {
-        throw new ContainerRollbackError(error, compensationError);
-      }
-      throw error;
-    }
-    const commitError = captureParentTransferCommit(transfer);
-    try {
-      this._emitCollectionChanged(
-        makeCollectionChangedEvent("add", { newItems: [item], newIndex: index }),
-      );
-      if (commitError !== undefined) throw commitError;
-    } catch (error) {
-      this.#endMembershipTransaction(false);
-      throw error;
-    }
-    this.#endMembershipTransaction();
+    this.#attachAt(item, emittedIndex(index));
   }
 
   remove(item: VM): boolean {
-    this.#requireChildAdmission();
+    this.#membership.requireAdmission();
     const idx = this._children.indexOf(item);
     if (idx < 0) return false;
     this.removeAt(idx);
@@ -236,98 +191,109 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   removeAt(index: number): void {
-    this.#requireChildAdmission();
+    this.#membership.begin();
     const item = Number.isInteger(index) ? this._children[index] : undefined;
-    if (item === undefined) throw new RangeError(`Index ${String(index)} out of range`);
+    if (item === undefined) {
+      this.#membership.end(false);
+      throw indexOutOfRange(index);
+    }
     index = emittedIndex(index);
     this._children.splice(index, 1);
+    this.#members.remove(item);
     if (item._parent === this.#groupParent) item._parent = null;
-    this._emitCollectionChanged(
-      makeCollectionChangedEvent("remove", { oldItems: [item], oldIndex: index }),
-    );
+    this.#membership.publishAndEnd(() => {
+      this._emitCollectionChanged(
+        makeCollectionChangedEvent("remove", { oldItems: [item], oldIndex: index }),
+      );
+    });
   }
 
   /** Replace the child at *index*. Emits a Remove followed by an Add (per spec). */
   setAt(index: number, value: VM): void {
-    if ((value as unknown) == null) throw new Error("child must not be null");
-    this.#beginMembershipTransaction();
+    requireChild(value);
+    this.#membership.begin();
     const old = Number.isInteger(index) ? this._children[index] : undefined;
     if (old === undefined) {
-      this.#endMembershipTransaction();
-      throw new RangeError(`Index ${String(index)} out of range`);
+      this.#membership.end();
+      throw indexOutOfRange(index);
     }
-    index = emittedIndex(index);
-    let transfer: ParentTransfer | null = null;
-    let attached = false;
-    const originalStatus = value.status;
-    try {
-      transfer = beginParentTransfer(value, this.#groupParent);
-      this.#requireTransactionCanContinue();
-      this._children[index] = value;
-      old._parent = null;
-      value._parent = this.#groupParent;
-      attached = true;
-      this._maybeAutoConstruct(value);
-      this.#requireTransactionCanContinue();
-    } catch (error) {
-      let compensationError: unknown;
-      if (attached) {
-        const actual = this._children.indexOf(value);
-        if (actual >= 0) this._children[actual] = old;
+    const slot = emittedIndex(index);
+    const commitError = attachChild(this.#membership, value, {
+      owner: this,
+      parent: this.#groupParent,
+      place: (child) => {
+        this._children[slot] = child;
+        this.#members.remove(old);
+        this.#members.add(child);
+        old._parent = null;
+        child._parent = this.#groupParent;
+      },
+      unplace: (child) => {
+        const actual = this._children.indexOf(child);
+        if (actual >= 0) {
+          this._children[actual] = old;
+          this.#members.remove(child);
+          this.#members.add(old);
+        }
         old._parent = this.#groupParent;
-        if (value._parent === this.#groupParent) value._parent = null;
-      }
-      compensationError = compensateAutoConstruct(value, originalStatus);
-      try { transfer?.rollback(); } finally { this.#endMembershipTransaction(false); }
-      if (compensationError !== undefined) {
-        throw new ContainerRollbackError(error, compensationError);
-      }
-      throw error;
-    }
-    const commitError = captureParentTransferCommit(transfer);
-    try {
+        if (child._parent === this.#groupParent) child._parent = null;
+      },
+      autoConstruct: (child) => this._maybeAutoConstruct(child),
+    });
+    this.#membership.publishAndEnd(() => {
       this._emitCollectionChanged(
-        makeCollectionChangedEvent("remove", { oldItems: [old], oldIndex: index }),
+        makeCollectionChangedEvent("remove", { oldItems: [old], oldIndex: slot }),
       );
       this._emitCollectionChanged(
-        makeCollectionChangedEvent("add", { newItems: [value], newIndex: index }),
+        makeCollectionChangedEvent("add", { newItems: [value], newIndex: slot }),
       );
-      if (commitError !== undefined) throw commitError;
-    } catch (error) {
-      this.#endMembershipTransaction(false);
-      throw error;
-    }
-    this.#endMembershipTransaction();
+    }, commitError);
   }
 
   clear(): void {
-    this.#requireChildAdmission();
+    this.#membership.begin();
+    const removedAny = this._children.length > 0;
     for (const child of this._children) {
       if (child._parent === this.#groupParent) child._parent = null;
     }
     this._children = [];
-    this._emitCollectionChanged(makeCollectionChangedEvent("reset"));
+    this.#members.clear();
+    this.#membership.publishAndEnd(() => {
+      if (removedAny) {
+        this._emitCollectionChanged(makeCollectionChangedEvent("reset"));
+      }
+    });
   }
 
   move(fromIndex: number, toIndex: number): void {
-    this.#requireChildAdmission();
-    fromIndex = this._validateMoveIndex(fromIndex);
-    toIndex = this._validateMoveIndex(toIndex);
-    if (fromIndex === toIndex) return;
+    this.#membership.begin();
+    try {
+      fromIndex = this._validateMoveIndex(fromIndex);
+      toIndex = this._validateMoveIndex(toIndex);
+    } catch (error) {
+      this.#membership.end(false);
+      throw error;
+    }
+    if (fromIndex === toIndex) {
+      this.#membership.end();
+      return;
+    }
     const item = this.at(fromIndex);
     this._children.splice(fromIndex, 1);
     this._children.splice(toIndex, 0, item);
-    this._emitCollectionChanged(
-      makeCollectionChangedEvent("move", {
-        newItems: [item],
-        newIndex: toIndex,
-        oldItems: [item],
-        oldIndex: fromIndex,
-      }),
-    );
+    this.#membership.publishAndEnd(() => {
+      this._emitCollectionChanged(
+        makeCollectionChangedEvent("move", {
+          newItems: [item],
+          newIndex: toIndex,
+          oldItems: [item],
+          oldIndex: fromIndex,
+        }),
+      );
+    });
   }
 
-  // ── Batch updates (spec v1.1) ─────────────────────────────────────────────
+  // ── Batch updates (spec/07-group-vm.md §5) ──
 
   batchUpdate(): BatchUpdateHandle {
     return this.#batch.enter(this);
@@ -346,46 +312,65 @@ export class GroupVM<VM extends ComponentVMBase>
     deliverCollectionChanged(
       this,
       this.#collectionChangedSubject,
-      () => this.#disposeRequested || this.#disposeDeferred,
+      () => this.#membership.disposePending,
       event,
     );
   }
 
   /** @internal */
   _containsIdentity(vm: ComponentVMBase): boolean {
-    const identity = vm._ownershipIdentity;
-    return this._children.some((child) => child._ownershipIdentity === identity);
+    return this.#members.has(vm);
   }
 
   /** @internal */
   _detachForTransfer(vm: ComponentVMBase): ParentTransfer {
-    this.#beginMembershipTransaction();
+    this.#membership.begin();
     const index = this._children.findIndex((child) => child === vm);
     if (index < 0) {
-      this.#endMembershipTransaction();
+      this.#membership.end();
       throw new Error("Recorded parent does not contain child identity");
     }
     const child = this._children[index] as VM;
     this._children.splice(index, 1);
+    this.#members.remove(child);
     return new ParentTransfer(
-        () => {
-          try {
-            this._emitCollectionChanged(
-              makeCollectionChangedEvent("remove", { oldItems: [child], oldIndex: index }),
-            );
-          } catch (error) {
-            this.#endMembershipTransaction(false);
-            throw error;
-          }
-          this.#endMembershipTransaction();
+      () => {
+        this.#membership.publishAndEnd(() => {
+          this._emitCollectionChanged(
+            makeCollectionChangedEvent("remove", { oldItems: [child], oldIndex: index }),
+          );
+        });
       },
       () => {
         try {
           this._children.splice(Math.min(index, this._children.length), 0, child);
+          this.#members.add(child);
           child._parent = this.#groupParent;
-        } finally { this.#endMembershipTransaction(false); }
+        } finally {
+          this.#membership.end(false);
+        }
       },
     );
+  }
+
+  /** Attaches `item` at `index` and publishes the add. The caller has begun the transaction. */
+  #attachAt(item: VM, index: number): void {
+    const commitError = attachChild(this.#membership, item, {
+      owner: this,
+      parent: this.#groupParent,
+      place: (child) => {
+        this._children.splice(index, 0, child);
+        this.#members.add(child);
+        child._parent = this.#groupParent;
+      },
+      unplace: (child) => this.#members.unplace(this._children, child, this.#groupParent),
+      autoConstruct: (child) => this._maybeAutoConstruct(child),
+    });
+    this.#membership.publishAndEnd(() => {
+      this._emitCollectionChanged(
+        makeCollectionChangedEvent("add", { newItems: [item], newIndex: index }),
+      );
+    }, commitError);
   }
 
   private _maybeAutoConstruct(child: VM): void {
@@ -395,7 +380,7 @@ export class GroupVM<VM extends ComponentVMBase>
   /** Rejects an index outside the children; returns it with -0 as +0 (#769). */
   private _validateMoveIndex(index: number): number {
     if (!Number.isInteger(index) || index < 0 || index >= this._children.length) {
-      throw new RangeError(`Move index ${String(index)} out of range`);
+      throw indexOutOfRange(index);
     }
     return emittedIndex(index);
   }
@@ -409,7 +394,7 @@ export class GroupVM<VM extends ComponentVMBase>
     // an error (spec/02 §2.4, ADR-0218 rule 5, ADR-0252). A dispose that only a
     // membership transaction defers does not supersede it; its population attach
     // is refused instead (ADR-0252 §2.4).
-    if (this.#disposeRequested || this.status === ConstructionStatus.Disposed) return;
+    if (this.#membership.disposeRequested || this.status === ConstructionStatus.Disposed) return;
     // Children whose construct population started are joined, not restarted.
     const joined = new Set<ComponentVMBase>();
     this.#populationJoined = joined;
@@ -427,7 +412,7 @@ export class GroupVM<VM extends ComponentVMBase>
       true,
       undefined,
       joined,
-      (child) => this._children.includes(child as VM),
+      (child) => this.#members.isMember(child),
     );
   }
 
@@ -439,12 +424,12 @@ export class GroupVM<VM extends ComponentVMBase>
   }
 
   override dispose(): void {
-    if (this.#disposeRequested || this.#disposeDeferred) return;
-    if (this.#membershipTransactionActive) {
-      this.#disposeDeferred = true;
+    if (this.#membership.disposePending) return;
+    if (this.#membership.active) {
+      this.#membership.deferDispose();
       return;
     }
-    this.#disposeRequested = true;
+    this.#membership.markDisposeRequested();
     // Dispose cascade (LIFE-013): depth-first dispose each child, in the
     // configured destruct order (ADR-0161), then self.
     disposeBestEffort([
@@ -457,46 +442,6 @@ export class GroupVM<VM extends ComponentVMBase>
   protected override _onDispose(): void {
     if (!this.#collectionChangedSubject.closed) {
       this.#collectionChangedSubject.complete();
-    }
-  }
-
-  #requireChildAdmission(): void {
-    if (this.#disposeRequested || this.#disposeDeferred) {
-      throw new Error("Cannot attach a child while the container is disposing");
-    }
-    if (this.#membershipTransactionActive) {
-      throw new Error("Container membership transaction is already in progress");
-    }
-  }
-
-  #beginMembershipTransaction(): void {
-    this.#requireChildAdmission();
-    this.#membershipTransactionActive = true;
-    // The transaction is a selection-input scope (ADR-0242). Its end closes it.
-    enterSelectionScope();
-  }
-
-  #requireTransactionCanContinue(): void {
-    if (this.#disposeRequested || this.#disposeDeferred) {
-      throw new Error("Cannot attach a child while the container is disposing");
-    }
-  }
-
-  #endMembershipTransaction(propagateDisposeFailure = true): void {
-    this.#membershipTransactionActive = false;
-    // Closes the scope after the membership change: a queued Select and
-    // Deselect notification runs with no membership change in progress (ADR-0242).
-    try {
-      leaveSelectionScope();
-    } finally {
-      if (this.#disposeDeferred) {
-        this.#disposeDeferred = false;
-        try {
-          this.dispose();
-        } catch (error) {
-          if (propagateDisposeFailure) throw error;
-        }
-      }
     }
   }
 
@@ -516,63 +461,22 @@ export class GroupVM<VM extends ComponentVMBase>
         "Factory population contains a duplicate child identity (duplicate canonical child identity)",
       );
     }
-    this.#beginMembershipTransaction();
+    this.#membership.begin();
     const start = this._children.length;
-    const transfers: ParentTransfer[] = [];
-    const originalStatuses: ConstructionStatus[] = [];
-    try {
-      this.#requireTransactionCanContinue();
-      for (const child of children) {
-        const transfer = beginParentTransfer(child, this.#groupParent);
-        transfers.push(transfer);
-        originalStatuses.push(child.status);
+    const commitError = attachPopulation(this.#membership, children, {
+      owner: this,
+      parent: this.#groupParent,
+      place: (child) => {
         this._children.push(child);
+        this.#members.add(child);
         child._parent = this.#groupParent;
-      }
-
-      // Make the entire factory snapshot visible before any child hook runs,
-      // matching composite population and the other flavors.
-      for (const child of children) {
-        if (
-          this.status === ConstructionStatus.Constructing &&
-          child.status !== ConstructionStatus.Constructed
-        ) {
-          child.construct();
-          this.#joinIfPending(child);
-        } else {
-          this._maybeAutoConstruct(child);
-        }
-      }
-      this.#requireTransactionCanContinue();
-    } catch (error) {
-      let compensationError: unknown;
-      while (this._children.length > start) {
-        const child = this._children.pop();
-        const originalStatus = originalStatuses[this._children.length - start];
-        // Detached first: a deferred compensation destructs only a child
-        // with no parent (ADR-0218 rule 7).
-        if (child?._parent === this.#groupParent) child._parent = null;
-        if (child !== undefined && originalStatus !== undefined) {
-          // Compensate every child; keep only the first failure.
-          const failure = compensateAutoConstruct(child, originalStatus);
-          compensationError ??= failure;
-        }
-      }
-      try {
-        for (const transfer of [...transfers].reverse()) transfer.rollback();
-      } finally { this.#endMembershipTransaction(false); }
-      if (compensationError !== undefined) {
-        throw new ContainerRollbackError(error, compensationError);
-      }
-      throw error;
-    }
-    let commitError: Error | undefined;
-    for (const transfer of transfers) {
-      const error = captureParentTransferCommit(transfer);
-      commitError ??= error;
-    }
+      },
+      unplace: (child) => this.#members.unplace(this._children, child, this.#groupParent),
+      autoConstruct: (child) => this._maybeAutoConstruct(child),
+      join: (child) => this.#joinIfPending(child),
+    });
     this.#populated = true;
-    try {
+    this.#membership.publishAndEnd(() => {
       children.forEach((child, offset) => {
         this._emitCollectionChanged(
           makeCollectionChangedEvent("add", {
@@ -581,16 +485,18 @@ export class GroupVM<VM extends ComponentVMBase>
           }),
         );
       });
-      if (commitError !== undefined) throw commitError;
-    } catch (error) {
-      this.#endMembershipTransaction(false);
-      throw error;
-    }
-    this.#endMembershipTransaction();
+    }, commitError);
   }
 
-  static builder<VM extends ComponentVMBase>(): GroupVMBuilder<VM> {
-    return new GroupVMBuilder<VM>();
+  /**
+   * Starts an empty builder. A `children` argument sets the factory, as
+   * `.children()` does, so `VM` is inferred from it (ADR-0328).
+   */
+  static builder<VM extends ComponentVMBase>(
+    children?: () => Iterable<VM>,
+  ): GroupVMBuilder<VM> {
+    const b = new GroupVMBuilder<VM>();
+    return arguments.length === 0 ? b : b.children(children as () => Iterable<VM>);
   }
 
   /**
@@ -620,7 +526,7 @@ export class GroupVM<VM extends ComponentVMBase>
 
 /**
  * Options for the additive {@link GroupVM.create} construction form
- * (ADR-0055 / VMX-020). A one-call alternative to the fluent
+ * (ADR-0055; spec/10-builders.md §7). A one-call alternative to the fluent
  * {@link GroupVMBuilder}.
  */
 export interface GroupVMOptions<VM extends ComponentVMBase> {
@@ -648,66 +554,67 @@ export interface GroupVMOptions<VM extends ComponentVMBase> {
 // Builder
 // ---------------------------------------------------------------------------
 
+interface GroupVMBuilderState<VM extends ComponentVMBase> {
+  name: string | null;
+  hint: string;
+  hub: IMessageHub | null;
+  dispatcher: IDispatcher | null;
+  autoConstructOnAdd: boolean;
+  destructOrder: ChildOrder;
+  childrenFactory: (() => Iterable<VM>) | null;
+  onConstruct: (() => void) | null;
+  onDestruct: (() => void) | null;
+}
+
+function groupVMBuilderDefaults<VM extends ComponentVMBase>(): GroupVMBuilderState<VM> {
+  return {
+    name: null,
+    hint: "",
+    hub: null,
+    dispatcher: null,
+    autoConstructOnAdd: false,
+    destructOrder: "insertion",
+    childrenFactory: null,
+    onConstruct: null,
+    onDestruct: null,
+  };
+}
+
 export class GroupVMBuilder<VM extends ComponentVMBase> {
-  #name: string | null = null;
-  #hint = "";
-  #hub: IMessageHub | null = null;
-  #dispatcher: IDispatcher | null = null;
-  #autoConstructOnAdd = false;
-  #destructOrder: ChildOrder = "insertion";
-  #childrenFactory: (() => Iterable<VM>) | null = null;
-  #onConstruct: (() => void) | null = null;
-  #onDestruct: (() => void) | null = null;
+  #state: Readonly<GroupVMBuilderState<VM>>;
 
   constructor(from?: GroupVMBuilder<VM>) {
-    if (from) {
-      this.#name = from.#name;
-      this.#hint = from.#hint;
-      this.#hub = from.#hub;
-      this.#dispatcher = from.#dispatcher;
-      this.#autoConstructOnAdd = from.#autoConstructOnAdd;
-      this.#destructOrder = from.#destructOrder;
-      this.#childrenFactory = from.#childrenFactory;
-      this.#onConstruct = from.#onConstruct;
-      this.#onDestruct = from.#onDestruct;
-    }
+    this.#state = from ? from.#state : groupVMBuilderDefaults<VM>();
+  }
+
+  #with(patch: Partial<GroupVMBuilderState<VM>>): GroupVMBuilder<VM> {
+    const b = new GroupVMBuilder<VM>();
+    b.#state = patchState(this.#state, patch);
+    return b;
   }
 
   name(value: string): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#name = value;
-    return b;
+    return this.#with({ name: value });
   }
 
   hint(value: string): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#hint = value;
-    return b;
+    return this.#with({ hint: value });
   }
 
   services(hub: IMessageHub, dispatcher: IDispatcher): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#hub = hub;
-    b.#dispatcher = dispatcher;
-    return b;
+    return this.#with({ hub, dispatcher });
   }
 
   [optionHub](hub: IMessageHub): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#hub = hub;
-    return b;
+    return this.#with({ hub });
   }
 
   [optionDispatcher](dispatcher: IDispatcher): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#dispatcher = dispatcher;
-    return b;
+    return this.#with({ dispatcher });
   }
 
   autoConstructOnAdd(value: boolean): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#autoConstructOnAdd = value;
-    return b;
+    return this.#with({ autoConstructOnAdd: value });
   }
 
   /**
@@ -717,45 +624,38 @@ export class GroupVMBuilder<VM extends ComponentVMBase> {
    * unchanged, and every child is still disposed before the group (LIFE-013).
    */
   destructOrder(order: ChildOrder): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#destructOrder = requireChildOrder(order);
-    return b;
+    return this.#with({ destructOrder: requireChildOrder(order) });
   }
 
   children(factory: () => Iterable<VM>): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#childrenFactory = factory;
-    return b;
+    return this.#with({ childrenFactory: factory });
   }
 
   onConstruct(cb: () => void): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#onConstruct = cb;
-    return b;
+    return this.#with({ onConstruct: cb });
   }
 
   onDestruct(cb: () => void): GroupVMBuilder<VM> {
-    const b = new GroupVMBuilder<VM>(this);
-    b.#onDestruct = cb;
-    return b;
+    return this.#with({ onDestruct: cb });
   }
 
   build(): GroupVM<VM> {
-    if (isUnset(this.#name)) throw new BuilderValidationError("name");
-    if (isUnset(this.#hub) || isUnset(this.#dispatcher))
+    const s = this.#state;
+    if (isUnset(s.name)) throw new BuilderValidationError("name");
+    if (isUnset(s.hub) || isUnset(s.dispatcher))
       throw new BuilderValidationError("services");
-    if (isUnset(this.#childrenFactory))
+    if (isUnset(s.childrenFactory))
       throw new BuilderValidationError("children");
     return new GroupVM<VM>({
-      name: this.#name,
-      hint: this.#hint,
-      hub: this.#hub,
-      dispatcher: this.#dispatcher,
-      autoConstructOnAdd: this.#autoConstructOnAdd,
-      destructOrder: this.#destructOrder,
-      childrenFactory: this.#childrenFactory,
-      onConstruct: this.#onConstruct,
-      onDestruct: this.#onDestruct,
+      name: s.name,
+      hint: s.hint,
+      hub: s.hub,
+      dispatcher: s.dispatcher,
+      autoConstructOnAdd: s.autoConstructOnAdd,
+      destructOrder: s.destructOrder,
+      children: s.childrenFactory,
+      onConstruct: s.onConstruct,
+      onDestruct: s.onDestruct,
     });
   }
 }

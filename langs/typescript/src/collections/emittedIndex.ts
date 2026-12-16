@@ -6,3 +6,8 @@
 export function emittedIndex(index: number): number {
   return index === 0 ? 0 : index;
 }
+
+/** The index refusal of every VMx collection and container (internal). */
+export function indexOutOfRange(index: number): RangeError {
+  return new RangeError(`Index ${String(index)} out of range`);
+}

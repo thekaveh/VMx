@@ -6,24 +6,32 @@ from collections.abc import Awaitable, Callable, Sequence
 from typing import Generic, TypeVar
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import FanOutSubject
 from vmx.collections.collection_changed import CollectionChangedEvent
 from vmx.commands.async_relay_command import AsyncRelayCommand
+from vmx.components._container_helpers import compensate_auto_construct
 from vmx.components.base import _ComponentVMBase
+from vmx.lifecycle.status import ConstructionStatus
 
 TVM = TypeVar("TVM")
 TToken = TypeVar("TToken")
 
 FetchNext = Callable[[TToken | None], Awaitable[tuple[Sequence[TVM], TToken | None]]]
 PagesEqual = Callable[[Sequence[TVM], Sequence[TVM]], bool]
+CleanupItem = Callable[[TVM], None]
 
 
 class TokenPagedComposition(Generic[TVM, TToken]):
-    """Accumulates pages fetched by an opaque forward-only token."""
+    """Accumulates pages fetched by an opaque forward-only token.
+
+    The caller owns the items: the composition never disposes an item (spec 21 §6.2,
+    ADR-0273). With `cleanup_item`, the composition hands each item it releases to the
+    callback, once (ADR-0301).
+    """
 
     def __init__(
         self,
@@ -31,9 +39,11 @@ class TokenPagedComposition(Generic[TVM, TToken]):
         *,
         auto_construct_on_add: bool = False,
         pages_equal: PagesEqual[TVM] | None = None,
+        cleanup_item: CleanupItem[TVM] | None = None,
     ) -> None:
         self._fetch_next = fetch_next
         self._auto_construct_on_add = auto_construct_on_add
+        self._cleanup_item = cleanup_item
         self._pages_equal = pages_equal or (lambda left, right: list(left) == list(right))
         self._items: list[TVM] = []
         self._current_token: TToken | None = None
@@ -80,11 +90,11 @@ class TokenPagedComposition(Generic[TVM, TToken]):
 
     @property
     def on_collection_changed(self) -> rx.Observable[CollectionChangedEvent]:
-        return self._collection_changed.pipe(ops.as_observable())
+        return completes_after_dispose(self._collection_changed)
 
     @property
     def on_property_changed(self) -> rx.Observable[str]:
-        return self._property_changed.pipe(ops.as_observable())
+        return completes_after_dispose(self._property_changed)
 
     async def _load_more(self) -> None:
         # A refresh or another load can commit a terminal token after this
@@ -95,16 +105,28 @@ class TokenPagedComposition(Generic[TVM, TToken]):
         self._operation_generation += 1
         generation = self._operation_generation
         page, next_token = await self._fetch_next(self._current_token)
-        if self._disposed or generation != self._operation_generation:
-            return
         additions = list(page)
-        self._construct_if_needed(additions, generation)
-        if self._disposed or generation != self._operation_generation:
-            return
-        self._items.extend(additions)
-        self._current_token = next_token
-        self._loaded_once = True
-        self._notify_reset()
+        committed = False
+        try:
+            if self._disposed or generation != self._operation_generation:
+                return
+            self._construct_if_needed(additions, generation)
+            if self._disposed or generation != self._operation_generation:
+                return
+            committed = True
+            self._items.extend(additions)
+            self._current_token = next_token
+            self._loaded_once = True
+            # A page with no items mutates nothing, so it publishes no Reset; the
+            # property notifications and the command signal still follow (spec/21 §6.2, ADR-0287).
+            if additions:
+                self._notify_reset()
+            else:
+                self._notify_properties()
+        finally:
+            # A fetched page that this operation did not commit is released (ADR-0301).
+            if not committed:
+                self._cleanup(additions)
 
     async def _refresh(self) -> None:
         if self._disposed:
@@ -112,42 +134,76 @@ class TokenPagedComposition(Generic[TVM, TToken]):
         self._operation_generation += 1
         generation = self._operation_generation
         page, next_token = await self._fetch_next(None)
-        if self._disposed or generation != self._operation_generation:
-            return
         fresh = list(page)
-        head = self._items[: len(fresh)]
-        head_matches = self._pages_equal(fresh, head) and len(head) == len(fresh)
-        # items and current_token must describe one loaded prefix (spec 21 §6.2,
-        # ADR-0136). A matching page as long as the accumulator refreshes its
-        # continuation; a shorter matching non-terminal page keeps the prior one,
-        # because its token addresses items the accumulator already holds.
-        same_length = len(fresh) == len(self._items)
-        retain = head_matches and (same_length or (len(fresh) > 0 and next_token is not None))
-        if not retain:
-            self._construct_if_needed(fresh, generation)
-        if self._disposed or generation != self._operation_generation:
-            return
-        if not retain:
-            self._items = fresh
-        if not retain or same_length:
-            self._current_token = next_token
-        self._loaded_once = True
-        if retain:
-            self._notify_properties()
-        else:
-            self._notify_reset()
+        # The items this operation releases: the fetched page, unless the refresh commits
+        # it, in which case the displaced accumulator (ADR-0301).
+        released: list[TVM] = fresh
+        try:
+            if self._disposed or generation != self._operation_generation:
+                return
+            head = self._items[: len(fresh)]
+            head_matches = self._pages_equal(fresh, head) and len(head) == len(fresh)
+            # items and current_token must describe one loaded prefix (spec 21 §6.2,
+            # ADR-0136). A matching page as long as the accumulator refreshes its
+            # continuation; a shorter matching non-terminal page keeps the prior one,
+            # because its token addresses items the accumulator already holds.
+            same_length = len(fresh) == len(self._items)
+            retain = head_matches and (same_length or (len(fresh) > 0 and next_token is not None))
+            if not retain:
+                self._construct_if_needed(fresh, generation)
+            if self._disposed or generation != self._operation_generation:
+                return
+            if not retain:
+                released = list(self._items)
+                self._items = fresh
+            if not retain or same_length:
+                self._current_token = next_token
+            self._loaded_once = True
+            if retain:
+                self._notify_properties()
+            else:
+                self._notify_reset()
+        finally:
+            self._cleanup(released)
 
     def _construct_if_needed(self, items: Sequence[TVM], generation: int) -> None:
         if not self._auto_construct_on_add:
             return
+        constructed: list[tuple[_ComponentVMBase, ConstructionStatus]] = []
+        try:
+            for item in items:
+                # A hook (pages_equal or an item's construct) may dispose this
+                # composition or start a newer operation; stale work stops before
+                # it constructs anything else (spec/21 §6).
+                if self._disposed or generation != self._operation_generation:
+                    return
+                if isinstance(item, _ComponentVMBase) and not item.is_constructed:
+                    original_status = item.status
+                    item.construct()
+                    constructed.append((item, original_status))
+        except BaseException as original_error:
+            # Destruct what this operation constructed, last first, back to
+            # Destructed (spec/21 §6.2, ADR-0261). The first compensation failure
+            # is the rollback failure, which keeps the original failure (ADR-0123).
+            compensation_error: BaseException | None = None
+            for child, original_status in reversed(constructed):
+                error = compensate_auto_construct(child, original_status)
+                if compensation_error is None:
+                    compensation_error = error
+            if compensation_error is not None:
+                raise compensation_error from original_error
+            raise
+
+    # Best-effort and isolated, as CleanupValue (spec 23 §9): a failing callback skips
+    # no later item and changes no outcome (spec 21 §6.2, ADR-0301 rule 5).
+    def _cleanup(self, items: Sequence[TVM]) -> None:
+        if self._cleanup_item is None:
+            return
         for item in items:
-            # A hook (pages_equal or an item's construct) may dispose this
-            # composition or start a newer operation; stale work stops before
-            # it constructs anything else (spec/21 §6).
-            if self._disposed or generation != self._operation_generation:
-                return
-            if isinstance(item, _ComponentVMBase) and not item.is_constructed:
-                item.construct()
+            try:
+                self._cleanup_item(item)
+            except BaseException:
+                pass
 
     # Each step runs even when an earlier subscriber raises, so a failing subscriber
     # skips no later step (spec/21 §6.2, ADR-0239, ADR-0220 rule 1). The first
@@ -181,13 +237,18 @@ class TokenPagedComposition(Generic[TVM, TToken]):
         if self._disposed:
             return
         self._disposed = True
-        _run_disposal_steps(
-            self._load_more_command.dispose,
-            self._refresh_command.dispose,
-            self._collection_changed.on_completed,
-            self._collection_changed.dispose,
-            self._property_changed.on_completed,
-            self._property_changed.dispose,
-            self._command_changed.on_completed,
-            self._command_changed.dispose,
-        )
+        # Taken once, here: a repeated dispose returned above, so each held item is released once.
+        held = list(self._items)
+        try:
+            _run_disposal_steps(
+                self._load_more_command.dispose,
+                self._refresh_command.dispose,
+                self._collection_changed.on_completed,
+                self._collection_changed.dispose,
+                self._property_changed.on_completed,
+                self._property_changed.dispose,
+                self._command_changed.on_completed,
+                self._command_changed.dispose,
+            )
+        finally:
+            self._cleanup(held)

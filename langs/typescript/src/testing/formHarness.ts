@@ -1,5 +1,5 @@
 import { Subscription } from "rxjs";
-import { FormVM, type FormVMOptions } from "../forms/formVm.js";
+import { FormVM, type FormVMOptions } from "../forms/formVM.js";
 import { PropertyChangeRecorder } from "./recorders.js";
 import { RecordingMessageHub } from "./recordingMessageHub.js";
 

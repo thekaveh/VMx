@@ -17,24 +17,7 @@ import {
   type IDispatcher,
   type IMessageHub,
 } from "../../src/index.js";
-
-/** A background scheduler that runs queued work only when asked. */
-class DeferredScheduler {
-  #work: Array<() => void> = [];
-
-  schedule(work: () => void): { unsubscribe(): void } {
-    this.#work.push(work);
-    return { unsubscribe() {} };
-  }
-
-  runAll(): void {
-    while (this.#work.length > 0) {
-      const batch = this.#work;
-      this.#work = [];
-      for (const work of batch) work();
-    }
-  }
-}
+import { DeferredScheduler } from "../support/helpers.js";
 
 function setup() {
   const bg = new DeferredScheduler();

@@ -1,24 +1,21 @@
 import { describe, it, expect } from "vitest";
 import {
   MessageHub,
-  RxDispatcher,
   ComponentVMOf,
   PropertyChangedMessage,
 } from "../../src/index.js";
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
 interface TestModel {
   id: number;
   name: string;
 }
 
-function makeHub() { return new MessageHub(); }
-function makeDisp() { return RxDispatcher.immediate(); }
-
 function makeModeled(hub: MessageHub, model: TestModel) {
   return ComponentVMOf.builder<TestModel>()
     .name("vm1")
     .model(model)
-    .services(hub, makeDisp())
+    .services(hub, makeDispatcher())
     .build();
 }
 

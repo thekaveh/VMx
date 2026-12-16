@@ -28,11 +28,11 @@ third-party reactive runtime.
 
 ## 3.6.2. Wire Up `MessageHub` And A `Dispatcher`
 
-Every viewmodel needs two services: a hub that carries messages between
-viewmodels and a dispatcher that routes scheduled work. `NullDispatcher` runs
-foreground and background work inline on the calling thread — the right choice
-for tests and synchronous programs. It is `Copy`, so it can be handed to several
-viewmodels without cloning.
+The viewmodels in this tutorial need two services: a hub that carries messages
+between viewmodels and a dispatcher that routes scheduled work. `NullDispatcher`
+runs foreground and background work inline on the calling thread — the right
+choice for tests and synchronous programs. It is `Copy`, so it can be handed to
+several viewmodels without cloning.
 
 `DefaultDispatcher` owns dedicated serial foreground and background workers.
 `ManualDispatcher` provides separate foreground and background queues for
@@ -63,11 +63,27 @@ fn main() {
 }
 ```
 
-Enable the paired-channel lifecycle path with
+Enable background lifecycle work with
 `ComponentVm::builder().background(true)` (or the read-only component builder).
 Terminal state and publication are committed on foreground. Subscribe to the
 hot `background_errors()` stream for hook failures after the fire-and-forget
 call returns; the stream completes on disposal.
+
+Subscribe to the hub to observe its messages. The handler runs for every
+message, so match only the variants you need:
+
+```rust
+use vmx::{Message, MessageHub};
+
+fn main() {
+    let hub = MessageHub::new();
+    let _subscription = hub.subscribe(|message| {
+        if let Message::PropertyChanged(change) = message {
+            println!("property changed: {}", change.property_name);
+        }
+    });
+}
+```
 
 ## 3.6.3. Build A `ComponentVm<Model>`
 
@@ -119,7 +135,7 @@ zero or more trigger hubs that announce when eligibility may have changed. Use
 ```rust
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use vmx::{Command, RelayCommand};
+use vmx::RelayCommand;
 
 fn main() {
     let is_dirty = Arc::new(AtomicBool::new(false));
@@ -168,6 +184,42 @@ fn main() {
         VmxError::InvalidArgument("server rejected the change".into())
     );
     save.dispose();
+}
+```
+
+Pass a trigger hub to the builder to re-evaluate `can_execute` when that hub
+announces a change:
+
+```rust
+use vmx::{MessageHub, RelayCommand};
+
+fn main() {
+    let hub = MessageHub::new();
+    let save = RelayCommand::builder()
+        .action(|| println!("Saving..."))
+        .trigger(hub.clone())
+        .build();
+
+    assert!(save.can_execute());
+}
+```
+
+Use `trigger_when` to re-evaluate `can_execute` only for messages that a filter
+admits:
+
+```rust
+use vmx::{Message, MessageHub, RelayCommand};
+
+fn main() {
+    let hub = MessageHub::new();
+    let save = RelayCommand::builder()
+        .action(|| println!("Saving..."))
+        .trigger_when(hub.clone(), |m| {
+            matches!(m, Message::PropertyChanged(c) if c.property_name == "title")
+        })
+        .build();
+
+    assert!(save.can_execute());
 }
 ```
 
@@ -223,10 +275,9 @@ the full contract.
 
 ## 3.6.6. Lifecycle And Cleanup
 
-Every viewmodel has five lifecycle states. Four of them form a reversible
-cycle, `Destructed -> Constructing -> Constructed -> Destructing -> Destructed`.
-The fifth state, `Disposed`, is terminal. The mutating transitions return
-`VmxResult<()>`. An illegal transition, such as constructing a disposed
+The viewmodels in this tutorial have five lifecycle states. Four of them form a
+reversible cycle, `Destructed -> Constructing -> Constructed -> Destructing -> Destructed`. The fifth state, `Disposed`, is terminal. The mutating transitions
+return `VmxResult<()>`. An illegal transition, such as constructing a disposed
 viewmodel, returns an `Err` and does not panic.
 
 ```rust
@@ -253,19 +304,40 @@ Selecting a non-child returns `Err(VmxError::NonChild)` rather than trapping, so
 callers can branch on the result. Builders return `Err` from `build()` when a
 required field is missing.
 
+Register each long-lived resource with `own(...)` on the view-model's `ComponentVm` where
+the view-model creates it. `dispose()` then releases each one once, after the view-model's
+own disposal, in reverse registration order:
+
+```rust
+use vmx::ComponentVm;
+
+fn main() {
+    let user = ComponentVm::new("user");
+    let filtered = ComponentVm::new("filtered");
+    user.own(move || {
+        let _ = filtered.dispose();
+    });
+}
+```
+
+The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
+
 > See [Lifecycle & Messaging](../architecture/lifecycle-messaging.md) for the
 > transition table, the error of a refused operation, and the callback
 > ordering.
 
 ## 3.6.7. Where To Go Next
 
-| Resource             | Documentation page                                                       |
-| -------------------- | ------------------------------------------------------------------------ |
-| Specification status | [Specification & Conformance](../specification-conformance.md)           |
-| Lifecycle contract   | [Lifecycle & Messaging](../architecture/lifecycle-messaging.md)          |
-| Commands             | [Command Families](../primitives/command-families.md)                    |
-| Component contract   | [Component Family](../primitives/viewmodel-families/component-family.md) |
-| Composite contract   | [Composite Family](../primitives/viewmodel-families/composite-family.md) |
-| Architecture         | [Architecture Map](../architecture/index.md)                             |
-| Rust status          | [Rust Flavor](../flavors/rust.md)                                        |
-| Rust examples        | [Rust TUI Notes Showcase](../examples/rust-tui-notes-showcase.md)        |
+| Resource             | Documentation page                                                                             |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
+| Specification status | [Specification & Conformance](../specification-conformance.md)                                 |
+| Lifecycle contract   | [Lifecycle & Messaging](../architecture/lifecycle-messaging.md)                                |
+| Messages & threading | [Services, Messages & Dispatching](../primitives/services-messages-dispatching.md)             |
+| Commands             | [Command Families](../primitives/command-families.md)                                          |
+| Component contract   | [Component Family](../primitives/viewmodel-families/component-family.md)                       |
+| Composite contract   | [Composite Family](../primitives/viewmodel-families/composite-family.md)                       |
+| Type choice          | [Choosing A Type](../primitives/viewmodel-families/choosing-a-type.md)                         |
+| Builders & tree      | [Builders, Collections & Tree Utilities](../primitives/builders-collections-tree-utilities.md) |
+| Architecture         | [Architecture Map](../architecture/index.md)                                                   |
+| Rust status          | [Rust Flavor](../flavors/rust.md)                                                              |
+| Rust examples        | [Rust TUI Notes Showcase](../examples/rust-tui-notes-showcase.md)                              |

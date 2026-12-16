@@ -58,6 +58,8 @@ before any flavor releases a stable version.
 - `HISTORY.md` — the changes of each spec release.
 
 - `fixtures/` — machine-checkable test inputs (JSON, 4 files).
+  `lifecycle-transitions.json` is also normative runtime data, so a change to
+  it needs an ADR.
 
 - `ADRs/` — Architecture Decision Records; see
   [`ADRs/README.md`](ADRs/README.md) for the registry index.
@@ -75,8 +77,8 @@ before any flavor releases a stable version.
   referenced scenario contract is normative, but the surrounding proposal
   prose is not (ADR-0051). The ThemeVM scenario contract
   (`proposals/2026-06-02-theme-vm-scenario.md`, ADR-0036 §2.C) is such a case.
-  Its `THEME-001..THEME-005` IDs are normative for any flavor or example app
-  that implements the contract (`12-conformance.md` §29).
+  Its `THEME-NNN` IDs are normative for any flavor or example app that
+  implements the contract (`12-conformance.md` §29).
 
 ## 2. Versioning
 

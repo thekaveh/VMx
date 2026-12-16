@@ -1,7 +1,6 @@
 import {
   AsyncRelayCommand,
   ComponentVMBase,
-  SearchableState,
   TokenPagedComposition,
   ViewModelType,
   type IDispatcher,
@@ -23,13 +22,12 @@ interface SearchCursor {
 export class GlobalSearchVM extends ComponentVMBase {
   readonly #repo: INoteRepository;
   readonly #pageSize: number;
-  readonly #search: SearchableState<string>;
+  /** The term that the first page of a search fetches. */
+  #searchTerm = "";
   readonly #paged: TokenPagedComposition<NoteVM, SearchCursor>;
   readonly #loadMoreCommand: AsyncRelayCommand;
-  readonly #ownedResults = new Set<NoteVM>();
   /** The search term that fetched each result. */
   readonly #resultTerms = new WeakMap<NoteVM, string>();
-  #ownedResultsDisposed = false;
   /** A search asked for while a refresh was in flight; see `search()`. */
   #searchPending = false;
 
@@ -40,7 +38,6 @@ export class GlobalSearchVM extends ComponentVMBase {
     dispatcher: IDispatcher;
     repository: INoteRepository;
     pageSize: number;
-    searchDebounceMs: number;
   }) {
     super({
       name: opts.name,
@@ -50,12 +47,6 @@ export class GlobalSearchVM extends ComponentVMBase {
     });
     this.#repo = opts.repository;
     this.#pageSize = opts.pageSize;
-    this.#search = new SearchableState<string>({
-      items: () => ["global-search"],
-      predicate: () => true,
-      debounceMs: opts.searchDebounceMs,
-      scheduler: opts.dispatcher.foreground,
-    });
     this.#paged = new TokenPagedComposition<NoteVM, SearchCursor>(
       async (cursor) => {
         // The first page uses the current term. A later page uses the term in
@@ -63,21 +54,27 @@ export class GlobalSearchVM extends ComponentVMBase {
         const term = cursor?.term ?? this.searchTerm;
         const page = await this.#repo.searchNotes(term, cursor?.offset ?? null, this.#pageSize);
         return {
-          items: page.items.map((model) =>
-            this.#ownResult(
-              NoteVM.builder()
-                .name(`global-${model.id}`)
-                .services(this._hub, this._dispatcher)
-                .model(model)
-                .build(),
-              term,
-            ),
-          ),
+          items: page.items.map((model) => {
+            const result = new NoteVM({
+              name: `global-${model.id}`,
+              model: model,
+              hub: this._hub,
+              dispatcher: this._dispatcher,
+            });
+            this.#resultTerms.set(result, term);
+            return result;
+          }),
           nextToken: page.nextToken === null ? null : { term, offset: page.nextToken },
         };
       },
       {
         autoConstructOnAdd: true,
+        // The pager releases each result it drops or holds at disposal. The
+        // result is no longer tracked by term, then disposed.
+        cleanupItem: (result) => {
+          this.#resultTerms.delete(result);
+          result.dispose();
+        },
         // Pages for different terms are never equal, so a refresh for a new
         // term replaces the loaded pages and their cursor.
         pagesEqual: (left, right) =>
@@ -102,6 +99,8 @@ export class GlobalSearchVM extends ComponentVMBase {
       .triggers(this.#paged.refreshCommand.canExecuteChanged)
       .task(() => this.#paged.loadMoreCommand.executeAsync())
       .build();
+    this.own(this.#loadMoreCommand);
+    this.own(this.#paged);
     // Re-run a search that arrived while the previous refresh was busy, once
     // the command goes idle (it announces that through canExecuteChanged).
     this.#paged.refreshCommand.canExecuteChanged.subscribe(() => {
@@ -126,17 +125,17 @@ export class GlobalSearchVM extends ComponentVMBase {
   }
 
   get searchTerm(): string {
-    return this.#search.searchTerm;
+    return this.#searchTerm;
   }
 
   set searchTerm(value: string) {
-    if (this.#search.searchTerm === value) return;
-    this.#search.searchTerm = value;
+    if (this.#searchTerm === value) return;
+    this.#searchTerm = value;
     this._notifyPropertyChanged("searchTerm");
   }
 
   canSearch(): boolean {
-    return this.#search.canSearch();
+    return true;
   }
 
   /**
@@ -146,7 +145,6 @@ export class GlobalSearchVM extends ComponentVMBase {
    * the latest term always wins, however fast the user types.
    */
   search(): void {
-    this.#search.search();
     this.#searchPending = true;
     this.#runPendingSearch();
   }
@@ -173,26 +171,6 @@ export class GlobalSearchVM extends ComponentVMBase {
     return this.#loadMoreCommand;
   }
 
-  #ownResult(result: NoteVM, term: string): NoteVM {
-    if (this.#ownedResultsDisposed) {
-      result.dispose();
-    } else {
-      this.#ownedResults.add(result);
-      this.#resultTerms.set(result, term);
-    }
-    return result;
-  }
-
-  protected override _onDispose(): void {
-    this.#ownedResultsDisposed = true;
-    for (const result of this.#ownedResults) result.dispose();
-    this.#ownedResults.clear();
-    this.#search.dispose();
-    this.#loadMoreCommand.dispose();
-    this.#paged.dispose();
-    super._onDispose();
-  }
-
   static builder(): GlobalSearchVMBuilder {
     return new GlobalSearchVMBuilder();
   }
@@ -205,7 +183,6 @@ export class GlobalSearchVMBuilder {
   #dispatcher: IDispatcher | null = null;
   #repo: INoteRepository | typeof SENTINEL = SENTINEL;
   #pageSize = 5;
-  #searchDebounceMs = 150;
 
   constructor(from?: GlobalSearchVMBuilder) {
     if (from) {
@@ -215,7 +192,6 @@ export class GlobalSearchVMBuilder {
       this.#dispatcher = from.#dispatcher;
       this.#repo = from.#repo;
       this.#pageSize = from.#pageSize;
-      this.#searchDebounceMs = from.#searchDebounceMs;
     }
   }
 
@@ -250,12 +226,6 @@ export class GlobalSearchVMBuilder {
     return b;
   }
 
-  searchDebounceMs(value: number): GlobalSearchVMBuilder {
-    const b = new GlobalSearchVMBuilder(this);
-    b.#searchDebounceMs = value;
-    return b;
-  }
-
   build(): GlobalSearchVM {
     if (this.#name === null) throw new Error("Missing required field: name");
     if (this.#hub === null) throw new Error("Missing required field: hub");
@@ -268,7 +238,6 @@ export class GlobalSearchVMBuilder {
       dispatcher: this.#dispatcher,
       repository: this.#repo,
       pageSize: this.#pageSize,
-      searchDebounceMs: this.#searchDebounceMs,
     });
   }
 }

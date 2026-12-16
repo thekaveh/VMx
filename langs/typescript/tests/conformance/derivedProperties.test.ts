@@ -1,14 +1,15 @@
-// Conformance tests: DPROP-001..013 — derived properties.
+// Conformance tests: DPROP-001..014 — derived properties.
 // See spec/15-derived-properties.md, ADR-0011 and ADR-0191.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-import { BehaviorSubject, config } from "rxjs";
+import { BehaviorSubject, Subject } from "rxjs";
 import { describe, expect, it } from "vitest";
 
 import { fromSources } from "../../src/properties/index.js";
+import { withUnhandledErrors } from "../support/helpers.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = join(__dirname, "..", "..", "src", "fixtures");
@@ -136,6 +137,26 @@ describe("DPROP-009", () => {
   });
 });
 
+describe("DPROP-014", () => {
+  it("value raises until every source emits, and the first value is silent", () => {
+    const s1 = new Subject<number>();
+    const s2 = new Subject<number>();
+    const dp = fromSources<number>(
+      [s1, s2],
+      (...vs) => (vs[0] as number) + (vs[1] as number),
+    );
+    const observed: number[] = [];
+    const sub = dp.valueChanged.subscribe((v) => observed.push(v));
+    s1.next(1);
+    expect(() => dp.value).toThrow(Error);
+    s2.next(2);
+    expect(dp.value).toBe(3);
+    expect(observed).toEqual([]);
+    sub.unsubscribe();
+    dp.dispose();
+  });
+});
+
 describe("DPROP-010", () => {
   it("valueChanged does not emit when transform output unchanged", () => {
     const s1 = new BehaviorSubject<number>(5);
@@ -229,20 +250,6 @@ describe("DPROP-012", () => {
     }
   });
 });
-
-/** Runs `act` with rxjs unhandled-error reports recorded, then drains them. */
-async function withUnhandledErrors(act: () => void): Promise<unknown[]> {
-  const unhandled: unknown[] = [];
-  const previous = config.onUnhandledError;
-  config.onUnhandledError = (error) => unhandled.push(error);
-  try {
-    act();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  } finally {
-    config.onUnhandledError = previous;
-  }
-  return unhandled;
-}
 
 describe("DPROP-013", () => {
   it("a failing valueChanged subscriber stops neither the property nor the other subscribers (one source)", async () => {

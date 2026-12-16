@@ -108,7 +108,7 @@ interface ForegroundTracking {
 /** One lifecycle phase: the transient status it publishes, its rollback status and its hook. */
 interface PhaseSpec {
   readonly transient: ConstructionStatus;
-  /** The status a failed phase returns to: the prior settled status (VMX-007). */
+  /** The status a failed phase returns to: the prior settled status (spec/02-lifecycle.md §2.5). */
   readonly rollback: ConstructionStatus;
   readonly hook: () => void;
 }
@@ -182,11 +182,12 @@ export abstract class ComponentVMBase {
   /** The foreground work whose subscription `_scheduleForeground` reports (#1052). */
   #foregroundTracking: ForegroundTracking | null = null;
 
-  readonly #selectCommand: RelayCommand;
-  readonly #deselectCommand: RelayCommand;
-  readonly #selectNextCommand: RelayCommand;
-  readonly #selectPreviousCommand: RelayCommand;
-  readonly #reconstructCommand: RelayCommand;
+  // The built-in commands are built on their first read (#1609). A command that was never read has no field value.
+  #selectCommand: RelayCommand | null = null;
+  #deselectCommand: RelayCommand | null = null;
+  #selectNextCommand: RelayCommand | null = null;
+  #selectPreviousCommand: RelayCommand | null = null;
+  #reconstructCommand: RelayCommand | null = null;
 
   constructor(opts: {
     name: string;
@@ -206,51 +207,7 @@ export abstract class ComponentVMBase {
     this.#onDestructCb = opts.onDestruct ?? null;
     this.#background = opts.background ?? false;
 
-    const trigger = this.#statusTrigger.asObservable();
-    const selectionTrigger = this.#selectionTrigger.asObservable();
-
-    this.#selectCommand = RelayCommand.builder()
-      .predicate(() => this.canSelect())
-      .task(() => this.select())
-      .triggers(trigger)
-      .triggers(selectionTrigger)
-      .build();
-
-    this.#deselectCommand = RelayCommand.builder()
-      .predicate(() => this.canDeselect())
-      .task(() => this.deselect())
-      .triggers(trigger)
-      .triggers(selectionTrigger)
-      .build();
-
-    // SelectNext / SelectPrevious are placeholder stubs on the leaf base —
-    // sibling navigation requires parent enumeration, which Composite/Group
-    // override. The hardcoded `predicate(() => false)` makes the command's
-    // canExecute report false for any orphan leaf, mirroring GRP-002's
-    // "predicates always return false when there's no navigation slot"
-    // pattern (spec/12-conformance.md §9 GRP-002).
-    //
-    // VMX-104: the status trigger is wired here too (matching select/deselect
-    // and the C#/Python/Swift flavors) so canExecuteChanged fires on lifecycle
-    // transitions. The predicate still returns false, but a bound view's
-    // "next/previous" affordance now refreshes on status changes instead of
-    // going stale — the prior TS-only omission left these commands without any
-    // canExecuteChanged signal.
-    this.#selectNextCommand = RelayCommand.builder()
-      .predicate(() => false)
-      .triggers(trigger)
-      .build();
-
-    this.#selectPreviousCommand = RelayCommand.builder()
-      .predicate(() => false)
-      .triggers(trigger)
-      .build();
-
-    this.#reconstructCommand = RelayCommand.builder()
-      .predicate(() => this.canReconstruct())
-      .task(() => this.reconstruct())
-      .triggers(trigger)
-      .build();
+    // The built-in commands are built on their first read, by the getters below (#1609).
 
     // Lifecycle capabilities are baseline per spec/14-capabilities.md rule 2.
     declareCapabilities(
@@ -309,6 +266,11 @@ export abstract class ComponentVMBase {
     return this.#isCurrent;
   }
 
+  /**
+   * @deprecated VMx containers commit and publish a flag change through
+   * `_commitIsCurrent` and `_publishIsCurrent` (ADR-0173). No public replacement
+   * exists, and removal is tracked with #690.
+   */
   _setIsCurrent(value: boolean): void {
     if (this._commitIsCurrent(value)) this._publishIsCurrent();
   }
@@ -417,23 +379,59 @@ export abstract class ComponentVMBase {
   // ── Built-in commands ────────────────────────────────────────────────────
 
   get selectCommand(): RelayCommand {
-    return this.#selectCommand;
+    return (this.#selectCommand ??= this.#buildCommand(
+      () => this.canSelect(),
+      () => this.select(),
+      true,
+    ));
   }
 
   get deselectCommand(): RelayCommand {
-    return this.#deselectCommand;
+    return (this.#deselectCommand ??= this.#buildCommand(
+      () => this.canDeselect(),
+      () => this.deselect(),
+      true,
+    ));
   }
 
+  // SelectNext / SelectPrevious are placeholder stubs on the leaf base — sibling navigation requires parent
+  // enumeration, which Composite/Group override. The hardcoded `predicate(() => false)` makes the command's
+  // canExecute report false for any orphan leaf, mirroring GRP-002's "predicates always return false when there's no
+  // navigation slot" pattern (spec/12-conformance.md §9 GRP-002).
+  //
+  // VMX-104: the status trigger is wired too (matching select/deselect and the C#/Python/Swift flavors) so
+  // canExecuteChanged fires on lifecycle transitions.
   get selectNextCommand(): RelayCommand {
-    return this.#selectNextCommand;
+    return (this.#selectNextCommand ??= this.#buildCommand(() => false, null, false));
   }
 
   get selectPreviousCommand(): RelayCommand {
-    return this.#selectPreviousCommand;
+    return (this.#selectPreviousCommand ??= this.#buildCommand(() => false, null, false));
   }
 
   get reconstructCommand(): RelayCommand {
-    return this.#reconstructCommand;
+    return (this.#reconstructCommand ??= this.#buildCommand(
+      () => this.canReconstruct(),
+      () => this.reconstruct(),
+      false,
+    ));
+  }
+
+  /**
+   * Builds one built-in command on its first read (#1609). While the triggers are live, the command subscribes to the
+   * status trigger, and also to the selection trigger when it is selection-driven. A command built after the triggers
+   * have completed is disposed before it is returned, so a first read after disposal returns a disposed command.
+   */
+  #buildCommand(predicate: () => boolean, task: (() => void) | null, selectionDriven: boolean): RelayCommand {
+    let builder = RelayCommand.builder().predicate(predicate);
+    if (task !== null) builder = builder.task(task);
+    if (!this.#triggersDisposed) {
+      builder = builder.triggers(this.#statusTrigger.asObservable());
+      if (selectionDriven) builder = builder.triggers(this.#selectionTrigger.asObservable());
+    }
+    const command = builder.build();
+    if (this.#triggersDisposed) command.dispose();
+    return command;
   }
 
   // ── Lifecycle predicates ─────────────────────────────────────────────────
@@ -557,7 +555,7 @@ export abstract class ComponentVMBase {
   /**
    * Run one synchronous phase: publish the transient status, then run the hook.
    * Returns null without running the hook when the VM is disposing or disposed.
-   * A failing hook publishes the rollback status and rethrows (VMX-007).
+   * A failing hook publishes the rollback status and rethrows (spec/02-lifecycle.md §2.5).
    */
   #runPhase(spec: PhaseSpec): { readonly deferred: DeferredLifecycle | null } | null {
     this.#publishTransient(spec);
@@ -710,7 +708,7 @@ export abstract class ComponentVMBase {
    * continuation failure is rethrown after every continuation has run, so it
    * surfaces from the work that published this VM's terminal status — for a
    * background VM, the dispatcher's scheduled work, as a throwing background
-   * hook does (VMX-049) — instead of from inside a propertyChanged subscriber,
+   * hook does — instead of from inside a propertyChanged subscriber,
    * where rxjs would report it as an unhandled error.
    */
   #releaseInFlight(): void {
@@ -791,6 +789,9 @@ export abstract class ComponentVMBase {
    * a child reaching Disposed does not roll this VM back first. The VMx
    * containers do this through `_beginDisposeCascade` at the start of
    * `dispose()`, which also closes hook admission.
+   *
+   * @deprecated No VMx code calls this member, and no public replacement exists.
+   * Removal is tracked with #690.
    */
   protected _abandonChildTransition(): void {
     this.#abandonDeferredLifecycle();
@@ -1107,11 +1108,12 @@ export abstract class ComponentVMBase {
           }
         }
       },
-      () => this.#selectCommand.dispose(),
-      () => this.#deselectCommand.dispose(),
-      () => this.#selectNextCommand.dispose(),
-      () => this.#selectPreviousCommand.dispose(),
-      () => this.#reconstructCommand.dispose(),
+      // Only the commands that were read exist; disposal builds none (#1609).
+      () => this.#selectCommand?.dispose(),
+      () => this.#deselectCommand?.dispose(),
+      () => this.#selectNextCommand?.dispose(),
+      () => this.#selectPreviousCommand?.dispose(),
+      () => this.#reconstructCommand?.dispose(),
     ]);
   }
 
@@ -1306,9 +1308,9 @@ export abstract class ComponentVMBase {
   }
 
   /**
-   * Roll a failed background hook back to `rollback` on the foreground (VMX-025;
-   * `_setStatus` re-checks Disposed), clear the in-flight guard, and surface
-   * `error`.
+   * Roll a failed background hook back to `rollback` on the foreground
+   * (spec/11-threading.md §3; `_setStatus` re-checks Disposed), clear the
+   * in-flight guard, and surface `error`.
    */
   #rollBackFailedBackgroundHook(rollback: ConstructionStatus, error: unknown): void {
     this.#surfaceRollbackFailure(() => {
@@ -1335,7 +1337,7 @@ export abstract class ComponentVMBase {
    *   `error`, and it throws the error after the flush drains.
    * - A hook failure (`onBackground`) with separate schedulers throws `error`
    *   on the background, as #842 does. asyncScheduler reports it as an
-   *   unobserved async throw (VMX-049).
+   *   unobserved async throw.
    * - Otherwise `#throwAfterCountedActions` throws `error` on the foreground.
    */
   #surfaceRollbackFailure(restore: () => void, error: unknown, onBackground: boolean): void {

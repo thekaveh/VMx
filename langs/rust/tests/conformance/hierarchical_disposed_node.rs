@@ -179,6 +179,77 @@ fn attach_many_under_a_disposed_root_rejects_every_item() {
     assert!(c.children().is_empty());
 }
 
+/// HIER-041 — a dispose that lands on the structural root after a batch's
+/// check parks nothing: the racing orphan is refused, not stranded.
+#[test]
+fn dispose_racing_a_batch_attach_parks_nothing() {
+    let hub = MessageHub::new();
+    let root = node(&hub, "root");
+    let item = node(&hub, "item");
+    let racing_root = root.clone();
+
+    let batch = root.attach_many(
+        vec![item.clone()],
+        |item| Ok(item.model()),
+        move |_| {
+            // Stands in for a dispose on another thread that lands after the
+            // batch's disposal check and before it parks the orphan.
+            racing_root.dispose().unwrap();
+            Ok(Some("missing".to_string()))
+        },
+        MissingParentPolicy::Park,
+    );
+
+    assert!(batch.added.is_empty());
+    assert!(batch.orphans.is_empty());
+    assert_eq!(batch.rejections.len(), 1);
+    assert_eq!(
+        batch.rejections[0].reason,
+        BatchAttachRejectionReason::AttachmentFailed
+    );
+    assert_eq!(root.parked_attach_count(), 0, "not parked");
+    assert!(item.parent().is_none());
+}
+
+/// HIER-041 — a dispose that lands while a parked item's selector fails does
+/// not put that item back: it is refused, not stranded.
+#[test]
+fn dispose_racing_a_parked_selector_failure_parks_nothing() {
+    let hub = MessageHub::new();
+    let root = node(&hub, "root");
+    let parked = node(&hub, "parked");
+    let first = attach(
+        &root,
+        vec![parked.clone()],
+        Some("missing"),
+        MissingParentPolicy::Park,
+    );
+    assert_eq!(first.orphans.len(), 1);
+    assert_eq!(root.parked_attach_count(), 1);
+
+    let racing_root = root.clone();
+    let batch = root.attach_many(
+        Vec::new(),
+        move |item| {
+            if item.model() == "parked" {
+                racing_root.dispose().unwrap();
+                return Err(VmxError::InvalidArgument("selector failed".to_string()));
+            }
+            Ok(item.model())
+        },
+        |_| Ok(None::<String>),
+        MissingParentPolicy::Park,
+    );
+
+    assert!(batch.added.is_empty());
+    assert_eq!(batch.rejections.len(), 1);
+    assert_eq!(
+        batch.rejections[0].reason,
+        BatchAttachRejectionReason::AttachmentFailed
+    );
+    assert_eq!(root.parked_attach_count(), 0, "not parked");
+}
+
 /// HIER-041 — a live node can still remove, transfer and invalidate a
 /// disposed child.
 #[test]

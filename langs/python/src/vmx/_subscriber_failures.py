@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import TypeVar
 
 import reactivex as rx
 from reactivex import Observable, abc
 from reactivex.subject import BehaviorSubject, Subject
+
+from vmx._first_failure import run_every_step
 
 T = TypeVar("T")
 
@@ -26,21 +29,13 @@ def _deliver_each(
     """Deliver to each observer in turn, then re-raise the first failure.
 
     This is the call-fed route (spec/03 §3.6 rule 5). It catches
-    ``BaseException``, as ADR-0171 and ``_run_disposal_steps`` do, because it
+    ``BaseException``, as ADR-0171 and ``run_every_step`` do, because it
     re-raises the failure: a ``KeyboardInterrupt`` still reaches the caller,
     after the later observers have run. ``isolated()`` catches only
     ``Exception``, because it logs and drops the failure, and it must not drop
     a control-flow exception.
     """
-    first_error: BaseException | None = None
-    for observer in observers:
-        try:
-            deliver(observer)
-        except BaseException as error:
-            if first_error is None:
-                first_error = error
-    if first_error is not None:
-        raise first_error
+    run_every_step(*(partial(deliver, observer) for observer in observers))
 
 
 class FanOutSubject(Subject[T]):
@@ -79,13 +74,33 @@ class FanOutBehaviorSubject(BehaviorSubject[T]):
         _deliver_each(observers, lambda observer: observer.on_completed())
 
 
-def isolated(source: Observable[T], logger: logging.Logger, channel: str) -> Observable[T]:
+def log_stream_fed_failure(logger: logging.Logger, channel: str, msg: str, *args: object) -> None:
+    """Log a stream-fed subscriber failure with a stable ``vmx_channel`` (ADR-0279).
+
+    Call it only inside an ``except Exception`` block, so ``exc_info`` is the
+    failure (spec/03 §3.6 rule 4).
+    """
+    logger.exception(msg, *args, extra={"vmx_channel": channel})
+
+
+def isolated(
+    source: Observable[T],
+    logger: logging.Logger,
+    channel: str,
+    *,
+    isolate_completion: bool = False,
+) -> Observable[T]:
     """Wrap each subscriber of *source* so that its failure is logged, not raised.
 
     This is the stream-fed route (spec/03 §3.6 rule 4), as in
     ``MessageHub.messages`` (``HUB-007``). The failure never reaches the
     upstream publisher, and the subscriber stays attached. The returned
-    observable also hides the identity of *source* (VMX-013).
+    observable also hides the identity of *source*.
+
+    ``on_next`` failures are always isolated. ``on_completed`` failures are
+    isolated only when *isolate_completion* is true: spec/03 §3.6 rule 1 says
+    completion follows the same rule, and a channel that must reach every
+    subscriber on completion (``ModalVM.dismissed``, DIA-015) passes it.
     """
 
     def subscribe(
@@ -96,12 +111,25 @@ def isolated(source: Observable[T], logger: logging.Logger, channel: str) -> Obs
             try:
                 observer.on_next(value)
             except Exception:
-                logger.exception("%s subscriber raised; isolating per ADR-0191", channel)
+                log_stream_fed_failure(
+                    logger, channel, "%s subscriber raised; isolating per ADR-0191", channel
+                )
+
+        def on_completed() -> None:
+            if not isolate_completion:
+                observer.on_completed()
+                return
+            try:
+                observer.on_completed()
+            except Exception:
+                log_stream_fed_failure(
+                    logger, channel, "%s subscriber raised; isolating per ADR-0191", channel
+                )
 
         return source.subscribe(
             on_next=on_next,
             on_error=observer.on_error,
-            on_completed=observer.on_completed,
+            on_completed=on_completed,
             scheduler=scheduler,
         )
 

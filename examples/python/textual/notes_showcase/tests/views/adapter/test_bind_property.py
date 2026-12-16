@@ -1,14 +1,21 @@
-"""Unit tests for :func:`notes_showcase.views.adapter.bind_property` (plan §4.b)."""
+"""Unit tests for :func:`notes_showcase.views.adapter.bind_property` (plan §4.b).
+
+The bridges read a VM through its ``property_changed`` stream (#1669). The stub
+VM below publishes each change on the hub and then on that stream, as a VMx VM does.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+from reactivex import Observable
+from reactivex.subject import Subject
+from textual.app import App, ComposeResult
 from textual.widgets import Static
-from vmx import MessageHub
+from vmx import ComponentVM, MessageHub, RxDispatcher
 from vmx.messages.property_changed import PropertyChangedMessage
 from vmx.messages.protocols import Message
 
@@ -22,16 +29,26 @@ from notes_showcase.views.adapter import (
 
 @dataclass
 class _StubVM:
-    """Minimal VM-shaped stub: writable property + a hub."""
+    """Minimal VM-shaped stub: writable property, a hub and a property_changed stream."""
 
     hub: MessageHub[Message]
     title: str = "initial"
+    changes: Subject[str] = field(default_factory=Subject)
+
+    @property
+    def property_changed(self) -> Observable[str]:
+        return self.changes
+
+    def notify(self, property_name: str) -> None:
+        """Publish a change of *property_name* as a real VM does: hub first, then the stream."""
+        self.hub.send(PropertyChangedMessage.create(self, "stub", property_name))
+        self.changes.on_next(property_name)
 
     def set_title(self, value: str) -> None:
         if value == self.title:
             return
         self.title = value
-        self.hub.send(PropertyChangedMessage.create(self, "stub", "title"))
+        self.notify("title")
 
 
 def _make_vm(title: str = "initial") -> _StubVM:
@@ -64,7 +81,7 @@ def test_bind_property_updates_widget_when_vm_publishes() -> None:
 def test_bind_property_ignores_messages_from_other_senders() -> None:
     vm = _make_vm(title="mine")
     other = _make_vm(title="other-initial")
-    # share the hub so cross-sender leak is observable
+    # Share the hub, so other's hub message reaches the same hub as vm's. Its stream stays its own.
     other.hub = vm.hub
     widget = Static()
     sub = bind_property(widget, "renderable", vm, "title")
@@ -80,7 +97,7 @@ def test_bind_property_ignores_other_property_names() -> None:
     widget = Static()
     sub = bind_property(widget, "renderable", vm, "title")
     try:
-        vm.hub.send(PropertyChangedMessage.create(vm, "stub", "unrelated"))
+        vm.notify("unrelated")
         assert str(widget.content) == "kept"
     finally:
         sub.dispose()
@@ -155,12 +172,18 @@ class _StubTextArea:
 
 
 class _RecordingVM:
-    """Records each write to ``title`` and publishes it on the stub's hub."""
+    """Records each write to ``title`` and publishes it on the inner stub's stream."""
 
     def __init__(self, inner: _StubVM) -> None:
-        self.hub = inner.hub
         self._inner = inner
         self.writes: list[str] = []
+
+    @property
+    def property_changed(self) -> Observable[str]:
+        return self._inner.property_changed
+
+    def notify(self, property_name: str) -> None:
+        self._inner.notify(property_name)
 
     @property
     def title(self) -> str:
@@ -170,7 +193,7 @@ class _RecordingVM:
     def title(self, value: str) -> None:
         self.writes.append(value)
         self._inner.title = value
-        self.hub.send(PropertyChangedMessage.create(self, "stub", "title"))
+        self._inner.notify("title")
 
 
 def test_bind_text_area_seeds_and_loads_only_a_different_text() -> None:
@@ -181,7 +204,7 @@ def test_bind_text_area_seeds_and_loads_only_a_different_text() -> None:
         assert (text_area.text, text_area.loads) == ("seed", 1)
         # The same value again (for example, the echo of a typed edit) must
         # not reload the editor, because a reload moves the cursor.
-        vm.hub.send(PropertyChangedMessage.create(vm, "stub", "title"))
+        vm.notify("title")
         assert text_area.loads == 1
         vm.set_title("next")
         assert (text_area.text, text_area.loads) == ("next", 2)
@@ -208,7 +231,7 @@ def test_bind_text_area_keeps_a_typed_edit_when_an_unchanged_value_is_broadcast(
     try:
         # The key is in the editor, and its Changed message is still queued.
         text_area.type("Z")
-        vm.hub.send(PropertyChangedMessage.create(vm, "stub", "title"))
+        vm.notify("title")
         assert (text_area.text, text_area.loads) == ("seedZ", 1)
     finally:
         sub.dispose()
@@ -221,10 +244,10 @@ def test_bind_text_area_reloads_an_equal_text_when_the_identity_changes() -> Non
     sub = bind_text_area(text_area, vm, "title", identity=lambda: record["id"])
     try:
         assert text_area.loads == 1
-        vm.hub.send(PropertyChangedMessage.create(vm, "stub", "title"))
+        vm.notify("title")
         assert text_area.loads == 1
         record["id"] = "b"
-        vm.hub.send(PropertyChangedMessage.create(vm, "stub", "title"))
+        vm.notify("title")
         assert (text_area.text, text_area.loads) == ("same", 2)
     finally:
         sub.dispose()
@@ -281,7 +304,7 @@ def test_push_text_area_text_keeps_a_vm_value_that_equals_the_rendition() -> Non
     try:
         # Another writer sets the text that the editor already shows.
         inner.title = "a\nb"
-        vm.hub.send(PropertyChangedMessage.create(vm, "stub", "title"))
+        vm.notify("title")
         push_text_area_text(text_area, vm, "title")
         assert vm.writes == []
         assert vm.title == "a\nb"
@@ -319,3 +342,54 @@ async def test_a_worker_thread_change_is_applied_on_the_loop_thread() -> None:
         assert set(widget.update_threads) == {threading.get_ident()}
     finally:
         sub.dispose()
+
+
+def test_bind_property_follows_a_lifecycle_status_change() -> None:
+    """The hub never carries ``status``, so the bridge must read property_changed (#1669)."""
+    vm = ComponentVM(
+        name="note", hint="NOTE", hub=MessageHub[Message](), dispatcher=RxDispatcher.immediate()
+    )
+    widget = Static()
+    sub = bind_property(widget, "renderable", vm, "status", lambda status: status.name)
+    try:
+        assert str(widget.content) == "DESTRUCTED"
+        vm.construct()
+        assert str(widget.content) == "CONSTRUCTED"
+    finally:
+        sub.dispose()
+        vm.dispose()
+
+
+class _ThreadHost(App[None]):
+    """Mounts one widget, so a test can bind it on the App thread."""
+
+    def __init__(self, widget: Static) -> None:
+        super().__init__()
+        self._widget = widget
+        self.thread_id = 0
+
+    def compose(self) -> ComposeResult:
+        yield self._widget
+
+    def on_mount(self) -> None:
+        self.thread_id = threading.get_ident()
+
+
+async def test_a_stream_change_from_a_worker_thread_is_applied_on_the_app_thread() -> None:
+    """Only the property_changed stream carries this change, so only it can update the widget."""
+    vm = _make_vm(title="before")
+    widget = _ThreadRecordingStatic()
+    app = _ThreadHost(widget)
+    async with app.run_test() as pilot:
+        sub = bind_property(widget, "renderable", vm, "title")
+        try:
+            vm.title = "from worker"
+            worker = threading.Thread(target=lambda: vm.changes.on_next("title"))
+            worker.start()
+            worker.join()
+            await pilot.pause()
+
+            assert str(widget.content) == "from worker"
+            assert set(widget.update_threads) == {app.thread_id}
+        finally:
+            sub.dispose()

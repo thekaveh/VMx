@@ -10,17 +10,8 @@
 import Combine
 import Foundation
 import XCTest
-@testable import VMx
 
-private final class SharedValue<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: T
-    init(_ value: T) { storage = value }
-    var value: T {
-        get { lock.withLock { storage } }
-        set { lock.withLock { storage = newValue } }
-    }
-}
+@testable import VMx
 
 final class GroupRemovalDuringForeignAddTests: XCTestCase {
     private var cancellables = Set<AnyCancellable>()
@@ -34,7 +25,7 @@ final class GroupRemovalDuringForeignAddTests: XCTestCase {
     private func child(_ name: String) throws -> ComponentVM {
         try ComponentVM.builder()
             .name(name)
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
             .build()
     }
 
@@ -51,7 +42,7 @@ final class GroupRemovalDuringForeignAddTests: XCTestCase {
         line: UInt = #line
     ) throws -> GroupVM<ComponentVM> {
         let group = GroupVM<ComponentVM>(
-            name: "group", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            name: "group", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
         try group.addResult(child("existing")).get()
         try group.addResult(child("other")).get()
 
@@ -84,9 +75,14 @@ final class GroupRemovalDuringForeignAddTests: XCTestCase {
             bDone.signal()
         }
 
-        XCTAssertEqual(aDone.wait(timeout: .now() + hangGuard * 2), .success, "the add hung", file: file, line: line)
-        XCTAssertEqual(bDone.wait(timeout: .now() + hangGuard), .success, "the removal hung", file: file, line: line)
-        XCTAssertTrue(bReturnedEarly.value, "the removal waited for the add", file: file, line: line)
+        XCTAssertEqual(
+            aDone.wait(timeout: .now() + hangGuard * 2), .success, "the add hung", file: file,
+            line: line)
+        XCTAssertEqual(
+            bDone.wait(timeout: .now() + hangGuard), .success, "the removal hung", file: file,
+            line: line)
+        XCTAssertTrue(
+            bReturnedEarly.value, "the removal waited for the add", file: file, line: line)
         return group
     }
 
@@ -112,7 +108,7 @@ final class GroupRemovalDuringForeignAddTests: XCTestCase {
 
     func testRemoveDuringAnAddOnTheSameThreadIsRefusedWithoutAWait() throws {
         let group = GroupVM<ComponentVM>(
-            name: "group", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            name: "group", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
         let existing = try child("existing")
         try group.addResult(existing).get()
         let result = SharedValue<Bool?>(nil)
@@ -123,13 +119,15 @@ final class GroupRemovalDuringForeignAddTests: XCTestCase {
 
         let done = DispatchSemaphore(value: 0)
         Thread.detachNewThread {
-            _ = group.addResult(try! ComponentVM.builder()
-                .name("c1")
-                .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
-                .build())
+            _ = group.addResult(
+                try! ComponentVM.builder()
+                    .name("c1")
+                    .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
+                    .build())
             done.signal()
         }
-        XCTAssertEqual(done.wait(timeout: .now() + hangGuard), .success, "the same-thread removal waited")
+        XCTAssertEqual(
+            done.wait(timeout: .now() + hangGuard), .success, "the same-thread removal waited")
         XCTAssertEqual(result.value, false)
         XCTAssertEqual(names(group), ["existing", "c1"])
     }

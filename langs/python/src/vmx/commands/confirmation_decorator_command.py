@@ -12,14 +12,14 @@ from concurrent.futures import Future
 from typing import Any
 
 from reactivex import Observable
-from reactivex import operators as ops
 from reactivex.internal.exceptions import DisposedException
 from reactivex.subject import Subject
 
 from vmx._asyncio_runner import submit_background
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
 from vmx.commands._disposal_signal import DisposalSignal
-from vmx.commands.protocols import Command, _AsyncCommand
+from vmx.commands.protocols import Command, ReasonedCommand, _AsyncCommand
 
 
 class ConfirmationDecoratorCommand:
@@ -61,18 +61,28 @@ class ConfirmationDecoratorCommand:
         ``execute()`` schedules the confirm flow and returns immediately, so a
         rejecting confirm delegate or a throwing synchronous inner command cannot
         propagate to the caller the way the base command's task does. Instead of
-        swallowing it, the error is emitted here (VMX-009). An asynchronous inner
+        swallowing it, the error is emitted here (spec/04-commands.md §8.3.1). An asynchronous inner
         command is started through its own ``execute()`` and reports its failures
         on its own error channel, never here (spec §8.3.2). Await
         :meth:`execute_async` to observe failures inline. Completes on
         :meth:`dispose`.
         """
-        return self._errors.pipe(ops.as_observable())
+        return completes_after_dispose(self._errors)
 
     def can_execute(self, parameter: Any = None) -> bool:
         # Re-check after the call-out: the inner predicate may dispose this
         # wrapper (spec/04 §8.4).
         return not self._disposed and self._inner.can_execute(parameter) and not self._disposed
+
+    def blocked_reason(self, parameter: Any = None) -> str | None:
+        """Return the inner command's reason (spec §8.3, ADR-0331).
+
+        ``None`` when the decorator is disposed, without reading the inner command.
+        """
+        if self._disposed:
+            return None
+        inner = self._inner
+        return inner.blocked_reason(parameter) if isinstance(inner, ReasonedCommand) else None
 
     def execute(self, parameter: Any = None) -> None:
         """Fire-and-forget. Schedules the confirm flow on the current event loop.
@@ -82,7 +92,7 @@ class ConfirmationDecoratorCommand:
         reports its failures on its own error channel; this decorator does not
         watch it (spec §8.3.2). A rejecting confirm delegate or a throwing
         synchronous inner command is routed to the :attr:`errors` channel instead
-        of being swallowed (VMX-009).
+        of being swallowed (spec/04-commands.md §8.3.1).
         """
         try:
             loop = asyncio.get_running_loop()

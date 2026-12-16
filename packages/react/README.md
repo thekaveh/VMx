@@ -22,7 +22,7 @@ Compatibility for 0.1.3 and later 0.1.x releases:
 
 | Dependency | Supported range |
 | --- | --- |
-| `@thekaveh/vmx` | `^3.30.0` |
+| `@thekaveh/vmx` | `^3.31.0` |
 | React | `^18.3.1` or `^19.0.0` |
 | RxJS | `^7.8.0` |
 | `use-sync-external-store` | `^1.6.0` |
@@ -52,7 +52,7 @@ npm install /tmp/vmx-packs/thekaveh-vmx-[0-9]*.tgz \
 npm ls react   # expect one React version
 ```
 
-See [Installation](https://github.com/thekaveh/VMx/blob/main/docs/content/installation.md) for the other flavors.
+See [Installation](https://thekaveh.github.io/VMx/installation/) for the other flavors.
 
 ## 2. Shared selector store
 
@@ -94,30 +94,51 @@ is permanently destroyed.
 ```tsx
 const vm = useVm(noteVm);                         // whole-VM invalidation
 const title = useVm(noteVm, current => current.model.title);
-const save = useCommand(noteVm.saveCommand);      // canExecute + stable execute
-const del = useParameterizedCommand(deleteNoteCommand, note, { onError });
+const save = useCommand(noteVm.saveCommand);      // canExecute + blockedReason + stable execute
+const del = useParameterizedCommand(deleteNoteCommand, note);
 const kids = useVmChildren(folderNode);           // HierarchicalVM children snapshot
 const rows = useVmCollection(notes);              // IVmCollection snapshot
 const lines = useObservableList(consoleVm.lines); // ObservableList snapshot
+const points = useObservableList(chart.points, { schedule: "frame" }); // at most one render per frame
+const open = useObservableState(section, (s) => s.isExpandedChanged, (s) => s.isExpanded); // hub-less state
 const total = useDerivedProperty(summary.total);  // undefined until seeded
 const resource = useAsyncResource(screen.data);   // discriminated async state
+const form = useFormVm(noteForm, store);          // FormVM: model, isDirty, errors, approveError
 ```
+
+`useFormVm(form, store)` binds a `FormVM` and returns its `model`, `snapshot`,
+`isDirty`, `isValid`, `errors`, and `approveError`. The `store` must wrap the
+hub the form was built with, because a form built without `hub` publishes to
+the null hub. `approveError` holds the last failure of `approveCommand`; a
+failed `approveAsync()` rejects to its caller instead. A `null` form returns
+`null` and subscribes to nothing.
 
 Collection snapshots retain the same array identity while quiet and preserve
 the identity/order of VM items across add, remove, replace, reset, batch, and
 move events.
+
+`useObservableState(source, changed, read, equality?)` binds a VMx object that
+has no hub. It subscribes once per source to `changed(source)` and re-renders
+when `read(source)` differs. It binds `DiscriminatorVM`, `ExpandableState`,
+`FilteredCompositeVM`, `TreeSelection` and `PagedComposition`. `SearchableState`
+has no getter for its filtered array, so forward it through the owning VM.
+`useObservableList` also takes the key views of `ObservableDictionary`.
 
 `useCommand` subscribes to `canExecuteChanged`; consumers do not need a global
 polling render to refresh buttons. An `AsyncRelayCommand` sends a rejected task
 to its `errors` channel, because `execute()` returns before the task settles.
 Pass `useCommand(command, { onError })` to receive each failure while the
 component is mounted. The hook unsubscribes on unmount. It also accepts a
-command without `errors`, such as `RelayCommand`.
+command without `errors`, such as `RelayCommand`. `blockedReason` is the
+command's reason text or `null`; show it as a tooltip on a disabled control.
 
 `useParameterizedCommand(command, parameter, options?)` binds an
 `ICommandOf<T>`. `canExecute` re-reads `canExecute(parameter)` on
 `canExecuteChanged` and whenever `parameter` changes. `execute()` runs the
 command with `parameter`. `options.onError` behaves as it does for `useCommand`.
+Core `RelayCommandOf` has no `errors` channel: its `execute` throws, so handle
+that error at the call site. `onError` applies only to a custom command that
+exposes `errors`.
 The parameter is a separate argument, so `useCommand` keeps its signature. A
 new parameter reference also gives a new `execute` callback.
 
@@ -148,14 +169,23 @@ const children = useVmx(store, () => [...node.children], shallowEqual);
 `wrappedBase` chain reaches. A `ForwardingCompositeVM` needs an
 `@thekaveh/vmx` release that contains ADR-0213; 3.30.0 does not.
 
+Whole-VM `useVm(vm)` reads a per-hub message counter during render. The first
+such render on a hub creates the counter and its hub subscription. When that
+render never commits, for example because an error boundary catches a later
+throw, the counter stays subscribed. There is at most one such counter per
+hub. The next whole-VM `useVm` that mounts and unmounts on that hub releases
+it, and it goes away with the hub.
+
 `useDerivedProperty` renders `undefined` until the property's first value and
 renders that value as soon as it arrives, including from a source that first
 emits after mount.
 
 ## 4. Conditional VMs and the Rules of Hooks
 
-Do not call `useVm` conditionally or pass `null`. Mount a child component that
-owns one unconditional hook call:
+Do not call a hook conditionally. A hook may take `null`: `useVm` and
+`useObservableState` then return `null` without calling a selector or
+subscribing, and `useObservableList` returns an empty array. When an optional VM
+owns a subtree, mount a child component that owns one unconditional hook call:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-optional-vm -->
 
@@ -183,6 +213,12 @@ Virtualized lists should use `useVmCollection` or `useObservableList` once at
 the list boundary, use stable VM/model keys, and pass item identity into rows.
 Do not create one full-list subscription per row. Bind a row's mutable VM with
 `useVm` inside the row component when row-local updates are required.
+
+A list that changes once per message or tick can pass `{ schedule: "frame" }` to
+`useObservableList` or `useVmCollection`. The hook then renders at most once per
+animation frame and reads the current list, so no item is lost. Without
+`requestAnimationFrame` (server rendering, some tests) it renders after each
+change.
 
 ## 6. Development
 

@@ -501,7 +501,7 @@ def architecture(output_root: Path) -> None:
             "Example Portfolio",
             (
                 "Notes Workspace flagships: Avalonia, Textual, React, SwiftUI",
-                f"{NOTES_FEATURE_COUNT} VMx features: hierarchy, forms, derived state, dialogs, notifications, token paging, discriminator modes",
+                "Scenario features: hierarchy, forms, derived state, dialogs, notifications, token paging, discriminator modes",
                 "Smaller demos exercise console, WPF, Tk, inspector, and integration recipes",
             ),
             "generic",
@@ -542,7 +542,7 @@ def architecture(output_root: Path) -> None:
         (
             "Examples",
             [
-                f"Notes Workspace now covers {NOTES_FEATURE_COUNT} VMx features.",
+                "The parity matrix maps each Notes Workspace feature to each flagship.",
                 "Global search uses TokenPagedComposition.",
                 "Editor mode uses DiscriminatorVM.",
             ],
@@ -817,8 +817,8 @@ def showcase_hierarchy(output_root: Path) -> None:
             295,
             "NotebooksRootVM",
             (
-                "TS: HierarchicalVM nodes",
-                "C# / Py / Swift: flat parent-id",
+                "Py, TS: HierarchicalVM nodes",
+                "C#, Swift: flat parent-id",
                 "recursive notebook relationships",
                 "current notebook selection",
                 "walk / children accessors",
@@ -968,7 +968,7 @@ def showcase_hierarchy(output_root: Path) -> None:
         output_root,
         Path("examples/assets/notes-showcase-vm-hierarchy"),
         "Notes Showcase VM Hierarchy",
-        f"{NOTES_FEATURE_COUNT}-feature flagship hierarchy across C#, Python, TypeScript, and Swift",
+        "Flagship hierarchy across C#, Python, TypeScript, and Swift",
         1600,
         900,
         body,
@@ -1000,8 +1000,8 @@ def showcase_components(output_root: Path) -> None:
             "Navigation Layer",
             (
                 "NotebooksRootVM",
-                "TS: HierarchicalVM nodes",
-                "C# / Py / Swift: flat parent-id",
+                "Py, TS: HierarchicalVM nodes",
+                "C#, Swift: flat parent-id",
                 "NotebookVM recursion",
             ),
             "frontend",

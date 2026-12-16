@@ -3,7 +3,13 @@
 import { flushSync, mount, unmount, type Component } from "svelte";
 import { describe, expect, it } from "vitest";
 import type { Observable } from "rxjs";
-import type { ComponentVMOf, ICommand, IMessage, IMessageHub } from "@thekaveh/vmx";
+import {
+  RelayCommand,
+  type ComponentVMOf,
+  type ICommand,
+  type IMessage,
+  type IMessageHub,
+} from "@thekaveh/vmx";
 import NoteView from "../src/svelte/NoteView.svelte";
 import NoteViewRunes from "../src/svelte/NoteViewRunes.svelte";
 import type { Note } from "../src/svelte/note";
@@ -24,6 +30,7 @@ function render(component: Component<Record<string, unknown>>, initial: Inputs) 
   return {
     props,
     title: () => target.querySelector("h1")?.textContent,
+    button: () => target.querySelector("button"),
     click: () => target.querySelector("button")?.click(),
     destroy: () => {
       void unmount(instance);
@@ -37,7 +44,7 @@ const VARIANTS = [
   ["runes component", NoteViewRunes],
 ] as const;
 
-describe.each(VARIANTS)("Svelte %s (svelte 5.57.3)", (_, component) => {
+describe.each(VARIANTS)("Svelte %s (svelte 5.59.1)", (_, component) => {
   it("renders an in-place mutation announced by republishModel", () => {
     const hub = countingHub();
     const note: Note = { title: "draft" };
@@ -51,6 +58,32 @@ describe.each(VARIANTS)("Svelte %s (svelte 5.57.3)", (_, component) => {
 
     expect(view.title()).toBe("edited");
     expect(vm.model).toBe(note);
+    view.destroy();
+  });
+
+  it("disables Save while its command cannot run, and enables it again", () => {
+    const hub = countingHub();
+    let allowed = true;
+    const command = RelayCommand.builder()
+      .task(() => {})
+      .predicate(() => allowed)
+      .build();
+    const view = render(component, {
+      vm: constructedVm<Note>(hub, { title: "draft" }),
+      hub,
+      saveCommand: command,
+    });
+    expect(view.button()?.disabled).toBe(false);
+
+    allowed = false;
+    command.raiseCanExecuteChanged();
+    flushSync();
+    expect(view.button()?.disabled).toBe(true);
+
+    allowed = true;
+    command.raiseCanExecuteChanged();
+    flushSync();
+    expect(view.button()?.disabled).toBe(false);
     view.destroy();
   });
 

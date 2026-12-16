@@ -5,17 +5,12 @@ See spec/21-collections.md sections 2.8-2.14 and ADR-0097.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable, Iterable, Iterator, MutableSequence
+from collections.abc import Callable, Hashable, Iterable
 from typing import Generic, TypeVar, overload
-
-import reactivex as rx
-from reactivex import operators as ops
-from reactivex.abc import DisposableBase
-from reactivex.subject import Subject
 
 from vmx._indexes import _reject_bool_index
 from vmx._subscriber_failures import FanOutSubject
-from vmx.collections._delivery import deliver_then_publish
+from vmx.collections._serviced_base import _ServicedCollectionBase
 from vmx.messages.collection_changed import CollectionChangedMessage
 from vmx.services.message_hub import MessageHubProto
 
@@ -23,7 +18,7 @@ TKey = TypeVar("TKey", bound=Hashable)
 T = TypeVar("T")
 
 
-class KeyedServicedObservableCollection(MutableSequence[T], Generic[TKey, T]):
+class KeyedServicedObservableCollection(_ServicedCollectionBase[T], Generic[TKey, T]):
     """A caller-owned ordered collection with expected-O(1) key lookup.
 
     ``key_of`` runs only when a candidate membership is introduced or
@@ -38,40 +33,10 @@ class KeyedServicedObservableCollection(MutableSequence[T], Generic[TKey, T]):
     ) -> None:
         self._key_of = key_of
         self._hub = hub
-        self._items: list[T] = []
+        self._items = []
         self._keys: list[TKey] = []
         self._index_by_key: dict[TKey, int] = {}
-        self._subject: Subject[CollectionChangedMessage[T]] = FanOutSubject()
-
-    @property
-    def on_collection_changed(self) -> rx.Observable[CollectionChangedMessage[T]]:
-        """Hot, read-only stream of committed collection changes."""
-        return self._subject.pipe(ops.as_observable())
-
-    def snapshot(self) -> tuple[T, ...]:
-        """Return the current ordered membership snapshot."""
-        return tuple(self._items)
-
-    def subscribe_membership(self, callback: Callable[[], None]) -> DisposableBase:
-        """Subscribe to payload-free structural membership pulses."""
-        return self.on_collection_changed.subscribe(lambda _message: callback())
-
-    def __len__(self) -> int:
-        return len(self._items)
-
-    def __iter__(self) -> Iterator[T]:
-        return iter(self._items)
-
-    @overload
-    def __getitem__(self, index: int) -> T: ...
-
-    @overload
-    def __getitem__(self, index: slice) -> list[T]: ...
-
-    def __getitem__(self, index: int | slice) -> T | list[T]:
-        if isinstance(index, slice):
-            return self._items[index]
-        return self._items[index]
+        self._subject = FanOutSubject()
 
     @overload
     def __setitem__(self, index: int, value: T) -> None: ...
@@ -318,12 +283,3 @@ class KeyedServicedObservableCollection(MutableSequence[T], Generic[TKey, T]):
         self._items = items
         self._keys = keys
         self._index_by_key = index_by_key
-
-    def _emit(self, message: CollectionChangedMessage[T]) -> None:
-        # A failing local subscriber does not suppress the hub message; the
-        # first failure is re-raised after publication (ADR-0171).
-        deliver_then_publish(lambda: self._subject.on_next(message), lambda: self._publish(message))
-
-    def _publish(self, message: CollectionChangedMessage[T]) -> None:
-        if self._hub is not None:
-            self._hub.send(message)

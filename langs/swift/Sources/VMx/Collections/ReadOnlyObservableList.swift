@@ -1,8 +1,8 @@
 //
 // ReadOnlyObservableList.swift — read-only facade over an ObservableList.
 //
-// See spec/21-collections.md §4.2 and ADR-0193.
-// Conforms to: COL-070.
+// See spec/21-collections.md §4.2, ADR-0193 and ADR-0304.
+// Conforms to: COL-070, COL-082.
 //
 
 import Combine
@@ -14,14 +14,14 @@ import Combine
 /// Each publisher is the backing list's publisher, so subscribers see the same
 /// events, in the same order, with the same payloads.
 ///
-/// `ObservableDictionary.keys1` and `keys2` return this view. Only the
-/// dictionary changes a key view.
+/// `ObservableDictionary.keys1` and `keys2` return this view, and a consumer
+/// may wrap a list it owns (spec/21 §3.7).
 public final class ReadOnlyObservableList<T> {
 
     private let source: ObservableList<T>
 
     /// Creates a read-only view of `source`.
-    init(_ source: ObservableList<T>) {
+    public init(_ source: ObservableList<T>) {
         self.source = source
     }
 
@@ -42,6 +42,12 @@ public final class ReadOnlyObservableList<T> {
     /// Emits the property name whenever a property changes. The count channel
     /// is the spec-literal `"Count"` (spec/21 §3.3).
     public var propertyChanged: AnyPublisher<String, Never> { source.propertyChanged }
+
+    /// Emits one reset-action `CollectionChangedEvent` for each effective change
+    /// of the backing list (spec/21 §3.2, ADR-0304).
+    public var collectionChanged: AnyPublisher<CollectionChangedEvent, Never> {
+        source.collectionChanged
+    }
 
     // MARK: - Accessors
 

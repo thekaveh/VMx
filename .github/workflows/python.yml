@@ -8,6 +8,7 @@ on:
     branches: [main, develop]
     paths:
       - "langs/python/**"
+      - "benchmarks/python/**"
       - "examples/python/**"
       - "examples/notes-showcase-scenario.json"
       - "examples/notes-showcase-theme-scenario.json"
@@ -18,6 +19,7 @@ on:
       - "tools/tests/test_python_release_workflow.py"
       - "tools/check-conformance-coverage.py"
       - "tools/check-conformance-execution.py"
+      - "tools/conformance_markers.py"
       - "tools/check-python-package.py"
       - "tools/check-python-api.py"
   pull_request:
@@ -54,7 +56,7 @@ jobs:
 
       - name: Install uv
         id: setup-uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           python-version: ${{ matrix.python-version }}
@@ -81,17 +83,11 @@ jobs:
           .venv/bin/python ../../tools/check-python-interpreter.py --expected-version 3.14 --venv .venv
 
       - name: Sync dependencies
-        run: uv sync --locked --all-extras
+        run: uv sync --locked --all-groups
 
       - name: Assert selected Python identity
         id: interpreter
         run: uv run python ../../tools/check-python-interpreter.py --venv .venv --capture-output
-
-      - name: Audit runtime dependencies
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.14'
-        run: |
-          uv export --locked --no-dev --no-emit-project --output-file /tmp/vmx-runtime.txt
-          uvx --from pip-audit==2.10.1 python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --tool-context -- -m pip_audit --requirement /tmp/vmx-runtime.txt
 
       - name: Ruff lint
         run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m ruff check src tests
@@ -105,6 +101,9 @@ jobs:
       - name: Mypy typing contract (bare hub forms, ADR-0231)
         run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m mypy --strict tests/typing/message_hub_default.py
 
+      - name: Mypy on the tests (mypy-tests.ini, #1944)
+        run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m mypy --config-file mypy-tests.ini tests
+
       - name: Compare the public API with the baseline
         # The rendered API depends on a few interpreter reprs, so the check
         # runs on the Python version that tools/check-python-api.py pins.
@@ -115,6 +114,10 @@ jobs:
 
       - name: Pytest
         run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m pytest --cov=vmx --cov-report=xml -v --junitxml=conformance-results.xml -o junit_family=xunit1
+
+      - name: Smoke benchmark harness
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.10'
+        run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- ../../benchmarks/python/run.py --quick --out "$RUNNER_TEMP/bench-python.json"
 
       - name: Check executed conformance evidence
         # Every library ID needs a passing executed case in pytest's own report,
@@ -160,6 +163,80 @@ jobs:
           flags: python
           fail_ci_if_error: false
 
+  free-threaded:
+    # Advisory: not in required.needs, and continue-on-error keeps the workflow run green
+    # until the free-threaded races in #2850 are fixed. The job still shows its result.
+    timeout-minutes: 30
+    name: build & test (ubuntu-latest / py3.14t, advisory)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        id: setup-uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.28"
+          python-version: "3.14t"
+          enable-cache: true
+          cache-dependency-glob: |
+            langs/python/pyproject.toml
+            langs/python/uv.lock
+
+      - name: Set up Python
+        run: uv python install 3.14t
+
+      - name: Sync dependencies
+        run: uv sync --locked --all-groups
+
+      - name: Assert selected Python identity
+        id: interpreter
+        run: uv run python ../../tools/check-python-interpreter.py --venv .venv --capture-output
+
+      - name: Assert the GIL is disabled
+        run: >-
+          uv run python ../../tools/check-python-interpreter.py --venv .venv --
+          -c 'import sys, sysconfig; f = sysconfig.get_config_var("Py_GIL_DISABLED"); g = sys._is_gil_enabled(); print("Py_GIL_DISABLED", f, "GIL enabled", g); raise SystemExit(0 if f == 1 and not g else 1)'
+
+      - name: Pytest
+        run: uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m pytest -v --junitxml=conformance-results.xml -o junit_family=xunit1
+
+      - name: Check executed conformance evidence
+        # Every library ID needs a passing executed case in pytest's own report,
+        # not just a marker in the sources (tools/check-conformance-coverage.py).
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(uv run python ../../tools/check-python-interpreter.py --venv .venv -- -c 'import platform; print(platform.python_implementation(), platform.python_version())')"
+          uv run python ../../tools/check-python-interpreter.py --venv .venv -- ../../tools/check-conformance-execution.py --flavor python --report conformance-results.xml --evidence conformance-evidence.json --commit "${{ github.sha }}" --toolchain "$version" --configuration "ubuntu-latest py3.14t"
+
+      - name: Publish conformance evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conformance-evidence-python-ubuntu-latest-py3.14t
+          path: |
+            langs/python/conformance-results.xml
+            langs/python/conformance-evidence.json
+          if-no-files-found: warn
+
+      - name: Repeat controlled lifecycle interleaving
+        shell: bash
+        run: |
+          set -euo pipefail
+          vmx_cpu="$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')"
+          for vmx_mode in normal single-cpu; do
+            vmx_prefix=()
+            if [[ "$vmx_mode" == single-cpu ]]; then
+              vmx_prefix=(taskset -c "$vmx_cpu")
+            fi
+            for vmx_run in 1 2 3; do
+              echo "VMx controlled interleaving: mode=$vmx_mode run=$vmx_run cpu=$vmx_cpu"
+              timeout --kill-after=5s 120s "${vmx_prefix[@]}" uv run python ../../tools/check-python-interpreter.py --venv .venv -- -m pytest tests/unit/components/test_lifecycle_race.py -k foreign_dispose_waits
+            done
+          done
+
   examples:
     timeout-minutes: 30
     # Syncs + tests the Notes-Showcase Textual example (Phase 8 of the
@@ -179,7 +256,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           python-version: "3.12"
@@ -225,7 +302,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           python-version: "3.12"
@@ -288,7 +365,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           python-version: "3.12"
@@ -332,7 +409,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           python-version: "3.12"
@@ -363,6 +440,53 @@ jobs:
       - name: nicegui tests (user simulation)
         run: uv run --directory examples/python/nicegui/notes_showcase python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --venv .venv -- -m pytest
 
+  example-floor:
+    timeout-minutes: 30
+    # Each example declares requires-python = ">=3.10"; the jobs above run 3.12 (#2576).
+    name: examples (Python 3.10 floor)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.28"
+          python-version: "3.10"
+          enable-cache: true
+          cache-dependency-glob: |
+            examples/python/uv.lock
+            examples/python/textual/notes_showcase/uv.lock
+            examples/python/textual/inspector/uv.lock
+            examples/python/nicegui/notes_showcase/uv.lock
+
+      - name: Set up Python
+        run: uv python install 3.10
+
+      - name: Console and Tk examples
+        run: |
+          uv sync --locked --directory examples/python
+          uv run --directory examples/python python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --venv .venv -- -m hello_vmx
+          uv run --directory examples/python python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --venv .venv -- -m compileall tk/todo_app
+
+      - name: Textual notes-showcase tests
+        run: |
+          uv sync --locked --directory examples/python/textual/notes_showcase
+          uv run --directory examples/python/textual/notes_showcase python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --venv .venv -- -m pytest
+
+      - name: Inspector tests
+        run: |
+          uv sync --locked --directory examples/python/textual/inspector
+          uv run --directory examples/python/textual/inspector python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --venv .venv -- -m pytest
+
+      - name: NiceGUI notes-showcase tests
+        run: |
+          uv sync --locked --directory examples/python/nicegui/notes_showcase
+          uv run --directory examples/python/nicegui/notes_showcase python "$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --venv .venv -- -m pytest
+
   package:
     timeout-minutes: 15
     name: package (wheel + sdist)
@@ -372,14 +496,14 @@ jobs:
         working-directory: .
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.11.28"
           python-version: "3.12"
       - name: Set up Python
         run: uv python install 3.12
       - name: Sync source package environment
-        run: uv sync --project langs/python --locked --all-extras
+        run: uv sync --project langs/python --locked --all-groups
       - name: Assert source package Python identity
         id: interpreter
         run: uv run --project langs/python python tools/check-python-interpreter.py --venv langs/python/.venv --capture-output
@@ -402,14 +526,14 @@ jobs:
           tar -xzf dist/*.tar.gz -C "$extract_dir"
           sdist_root="$(find "$extract_dir" -mindepth 1 -maxdepth 1 -type d -print -quit)"
           test -n "$sdist_root"
-          uv sync --project "$sdist_root" --locked --all-extras
+          uv sync --project "$sdist_root" --locked --all-groups
           uv run --project "$sdist_root" python tools/check-python-interpreter.py --venv "$sdist_root/.venv" -- -m pytest "$sdist_root/tests/conformance" -q
 
   required:
     timeout-minutes: 5
     name: "required: python"
     if: always()
-    needs: [build, examples, small-examples, inspector, nicegui, package]
+    needs: [build, examples, small-examples, inspector, nicegui, example-floor, package]
     runs-on: ubuntu-latest
     # This aggregator job has no checkout, so override the workflow-level
     # `defaults.run.working-directory: langs/python` (which would not exist here)

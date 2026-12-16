@@ -1,6 +1,6 @@
-# 6.2.5. Composite Family
+# 6.2.6. Composite Family
 
-## 6.2.5.1. When To Use It
+## 6.2.6.1. When To Use It
 
 Use `CompositeVM<VM>` when the parent owns an ordered homogeneous child list and
 one child may be current. Tabs, note lists, result lists, and other "collection
@@ -19,7 +19,7 @@ construction instead of being provided directly.
   <a href="../../../assets/diagrams/composite-family.png">PNG</a>
 </p>
 
-## 6.2.5.2. Shape And Ownership
+## 6.2.6.2. Shape And Ownership
 
 `CompositeVM` adds one core concept on top of a collection container:
 
@@ -54,6 +54,18 @@ user lifecycle code fails during compensation, VMx surfaces that rollback
 failure instead of claiming that lifecycle state was restored exactly
 (ADR-0118).
 
+When a failed add, insert, index replacement or population also fails its
+lifecycle compensation, the reported failure gives access to the original
+operation failure and to the first compensation failure (ADR-0218):
+
+| Flavor     | Reported failure                                                                                                                       |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| C#         | `AggregateException`. `InnerExceptions[0]` is the original failure, and the compensation failures follow in order.                     |
+| Python     | the first compensation failure, raised `from` the original failure (`__cause__`).                                                      |
+| TypeScript | `ContainerRollbackError`, with the original failure as `cause` and the compensation failure as `rollbackError`.                        |
+| Swift      | `ContainerOwnershipError.attachmentFailed` with a `ContainerRollbackError` payload, which has `originalError` and `compensationError`. |
+| Rust       | `VmxError::ContainerRollback { original, compensation }`.                                                                              |
+
 Old-parent disposal requested by an attachment hook waits for commit or
 rollback. A committed transfer publishes old removal and new addition before a
 throwing/result-based flavor surfaces any deferred disposal failure. When
@@ -61,7 +73,7 @@ attachment already failed, that earlier error remains primary after rollback
 and disposal complete. A lazy population that already committed stays
 materialized rather than evaluating its factory again (ADR-0122).
 
-## 6.2.5.3. Lifecycle And Messaging
+## 6.2.6.3. Lifecycle And Messaging
 
 The composite owns both child lifecycle and selection messaging:
 
@@ -72,11 +84,11 @@ The composite owns both child lifecycle and selection messaging:
   no membership transaction, never waits and is never refused, so it also
   works while another thread adds a child or disposal is pending (spec/06 §5,
   ADR-0173)
-- by default, destruct and dispose walk the children first child first;
-  `DestructOrder(ChildOrder.Reverse)` walks them last child first, so a child
-  that depends on an earlier sibling is torn down before it (ADR-0161).
-  Construct order does not change, and every child is still disposed before
-  the composite, unless the dispose is foreign (spec 02 §7)
+- the default destruct and dispose order is unspecified (spec 02 §6). Only
+  `DestructOrder(ChildOrder.Reverse)` is guaranteed: it walks the children last
+  child first, so a child that depends on an earlier sibling is torn down before
+  it (ADR-0161). Construct order does not change, and every child is still
+  disposed before the composite, unless the dispose is foreign (spec 02 §7)
 - `Current` changes publish the parent `Current` property and the affected
   children's `IsCurrent`
 - disposal requested by a current-changed callback is deferred until the
@@ -93,7 +105,7 @@ The composite owns both child lifecycle and selection messaging:
 Rust background-child settling follows the shared container rule in
 [ViewModel Families](index.md#6213-lifecycle-and-messaging).
 
-### 6.2.5.3.1. Selection And Membership Transactions
+### 6.2.6.3.1. Selection And Membership Transactions
 
 Selection never opens, joins or waits for a membership transaction, in any
 flavor (spec/06 §4.3, ADR-0173). Each selection validates and commits under
@@ -117,7 +129,7 @@ the composite's own locks and then publishes:
 - **Publications can interleave.** Two threads that select at the same time
   can publish their changes in either order.
 
-### 6.2.5.3.2. Restoring The Current Child
+### 6.2.6.3.2. Restoring The Current Child
 
 The `Current(selector)` hook runs during every construct phase, including the
 construct phase of `reconstruct()` (spec/06 §3.2, ADR-0158). Destruct first sets `Current` to
@@ -154,7 +166,7 @@ const tabs = CompositeVM.builder<ComponentVM>()
   ADR-0173). Every flavor follows these rules, and the assignment is
   synchronous also with `AsyncSelection(true)`.
 
-## 6.2.5.4. Cross-Language Surface
+## 6.2.6.4. Cross-Language Surface
 
 | Concept               | C#                                  | Python                               | TypeScript                 | Swift                     | Rust                                  |
 | --------------------- | ----------------------------------- | ------------------------------------ | -------------------------- | ------------------------- | ------------------------------------- |
@@ -164,7 +176,7 @@ const tabs = CompositeVM.builder<ComponentVM>()
 | Initial selector hook | `Current(selector)`                 | `current(selector)`                  | `current(selector)`        | `current(selector)`       | `current(selector)`                   |
 | Reverse teardown      | `DestructOrder(ChildOrder.Reverse)` | `destruct_order(ChildOrder.REVERSE)` | `destructOrder("reverse")` | `destructOrder(.reverse)` | `destruct_order(ChildOrder::Reverse)` |
 
-## 6.2.5.5. Example
+## 6.2.6.5. Example
 
 === "C#"
 
@@ -221,10 +233,11 @@ const tabs = CompositeVM.builder<ComponentVM>()
 
 Rust ships both `CompositeVm` and `ModeledCompositeVm`. A Rust
 `FilteredCompositeVm` takes its cursor
-policy at construction (`with_cursor_policy`, `scored_with_cursor_policy`) and
+policy at construction (`with_cursor_policy`, `scored_with_cursor_policy`),
+exposes `move_first_visible`, `move_last_visible` and `set_wrap` (ADR-0333), and
 publishes `changed()` (ADR-0207).
 
-## 6.2.5.6. Common Pitfalls
+## 6.2.6.6. Common Pitfalls
 
 - Using a composite for recursive trees. `HierarchicalVM` carries the tree
   semantics directly.
@@ -237,8 +250,10 @@ publishes `changed()` (ADR-0207).
 - Updating selection predicates without wiring current-changed triggers into
   commands that depend on selection.
 
-## 6.2.5.7. Related Primitives
+## 6.2.6.7. Related Primitives
 
+- Alternatives: [Group Family](group-family.md) when no child is current;
+  [Hierarchical Family](hierarchical-family.md) when children nest to any depth.
 - [Group Family](group-family.md)
 - [Hierarchical Family](hierarchical-family.md)
 - [Command Families](../command-families.md)

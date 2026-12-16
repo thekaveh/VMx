@@ -14,12 +14,13 @@ from urllib.parse import unquote, urlparse, urlsplit
 import yaml
 from markdown_it import MarkdownIt
 
-from scripts.docs import build_docs
+from scripts.docs import build_docs, naming
 from scripts.docs.links import (
     find_html_link_attributes,
     find_links,
     find_reference_links,
     is_forbidden,
+    is_site_url,
     table_line_indexes,
 )
 from scripts.docs.manifest import load_manifest
@@ -162,7 +163,7 @@ def _scan_repo_surface_markdown(repo_root: Path) -> list[Path]:
         )
         if (repo_root / name).is_file()
     ]
-    for root_name in ("docs/content", "docs/maintenance", "examples", "langs", "tools"):
+    for root_name in ("docs/content", "docs/maintenance", "examples", "langs", "packages", "tools"):
         for path in _scan_markdown(repo_root / root_name):
             if REPO_SURFACE_EXCLUDED_PARTS.intersection(path.relative_to(repo_root).parts):
                 continue
@@ -230,7 +231,9 @@ def check_project_opening(repo_root: Path) -> list[Finding]:
                     f"{relative}: project opening differs from canonical summary",
                 )
             )
-        expected_source = os.path.relpath(opener.poster_source, start=relative.parent or Path("."))
+        expected_source = os.path.relpath(
+            str(opener.poster_source), start=str(relative.parent or Path("."))
+        )
         if not _has_canonical_poster(markdown, expected_source, opener.poster_alt):
             findings.append(
                 Finding(
@@ -288,8 +291,17 @@ def check_self_containment(repo_root: Path) -> list[Finding]:
         text = path.read_text(encoding="utf-8")
         targets = [link.target for link in find_links(text)]
         targets.extend(attribute.target for attribute in find_html_link_attributes(text))
+        content_page = path.relative_to(repo_root).parts[:2] == ("docs", "content")
         for target in targets:
-            if is_forbidden(target, "repo"):
+            if content_page and is_site_url(target):
+                findings.append(
+                    Finding(
+                        "error",
+                        f"{path.relative_to(repo_root)}: docs/content page links the site; "
+                        f"link the source page instead: {target}",
+                    )
+                )
+            elif is_forbidden(target, "repo"):
                 findings.append(
                     Finding(
                         "error",
@@ -393,6 +405,25 @@ def _repository_url_target(
     return repo_root.joinpath(*segments), None
 
 
+SITE_BASE_PATH = "/VMx"
+
+
+def _site_url_findings(repo_root: Path, relative: Path, target: str) -> list[Finding]:
+    """Resolve a documentation-site URL against generated/site, with its fragment."""
+    parsed = urlsplit(html.unescape(target.strip()))
+    route = parsed.path
+    if not route.endswith("/") and "." not in route.rsplit("/", 1)[-1]:
+        route = f"{route}/"
+    site_root = repo_root / "generated/site"
+    page = _generated_site_target(site_root / "index.md", site_root, route, SITE_BASE_PATH)
+    if page is None:
+        return [Finding("error", f"{relative}: site page does not exist: {target}")]
+    fragment = unquote(parsed.fragment)
+    if fragment and page.suffix == ".md" and fragment not in _heading_anchors(page):
+        return [Finding("error", f"{relative}: site heading fragment does not exist: {target}")]
+    return []
+
+
 def check_canonical_links(repo_root: Path) -> list[Finding]:
     """Reject repository-local links whose target or heading fragment is absent.
 
@@ -418,6 +449,9 @@ def check_canonical_links(repo_root: Path) -> list[Finding]:
         targets = [link.target for link in find_links(text)]
         targets.extend(attribute.target for attribute in find_html_link_attributes(text))
         for target in targets:
+            if is_site_url(target):
+                findings.extend(_site_url_findings(repo_root, relative, target))
+                continue
             if target.startswith(("http://", "https://")):
                 resolved, problem = _repository_url_target(target, repo_root, tracked)
                 if problem is not None:
@@ -723,6 +757,57 @@ def check_professional_markdown(repo_root: Path) -> list[Finding]:
     return findings
 
 
+FOOTNOTE_DEFINITION_RE = re.compile(r"^\[\^[^\]\s]+\]:")
+
+
+def unindented_footnote_paragraphs(markdown: str) -> list[int]:
+    """Return the line numbers of paragraphs that lost a footnote's indent.
+
+    GFM continues a footnote definition past a blank line only through lines
+    indented by four spaces. An unindented paragraph after a blank line that
+    follows a footnote therefore renders outside the footnote.
+    """
+    found: list[int] = []
+    in_footnote = False
+    in_fence = False
+    after_blank = False
+    for number, line in enumerate(markdown.splitlines(), start=1):
+        if line.lstrip().startswith(("```", "~~~")):
+            in_fence = not in_fence
+            after_blank = False
+            continue
+        if in_fence:
+            continue
+        if not line.strip():
+            after_blank = True
+            continue
+        if line.startswith("#"):
+            in_footnote = False
+        elif FOOTNOTE_DEFINITION_RE.match(line):
+            in_footnote = True
+        elif in_footnote and after_blank and not line.startswith((" ", "\t")):
+            found.append(number)
+            in_footnote = False
+        after_blank = False
+    return found
+
+
+def check_footnote_continuations(repo_root: Path) -> list[Finding]:
+    """Reject footnote paragraphs that lost their four-space continuation indent."""
+    findings: list[Finding] = []
+    for path in _scan_repo_surface_markdown(repo_root):
+        text = path.read_text(encoding="utf-8")
+        for line_number in unindented_footnote_paragraphs(text):
+            findings.append(
+                Finding(
+                    "error",
+                    f"{path.relative_to(repo_root)}:{line_number}: paragraph after a "
+                    "footnote definition is not indented by four spaces",
+                )
+            )
+    return findings
+
+
 def check_historical_audits(repo_root: Path) -> list[Finding]:
     """Keep point-in-time audit reports visibly archival and discoverable."""
     audit_root = repo_root / "docs/audit"
@@ -993,6 +1078,7 @@ def check(repo_root: Path) -> list[Finding]:
     findings.extend(check_generated_html_links(repo_root))
     findings.extend(check_raw_html_headings(repo_root))
     findings.extend(check_professional_markdown(repo_root))
+    findings.extend(check_footnote_continuations(repo_root))
     findings.extend(check_historical_audits(repo_root))
     findings.extend(check_completeness(repo_root))
     findings.extend(check_heading_numbers(repo_root))
@@ -1000,6 +1086,7 @@ def check(repo_root: Path) -> list[Finding]:
     findings.extend(check_table_code_pipes(repo_root))
     findings.extend(check_placeholders(repo_root))
     findings.extend(check_checked_snippets(repo_root))
+    findings.extend(Finding("error", problem) for problem in naming.check(repo_root))
     return findings
 
 

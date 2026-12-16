@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 private struct HubFormModel: Equatable {
@@ -17,10 +18,12 @@ final class FormVMSetModelHubPublicationTests: XCTestCase {
             hub: hub,
             strict: true,
             snapshotter: { $0 },
-            validators: ["value": { model in
-                trace.append("validate")
-                return model.value.isEmpty ? "required" : nil
-            }]
+            validators: [
+                "value": { model in
+                    trace.append("validate")
+                    return model.value.isEmpty ? "required" : nil
+                }
+            ]
         )
         trace.removeAll()
 
@@ -33,8 +36,9 @@ final class FormVMSetModelHubPublicationTests: XCTestCase {
         var reentered = false
         let hubCancellable = hub.messages.sink { message in
             guard let changed = message as? PropertyChangedMessage,
-                  changed.sender === form,
-                  changed.propertyName == "model" else { return }
+                changed.sender === form,
+                changed.propertyName == "model"
+            else { return }
             observed.append((form.model.value, form.isValid, form.approveCommand.canExecute()))
             trace.append("model")
             if !reentered {
@@ -107,8 +111,9 @@ final class FormVMSetModelHubPublicationTests: XCTestCase {
         try await resetForm.approveAsync()
 
         XCTAssertEqual(resetForm.model.value, "reset")
-        XCTAssertTrue(resetMessages.compactMap { $0 as? PropertyChangedMessage }
-            .filter { $0.propertyName == "model" }.isEmpty)
+        XCTAssertTrue(
+            resetMessages.compactMap { $0 as? PropertyChangedMessage }
+                .filter { $0.propertyName == "model" }.isEmpty)
 
         withExtendedLifetime([
             errorsCancellable,

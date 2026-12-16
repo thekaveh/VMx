@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-# Add tools/ to sys.path so we can import check_conformance_coverage as a module.
+# Add tools/ to sys.path so we can import check_conformance_coverage and the shared
+# conformance_markers module (no hyphen, so the checkers import it by name) as modules.
 TOOLS_DIR = Path(__file__).resolve().parents[1]
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
@@ -20,7 +21,7 @@ PYTHON_PROJECT = TOOLS_DIR.parent / "langs" / "python" / "pyproject.toml"
 
 
 def _require_pinned_markdown_it() -> None:
-    """Stop the run when markdown-it-py differs from the `tools` extra pin.
+    """Stop the run when markdown-it-py differs from the `tools` group pin.
 
     The release gate parses CHANGELOG blocks with the CommonMark HTML-block tag
     list of the pinned parser. Another version gives assertion diffs that do not
@@ -37,9 +38,9 @@ def _require_pinned_markdown_it() -> None:
         installed = None
     if installed != pinned:
         raise pytest.UsageError(
-            f"tools/tests needs markdown-it-py {pinned} (the `tools` extra pin), "
+            f"tools/tests needs markdown-it-py {pinned} (the `tools` group pin), "
             f"but {sys.executable} has {installed or 'no markdown-it-py'}. Run "
-            "`uv sync --locked --all-extras` in langs/python, then run "
+            "`uv sync --locked --all-groups` in langs/python, then run "
             "`uv --project langs/python run python -m pytest tools/tests/`."
         )
 
@@ -63,6 +64,7 @@ def _preload_scripts() -> None:
     """Pre-load all check-*.py scripts under hyphen-stripped aliases."""
     _preload("check-conformance-coverage.py", "check_conformance_coverage")
     _preload("check-conformance-catalog.py", "check_conformance_catalog")
+    _preload("check-python-interpreter.py", "check_python_interpreter")
     _preload("check-conformance-execution.py", "check_conformance_execution")
     _preload("check-fixture-contracts.py", "check_fixture_contracts")
     _preload("check-axaml-codebehind.py", "check_axaml_codebehind")
@@ -100,6 +102,7 @@ def _preload_scripts() -> None:
     _preload("check-python-api.py", "check_python_api")
     _preload("check-typescript-api.py", "check_typescript_api")
     _preload("check-swift-subscript-chains.py", "check_swift_subscript_chains")
+    _preload("check-swift-forwarding-overrides.py", "check_swift_forwarding_overrides")
     _preload("check-rust-api-baseline.py", "check_rust_api_baseline")
 
 

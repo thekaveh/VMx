@@ -176,7 +176,7 @@ shipping defect without a reproduction at the named boundary.
    `testDisposeDuringReconstructDestructHookSkipsConstructPhase` (line 240)
    acknowledges the destruct hook but uses a completion-semaphore timeout for
    the disposer. Instrument the foreign-hook wait in
-   [`langs/swift/Sources/VMx/Lifecycle/ComponentVMBase.swift`](../../langs/swift/Sources/VMx/Lifecycle/ComponentVMBase.swift), propagate the
+   [`langs/swift/Sources/VMx/Components/ComponentVMBase.swift`](../../langs/swift/Sources/VMx/Components/ComponentVMBase.swift), propagate the
    reconstruct result, and release/join both participants on every path. Its
    `testBackgroundConstructRacingDisposeNeverResurrectsOrPublishesPostDispose`
    (line 406) is bounded stress despite its loop, and

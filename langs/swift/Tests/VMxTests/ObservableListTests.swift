@@ -1,13 +1,14 @@
+import Combine
 //
 // ObservableListTests.swift — conformance tests for ObservableList<T>.
 //
-// Claimed IDs: COL-005, COL-006, COL-007, COL-008, COL-009, COL-023.
+// Claimed IDs: COL-005, COL-006, COL-007, COL-008, COL-009, COL-023, COL-082, COL-083.
 //
 // NOTE: `swift test` cannot run on a CommandLineTools-only host (no XCTest
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class ObservableListTests: XCTestCase {
@@ -22,9 +23,9 @@ final class ObservableListTests: XCTestCase {
     // ── COL-005 ──────────────────────────────────────────────────────────────
 
     /// COL-005 — ObservableList ItemAdded emits (item, index) on append.
-    func testCOL005AppendEmitsItemAddedWithCorrectPayload() {
+    func testCol005AppendEmitsItemAddedWithCorrectPayload() {
         let sut = ObservableList<String>()
-        sut.append("a") // pre-populate so index is predictable
+        sut.append("a")  // pre-populate so index is predictable
 
         var received: [ItemAddedEvent<String>] = []
         sut.itemAdded
@@ -41,7 +42,7 @@ final class ObservableListTests: XCTestCase {
     // ── COL-006 ──────────────────────────────────────────────────────────────
 
     /// COL-006 — ObservableList ItemRemoved emits (item, indexBeforeRemoval) on removeAt.
-    func testCOL006RemoveAtEmitsItemRemovedWithIndexBeforeRemoval() {
+    func testCol006RemoveAtEmitsItemRemovedWithIndexBeforeRemoval() {
         let sut = ObservableList<String>()
         sut.append("x")
         sut.append("y")
@@ -52,11 +53,11 @@ final class ObservableListTests: XCTestCase {
             .sink { received.append($0) }
             .store(in: &cancellables)
 
-        sut.removeAt(1) // remove "y" at index 1
+        sut.removeAt(1)  // remove "y" at index 1
 
         XCTAssertEqual(received.count, 1)
         XCTAssertEqual(received[0].item, "y")
-        XCTAssertEqual(received[0].index, 1) // index before removal
+        XCTAssertEqual(received[0].index, 1)  // index before removal
     }
 
     /// remove(_:) removes the first occurrence by value (Equatable convenience,
@@ -77,14 +78,14 @@ final class ObservableListTests: XCTestCase {
         XCTAssertEqual(received[0].item, "y")
         XCTAssertEqual(received[0].index, 1)
 
-        XCTAssertFalse(sut.remove("absent")) // not found -> false, no further event
+        XCTAssertFalse(sut.remove("absent"))  // not found -> false, no further event
         XCTAssertEqual(received.count, 1)
     }
 
     // ── COL-007 ──────────────────────────────────────────────────────────────
 
     /// COL-007 — ObservableList ItemReplaced emits (newItem, oldItem, index) on replace.
-    func testCOL007ReplaceEmitsItemReplacedWithCorrectPayload() {
+    func testCol007ReplaceEmitsItemReplacedWithCorrectPayload() {
         let sut = ObservableList<String>()
         sut.append("old")
         sut.append("other")
@@ -111,7 +112,7 @@ final class ObservableListTests: XCTestCase {
     // ── COL-008 ──────────────────────────────────────────────────────────────
 
     /// COL-008 — ItemAdded fires before propertyChanged("Count") on every add.
-    func testCOL008GranularEventFiresBeforePropertyChangedCount() {
+    func testCol008GranularEventFiresBeforePropertyChangedCount() {
         let sut = ObservableList<Int>()
         var callOrder: [String] = []
         var countsAtCountNotification: [Int] = []
@@ -136,7 +137,7 @@ final class ObservableListTests: XCTestCase {
     // ── COL-009 ──────────────────────────────────────────────────────────────
 
     /// COL-009 — Inside withBatch only a single reset fires; granular events are suppressed.
-    func testCOL009InsideBatchOnlyResetFiresGranularEventsSuppressed() {
+    func testCol009InsideBatchOnlyResetFiresGranularEventsSuppressed() {
         let sut = ObservableList<Int>()
 
         var granularEvents: [String] = []
@@ -161,9 +162,9 @@ final class ObservableListTests: XCTestCase {
     // ── COL-023 ──────────────────────────────────────────────────────────────
 
     /// COL-023 — Batch with count-changing mutations emits reset then propertyChanged("Count").
-    func testCOL023CountChangingBatchEmitsResetThenPropertyChangedCount() {
+    func testCol023CountChangingBatchEmitsResetThenPropertyChangedCount() {
         let sut = ObservableList<Int>()
-        sut.append(10) // pre-populate: count = 1
+        sut.append(10)  // pre-populate: count = 1
 
         var callOrder: [String] = []
         var countAtReset = -1
@@ -198,7 +199,7 @@ final class ObservableListTests: XCTestCase {
     }
 
     /// COL-023 — Empty batch emits neither reset nor propertyChanged("Count").
-    func testCOL023EmptyBatchEmitsNothing() {
+    func testCol023EmptyBatchEmitsNothing() {
         let sut = ObservableList<Int>()
         sut.append(1)
 
@@ -206,7 +207,9 @@ final class ObservableListTests: XCTestCase {
         sut.reset.sink { events.append("reset") }.store(in: &cancellables)
         sut.propertyChanged.sink { name in events.append("pc:\(name)") }.store(in: &cancellables)
 
-        sut.withBatch { /* nothing */ }
+        sut.withBatch {
+            // nothing
+        }
 
         XCTAssertEqual(events, [])
     }
@@ -226,7 +229,7 @@ final class ObservableListTests: XCTestCase {
     }
 
     /// COL-023 — Count-preserving batch (replace only) emits reset but NOT propertyChanged("Count").
-    func testCOL023CountPreservingBatchEmitsResetButNotCount() {
+    func testCol023CountPreservingBatchEmitsResetButNotCount() {
         let sut = ObservableList<Int>()
         sut.append(1)
         sut.append(2)
@@ -241,5 +244,169 @@ final class ObservableListTests: XCTestCase {
 
         // reset fires because there was a mutation, but no Count notification
         XCTAssertEqual(events, ["reset"])
+    }
+
+    // ── COL-082 ──────────────────────────────────────────────────────────────
+
+    /// COL-082 — An append and an insert each emit one collectionChanged reset event, after itemAdded and before Count.
+    func testCol082AppendAndInsertEmitOneCollectionChangedBetweenItemAddedAndCount() {
+        let sut = ObservableList<String>()
+        var log: [String] = []
+        var received: [CollectionChangedEvent] = []
+        sut.itemAdded.sink { _ in log.append("item_added") }.store(in: &cancellables)
+        sut.collectionChanged.sink {
+            received.append($0)
+            log.append("collection_changed")
+        }.store(in: &cancellables)
+        sut.propertyChanged.sink { log.append("property_changed:\($0)") }.store(in: &cancellables)
+
+        sut.append("a")
+        XCTAssertEqual(log, ["item_added", "collection_changed", "property_changed:Count"])
+        XCTAssertEqual(received.count, 1)
+        XCTAssertEqual(received[0].action, .reset)
+        XCTAssertTrue(received[0].newItems.isEmpty)
+        XCTAssertTrue(received[0].oldItems.isEmpty)
+        XCTAssertEqual(received[0].newIndex, -1)
+        XCTAssertEqual(received[0].oldIndex, -1)
+
+        log = []
+        sut.insert("b", at: 0)
+        XCTAssertEqual(log, ["item_added", "collection_changed", "property_changed:Count"])
+        XCTAssertEqual(received.count, 2)
+    }
+
+    /// COL-082 — A removal emits one collectionChanged after itemRemoved and before Count.
+    func testCol082RemoveEmitsOneCollectionChangedBetweenItemRemovedAndCount() {
+        let sut = ObservableList<String>()
+        sut.append("x")
+        sut.append("y")
+        var log: [String] = []
+        var received = 0
+        sut.itemRemoved.sink { _ in log.append("item_removed") }.store(in: &cancellables)
+        sut.collectionChanged.sink { _ in
+            received += 1
+            log.append("collection_changed")
+        }.store(in: &cancellables)
+        sut.propertyChanged.sink { log.append("property_changed:\($0)") }.store(in: &cancellables)
+
+        sut.removeAt(0)
+
+        XCTAssertEqual(log, ["item_removed", "collection_changed", "property_changed:Count"])
+        XCTAssertEqual(received, 1)
+    }
+
+    /// COL-082 — A replace emits one collectionChanged after itemReplaced and no Count, since the count is unchanged.
+    func testCol082ReplaceEmitsOneCollectionChangedAfterItemReplacedWithoutCount() {
+        let sut = ObservableList<String>()
+        sut.append("old")
+        var log: [String] = []
+        sut.itemReplaced.sink { _ in log.append("item_replaced") }.store(in: &cancellables)
+        sut.collectionChanged.sink { _ in log.append("collection_changed") }.store(
+            in: &cancellables)
+        sut.propertyChanged.sink { log.append("property_changed:\($0)") }.store(in: &cancellables)
+
+        sut.replace(at: 0, with: "new")
+
+        XCTAssertEqual(log, ["item_replaced", "collection_changed"])
+    }
+
+    /// COL-082 — An effective clear and an effective replaceAll each emit one collectionChanged after reset and before Count when the count changes.
+    func testCol082EffectiveClearAndReplaceAllEmitOneCollectionChangedAfterReset() {
+        let sut = ObservableList<Int>()
+        sut.append(1)
+        sut.append(2)
+        var log: [String] = []
+        sut.reset.sink { log.append("reset") }.store(in: &cancellables)
+        sut.collectionChanged.sink { _ in log.append("collection_changed") }.store(
+            in: &cancellables)
+        sut.propertyChanged.sink { log.append("property_changed:\($0)") }.store(in: &cancellables)
+
+        // Same-length replaceAll: a reset and one collectionChanged, no Count.
+        sut.replaceAll([3, 4])
+        XCTAssertEqual(log, ["reset", "collection_changed"])
+
+        log = []
+        sut.replaceAll([5])
+        XCTAssertEqual(log, ["reset", "collection_changed", "property_changed:Count"])
+
+        log = []
+        sut.clear()
+        XCTAssertEqual(log, ["reset", "collection_changed", "property_changed:Count"])
+    }
+
+    /// COL-082 — Clearing an empty list and replacing an empty list with nothing emit no collectionChanged.
+    func testCol082NoOpClearAndEmptyReplaceAllEmitNothing() {
+        let sut = ObservableList<Int>()
+        var received = 0
+        sut.collectionChanged.sink { _ in received += 1 }.store(in: &cancellables)
+
+        sut.clear()
+        sut.replaceAll([Int]())
+
+        XCTAssertEqual(received, 0)
+    }
+
+    /// COL-082 — ReadOnlyObservableList delivers the same collectionChanged emissions as its backing list.
+    func testCol082ReadOnlyViewDeliversSameCollectionChangedEmissions() {
+        let sut = ObservableList<Int>()
+        let view = ReadOnlyObservableList(sut)
+        var sourceCount = 0
+        var viewCount = 0
+        sut.collectionChanged.sink { _ in sourceCount += 1 }.store(in: &cancellables)
+        view.collectionChanged.sink { _ in viewCount += 1 }.store(in: &cancellables)
+
+        sut.append(1)
+        sut.replace(at: 0, with: 2)
+        sut.clear()
+        sut.clear()  // no-op: the list is already empty
+
+        XCTAssertEqual(sourceCount, 3)
+        XCTAssertEqual(viewCount, sourceCount)
+    }
+
+    // ── COL-083 ──────────────────────────────────────────────────────────────
+
+    /// COL-083 — A batch with three mutations emits one collectionChanged at the outermost exit, after the batch reset and before Count.
+    ///
+    /// In Swift a subscriber cannot fail (spec/03 §3.6), so this test covers the
+    /// batch half of COL-083 only; the failing-subscriber half has no Swift form.
+    func testCol083BatchWithThreeMutationsEmitsOneCollectionChangedAtOuterExit() {
+        let sut = ObservableList<Int>()
+        sut.append(1)
+        var log: [String] = []
+        sut.itemAdded.sink { _ in log.append("item_added") }.store(in: &cancellables)
+        sut.itemRemoved.sink { _ in log.append("item_removed") }.store(in: &cancellables)
+        sut.reset.sink { log.append("reset") }.store(in: &cancellables)
+        sut.collectionChanged.sink { _ in log.append("collection_changed") }.store(
+            in: &cancellables)
+        sut.propertyChanged.sink { log.append("property_changed:\($0)") }.store(in: &cancellables)
+
+        sut.withBatch {
+            sut.append(2)
+            sut.append(3)
+            sut.removeAt(0)
+        }
+
+        XCTAssertEqual(log, ["reset", "collection_changed", "property_changed:Count"])
+    }
+
+    /// COL-083 — A nested batch emits nothing at its own exit and one collectionChanged at the outermost exit.
+    ///
+    /// As with the test above, a Swift subscriber cannot fail (spec/03 §3.6), so
+    /// only the batch half of COL-083 is covered here.
+    func testCol083NestedBatchEmitsOneCollectionChangedAtOutermostExit() {
+        let sut = ObservableList<Int>()
+        var received = 0
+        sut.collectionChanged.sink { _ in received += 1 }.store(in: &cancellables)
+
+        sut.withBatch {
+            sut.withBatch {
+                sut.append(1)
+            }
+            XCTAssertEqual(received, 0, "an inner batch exit must not emit")
+            sut.append(2)
+        }
+
+        XCTAssertEqual(received, 1)
     }
 }

@@ -14,6 +14,12 @@ is its read-only facade, returned by the dictionary key views (ADR-0193).
 
 :class:`ObservableDictionary` is a two-key observable dictionary with distinct-key
 observable views. See spec/21-collections.md §4 and ADR-0025.
+
+:class:`ChangeSet` collects keyed ``added``, ``changed`` and ``removed`` marks that
+coalesce until the host takes them. See spec/21-collections.md §10 and ADR-0309.
+
+:class:`SelectionSet` holds the selected keys of a collection in selection order and
+emits the new keys once per effective operation. See spec/21-collections.md §11 and ADR-0324.
 """
 
 from __future__ import annotations
@@ -24,6 +30,7 @@ from vmx.collections.aggregate_change_stream import (
     AggregateChangeStream,
 )
 from vmx.collections.batch import BatchUpdateHandle
+from vmx.collections.change_set import ChangeSet, ChangeSetDiff
 from vmx.collections.collection_changed import CollectionChangedEvent
 from vmx.collections.keyed_serviced_observable_collection import (
     KeyedServicedObservableCollection,
@@ -33,6 +40,7 @@ from vmx.collections.observable_list import ObservableList, ReadOnlyObservableLi
 from vmx.collections.observable_membership import ObservableMembershipSource
 from vmx.collections.paged_composition import PagedComposition
 from vmx.collections.protocols import SelectableVmCollectionProto, VmCollectionProto
+from vmx.collections.selection_set import SelectionSet
 from vmx.collections.serviced_observable_collection import ServicedObservableCollection
 from vmx.collections.token_paged_composition import TokenPagedComposition
 
@@ -41,6 +49,8 @@ __all__ = [
     "AggregateChangeReason",
     "AggregateChangeStream",
     "BatchUpdateHandle",
+    "ChangeSet",
+    "ChangeSetDiff",
     "CollectionChangedEvent",
     "KeyedServicedObservableCollection",
     "ObservableDictionary",
@@ -49,6 +59,7 @@ __all__ = [
     "PagedComposition",
     "ReadOnlyObservableList",
     "SelectableVmCollectionProto",
+    "SelectionSet",
     "ServicedObservableCollection",
     "TokenPagedComposition",
     "VmCollectionProto",

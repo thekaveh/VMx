@@ -14,385 +14,6 @@ using VMx.Services;
 namespace VMx.Components;
 
 /// <summary>
-/// Non-generic parent reference used by ComponentVMBase.
-/// Exposes only what a child needs from its parent composite for selection logic.
-/// Implemented by all ICompositeVM&lt;VM&gt; concrete classes.
-/// </summary>
-internal interface IParentCompositeVM
-{
-    /// <summary>The component that owns this child collection.</summary>
-    IComponentVM? Owner { get; }
-
-    /// <summary>The owner's own parent, used for identity-based cycle checks.</summary>
-    IParentCompositeVM? OwnerParent { get; }
-
-    /// <summary>True when children can select/deselect into a parent-owned current slot.</summary>
-    bool SupportsChildSelection { get; }
-
-    /// <summary>The currently selected child, or null.</summary>
-    IComponentVM? CurrentChild { get; }
-
-    /// <summary>Selects the given child (typed as IComponentVM).</summary>
-    void SelectChild(IComponentVM vm);
-
-    /// <summary>Deselects the given child.</summary>
-    void DeselectChild(IComponentVM vm);
-
-    /// <summary>Whether this parent contains the exact child identity.</summary>
-    bool ContainsChild(IComponentVM vm);
-
-    /// <summary>Stage-detaches a child without publishing the removal.</summary>
-    ParentTransferToken DetachForTransfer(IComponentVM vm);
-
-    /// <summary>
-    /// Called once by a child after it published Disposed from its own
-    /// disposal. A composite clears the child as Current (spec/06 §4.3 rule 9,
-    /// ADR-0189); a parent without a selection slot ignores it.
-    /// </summary>
-    void ChildDisposed(IComponentVM vm);
-}
-
-/// <summary>
-/// One-shot transaction returned by an old parent while a new parent attempts
-/// to take ownership of a child.
-/// </summary>
-internal sealed class ParentTransferToken
-{
-    private readonly Action _commit;
-    private readonly Action _rollback;
-    private bool _finished;
-
-    internal ParentTransferToken(Action commit, Action rollback)
-    {
-        _commit = commit;
-        _rollback = rollback;
-    }
-
-    internal void Commit()
-    {
-        if (_finished) throw new InvalidOperationException("Parent transfer token is already finished.");
-        _finished = true;
-        _commit();
-    }
-
-    internal void Rollback()
-    {
-        if (_finished) throw new InvalidOperationException("Parent transfer token is already finished.");
-        _finished = true;
-        _rollback();
-    }
-}
-
-/// <summary>
-/// Internal interface allowing composites to set Parent and IsCurrent on children
-/// without exposing these mutators on the public IComponentVM contract.
-/// </summary>
-internal interface IComponentVMInternals
-{
-    IParentCompositeVM? Parent { get; }
-    IComponentVM OwnershipIdentity { get; }
-    void SetParent(IParentCompositeVM? parent);
-    void SetIsCurrent(bool value);
-    bool CommitIsCurrent(bool value);
-    void PublishIsCurrent();
-    Task ConstructOrJoinAsync();
-    Task JoinConstructAsync();
-    Task? TryJoinDestructAsync();
-
-    /// <summary>
-    /// Under the lifecycle gate: a construct is in flight (or its Constructed
-    /// state awaits publication), or the VM is Constructed. An add that lost
-    /// the start of its child to the walk leaves the child alone then
-    /// (ADR-0218 rule 6).
-    /// </summary>
-    bool ConstructInFlightOrConstructed();
-}
-
-/// <summary>
-/// Extension helpers for <see cref="IComponentVM"/> → <see cref="IComponentVMInternals"/> cast.
-/// Used internally by composite and group implementations.
-/// </summary>
-internal static class ComponentVMExtensions
-{
-    internal static void SetParent(this IComponentVM vm, IParentCompositeVM? parent)
-        => (vm as IComponentVMInternals)?.SetParent(parent);
-
-    internal static IParentCompositeVM? GetParent(this IComponentVM vm)
-        => (vm as IComponentVMInternals)?.Parent;
-
-    internal static IComponentVM GetOwnershipIdentity(this IComponentVM vm)
-        => (vm as IComponentVMInternals)?.OwnershipIdentity ?? vm;
-
-    internal static void SetIsCurrent(this IComponentVM vm, bool value)
-        => (vm as IComponentVMInternals)?.SetIsCurrent(value);
-
-    internal static bool CommitIsCurrent(this IComponentVM vm, bool value)
-        => (vm as IComponentVMInternals)?.CommitIsCurrent(value) ?? false;
-
-    internal static void PublishIsCurrent(this IComponentVM vm)
-        => (vm as IComponentVMInternals)?.PublishIsCurrent();
-
-    internal static Task ConstructOrJoinAsync(this IComponentVM vm)
-        => vm is IComponentVMInternals internals
-            ? internals.ConstructOrJoinAsync()
-            : vm.ConstructAsync();
-
-    // A custom IComponentVM exposes no join, so one still Constructing is
-    // driven through its own ConstructAsync. Any other status is final: a
-    // joined child is never restarted.
-    internal static Task JoinConstructAsync(this IComponentVM vm)
-        => vm is IComponentVMInternals internals
-            ? internals.JoinConstructAsync()
-            : vm.Status == ConstructionStatus.Constructing
-                ? vm.ConstructAsync()
-                : Task.CompletedTask;
-
-    // Joins a destruct already in flight (#754); otherwise destructs through
-    // the VM's own DestructAsync, so a forwarding decorator's override still
-    // runs (spec/09). A destruct that another thread starts between the join
-    // check and that call is joined too (ADR-0218 rule 6, #1375). A custom
-    // IComponentVM exposes no join: its DestructAsync rejects a destruct
-    // already in flight.
-    internal static Task DestructOrJoinAsync(this IComponentVM vm)
-    {
-        var internals = vm as IComponentVMInternals;
-        if (internals?.TryJoinDestructAsync() is { } joined) return joined;
-        (vm as ComponentVMBase)?.DestructOrJoinProbeForTesting?.Invoke();
-        try
-        {
-            return vm.DestructAsync();
-        }
-        catch (StatusTransitionException) when (internals is not null)
-        {
-            if (internals.TryJoinDestructAsync() is { } started) return started;
-            if (vm.Status == ConstructionStatus.Destructed) return Task.CompletedTask;
-            throw;
-        }
-    }
-}
-
-/// <summary>Shared identity validation and old-parent staging for container mutations.</summary>
-internal static class ComponentOwnership
-{
-    private static readonly object Coordinator = new();
-
-    private sealed class ReservationBatch : IDisposable
-    {
-        private readonly OwnershipState[] _states;
-        private readonly bool _exclusive;
-        private bool _disposed;
-
-        internal ReservationBatch(OwnershipState[] states, bool exclusive = false)
-        {
-            _states = states;
-            _exclusive = exclusive;
-        }
-
-        public void Dispose()
-        {
-            if (_disposed) return;
-            _disposed = true;
-            if (_exclusive)
-                foreach (var state in _states) state.InProgress = false;
-            for (var index = _states.Length - 1; index >= 0; index--)
-                Exit(_states[index]);
-        }
-    }
-
-    private sealed class OwnershipState
-    {
-        internal readonly object Gate = new();
-        internal bool InProgress;
-
-        // Re-entrant holds by the thread that holds Gate; guarded by Gate.
-        internal int HoldCount;
-    }
-
-    // Records the holder of an identity in the wait graph on its first hold, so
-    // a thread that waits for the identity can see a wait-for cycle through
-    // it (#1047). Call only while holding the gate.
-    private static void Hold(OwnershipState state)
-    {
-        if (state.HoldCount++ == 0)
-            WaitForGraph.Shared.Acquire(state.Gate, Environment.CurrentManagedThreadId);
-    }
-
-    // Leaves the gate; the last exit removes the holder from the wait graph.
-    private static void Exit(OwnershipState state)
-    {
-        if (--state.HoldCount == 0) WaitForGraph.Shared.Release(state.Gate);
-        Monitor.Exit(state.Gate);
-    }
-
-    // Waits until the holder of a blocked identity lets it go. The wait joins
-    // the wait graph: a wait that would close a wait-for cycle through
-    // membership transactions, ownership gates or both is refused instead of
-    // deadlocking (#1047).
-    private static void WaitForRelease(OwnershipState blocked)
-    {
-        var caller = Environment.CurrentManagedThreadId;
-        var waits = WaitForGraph.Shared;
-        if (!waits.TryBeginWait(blocked.Gate, caller))
-            throw new InvalidOperationException(
-                "A component ownership transaction is in progress on a thread that " +
-                "waits for this one; waiting would deadlock.");
-        try
-        {
-            Monitor.Enter(blocked.Gate);
-            Monitor.Exit(blocked.Gate);
-        }
-        finally
-        {
-            waits.EndWait(caller);
-        }
-    }
-
-    private static readonly ConditionalWeakTable<IComponentVM, OwnershipState> States = new();
-
-    private static OwnershipState StateFor(IComponentVM child)
-        => States.GetValue(child.GetOwnershipIdentity(), static _ => new OwnershipState());
-
-    private static OwnershipState[] AcquireStates(IEnumerable<IComponentVM> children)
-    {
-        var states = children
-            .Select(StateFor)
-            .Distinct()
-            .ToArray();
-        while (true)
-        {
-            var acquired = new List<OwnershipState>(states.Length);
-            OwnershipState? blocked = null;
-            lock (Coordinator)
-            {
-                foreach (var state in states)
-                {
-                    if (Monitor.TryEnter(state.Gate))
-                    {
-                        Hold(state);
-                        acquired.Add(state);
-                    }
-                    else
-                    {
-                        blocked = state;
-                        break;
-                    }
-                }
-                if (blocked is null) return states;
-                for (var index = acquired.Count - 1; index >= 0; index--)
-                    Exit(acquired[index]);
-            }
-
-            // Never wait for one identity while retaining the coordinator or
-            // another identity. Once the blocker moves, retry the complete set.
-            WaitForRelease(blocked);
-        }
-    }
-
-    internal static IDisposable BeginReservationBatch(IEnumerable<IComponentVM> children)
-        => new ReservationBatch(AcquireStates(children));
-
-    /// <summary>
-    /// True while an ownership transaction holds the identity of
-    /// <paramref name="child"/>. Read without the identity's gate, so a caller
-    /// never waits for that transaction.
-    /// </summary>
-    internal static bool IsInProgress(IComponentVM child)
-        => Volatile.Read(ref StateFor(child).InProgress);
-
-    internal static IDisposable BeginExclusiveReservationBatch(
-        IEnumerable<IComponentVM> children)
-    {
-        var states = AcquireStates(children);
-        if (states.Any(state => state.InProgress))
-        {
-            for (var index = states.Length - 1; index >= 0; index--)
-                Exit(states[index]);
-            throw new InvalidOperationException(
-                "An ownership transaction is already in progress for a reserved component.");
-        }
-        foreach (var state in states) state.InProgress = true;
-        return new ReservationBatch(states, exclusive: true);
-    }
-
-    internal static void CommitThenPublish(
-        ParentTransferToken? transfer,
-        Action publish)
-        => CommitThenPublish([transfer], publish);
-
-    internal static void CommitThenPublish(
-        IEnumerable<ParentTransferToken?> transfers,
-        Action publish)
-    {
-        ExceptionDispatchInfo? firstError = null;
-        foreach (var transfer in transfers)
-            FirstFailure.Capture(ref firstError, transfer, static token => token?.Commit());
-        FirstFailure.Capture(ref firstError, publish);
-        firstError?.Throw();
-    }
-
-    internal static ParentTransferToken? BeginTransfer(
-        IComponentVM child,
-        IParentCompositeVM destination)
-    {
-        var identity = child.GetOwnershipIdentity();
-        var state = StateFor(identity);
-        AcquireStates([identity]);
-        if (state.InProgress)
-        {
-            Exit(state);
-            throw new InvalidOperationException(
-                $"Cannot transfer '{child.Name}': an ownership transaction is already in progress.");
-        }
-        state.InProgress = true;
-
-        ParentTransferToken? staged;
-        try
-        {
-            if (destination.ContainsChild(child))
-                throw new InvalidOperationException(
-                    $"Cannot add '{child.Name}': the destination already contains that identity.");
-
-            for (IParentCompositeVM? cursor = destination;
-                 cursor is not null;
-                 cursor = cursor.OwnerParent)
-            {
-                if (cursor.Owner is not null &&
-                    ReferenceEquals(cursor.Owner.GetOwnershipIdentity(), identity))
-                    throw new InvalidOperationException(
-                        $"Cannot add '{child.Name}': the operation would create a parent cycle.");
-            }
-
-            staged = child.GetParent()?.DetachForTransfer(child);
-        }
-        catch
-        {
-            state.InProgress = false;
-            Exit(state);
-            throw;
-        }
-
-        void Finish(bool commit)
-        {
-            try
-            {
-                if (staged is not null)
-                {
-                    if (commit) staged.Commit();
-                    else staged.Rollback();
-                }
-            }
-            finally
-            {
-                state.InProgress = false;
-                Exit(state);
-            }
-        }
-
-        return new ParentTransferToken(() => Finish(true), () => Finish(false));
-    }
-}
-
-/// <summary>
 /// Abstract base class for all ComponentVM variants. Implements <see cref="IComponentVM"/>:
 /// lifecycle state machine (Construct/Destruct/Reconstruct/Dispose), hub messaging,
 /// INPC events, built-in commands, and selection predicates.
@@ -428,9 +49,14 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
 
     /// <summary>
     /// The dispatcher supplied at construction, read-only and <c>protected</c>
-    /// so subclasses in any assembly can schedule on it (ADR-0229). It is the
-    /// same object as <c>_dispatcher</c>.
+    /// so subclasses in any assembly can schedule on it (ADR-0229).
     /// </summary>
+    /// <remarks>
+    /// Inside a subclass, an unqualified <c>Dispatcher</c> type name, such as
+    /// Avalonia's <c>Dispatcher.UIThread</c> or WPF's <c>Dispatcher.CurrentDispatcher</c>,
+    /// binds to this property. Write the namespace-qualified type, or add a
+    /// <c>using</c> alias.
+    /// </remarks>
     protected IDispatcher Dispatcher => _dispatcher;
 
     // ── Lifecycle state ─────────────────────────────────────────────────────
@@ -1008,7 +634,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
             // A hook failure stays first: a deferred cleanup failure never
             // replaces it (ADR-0126).
             if (!hookFailed) cleanupFailure = deferredFailure;
-            AfterHookLeaseReleasedForTesting?.Invoke();
+            _lifecycleProbes?.AfterHookLeaseReleased?.Invoke();
         }
 
         if (cleanupFailure is not null)
@@ -1075,7 +701,6 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     IParentCompositeVM? IComponentVMInternals.Parent => Parent;
     IComponentVM IComponentVMInternals.OwnershipIdentity => this;
     void IComponentVMInternals.SetParent(IParentCompositeVM? parent) => Parent = parent;
-    void IComponentVMInternals.SetIsCurrent(bool value) => IsCurrent = value;
     bool IComponentVMInternals.CommitIsCurrent(bool value) => CommitIsCurrent(value);
     void IComponentVMInternals.PublishIsCurrent() => PublishIsCurrentFlag();
     Task IComponentVMInternals.ConstructOrJoinAsync() => ConstructOrJoinAsync();
@@ -1240,7 +865,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
 
     /// <summary>
     /// Builds a built-in command, wiring the status trigger so its
-    /// <c>CanExecuteChanged</c> re-fires on every lifecycle transition (VMX-104).
+    /// <c>CanExecuteChanged</c> re-fires on every lifecycle transition.
     /// After disposal the trigger Subject is completed/disposed, so a command
     /// built post-dispose is built without it rather than subscribing to a
     /// disposed Subject. <paramref name="selectionInputs"/> adds the selection
@@ -1273,175 +898,218 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     public bool CanReconstruct() =>
         !_constructPublicationPending && _status == ConstructionStatus.Constructed;
 
-    // ── Lifecycle: Construct ────────────────────────────────────────────────
+    // ── Lifecycle: Construct and Destruct ───────────────────────────────────
+    /// <summary>
+    /// The statuses of one lifecycle direction (spec/02 §2.4, §2.5). Rollback is
+    /// the status a failed transition returns to.
+    /// </summary>
+    private readonly record struct LifecycleTransition(
+        string Operation,
+        ConstructionStatus Transient,
+        ConstructionStatus Settled,
+        ConstructionStatus Rollback);
+
+    /// <summary>An admitted transition: its queued transient publication.</summary>
+    private readonly record struct Admission(LifecycleDelivery Delivery, bool ShouldDrain);
+
+    private static readonly LifecycleTransition ConstructTransition = new(
+        "construct",
+        ConstructionStatus.Constructing,
+        ConstructionStatus.Constructed,
+        ConstructionStatus.Destructed);
+
+    private static readonly LifecycleTransition DestructTransition = new(
+        "destruct",
+        ConstructionStatus.Destructing,
+        ConstructionStatus.Destructed,
+        ConstructionStatus.Constructed);
+
     /// <inheritdoc/>
-    public void Construct()
+    public void Construct() => RunTransition(ConstructTransition, OnConstruct);
+
+    /// <inheritdoc/>
+    public void Destruct() => RunTransition(DestructTransition, OnDestruct);
+
+    /// <summary>The one body of construct and destruct, run for one direction value.</summary>
+    private void RunTransition(LifecycleTransition transition, Action hook)
     {
-        LifecycleDelivery delivery;
-        bool shouldDrain;
+        Admission? admission;
         lock (_gate)
         {
-            ThrowIfInlineDisposeCascadeLocked("construct");
-
-            // Idempotent: already Constructed → no-op (no message). A committed
-            // Constructed whose publication is pending is still in flight.
-            if (_status == ConstructionStatus.Constructed)
-            {
-                if (_constructPublicationPending)
-                    throw new StatusTransitionException(_status, "construct");
-                return;
-            }
-
-            // Validate the transition (will throw for illegal states like Disposed).
-            LifecycleTransitionValidator.Require(_status, "construct");
-
-            // Concurrency guard: cannot re-enter while in-flight.
-            if (_inFlight)
-                throw new StatusTransitionException(_status, "construct");
-            _inFlight = true;
-
-            // Emit Constructing synchronously so subscribers immediately observe the
-            // transition starting; then run the actual work on the selected scheduler.
-            delivery = QueueStatusDeliveryLocked(
-                ConstructionStatus.Constructing,
-                out shouldDrain);
+            admission = AdmitTransitionLocked(transition.Operation, transition.Transient, transition.Settled);
         }
+        if (admission is not { } admitted)
+            return;
+
+        PublishTransient(admitted, transition.Rollback);
+        if (_background)
+            ScheduleBackgroundTransition(transition, hook);
+        else
+            RunTransitionInline(transition, hook);
+    }
+
+    /// <summary>
+    /// Admits one lifecycle transition and queues its transient status. Caller
+    /// holds <c>_gate</c>. Returns <c>null</c> for an idempotent no-op, when the VM
+    /// already has the status the transition settles at. Construct and destruct
+    /// pass that status; reconstruct passes <c>null</c>.
+    /// </summary>
+    private Admission? AdmitTransitionLocked(
+        string operation,
+        ConstructionStatus transient,
+        ConstructionStatus? idempotent)
+    {
+        ThrowIfInlineDisposeCascadeLocked(operation);
+
+        // Idempotent: already settled emits no message. A committed Constructed
+        // whose publication is pending is still in flight.
+        if (idempotent is { } settled && _status == settled)
+        {
+            if (settled == ConstructionStatus.Constructed && _constructPublicationPending)
+                throw new StatusTransitionException(_status, operation);
+            return null;
+        }
+
+        // Validate the transition (will throw for illegal states like Disposed).
+        LifecycleTransitionValidator.Require(_status, operation);
+
+        // Concurrency guard: cannot re-enter while in-flight.
+        if (_inFlight)
+            throw new StatusTransitionException(_status, operation);
+        _inFlight = true;
+
+        // Emit the transient status synchronously so subscribers observe the
+        // transition starting; the hook runs on the selected scheduler.
+        var delivery = QueueStatusDeliveryLocked(transient, out var shouldDrain);
+        return new Admission(delivery, shouldDrain);
+    }
+
+    private void PublishTransient(Admission admission, ConstructionStatus rollback)
+    {
         try
         {
-            DrainAndThrow(delivery, shouldDrain);
+            DrainAndThrow(admission.Delivery, admission.ShouldDrain);
         }
         catch (Exception error)
         {
-            RestoreStatusAfterPublicationFailure(ConstructionStatus.Destructed);
+            RestoreStatusAfterPublicationFailure(rollback);
             FailInFlight(error);
             throw;
         }
+    }
 
-        if (_background)
+    private void ScheduleBackgroundTransition(LifecycleTransition transition, Action hook)
+    {
+        try
         {
-            try
+            _dispatcher.Background.Schedule(Unit.Default, (_, _) =>
             {
-                _dispatcher.Background.Schedule(Unit.Default, (_, _) =>
+                // Dispose() may have run between scheduling and execution.
+                // Re-check the terminal state under _gate and abort if disposed
+                // (spec/02 invariant 3): no hook, no marshalled emission.
+                var hookLease = TryClaimLifecycleHook(transition.Transient);
+                if (hookLease is null)
                 {
-                    // Dispose() may have run between scheduling and execution.
-                    // Re-check the terminal state under _gate and abort if disposed
-                    // (spec/02 invariant 3): no OnConstruct(), no marshalled emission.
-                    var hookLease = TryClaimLifecycleHook(ConstructionStatus.Constructing);
-                    if (hookLease is null)
-                    {
-                        ClearInFlight();
-                        return Disposable.Empty;
-                    }
+                    ClearInFlight();
+                    return Disposable.Empty;
+                }
 
-                    try
-                    {
-                        RunLifecycleHook(OnConstruct, hookLease);
-                    }
-                    catch (Exception error)
-                    {
-                        // VMX-007: roll _status back to Destructed (marshalled onto the
-                        // foreground per VMX-025; SetStatus re-checks Disposed under
-                        // _gate) and clear the in-flight guard so a throwing background
-                        // hook leaves the VM recoverable, then re-throw. Under the
-                        // immediate/test scheduler the rollback runs inline and the
-                        // exception surfaces to the caller. C# async lifecycle waiters
-                        // receive the same error only after the foreground rollback has
-                        // been published (ADR-0109).
-                        ScheduleForegroundLifecycle(() =>
-                        {
-                            try
-                            {
-                                SetStatus(ConstructionStatus.Destructed);
-                            }
-                            finally
-                            {
-                                FailInFlight(error);
-                            }
-                        }, ConstructionStatus.Destructed, error);
-                        throw;
-                    }
-
-                    var deferred = TakeDeferredLifecycleTask();
-                    if (deferred is not null)
-                    {
-                        CompleteDeferredLifecycle(
-                            deferred,
-                            ConstructionStatus.Constructed,
-                            ConstructionStatus.Destructed);
-                        return Disposable.Empty;
-                    }
-
-                    // VMX-025: marshal the terminal Constructed emission onto the
-                    // foreground scheduler so subscribers observe the status change on
-                    // the foreground (UI) thread, not the background (pool) thread.
-                    // SetStatus re-checks Disposed under _gate, so a Dispose() landing
-                    // before this marshalled emission runs still aborts the transition
-                    // — no resurrection, no post-dispose publish, no OnNext on a
-                    // disposed Subject (VMX-001/054).
+                try
+                {
+                    RunLifecycleHook(hook, hookLease);
+                }
+                catch (Exception error)
+                {
+                    // VMX-007: roll _status back to the prior settled state
+                    // (marshalled onto the foreground per VMX-025; SetStatus
+                    // re-checks Disposed under _gate) and clear the in-flight guard
+                    // so a throwing background hook leaves the VM recoverable, then
+                    // re-throw. C# async lifecycle waiters receive the same error
+                    // only after the foreground rollback has been published (ADR-0109).
                     ScheduleForegroundLifecycle(() =>
                     {
                         try
                         {
-                            SetStatus(ConstructionStatus.Constructed);
+                            SetStatus(transition.Rollback);
                         }
                         finally
                         {
-                            ClearInFlight();
+                            FailInFlight(error);
                         }
-                    }, ConstructionStatus.Destructed);
-                    return Disposable.Empty;
-                });
-            }
-            catch (Exception error)
-            {
-                if (HasInFlightLifecycle())
-                {
-                    RestoreStatusAfterPublicationFailure(ConstructionStatus.Destructed);
-                    FailInFlight(error);
-                }
-                throw;
-            }
-            // Return immediately — caller does not wait for background work.
-        }
-        else
-        {
-            var completionDeferred = false;
-            try
-            {
-                var hookLease = TryClaimLifecycleHook(ConstructionStatus.Constructing);
-                if (hookLease is null)
-                    return;
-                try
-                {
-                    RunLifecycleHook(OnConstruct, hookLease);
-                }
-                catch
-                {
-                    // VMX-007: a throwing construct hook must not wedge the VM in
-                    // the transient Constructing state. Roll _status back to the
-                    // prior settled state (Destructed) under _gate, then re-throw so
-                    // the caller sees the original failure. The VM is left
-                    // recoverable instead of unrecoverable-except-via-Dispose.
-                    SetStatus(ConstructionStatus.Destructed);
+                    }, transition.Rollback, error);
                     throw;
                 }
+
                 var deferred = TakeDeferredLifecycleTask();
                 if (deferred is not null)
                 {
-                    completionDeferred = true;
-                    CompleteDeferredLifecycle(
-                        deferred,
-                        ConstructionStatus.Constructed,
-                        ConstructionStatus.Destructed);
-                    return;
+                    CompleteDeferredLifecycle(deferred, transition.Settled, transition.Rollback);
+                    return Disposable.Empty;
                 }
-                SetStatus(ConstructionStatus.Constructed);
-            }
-            finally
+
+                // VMX-025: marshal the terminal emission onto the foreground scheduler
+                // so subscribers observe the status change on the foreground (UI)
+                // thread. SetStatus re-checks Disposed under _gate, so a Dispose()
+                // landing before this marshalled emission runs still aborts the
+                // transition (VMX-001/054).
+                ScheduleForegroundLifecycle(() =>
+                {
+                    try
+                    {
+                        SetStatus(transition.Settled);
+                    }
+                    finally
+                    {
+                        ClearInFlight();
+                    }
+                }, transition.Rollback);
+                return Disposable.Empty;
+            });
+        }
+        catch (Exception error)
+        {
+            if (HasInFlightLifecycle())
             {
-                if (!completionDeferred)
-                    ClearInFlight();
+                RestoreStatusAfterPublicationFailure(transition.Rollback);
+                FailInFlight(error);
             }
+            throw;
+        }
+    }
+
+    private void RunTransitionInline(LifecycleTransition transition, Action hook)
+    {
+        var completionDeferred = false;
+        try
+        {
+            var hookLease = TryClaimLifecycleHook(transition.Transient);
+            if (hookLease is null)
+                return;
+            try
+            {
+                RunLifecycleHook(hook, hookLease);
+            }
+            catch
+            {
+                // VMX-007: roll _status back to the prior settled state under _gate,
+                // then re-throw. The VM is left recoverable instead of wedged in the
+                // transient status.
+                SetStatus(transition.Rollback);
+                throw;
+            }
+            var deferred = TakeDeferredLifecycleTask();
+            if (deferred is not null)
+            {
+                completionDeferred = true;
+                CompleteDeferredLifecycle(deferred, transition.Settled, transition.Rollback);
+                return;
+            }
+            SetStatus(transition.Settled);
+        }
+        finally
+        {
+            if (!completionDeferred)
+                ClearInFlight();
         }
     }
 
@@ -1457,10 +1125,20 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
                 return Task.CompletedTask;
         }
 
+        return RunLifecycleAsync(Construct);
+    }
+
+    /// <summary>
+    /// Runs one lifecycle operation for its async caller: registers a waiter, runs
+    /// the operation, removes the waiter if the operation throws, and completes the
+    /// waiter if the status settled.
+    /// </summary>
+    private Task<bool> RunLifecycleAsync(Action operation)
+    {
         var tcs = RegisterLifecycleWaiter();
         try
         {
-            Construct();
+            operation();
         }
         catch
         {
@@ -1498,7 +1176,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
                 return RegisterLifecycleWaiter().Task;
         }
 
-        ConstructOrJoinProbeForTesting?.Invoke();
+        _lifecycleProbes?.ConstructOrJoin?.Invoke();
         try
         {
             return ConstructAsync();
@@ -1528,164 +1206,6 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
         }
     }
 
-    // ── Lifecycle: Destruct ─────────────────────────────────────────────────
-    /// <inheritdoc/>
-    public void Destruct()
-    {
-        LifecycleDelivery delivery;
-        bool shouldDrain;
-        lock (_gate)
-        {
-            ThrowIfInlineDisposeCascadeLocked("destruct");
-
-            if (_status == ConstructionStatus.Destructed) return;
-
-            LifecycleTransitionValidator.Require(_status, "destruct");
-
-            if (_inFlight)
-                throw new StatusTransitionException(_status, "destruct");
-            _inFlight = true;
-
-            // Emit Destructing synchronously so subscribers see the transition start;
-            // the actual OnDestruct runs on the selected scheduler.
-            delivery = QueueStatusDeliveryLocked(
-                ConstructionStatus.Destructing,
-                out shouldDrain);
-        }
-        try
-        {
-            DrainAndThrow(delivery, shouldDrain);
-        }
-        catch (Exception error)
-        {
-            RestoreStatusAfterPublicationFailure(ConstructionStatus.Constructed);
-            FailInFlight(error);
-            throw;
-        }
-
-        if (_background)
-        {
-            try
-            {
-                _dispatcher.Background.Schedule(Unit.Default, (_, _) =>
-                {
-                    // Dispose() may have run between scheduling and execution.
-                    // Re-check the terminal state under _gate and abort if disposed
-                    // (spec/02 invariant 3): no OnDestruct(), no marshalled emission.
-                    var hookLease = TryClaimLifecycleHook(ConstructionStatus.Destructing);
-                    if (hookLease is null)
-                    {
-                        ClearInFlight();
-                        return Disposable.Empty;
-                    }
-
-                    try
-                    {
-                        RunLifecycleHook(OnDestruct, hookLease);
-                    }
-                    catch (Exception error)
-                    {
-                        // VMX-007: roll _status back to Constructed (marshalled onto the
-                        // foreground per VMX-025; SetStatus re-checks Disposed under
-                        // _gate) and clear the in-flight guard so a throwing background
-                        // hook leaves the VM recoverable, then re-throw. C# async
-                        // lifecycle waiters receive the same error only after that
-                        // rollback publication (ADR-0109).
-                        ScheduleForegroundLifecycle(() =>
-                        {
-                            try
-                            {
-                                SetStatus(ConstructionStatus.Constructed);
-                            }
-                            finally
-                            {
-                                FailInFlight(error);
-                            }
-                        }, ConstructionStatus.Constructed, error);
-                        throw;
-                    }
-
-                    var deferred = TakeDeferredLifecycleTask();
-                    if (deferred is not null)
-                    {
-                        CompleteDeferredLifecycle(
-                            deferred,
-                            ConstructionStatus.Destructed,
-                            ConstructionStatus.Constructed);
-                        return Disposable.Empty;
-                    }
-
-                    // VMX-025: marshal the terminal Destructed emission onto the
-                    // foreground scheduler so subscribers observe the status change on
-                    // the foreground (UI) thread, not the background (pool) thread.
-                    // SetStatus re-checks Disposed under _gate, so a Dispose() landing
-                    // before this marshalled emission runs still aborts the transition
-                    // — no resurrection, no post-dispose publish, no OnNext on a
-                    // disposed Subject (VMX-001/054).
-                    ScheduleForegroundLifecycle(() =>
-                    {
-                        try
-                        {
-                            SetStatus(ConstructionStatus.Destructed);
-                        }
-                        finally
-                        {
-                            ClearInFlight();
-                        }
-                    }, ConstructionStatus.Constructed);
-                    return Disposable.Empty;
-                });
-            }
-            catch (Exception error)
-            {
-                if (HasInFlightLifecycle())
-                {
-                    RestoreStatusAfterPublicationFailure(ConstructionStatus.Constructed);
-                    FailInFlight(error);
-                }
-                throw;
-            }
-        }
-        else
-        {
-            var completionDeferred = false;
-            try
-            {
-                var hookLease = TryClaimLifecycleHook(ConstructionStatus.Destructing);
-                if (hookLease is null)
-                    return;
-                try
-                {
-                    RunLifecycleHook(OnDestruct, hookLease);
-                }
-                catch
-                {
-                    // VMX-007: roll _status back to the prior settled state
-                    // (Constructed) under _gate, then re-throw. The VM is left
-                    // recoverable instead of wedged in Destructing.
-                    SetStatus(ConstructionStatus.Constructed);
-                    throw;
-                }
-                var deferred = TakeDeferredLifecycleTask();
-                if (deferred is not null)
-                {
-                    completionDeferred = true;
-                    CompleteDeferredLifecycle(
-                        deferred,
-                        ConstructionStatus.Destructed,
-                        ConstructionStatus.Constructed);
-                    return;
-                }
-                SetStatus(ConstructionStatus.Destructed);
-            }
-            finally
-            {
-                if (!completionDeferred)
-                    ClearInFlight();
-            }
-        }
-    }
-
     /// <inheritdoc/>
     public Task DestructAsync()
     {
@@ -1697,19 +1217,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
             if (_status == ConstructionStatus.Destructed) return Task.CompletedTask;
         }
 
-        var tcs = RegisterLifecycleWaiter();
-        try
-        {
-            Destruct();
-        }
-        catch
-        {
-            RemoveLifecycleWaiter(tcs);
-            throw;
-        }
-
-        CompleteWaiterIfSettled(tcs);
-        return tcs.Task;
+        return RunLifecycleAsync(Destruct);
     }
 
     /// <summary>
@@ -1735,32 +1243,14 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     /// <inheritdoc/>
     public void Reconstruct()
     {
-        LifecycleDelivery delivery;
-        bool shouldDrain;
+        Admission? admission;
         lock (_gate)
         {
-            ThrowIfInlineDisposeCascadeLocked("reconstruct");
-
-            LifecycleTransitionValidator.Require(_status, "reconstruct");
-
-            if (_inFlight)
-                throw new StatusTransitionException(_status, "reconstruct");
-            _inFlight = true;
-
-            delivery = QueueStatusDeliveryLocked(
-                ConstructionStatus.Destructing,
-                out shouldDrain);
+            admission = AdmitTransitionLocked("reconstruct", ConstructionStatus.Destructing, null);
         }
-        try
-        {
-            DrainAndThrow(delivery, shouldDrain);
-        }
-        catch (Exception error)
-        {
-            RestoreStatusAfterPublicationFailure(ConstructionStatus.Constructed);
-            FailInFlight(error);
-            throw;
-        }
+        if (admission is not { } admitted)
+            return;
+        PublishTransient(admitted, ConstructionStatus.Constructed);
 
         var completionDeferred = false;
         try
@@ -1797,22 +1287,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     }
 
     /// <inheritdoc/>
-    public Task ReconstructAsync()
-    {
-        var tcs = RegisterLifecycleWaiter();
-        try
-        {
-            Reconstruct();
-        }
-        catch
-        {
-            RemoveLifecycleWaiter(tcs);
-            throw;
-        }
-
-        CompleteWaiterIfSettled(tcs);
-        return tcs.Task;
-    }
+    public Task ReconstructAsync() => RunLifecycleAsync(Reconstruct);
 
     private bool ContinueReconstructWithConstructPhase()
     {
@@ -2103,7 +1578,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
             if (!hookLease.WaitUnlessCyclic(
                     hookLease.OwnerThreadId,
                     Environment.CurrentManagedThreadId,
-                    AfterLifecycleWaitWokenForTesting))
+                    _lifecycleProbes?.AfterLifecycleWaitWoken))
             {
                 lock (_gate)
                 {
@@ -2181,7 +1656,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     /// <summary>
     /// Reads the terminal-state flag under <see cref="_gate"/> so a background
     /// completion observes a concurrently in-progress <see cref="Dispose()"/> and
-    /// aborts its transition rather than resurrecting the VM (VMX-001/054).
+    /// aborts its transition rather than resurrecting the VM (spec/11-threading.md §4).
     /// </summary>
     protected bool IsDisposed()
     {
@@ -2448,7 +1923,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     /// </summary>
     internal bool CommitUnlessDisposing(Action assign)
     {
-        BeforeCommitUnlessDisposingForTesting?.Invoke();
+        _lifecycleProbes?.BeforeCommitUnlessDisposing?.Invoke();
         lock (_gate)
         {
             if (_status == ConstructionStatus.Disposed || _childTransitionAbandoned) return false;
@@ -2549,26 +2024,41 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
         get { lock (_gate) return _lifecycleWaiters.Count; }
     }
 
+    // Null in production; the first probe set creates the holder (#1934).
+    private LifecycleProbes? _lifecycleProbes;
+
     /// <summary>
     /// Test-only: runs on the hook's thread after a construct or destruct hook
     /// released its lease and before the transition commits its status, so a
     /// test can start a disposal in that window (#1167).
     /// </summary>
-    internal Action? AfterHookLeaseReleasedForTesting { get; set; }
+    internal Action? AfterHookLeaseReleasedForTesting
+    {
+        get => _lifecycleProbes?.AfterHookLeaseReleased;
+        set => LazyInitializer.EnsureInitialized(ref _lifecycleProbes)!.AfterHookLeaseReleased = value;
+    }
 
     /// <summary>
     /// Test-only: runs in a container walk's construct of this child after
     /// its join check found no construct in flight and before it starts one,
     /// so a test can start the child on another thread in that window (#1370).
     /// </summary>
-    internal Action? ConstructOrJoinProbeForTesting { get; set; }
+    internal Action? ConstructOrJoinProbeForTesting
+    {
+        get => _lifecycleProbes?.ConstructOrJoin;
+        set => LazyInitializer.EnsureInitialized(ref _lifecycleProbes)!.ConstructOrJoin = value;
+    }
 
     /// <summary>
     /// Test-only: runs in a container walk's destruct of this child after its
     /// join check found no destruct in flight and before it starts one, so a
     /// test can start the child's destruct in that window (#1375).
     /// </summary>
-    internal Action? DestructOrJoinProbeForTesting { get; set; }
+    internal Action? DestructOrJoinProbeForTesting
+    {
+        get => _lifecycleProbes?.DestructOrJoin;
+        set => LazyInitializer.EnsureInitialized(ref _lifecycleProbes)!.DestructOrJoin = value;
+    }
 
     /// <summary>
     /// Test-only: runs on a thread whose wait for one of this VM's lifecycle
@@ -2576,14 +2066,22 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
     /// wait edge, so a test can hold it in the window between the owner's
     /// release and the waiter's cleanup (#1183).
     /// </summary>
-    internal Action? AfterLifecycleWaitWokenForTesting { get; set; }
+    internal Action? AfterLifecycleWaitWokenForTesting
+    {
+        get => _lifecycleProbes?.AfterLifecycleWaitWoken;
+        set => LazyInitializer.EnsureInitialized(ref _lifecycleProbes)!.AfterLifecycleWaitWoken = value;
+    }
 
     /// <summary>
     /// Test-only: runs on the committing thread just before
     /// <see cref="CommitUnlessDisposing"/> takes <c>_gate</c>, so a test can
     /// publish Disposed from another thread in that window.
     /// </summary>
-    internal Action? BeforeCommitUnlessDisposingForTesting { get; set; }
+    internal Action? BeforeCommitUnlessDisposingForTesting
+    {
+        get => _lifecycleProbes?.BeforeCommitUnlessDisposing;
+        set => LazyInitializer.EnsureInitialized(ref _lifecycleProbes)!.BeforeCommitUnlessDisposing = value;
+    }
 
     private LifecycleDelivery QueueStatusDeliveryLocked(
         ConstructionStatus newStatus,
@@ -2686,7 +2184,7 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
         int owner;
         lock (_gate) owner = _lifecycleDeliveryDrainerThreadId;
         if (owner == 0 || owner == caller) return;
-        _ = delivery.WaitUnlessCyclic(owner, caller, AfterLifecycleWaitWokenForTesting);
+        _ = delivery.WaitUnlessCyclic(owner, caller, _lifecycleProbes?.AfterLifecycleWaitWoken);
     }
 
     /// <summary>
@@ -2703,12 +2201,18 @@ public abstract class ComponentVMBase : IComponentVM, IComponentVMInternals
         // External observers run outside the lifecycle gate. Once admitted by
         // the terminal-state check, both channels complete even when a hub
         // observer disposes this VM re-entrantly.
+        // The static lambdas read their state from a value tuple, so a change
+        // allocates no closure and no delegate (#2501).
         ExceptionDispatchInfo? firstError = null;
         FirstFailure.Capture(
             ref firstError,
-            () => _hub.Send(
-                PropertyChangedMessage<IComponentVM>.Create(this, Name, propertyName)));
-        FirstFailure.Capture(ref firstError, () => RaiseLocalPropertyChanged(propertyName));
+            (Vm: this, Name: propertyName),
+            static s => s.Vm._hub.Send(
+                PropertyChangedMessage<IComponentVM>.Create(s.Vm, s.Vm.Name, s.Name)));
+        FirstFailure.Capture(
+            ref firstError,
+            (Vm: this, Name: propertyName),
+            static s => s.Vm.RaiseLocalPropertyChanged(s.Name));
         firstError?.Throw();
     }
 

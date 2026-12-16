@@ -1,10 +1,16 @@
 using System.Reactive.Subjects;
 using FluentAssertions;
+using VMx.Capabilities;
+using VMx.Commands;
 using VMx.Components;
 using VMx.Composites;
+using VMx.Forms;
 using VMx.Groups;
+using VMx.Hierarchical;
 using VMx.Properties;
 using VMx.Services;
+using VMx.State;
+using VMx.Tests.Helpers;
 using Xunit;
 
 namespace VMx.Tests;
@@ -157,5 +163,84 @@ public sealed class PostDisposeInertnessTests
         var write = () => property.SetValue(7);
         write.Should().Throw<InvalidOperationException>();
         writes.Should().BeEmpty();
+    }
+
+    public static TheoryData<string> LateSubscribeStreams => new()
+    {
+        "ExpandableState.IsExpandedChanged",
+        "DiscriminatorVM.ActiveChanged",
+        "AsyncRelayCommand.Errors",
+        "ConfirmationDecoratorCommand.Errors",
+        "TreeSelection.CurrentChanged",
+        "FormVM.OnApproved",
+        "FormVM.ApproveErrors",
+        "FormVM.ErrorsChanged",
+        "DerivedProperty.ValueChanged",
+        "SearchableState.Filtered",
+        "MessageHub.Messages",
+    };
+
+    /// <summary>
+    /// A subscription made after disposal completes and gets no value or error,
+    /// for every stream in the inventory (spec/01 §4, ADR-0310).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(LateSubscribeStreams))]
+    public void A_late_subscription_after_dispose_receives_completion_only(string stream)
+    {
+        LateSubscribeEvents(stream).Should().Equal("completed");
+    }
+
+    private static List<string> LateSubscribeEvents(string stream) => stream switch
+    {
+        "ExpandableState.IsExpandedChanged" => AfterDispose(new ExpandableState(), o => o.IsExpandedChanged),
+        "DiscriminatorVM.ActiveChanged" => AfterDispose(new DiscriminatorVM<string>("a"), o => o.ActiveChanged),
+        "AsyncRelayCommand.Errors" => AfterDispose(AsyncRelayCommand.Builder().Build(), o => o.Errors),
+        "ConfirmationDecoratorCommand.Errors" => AfterDispose(
+            new ConfirmationDecoratorCommand(AsyncRelayCommand.Builder().Build(), () => Task.FromResult(true)),
+            o => o.Errors),
+        "TreeSelection.CurrentChanged" => AfterDispose(
+            new TreeSelection<LateModel, LateNode>(new LateNode(new TestHub())), o => o.CurrentChanged),
+        "FormVM.OnApproved" => AfterDispose(NewForm(), o => o.OnApproved),
+        "FormVM.ApproveErrors" => AfterDispose(NewForm(), o => o.ApproveErrors),
+        "FormVM.ErrorsChanged" => AfterDispose(NewForm(), o => o.ErrorsChanged),
+        "DerivedProperty.ValueChanged" => AfterDispose(DerivedProperty.From(new Subject<int>(), v => v), o => o.ValueChanged),
+        "SearchableState.Filtered" => AfterDispose(
+            new SearchableState<string>(() => ["a"], (_, _) => true, TimeSpan.Zero), o => o.Filtered),
+        "MessageHub.Messages" => AfterDispose(new MessageHub(), o => o.Messages),
+        _ => throw new ArgumentOutOfRangeException(nameof(stream), stream, "Unknown stream."),
+    };
+
+    private static List<string> AfterDispose<TOwner, TStream>(
+        TOwner owner, Func<TOwner, IObservable<TStream>> stream)
+        where TOwner : IDisposable
+    {
+        owner.Dispose();
+        var events = new List<string>();
+        stream(owner).Subscribe(
+            _ => events.Add("next"),
+            _ => events.Add("error"),
+            () => events.Add("completed"));
+        return events;
+    }
+
+    private static FormVM<LateModel> NewForm() => FormVM<LateModel>.Builder()
+        .Initial(new LateModel())
+        .Persister(_ => Task.CompletedTask)
+        .Snapshotter(model => model)
+        .Build();
+
+    private sealed class LateModel
+    {
+    }
+
+    private sealed class LateNode : HierarchicalVM<LateModel, LateNode>
+    {
+        public LateNode(IMessageHub hub)
+            : base(new LateModel(), _ => [], hub, new TestDispatcher(), null)
+        {
+        }
+
+        public override ViewModelType Type => ViewModelType.Component;
     }
 }

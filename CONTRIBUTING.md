@@ -64,24 +64,27 @@ dotnet test VMx.sln -c Release --no-build
 dotnet format VMx.sln --verify-no-changes
 ```
 
+Name a C# conformance test file `<PREFIX>_<NNN>…_Tests.cs` when it tests conformance IDs. Otherwise, name it `<Area>ConformanceTests.cs`.
+
 ### 2.2 Python
 
 ```bash
 cd langs/python
 export UV_PYTHON=3.12
 uv python install "$UV_PYTHON"
-uv sync --locked --all-extras
+uv sync --locked --all-groups
 uv run python ../../tools/check-python-interpreter.py --venv .venv
 uv run python -m pytest
 uv run ruff check
 uv run ruff format --check
 uv run mypy --strict src/vmx
+uv run mypy --config-file mypy-tests.ini tests
 ```
 
 Each new git worktree has its own `langs/python/.venv`, so run
-`uv sync --locked --all-extras` once in every new worktree before the first
-test. `pytest` is only in the `test` extra, and the `tools/tests` parser pin
-`markdown-it-py` is only in the `tools` extra.
+`uv sync --locked --all-groups` once in every new worktree before the first
+test. `pytest` is only in the `test` dependency group, and the `tools/tests` parser pin
+`markdown-it-py` is only in the `tools` dependency group.
 
 Always run `uv run python -m pytest`, never a bare `pytest` command through `uv run`.
 Before the sync, a bare `pytest` command falls back to the next `pytest` on
@@ -120,13 +123,32 @@ while tests run.
 cd langs/swift
 swift build -c release
 swift test --parallel
+swift format lint --strict --recursive --parallel .
 ```
 
-Swift requires the toolchain of a current Xcode (CI uses Swift 6.0 and later;
-the manifest declares tools version 5.9) and a macOS / iOS / tvOS / watchOS
+Swift requires the toolchain of a current Xcode (CI builds pull requests with
+the default Xcode of `macos-15` (Swift 6.1.2); pushes also build with Xcode 16.0
+(Swift 6.0) and the default Xcode of `macos-26`, the newest generally available
+image; the manifest declares tools version 5.9) and a macOS / iOS / tvOS / watchOS
 host — the flavor depends on Combine, which
 is not available on Linux. See `langs/swift/README.md` §5 for the conformance
 summary and the Swift-specific divergences.
+
+Swift formatting follows the root `.swift-format` file. The `swift` workflow
+formats the root `Package.swift` and the Swift files under `langs/swift`,
+`examples/swift`, `starters/swift-package` and `benchmarks/swift` with the
+swift-format of Xcode 16.0 (Swift 6.0), then runs `swift format lint --strict`. It fails when a file
+changes or a rule reports. From the repository root, with Swift 6.0 or later:
+
+```bash
+swift format format --in-place --recursive --parallel Package.swift langs/swift examples/swift starters/swift-package benchmarks/swift
+swift format lint --strict --recursive --parallel Package.swift langs/swift examples/swift starters/swift-package benchmarks/swift
+```
+
+A newer swift-format can lay out some code differently. When the check fails
+on a pull request, download the patch it made and apply it:
+`gh run download <run-id> -n swift-format-patch`, then
+`git apply swift-format.patch`.
 
 Do not chain a member access onto a dictionary lookup, as in
 `dict[key]?.field`. Apple Swift 6.4 (swiftlang-6.4.0.34.1) at `-Onone` can
@@ -139,7 +161,7 @@ Bind the lookup first, with `if let value = dict[key] { ... }` or
 `swift` workflow runs `python3 tools/check-swift-subscript-chains.py` (#1462).
 It fails on any `]?.`, also one split over two lines, in the root
 `Package.swift` and in the Swift files under `langs/swift`, `examples/swift`
-and `starters/swift-package`.
+and `starters/swift-package`. The `swift` workflow also runs `python3 tools/check-swift-forwarding-overrides.py` (#1933).
 
 ### 2.5 Rust
 
@@ -168,25 +190,91 @@ all-feature Clippy, test and documentation gates, and the package check. Run
 Clippy on both toolchains before you push. Keep the committed library and
 example lockfiles current.
 
-### 2.6 Cross-cutting checks (conformance + example-app contracts)
-
-These checks mirror `conformance.yml`, `examples-contract-checks.yml`, and
-each flavor workflow. Run them locally before pushing:
+The examples and the benchmark crate have their own manifests. CI formats and lints them on stable
+Rust and checks them on Rust 1.88.0; from the repository root:
 
 ```bash
-# Cross-language library conformance coverage (all five flavors).
-# Mirrors .github/workflows/conformance.yml. The THEME scenario IDs live in
-# example apps, not language libraries, so they're intentionally excluded.
-uv run --project langs/python python tools/check-conformance-coverage.py \
-    --require csharp --require python --require typescript --require swift \
-    --require rust
+cargo fmt --manifest-path examples/rust/console/hello-vmx/Cargo.toml -- --check
+cargo fmt --manifest-path examples/rust/tui/notes-showcase/Cargo.toml -- --check
+cargo fmt --manifest-path benchmarks/rust/Cargo.toml -- --check
+cargo clippy --locked --all-targets --manifest-path examples/rust/console/hello-vmx/Cargo.toml -- -D warnings
+cargo clippy --locked --all-targets --manifest-path examples/rust/tui/notes-showcase/Cargo.toml -- -D warnings
+cargo clippy --locked --all-targets --manifest-path benchmarks/rust/Cargo.toml -- -D warnings
+cargo +1.88.0 check --locked --all-targets --manifest-path examples/rust/console/hello-vmx/Cargo.toml
+cargo +1.88.0 check --locked --all-targets --manifest-path examples/rust/tui/notes-showcase/Cargo.toml
+cargo +1.88.0 check --locked --all-targets --manifest-path benchmarks/rust/Cargo.toml
+```
 
-# Conformance catalog structure: chapter Conformance tables and entry shape.
-uv run --project langs/python python tools/check-conformance-catalog.py
+### 2.6 Cross-cutting checks (conformance + example-app contracts)
 
+The `coverage` job of `.github/workflows/conformance.yml` (its check is named
+`required: conformance`) runs the commands in the first block below, in this order.
+Run them from the repository root before pushing. Each Python tool runs through
+`tools/check-python-interpreter.py`, which asserts the interpreter first. Keep that
+wrapper: it fails unless the interpreter belongs to `langs/python/.venv`.
+
+Before the first command:
+
+- Export `UV_PYTHON=3.12`, as §2.2 does. The interpreter wrapper compares the interpreter's
+  version with `UV_PYTHON`, and it fails when the variable is unset.
+- Sync the Python environment once: `uv --project langs/python sync --locked --all-groups`.
+- Use a clone with all tags. `tools/check-version-consistency.py` reads `git tag --list`,
+  and in a shallow clone every released version reads as MISSING. Run `git fetch --tags`
+  first if the clone is shallow.
+- Put uv 0.11.28 first on `PATH`. CI pins that version.
+  `tools/check-dependency-locks.py` regenerates the locks with the uv it finds, and
+  another uv version writes different lock bytes.
+
+```bash
+# Ruff lint and format check of tools/. The langs/python config is required: without
+# --config, ruff falls back to its defaults, because its auto-discovery starts at the root.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff check --config langs/python/pyproject.toml tools/
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff format --check --config langs/python/pyproject.toml tools/
+# Ruff lint and format check of the Python benchmark harness.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff check --config langs/python/pyproject.toml benchmarks/python/
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff format --check --config langs/python/pyproject.toml benchmarks/python/
+# Ruff lint and format check of the Python starter, which is its own project.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff check --config langs/python/pyproject.toml --config "lint.isort.known-first-party = ['notes_app']" --config "lint.isort.known-third-party = ['vmx']" starters/python-console/
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff format --check --config langs/python/pyproject.toml starters/python-console/
+# Mypy type check of tools/ and scripts/docs, configured by tools/mypy.ini.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m mypy --config-file tools/mypy.ini tools scripts/docs
+# The tools' own tests. The generated-site tests in tools/tests/test_docs_code_tabs.py
+# skip until the docs site is built: python -m scripts.docs.build_docs --site
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m pytest tools/tests/ -v
+# Uv and docs locks against their regeneration commands.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-dependency-locks.py
+# spec/VERSION, the flavor manifests and compatibility-matrix.md are consistent, and each matrix version has a git tag.
+uv --project langs/python run --locked --no-default-groups --group tools python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-version-consistency.py
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-fixture-contracts.py
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-workflow-pins.py
+# Every tracked fixture copy and schema copy listed in §3.4.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-fixture-sync.py
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-typescript-schema-sync.py
+# mdformat --check of the tracked spec/ and docs/ pages and the release CHANGELOGs, with CI's exclusions.
+git ls-files 'spec/*.md' 'docs/*.md' \
+  ':(glob)langs/*/CHANGELOG.md' 'packages/react/CHANGELOG.md' \
+  | grep -Ev '^(docs/content/examples/rust-tui-notes-showcase\.md|docs/content/primitives/(command-families|services-messages-dispatching)\.md|docs/content/primitives/viewmodel-families/(composite-family|forwarding-wrapper-family|hierarchical-family)\.md|docs/content/primitives/viewmodel-families/specialized/(confirmation-vm|discriminator-vm|form-vm|modal-vm|notification-vm)\.md)$' \
+  | xargs uv --project langs/python run \
+      --with "mdformat==0.7.22" --with "mdformat-gfm==1.0.0" --with "mdformat-tables==1.0.0" \
+      python tools/check-python-interpreter.py --tool-context -- -m mdformat --check
+# Every flavor at full catalog coverage. The THEME scenario IDs are not checked here:
+# they live in the example apps, not in the language libraries.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-conformance-coverage.py --require csharp --require python --require typescript --require swift --require rust
+# Chapter Conformance tables and the shape of each entry.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-conformance-catalog.py
+```
+
+Run the mdformat pipeline above rather than `pre-commit run mdformat --all-files`: the hook
+rewrites files in place, and the CI step only checks them. The hook and the CI step share one
+exclusion list, which `tools/tests/test_mdformat_scope.py` keeps equal.
+
+The second block mirrors `examples-contract-checks.yml` and each flavor workflow. Run it
+before pushing:
+
+```bash
 # Executed conformance evidence for one flavor, from its runner's own report.
 # Each flavor workflow runs this after its tests; for example, Python:
-(cd langs/python && uv sync --locked --all-extras && \
+(cd langs/python && uv sync --locked --all-groups && \
     uv run python -m pytest --junitxml=conformance-results.xml \
     -o junit_family=xunit1)
 python3 tools/check-conformance-execution.py --flavor python \
@@ -229,7 +317,7 @@ Rust and Swift checks build a recorded baseline revision and fail on a break.
 
 | Flavor | Baseline | CI check | Intended change |
 |---|---|---|---|
-| C# | `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` next to each library project; `langs/csharp/src/VMx/PublicAPI/net8.0/` lists the members that only `net8.0` declares | `dotnet build` (PublicApiAnalyzers: RS0016 for a member that the files do not list, RS0017 for a listed member that is gone) | Add new members to `PublicAPI.Unshipped.txt` with the RS0016 code fix, or with `dotnet format analyzers VMx.sln --diagnostics RS0016 --severity warn` (run it again until the count stops changing). Delete or edit the line of a removed or changed member. |
+| C# | `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` next to each library project; `langs/csharp/src/VMx/PublicAPI/net8.0/` lists the members that only `net8.0` declares | `dotnet build` (PublicApiAnalyzers: RS0016 for a member that the files do not list, RS0017 for a listed member that is gone) | Add new members to `PublicAPI.Unshipped.txt` with the RS0016 code fix, or with `dotnet format analyzers VMx.sln --diagnostics RS0016 --severity warn` (run it again until the count stops changing). Delete or edit the line of a removed or changed member. After a NuGet release, move the released package's `PublicAPI.Unshipped.txt` lines to `PublicAPI.Shipped.txt` (`langs/csharp/RELEASING.md` §6). |
 | Python | `langs/python/api/vmx.api.txt` | `tools/check-python-api.py` on Python 3.12 | In `langs/python`: `uv run --python 3.12 python ../../tools/check-python-api.py --update` |
 | TypeScript | `langs/typescript/api/vmx.api.txt` | `tools/check-typescript-api.py` after `npm run build` | In `langs/typescript`: `npm run build && python3 ../../tools/check-typescript-api.py --update` |
 | React adapter | `packages/react/api/vmx-react.api.txt` | `tools/check-typescript-api.py` after `npm run build`, in the `react` job of `typescript.yml` (React 19 on Node 26) | In `packages/react`: `npm run build && python3 ../../tools/check-typescript-api.py --dist dist --package-json package.json --baseline api/vmx-react.api.txt --update` |
@@ -283,7 +371,16 @@ swift package diagnose-api-breaking-changes \
 
 ### 2.9 Documentation links
 
-Site and wiki pages do not link to repository files. When a docs/content page
+A link must open on the surface where its reader is. `make docs-check` enforces
+these rules:
+
+| From | To | Rule |
+| --- | --- | --- |
+| Repository Markdown outside `docs/content` | Site | Allowed. Package READMEs link guide pages on the site, so a registry reader gets the rendered page. The gate resolves each site URL, and its heading fragment, against the generated site. |
+| `docs/content` pages | Site | Not allowed. These pages are also site and wiki pages: link the source page, and the generator maps the link for each surface. |
+| Repository Markdown | Wiki | Not allowed. Link the site page instead. |
+| Site | Repository or wiki | Not allowed. The generator keeps each published surface self-contained. |
+| Wiki | Site or repository | Not allowed, for the same reason. | When a docs/content page
 links to a repository file that is not a published page, the generator keeps
 the link label and adds the repository path in inline code, for example
 ``C# (`langs/csharp/CHANGELOG.md`)``. Do not write prose that only works as a
@@ -299,10 +396,13 @@ Behavior changes start in `spec/`. The rules are:
   A numbered ADR file (`NNNN-kebab-title.md`) is required; other files under
   `spec/ADRs/` do not count.
 - Files exempt from the ADR requirement: `spec/README.md`, `spec/HISTORY.md`,
-  `spec/VERSION`, `spec/ADRs/**`, `spec/fixtures/**`, `spec/12-conformance.md` (adding catalog
+  `spec/VERSION`, `spec/ADRs/**`,
+  `spec/fixtures/**` except `spec/fixtures/lifecycle-transitions.json`,
+  `spec/12-conformance.md` (adding catalog
   IDs is governed by the conformance-stub rule below, not by ADRs), and
   `spec/proposals/**` (historical planning artifacts; landed proposals are
-  already covered by the ADR they introduced).
+  already covered by the ADR they introduced). The lifecycle table is normative
+  runtime data, so a change to it needs an ADR or the `no-adr-needed` label.
 - A new conformance test ID in `spec/12-conformance.md` requires a matching test stub
   in **every** active language flavor in the same PR. The `Enforce conformance coverage`
   step of the `conformance` CI workflow enforces this by running
@@ -329,7 +429,8 @@ the `### XXX-NNN` headings in `spec/12-conformance.md` list the conformance IDs.
 Other files link to these sources or describe them without a number. Do not
 write an ADR count, an ADR range such as `0001..NNNN`, or a library, THEME, or
 total conformance-ID count in another file. Diagram generators do not render
-these counts either.
+these counts either. The repository About text carries no count or version
+either, and no test can check it.
 
 A PR that adds an ADR or a conformance ID then edits only the registry row, the
 catalog entry, and its own files. Parallel PRs of this kind do not conflict on
@@ -342,6 +443,49 @@ One exception applies to the unreleased section of `spec/HISTORY.md`. The rule i
 `tools/tests/test_adr_release_records.py` requires that section to name each ADR and
 conformance ID that the release adds, so a PR that adds one also names it there.
 Released sections keep their numbers.
+
+### 3.3 Behavior-change checklist
+
+A change to behavior takes these steps. The pull request template has a matching item for step 7.
+
+1. Update the relevant `spec/NN-*.md` chapter.
+2. Add an ADR in `spec/ADRs/` describing the decision (numbered `NNNN-kebab-title.md`), and a
+   row in `spec/ADRs/README.md`.
+3. If the change is normative, add an ID to `spec/12-conformance.md`, an entry in the source
+   chapter's `## Conformance` section, and a stub or marker in every catalog-complete
+   conformance suite (C#, Python, TypeScript, Swift, Rust).
+4. Implement it in every flavor that ships the area. Keep the public surface idiomatic per
+   ADR-0006 and the normative concepts aligned; new flavor differences require explicit spec
+   or ADR support. Hub `PropertyChangedMessage` names follow the flavor idiom (`"IsValid"` /
+   `"is_valid"` / `"isValid"`); the collections `"Count"` channel is a spec-literal exception.
+5. Update the public-API baseline of every flavor or the React adapter whose public surface
+   changes, in the same pull request (§2.8). The C#, Python and TypeScript checks, and the
+   React adapter check (`packages/react/api/vmx-react.api.txt`), fail on any API difference
+   that the baseline does not record.
+6. If the change touches `spec/fixtures/`, run `npm run sync-fixtures` in `langs/typescript`,
+   and verify that Python, Rust, C# and Swift still load the file where applicable. Their
+   tracked copies and embed paths are listed in §3.4, and each keeps the exact filename.
+7. Bump `spec/VERSION` and each flavor's package version per the SemVer policy in README
+   §6.1. Update `compatibility-matrix.md` and each flavor's `CHANGELOG.md` (bracketed
+   Keep-a-Changelog headings). Do not copy ADR or conformance-ID counts into other files (§3.2).
+
+### 3.4 Tracked fixture and schema copies
+
+The sources are `spec/fixtures/*.json` and `spec/schemas/*.json`. Each flavor keeps these
+tracked copies:
+
+| Flavor | Tracked copies | Check |
+|---|---|---|
+| Python | `langs/python/src/vmx/lifecycle/_data/lifecycle-transitions.json` (the runtime loads only this fixture), and every fixture in `langs/python/tests/conformance/fixtures/data/` | `tools/check-fixture-sync.py` |
+| Rust | every fixture in `langs/rust/src/fixtures/` | `tools/check-fixture-sync.py` |
+| Swift | every fixture in `langs/swift/Sources/VMx/Resources/` | `tools/check-fixture-sync.py` |
+| TypeScript | no fixture copy is tracked: `npm run sync-fixtures` copies them into the ignored `src/fixtures/`. The `*.json` schemas of `spec/schemas/` are tracked in `langs/typescript/src/conformance/schemas/` | `tools/check-typescript-schema-sync.py`, which also fails on an untracked schema copy |
+| C# | none: `VMx.csproj` embeds `spec/fixtures/lifecycle-transitions.json` | none |
+
+`tools/check-fixture-sync.py` reads the inventory of `spec/fixtures/` at run time. Each copy
+directory must hold a byte-identical copy of every spec fixture, except the exemptions listed
+in that script. A new spec fixture therefore needs a copy in each Python, Rust and Swift
+directory above, unless the script exempts it for that directory.
 
 ## 4. Releases and tagging
 
@@ -371,8 +515,10 @@ version are unused, then follow the flavor-specific runbook:
 - [`packages/react/RELEASING.md`](packages/react/RELEASING.md) (React adapter)
 - [`langs/swift/RELEASING.md`](langs/swift/RELEASING.md)
 - [`langs/rust/RELEASING.md`](langs/rust/RELEASING.md)
+- [Spec releases](#45-spec-releases) (the `spec-vX.Y.Z` tag)
 
-Every runbook applies the [release invariants](#43-release-invariants).
+Every runbook applies the [release invariants](#43-release-invariants), and a
+failed GitHub Release step follows [§4.6](#46-failed-github-release-step).
 Registry-backed releases also require public artifact verification and a fresh
 exact-version consumer.
 
@@ -467,6 +613,15 @@ so the heading date equals the tag date. After a release and before the next
 bump, new entries go under `[Unreleased]`, and the bump PR moves them into the
 new section.
 
+A heading date appears only on a version whose tag `<prefix>-vX.Y.Z` exists,
+or on the current version between its release-prep PR and its tag. A version
+that was dated but never tagged keeps its source date in the form
+`## [X.Y.Z] — source version of YYYY-MM-DD, not tagged`. An older version that
+was never dated keeps `unreleased source version`. Push the tag before a later
+bump makes another version current. `tools/check-version-consistency.py`
+rejects a dated heading whose tag does not exist, except for the package's
+current version.
+
 In C#, each of `VMx`, `VMx.Notifications` and
 `VMx.Extensions.DependencyInjection` applies this rule to its own sections:
 `## [X.Y.Z]` for `VMx` and `## [<package> X.Y.Z]` for a companion. `[Unreleased]`
@@ -477,7 +632,23 @@ whose current section is an unreleased source version.
 
 The React adapter changelog, `packages/react/CHANGELOG.md`, follows the same rule; its headings
 use ` - ` as the separator, for example
-`## [X.Y.Z] - unreleased source version`.
+`## [X.Y.Z] - unreleased source version` and
+`## [X.Y.Z] - source version of YYYY-MM-DD, not tagged`.
+
+**Registry metadata links.** A registry keeps the metadata of each version as
+uploaded, so a broken link stays on that version's page. Before each tag,
+request every URL below for the package you release and expect HTTP 200:
+
+| Registry | File | Fields |
+| --- | --- | --- |
+| PyPI | `langs/python/pyproject.toml` | every entry of `[project.urls]` |
+| npm | `langs/typescript/package.json`, `packages/react/package.json` | `homepage`, `bugs.url`, and `repository.url` without its `git+` prefix and `.git` suffix |
+| NuGet | `langs/csharp/Directory.Build.props` | `<PackageProjectUrl>`, `<RepositoryUrl>` |
+| crates.io | `langs/rust/Cargo.toml` | `homepage`, `repository`; `documentation` (docs.rs) answers only after the first publication |
+| SwiftPM | `README.md`, `langs/swift/README.md` | the URL in `.package(url:)`; SwiftPM has no manifest link field |
+
+Fix or remove a failing URL before the tag. `langs/python/RELEASING.md` §1.3
+has a script for the PyPI URLs.
 
 **Publication claims.** Publication claims never precede public evidence. After
 the public artifact and a fresh consumer verify, update the repository docs and
@@ -503,20 +674,110 @@ revision and inspect the 3.10 cell for `cache-hit=true`, both managed Python
 versions, the seeded 3.14 identity, and the repaired 3.10 identity. A cache miss
 does not establish warm-cache coverage. Record the run URL and exact revision.
 
+### 4.5 Spec releases
+
+A spec release is the annotated tag `spec-vX.Y.Z` on a verified `origin/main`
+commit whose `spec/VERSION` is `X.Y.Z`. It publishes nothing, and no workflow
+runs on it. Only the repository owner pushes it.
+
+**When a tag is required.** `tools/check-version-consistency.py` exempts the
+current line: the version in `spec/VERSION` and its matrix row. After
+`spec/VERSION` moves past a line `X.Y`, the checker requires `spec-vX.Y.0` when
+the `X.Y.x` row of `compatibility-matrix.md` §1 lists a version in a C#,
+Python, TypeScript or Swift cell, or a Rust version of 1.0.0 or later. It
+strips flavor-cell footnotes before it reads a cell, so only `[^source-only]`
+or `[^legacy-semantic-tag-only]` on the spec cell removes the requirement. A
+row whose flavor cells hold only `—` and Rust 0.x versions needs no tag; give
+those cells a footnote that says the line was never tagged or published, as
+`[^source-3-24-28]` does.
+
+**When to push it.** Push `spec-vX.Y.Z` no later than the first flavor release
+tag that implements it, and before `spec/VERSION` moves past it. The earlier
+3.x spec tags share the commit of such a flavor tag: `spec-v3.1.0` with
+`python-v3.1.0`, `spec-v3.23.0` with `swift-v3.24.0`, and `spec-v3.29.0` with
+`typescript-v3.30.0`.
+
+**Checks before the tag.** Run them from a clean `origin/main` checkout after
+`git fetch --tags origin`:
+
+1. `git show origin/main:spec/VERSION` prints `X.Y.Z`, and
+   `git ls-remote --tags origin "refs/tags/spec-vX.Y.Z"` prints nothing.
+2. The newest `spec/HISTORY.md` section, `## N. v<previous> → vX.Y.Z changes`,
+   names every ADR labelled `Spec version: X.Y.Z` and every conformance ID
+   added since the previous spec tag. Check:
+   `uv --project langs/python run python -m pytest tools/tests/test_adr_release_records.py`
+   passes, and `tools/tests/adr_release_records_allowlist.json` has no key that
+   starts with `"B X.Y.Z `.
+3. `uv --project langs/python run --locked --no-default-groups --group tools python tools/check-version-consistency.py`
+   exits 0.
+
+Then create and push the tag as **Tags** in §4.3 describes:
+
+```bash
+git tag -a "spec-vX.Y.Z" -m "VMx specification X.Y.Z" origin/main
+git push origin "spec-vX.Y.Z"
+```
+
+### 4.6 Failed GitHub Release step
+
+The last job of each release creates the GitHub Release from the tagged
+CHANGELOG section: `csharp-release-notes`, `python-release-notes`,
+`typescript-release-notes`, `react-release-notes`, `rust-release-notes` or
+`swift-release`. It runs only after the package and its fresh consumers
+verify. When it fails:
+
+1. Keep the tag where it is, and do not publish the package again
+   (**Immutability** in §4.3).
+2. Confirm in the run that every earlier job passed. If one failed, the
+   flavor runbook's other failure entries apply instead.
+3. A rerun uses the workflow and CHANGELOG of the tag commit, so it cannot pick
+   up a later fix on `main`. Rerun only the failed job of the same run
+   (`gh run rerun <run-id> --failed`), and only when the failure was transient
+   (a network, rate-limit or service error) and the tag commit holds the
+   correct CHANGELOG section and release step.
+4. Otherwise, create the GitHub Release by hand from the tagged CHANGELOG
+   (metadata-only recovery), and do not rerun the historical workflow:
+
+```bash
+set -euo pipefail
+tag="<tag>"             # for example python-v4.0.0
+version="<X.Y.Z>"
+changelog="<CHANGELOG>" # for example langs/python/CHANGELOG.md
+title="<title>"         # the --title of the job's gh release create step
+git fetch --no-tags origin "refs/tags/${tag}:refs/tags/${tag}"
+notes="$(mktemp)"
+git show "${tag}:${changelog}" | awk -v v="$version" -f tools/extract-release-notes.awk > "$notes"
+grep -q '[^[:space:]]' "$notes"
+cat "$notes"
+gh release create "$tag" --verify-tag --title "$title" --notes-file "$notes"
+rm -f "$notes"
+```
+
+For C#, build the notes with `tools/render-csharp-release-notes.py` instead: pass
+`--changelog` a copy of `git show "${tag}:langs/csharp/CHANGELOG.md"` and
+`--manifest` a file that holds `[{"id": "<package id>", "version": "<X.Y.Z>"}]`.
+`packages/react/RELEASING.md` §4 is a worked example with every check.
+
 ## 5. Documentation
 
 ### 5.1 Sources and publication
 
 The pages in `docs/content/` are the source for three surfaces: this
 repository, the documentation site on GitHub Pages, and the GitHub wiki.
-`docs/manifest.yaml` lists these pages and also publishes the Rust parity
-ledger from `docs/maintenance/`. The build writes the site and wiki pages to
-the untracked `generated/` directory, so edit only the sources.
+`docs/manifest.yaml` lists only these pages. The Rust parity ledger in
+`docs/maintenance/` is not published on the site or the wiki. The build writes
+the site and wiki pages to the untracked `generated/` directory, so edit only
+the sources.
 
 `docs/opener.yaml` holds the shared opener: the tagline, the summary, and the
 poster. `README.md` and `docs/content/index.md` each keep a copy, and
 `make docs-check` fails when a copy differs from `docs/opener.yaml`. To change
 the opener, edit `docs/opener.yaml` and both copies in the same PR.
+
+The cross-language naming tables are generated from `docs/naming.yaml`. Edit that
+file and run `python -m scripts.docs.naming --write`; `make docs-check` fails when a
+table differs from it or when a symbol named in a cell is missing from that
+flavor's public API.
 
 Run these checks before you open a documentation PR. Use a Python with
 `docs/requirements.txt` installed:
@@ -531,7 +792,10 @@ The `docs` workflow runs `make docs-check` on every PR, and on each push to
 `develop` and `main` that changes documentation paths. It deploys the site only
 from `main`. The `wiki` workflow publishes the wiki only from pushes to `main`.
 A manual run of `wiki` (`workflow_dispatch`) publishes only when it runs on
-`main`; on any other branch it builds the wiki and skips the publish.
+`main`; on any other branch it builds the wiki and skips the publish. The
+scheduled `docs-drift` workflow compares the served `revision.txt` and the
+published wiki with the commit of the last publishing run on `main`, and fails
+on a difference.
 
 Do not edit the wiki directly. Each wiki sync deletes every wiki page and
 writes the generated pages again, so a direct edit is lost at the next

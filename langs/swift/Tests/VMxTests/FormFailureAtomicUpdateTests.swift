@@ -24,6 +24,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// The observable state of a form, read through its public surface.
@@ -130,10 +131,12 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
             persister: { _ in },
             hub: hub,
             strict: true,
-            validators: ["name": { candidate in
-                if let form { seenByValidator.append(AtomicFormState(form)) }
-                return candidate.hasPrefix("bad") ? "rejected" : nil
-            }]
+            validators: [
+                "name": { candidate in
+                    if let form { seenByValidator.append(AtomicFormState(form)) }
+                    return candidate.hasPrefix("bad") ? "rejected" : nil
+                }
+            ]
         )
         let initial = AtomicFormState(
             model: "first", snapshot: "first", errors: [:],
@@ -149,11 +152,13 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
             model: "bad-1", snapshot: "first", errors: ["name": "rejected"],
             isDirty: true, isValid: false, canExecute: false
         )
-        XCTAssertEqual(seenByValidator, [initial], "the validator runs before anything is committed")
+        XCTAssertEqual(
+            seenByValidator, [initial], "the validator runs before anything is committed")
         XCTAssertEqual(AtomicFormState(form), rejectedFirst)
         XCTAssertEqual(
             log.notices,
-            expectedNotices(rejectedFirst, "errorsChanged", "canExecuteChanged", "PropertyChanged(model)"),
+            expectedNotices(
+                rejectedFirst, "errorsChanged", "canExecuteChanged", "PropertyChanged(model)"),
             "every observer reads the candidate together with its errors"
         )
 
@@ -174,11 +179,13 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
             model: "bad-2", snapshot: "first", errors: ["name": "rejected"],
             isDirty: true, isValid: false, canExecute: false
         )
-        XCTAssertEqual(seenByValidator, [accepted], "the validator runs before anything is committed")
+        XCTAssertEqual(
+            seenByValidator, [accepted], "the validator runs before anything is committed")
         XCTAssertEqual(AtomicFormState(form), rejectedAgain)
         XCTAssertEqual(
             log.notices,
-            expectedNotices(rejectedAgain, "errorsChanged", "canExecuteChanged", "PropertyChanged(model)")
+            expectedNotices(
+                rejectedAgain, "errorsChanged", "canExecuteChanged", "PropertyChanged(model)")
         )
 
         // A later edit the validator accepts settles and publishes as FORM-030 requires.
@@ -236,7 +243,8 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
         XCTAssertEqual(AtomicFormState(form), rejected)
         XCTAssertEqual(
             log.notices,
-            expectedNotices(rejected, "errorsChanged", "canExecuteChanged", "PropertyChanged(model)")
+            expectedNotices(
+                rejected, "errorsChanged", "canExecuteChanged", "PropertyChanged(model)")
         )
 
         // The injected equality compares the candidate with the live model first, and
@@ -281,10 +289,12 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
                 if recording, let denyForm { seenBySnapshotter.append(AtomicFormState(denyForm)) }
                 return value
             },
-            validators: ["name": { candidate in
-                if recording, let denyForm { seenByValidator.append(AtomicFormState(denyForm)) }
-                return candidate == "saved" ? "stale" : nil
-            }]
+            validators: [
+                "name": { candidate in
+                    if recording, let denyForm { seenByValidator.append(AtomicFormState(denyForm)) }
+                    return candidate == "saved" ? "stale" : nil
+                }
+            ]
         )
         denyForm.setModel("edited")
         let edited = AtomicFormState(
@@ -302,8 +312,10 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
             model: "saved", snapshot: "saved", errors: ["name": "stale"],
             isDirty: false, isValid: false, canExecute: false
         )
-        XCTAssertEqual(seenBySnapshotter, [edited], "the snapshotter runs before the revert is committed")
-        XCTAssertEqual(seenByValidator, [edited], "the validator runs before the revert is committed")
+        XCTAssertEqual(
+            seenBySnapshotter, [edited], "the snapshotter runs before the revert is committed")
+        XCTAssertEqual(
+            seenByValidator, [edited], "the validator runs before the revert is committed")
         XCTAssertEqual(AtomicFormState(denyForm), reverted)
         XCTAssertEqual(
             denyLog.notices,
@@ -333,14 +345,16 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
             initial: "initial",
             persister: { _ in },
             hub: hub,
-            validators: ["name": { candidate in
-                if candidate == "a", reenter, let form {
-                    reenter = false
-                    form.setModel("b")
-                    log.record("nested setModel returned", form)
+            validators: [
+                "name": { candidate in
+                    if candidate == "a", reenter, let form {
+                        reenter = false
+                        form.setModel("b")
+                        log.record("nested setModel returned", form)
+                    }
+                    return candidate == "initial" ? nil : "\(candidate)-error"
                 }
-                return candidate == "initial" ? nil : "\(candidate)-error"
-            }]
+            ]
         )
         log = AtomicNotificationLog(form, hub: hub)
 
@@ -373,7 +387,8 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
             isDirty: true, isValid: false, canExecute: false
         )
         XCTAssertEqual(AtomicFormState(form), later)
-        XCTAssertEqual(log.notices, expectedNotices(later, "errorsChanged", "PropertyChanged(model)"))
+        XCTAssertEqual(
+            log.notices, expectedNotices(later, "errorsChanged", "PropertyChanged(model)"))
     }
 
     /// FORM-037 — an assignment nested in deny's preparation wins over the revert, which
@@ -386,13 +401,15 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
             initial: "saved",
             persister: { _ in },
             hub: hub,
-            validators: ["name": { candidate in
-                if candidate == "saved", reenterOnRevert, let form {
-                    reenterOnRevert = false
-                    form.setModel("nested")
+            validators: [
+                "name": { candidate in
+                    if candidate == "saved", reenterOnRevert, let form {
+                        reenterOnRevert = false
+                        form.setModel("nested")
+                    }
+                    return nil
                 }
-                return nil
-            }]
+            ]
         )
         form.setModel("edited")
         let log = AtomicNotificationLog(form, hub: hub)
@@ -427,14 +444,16 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
             persister: { _ in persisted += 1 },
             hub: hub,
             strict: true,
-            validators: ["name": { candidate in
-                if candidate == "dispose-me", let form {
-                    disposedByValidator = true
-                    form.dispose()
+            validators: [
+                "name": { candidate in
+                    if candidate == "dispose-me", let form {
+                        disposedByValidator = true
+                        form.dispose()
+                    }
+                    // A commit would change the errors, validity, and dirty state.
+                    return candidate == "initial" ? nil : "rejected"
                 }
-                // A commit would change the errors, validity, and dirty state.
-                return candidate == "initial" ? nil : "rejected"
-            }]
+            ]
         )
         let log = AtomicNotificationLog(form, hub: hub)
 
@@ -447,7 +466,8 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
             log.notices.map(\.channel), channelsOfPlainDisposal(),
             "only the disposal's own notifications: \(log.notices)"
         )
-        XCTAssertTrue(log.notices.allSatisfy { $0.state.model == "initial" && $0.state.errors.isEmpty })
+        XCTAssertTrue(
+            log.notices.allSatisfy { $0.state.model == "initial" && $0.state.errors.isEmpty })
         XCTAssertEqual(form.model, "initial")
         XCTAssertEqual(form.snapshot, "initial")
         XCTAssertEqual(form.errors, [:])
@@ -476,13 +496,15 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
             initial: "saved",
             persister: { _ in },
             hub: hub,
-            validators: ["name": { candidate in
-                if candidate == "saved", disposeOnRevert, let form {
-                    disposeOnRevert = false
-                    form.dispose()
+            validators: [
+                "name": { candidate in
+                    if candidate == "saved", disposeOnRevert, let form {
+                        disposeOnRevert = false
+                        form.dispose()
+                    }
+                    return nil
                 }
-                return nil
-            }]
+            ]
         )
         form.setModel("edited")
         let log = AtomicNotificationLog(form, hub: hub)
@@ -526,19 +548,21 @@ final class FormFailureAtomicUpdateTests: XCTestCase {
             initial: "initial",
             persister: { (_: String) in },
             hub: hub,
-            validators: ["name": { candidate in
-                if candidate == "first" {
-                    countLock.lock()
-                    firstPreparations += 1
-                    let isFirst = firstPreparations == 1
-                    countLock.unlock()
-                    if isFirst {
-                        validatorEntered.signal()
-                        _ = releaseValidator.wait(timeout: .now() + hangGuard * 2)
+            validators: [
+                "name": { candidate in
+                    if candidate == "first" {
+                        countLock.lock()
+                        firstPreparations += 1
+                        let isFirst = firstPreparations == 1
+                        countLock.unlock()
+                        if isFirst {
+                            validatorEntered.signal()
+                            _ = releaseValidator.wait(timeout: .now() + hangGuard * 2)
+                        }
                     }
+                    return nil
                 }
-                return nil
-            }]
+            ]
         )
         var published = 0
         let subscription = hub.messages.sink { message in

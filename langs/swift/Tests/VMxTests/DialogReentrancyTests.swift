@@ -10,6 +10,7 @@
 //
 import Foundation
 import XCTest
+
 @testable import VMx
 
 // MARK: - DIA-006 helper: QueuingDialogService
@@ -22,7 +23,9 @@ private final class QueuingDialogService: DialogService {
     var onEnqueued: (() -> Void)?
 
     func pickFileToOpen(filter: FileFilter?, title: String?) async -> String? { nil }
-    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? { nil }
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    { nil }
     func notify(_ message: String, title: String?, severity: NotificationSeverity) async {}
 
     func confirm(_ message: String, title: String?) async -> Bool {
@@ -37,7 +40,10 @@ private final class QueuingDialogService: DialogService {
     /// Resolves the oldest pending confirm with `result`.
     func completeNext(_ result: Bool) {
         lock.lock()
-        guard !queue.isEmpty else { lock.unlock(); return }
+        guard !queue.isEmpty else {
+            lock.unlock()
+            return
+        }
         let cont = queue.removeFirst()
         lock.unlock()
         cont.resume(returning: result)
@@ -54,7 +60,9 @@ private final class RejectingDialogService: DialogService {
     var onActivated: (() -> Void)?
 
     func pickFileToOpen(filter: FileFilter?, title: String?) async -> String? { nil }
-    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? { nil }
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    { nil }
     func notify(_ message: String, title: String?, severity: NotificationSeverity) async {}
 
     func confirm(_ message: String, title: String?) async -> Bool {
@@ -91,7 +99,9 @@ private final class CancellationAwareDialogService: DialogService {
         cancelled ? nil : "/some/path"
     }
 
-    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? {
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    {
         nil
     }
 
@@ -109,7 +119,9 @@ private final class ControllableDialogService: DialogService {
     var nextResult = false
 
     func pickFileToOpen(filter: FileFilter?, title: String?) async -> String? { nil }
-    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? { nil }
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    { nil }
     func notify(_ message: String, title: String?, severity: NotificationSeverity) async {}
 
     func confirm(_ message: String, title: String?) async -> Bool { nextResult }
@@ -141,8 +153,14 @@ final class DialogReentrancyTests: XCTestCase {
         let bothResolved = expectation(description: "DIA-006 queuing: both confirms resolved")
         bothResolved.expectedFulfillmentCount = 2
 
-        Task { r1.value = await dialog.confirm("first", title: nil); bothResolved.fulfill() }
-        Task { r2.value = await dialog.confirm("second", title: nil); bothResolved.fulfill() }
+        Task {
+            r1.value = await dialog.confirm("first", title: nil)
+            bothResolved.fulfill()
+        }
+        Task {
+            r2.value = await dialog.confirm("second", title: nil)
+            bothResolved.fulfill()
+        }
 
         await fulfillment(of: [bothEnqueued], timeout: hangGuard)
         dialog.completeNext(true)
@@ -155,8 +173,9 @@ final class DialogReentrancyTests: XCTestCase {
         // fixed r1/r2 assignment, which would flake on scheduler reordering.
         XCTAssertNotNil(r1.value, "DIA-006 queuing: first confirm must resolve")
         XCTAssertNotNil(r2.value, "DIA-006 queuing: second confirm must resolve")
-        XCTAssertNotEqual(r1.value, r2.value,
-                          "DIA-006 queuing: the two queued confirms resolve to different booleans")
+        XCTAssertNotEqual(
+            r1.value, r2.value,
+            "DIA-006 queuing: the two queued confirms resolve to different booleans")
     }
 
     // MARK: - DIA-006 (rejecting implementation)
@@ -172,22 +191,30 @@ final class DialogReentrancyTests: XCTestCase {
         let aResolved = expectation(description: "DIA-006 rejecting: first confirm resolved")
         let bResolved = expectation(description: "DIA-006 rejecting: reentrant confirm resolved")
 
-        Task { rA.value = await dialog.confirm("active", title: nil); aResolved.fulfill() }
+        Task {
+            rA.value = await dialog.confirm("active", title: nil)
+            aResolved.fulfill()
+        }
 
         // Wait until the first confirm has enqueued its continuation (active state set).
         await fulfillment(of: [firstActivated], timeout: hangGuard)
 
         // Second call while first is active — must return false immediately.
-        Task { rB.value = await dialog.confirm("reentrant", title: nil); bResolved.fulfill() }
+        Task {
+            rB.value = await dialog.confirm("reentrant", title: nil)
+            bResolved.fulfill()
+        }
         await fulfillment(of: [bResolved], timeout: hangGuard)
-        XCTAssertEqual(rB.value, false,
-                       "DIA-006 rejecting: reentrant confirm must resolve false without suspending")
+        XCTAssertEqual(
+            rB.value, false,
+            "DIA-006 rejecting: reentrant confirm must resolve false without suspending")
 
         // Complete the first confirm — no exception path (non-throwing protocol).
         dialog.completeActive(true)
         await fulfillment(of: [aResolved], timeout: hangGuard)
-        XCTAssertEqual(rA.value, true,
-                       "DIA-006 rejecting: active confirm must resolve true after completeActive")
+        XCTAssertEqual(
+            rA.value, true,
+            "DIA-006 rejecting: active confirm must resolve true after completeActive")
     }
 
     // MARK: - DIA-007
@@ -198,8 +225,9 @@ final class DialogReentrancyTests: XCTestCase {
         svc.cancelled = true
         // DialogService.pickFileToOpen is async (non-throwing) — cancellation cannot throw.
         let path = await svc.pickFileToOpen()
-        XCTAssertNil(path,
-                     "DIA-007: cancelled pickFileToOpen must return nil without throwing")
+        XCTAssertNil(
+            path,
+            "DIA-007: cancelled pickFileToOpen must return nil without throwing")
     }
 
     /// DIA-007 — Cancelled confirm returns false without throwing.
@@ -208,8 +236,9 @@ final class DialogReentrancyTests: XCTestCase {
         svc.cancelled = true
         // DialogService.confirm is async (non-throwing) — cancellation cannot throw.
         let confirmed = await svc.confirm("msg")
-        XCTAssertFalse(confirmed,
-                       "DIA-007: cancelled confirm must return false without throwing")
+        XCTAssertFalse(
+            confirmed,
+            "DIA-007: cancelled confirm must return false without throwing")
     }
 
     // MARK: - DIA-008
@@ -228,20 +257,23 @@ final class DialogReentrancyTests: XCTestCase {
         // ── Lambda form: confirm(inner, { await dialog.confirm(...) }) ──────────
 
         let safeCmd = confirm(inner, { await dialog.confirm("Proceed?", title: nil) })
-        XCTAssertTrue(safeCmd.canExecute(),
-                      "DIA-008: canExecute must delegate to inner (lambda form)")
+        XCTAssertTrue(
+            safeCmd.canExecute(),
+            "DIA-008: canExecute must delegate to inner (lambda form)")
 
         // dialog returns false → inner must NOT execute
         dialog.nextResult = false
         try await safeCmd.executeAsync()
-        XCTAssertFalse(innerRan.value,
-                       "DIA-008 lambda: inner must not run when confirm returns false")
+        XCTAssertFalse(
+            innerRan.value,
+            "DIA-008 lambda: inner must not run when confirm returns false")
 
         // dialog returns true → inner MUST execute
         dialog.nextResult = true
         try await safeCmd.executeAsync()
-        XCTAssertTrue(innerRan.value,
-                      "DIA-008 lambda: inner must run when confirm returns true")
+        XCTAssertTrue(
+            innerRan.value,
+            "DIA-008 lambda: inner must run when confirm returns true")
 
         // ── confirmWithDialogService overload ────────────────────────────────
 
@@ -251,20 +283,23 @@ final class DialogReentrancyTests: XCTestCase {
             .build()
 
         let overloadCmd = confirmWithDialogService(inner2, dialog, "Proceed?")
-        XCTAssertTrue(overloadCmd.canExecute(),
-                      "DIA-008: canExecute must delegate to inner (overload form)")
+        XCTAssertTrue(
+            overloadCmd.canExecute(),
+            "DIA-008: canExecute must delegate to inner (overload form)")
 
         // The overload always constructs a ConfirmationDecoratorCommand; downcast is safe.
         let overload = overloadCmd as! ConfirmationDecoratorCommand
 
         dialog.nextResult = false
         try await overload.executeAsync()
-        XCTAssertFalse(inner2Ran.value,
-                       "DIA-008 overload: inner must not run when confirm returns false")
+        XCTAssertFalse(
+            inner2Ran.value,
+            "DIA-008 overload: inner must not run when confirm returns false")
 
         dialog.nextResult = true
         try await overload.executeAsync()
-        XCTAssertTrue(inner2Ran.value,
-                      "DIA-008 overload: inner must run when confirm returns true")
+        XCTAssertTrue(
+            inner2Ran.value,
+            "DIA-008 overload: inner must run when confirm returns true")
     }
 }

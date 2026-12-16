@@ -1,3 +1,4 @@
+import Combine
 //
 // DecoratorCommand — wraps a single inner command with pre/post + extra-predicate.
 //
@@ -6,11 +7,12 @@
 // Behaviour:
 // - canExecute() = inner.canExecute() && (extraPredicate?() ?? true)
 // - execute() when canExecute() is true: runs preExecute → inner.execute()
-//   → postExecute, with postExecute in a `defer` block so it runs even if
-//   inner.execute() were ever to throw (provides "busy-flag" teardown parity
-//   with the TS/C# flavours whose inner can throw).
+//   → postExecute. postExecute runs in a `defer`, so the pre/post pair stays
+//   balanced when preExecute disposes the decorator (spec/04-commands.md §8.4).
 // - execute() is a complete no-op (pre/inner/post all skipped) when
 //   canExecute() is false.
+// - blockedReason() is the inner command's blockedReason() (ReasonedCommand,
+//   ADR-0331, CMDD-021); nil once disposed.
 // - canExecuteChanged forwards the inner command's emissions through the
 //   decorator's own stream.
 // - dispose() makes the decorator inert and is idempotent (spec §8.4,
@@ -18,23 +20,14 @@
 //   completes canExecuteChanged. The inner command stays owned by its creator.
 //
 import Foundation
-import Combine
 
-public final class DecoratorCommand: Command {
+public final class DecoratorCommand: Command, ReasonedCommand {
     private let inner: Command
     private let preExecute: (() -> Void)?
     private let postExecute: (() -> Void)?
     private let extraPredicate: (() -> Bool)?
-    private let disposalLock = NSLock()
-    private var disposed = false
+    private let disposal = DisposalFlag()
     private let changes: WrapperChangeStream
-
-    /// Re-reads disposal after a call-out that may have disposed this wrapper.
-    private var isDisposed: Bool {
-        disposalLock.lock()
-        defer { disposalLock.unlock() }
-        return disposed
-    }
 
     public init(
         _ inner: Command,
@@ -49,11 +42,12 @@ public final class DecoratorCommand: Command {
         self.extraPredicate = extraPredicate
     }
 
+    // The disposal re-reads below follow a call-out that may dispose this wrapper.
     public func canExecute() -> Bool {
-        guard !isDisposed, inner.canExecute() else { return false }
+        guard !disposal.isDisposed, inner.canExecute() else { return false }
         // The extra predicate may dispose the decorator.
         let allowed = extraPredicate?() ?? true
-        return allowed && !isDisposed
+        return allowed && !disposal.isDisposed
     }
 
     public func execute() {
@@ -62,8 +56,17 @@ public final class DecoratorCommand: Command {
         defer { postExecute?() }
         // The pre-action may dispose the decorator: skip the inner command but
         // keep the admitted pre/post pair balanced (spec §8.4, ADR-0134).
-        guard !isDisposed else { return }
+        guard !disposal.isDisposed else { return }
         inner.execute()
+    }
+
+    /// The inner command's blocked reason (spec §8.2, ADR-0331, CMDD-021): a decorator is blocked
+    /// whenever its inner command is. Nil once disposed, before the inner command is read.
+    public func blockedReason() -> String? {
+        guard !disposal.isDisposed else { return nil }
+        let reason = (inner as? ReasonedCommand)?.blockedReason()
+        // The inner reason function may dispose the decorator, which then reports nothing.
+        return disposal.isDisposed ? nil : reason
     }
 
     /// Forwards the inner command's emissions until disposal, which notifies
@@ -76,9 +79,7 @@ public final class DecoratorCommand: Command {
     /// the inner subscription, notifies once, and completes
     /// `canExecuteChanged`; the inner command stays owned by its creator.
     public func dispose() {
-        disposalLock.lock()
-        disposed = true
-        disposalLock.unlock()
+        _ = disposal.markDisposed()
         changes.close()
     }
 }

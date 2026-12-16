@@ -2,6 +2,7 @@
 using System.ComponentModel;
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
+using VMx.Commands;
 using VMx.Components;
 using VMx.Lifecycle;
 
@@ -59,5 +60,26 @@ public sealed class BindableVm<M> : INotifyPropertyChanged, IDisposable
 
     /// <summary>Stops observing the VM without changing its lifecycle.</summary>
     public void Dispose() => _subscription.Dispose();
+}
+
+/// <summary>
+/// The data context for one note: the adapter that shows it and the command
+/// that the Save button runs. Both are borrowed, as the adapter is.
+/// </summary>
+public sealed class BindableScreen<M>
+{
+    /// <param name="note">The adapter that shows the note.</param>
+    /// <param name="save">The command that the Save button runs.</param>
+    public BindableScreen(BindableVm<M> note, RelayCommand save)
+    {
+        Note = note;
+        SaveCommand = save;
+    }
+
+    /// <summary>The adapter that shows the note.</summary>
+    public BindableVm<M> Note { get; }
+
+    /// <summary>The command that the Save button runs.</summary>
+    public RelayCommand SaveCommand { get; }
 }
 // docs-snippet:end xaml-adapter

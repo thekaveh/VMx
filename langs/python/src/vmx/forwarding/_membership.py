@@ -13,7 +13,15 @@ from abc import abstractmethod
 from concurrent.futures import Future
 from threading import RLock
 
-from vmx.components.base import _ComponentVMBase, _ParentCompositeVM, _ParentTransfer
+import reactivex as rx
+
+from vmx.commands.relay_command import RelayCommand
+from vmx.components._ownership import _ParentCompositeVM, _ParentTransfer
+from vmx.components.base import _ComponentVMBase
+from vmx.components.protocols import ViewModelType
+from vmx.lifecycle.status import ConstructionStatus
+from vmx.messages.protocols import Message
+from vmx.services.message_hub import MessageHubProto
 
 
 class _ForwardingParent(_ParentCompositeVM):
@@ -122,10 +130,11 @@ class _WrappedParent(_ParentCompositeVM):
 
 
 class _ForwardingMembership(_ComponentVMBase):
-    """Membership fields and hooks that forward to the wrapped component.
+    """Membership fields, hooks and the component surface that forward to the wrapped component.
 
     Subclasses call :meth:`_init_membership` from ``__init__`` and implement
-    :attr:`_wrapped_component`.
+    :attr:`_wrapped_component`. The component surface is written once here, so
+    a decorator gains each shared member without a copy of its own (#1933).
     """
 
     def _init_membership(self) -> None:
@@ -172,9 +181,6 @@ class _ForwardingMembership(_ComponentVMBase):
         """
         self._wrapped_component._notify_property_changed(property_name)
 
-    def _set_is_current(self, value: bool) -> None:
-        self._wrapped_component._set_is_current(value)
-
     def _commit_is_current(self, value: bool) -> bool:
         return self._wrapped_component._commit_is_current(value)
 
@@ -192,3 +198,103 @@ class _ForwardingMembership(_ComponentVMBase):
 
     def _join_raced_transition(self, *, construct: bool) -> Future[None] | None:
         return self._wrapped_component._join_raced_transition(construct=construct)
+
+    def _is_disposed(self) -> bool:
+        return self._wrapped_component._is_disposed()
+
+    # ── Identity ─────────────────────────────────────────────────────────────
+
+    @property
+    def name(self) -> str:
+        return self._wrapped_component.name
+
+    @property
+    def hint(self) -> str:
+        return self._wrapped_component.hint
+
+    @property
+    def type(self) -> ViewModelType:
+        return self._wrapped_component.type
+
+    # ── State ─────────────────────────────────────────────────────────────────
+
+    @property
+    def is_current(self) -> bool:
+        return self._wrapped_component.is_current
+
+    @property
+    def is_constructed(self) -> bool:
+        return self._wrapped_component.is_constructed
+
+    @property
+    def status(self) -> ConstructionStatus:
+        return self._wrapped_component.status
+
+    @property
+    def hub(self) -> MessageHubProto[Message]:
+        return self._wrapped_component.hub
+
+    # ── Observable property changes ───────────────────────────────────────────
+
+    @property
+    def property_changed(self) -> rx.Observable[str]:
+        return self._wrapped_component.property_changed
+
+    # ── Built-in commands ─────────────────────────────────────────────────────
+
+    @property
+    def select_command(self) -> RelayCommand:
+        return self._wrapped_component.select_command
+
+    @property
+    def deselect_command(self) -> RelayCommand:
+        return self._wrapped_component.deselect_command
+
+    @property
+    def select_next_command(self) -> RelayCommand:
+        return self._wrapped_component.select_next_command
+
+    @property
+    def select_previous_command(self) -> RelayCommand:
+        return self._wrapped_component.select_previous_command
+
+    @property
+    def reconstruct_command(self) -> RelayCommand:
+        return self._wrapped_component.reconstruct_command
+
+    # ── Lifecycle ─────────────────────────────────────────────────────────────
+
+    def can_construct(self) -> bool:
+        return self._wrapped_component.can_construct()
+
+    def construct(self) -> None:
+        self._wrapped_component.construct()
+
+    def can_destruct(self) -> bool:
+        return self._wrapped_component.can_destruct()
+
+    def destruct(self) -> None:
+        self._wrapped_component.destruct()
+
+    def can_reconstruct(self) -> bool:
+        return self._wrapped_component.can_reconstruct()
+
+    def reconstruct(self) -> None:
+        self._wrapped_component.reconstruct()
+
+    def dispose(self) -> None:
+        self._wrapped_component.dispose()
+
+    # ── Selection ─────────────────────────────────────────────────────────────
+
+    def can_select(self) -> bool:
+        return self._wrapped_component.can_select()
+
+    def select(self) -> None:
+        self._wrapped_component.select()
+
+    def can_deselect(self) -> bool:
+        return self._wrapped_component.can_deselect()
+
+    def deselect(self) -> None:
+        self._wrapped_component.deselect()

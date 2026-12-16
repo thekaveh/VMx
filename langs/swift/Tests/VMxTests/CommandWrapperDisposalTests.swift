@@ -1,3 +1,4 @@
+import Combine
 //
 // CommandWrapperDisposalTests — conformance tests CMDD-011, CMDD-012, CMDD-013
 // and CMDD-019 (the wrapper disposal notification, #1459).
@@ -11,7 +12,7 @@
 // post-action still runs from `DecoratorCommand`'s `defer` (ADR-0062 §2.5).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class CommandWrapperDisposalTests: XCTestCase {
@@ -153,7 +154,8 @@ final class CommandWrapperDisposalTests: XCTestCase {
         for (label, outcome) in outcomes {
             let recorder = Recorder()
             let pending = PendingConfirmation(expectation(description: "confirm parked (\(label))"))
-            let command = ConfirmationDecoratorCommand(makeCommand(label: "inner", into: recorder)) {
+            let command = ConfirmationDecoratorCommand(makeCommand(label: "inner", into: recorder))
+            {
                 try await pending.wait()
             }
             let errors = Recorder()
@@ -213,7 +215,8 @@ final class CommandWrapperDisposalTests: XCTestCase {
             case (.failure, .failure), (.success, .success):
                 break
             default:
-                XCTFail("the awaited path must propagate exactly the confirmation's outcome (\(label))")
+                XCTFail(
+                    "the awaited path must propagate exactly the confirmation's outcome (\(label))")
             }
             XCTAssertEqual(recorder.entries, [], label)
             XCTAssertEqual(errors.entries, [], label)
@@ -231,7 +234,8 @@ final class CommandWrapperDisposalTests: XCTestCase {
         for iteration in 0..<50 {
             let recorder = Recorder()
             let inner = makeCommand(label: "inner", into: recorder)
-            let pending = PendingConfirmation(expectation(description: "confirm parked (\(iteration))"))
+            let pending = PendingConfirmation(
+                expectation(description: "confirm parked (\(iteration))"))
             let command = ConfirmationDecoratorCommand(inner) { try await pending.wait() }
             let completions = Recorder()
             let subscription = command.errors.sink(
@@ -278,9 +282,27 @@ final class CommandWrapperDisposalTests: XCTestCase {
     /// `RelayCommand` does (spec §8.4).
     func testCmdd011DisposedWrapperChangeStreamStopsAndCompletes() {
         let wrappers: [(String, (Command) -> (Command, () -> Void))] = [
-            ("composite", { let c = CompositeCommand($0); return (c, c.dispose) }),
-            ("decorator", { let d = DecoratorCommand($0); return (d, d.dispose) }),
-            ("confirmation", { let d = ConfirmationDecoratorCommand($0) { true }; return (d, d.dispose) }),
+            (
+                "composite",
+                {
+                    let c = CompositeCommand($0)
+                    return (c, c.dispose)
+                }
+            ),
+            (
+                "decorator",
+                {
+                    let d = DecoratorCommand($0)
+                    return (d, d.dispose)
+                }
+            ),
+            (
+                "confirmation",
+                {
+                    let d = ConfirmationDecoratorCommand($0) { true }
+                    return (d, d.dispose)
+                }
+            ),
         ]
         for (label, make) in wrappers {
             let inner = RelayCommand.builder().task {}.build()
@@ -398,7 +420,7 @@ final class CommandWrapperDisposalTests: XCTestCase {
     /// CMDD-019 — Disposing a live wrapper notifies the wrapper's
     /// `canExecuteChanged` subscribers once; a second dispose and the inner
     /// command's subscribers receive nothing (ADR-0222).
-    func testWrapperDisposalNotifiesWrapperSubscribersOnce() {
+    func testCmdd019WrapperDisposalNotifiesWrapperSubscribersOnce() {
         let recorder = Recorder()
         let compositeInner = makeCommand(label: "c", into: recorder)
         let composite = CompositeCommand(compositeInner)
@@ -410,6 +432,8 @@ final class CommandWrapperDisposalTests: XCTestCase {
 
         let confirmationInner = makeCommand(label: "f", into: recorder)
         let confirmation = ConfirmationDecoratorCommand(confirmationInner) { true }
-        assertDisposalNotifiesOnce(confirmation, inner: confirmationInner) { confirmation.dispose() }
+        assertDisposalNotifiesOnce(confirmation, inner: confirmationInner) {
+            confirmation.dispose()
+        }
     }
 }

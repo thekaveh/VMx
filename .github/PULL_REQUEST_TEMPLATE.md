@@ -17,6 +17,7 @@
 
 - [ ] Tests added / updated
 - [ ] Spec updated (if behavior changed)
+- [ ] Version and compatibility updated for a behavior change: `spec/VERSION`, each changed package version, and `compatibility-matrix.md` (CONTRIBUTING.md §3.3)
 - [ ] Conformance catalog entries added (if new behavior or new spec ID)
 - [ ] Conformance test stubs added in all five flavors for each new conformance ID
 - [ ] ADR added for any change to a non-exempt `spec/` path, or the `no-adr-needed` label for a change with no semantic effect (CONTRIBUTING.md §3)

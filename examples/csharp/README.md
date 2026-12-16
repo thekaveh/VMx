@@ -12,11 +12,11 @@ that project reference with the `VMx` package name.
 
 Prerequisites:
 
-- A .NET 9 or later SDK. `Examples.sln` includes the NotesShowcase test
-  project, which targets `net9.0`.
+- The .NET 10 SDK. `Examples.sln` includes the NotesShowcase test project,
+  which targets `net10.0`. The SDK carries the .NET 10 runtime that runs the
+  tests.
 - The .NET 8 runtime to run the example apps, which target `net8.0`. §2 shows
   how to roll forward when only a newer runtime is installed.
-- The .NET 9 runtime to run the NotesShowcase tests.
 
 Run every later command in this README from `examples/csharp`. Start from the
 repository root:
@@ -26,17 +26,17 @@ cd examples/csharp
 dotnet restore      # restores Examples.sln
 ```
 
----
+______________________________________________________________________
 
 ## 2. Example 1 — `console/HelloVMx/` (console)
 
 Minimal console demo. Demonstrates:
 
 1. Building a `ComponentVM<UserModel>` with the fluent builder.
-2. Subscribing to hub messages (`ConstructionStatusChangedMessage` and
+1. Subscribing to hub messages (`ConstructionStatusChangedMessage` and
    `PropertyChangedMessage`).
-3. The full lifecycle: construct → model mutations → destruct → dispose.
-4. The equality guard: setting the same model value emits **no** hub
+1. The full lifecycle: construct → model mutations → destruct → dispose.
+1. The equality guard: setting the same model value emits **no** hub
    message.
 
 Diagram:
@@ -52,8 +52,7 @@ dotnet run --project console/HelloVMx
 
 Cross-platform — runs anywhere the .NET SDK runs. The project targets
 **`net8.0`**. A host that has only a newer runtime (for example .NET 9, no
-.NET 8) fails at launch with `You must install or update .NET … 8.0.0 …
-was not found`. On such a host, roll forward to the installed major version:
+.NET 8) fails at launch with `You must install or update .NET … 8.0.0 … was not found`. On such a host, roll forward to the installed major version:
 
 ```bash
 DOTNET_ROLL_FORWARD=Major dotnet run --project console/HelloVMx
@@ -62,7 +61,12 @@ DOTNET_ROLL_FORWARD=Major dotnet run --project console/HelloVMx
 (The `avalonia/NotesShowcase` flagship also targets `net8.0` and needs the same
 roll-forward when only a newer runtime is present.)
 
----
+`console/AotHostCheck/` is not an app: the Linux CI job publishes it with
+NativeAOT and runs it. Locally, install `clang`, run
+`dotnet publish console/AotHostCheck/AotHostCheck.csproj -c Release -o aot-out`,
+then `./aot-out/AotHostCheck`.
+
+______________________________________________________________________
 
 ## 3. Example 2 — `wpf/TodoApp/` (WPF + MVVM)
 
@@ -76,7 +80,9 @@ A todo app that wires VMx into a WPF view. Demonstrates:
 - `TodoItemVM` *composes* a `ComponentVM<TodoItem>` instead of subclassing
   it. It exposes `Title`, `Done`, and `ToggleDoneCommand` for the item
   template. Use this composition pattern when the view needs properties that
-  are not part of the model.
+  are not part of the model. It is a view adapter, never a container child:
+  a view-model with behavior derives from the component base instead (see
+  [`langs/csharp/README.md`](../../langs/csharp/README.md), section 3.2).
 - `MainWindowViewModel` holds an `ObservableCollection<TodoItemVM>` that is
   bound to the ListBox. Its VMx `RelayCommand` (`AddCommand`) runs a task that
   calls the public `AddItem(string)`. The Add button binds
@@ -115,13 +121,13 @@ that the view-model is disposed and collectable. The same Windows CI job runs
 it. To run it locally on Windows, use
 `dotnet run --project wpf/TodoAppHostCheck/TodoAppHostCheck.csproj`.
 
----
+______________________________________________________________________
 
 ## 4. Example 3 — `avalonia/NotesShowcase/` (Avalonia + MVVM, flagship)
 
 The Notes Workspace flagship app is a cross-platform XAML editor on
-Avalonia 12 + .NET 8 that exercises 19 VMx features in one scenario. The
-[parity matrix](../notes-showcase-parity.md) lists them. Every view
+Avalonia 12 + .NET 8 that exercises the shared Notes Workspace scenario. The
+[parity matrix](../notes-showcase-parity.md) lists its features. Every view
 `*.axaml.cs` code-behind under `Views/` is limited to the view constructor's
 `AvaloniaXamlLoader.Load(this)` call. `App.axaml.cs` is the composition root
 and is not a view.
@@ -137,7 +143,7 @@ Diagram:
 dotnet run --project avalonia/NotesShowcase
 ```
 
-Run the NotesShowcase tests, which need the .NET 9 runtime:
+Run the NotesShowcase tests, which need the .NET 10 SDK:
 
 ```bash
 dotnet test avalonia/NotesShowcase.Tests
@@ -148,7 +154,7 @@ for the project layout, feature-traceability table, and keyboard shortcuts.
 The canonical scenario contract is at
 [`../../spec/proposals/2026-05-29-notes-showcase-scenario.md`](../../spec/proposals/2026-05-29-notes-showcase-scenario.md).
 
----
+______________________________________________________________________
 
 ## 5. IDE workflow
 
@@ -162,8 +168,10 @@ examples/csharp/
 ├── Examples.sln
 ├── README.md              # this file
 ├── console/
-│   └── HelloVMx/
-│       └── HelloVMx.csproj
+│   ├── HelloVMx/
+│   │   └── HelloVMx.csproj
+│   └── AotHostCheck/      # CI check: NativeAOT publish of VMx
+│       └── AotHostCheck.csproj
 ├── wpf/
 │   ├── TodoApp/
 │   │   └── WpfTodoApp.csproj

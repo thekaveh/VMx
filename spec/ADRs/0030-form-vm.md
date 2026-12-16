@@ -1,6 +1,6 @@
 # ADR 0030 — `FormVM<TM>` (snapshot/revert edit lifecycle, ORM-agnostic)
 
-**Status:** Accepted (2026-05-28)
+**Status:** Accepted (2026-05-28; clarified by ADR-0291)
 **Spec version:** introduced in 2.1.0
 
 ## 1. Context

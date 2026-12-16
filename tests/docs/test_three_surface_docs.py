@@ -127,6 +127,7 @@ def test_forbidden_link_matrix_keeps_surfaces_self_contained() -> None:
     assert is_forbidden("https://thekaveh.github.io/VMx/quickstart/", "wiki")
     assert is_forbidden("https://github.com/thekaveh/VMx/wiki", "repo")
     assert not is_forbidden("https://example.com/VMx", "site")
+    assert not is_forbidden("https://thekaveh.github.io/VMx/quickstart/", "repo")
 
 
 @pytest.mark.parametrize(
@@ -165,7 +166,7 @@ def test_repo_self_containment_scans_current_facing_markdown(tmp_path: Path) -> 
     example = tmp_path / "examples/example.md"
     example.parent.mkdir(parents=True)
     example.write_text(
-        "[Published copy](https://thekaveh.github.io/VMx/examples/example/).\n",
+        "[Wiki copy](https://github.com/thekaveh/VMx/wiki/Example).\n",
         encoding="utf-8",
     )
 
@@ -173,6 +174,85 @@ def test_repo_self_containment_scans_current_facing_markdown(tmp_path: Path) -> 
 
     assert len(findings) == 1
     assert "examples/example.md" in findings[0].message
+
+
+def _site_page(tmp_path: Path, relative: str, text: str) -> None:
+    page = tmp_path / "generated/site" / relative
+    page.parent.mkdir(parents=True, exist_ok=True)
+    page.write_text(text, encoding="utf-8")
+
+
+def test_repo_readme_may_not_link_the_wiki(tmp_path: Path) -> None:
+    readme = tmp_path / "packages/react/README.md"
+    readme.parent.mkdir(parents=True)
+    readme.write_text("[Wiki](https://github.com/thekaveh/VMx/wiki)\n", encoding="utf-8")
+
+    findings = check_self_containment(tmp_path)
+
+    assert [finding.message for finding in findings] == [
+        "packages/react/README.md: forbidden repo-surface link https://github.com/thekaveh/VMx/wiki"
+    ]
+
+
+def test_docs_content_page_may_not_link_the_site(tmp_path: Path) -> None:
+    guide = tmp_path / "docs/content/guide.md"
+    guide.parent.mkdir(parents=True)
+    guide.write_text("[Published](https://thekaveh.github.io/VMx/)\n", encoding="utf-8")
+
+    findings = check_self_containment(tmp_path)
+
+    assert len(findings) == 1
+    assert "docs/content page links the site" in findings[0].message
+
+
+def test_repo_markdown_may_link_resolvable_site_pages(tmp_path: Path) -> None:
+    _site_page(tmp_path, "index.md", "# VMx\n")
+    _site_page(
+        tmp_path,
+        "examples/example.md",
+        "# Example\n\n## 7.4.3 Serviced collections\n",
+    )
+    example = tmp_path / "examples/example.md"
+    example.parent.mkdir(parents=True, exist_ok=True)
+    example.write_text(
+        "[Home](https://thekaveh.github.io/VMx/)\n"
+        "[Example](https://thekaveh.github.io/VMx/examples/example/)\n"
+        "[Section](https://thekaveh.github.io/VMx/examples/example/#743-serviced-collections)\n",
+        encoding="utf-8",
+    )
+
+    assert check_self_containment(tmp_path) == []
+    assert check_canonical_links(tmp_path) == []
+
+
+def test_canonical_links_reject_a_missing_site_page(tmp_path: Path) -> None:
+    readme = tmp_path / "langs/python/README.md"
+    readme.parent.mkdir(parents=True)
+    readme.write_text("[Missing](https://thekaveh.github.io/VMx/missing/page/)\n", encoding="utf-8")
+
+    findings = check_canonical_links(tmp_path)
+
+    assert [finding.message for finding in findings] == [
+        "langs/python/README.md: site page does not exist: "
+        "https://thekaveh.github.io/VMx/missing/page/"
+    ]
+
+
+def test_canonical_links_reject_a_missing_site_heading(tmp_path: Path) -> None:
+    _site_page(tmp_path, "examples/example.md", "# Example\n")
+    readme = tmp_path / "packages/react/README.md"
+    readme.parent.mkdir(parents=True)
+    readme.write_text(
+        "[Missing](https://thekaveh.github.io/VMx/examples/example/#missing)\n",
+        encoding="utf-8",
+    )
+
+    findings = check_canonical_links(tmp_path)
+
+    assert [finding.message for finding in findings] == [
+        "packages/react/README.md: site heading fragment does not exist: "
+        "https://thekaveh.github.io/VMx/examples/example/#missing"
+    ]
 
 
 def test_canonical_links_reject_site_style_directory_fallback(tmp_path: Path) -> None:
@@ -790,6 +870,31 @@ def test_markdown_rewrite_preserves_links_and_generic_calls_inside_commonmark_co
     assert 'title="[Attribute](../installation.md)"' in rewritten
     assert 'href="/thekaveh/VMx/wiki/Quickstart"' in rewritten
     assert "[[Quickstart|Quickstart]]" in rewritten
+
+
+def test_site_markdown_rewrite_keeps_generic_calls_inside_commonmark_code() -> None:
+    manifest = load_manifest(ROOT / "docs/manifest.yaml", ROOT)
+    source_map = build_source_map(manifest, "site")
+    source = Path("docs/content/flavors/python.md")
+    markdown = (
+        "```python\n"
+        "ServicedObservableCollection[Note](hub)\n"
+        "```\n\n"
+        "- ~~~~swift\n"
+        '  ModalVM[str]("cancel")\n'
+        "  ~~~~\n"
+    )
+
+    rewritten = rewrite_for_surface(
+        markdown,
+        surface="site",
+        current_source=source,
+        current_output=source_map[source],
+        source_map=source_map,
+        repo_root=ROOT,
+    )
+
+    assert rewritten == markdown
 
 
 @pytest.mark.parametrize(
@@ -1411,21 +1516,14 @@ def test_build_generates_self_contained_surfaces() -> None:
     rust_site = (ROOT / "generated/site/flavors/rust.md").read_text(encoding="utf-8")
     rust_wiki = (ROOT / "generated/wiki/Rust.md").read_text(encoding="utf-8")
     releases_site = (ROOT / "generated/site/contributing-releases.md").read_text(encoding="utf-8")
-    python_site = (ROOT / "generated/site/flavors/python.md").read_text(encoding="utf-8")
-    python_wiki = (ROOT / "generated/wiki/Python.md").read_text(encoding="utf-8")
-    modal_site = (
-        ROOT / "generated/site/primitives/viewmodel-families/specialized/modal-vm.md"
-    ).read_text(encoding="utf-8")
-    modal_wiki = (ROOT / "generated/wiki/ModalVM.md").read_text(encoding="utf-8")
     ledger_path = "`docs/maintenance/2026-07-16-rust-capability-parity.md`"
     assert ledger_path in rust_site
     assert "[[Rust parity ledger|Rust-Parity-Status]]" not in rust_wiki
     assert ledger_path in rust_wiki
     assert "CONTRIBUTING.md#" not in releases_site
-    assert "ServicedObservableCollection[Note](hub)" in python_site
-    assert "ServicedObservableCollection[Note](hub)" in python_wiki
-    assert 'ModalVM[str]("cancel")' in modal_site
-    assert 'ModalVM[str]("cancel")' in modal_wiki
+
+
+REVISION = "0123456789abcdef0123456789abcdef01234567"
 
 
 def test_build_repo_root_is_fully_isolated(tmp_path: Path, monkeypatch) -> None:
@@ -1475,7 +1573,7 @@ def test_build_repo_root_is_fully_isolated(tmp_path: Path, monkeypatch) -> None:
         (root / "spec/VERSION").write_text(f"{version}\n", encoding="utf-8")
 
     monkeypatch.chdir(other)
-    build_docs.build(site=True, wiki=True, check=True, repo_root=selected)
+    build_docs.build(site=True, wiki=True, check=True, repo_root=selected, revision=REVISION)
 
     assert "SELECTED" in (selected / "generated/site/index.md").read_text(encoding="utf-8")
     assert "OTHER" not in (selected / "generated/site/index.md").read_text(encoding="utf-8")
@@ -1493,16 +1591,43 @@ def test_docs_check_passes() -> None:
 
 
 def test_generated_wiki_has_sidebar_footer_and_diagram_assets() -> None:
-    build_docs.build(site=True, wiki=True, check=True, repo_root=ROOT)
+    build_docs.build(site=True, wiki=True, check=True, repo_root=ROOT, revision=REVISION)
     assert (ROOT / "generated/wiki/_Sidebar.md").exists()
     footer = (ROOT / "generated/wiki/_Footer.md").read_text(encoding="utf-8")
     version = (ROOT / "spec/VERSION").read_text(encoding="utf-8").strip()
     license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
     assert "Apache License" in license_text
-    assert footer == f"VMx · Specification {version} · Apache-2.0 · thekaveh/VMx\n"
+    assert footer == (
+        f"VMx · Specification {version} · Apache-2.0 · thekaveh/VMx · "
+        "built from commit 0123456789ab\n"
+    )
+    assert (ROOT / "generated/site/revision.txt").read_text(encoding="utf-8") == REVISION + "\n"
+    mkdocs = (ROOT / "mkdocs.yml").read_text(encoding="utf-8")
+    assert 'copyright: "VMx · Apache-2.0 · built from commit 0123456789ab"' in mkdocs
     assert (ROOT / "generated/wiki/assets/diagrams/system-architecture.png").exists()
     sidebar = (ROOT / "generated/wiki/_Sidebar.md").read_text(encoding="utf-8")
-    assert re.search(r"\[\[5\.2\. System Architecture\|System-Architecture\]\]", sidebar)
+    manifest = load_manifest(ROOT / "docs/manifest.yaml", ROOT)
+    section = next(item for item in manifest.pages() if item.id == "system-architecture")
+    page = build_source_map(manifest, "wiki")[section.source].stem
+    assert f"[[{section.label}|{page}]]" in sidebar
+
+
+SIDEBAR_MANIFEST = """surfaces: [repo, site, wiki]
+numbering: baked
+sections:
+  - id: system-architecture
+    number: "5.2"
+    title: System Architecture
+    source: docs/content/architecture/system-architecture.md
+"""
+
+
+def test_wiki_sidebar_entry_uses_manifest_label_and_page_stem() -> None:
+    manifest = parse_manifest(SIDEBAR_MANIFEST)
+
+    sidebar = build_docs._wiki_sidebar(manifest.sections, build_source_map(manifest, "wiki"))
+
+    assert sidebar == ["- [[5.2. System Architecture|System-Architecture]]"]
 
 
 FLAGGED_DIAGRAM_PAGES = (
@@ -1719,29 +1844,26 @@ def test_generated_wiki_tab_check_rejects_leaked_tab_declarations(tmp_path: Path
     ]
 
 
+def test_wiki_rewrite_mkdocs_tabs_to_details_keeps_fences_and_links() -> None:
+    rewritten = _rewrite_installation(TABBED_SOURCE, "wiki")
+    tokens = MarkdownIt("commonmark").parse(rewritten)
+
+    assert [token for token in tokens if token.type == "code_block"] == []
+    assert sum(token.type == "fence" for token in tokens) == 3
+    inline = "".join(token.content for token in tokens if token.type == "inline")
+    assert "[[Upgrading|" in inline
+
+
 def test_generated_wiki_adapts_every_tabbed_page() -> None:
     build_docs.build(site=False, wiki=True, check=False, repo_root=ROOT)
-    installation = (ROOT / "generated/wiki/Installation.md").read_text(encoding="utf-8")
 
     assert check_docs.check_generated_wiki_tabs(ROOT) == []
-    # The installation page lists each flavor under its own heading (no tabs),
-    # so the wiki adaptation is covered by a page that still uses content tabs.
-    assert "<details" not in installation
-    assert '=== "' not in installation
+    # Guard: some live page must still use content tabs, so the adaptation
+    # above has real input. The fixture test covers the structure of the output.
     assert any(
         "<details" in page.read_text(encoding="utf-8")
         for page in (ROOT / "generated/wiki").glob("*.md")
     )
-    assert (
-        "[[Upgrading TypeScript and React Consumers|Upgrading-TypeScript-and-React-Consumers]]"
-        in installation
-    )
-    assert re.search(r"^ {4}```", installation, re.MULTILINE) is None
-    tokens = MarkdownIt("commonmark").parse(installation)
-    assert [token for token in tokens if token.type == "code_block"] == []
-    assert sum(token.type == "fence" for token in tokens) >= 5
-    inline = "".join(token.content for token in tokens if token.type == "inline")
-    assert "[[Upgrading TypeScript and React Consumers|" in inline
 
 
 @pytest.mark.parametrize("surface", ["site", "wiki"])
@@ -1920,3 +2042,27 @@ def test_table_code_pipe_check_rejects_pipes_in_code_spans(tmp_path: Path) -> No
         "docs/content/page.md:3",
         "docs/content/page.md:4",
     ]
+
+
+def test_example_pages_name_existing_source_files() -> None:
+    for name in ("editor-mode-discriminator-vm.md", "tag-autocomplete-searchable-state.md"):
+        text = (ROOT / "docs/content/examples" / name).read_text(encoding="utf-8")
+        parts = re.split(r"^## [\d.]+ Where It Lives$", text, maxsplit=1, flags=re.M)
+        assert len(parts) == 2, name
+        paths = re.findall(r"`(examples/[^`]+)`", parts[1].split("\n## ", 1)[0])
+        assert len(paths) == 4, name
+        for path in paths:
+            assert (ROOT / path).is_file(), path
+
+
+def test_examples_start_here_follows_manifest_order() -> None:
+    manifest = load_manifest(ROOT / "docs/manifest.yaml", ROOT)
+    order = [
+        section.source.name
+        for section in manifest.pages()
+        if section.source is not None and section.source.parent == Path("docs/content/examples")
+    ]
+    text = (ROOT / "docs/content/examples/index.md").read_text(encoding="utf-8")
+    start = text.split("Start Here", 1)[1].split("\n## ", 1)[0]
+    listed = re.findall(r"\]\(([\w-]+\.md)\)", start)
+    assert listed == sorted(listed, key=order.index)

@@ -1,3 +1,4 @@
+import Combine
 //
 // ManualScheduler / ManualDispatcher — deterministic, manually-pumped
 // scheduling primitives for threading conformance (THR-001..004).
@@ -19,7 +20,6 @@
 // Swift threading decision at ADR-0061 §2.7.
 //
 import Foundation
-import Combine
 
 /// A Combine `Scheduler` that buffers every scheduled action and runs it
 /// only when `flush()` is called. A `publisher.receive(on: manual)`
@@ -42,7 +42,8 @@ public final class ManualScheduler: Combine.Scheduler {
         /// conform to `SignedNumeric` + `Comparable` (Strideable) AND
         /// `SchedulerTimeIntervalConvertible` (Combine `Scheduler`).
         public struct Stride: SchedulerTimeIntervalConvertible,
-                              Comparable, SignedNumeric {
+            Comparable, SignedNumeric
+        {
 
             public var magnitudeValue: Int
 
@@ -141,9 +142,9 @@ public final class ManualScheduler: Combine.Scheduler {
     }
 
     private func enqueue(_ action: @escaping () -> Void) {
-        lock.lock()
-        defer { lock.unlock() }
-        buffer.append(action)
+        lock.withLock {
+            buffer.append(action)
+        }
     }
 
     /// Drain and run every buffered action in FIFO order. Re-entrancy safe:
@@ -183,16 +184,37 @@ public final class ManualDispatcher: Dispatcher {
 
     public init() {}
 
+    /// Number of foreground closures waiting for `flushForeground()`.
+    public var foregroundQueuedCount: Int {
+        return lock.withLock {
+            return foregroundBuffer.count
+        }
+    }
+
+    /// Number of background closures waiting for `flushBackground()`.
+    public var backgroundQueuedCount: Int {
+        return lock.withLock {
+            return backgroundBuffer.count
+        }
+    }
+
+    /// Number of closures waiting in both queues.
+    public var queuedCount: Int {
+        return lock.withLock {
+            return foregroundBuffer.count + backgroundBuffer.count
+        }
+    }
+
     public func scheduleForeground(_ work: @escaping () -> Void) {
-        lock.lock()
-        defer { lock.unlock() }
-        foregroundBuffer.append(work)
+        lock.withLock {
+            foregroundBuffer.append(work)
+        }
     }
 
     public func scheduleBackground(_ work: @escaping () -> Void) {
-        lock.lock()
-        defer { lock.unlock() }
-        backgroundBuffer.append(work)
+        lock.withLock {
+            backgroundBuffer.append(work)
+        }
     }
 
     /// Drain and run every buffered foreground closure in FIFO order.

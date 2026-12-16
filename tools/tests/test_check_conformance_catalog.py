@@ -326,7 +326,7 @@ def test_catalog_sentence_with_prefixes_held_across_sections_passes(
     [
         "### LIFE-23",
         "### life-004",
-        "### NOTIFY-001",
+        "### RSTATES-001",
         "### COL-1000",
         "### DP-001",
         "###LIFE-005",
@@ -368,6 +368,71 @@ def test_id_heading_with_an_unlisted_prefix_is_reported(
 
     assert code == 1
     assert "NOTIF-001 prefix NOTIF is not in the §1 table" in out
+
+
+def test_id_heading_with_an_unlisted_six_letter_prefix_is_reported(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    catalog = _replace(
+        CATALOG,
+        "## 4. Groups (`GRP-NNN`)\n",
+        "## 4. Groups (`GRP-NNN`)\n\n### NOTIFY-001 — stray\n",
+    )
+    root = _repo(tmp_path, catalog=catalog)
+
+    code, out = _run(root, capsys)
+
+    assert code == 1
+    assert "NOTIFY-001 prefix NOTIFY is not in the §1 table" in out
+
+
+def test_catalog_with_a_six_letter_prefix_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A six-letter prefix (RSTATE) is a listed prefix, its heading is well
+    # formed, and its chapter table row is checked like the others (#2116).
+    theme_row = "| `THEME-NNN` | Theme scenario          | `proposals/x.md`  |\n"
+    rstate_row = (
+        "| `RSTATE-NNN` | Registered reactive state | `24-registered-reactive-state.md` |\n"
+    )
+    catalog = _replace(CATALOG, theme_row, theme_row + rstate_row)
+    catalog += textwrap.dedent(
+        """
+        ## 7. Registered reactive state (`RSTATE-NNN`)
+
+        ### RSTATE-001 — registration
+
+        **Given** a registered state
+        **When** the state is read
+        **Then** the registration is returned
+        """
+    )
+    chapter = textwrap.dedent(
+        """\
+        # 24 — Registered reactive state
+
+        ## 1. Registration
+
+        Text.
+
+        ## 2. Conformance
+
+        Chapter 12 §7 holds the `RSTATE` IDs.
+
+        | IDs           | Rules           |
+        | ------------- | --------------- |
+        | `RSTATE-001`  | §1 registration |
+        """
+    )
+    root = _repo(
+        tmp_path,
+        catalog=catalog,
+        chapters={"24-registered-reactive-state.md": chapter},
+    )
+
+    code, out = _run(root, capsys)
+
+    assert code == 0, out
 
 
 def test_entry_without_given_is_reported(

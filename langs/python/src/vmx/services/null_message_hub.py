@@ -48,6 +48,11 @@ class NullMessageHub:
     def messages(self) -> Observable[Message]:
         return self._messages
 
+    def messages_from(self, sender: object) -> Observable[Message]:
+        """Return an empty observable: a null hub has no sender-keyed route (spec/03 §3.7)."""
+        del sender  # the null hub has no route
+        return rx.empty()
+
     def send(self, message: TMessage) -> None:
         return None
 

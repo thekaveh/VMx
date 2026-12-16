@@ -1,3 +1,4 @@
+import Combine
 //
 // ThemeVM — Theme-as-a-VM for the Notes-Showcase Swift flagship.
 //
@@ -10,7 +11,6 @@
 //   `_notifyPropertyChanged` (cross-module subclassing enabled by ADR-0066).
 //
 import Foundation
-import Combine
 import VMx
 
 // MARK: - ThemeError
@@ -36,7 +36,7 @@ public enum ThemeError: Error, Equatable {
 ///
 /// Mirror of `ThemeVM` in the C# Avalonia flavor; follows Swift camelCase
 /// idiom per ADR-0006.
-public final class ThemeVM: ComponentVMBase {
+public class ThemeVM: ComponentVMBase {
 
     // ── Private state ──────────────────────────────────────────────────────
 
@@ -87,7 +87,7 @@ public final class ThemeVM: ComponentVMBase {
 
     // ── Init ───────────────────────────────────────────────────────────────
 
-    private init(
+    internal init(
         name: String,
         hint: String,
         initialModel: ThemeModel,
@@ -124,6 +124,9 @@ public final class ThemeVM: ComponentVMBase {
 
         super.init(name: name, hint: hint, hub: hub, dispatcher: dispatcher)
 
+        own { [currentTheme] in currentTheme.dispose() }
+        own { [followsSystem] in followsSystem.dispose() }
+
         // ── Phase 2: rewire commands with self-capturing closures ──────────
         // `self` is fully initialised at this point.
 
@@ -146,6 +149,12 @@ public final class ThemeVM: ComponentVMBase {
         followSystemCommand = RelayCommand.builder()
             .task({ [weak self] in self?.applyFollowSystem() })
             .build()
+
+        own { [setThemeCommand] in setThemeCommand.dispose() }
+        own { [toggleHighContrast] in toggleHighContrast.dispose() }
+        own { [setAccentColor] in setAccentColor.dispose() }
+        own { [setFontScale] in setFontScale.dispose() }
+        own { [followSystemCommand] in followSystemCommand.dispose() }
     }
 
     // ── Public throwing API ────────────────────────────────────────────────
@@ -161,13 +170,14 @@ public final class ThemeVM: ComponentVMBase {
         guard let preset = ThemeModel.presets[presetName] else {
             throw ThemeError.unknownPreset(presetName)
         }
-        setModel(ThemeModel(
-            name: preset.name,
-            accentColor: preset.accentColor,
-            fontScaleFactor: preset.fontScaleFactor,
-            highContrast: preset.highContrast,
-            followsSystem: false
-        ))
+        setModel(
+            ThemeModel(
+                name: preset.name,
+                accentColor: preset.accentColor,
+                fontScaleFactor: preset.fontScaleFactor,
+                highContrast: preset.highContrast,
+                followsSystem: false
+            ))
     }
 
     /// Replaces `accentColor`, keeping the value as given.
@@ -180,62 +190,69 @@ public final class ThemeVM: ComponentVMBase {
         guard Self.isHexAccent(hex) else {
             throw ThemeError.invalidAccent(hex)
         }
-        setModel(ThemeModel(
-            name: _model.name,
-            accentColor: hex,
-            fontScaleFactor: _model.fontScaleFactor,
-            highContrast: _model.highContrast,
-            followsSystem: _model.followsSystem
-        ))
+        setModel(
+            ThemeModel(
+                name: _model.name,
+                accentColor: hex,
+                fontScaleFactor: _model.fontScaleFactor,
+                highContrast: _model.highContrast,
+                followsSystem: _model.followsSystem
+            ))
     }
 
     /// `true` for `#` followed by 3 or 6 hexadecimal digits, in either case.
     private static func isHexAccent(_ value: String) -> Bool {
         guard value.first == "#" else { return false }
         let digits = value.dropFirst()
-        return (digits.count == 3 || digits.count == 6) && digits.allSatisfy { $0.isASCII && $0.isHexDigit }
+        return (digits.count == 3 || digits.count == 6)
+            && digits.allSatisfy { $0.isASCII && $0.isHexDigit }
     }
 
     // ── Private command implementations ────────────────────────────────────
 
     private func applyToggleHighContrast() {
-        setModel(ThemeModel(
-            name: _model.name,
-            accentColor: _model.accentColor,
-            fontScaleFactor: _model.fontScaleFactor,
-            highContrast: !_model.highContrast,
-            followsSystem: _model.followsSystem
-        ))
+        setModel(
+            ThemeModel(
+                name: _model.name,
+                accentColor: _model.accentColor,
+                fontScaleFactor: _model.fontScaleFactor,
+                highContrast: !_model.highContrast,
+                followsSystem: _model.followsSystem
+            ))
     }
 
     private func applySetFontScale(_ scale: Double) {
-        setModel(ThemeModel(
-            name: _model.name,
-            accentColor: _model.accentColor,
-            fontScaleFactor: ThemeModel.clampFontScale(scale),
-            highContrast: _model.highContrast,
-            followsSystem: _model.followsSystem
-        ))
+        setModel(
+            ThemeModel(
+                name: _model.name,
+                accentColor: _model.accentColor,
+                fontScaleFactor: ThemeModel.clampFontScale(scale),
+                highContrast: _model.highContrast,
+                followsSystem: _model.followsSystem
+            ))
     }
 
     private func applyFollowSystem() {
         if let systemName = _systemThemeProvider?(),
-           let preset = ThemeModel.presets[systemName] {
-            setModel(ThemeModel(
-                name: preset.name,
-                accentColor: preset.accentColor,
-                fontScaleFactor: preset.fontScaleFactor,
-                highContrast: preset.highContrast,
-                followsSystem: true
-            ))
+            let preset = ThemeModel.presets[systemName]
+        {
+            setModel(
+                ThemeModel(
+                    name: preset.name,
+                    accentColor: preset.accentColor,
+                    fontScaleFactor: preset.fontScaleFactor,
+                    highContrast: preset.highContrast,
+                    followsSystem: true
+                ))
         } else {
-            setModel(ThemeModel(
-                name: _model.name,
-                accentColor: _model.accentColor,
-                fontScaleFactor: _model.fontScaleFactor,
-                highContrast: _model.highContrast,
-                followsSystem: true
-            ))
+            setModel(
+                ThemeModel(
+                    name: _model.name,
+                    accentColor: _model.accentColor,
+                    fontScaleFactor: _model.fontScaleFactor,
+                    highContrast: _model.highContrast,
+                    followsSystem: true
+                ))
         }
     }
 
@@ -253,25 +270,21 @@ public final class ThemeVM: ComponentVMBase {
         // Standard INPC channel (matches the C# SetModel order: model subject →
         // PropertyChangedMessage → propertyChanged → ThemeChangedMessage).
         _notifyPropertyChanged("model")
-        hub.send(ThemeChangedMessage(
-            sender: self,
-            senderName: name,
-            previous: previous,
-            current: newModel
-        ))
+        hub.send(
+            ThemeChangedMessage(
+                sender: self,
+                senderName: name,
+                previous: previous,
+                current: newModel
+            ))
     }
 
     // ── Dispose ────────────────────────────────────────────────────────────
 
     override public func _onDispose() {
-        currentTheme.dispose()
-        followsSystem.dispose()
+        // kept in the hook: completes the model subject that backs the derived
+        // properties before their owned releases run.
         _modelSubject.send(completion: .finished)
-        setThemeCommand.dispose()
-        toggleHighContrast.dispose()
-        setAccentColor.dispose()
-        setFontScale.dispose()
-        followSystemCommand.dispose()
         super._onDispose()
     }
 
@@ -299,12 +312,16 @@ public final class ThemeVM: ComponentVMBase {
 
         /// Sets the required `name`.
         public func name(_ value: String) -> ThemeVMBuilder {
-            var copy = self; copy._name = value; return copy
+            var copy = self
+            copy._name = value
+            return copy
         }
 
         /// Sets the optional `hint`.
         public func hint(_ value: String) -> ThemeVMBuilder {
-            var copy = self; copy._hint = value; return copy
+            var copy = self
+            copy._hint = value
+            return copy
         }
 
         /// Sets the required services (hub + dispatcher).
@@ -317,14 +334,18 @@ public final class ThemeVM: ComponentVMBase {
 
         /// Sets the optional initial model. Defaults to `ThemeModel.DARK_PRESET`.
         public func initialModel(_ model: ThemeModel) -> ThemeVMBuilder {
-            var copy = self; copy._initialModel = model; return copy
+            var copy = self
+            copy._initialModel = model
+            return copy
         }
 
         /// Sets the optional OS-theme provider. Invoked by `followSystemCommand`
         /// to read the current host theme name (must be a preset key, otherwise
         /// only `followsSystem` is flipped).
         public func systemThemeProvider(_ provider: @escaping () -> String) -> ThemeVMBuilder {
-            var copy = self; copy._systemThemeProvider = provider; return copy
+            var copy = self
+            copy._systemThemeProvider = provider
+            return copy
         }
 
         /// Validates required fields and constructs a `ThemeVM`.

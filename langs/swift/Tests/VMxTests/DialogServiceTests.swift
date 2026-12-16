@@ -5,6 +5,7 @@
 // Ports langs/typescript/tests/conformance/dia-001-to-008-dialog-service.test.ts (DIA-001..005).
 //
 import XCTest
+
 @testable import VMx
 
 /// DIA-003 test double: records the title of each `confirm` call.
@@ -13,12 +14,28 @@ private final class TitleRecordingDialogService: DialogService {
     private(set) var titles: [String?] = []
 
     func pickFileToOpen(filter: FileFilter?, title: String?) async -> String? { nil }
-    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String? { nil }
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    { nil }
     func notify(_ message: String, title: String?, severity: NotificationSeverity) async {}
     func confirm(_ message: String, title: String?) async -> Bool {
         titles.append(title)
         return false
     }
+}
+
+/// DIA-004 test double: records the title and severity of each `notify` call.
+private final class NotifyRecordingDialogService: DialogService {
+    private(set) var notifications: [(title: String?, severity: NotificationSeverity)] = []
+
+    func pickFileToOpen(filter: FileFilter?, title: String?) async -> String? { nil }
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
+    { nil }
+    func notify(_ message: String, title: String?, severity: NotificationSeverity) async {
+        notifications.append((title, severity))
+    }
+    func confirm(_ message: String, title: String?) async -> Bool { false }
 }
 
 final class DialogServiceTests: XCTestCase {
@@ -27,7 +44,7 @@ final class DialogServiceTests: XCTestCase {
 
     /// DIA-001 — `pickFileToOpen` returns nil in the null impl; all params optional.
     func testDia001PickFileToOpenReturnsNil() async {
-        let sut: any DialogService = NullDialogService.INSTANCE
+        let sut: any DialogService = NullDialogService.shared
 
         // No arguments (convenience overload).
         let r1 = await sut.pickFileToOpen()
@@ -48,7 +65,7 @@ final class DialogServiceTests: XCTestCase {
 
     /// DIA-002 — `pickFileToSave` returns nil in the null impl; all params optional.
     func testDia002PickFileToSaveReturnsNil() async {
-        let sut: any DialogService = NullDialogService.INSTANCE
+        let sut: any DialogService = NullDialogService.shared
 
         // No arguments (convenience overload).
         let r1 = await sut.pickFileToSave()
@@ -70,7 +87,7 @@ final class DialogServiceTests: XCTestCase {
 
     /// DIA-003 — `confirm` returns false in the null impl (safest default).
     func testDia003ConfirmReturnsFalse() async {
-        let sut: any DialogService = NullDialogService.INSTANCE
+        let sut: any DialogService = NullDialogService.shared
 
         // Without title (convenience overload).
         let r1 = await sut.confirm("Are you sure?")
@@ -96,7 +113,7 @@ final class DialogServiceTests: XCTestCase {
 
     /// DIA-004 — `notify` completes without error for all severities.
     func testDia004NotifyCompletesForAllSeverities() async {
-        let sut: any DialogService = NullDialogService.INSTANCE
+        let sut: any DialogService = NullDialogService.shared
 
         // Default severity (info) via convenience overload — no arguments beyond message.
         await sut.notify("Hello")
@@ -107,13 +124,20 @@ final class DialogServiceTests: XCTestCase {
             await sut.notify("msg", title: "title", severity: sev)
         }
         // Reaching here without trap/throw satisfies the contract.
+
+        // The default severity must be .info: check what a recording service receives.
+        let recorder = NotifyRecordingDialogService()
+        await recorder.notify("m")
+        await recorder.notify("m", title: "t")
+        XCTAssertEqual(recorder.notifications.map(\.severity), [.info, .info])
+        XCTAssertEqual(recorder.notifications.map(\.title), [nil, "t"])
     }
 
     // MARK: - DIA-005
 
     /// DIA-005 — `NullDialogService`: `pickFile*` returns nil; `confirm` returns false; `notify` no-op.
     func testDia005NullDialogServiceAllDefaults() async {
-        let sut = NullDialogService.INSTANCE
+        let sut = NullDialogService.shared
 
         let openResult = await sut.pickFileToOpen()
         let saveResult = await sut.pickFileToSave()

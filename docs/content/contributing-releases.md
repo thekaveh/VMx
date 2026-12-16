@@ -27,9 +27,9 @@ release procedure for every flavor.
   The full policy is in CONTRIBUTING.md §1.1.
 - For behavior changes, start in `spec/` and follow the ADR discipline.
 - Keep all supported flavors visible when a change affects shared behavior.
-- Edit the site and wiki pages only in their sources: `docs/content/` and the
-  other files that `docs/manifest.yaml` lists. Run `make docs-check` before the
-  PR. The site and wiki are generated from these
+- Edit the site and wiki pages only in their sources under `docs/content/`.
+  `docs/manifest.yaml` lists only pages under that directory. Run
+  `make docs-check` before the PR. The site and wiki are generated from these
   sources and publish only from `main`. A manual run of the `wiki` workflow
   (`workflow_dispatch`) publishes only when it runs on `main`; on any other
   branch it builds the wiki and skips the publish. Do not edit the wiki
@@ -44,26 +44,28 @@ cancellation, and documentation publication.
 The main local check families are:
 
 - C#: restore, build, test, and `dotnet format`
-- Python: `uv sync --locked --all-extras`, then `uv run python -m pytest`,
-  `ruff`, and `mypy --strict`
+- Python: `uv sync --locked --all-groups`, then `uv run python -m pytest`,
+  `ruff`, `mypy --strict` on `src/vmx`, and `mypy --config-file mypy-tests.ini tests`
 - TypeScript: `npm ci`, fixture sync, typecheck, lint, build, and test.
   Vitest global setup runs `npm run build`, including fixture and schema
   synchronization, before test workers start. This also applies to watch
   reruns, direct `npx vitest`, and coverage runs. Generated writes do not
   trigger reruns. Rerun manually after changing spec inputs outside Vitest's
   import graph. Do not run a separate build of the package while tests run.
-- Swift: `swift build` and `swift test`
+- Swift: `swift build`, `swift test`, and `swift format lint --strict`
 - Rust: `cargo fmt --check`,
   `cargo clippy --locked --all-targets --all-features -- -D warnings`, and
   `cargo test --locked --all-features`
 - Public API baselines: each flavor's CI compares its public API with a recorded
-  baseline. The C#, Python, and TypeScript checks fail on any change. The Rust
-  and Swift checks fail on a breaking change. Commit the updated baseline in the
+  baseline. The C#, Python, and TypeScript checks, and the React adapter check
+  (`packages/react/api/vmx-react.api.txt`), fail on any change. The Rust and
+  Swift checks fail on a breaking change. Commit the updated baseline in the
   same pull request as the API change.
 - Repo-wide coverage and example-contract tools
 
-The full commands for each flavor, and the baseline file and update command for
-each one, are in [CONTRIBUTING.md §2.8](../../CONTRIBUTING.md).
+The full commands for each flavor are in [CONTRIBUTING.md](../../CONTRIBUTING.md)
+§2.1 to §2.5, the repo-wide tools are in §2.6, and the baseline files and their
+update commands are in §2.8.
 
 For reproducible Python checks, set `UV_PYTHON` to a supported version
 (3.10–3.14) before locked sync and every later uv command. Installing Python
@@ -142,7 +144,7 @@ swift test --package-path langs/swift \
 ```
 
 The Python command assumes the locked environment has already been synchronized
-with `UV_PYTHON=3.12 uv --directory langs/python sync --locked --all-extras`.
+with `UV_PYTHON=3.12 uv --directory langs/python sync --locked --all-groups`.
 CI additionally repeats the Linux commands three times normally and three times
 under `taskset` on a CPU returned by `os.sched_getaffinity(0)`. Do not substitute
 CPU 0: hosted runners may exclude it. The Swift mutation experiment belongs in
@@ -329,13 +331,15 @@ Use this sequence for every flavor:
    fresh consumer. Confirm the GitHub release points to the tagged commit and
    contains the expected artifacts and notes.
 1. Only after public verification, update the repository docs and regenerate
-   this site and the wiki through `develop` and `main` PRs.
+   the documentation site and the wiki through `develop` and `main` PRs.
 1. If source, build, package-publication, or package behavior fails after tag
    creation, keep the tag immutable. Correct the source or workflow on `main`,
    bump the affected package to a new patch version, and publish through a new
-   tag. For the React adapter only, a missing GitHub Release after successful
-   registry, provenance, and fresh-consumer gates is metadata-only recovery;
-   follow the [React-specific recovery runbook](#1153-recover-react-release-metadata).
+   tag. A failed GitHub Release step after successful registry and
+   fresh-consumer gates follows [CONTRIBUTING.md](../../CONTRIBUTING.md) §4.6:
+   rerun it only for a transient failure, and otherwise recover the release
+   metadata by hand, as the
+   [React recovery runbook](#1153-recover-react-release-metadata) shows.
 
 ### 11.5.2. Validate Python Release Tests
 
@@ -349,4 +353,5 @@ scope and how to collect warm-cache evidence.
 A missing GitHub Release for a React adapter version whose npm publication and
 fresh-consumer checks have passed is metadata-only recovery. The complete
 procedure and commands are in
-[`packages/react/RELEASING.md`](../../packages/react/RELEASING.md), section 5.
+[`packages/react/RELEASING.md`](../../packages/react/RELEASING.md), section 4,
+"Recover missing GitHub Release metadata".

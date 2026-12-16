@@ -16,7 +16,7 @@ public final class CompositeVMOf<Model, VM: ComponentVMBase>: CompositeVM<VM> {
         childrenModels: @escaping () -> [Model],
         childModelToChildViewModel: @escaping (Model) -> VM,
         onConstruct: (() throws -> Void)? = nil,
-        onDestruct: (() -> Void)? = nil,
+        onDestruct: (() throws -> Void)? = nil,
         currentSelector: (([VM]) -> VM?)? = nil,
         onCurrentChanged: ((VM?) -> Void)? = nil,
         autoConstructOnAdd: Bool = false,
@@ -34,6 +34,8 @@ public final class CompositeVMOf<Model, VM: ComponentVMBase>: CompositeVM<VM> {
             asyncSelection: asyncSelection,
             destructOrder: destructOrder
         )
+        // A refused projection disposes the candidates nobody owns (spec/06 §6, ADR-0286).
+        _disposesRefusedPopulation = true
     }
 
     /// Returns a fresh `CompositeVMOfBuilder` for this type pair.

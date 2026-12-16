@@ -38,7 +38,9 @@ only source of the value. The hub never carries lifecycle `status` as a
 A VMx view-model publishes a change on the thread that made it. A NiceGUI
 element must be touched on the server's event loop, inside the client (browser
 page) that owns it. Each binding captures that loop and client when the page is
-built, and applies every later change through them:
+built, and applies every later change through them. The checked code below runs
+against NiceGUI 3.19.0, the version locked in
+`examples/python/nicegui/notes_showcase/uv.lock`:
 
 <!-- checked-snippet: examples/python/nicegui/notes_showcase/src/nicegui_notes/adapter/delivery.py#nicegui-delivery -->
 
@@ -99,8 +101,8 @@ def bind_property(
 `bind_property_two_way`, `bind_derived_property`, `bind_command`, and
 `bind_refreshable` follow the same shape in
 [`adapter/binding.py`](../../../examples/python/nicegui/notes_showcase/src/nicegui_notes/adapter/binding.py).
-A cleared `ui.input` reports `None`, so text fields pass `text` as the two-way
-binding's parser before the value reaches a `str` property.
+On NiceGUI 3.x, a cleared `ui.input` reports `None`, so text fields pass `text` as the
+two-way binding's parser before the value reaches a `str` property.
 
 A page releases its bindings when NiceGUI deletes its client. Since NiceGUI 3.0,
 `client.on_disconnect` also fires when a browser reconnects, so releasing there

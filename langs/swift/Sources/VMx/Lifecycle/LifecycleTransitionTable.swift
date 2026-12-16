@@ -8,12 +8,7 @@ struct LifecycleTransitionTable {
     struct Row: Decodable {
         let from: String
         let via: String
-        let toFinal: String?
         let legal: Bool
-        enum CodingKeys: String, CodingKey {
-            case from, via, legal
-            case toFinal = "to_final"
-        }
     }
     private struct Fixture: Decodable { let transitions: [Row] }
 
@@ -23,7 +18,8 @@ struct LifecycleTransitionTable {
 
     private init() {
         guard
-            let url = Bundle.module.url(forResource: "lifecycle-transitions", withExtension: "json"),
+            let url = Bundle.module.url(
+                forResource: "lifecycle-transitions", withExtension: "json"),
             let data = try? Data(contentsOf: url),
             let fixture = try? JSONDecoder().decode(Fixture.self, from: data)
         else {

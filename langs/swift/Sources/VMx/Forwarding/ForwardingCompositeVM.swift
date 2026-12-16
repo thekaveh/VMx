@@ -1,3 +1,4 @@
+import Combine
 //
 // ForwardingCompositeVM<Child> — transparent forwarding decorator for
 // `CompositeVM<Child>`.
@@ -20,7 +21,6 @@
 // See spec/09-forwarding.md.
 //
 import Foundation
-import Combine
 
 open class ForwardingCompositeVM<Child: ComponentVMBase>: CompositeVM<Child> {
     /// The decorated composite. `public` so subclasses (and instrumentation)
@@ -77,12 +77,8 @@ open class ForwardingCompositeVM<Child: ComponentVMBase>: CompositeVM<Child> {
         _wrapped._notifyPropertyChanged(propertyName)
     }
 
-    // The parent flips the flag on the decorator it holds; route it to the
+    // The parent commits the flag on the decorator it holds; route it to the
     // wrapped composite so `isCurrent` (which reads `_wrapped`) stays truthful.
-    override func _setIsCurrent(_ value: Bool) {
-        _wrapped._setIsCurrent(value)
-    }
-
     override func _commitIsCurrent(_ value: Bool) -> Bool {
         _wrapped._commitIsCurrent(value)
     }
@@ -126,25 +122,13 @@ open class ForwardingCompositeVM<Child: ComponentVMBase>: CompositeVM<Child> {
     // Parented, the decorator is the child its parent holds: select through
     // the parent with the decorator itself (mirrors ForwardingComponentVM).
     open override func canSelect() -> Bool {
-        guard status != .disposed else { return false }
-        guard let parent = _parent else { return _wrapped.canSelect() }
-        return _wrapped.status == .constructed
-            && parent.supportsChildSelection
-            && parent.currentChild !== self
+        ForwardingSelection.canSelect(self, wrapped: _wrapped)
     }
-    open override func select() {
-        guard status != .disposed else { return }
-        if let parent = _parent { parent.selectChild(self) } else { _wrapped.select() }
-    }
+    open override func select() { ForwardingSelection.select(self, wrapped: _wrapped) }
     open override func canDeselect() -> Bool {
-        guard status != .disposed else { return false }
-        guard let parent = _parent else { return _wrapped.canDeselect() }
-        return parent.supportsChildSelection && parent.currentChild === self
+        ForwardingSelection.canDeselect(self, wrapped: _wrapped)
     }
-    open override func deselect() {
-        guard status != .disposed else { return }
-        if let parent = _parent { parent.deselectChild(self) } else { _wrapped.deselect() }
-    }
+    open override func deselect() { ForwardingSelection.deselect(self, wrapped: _wrapped) }
 
     // ── ParentVM ────────────────────────────────────────────────────────
     open override var supportsChildSelection: Bool { _wrapped.supportsChildSelection }

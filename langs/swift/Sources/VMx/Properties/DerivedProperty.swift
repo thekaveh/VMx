@@ -1,3 +1,4 @@
+import Combine
 //
 // DerivedProperty — a value derived from N source publishers via a pure
 // transform, recomputed whenever any source emits.
@@ -28,7 +29,6 @@
 // 5-source spec minimum and beyond are supported without per-arity operators.
 //
 import Foundation
-import Combine
 
 /// Errors raised by `DerivedProperty`.
 public enum DerivedPropertyError: Error {
@@ -39,12 +39,33 @@ public enum DerivedPropertyError: Error {
     case cannotSet
 }
 
+extension DerivedPropertyError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .noValueYet:
+            return "The derived property has no value yet: no source has emitted."
+        case .cannotSet:
+            return "The derived property cannot take this value: it is read-only or disposed, "
+                + "or its validator rejected the value."
+        }
+    }
+}
+
 /// The failure of `DerivedProperty.fromSourcesResult` (ADR-0217). It is a
 /// separate type, so `DerivedPropertyError` gains no case and an exhaustive
 /// consumer `switch` over it keeps compiling.
 public enum DerivedPropertySourcesError: Error, Equatable {
     /// `fromSourcesResult` received an empty source list.
     case noSources
+}
+
+extension DerivedPropertySourcesError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .noSources:
+            return "At least one source is required."
+        }
+    }
 }
 
 public final class DerivedProperty<TValue> {
@@ -150,10 +171,10 @@ public final class DerivedProperty<TValue> {
 // canonical construction surface — are constrained accordingly and pass `==`
 // to the designated initializer.
 
-public extension DerivedProperty where TValue: Equatable {
+extension DerivedProperty where TValue: Equatable {
 
     /// One typed source.
-    static func from<S1>(
+    public static func from<S1>(
         _ s1: AnyPublisher<S1, Never>,
         _ transform: @escaping (S1) -> TValue,
         canSet: ((TValue) -> Bool)? = nil,
@@ -168,7 +189,7 @@ public extension DerivedProperty where TValue: Equatable {
     }
 
     /// Two typed sources (`Publishers.CombineLatest`).
-    static func from<S1, S2>(
+    public static func from<S1, S2>(
         _ s1: AnyPublisher<S1, Never>,
         _ s2: AnyPublisher<S2, Never>,
         _ transform: @escaping (S1, S2) -> TValue,
@@ -186,7 +207,7 @@ public extension DerivedProperty where TValue: Equatable {
     }
 
     /// Three typed sources (`Publishers.CombineLatest3`).
-    static func from<S1, S2, S3>(
+    public static func from<S1, S2, S3>(
         _ s1: AnyPublisher<S1, Never>,
         _ s2: AnyPublisher<S2, Never>,
         _ s3: AnyPublisher<S3, Never>,
@@ -205,7 +226,7 @@ public extension DerivedProperty where TValue: Equatable {
     }
 
     /// Four typed sources (`Publishers.CombineLatest4`).
-    static func from<S1, S2, S3, S4>(
+    public static func from<S1, S2, S3, S4>(
         _ s1: AnyPublisher<S1, Never>,
         _ s2: AnyPublisher<S2, Never>,
         _ s3: AnyPublisher<S3, Never>,
@@ -227,7 +248,7 @@ public extension DerivedProperty where TValue: Equatable {
     /// Five typed sources — the spec minimum upper bound. Combine has no native
     /// 5-ary `CombineLatest`, so this nests a `CombineLatest4` with a trailing
     /// `combineLatest` over the fifth source.
-    static func from<S1, S2, S3, S4, S5>(
+    public static func from<S1, S2, S3, S4, S5>(
         _ s1: AnyPublisher<S1, Never>,
         _ s2: AnyPublisher<S2, Never>,
         _ s3: AnyPublisher<S3, Never>,
@@ -256,7 +277,7 @@ public extension DerivedProperty where TValue: Equatable {
     ///
     /// An empty source list is a programmer error and traps (ADR-0009).
     /// `fromSourcesResult` is the catchable form (ADR-0217).
-    static func fromSources(
+    public static func fromSources(
         _ sources: [AnyPublisher<Any, Never>],
         _ transform: @escaping ([Any]) -> TValue,
         canSet: ((TValue) -> Bool)? = nil,
@@ -277,7 +298,7 @@ public extension DerivedProperty where TValue: Equatable {
     /// Catchable form of `fromSources` (ADR-0217). An empty source list
     /// returns `.failure(.noSources)`, where C# throws `ArgumentException`
     /// and Python and TypeScript raise.
-    static func fromSourcesResult(
+    public static func fromSourcesResult(
         _ sources: [AnyPublisher<Any, Never>],
         _ transform: @escaping ([Any]) -> TValue,
         canSet: ((TValue) -> Bool)? = nil,
@@ -301,11 +322,13 @@ private func combineLatestArray(
         // Unreachable: callers precondition on a non-empty array.
         return Empty(completeImmediately: true).eraseToAnyPublisher()
     }
-    var combined: AnyPublisher<[Any], Never> = first
+    var combined: AnyPublisher<[Any], Never> =
+        first
         .map { [$0] }
         .eraseToAnyPublisher()
     for source in sources.dropFirst() {
-        combined = combined
+        combined =
+            combined
             .combineLatest(source)
             .map { accumulated, next in accumulated + [next] }
             .eraseToAnyPublisher()

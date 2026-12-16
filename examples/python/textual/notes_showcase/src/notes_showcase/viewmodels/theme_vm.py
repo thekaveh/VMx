@@ -25,8 +25,9 @@ Implements the surface defined in
 Every effective mutation publishes a :class:`ThemeChangedMessage` carrying the
 prior and the freshly-adopted :class:`ThemeModel`. The base
 ``ComponentVMOf._set_model`` continues to publish its standard
-``PropertyChangedMessage("model")`` so generic adapters (the property bridge,
-the status bar) keep working without ThemeVM-specific code.
+``PropertyChangedMessage("model")`` on the hub and to emit ``model`` on
+``property_changed``. The property bridge reads that stream and the status bar
+reads the hub, so both keep working without ThemeVM-specific code.
 
 Wire-up (VMX-129):
     :class:`WorkspaceVM` owns a ``ThemeVM`` as a sibling of the six aggregate
@@ -95,7 +96,7 @@ class ThemeVM(ComponentVMOf[ThemeModel]):
         super().__init__(
             name=name,
             hint=hint,
-            initial_model=initial,
+            model=initial,
             modeled_hinter=lambda m: m.name,
             on_model_changed=None,
             hub=hub,
@@ -299,6 +300,7 @@ class ThemeVM(ComponentVMOf[ThemeModel]):
 
     # ── Lifecycle override ──────────────────────────────────────────────────
     def _on_dispose(self) -> None:
+        # kept in the hook: commands release before the derived properties and subject.
         # Dispose commands first so any pending trigger subscriptions release
         # before we tear down the DerivedProperty subjects.
         self._set_theme_command.dispose()

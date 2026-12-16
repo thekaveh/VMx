@@ -4,12 +4,12 @@
 
 use super::{
     catch_unwind, lock, resume_unwind, thread, Arc, AssertUnwindSafe, AtomicBool, BTreeMap,
-    CollectionChangeAction, CollectionChangedMessage, Condvar, Hash, HashMap, Message, MessageHub,
-    Mutex, Ordering, PropertyChangedMessage, PropertyChangedStream, ThreadId, VecDeque, VmxError,
-    VmxResult,
+    CollectionChangeAction, CollectionChangedMessage, Condvar, Hash, HashMap, HashSet, Message,
+    MessageHub, Mutex, Ordering, PropertyChangedMessage, PropertyChangedStream, ThreadId, VecDeque,
+    VmNode, VmxError, VmxResult,
 };
 use crate::clone_locked;
-use crate::runtime::wait_for_owner;
+use crate::sync_support::wait_for_owner;
 use crate::wait_for_graph::{waits, Resource};
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
@@ -23,6 +23,38 @@ type Shared<T> = Arc<Vec<T>>;
 
 /// A displaced snapshot that a writer must drop after releasing its lock.
 type Retired<T> = Option<Shared<T>>;
+
+/// The stored items of a collection. Each item sits behind its own `Arc`, so
+/// a snapshot or a copy-on-write copy copies pointers and runs no user
+/// `Clone` under the owner's lock (#1925).
+type Items<T> = Shared<Arc<T>>;
+
+/// Returns the item behind `item`. A handle that a reader still holds is
+/// cloned instead, so a caller uses this only after it has released the
+/// owner's lock (#1925).
+pub(crate) fn into_item<T: Clone>(item: Arc<T>) -> T {
+    Arc::try_unwrap(item).unwrap_or_else(|shared| (*shared).clone())
+}
+
+/// The panic that a `Clone` raised while it made an item event's payload.
+type ClonePanic = Box<dyn std::any::Any + Send + 'static>;
+
+/// Makes the owned payload of an item event with no lock held. A panic from
+/// `T::clone` is returned instead of raised, so the caller can publish the
+/// change first and then raise the panic (#1925, #1295).
+fn event_payload<T: Clone>(item: Arc<T>) -> Result<T, ClonePanic> {
+    catch_unwind(AssertUnwindSafe(|| into_item(item)))
+}
+
+/// Splits the payload of an item event, made by [`event_payload`] when a
+/// subscriber asked for it, into the payload and the panic that stopped it.
+fn split_payload<T>(payload: Option<Result<T, ClonePanic>>) -> (Option<T>, Option<ClonePanic>) {
+    match payload {
+        None => (None, None),
+        Some(Ok(item)) => (Some(item), None),
+        Some(Err(panic)) => (None, Some(panic)),
+    }
+}
 
 /// Returns `shared` for mutation, copying it first when a reader still holds
 /// a snapshot. The displaced `Arc` goes to `retired`, never dropped here: a
@@ -258,7 +290,7 @@ pub struct ServicedObservableCollection<T>
 where
     T: Clone + Send + 'static,
 {
-    inner: Arc<Mutex<Shared<T>>>,
+    inner: Arc<Mutex<Items<T>>>,
     local_hub: MessageHub,
     external_hub: Option<MessageHub>,
     delivery: Arc<ServicedCollectionDelivery>,
@@ -306,14 +338,18 @@ where
         self.len() == 0
     }
 
-    /// Returns the item at `index`, if present.
+    /// Returns the item at `index`, if present. `T::clone` runs with no lock
+    /// held, so a clone may read this collection (#1925).
     pub fn get(&self, index: usize) -> Option<T> {
-        lock(&self.inner).get(index).cloned()
+        let snapshot = Arc::clone(&lock(&self.inner));
+        snapshot.get(index).map(|item| (**item).clone())
     }
 
-    /// Returns an ordered snapshot of all items.
+    /// Returns an ordered snapshot of all items. `T::clone` runs with no lock
+    /// held (#1925).
     pub fn to_vec(&self) -> Vec<T> {
-        Vec::clone(&lock(&self.inner))
+        let snapshot = Arc::clone(&lock(&self.inner));
+        snapshot.iter().map(|item| (**item).clone()).collect()
     }
 
     /// Appends an item and synchronously publishes an add change.
@@ -323,7 +359,7 @@ where
         {
             let mut inner = lock(&self.inner);
             let items = cow_mut(&mut inner, &mut retired);
-            items.push(item);
+            items.push(Arc::new(item));
             let index = items.len() - 1;
             self.queue(&admission, CollectionChangeAction::Add, None, Some(index));
         }
@@ -345,7 +381,9 @@ where
         loop {
             let revision = self.delivery.revision();
             let snapshot = Arc::clone(&lock(&self.inner));
-            let found = snapshot.iter().position(|candidate| candidate == item);
+            let found = snapshot
+                .iter()
+                .position(|candidate| candidate.as_ref() == item);
             drop(snapshot);
             let Some(index) = found else {
                 self.deliver(admission);
@@ -391,7 +429,7 @@ where
             removed
         };
         publish_then_drop(retired, || self.deliver(admission));
-        Ok(removed)
+        Ok(into_item(removed))
     }
 
     /// Replaces and returns the item at `index`.
@@ -403,7 +441,10 @@ where
             if index >= inner.len() {
                 return Err(VmxError::InvalidArgument("index out of range".to_string()));
             }
-            let old = std::mem::replace(&mut cow_mut(&mut inner, &mut retired)[index], item);
+            let old = std::mem::replace(
+                &mut cow_mut(&mut inner, &mut retired)[index],
+                Arc::new(item),
+            );
             self.queue(
                 &admission,
                 CollectionChangeAction::Replace,
@@ -413,7 +454,7 @@ where
             old
         };
         publish_then_drop(retired, || self.deliver(admission));
-        Ok(old)
+        Ok(into_item(old))
     }
 
     /// Atomically replaces the collection from a materialized input snapshot.
@@ -421,7 +462,7 @@ where
     where
         I: IntoIterator<Item = T>,
     {
-        let snapshot = items.into_iter().collect::<Vec<_>>();
+        let snapshot = items.into_iter().map(Arc::new).collect::<Vec<_>>();
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         // Old items are dropped after the reset is published, with no lock
         // held: a user `Drop` may read this collection or panic (#1295).
@@ -492,8 +533,8 @@ where
     ) {
         admission.enqueue(Message::CollectionChanged(CollectionChangedMessage {
             sender_id: self.owner_id,
-            sender_name: "ServicedObservableCollection".to_string(),
-            property_name: "items".to_string(),
+            sender_name: "ServicedObservableCollection".into(),
+            property_name: "items".into(),
             action,
             old_index,
             new_index,
@@ -543,7 +584,7 @@ impl<K> Clone for CapturedKey<K> {
 type KeyBucket<K> = Vec<(Arc<K>, usize)>;
 
 struct KeyedServicedCollectionState<K, T> {
-    items: Shared<T>,
+    items: Items<T>,
     keys: Vec<CapturedKey<K>>,
     index_by_hash: HashMap<u64, KeyBucket<K>>,
 }
@@ -707,8 +748,10 @@ where
     }
 
     /// Returns the item at `index`, preserving the unkeyed collection's read API.
+    /// `T::clone` runs with no lock held (#1925).
     pub fn get(&self, index: usize) -> Option<T> {
-        lock(&self.inner).items.get(index).cloned()
+        let items = Arc::clone(&lock(&self.inner).items);
+        items.get(index).map(|item| (**item).clone())
     }
 
     /// Hashes `key` with no lock held. `K::hash` is user code.
@@ -735,7 +778,7 @@ where
             (inner.candidates(hash), Arc::clone(&inner.items))
         };
         let position = find_key(&candidates, key);
-        position.and_then(|position| items.get(position).cloned())
+        position.and_then(|position| items.get(position).map(|item| (**item).clone()))
     }
 
     /// Reports whether `key` identifies a captured membership.
@@ -748,9 +791,11 @@ where
         find_key(&candidates, key).is_some()
     }
 
-    /// Returns an insertion-ordered item snapshot.
+    /// Returns an insertion-ordered item snapshot. `T::clone` runs with no
+    /// lock held (#1925).
     pub fn to_vec(&self) -> Vec<T> {
-        Vec::clone(&lock(&self.inner).items)
+        let items = Arc::clone(&lock(&self.inner).items);
+        items.iter().map(|item| (**item).clone()).collect()
     }
 
     /// Projects and appends `item`, rejecting duplicate keys atomically.
@@ -776,7 +821,7 @@ where
                     continue;
                 }
                 let position = inner.items.len();
-                cow_mut(&mut inner.items, &mut retired).push(item);
+                cow_mut(&mut inner.items, &mut retired).push(Arc::new(item));
                 inner.index_key(&key, position);
                 inner.keys.push(key);
                 self.queue(
@@ -802,7 +847,9 @@ where
         loop {
             let revision = self.delivery.revision();
             let snapshot = Arc::clone(&lock(&self.inner).items);
-            let found = snapshot.iter().position(|candidate| candidate == item);
+            let found = snapshot
+                .iter()
+                .position(|candidate| candidate.as_ref() == item);
             drop(snapshot);
             let Some(position) = found else {
                 self.deliver(admission);
@@ -846,7 +893,7 @@ where
         };
         let (removed, old_key, retired) = removed;
         publish_then_drop((old_key, retired), || self.deliver(admission));
-        Ok(removed)
+        Ok(into_item(removed))
     }
 
     /// Removes and returns the membership captured under `key`.
@@ -878,7 +925,7 @@ where
             };
             let (removed, old_key, retired) = removed;
             publish_then_drop((old_key, retired), || self.deliver(admission));
-            return Some(removed);
+            return Some(into_item(removed));
         }
     }
 
@@ -919,7 +966,7 @@ where
                 replaced
             };
             publish_then_drop((old_key, retired), || self.deliver(admission));
-            return Ok(old);
+            return Ok(into_item(old));
         }
     }
 
@@ -940,7 +987,7 @@ where
             fresh.index_key(&key, position);
             fresh.keys.push(key);
         }
-        fresh.items = Arc::new(snapshot);
+        fresh.items = Arc::new(snapshot.into_iter().map(Arc::new).collect());
         let admission = ServicedCollectionAdmission::acquire(Arc::clone(&self.delivery));
         // Old memberships and keys are dropped after the change is published,
         // with no lock held.
@@ -986,7 +1033,7 @@ where
                     (Some(replaced), false)
                 } else {
                     let index = inner.items.len();
-                    cow_mut(&mut inner.items, &mut retired).push(item);
+                    cow_mut(&mut inner.items, &mut retired).push(Arc::new(item));
                     inner.index_key(&key, index);
                     inner.keys.push(key);
                     self.queue(&admission, CollectionChangeAction::Add, None, Some(index));
@@ -1056,7 +1103,7 @@ where
     fn remove_membership(
         inner: &mut KeyedServicedCollectionState<K, T>,
         index: usize,
-    ) -> (T, CapturedKey<K>, Retired<T>) {
+    ) -> (Arc<T>, CapturedKey<K>, Retired<Arc<T>>) {
         let mut retired = None;
         let removed = cow_mut(&mut inner.items, &mut retired).remove(index);
         let old_key = inner.keys.remove(index);
@@ -1072,13 +1119,16 @@ where
         index: usize,
         key: CapturedKey<K>,
         item: T,
-        retired: &mut Retired<T>,
-    ) -> (T, CapturedKey<K>) {
+        retired: &mut Retired<Arc<T>>,
+    ) -> (Arc<T>, CapturedKey<K>) {
         inner.index_key(&key, index);
         let old_key = std::mem::replace(&mut inner.keys[index], key);
         inner.unindex_key(&old_key);
         let items = cow_mut(&mut inner.items, retired);
-        (std::mem::replace(&mut items[index], item), old_key)
+        (
+            std::mem::replace(&mut items[index], Arc::new(item)),
+            old_key,
+        )
     }
 
     /// Queues the change of a commit. The caller holds `inner`, so the queue
@@ -1092,8 +1142,8 @@ where
     ) {
         admission.enqueue(Message::CollectionChanged(CollectionChangedMessage {
             sender_id: self.owner_id,
-            sender_name: "KeyedServicedObservableCollection".to_string(),
-            property_name: "items".to_string(),
+            sender_name: "KeyedServicedObservableCollection".into(),
+            property_name: "items".into(),
             action,
             old_index,
             new_index,
@@ -1280,13 +1330,18 @@ impl<T: 'static> ListStreams<T> {
 }
 
 /// The batch state of an `ObservableList`. One lock covers the depth, the
-/// dirty flag and the item count at the outermost open, so a change that
-/// marks an open batch dirty cannot interleave with its close (#1924).
+/// dirty flag and the last announced item count, so a change that marks an
+/// open batch dirty cannot interleave with its close (#1924).
+///
+/// `announced_len` is the item count that the last `Count` notification
+/// announced (0 for a new list). A batch close announces `Count` when the
+/// length differs from it, so a change that committed before the batch opened
+/// but was folded into the batch still gets its `Count` (#2308).
 #[derive(Default)]
 struct BatchState {
     depth: usize,
     dirty: bool,
-    count_at_start: usize,
+    announced_len: usize,
 }
 
 /// A test-only callback a batch runs at one of its seams.
@@ -1300,6 +1355,26 @@ fn run_batch_probe(slot: &Mutex<Option<BatchProbe>>) {
     let probe = lock(slot).clone();
     if let Some(probe) = probe {
         probe();
+    }
+}
+
+/// The outermost `Reset` of a batch, held until its owner may send it. Sending
+/// it is [`publish`](Self::publish), which is what a plain batch close does.
+pub(crate) struct BatchReset<T: Clone + Send + 'static> {
+    list: ObservableList<T>,
+    count_changed: bool,
+}
+
+impl<T: Clone + Send + 'static> BatchReset<T> {
+    /// Sends the local `Reset`, the hub message and the `Count` change.
+    pub(crate) fn publish(self) {
+        self.list.deliver(
+            CollectionChangeAction::Reset,
+            None,
+            None,
+            self.count_changed,
+            None,
+        );
     }
 }
 
@@ -1318,12 +1393,16 @@ fn run_batch_probe(slot: &Mutex<Option<BatchProbe>>) {
 pub struct ObservableList<T: Clone + Send + 'static> {
     /// The items. A value removal compares a shared snapshot with no lock
     /// held, so writes copy when a snapshot is outstanding (#765).
-    inner: Arc<Mutex<Shared<T>>>,
+    inner: Arc<Mutex<Items<T>>>,
     hub: Option<MessageHub>,
     local: MessageHub,
     streams: Arc<ListStreams<T>>,
     owner_id: usize,
     owner_name: Arc<str>,
+    /// Whether a `Count` change is also sent to the hub. Only a list made with
+    /// [`with_hub`](Self::with_hub) sends it; a container's list sends only its
+    /// `CollectionChangedMessage`, as in every flavor (ADR-0298).
+    hub_count: bool,
     batch: Arc<Mutex<BatchState>>,
     /// Test-only seam: runs in `publish` after it sees an open batch and
     /// before it marks the batch dirty. Only the `test-seams` feature
@@ -1331,10 +1410,15 @@ pub struct ObservableList<T: Clone + Send + 'static> {
     #[cfg(feature = "test-seams")]
     batch_publish_probe: Arc<Mutex<Option<BatchProbe>>>,
     /// Test-only seam: runs in the outermost `batch_update` close after the
-    /// depth reaches zero and before the dirty flag and start count are read.
+    /// depth reaches zero and before the dirty flag and the announced count are read.
     /// Only the `test-seams` feature compiles it.
     #[cfg(feature = "test-seams")]
     batch_close_probe: Arc<Mutex<Option<BatchProbe>>>,
+    /// Test-only seam: runs in `publish` after the mutation committed and
+    /// before `publish` takes the batch lock. Only the `test-seams` feature
+    /// compiles it.
+    #[cfg(feature = "test-seams")]
+    batch_commit_probe: Arc<Mutex<Option<BatchProbe>>>,
     publication_closed: Arc<AtomicBool>,
     hub_publication_closed: Arc<AtomicBool>,
 }
@@ -1343,12 +1427,12 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     /// Creates an empty list without a message hub. Its mutations reach only
     /// the local streams.
     pub fn new(owner_id: usize) -> Self {
-        Self::build(owner_id, "ObservableList", None)
+        Self::build(owner_id, "ObservableList", None, false)
     }
 
     /// Creates an empty list that also publishes its changes to `hub`.
     pub fn with_hub(owner_id: usize, hub: MessageHub) -> Self {
-        Self::build(owner_id, "ObservableList", Some(hub))
+        Self::build(owner_id, "ObservableList", Some(hub), true)
     }
 
     /// Creates an empty list whose messages carry the owning container's
@@ -1359,10 +1443,15 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         owner_name: impl Into<Arc<str>>,
         hub: MessageHub,
     ) -> Self {
-        Self::build(owner_id, owner_name, Some(hub))
+        Self::build(owner_id, owner_name, Some(hub), false)
     }
 
-    fn build(owner_id: usize, owner_name: impl Into<Arc<str>>, hub: Option<MessageHub>) -> Self {
+    fn build(
+        owner_id: usize,
+        owner_name: impl Into<Arc<str>>,
+        hub: Option<MessageHub>,
+        hub_count: bool,
+    ) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Shared::default())),
             hub,
@@ -1370,11 +1459,14 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             streams: Arc::new(ListStreams::new()),
             owner_id,
             owner_name: owner_name.into(),
+            hub_count,
             batch: Arc::new(Mutex::new(BatchState::default())),
             #[cfg(feature = "test-seams")]
             batch_publish_probe: Arc::default(),
             #[cfg(feature = "test-seams")]
             batch_close_probe: Arc::default(),
+            #[cfg(feature = "test-seams")]
+            batch_commit_probe: Arc::default(),
             publication_closed: Arc::new(AtomicBool::new(false)),
             hub_publication_closed: Arc::new(AtomicBool::new(false)),
         }
@@ -1405,6 +1497,18 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         *lock(&self.batch_close_probe) = Some(Arc::new(probe));
     }
 
+    /// Test-only seam: sets the callback `publish` runs after the mutation
+    /// committed and before it takes the batch lock. Production code never
+    /// sets it. Only the non-default `test-seams` feature exports it.
+    #[cfg(feature = "test-seams")]
+    #[doc(hidden)]
+    pub fn set_batch_commit_probe_for_testing<F>(&self, probe: F)
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        *lock(&self.batch_commit_probe) = Some(Arc::new(probe));
+    }
+
     /// Runs the test-only publish probe, if one is set. Without the
     /// `test-seams` feature it does nothing.
     fn run_batch_publish_probe(&self) {
@@ -1419,6 +1523,13 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         run_batch_probe(&self.batch_close_probe);
     }
 
+    /// Runs the test-only commit probe, if one is set. Without the
+    /// `test-seams` feature it does nothing.
+    fn run_batch_commit_probe(&self) {
+        #[cfg(feature = "test-seams")]
+        run_batch_probe(&self.batch_commit_probe);
+    }
+
     /// Stops all further publication for a disposed owning container
     /// (ADR-0142): later mutations, including a pending batch `Reset`, send
     /// nothing to the hub.
@@ -1431,6 +1542,18 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     /// each change until the disposal closes all publication.
     pub(crate) fn close_hub_publication(&self) {
         self.hub_publication_closed.store(true, Ordering::Release);
+    }
+
+    /// Returns the collection-change stream, under the name the sibling
+    /// collection types use. It sends one `CollectionChangedMessage` for each
+    /// effective change: an add, insert, remove, replace, effective clear or
+    /// effective whole-list replacement. Each message follows its granular
+    /// event and precedes the `Count` change. A batch that changes the list
+    /// sends one `Reset` at its outermost exit, and a no-op sends nothing
+    /// (spec/21 §3.2). A batch of the list's hub does not defer this stream,
+    /// which is a separate hub.
+    pub fn collection_changed(&self) -> MessageHub {
+        self.local_changes()
     }
 
     /// Returns the local collection-change stream. It receives each
@@ -1450,7 +1573,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         let inner = Arc::clone(&self.inner);
         move || {
             let snapshot = Arc::clone(&lock(&inner));
-            Vec::clone(&snapshot)
+            snapshot.iter().map(|item| (**item).clone()).collect()
         }
     }
 
@@ -1495,12 +1618,14 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     /// Returns an ordered snapshot of all items.
     pub fn to_vec(&self) -> Vec<T> {
         let snapshot = Arc::clone(&lock(&self.inner));
-        Vec::clone(&snapshot)
+        snapshot.iter().map(|item| (**item).clone()).collect()
     }
 
-    /// Returns the item at `index`, if present.
+    /// Returns the item at `index`, if present. `T::clone` runs with no lock
+    /// held, so a clone may read this list (#1925).
     pub fn get(&self, index: usize) -> Option<T> {
-        lock(&self.inner).get(index).cloned()
+        let snapshot = Arc::clone(&lock(&self.inner));
+        snapshot.get(index).map(|item| (**item).clone())
     }
 
     /// Appends an item and publishes add and count changes.
@@ -1514,7 +1639,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         let index = {
             let mut inner = lock(&self.inner);
             let items = cow_mut(&mut inner, &mut retired);
-            items.push(item);
+            items.push(Arc::new(item));
             items.len() - 1
         };
         // A displaced snapshot drops after the change is published (#1295).
@@ -1542,7 +1667,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             if index > inner.len() {
                 return Err(VmxError::InvalidArgument("index out of range".to_string()));
             }
-            cow_mut(&mut inner, &mut retired).insert(index, item);
+            cow_mut(&mut inner, &mut retired).insert(index, Arc::new(item));
         }
         // A displaced snapshot drops after the change is published (#1295).
         publish_then_drop(retired, || {
@@ -1562,13 +1687,20 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     ///
     /// `PartialEq` runs on a shared snapshot with no lock held. When the list
     /// changed meanwhile, the search runs again.
+    ///
+    /// When a `T::clone` that makes the `item_removed` payload panics, no
+    /// item event is sent. The collection messages are still sent, and the
+    /// panic reaches the caller after them (#1925).
     pub fn remove(&self, item: &T) -> bool
     where
         T: PartialEq,
     {
         loop {
             let snapshot = Arc::clone(&lock(&self.inner));
-            let Some(index) = snapshot.iter().position(|candidate| candidate == item) else {
+            let Some(index) = snapshot
+                .iter()
+                .position(|candidate| candidate.as_ref() == item)
+            else {
                 return false;
             };
             let mut retired = None;
@@ -1585,33 +1717,57 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
                 drop(snapshot);
                 cow_mut(&mut inner, &mut retired).remove(index)
             };
+            // The item event's payload is made with no lock held, before the
+            // change is published. A panic from `T::clone` is raised only after
+            // the change is published (#1925).
+            let payload = self
+                .streams
+                .item_removed
+                .has_subscribers()
+                .then(|| event_payload(Arc::clone(&removed)));
+            let (item, panic) = split_payload(payload);
             // The removed item drops after the change is published (#1295).
-            publish_then_drop(retired, || {
+            publish_then_drop((retired, removed), || {
                 self.publish(
                     CollectionChangeAction::Remove,
                     Some(index),
                     None,
                     true,
-                    Some(ItemEvent::Removed(ItemRemovedEvent {
-                        item: removed,
-                        index,
-                    })),
+                    item.map(|item| ItemEvent::Removed(ItemRemovedEvent { item, index })),
                 );
             });
+            if let Some(panic) = panic {
+                resume_unwind(panic);
+            }
             return true;
         }
     }
 
     /// Removes and returns the item at `index`.
+    ///
+    /// The item event's payload and the returned item are made with no lock
+    /// held. A panic from `T::clone` reaches the caller only after the removal
+    /// is published. In that case no item event is sent, and the collection
+    /// messages are sent (#1925).
     pub fn remove_at(&self, index: usize) -> VmxResult<T> {
-        let (item, retired) = self
-            .remove_at_committed(index)
+        let item = self
+            .remove_at_published(index)
             .ok_or_else(|| VmxError::InvalidArgument("index out of range".to_string()))?;
-        let event_item = self
+        Ok(into_item(item))
+    }
+
+    /// Removes the item at `index` and publishes the removal as
+    /// [`remove_at`](Self::remove_at) does. Returns the removed item's handle,
+    /// which the caller copies with [`into_item`] or drops. See `remove_at` for
+    /// the panic behaviour (#1925).
+    fn remove_at_published(&self, index: usize) -> Option<Arc<T>> {
+        let (item, retired) = self.remove_at_committed(index)?;
+        let payload = self
             .streams
             .item_removed
             .has_subscribers()
-            .then(|| item.clone());
+            .then(|| event_payload(Arc::clone(&item)));
+        let (event_item, panic) = split_payload(payload);
         // A displaced snapshot drops after the change is published (#1295).
         publish_then_drop(retired, || {
             self.publish(
@@ -1622,10 +1778,52 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
                 event_item.map(|item| ItemEvent::Removed(ItemRemovedEvent { item, index })),
             );
         });
-        Ok(item)
+        if let Some(panic) = panic {
+            resume_unwind(panic);
+        }
+        Some(item)
     }
 
-    pub(crate) fn remove_at_silent(&self, index: usize) -> Option<T> {
+    /// Removes the item at `index` and publishes the removal as `remove_at`
+    /// does, but drops the removed item rather than returning a copy of it. A
+    /// copy is made only for an item-event subscriber, so the discarded item is
+    /// not cloned when nobody asked for it (#1925).
+    pub(crate) fn remove_at_discarding(&self, index: usize) {
+        drop(self.remove_at_published(index));
+    }
+
+    /// Returns the index of the first item for which `predicate` holds. The
+    /// search runs on a shared snapshot with no lock held, and copies no item
+    /// (#1925).
+    pub(crate) fn position_where(&self, mut predicate: impl FnMut(&T) -> bool) -> Option<usize> {
+        let snapshot = Arc::clone(&lock(&self.inner));
+        snapshot.iter().position(|item| predicate(item.as_ref()))
+    }
+
+    /// Returns the first item for which `predicate` holds. Only that item is
+    /// copied, and it is copied with no lock held (#1925).
+    pub(crate) fn find_where(&self, mut predicate: impl FnMut(&T) -> bool) -> Option<T> {
+        let snapshot = Arc::clone(&lock(&self.inner));
+        let found = snapshot
+            .iter()
+            .find(|item| predicate(item.as_ref()))
+            .map(Arc::clone);
+        drop(snapshot);
+        found.map(into_item)
+    }
+
+    /// Returns the handles of all items in order, copying none. The caller
+    /// makes each owned item with [`into_item`] after it has released the
+    /// owner's lock (#1925).
+    pub(crate) fn handles(&self) -> Vec<Arc<T>> {
+        let snapshot = Arc::clone(&lock(&self.inner));
+        snapshot.iter().cloned().collect()
+    }
+
+    /// Removes the item at `index` and returns its handle, with no `T::clone`.
+    /// The caller publishes the change, and makes the owned item with
+    /// [`into_item`] after it has released the owner's lock (#1925).
+    pub(crate) fn remove_at_handle(&self, index: usize) -> Option<Arc<T>> {
         self.remove_at_committed(index).map(|(item, retired)| {
             drop(retired);
             item
@@ -1634,7 +1832,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
 
     /// Removes the item at `index` and returns it with the displaced snapshot.
     /// The caller drops the snapshot after it publishes the change (#1295).
-    fn remove_at_committed(&self, index: usize) -> Option<(T, Retired<T>)> {
+    fn remove_at_committed(&self, index: usize) -> Option<(Arc<T>, Retired<Arc<T>>)> {
         let mut retired = None;
         let removed = {
             let mut inner = lock(&self.inner);
@@ -1654,7 +1852,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             if index > inner.len() {
                 return Err(VmxError::InvalidArgument("index out of range".to_string()));
             }
-            cow_mut(&mut inner, &mut retired).insert(index, item);
+            cow_mut(&mut inner, &mut retired).insert(index, Arc::new(item));
         }
         drop(retired);
         Ok(())
@@ -1674,7 +1872,10 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         self.publish(CollectionChangeAction::Add, None, Some(index), true, None);
     }
 
-    pub(crate) fn replace_silent(&self, index: usize, item: T) -> VmxResult<T> {
+    /// Replaces the item at `index` and returns the old item's handle, with no
+    /// `T::clone`. The caller makes the owned item with [`into_item`] after it
+    /// has released the owner's lock and published the change (#1925).
+    pub(crate) fn replace_handle(&self, index: usize, item: T) -> VmxResult<Arc<T>> {
         let (old, retired) = self.replace_committed(index, item)?;
         drop(retired);
         Ok(old)
@@ -1683,14 +1884,17 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     /// Replaces the item at `index` and returns the old item with the
     /// displaced snapshot. The caller drops the snapshot after it publishes
     /// the change (#1295).
-    fn replace_committed(&self, index: usize, item: T) -> VmxResult<(T, Retired<T>)> {
+    fn replace_committed(&self, index: usize, item: T) -> VmxResult<(Arc<T>, Retired<Arc<T>>)> {
         let mut retired = None;
         let old = {
             let mut inner = lock(&self.inner);
             if index >= inner.len() {
                 return Err(VmxError::InvalidArgument("index out of range".to_string()));
             }
-            std::mem::replace(&mut cow_mut(&mut inner, &mut retired)[index], item)
+            std::mem::replace(
+                &mut cow_mut(&mut inner, &mut retired)[index],
+                Arc::new(item),
+            )
         };
         Ok((old, retired))
     }
@@ -1706,6 +1910,15 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     }
 
     /// Replaces and returns an item without changing the count.
+    ///
+    /// The new item is copied before the replacement is committed, as it was
+    /// before #1925. A panic from its `T::clone` reaches the caller before
+    /// anything is published: the list keeps its items, and no message is sent.
+    /// The old item's event payload and its returned copy are made after the
+    /// replacement is committed, with no lock held. A panic from the old item's
+    /// `T::clone` reaches the caller after the replacement is published. In that
+    /// case no `item_replaced` event is sent, and the collection message is
+    /// (#1925).
     pub fn replace(&self, index: usize, item: T) -> VmxResult<T> {
         let new_item = self
             .streams
@@ -1713,13 +1926,16 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             .has_subscribers()
             .then(|| item.clone());
         let (old, retired) = self.replace_committed(index, item)?;
-        let event = new_item.map(|new_item| {
-            ItemEvent::Replaced(ItemReplacedEvent {
+        let old_payload = new_item.as_ref().map(|_| event_payload(Arc::clone(&old)));
+        let (old_item, panic) = split_payload(old_payload);
+        let event = match (new_item, old_item) {
+            (Some(new_item), Some(old_item)) => Some(ItemEvent::Replaced(ItemReplacedEvent {
                 new_item,
-                old_item: old.clone(),
+                old_item,
                 index,
-            })
-        });
+            })),
+            _ => None,
+        };
         // A displaced snapshot drops after the change is published (#1295).
         publish_then_drop(retired, || {
             self.publish(
@@ -1730,7 +1946,10 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
                 event,
             );
         });
-        Ok(old)
+        if let Some(panic) = panic {
+            resume_unwind(panic);
+        }
+        Ok(into_item(old))
     }
 
     /// Atomically replaces the list from a materialized input snapshot.
@@ -1738,7 +1957,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     where
         I: IntoIterator<Item = T>,
     {
-        let snapshot: Vec<T> = items.into_iter().collect();
+        let snapshot: Vec<Arc<T>> = items.into_iter().map(Arc::new).collect();
         let new_count = snapshot.len();
         let previous = {
             let mut inner = lock(&self.inner);
@@ -1803,7 +2022,7 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
 
     /// Empties the list without notifying and returns the removed items, so
     /// the caller drops them after releasing any lock it holds.
-    pub(crate) fn take_silent(&self) -> Shared<T> {
+    pub(crate) fn take_silent(&self) -> Items<T> {
         std::mem::take(&mut *lock(&self.inner))
     }
 
@@ -1820,13 +2039,19 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     where
         F: FnOnce(),
     {
-        {
-            let mut batch = lock(&self.batch);
-            if batch.depth == 0 {
-                batch.count_at_start = self.len();
-            }
-            batch.depth += 1;
-        }
+        self.batch_update_publishing(action, BatchReset::publish);
+    }
+
+    /// Runs `action` as [`batch_update`](Self::batch_update) does, except that
+    /// the outermost close hands its `Reset` to `publish_reset` instead of
+    /// sending it. The owner of the list sends it while it holds its
+    /// membership transaction (spec/07 §5, ADR-0266).
+    pub(crate) fn batch_update_publishing<F, P>(&self, action: F, publish_reset: P)
+    where
+        F: FnOnce(),
+        P: FnOnce(BatchReset<T>),
+    {
+        lock(&self.batch).depth += 1;
         let result = catch_unwind(AssertUnwindSafe(action));
         // The close reads and clears the dirty flag under the same lock that
         // lowers the depth, so a change that marks this batch dirty cannot
@@ -1837,19 +2062,21 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
             if batch.depth == 0 {
                 self.run_batch_close_probe();
                 let dirty = std::mem::take(&mut batch.dirty);
-                dirty.then(|| self.len() != batch.count_at_start)
+                dirty.then(|| {
+                    let len = self.len();
+                    let count_changed = len != batch.announced_len;
+                    batch.announced_len = len;
+                    count_changed
+                })
             } else {
                 None
             }
         };
         if let Some(count_changed) = reset {
-            self.deliver(
-                CollectionChangeAction::Reset,
-                None,
-                None,
+            publish_reset(BatchReset {
+                list: self.clone(),
                 count_changed,
-                None,
-            );
+            });
         }
         if let Err(error) = result {
             resume_unwind(error);
@@ -1868,12 +2095,18 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
         if self.publication_closed.load(Ordering::Acquire) {
             return;
         }
+        self.run_batch_commit_probe();
         {
             let mut batch = lock(&self.batch);
             if batch.depth > 0 {
                 self.run_batch_publish_probe();
                 batch.dirty = true;
                 return;
+            }
+            if count_changed {
+                // Read under the batch lock, so a batch that opens next sees
+                // this count as announced (#2308).
+                batch.announced_len = self.len();
             }
         }
         self.deliver(action, old_index, new_index, count_changed, event);
@@ -1917,8 +2150,8 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
     ) {
         let message = Message::CollectionChanged(CollectionChangedMessage {
             sender_id: self.owner_id,
-            sender_name: self.owner_name.to_string(),
-            property_name: "items".to_string(),
+            sender_name: self.owner_name.clone(),
+            property_name: "items".into(),
             action,
             old_index,
             new_index,
@@ -1936,14 +2169,14 @@ impl<T: Clone + Send + 'static> ObservableList<T> {
                 return;
             }
             self.streams.property_changed.notify("Count");
-            if self.hub_publication_is_closed() {
+            if !self.hub_count || self.hub_publication_is_closed() {
                 return;
             }
             if let Some(hub) = &self.hub {
                 hub.send(Message::PropertyChanged(PropertyChangedMessage {
                     sender_id: self.owner_id,
-                    sender_name: self.owner_name.to_string(),
-                    property_name: "Count".to_string(),
+                    sender_name: self.owner_name.clone(),
+                    property_name: "Count".into(),
                 }));
             }
         }
@@ -1966,6 +2199,150 @@ impl<T: Clone + Send + 'static> IntoIterator for &ObservableList<T> {
     }
 }
 
+/// The children of a container with their identity index (#2503). `list`
+/// holds the children in order. `ids` holds the `id()` of each child in
+/// `list`, so a membership check is a key lookup instead of a scan.
+///
+/// A write changes `ids` right after it changes `list`. The container makes
+/// that write under its membership gate, so every check made under the gate
+/// sees the list and the index agree. `ids` is a leaf lock: nothing is called
+/// while it is held. The duplicate check of an add runs before the gate, under
+/// the child's ownership claim, so it reads the index without the gate. The
+/// claim keeps two adds of one child apart until the add commits or rolls back.
+#[derive(Clone)]
+pub(crate) struct MemberList<T: VmNode> {
+    list: ObservableList<T>,
+    ids: Arc<Mutex<HashSet<usize>>>,
+}
+
+impl<T: VmNode> MemberList<T> {
+    /// Wraps `list`, indexing the children it already holds.
+    pub(crate) fn new(list: ObservableList<T>) -> Self {
+        let ids: HashSet<usize> = list.handles().iter().map(|item| item.id()).collect();
+        Self {
+            list,
+            ids: Arc::new(Mutex::new(ids)),
+        }
+    }
+
+    /// Reports whether a child with `id` is in the list, as a key lookup.
+    pub(crate) fn contains_id(&self, id: usize) -> bool {
+        lock(&self.ids).contains(&id)
+    }
+
+    /// Inserts `item` at `index` and indexes it (see
+    /// [`ObservableList::insert_silent`]).
+    pub(crate) fn insert_silent(&self, index: usize, item: T) -> VmxResult<()> {
+        let id = item.id();
+        self.list.insert_silent(index, item)?;
+        lock(&self.ids).insert(id);
+        Ok(())
+    }
+
+    /// Removes the child at `index`, unindexes it, and returns its handle.
+    pub(crate) fn remove_at_handle(&self, index: usize) -> Option<Arc<T>> {
+        let removed = self.list.remove_at_handle(index)?;
+        let id = removed.id();
+        lock(&self.ids).remove(&id);
+        Some(removed)
+    }
+
+    /// Replaces the child at `index`, swaps its index entry, and returns the
+    /// old handle.
+    pub(crate) fn replace_handle(&self, index: usize, item: T) -> VmxResult<Arc<T>> {
+        let new_id = item.id();
+        let old = self.list.replace_handle(index, item)?;
+        let old_id = old.id();
+        let mut ids = lock(&self.ids);
+        ids.remove(&old_id);
+        ids.insert(new_id);
+        Ok(old)
+    }
+
+    /// Empties the list, clears the index, and returns the removed children.
+    pub(crate) fn take_silent(&self) -> Items<T> {
+        let taken = self.list.take_silent();
+        lock(&self.ids).clear();
+        taken
+    }
+
+    pub(crate) fn to_vec(&self) -> Vec<T> {
+        self.list.to_vec()
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<T> {
+        self.list.get(index)
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    pub(crate) fn position_where(&self, predicate: impl FnMut(&T) -> bool) -> Option<usize> {
+        self.list.position_where(predicate)
+    }
+
+    pub(crate) fn find_where(&self, predicate: impl FnMut(&T) -> bool) -> Option<T> {
+        self.list.find_where(predicate)
+    }
+
+    pub(crate) fn handles(&self) -> Vec<Arc<T>> {
+        self.list.handles()
+    }
+
+    pub(crate) fn reader(&self) -> impl Fn() -> Vec<T> + Send + Sync + 'static {
+        self.list.reader()
+    }
+
+    pub(crate) fn local_changes(&self) -> MessageHub {
+        self.list.local_changes()
+    }
+
+    pub(crate) fn close_publication(&self) {
+        self.list.close_publication();
+    }
+
+    pub(crate) fn close_hub_publication(&self) {
+        self.list.close_hub_publication();
+    }
+
+    pub(crate) fn move_item_silent(&self, from_index: usize, to_index: usize) -> VmxResult<bool> {
+        self.list.move_item_silent(from_index, to_index)
+    }
+
+    pub(crate) fn publish_add(&self, index: usize) {
+        self.list.publish_add(index);
+    }
+
+    pub(crate) fn publish_remove(&self, index: usize) {
+        self.list.publish_remove(index);
+    }
+
+    pub(crate) fn publish_replace(&self, index: usize) {
+        self.list.publish_replace(index);
+    }
+
+    pub(crate) fn publish_move(&self, from_index: usize, to_index: usize) {
+        self.list.publish_move(from_index, to_index);
+    }
+
+    pub(crate) fn publish_reset(&self) {
+        self.list.publish_reset();
+    }
+
+    pub(crate) fn batch_update_publishing<F, P>(&self, action: F, publish_reset: P)
+    where
+        F: FnOnce(),
+        P: FnOnce(BatchReset<T>),
+    {
+        self.list.batch_update_publishing(action, publish_reset);
+    }
+}
+
 /// A live, read-only view of an [`ObservableList`] (spec/21 §4.2,
 /// ADR-0208).
 ///
@@ -1984,7 +2361,8 @@ impl<T: Clone + Send + 'static> Clone for ReadOnlyObservableList<T> {
 }
 
 impl<T: Clone + Send + 'static> ReadOnlyObservableList<T> {
-    fn new(list: ObservableList<T>) -> Self {
+    /// Creates a read-only view of `list` (spec/21 §3.7).
+    pub fn new(list: ObservableList<T>) -> Self {
         Self { list }
     }
 
@@ -2011,6 +2389,12 @@ impl<T: Clone + Send + 'static> ReadOnlyObservableList<T> {
     /// Returns the local `Count` property-change stream.
     pub fn property_changed(&self) -> PropertyChangedStream {
         self.list.property_changed()
+    }
+
+    /// Returns the collection-change stream of the list it reads (see
+    /// [`ObservableList::collection_changed`]).
+    pub fn collection_changed(&self) -> MessageHub {
+        self.list.collection_changed()
     }
 
     /// Returns the number of items.
@@ -2061,7 +2445,9 @@ impl<T: Clone + Send + 'static> IntoIterator for &ReadOnlyObservableList<T> {
 /// dictionary lock and runs `V::clone` after it releases that lock, so a
 /// clone may read or write the dictionary (#1276).
 struct DictionaryEntries<K, V> {
-    keys: Shared<K>,
+    /// Each key behind its own `Arc`, so a copy-on-write copy of the list clones
+    /// handles and runs no user `Clone` under the lock (#2321).
+    keys: Shared<Arc<K>>,
     values: Vec<V>,
     /// The hash of each key, in entry order.
     hashes: Vec<u64>,
@@ -2073,15 +2459,15 @@ struct DictionaryEntries<K, V> {
 /// One stored dictionary value. The lock serializes clones of this value;
 /// no dictionary write takes it. `Mutex<V>` is `Sync` when `V: Send`, so the
 /// dictionaries keep their `V: Clone + Send` bound.
-type StoredValue<V> = Arc<Mutex<V>>;
+pub(crate) type StoredValue<V> = Arc<Mutex<V>>;
 
-fn store_value<V>(value: V) -> StoredValue<V> {
+pub(crate) fn store_value<V>(value: V) -> StoredValue<V> {
     Arc::new(Mutex::new(value))
 }
 
 /// Returns the value of a removed entry. When a reader still holds the
 /// value's handle, the value is cloned with no dictionary lock held.
-fn take_value<V: Clone>(stored: StoredValue<V>) -> V {
+pub(crate) fn take_value<V: Clone>(stored: StoredValue<V>) -> V {
     match Arc::try_unwrap(stored) {
         Ok(value) => value
             .into_inner()
@@ -2104,9 +2490,9 @@ impl<K, V> Default for DictionaryEntries<K, V> {
 
 impl<K: Clone, V> DictionaryEntries<K, V> {
     /// Appends an entry and returns its index.
-    fn push(&mut self, key: K, hash: u64, value: V, retired: &mut Retired<K>) -> usize {
+    fn push(&mut self, key: K, hash: u64, value: V, retired: &mut Retired<Arc<K>>) -> usize {
         let index = self.values.len();
-        cow_mut(&mut self.keys, retired).push(key);
+        cow_mut(&mut self.keys, retired).push(Arc::new(key));
         self.values.push(value);
         self.hashes.push(hash);
         self.buckets.entry(hash).or_default().push(index);
@@ -2115,7 +2501,7 @@ impl<K: Clone, V> DictionaryEntries<K, V> {
 
     /// Removes and returns the entry at `index`. The bucket positions of the
     /// later entries shift down by one, so a removal is O(n).
-    fn remove(&mut self, index: usize, retired: &mut Retired<K>) -> (K, V) {
+    fn remove(&mut self, index: usize, retired: &mut Retired<Arc<K>>) -> (Arc<K>, V) {
         let key = cow_mut(&mut self.keys, retired).remove(index);
         let value = self.values.remove(index);
         let hash = self.hashes.remove(index);
@@ -2139,7 +2525,7 @@ impl<K: Clone, V> DictionaryEntries<K, V> {
 
     /// Empties the entries and returns the keys and values, for the caller to
     /// drop after it releases the lock.
-    fn take(&mut self) -> (Shared<K>, Vec<V>) {
+    fn take(&mut self) -> (Shared<Arc<K>>, Vec<V>) {
         self.hashes.clear();
         self.buckets.clear();
         (
@@ -2151,7 +2537,7 @@ impl<K: Clone, V> DictionaryEntries<K, V> {
 
 impl<K, V> DictionaryEntries<K, V> {
     /// Returns the key snapshot and the positions whose key has `hash`.
-    fn candidates(&self, hash: u64) -> (Shared<K>, Vec<usize>) {
+    fn candidates(&self, hash: u64) -> (Shared<Arc<K>>, Vec<usize>) {
         (
             Arc::clone(&self.keys),
             self.buckets.get(&hash).cloned().unwrap_or_default(),
@@ -2163,7 +2549,7 @@ impl<K, V> DictionaryEntries<K, V> {
 /// held. The key snapshot drops here, with no lock held, so a commit after
 /// the search does not copy the keys.
 fn search<K>(
-    keys: Shared<K>,
+    keys: Shared<Arc<K>>,
     candidates: Vec<usize>,
     mut matches: impl FnMut(&K) -> bool,
 ) -> Option<usize> {
@@ -2175,7 +2561,7 @@ fn search<K>(
 }
 
 /// Returns the shared key snapshot. The caller drops it with no lock held.
-fn key_snapshot<K, V>(inner: &Mutex<DictionaryEntries<K, V>>) -> Shared<K> {
+fn key_snapshot<K, V>(inner: &Mutex<DictionaryEntries<K, V>>) -> Shared<Arc<K>> {
     Arc::clone(&lock(inner).keys)
 }
 
@@ -2211,8 +2597,8 @@ fn stored_value_at<K, V>(
 fn commit_entries<K, V, R>(
     inner: &Mutex<DictionaryEntries<K, V>>,
     revision: u64,
-    write: impl FnOnce(&mut DictionaryEntries<K, V>, &mut Retired<K>) -> R,
-) -> Option<(R, Retired<K>)> {
+    write: impl FnOnce(&mut DictionaryEntries<K, V>, &mut Retired<Arc<K>>) -> R,
+) -> Option<(R, Retired<Arc<K>>)> {
     let mut inner = lock(inner);
     if inner.revision != revision {
         return None;
@@ -2355,7 +2741,8 @@ where
 
     /// Returns keys in insertion order.
     pub fn keys(&self) -> Vec<K> {
-        Vec::clone(&key_snapshot(&self.inner))
+        let keys = key_snapshot(&self.inner);
+        keys.iter().map(|key| K::clone(key)).collect()
     }
 
     fn publish(&self, action: CollectionChangeAction) {
@@ -2371,8 +2758,8 @@ where
         self.hub
             .send(Message::CollectionChanged(CollectionChangedMessage {
                 sender_id: self.owner_id,
-                sender_name: "ObservableDictionary".to_string(),
-                property_name: "items".to_string(),
+                sender_name: "ObservableDictionary".into(),
+                property_name: "items".into(),
                 action,
                 old_index,
                 new_index,
@@ -2431,8 +2818,8 @@ impl<K1, K2, V> Default for MultiDictionaryState<K1, K2, V> {
 fn release_axis_key<K: Clone>(
     axis: &mut DictionaryEntries<K, usize>,
     slot: usize,
-    retired: &mut Retired<K>,
-) -> Option<(KeyViewChange<K>, K)> {
+    retired: &mut Retired<Arc<K>>,
+) -> Option<(KeyViewChange<K>, Arc<K>)> {
     axis.values[slot] -= 1;
     if axis.values[slot] > 0 {
         return None;
@@ -2552,9 +2939,13 @@ where
 /// pair, each distinct key whose last entry it was, and the key snapshots
 /// that the write displaced. They drop after the change is delivered (#1295).
 type RemovedEntryKeys<K1, K2> = (
-    ((K1, K2), Option<K1>, Option<K2>),
-    (Retired<(K1, K2)>, Retired<K1>, Retired<K2>),
+    (Arc<(K1, K2)>, Option<Arc<K1>>, Option<Arc<K2>>),
+    DisplacedKeys<K1, K2>,
 );
+
+/// The key snapshots that one multi-key write displaced. They drop after the
+/// change is delivered (#1295).
+type DisplacedKeys<K1, K2> = (Retired<Arc<(K1, K2)>>, Retired<Arc<K1>>, Retired<Arc<K2>>);
 
 /// The result of one search: the revision it saw, the entry, and, for a
 /// missing entry, the distinct-key slots of both keys.
@@ -2753,7 +3144,7 @@ where
                     let end = list.len();
                     let _ = list.insert_silent(end, key);
                 }
-                KeyViewChange::RemoveAt(position) => drop(list.remove_at_silent(position)),
+                KeyViewChange::RemoveAt(position) => drop(list.remove_at_handle(position)),
                 KeyViewChange::Clear => drop(list.take_silent()),
             }
         }
@@ -2771,7 +3162,7 @@ where
         fn apply<K: Clone + Send + 'static>(list: &ObservableList<K>, change: KeyViewChange<K>) {
             match change {
                 KeyViewChange::Push(key) => list.push(key),
-                KeyViewChange::RemoveAt(position) => drop(list.remove_at(position)),
+                KeyViewChange::RemoveAt(position) => list.remove_at_discarding(position),
                 KeyViewChange::Clear => list.clear(),
             }
         }
@@ -2793,8 +3184,8 @@ where
             };
             Message::CollectionChanged(CollectionChangedMessage {
                 sender_id: self.owner_id,
-                sender_name: "ObservableMultiDictionary".to_string(),
-                property_name: "items".to_string(),
+                sender_name: "ObservableMultiDictionary".into(),
+                property_name: "items".into(),
                 action: change.action.clone(),
                 old_index,
                 new_index,
@@ -2825,18 +3216,19 @@ where
         let admission = self.admit();
         let hashes = self.hashes(&key1, &key2);
         let mut entry = Some((key1, key2, value));
-        loop {
+        let retired = loop {
             let pending = entry.as_ref().expect("entry pending");
             let location = self.locate(&pending.0, &pending.1, hashes, true);
             if location.entry.is_some() {
                 drop(admission);
                 return Err(VmxError::InvalidArgument("duplicate key pair".to_string()));
             }
-            if self.commit_insert(&mut entry, hashes, &location) {
-                break;
+            if let Some(retired) = self.commit_insert(&mut entry, hashes, &location) {
+                break retired;
             }
-        }
-        drop(admission);
+        };
+        // The displaced key snapshots drop after the Add is delivered (#1295).
+        publish_then_drop(retired, || drop(admission));
         Ok(())
     }
 
@@ -2846,6 +3238,7 @@ where
         let hashes = self.hashes(&key1, &key2);
         let mut entry = Some((key1, key2, value));
         let mut replaced = None;
+        let mut retired = None;
         loop {
             let pending = entry.as_ref().expect("entry pending");
             let location = self.locate(&pending.0, &pending.1, hashes, true);
@@ -2854,15 +3247,18 @@ where
                     replaced = self.commit_replace(&mut entry, index, location.revision);
                     replaced.is_some()
                 }
-                None => self.commit_insert(&mut entry, hashes, &location),
+                None => {
+                    retired = self.commit_insert(&mut entry, hashes, &location);
+                    retired.is_some()
+                }
             };
             if committed {
                 break;
             }
         }
-        // The old value and the argument keys drop after the change is
-        // delivered (#1295).
-        publish_then_drop(replaced, || drop(admission));
+        // The old value, the displaced storage and the argument keys drop
+        // after the change is delivered (#1295).
+        publish_then_drop((replaced, retired), || drop(admission));
     }
 
     /// Replaces the value at `index` when no write happened since `revision`.
@@ -2902,13 +3298,15 @@ where
     /// Appends the pending entry when no write happened since the search,
     /// and queues its key-view changes. A key that is new to its view is
     /// cloned before the lock is taken: one clone for the distinct-key index
-    /// and one for the view.
+    /// and one for the view. It returns the key snapshots that the write
+    /// displaced, which the caller drops after the Add is delivered (#1295),
+    /// or `None` when a write happened since the search.
     fn commit_insert(
         &self,
         entry: &mut Option<(K1, K2, V)>,
         (hash1, hash2, hash): (u64, u64, u64),
         location: &MultiLocation,
-    ) -> bool {
+    ) -> Option<DisplacedKeys<K1, K2>> {
         let pending = entry.as_ref().expect("entry pending");
         let new1 = location
             .slot1
@@ -2924,7 +3322,7 @@ where
             if inner.entries.revision != location.revision {
                 drop(inner);
                 drop((new1, new2));
-                return false;
+                return None;
             }
             let state = &mut *inner;
             state.entries.revision = state.entries.revision.wrapping_add(1);
@@ -2968,17 +3366,19 @@ where
                 keys2,
             });
         }
-        drop(retired);
-        true
+        Some(retired)
     }
 
-    /// Removes every entry and publishes one `Reset`, as every flavor's
-    /// dictionary does, even when it was already empty.
+    /// Removes every entry and publishes one `Reset`. Clearing an empty
+    /// dictionary changes nothing and publishes nothing (spec/21 §4.2).
     pub fn clear(&self) {
         let admission = self.admit();
         let removed = {
             let mut inner = lock(&self.inner);
             let state = &mut *inner;
+            if state.entries.values.is_empty() {
+                return;
+            }
             state.entries.revision = state.entries.revision.wrapping_add(1);
             state.slots.clear();
             state.ids.clear();
@@ -3010,7 +3410,10 @@ where
         };
         keys.iter()
             .zip(&values)
-            .map(|((key1, key2), value)| (key1.clone(), key2.clone(), clone_locked(value)))
+            .map(|(key, value)| {
+                let (key1, key2) = &**key;
+                (key1.clone(), key2.clone(), clone_locked(value))
+            })
             .collect()
     }
 

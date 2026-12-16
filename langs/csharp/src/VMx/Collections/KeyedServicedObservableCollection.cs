@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using VMx.Internal;
 using VMx.Services;
 
 namespace VMx.Collections;
@@ -31,11 +32,7 @@ public sealed class KeyedServicedObservableCollection<TKey, TItem>
         IEqualityComparer<TKey>? comparer = null)
         : base(hub)
     {
-#if NET8_0_OR_GREATER
-        ArgumentNullException.ThrowIfNull(keySelector);
-#else
-        if (keySelector is null) throw new ArgumentNullException(nameof(keySelector));
-#endif
+        ThrowHelper.ThrowIfNull(keySelector, nameof(keySelector));
         _keySelector = keySelector;
         _indexByKey = new Dictionary<TKey, int>(comparer);
     }
@@ -85,11 +82,7 @@ public sealed class KeyedServicedObservableCollection<TKey, TItem>
     /// <inheritdoc/>
     public override void ReplaceAll(IEnumerable<TItem> items)
     {
-#if NET8_0_OR_GREATER
-        ArgumentNullException.ThrowIfNull(items);
-#else
-        if (items is null) throw new ArgumentNullException(nameof(items));
-#endif
+        ThrowHelper.ThrowIfNull(items, nameof(items));
 
         TItem[] snapshot = items.ToArray();
         var candidateKeys = new TKey[snapshot.Length];

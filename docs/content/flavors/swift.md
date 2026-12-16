@@ -9,6 +9,9 @@
   of its commands call sinks without a delivery lock (ADR-0174), as C# and
   Python do, so one sink can run on two threads at once.
 - Naming idiom: camelCase
+- Catchable refusal: `FilteredCompositeVM.setCurrentResult(_:)` returns
+  `.failure` for an item that is not visible, where `setCurrent(_:)` traps
+  (ADR-0217)
 - Hub delivery and notification replay: see
   [Callback-Safe Transition Ordering](../architecture/lifecycle-messaging.md#542-callback-safe-transition-ordering)
 

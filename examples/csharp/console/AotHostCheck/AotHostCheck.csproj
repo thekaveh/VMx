@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>AotHostCheck</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <PublishAot>true</PublishAot>
+    <!-- The portable RID of the SDK host. A distro SDK's non-portable RID makes ilc
+         abort, and -r linux-x64 would write runtime sections into the VMx lock file. -->
+    <RuntimeIdentifier>$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
+  </PropertyGroup>
+
+  <!-- CI's negative check builds with -p:AotHostCheckDefaultSnapshotter=true, which
+       compiles the Build() call that the analyzers must flag (#1713). -->
+  <PropertyGroup Condition="'$(AotHostCheckDefaultSnapshotter)' == 'true'">
+    <DefineConstants>$(DefineConstants);DEFAULT_SNAPSHOTTER</DefineConstants>
+  </PropertyGroup>
+
+  <!-- The SDK bundles Microsoft.DotNet.ILCompiler 8.0.32 for net8.0, and that version
+       has advisory GHSA-p3jp-9v83-76w9 (fixed in 8.0.33). Pin the patched 8.0.34, the
+       same mechanism as the VMx ILLink pin (#1713). -->
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="8.0.34" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../../../langs/csharp/src/VMx/VMx.csproj" />
+  </ItemGroup>
+</Project>

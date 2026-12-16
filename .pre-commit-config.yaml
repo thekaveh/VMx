@@ -16,7 +16,7 @@ repos:
         args: ["--fix=lf"]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.5
+    rev: v0.17.6
     hooks:
       - id: ruff-check
         # The alias keeps `pre-commit run ruff` working (#1335).
@@ -26,10 +26,10 @@ repos:
         # from the repo root. Pass --config explicitly to apply the same
         # rule-set CI enforces (see .github/workflows/conformance.yml).
         args: ["--fix", "--config", "langs/python/pyproject.toml"]
-        files: ^(langs/python|tools|scripts/docs|tests/docs|docs/assets/diagrams)/.*\.py$
+        files: ^(langs/python|tools|scripts/docs|tests/docs|docs/assets/diagrams|benchmarks/python)/.*\.py$
       - id: ruff-format
         args: ["--config", "langs/python/pyproject.toml"]
-        files: ^(langs/python|tools|scripts/docs|tests/docs|docs/assets/diagrams)/.*\.py$
+        files: ^(langs/python|tools|scripts/docs|tests/docs|docs/assets/diagrams|benchmarks/python)/.*\.py$
       # The Python console starter is its own project: `notes_app` is
       # first-party and the published `vmx` is third-party. The same overrides
       # run in .github/workflows/conformance.yml. Ruff writes no file into the
@@ -58,6 +58,9 @@ repos:
     hooks:
       - id: mdformat
         # spec/ and docs/ Markdown plus the six release CHANGELOGs (#1391).
+        # Scope (#2388): other Markdown, such as AGENTS.md, README files and tools/README.md,
+        # is not checked by this hook and is formatted by hand. tools/tests/test_mdformat_scope.py
+        # asserts this scope.
         files: ^((spec|docs)/.*|(langs/[^/]+|packages/react)/CHANGELOG)\.md$
         # mdformat rewrites indented Material tab content into standalone fenced
         # blocks, which builds but renders as separate single-tab groups.
@@ -81,7 +84,8 @@ repos:
         # Library files: one VMx.sln run, with --include args built via an
         # array so paths with spaces survive intact. Example files: each file's
         # own project, the nearest directory above it with a .csproj (#1384).
-        # Both use --no-restore, so restore the solution or project first.
+        # Benchmark files: the harness project (#2574). All use --no-restore,
+        # so restore the solution or project first.
         entry: |
           bash -c '
             status=0;
@@ -98,6 +102,7 @@ repos:
                     [ -f "$project" ] || continue;
                     dotnet format "$project" --verify-no-changes --no-restore --include "$f" || status=1;
                   done ;;
+                benchmarks/csharp/*) dotnet format benchmarks/csharp/VMx.Benchmarks.csproj --verify-no-changes --no-restore --include "$f" || status=1 ;;
               esac;
             done;
             if [ ${#lib[@]} -gt 0 ]; then
@@ -106,7 +111,7 @@ repos:
             exit $status
           ' --
         language: system
-        files: ^(langs|examples)/csharp/.*\.(cs|csproj|props)$
+        files: ^(langs|examples|benchmarks)/csharp/.*\.(cs|csproj|props)$
         pass_filenames: true
 
       - id: eslint-typescript
@@ -123,13 +128,8 @@ repos:
         files: ^langs/typescript/(src|tests|scripts)/.*\.(ts|tsx|mjs|cjs|js)$
         pass_filenames: true
 
-      # Swift formatting: no pre-commit hook is wired here because `swift format`
-      # (part of swift-format, https://github.com/swiftlang/swift-format) is not
-      # reliably available in contributor environments — it requires a separate
-      # install that is NOT bundled with the Command Line Tools or Xcode. Adding
-      # a `language: system` hook that calls `swift format` would silently fail
-      # or hard-error for everyone who has not installed it. Swift style
-      # conformance is instead enforced in CI via `swift build` in swift.yml
-      # (compiler-level checks) and should be verified locally by running
-      # `swift format lint --recursive langs/swift/Sources/` when swift-format
-      # is available.
+      # Swift formatting has no pre-commit hook, as Rust's `cargo fmt` has none:
+      # the `swift` workflow checks it with the swift-format of Xcode 16.0
+      # (step "Check Swift formatting"). Locally, with Swift 6.0 or later, run
+      # `swift format lint --strict --recursive Package.swift langs/swift
+      # examples/swift starters/swift-package benchmarks/swift` from the root.

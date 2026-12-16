@@ -8,15 +8,12 @@ import {
   ConstructionStatus,
   HierarchicalVM,
   HierarchicalVMBuilder,
-  MessageHub,
-  RxDispatcher,
   ViewModelType,
 } from "../../src/index.js";
 import type {
   HierarchicalVMConstructionContext,
-  IDispatcher,
-  IMessageHub,
 } from "../../src/index.js";
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
 // ---------------------------------------------------------------------------
 // Shared helpers — minimal concrete TVM that satisfies the recursive generic
@@ -31,14 +28,6 @@ class TestNode extends HierarchicalVM<string, TestNode> {
   override get type(): ViewModelType {
     return ViewModelType.Component;
   }
-}
-
-function makeHub(): IMessageHub {
-  return new MessageHub();
-}
-
-function makeDispatcher(): IDispatcher {
-  return RxDispatcher.immediate();
 }
 
 function emptyChildren(): (parent: TestNode) => Iterable<TestNode> {

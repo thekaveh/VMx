@@ -32,19 +32,23 @@ open class AggregateVM2<C1: ComponentVMBase, C2: ComponentVMBase>: ComponentVMBa
 
     open override func _onConstruct() throws {
         try aggregateParent.withTransaction {
-        try super._onConstruct()
-        let c1 = factory1()
-        let c2 = factory2()
-        let previous: [ComponentVMBase?] = [component1, component2]
-        guard try replaceAggregateSlots(parent: aggregateParent, previous: previous, next: [c1, c2], assign: {
-            component1 = c1
-            component2 = c2
-        }) else { return }
-        _notifyPropertyChanged("component1")
-        _notifyPropertyChanged("component2")
+            try super._onConstruct()
+            let c1 = factory1()
+            let c2 = factory2()
+            let previous: [ComponentVMBase?] = [component1, component2]
+            guard
+                try replaceAggregateSlots(
+                    parent: aggregateParent, previous: previous, next: [c1, c2],
+                    assign: {
+                        component1 = c1
+                        component2 = c2
+                    })
+            else { return }
+            _notifyPropertyChanged("component1")
+            _notifyPropertyChanged("component2")
 
-        // Background components defer Constructed until each is (spec/02 §6).
-        try _transitionContainerChildren([c1, c2] as [ComponentVMBase], construct: true)
+            // Background components defer Constructed until each is (spec/02 §6).
+            try _transitionContainerChildren([c1, c2] as [ComponentVMBase], construct: true)
         }
     }
 
@@ -68,5 +72,16 @@ open class AggregateVM2<C1: ComponentVMBase, C2: ComponentVMBase>: ComponentVMBa
 
     public static func builder() -> AggregateVM2Builder<C1, C2> {
         AggregateVM2Builder<C1, C2>()
+    }
+}
+
+// MARK: - _TreeContainer (nil slots skipped, UTIL-002)
+
+extension AggregateVM2: _TreeContainer {
+    var childComponents: [ComponentVMBase] {
+        var out: [ComponentVMBase] = []
+        if let c = component1 { out.append(c) }
+        if let c = component2 { out.append(c) }
+        return out
     }
 }

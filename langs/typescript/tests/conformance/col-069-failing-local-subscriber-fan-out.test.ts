@@ -5,27 +5,14 @@
 // See spec/21-collections.md §2.5, spec/01-concepts.md §1.4,
 // spec/03-messages.md §3.6 and ADR-0191 (#1311).
 
-import { config, type Observable } from "rxjs";
+import { type Observable } from "rxjs";
 import { describe, expect, it } from "vitest";
 import { KeyedServicedObservableCollection } from "../../src/collections/keyedServicedObservableCollection.js";
 import { ObservableDictionary } from "../../src/collections/observableDictionary.js";
 import { ServicedObservableCollection } from "../../src/collections/servicedObservableCollection.js";
 import { CollectionChangedMessage } from "../../src/messages/collectionChanged.js";
 import { MessageHub } from "../../src/services/messageHub.js";
-
-/** Runs `act` with rxjs unhandled-error reports recorded, then drains them. */
-async function withUnhandledErrors(act: () => void): Promise<unknown[]> {
-  const unhandled: unknown[] = [];
-  const previous = config.onUnhandledError;
-  config.onUnhandledError = (error) => unhandled.push(error);
-  try {
-    act();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  } finally {
-    config.onUnhandledError = previous;
-  }
-  return unhandled;
-}
+import { withUnhandledErrors } from "../support/helpers.js";
 
 /** Two local subscribers, A then B; A fails on every delivery. */
 function record(stream: Observable<unknown>): { a: unknown[]; b: unknown[] } {

@@ -1,4 +1,11 @@
-import { StrictMode, useInsertionEffect, useState, type JSX } from "react";
+import {
+  Component,
+  StrictMode,
+  useInsertionEffect,
+  useState,
+  type JSX,
+  type ReactNode,
+} from "react";
 import { flushSync } from "react-dom";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { hydrateRoot } from "react-dom/client";
@@ -16,6 +23,8 @@ import {
   ConfirmationDecoratorCommand,
   DecoratorCommand,
   DerivedProperty,
+  DiscriminatorVM,
+  ExpandableState,
   FormVM,
   ForwardingComponentVM,
   ForwardingCompositeVM,
@@ -23,6 +32,7 @@ import {
   HierarchicalVMBuilder,
   MessageHub,
   NullDispatcher,
+  ObservableDictionary,
   ObservableList,
   PropertyChangedMessage,
   RelayCommand,
@@ -31,6 +41,7 @@ import {
   ViewModelType,
   type HierarchicalVMConstructionContext,
   type IMessage,
+  type ICommand,
   type ICommandOf,
   type IMessageHub,
 } from "@thekaveh/vmx";
@@ -42,6 +53,7 @@ import {
   useCommand,
   useDerivedProperty,
   useObservableList,
+  useObservableState,
   useParameterizedCommand,
   useVm,
   useVmChildren,
@@ -591,6 +603,56 @@ describe("VM and value hooks", () => {
     expect(subscriptions).toBe(0);
   });
 
+  it("bounds the hub subscription that an uncommitted whole-VM render leaves", async () => {
+    const messages = new Subject<IMessage>();
+    let subscriptions = 0;
+    const hub: IMessageHub = {
+      messages: new Observable((subscriber) => {
+        subscriptions += 1;
+        const inner = messages.subscribe(subscriber);
+        return () => {
+          subscriptions -= 1;
+          inner.unsubscribe();
+        };
+      }),
+      send: (message) => messages.next(message),
+    };
+    const vm = modeled(hub, 7);
+    class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+      override state = { failed: false };
+      static getDerivedStateFromError(): { failed: boolean } {
+        return { failed: true };
+      }
+      override render(): ReactNode {
+        return this.state.failed ? <span>failed</span> : this.props.children;
+      }
+    }
+    function Throws(): JSX.Element {
+      useVm(vm);
+      throw new Error("render failed");
+    }
+    function Probe(): JSX.Element {
+      return <span>{useVm(vm).model}</span>;
+    }
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      render(<Boundary><Throws /></Boundary>);
+    } finally {
+      consoleError.mockRestore();
+    }
+    expect(screen.getByText("failed")).toBeTruthy();
+    await Promise.resolve();
+    // The render-time tracker of the uncommitted render stays: one per hub.
+    expect(subscriptions).toBe(1);
+
+    const mounted = render(<Probe />);
+    expect(subscriptions).toBe(2);
+    mounted.unmount();
+    await Promise.resolve();
+    // The next whole-VM unmount on that hub releases the tracker.
+    expect(subscriptions).toBe(0);
+  });
+
   it("supports the rules-of-hooks-safe conditional child pattern", () => {
     const hub = new MessageHub();
     const vm = modeled(hub);
@@ -661,6 +723,49 @@ describe("command and collection hooks", () => {
     act(() => button.click());
     expect(task).toHaveBeenCalledTimes(1);
     expect(renders).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-renders the blocked reason when only the reason changes", () => {
+    let reason: string | null = "a";
+    const command = RelayCommand.builder().blockedReason(() => reason).task(() => {}).build();
+    function Probe(): JSX.Element {
+      const binding = useCommand(command);
+      return <p>{binding.blockedReason ?? "ready"}</p>;
+    }
+    render(<Probe />);
+    expect(screen.getByText("a")).toBeTruthy();
+    reason = "b";
+    act(() => command.raiseCanExecuteChanged());
+    expect(screen.getByText("b")).toBeTruthy();
+  });
+
+  it("does not re-render when a notification leaves the reason and canExecute unchanged", () => {
+    const command = RelayCommand.builder().blockedReason(() => "busy").task(() => {}).build();
+    const renders = vi.fn();
+    function Probe(): JSX.Element {
+      const binding = useCommand(command);
+      renders(binding.blockedReason);
+      return <p>{binding.blockedReason}</p>;
+    }
+    render(<Probe />);
+    const before = renders.mock.calls.length;
+    act(() => command.raiseCanExecuteChanged());
+    expect(renders.mock.calls.length).toBe(before);
+  });
+
+  it("gives a null blocked reason to a command without blockedReason", () => {
+    const changes = new Subject<void>();
+    const command: ICommand = {
+      canExecute: () => true,
+      execute: () => {},
+      canExecuteChanged: changes.asObservable(),
+    };
+    function Probe(): JSX.Element {
+      const binding = useCommand(command);
+      return <p>{binding.blockedReason === null ? "none" : "some"}</p>;
+    }
+    render(<Probe />);
+    expect(screen.getByText("none")).toBeTruthy();
   });
 
   it("reports each failure on the command's errors channel to onError", async () => {
@@ -864,6 +969,97 @@ describe("command and collection hooks", () => {
     expect(screen.getByTestId("list-gap").textContent).toBe("1");
   });
 
+  it("subscribes useObservableList once, to collectionChanged, and to no granular stream", () => {
+    const list = new ObservableList<number>();
+    const streamReads: string[] = [];
+    for (const name of ["itemAdded", "itemRemoved", "itemReplaced", "reset", "collectionChanged"] as const) {
+      const stream = list[name];
+      Object.defineProperty(list, name, {
+        get: () => {
+          streamReads.push(name);
+          return stream;
+        },
+      });
+    }
+    function Probe(): JSX.Element {
+      return <span data-testid="list-streams">{useObservableList(list).join(",")}</span>;
+    }
+    render(<Probe />);
+    expect(streamReads).toEqual(["collectionChanged"]);
+    act(() => list.push(1));
+    expect(screen.getByTestId("list-streams").textContent).toBe("1");
+  });
+
+  it("binds the read-only key view of ObservableDictionary without a cast", () => {
+    const dictionary = new ObservableDictionary<string, number, string>();
+    function Keys(): JSX.Element {
+      return <span data-testid="keys">{useObservableList(dictionary.keys1).join(",")}</span>;
+    }
+    render(<Keys />);
+    act(() => dictionary.add("a", 1, "x"));
+    expect(screen.getByTestId("keys").textContent).toBe("a");
+  });
+
+  it("returns one shared frozen empty array for a null list", () => {
+    const seen: (readonly number[])[] = [];
+    function Probe(): JSX.Element {
+      seen.push(useObservableList<number>(null));
+      return <span data-testid="null-list">{seen.length}</span>;
+    }
+    const mounted = render(<Probe />);
+    mounted.rerender(<Probe />);
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toBe(seen[1]);
+    expect(Object.isFrozen(seen[0])).toBe(true);
+    expect(seen[0]).toEqual([]);
+  });
+
+  it("re-renders useObservableState once per effective change of a hub-less state", () => {
+    const state = new ExpandableState();
+    const renders = vi.fn();
+    function Probe(): JSX.Element {
+      const open = useObservableState(state, (s) => s.isExpandedChanged, (s) => s.isExpanded);
+      renders(open);
+      return <span data-testid="open">{String(open)}</span>;
+    }
+    render(<Probe />);
+    expect(screen.getByTestId("open").textContent).toBe("false");
+    act(() => state.expand());
+    expect(screen.getByTestId("open").textContent).toBe("true");
+    const rendersAfterExpand = renders.mock.calls.length;
+    act(() => state.expand());
+    expect(renders).toHaveBeenCalledTimes(rendersAfterExpand);
+  });
+
+  it("catches a hub-less state change made between render and subscription", () => {
+    const mode = new DiscriminatorVM<string>("list");
+    function Probe(): JSX.Element {
+      const key = useObservableState(mode, (m) => m.activeChanged, (m) => m.activeKey);
+      return <span data-testid="mode">{key}</span>;
+    }
+    function InterleavedChange(): null {
+      useInsertionEffect(() => { mode.setActiveKey("grid"); }, []);
+      return null;
+    }
+    render(<><Probe /><InterleavedChange /></>);
+    expect(screen.getByTestId("mode").textContent).toBe("grid");
+    act(() => mode.setActiveKey("table"));
+    expect(screen.getByTestId("mode").textContent).toBe("table");
+  });
+
+  it("returns null from useObservableState for a null source", () => {
+    function Probe(): JSX.Element {
+      const key = useObservableState<DiscriminatorVM<string>, string>(
+        null,
+        (m) => m.activeChanged,
+        (m) => m.activeKey,
+      );
+      return <span data-testid="null-state">{String(key)}</span>;
+    }
+    render(<Probe />);
+    expect(screen.getByTestId("null-state").textContent).toBe("null");
+  });
+
   it("preserves VM identity and order across collection moves", () => {
     const hub = new MessageHub();
     const first = ComponentVM.create({ name: "first", hub, dispatcher: NullDispatcher.INSTANCE });
@@ -910,6 +1106,27 @@ describe("command and collection hooks", () => {
 });
 
 describe("parameterized command and tree children hooks", () => {
+  it("passes the parameter to the blocked reason function", () => {
+    const seen: string[] = [];
+    const command = RelayCommandOf.builder<string>()
+      .blockedReason((tag) => {
+        seen.push(tag);
+        return tag === "locked" ? "locked" : null;
+      })
+      .task(() => {})
+      .build();
+    function Probe({ tag }: { readonly tag: string }): JSX.Element {
+      const binding = useParameterizedCommand(command, tag);
+      return <p>{binding.blockedReason ?? "open"}</p>;
+    }
+    const { rerender } = render(<Probe tag="locked" />);
+    expect(screen.getByText("locked")).toBeTruthy();
+    rerender(<Probe tag="beta" />);
+    expect(screen.getByText("open")).toBeTruthy();
+    expect(seen).toContain("locked");
+    expect(seen).toContain("beta");
+  });
+
   interface Note {
     readonly id: string;
     readonly enabled: boolean;
@@ -1081,6 +1298,29 @@ describe("tree children hook", () => {
     act(() => root.invalidateChildren());
 
     expect(labels()).toBe("gen1");
+  });
+
+  it("checks a hub message against the child list without scanning it", () => {
+    const hub = new MessageHub();
+    const root = treeNode(hub, "root");
+    for (let index = 0; index < 500; index += 1) root.addChild(treeNode(hub, `c${index}`));
+    const outsider = treeNode(hub, "outsider");
+    render(<ChildLabels node={root} />);
+
+    // A message from a node that is not a child still has to be checked against
+    // the child list. The check must be a set lookup, not a scan of all 500 children.
+    const scans = vi.spyOn(Array.prototype, "some");
+    try {
+      for (let index = 0; index < 20; index += 1) {
+        hub.send({ senderName: "outsider", sender: outsider });
+      }
+      const childListScans = scans.mock.contexts.filter(
+        (context) => Array.isArray(context) && context.length === 500,
+      );
+      expect(childListScans).toHaveLength(0);
+    } finally {
+      scans.mockRestore();
+    }
   });
 
   it("documents a useVmx recipe that copies the child list", async () => {

@@ -1,8 +1,20 @@
-"""Adapter sub-package — VMx hub primitives → Textual widget state.
+"""Adapter sub-package — VMx notifications → Textual widget state.
 
-This sub-package is the *only* view-layer code permitted to subscribe to a
-VM's :class:`~vmx.services.message_hub.MessageHub` (scenario §6.1). Widgets
-delegate to these bridges; they never touch the hub directly.
+This sub-package is the *only* view-layer code permitted to subscribe to a VM
+(scenario §6.1). Widgets delegate to these bridges; they never subscribe directly.
+
+Notification path (#1669): a bridge reads a VM's ``property_changed`` stream, which
+carries each property change and each lifecycle ``status`` change. The hub never
+carries ``status``, and it carries every VM's messages. So only
+:func:`on_tree_structure_changed` uses the hub, for the tree message that exists only there.
+
+Thread rule (#1669): :func:`bind_property`, :func:`bind_text_area`,
+:func:`on_vm_property_change`, the selection mirror of :func:`bind_collection`,
+:func:`bind_command`, :func:`on_tree_structure_changed` and
+:func:`~notes_showcase.views.adapter.data_table.bind_data_table` read the VM and write
+the widget only on the App thread. A change from another thread is queued there.
+:func:`bind_derived_property`, :func:`on_derived_change`, :func:`bind_observable_list`
+and the row updates of :func:`bind_collection` still run on the emitting thread.
 
 Public surface (plan §4.b, scenario §7.3):
 

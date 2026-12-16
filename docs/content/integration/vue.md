@@ -12,13 +12,13 @@ message notifies watchers exactly once.
 
 ## 9.9.2. Mapping
 
-| Vue 3                             | VMx                                  |
-| --------------------------------- | ------------------------------------ |
-| `shallowRef` value + `triggerRef` | `PropertyChangedMessage<T>` handler  |
-| `@click="fn"`                     | `command.execute()` in `fn`          |
-| `computed(() => ...)`             | `DerivedProperty<T>` / `fromSources` |
-| `onBeforeMount(start)`            | subscribe to the hub                 |
-| `onScopeDispose(() => cleanup)`   | dispose the subscription             |
+| Vue 3                             | VMx                                          |
+| --------------------------------- | -------------------------------------------- |
+| `shallowRef` value + `triggerRef` | `PropertyChangedMessage<T>` handler          |
+| `@click="fn"`                     | `command.execute()` in `fn`                  |
+| `:disabled` on a button           | `canExecuteChanged` handler + `canExecute()` |
+| `onBeforeMount(start)`            | subscribe to the hub                         |
+| `onScopeDispose(() => cleanup)`   | dispose the subscription                     |
 
 A [`republishModel()` announcement keeps the same reference](index.md#914-republished-models-keep-their-reference).
 When a matching message leaves the reference unchanged, the composable calls
@@ -46,7 +46,7 @@ the exact pin in the fixture's `package.json`. The tests cover an in-place
 mutation announced with `republishModel()`, replacement and scalar updates, one
 synchronous watcher run per message, proxied view-models, a change announced
 before the first mount, unrelated messages, unmount and effect-scope cleanup,
-and a server render.
+a server render, and Save disabled while its command cannot run.
 
 <!-- checked-snippet: examples/typescript/integration-recipes/src/vue/composables/useVm.ts -->
 
@@ -62,8 +62,8 @@ import {
   triggerRef,
   type ShallowRef,
 } from "vue";
-import { filter, type Subscription } from "rxjs";
-import { type ComponentVMOf, type IMessageHub, PropertyChangedMessage } from "@thekaveh/vmx";
+import type { Subscription } from "rxjs";
+import { type ComponentVMOf, type IMessageHub, whenPropertyChanged } from "@thekaveh/vmx";
 
 /**
  * Binds one VM property for the lifetime of the calling component or effect
@@ -82,7 +82,6 @@ export function useVm<M, K extends keyof ComponentVMOf<M>>(
   // A VM held in ref(), reactive() or data() arrives as a proxy. VMx reads
   // #private fields and hub messages carry the raw object, so bind the raw one.
   const raw = toRaw(vm);
-  const messages = toRaw(hub).messages;
   let current = raw[property];
   const value = shallowRef(current) as ShallowRef<ComponentVMOf<M>[K]>;
   let sub: Subscription | undefined;
@@ -90,23 +89,16 @@ export function useVm<M, K extends keyof ComponentVMOf<M>>(
     if (!scope.active) return;
     current = raw[property];
     value.value = current;
-    sub = messages
-      .pipe(
-        filter(
-          (m): m is PropertyChangedMessage<unknown> =>
-            m instanceof PropertyChangedMessage && m.sender === raw && m.propertyName === property,
-        ),
-      )
-      .subscribe(() => {
-        const next = raw[property];
-        if (Object.is(next, current)) {
-          // A republished model keeps its reference, so trigger explicitly.
-          triggerRef(value);
-        } else {
-          current = next;
-          value.value = next;
-        }
-      });
+    sub = whenPropertyChanged(toRaw(hub), raw, property).subscribe(() => {
+      const next = raw[property];
+      if (Object.is(next, current)) {
+        // A republished model keeps its reference, so trigger explicitly.
+        triggerRef(value);
+      } else {
+        current = next;
+        value.value = next;
+      }
+    });
   };
   // Before the first render, subscribe just before it: a server render never
   // runs mount hooks, so SSR subscribes nothing.
@@ -122,6 +114,7 @@ export function useVm<M, K extends keyof ComponentVMOf<M>>(
 
 ```vue
 <script setup lang="ts">
+import { onScopeDispose, shallowRef } from "vue";
 import type { ComponentVMOf, ICommand, IMessageHub } from "@thekaveh/vmx";
 import { useVm } from "./composables/useVm";
 import type { Note } from "./note";
@@ -132,11 +125,17 @@ const props = defineProps<{
   saveCommand: ICommand;
 }>();
 const model = useVm(props.vm, props.hub, "model");
+// Save is disabled while its command cannot run.
+const canSave = shallowRef(props.saveCommand.canExecute());
+const canSaveSub = props.saveCommand.canExecuteChanged.subscribe(() => {
+  canSave.value = props.saveCommand.canExecute();
+});
+onScopeDispose(() => canSaveSub.unsubscribe());
 </script>
 
 <template>
   <h1>{{ model.title }}</h1>
-  <button @click="props.saveCommand.execute()">Save</button>
+  <button :disabled="!canSave" @click="props.saveCommand.execute()">Save</button>
 </template>
 ```
 

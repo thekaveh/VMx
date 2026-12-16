@@ -282,9 +282,13 @@ public sealed class ObservableDictionary<TKey1, TKey2, TValue> :
         return _data.TryGetValue((key1, key2), out value);
     }
 
-    /// <summary>Remove all entries and emit <see cref="Reset"/>. Does NOT fire per-item events.</summary>
+    /// <summary>
+    /// Remove all entries and emit <see cref="Reset"/>. Does NOT fire per-item events.
+    /// An empty clear emits nothing.
+    /// </summary>
     public void Clear()
     {
+        if (_data.Count == 0) return;
         _data.Clear();
         _keyOrder.Clear();
         _version++;

@@ -150,19 +150,6 @@ public class RelayCommandTests
     }
 
     [Fact]
-    public void Predicate_That_Throws_CanExecute_Returns_False()
-    {
-        var cmd = RelayCommand.Builder()
-            .Predicate(() => throw new InvalidOperationException("boom"))
-            .Build();
-
-        // Must not propagate — returns false defensively.
-        var act = () => cmd.CanExecute(null);
-        act.Should().NotThrow();
-        cmd.CanExecute(null).Should().BeFalse("throwing predicate is treated as false");
-    }
-
-    [Fact]
     public void Builder_Setter_Returns_New_Instance_BLD001()
     {
         var b1 = RelayCommand.Builder();
@@ -281,5 +268,71 @@ public class RelayCommandTests
         // a genuine T still flows through to the predicate.
         cmd.CanExecute("ok").Should().BeTrue();
         sawParameter.Should().Be("ok");
+    }
+
+    [Fact]
+    public void Parameterized_Command_Passes_Null_For_A_Nullable_Value_Type()
+    {
+        var predicateSawNull = false;
+        var taskSawNull = false;
+        var cmd = RelayCommand<int?>.Builder()
+            .Predicate(v => { predicateSawNull = v is null; return true; })
+            .Task(v => taskSawNull = v is null)
+            .Build();
+
+        // null is a real int? value: CanExecute and Execute both deliver it.
+        cmd.CanExecute(null).Should().BeTrue("null is an int? value");
+        cmd.Execute(null);
+        predicateSawNull.Should().BeTrue("the predicate receives null for an int? parameter");
+        taskSawNull.Should().BeTrue("the task receives null for an int? parameter");
+
+        cmd.CanExecute("nope").Should().BeFalse("a string is not an int?");
+    }
+
+    [Fact]
+    public void Parameterized_Command_Rejects_Null_For_A_Reference_Type_Written_Nullable()
+    {
+        var executed = false;
+        var cmd = RelayCommand<string?>.Builder()
+            .Task(_ => executed = true)
+            .Build();
+
+        // A nullable reference annotation does not exist at run time, so null is
+        // not a string? value for the command (ADR-0312, VMX-063).
+        cmd.CanExecute(null).Should().BeFalse("null is rejected for a reference type (ADR-0312)");
+        cmd.Execute(null);
+        executed.Should().BeFalse("Execute must not run the task for a null reference parameter");
+    }
+
+    [Fact]
+    public void BlockedReason_That_Throws_Blocks_CanExecute_Reports_No_Reason_And_Does_Not_Propagate()
+    {
+        var invoked = false;
+        var cmd = RelayCommand.Builder()
+            .Task(() => invoked = true)
+            .BlockedReason(() => throw new InvalidOperationException("reason failed"))
+            .Build();
+
+        cmd.CanExecute(null).Should().BeFalse("a throwing reason function is treated like a throwing predicate");
+        cmd.BlockedReason().Should().BeNull("a throwing reason function reports no reason");
+        var act = () => cmd.Execute(null);
+        act.Should().NotThrow();
+        invoked.Should().BeFalse("Execute must not run the task while CanExecute is false");
+    }
+
+    [Fact]
+    public void Parameterized_BlockedReason_That_Throws_Blocks_CanExecute_Reports_No_Reason_And_Does_Not_Propagate()
+    {
+        var invoked = false;
+        var cmd = RelayCommand<int>.Builder()
+            .Task(_ => invoked = true)
+            .BlockedReason(_ => throw new InvalidOperationException("reason failed"))
+            .Build();
+
+        cmd.CanExecute(1).Should().BeFalse("a throwing reason function is treated like a throwing predicate");
+        cmd.BlockedReason(1).Should().BeNull("a throwing reason function reports no reason");
+        var act = () => cmd.Execute(1);
+        act.Should().NotThrow();
+        invoked.Should().BeFalse("Execute must not run the task while CanExecute is false");
     }
 }

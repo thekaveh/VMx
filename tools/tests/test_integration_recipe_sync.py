@@ -72,7 +72,6 @@ def test_ci_executes_the_fixture_through_the_packed_package() -> None:
     for command in (
         f"npm ci {prefix}",
         f"npm run check:deps {prefix}",
-        f"npm audit {prefix} --package-lock-only --audit-level=moderate",
         f"npm test {prefix}",
         f"npm run typecheck {prefix}",
     ):

@@ -1,8 +1,8 @@
 //! Deep-chain tests for `walk`, `walk_expanded`, `find`, `depth`, `path`, a
-//! move of a subtree and `invalidate_subtree` (issue #1912). The tree is
-//! 10,000 levels deep. Each test body runs on a thread with a 512 KiB stack,
-//! so an implementation that recurses once per level overflows that stack and
-//! aborts the test binary.
+//! move of a subtree, `invalidate_subtree` (issue #1912) and a drop of the root
+//! (issue #2204). The tree is 10,000 levels deep. Each test body runs on a
+//! thread with a 512 KiB stack, so an implementation that recurses once per
+//! level overflows that stack and aborts the test binary.
 
 use std::thread;
 use vmx::{find, walk, walk_expanded, HierarchicalVm, MessageHub};
@@ -43,17 +43,6 @@ fn materialize(root: &HierarchicalVm<usize>) -> Vec<HierarchicalVm<usize>> {
     }
 }
 
-/// Detaches the chain bottom-up, so that dropping it does not recurse once per
-/// level. Dropping a chain root in one step overflows a thread stack.
-fn release(root: &HierarchicalVm<usize>) {
-    let nodes = materialize(root);
-    for pair in nodes.windows(2).rev() {
-        pair[0]
-            .remove_child(&pair[1])
-            .expect("the child is detached from its parent");
-    }
-}
-
 /// Runs `body` on a thread with a 512 KiB stack and waits for it to finish. A
 /// panic in `body` is raised again on the calling thread.
 fn on_small_stack(body: impl FnOnce() + Send + 'static) {
@@ -89,8 +78,6 @@ fn deep_chain_walks_find_and_depth_reach_the_last_level() {
         assert_eq!(walk_expanded(&root).expect("the chain walks").len(), LEVELS);
         let found = find(&root, |node| *node == target).expect("the chain is searched");
         assert!(found.is_some_and(|hit| hit == target));
-
-        release(&root);
     });
 }
 
@@ -122,8 +109,6 @@ fn deep_chain_moves_under_a_new_parent() {
             last.add_child(new_root.clone()).is_err(),
             "the moved subtree restamps its nodes with the new tree root"
         );
-
-        release(&new_root);
     });
 }
 
@@ -140,7 +125,18 @@ fn deep_chain_invalidate_subtree_clears_every_level() {
         assert!(root.is_root());
         // The factory runs again on the next read, so the chain rebuilds.
         assert_eq!(materialize(&root).len(), LEVELS);
+    });
+}
 
-        release(&root);
+#[test]
+fn deep_chain_root_drop_does_not_overflow_the_stack() {
+    on_small_stack(|| {
+        let root = chain(0, LEVELS, MessageHub::new());
+        let nodes = materialize(&root);
+        assert_eq!(nodes.len(), LEVELS);
+        // Drop the other handles, so the root is the last one. No bottom-up
+        // teardown: dropping the root must release every level (#2204).
+        drop(nodes);
+        drop(root);
     });
 }

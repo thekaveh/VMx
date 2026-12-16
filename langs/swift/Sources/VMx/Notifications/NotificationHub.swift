@@ -1,3 +1,4 @@
+import Combine
 //
 // NotificationHub.swift — async notification / confirmation hub.
 //
@@ -23,7 +24,6 @@
 //   - resolve(_:_:) is a no-op.
 //
 import Foundation
-import Combine
 
 private enum NotificationDeliveryContext {
     private static let depthKey = "org.vmx.notification-hub.delivery-depth"
@@ -66,6 +66,13 @@ public protocol NotificationHubProtocol: AnyObject {
     /// - Returns the `NotificationReaction` passed to `resolve`.
     /// - After `dispose()`: returns `.pending` immediately without enqueuing.
     func post(_ n: Notification) async -> NotificationReaction
+
+    /// Post a notification without suspending the caller.
+    ///
+    /// - Appends `n` to the pending list and emits a new snapshot before the call returns.
+    /// - Does not wait: no reaction is returned, and a later `resolve(_:_:)` removes `n`.
+    /// - A call for a notification that is already pending, or a call after `dispose()`, does nothing.
+    func postWithoutWaiting(_ n: Notification)
 
     /// Resolve a previously posted notification with a reaction.
     ///
@@ -118,7 +125,8 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
     // A LIST of continuations per notification: re-posting the same still-pending
     // instance attaches another awaiter rather than overwriting (and leaking) the
     // first continuation (double-post SHOULD, ADR-0020 §2.3).
-    private var waiters: [ObjectIdentifier: [CheckedContinuation<NotificationReaction, Never>]] = [:]
+    private var waiters: [ObjectIdentifier: [CheckedContinuation<NotificationReaction, Never>]] =
+        [:]
     private var disposed = false
     private let lock = NSRecursiveLock()
     private var pendingSequence: UInt64 = 0
@@ -183,6 +191,24 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             afterDeliveryEnqueued?()
             publish(delivery)
         }
+    }
+
+    /// Post without suspending. See `NotificationHubProtocol.postWithoutWaiting(_:)`.
+    public func postWithoutWaiting(_ n: Notification) {
+        lock.lock()
+        let key = ObjectIdentifier(n)
+        if disposed || waiters[key] != nil {
+            lock.unlock()
+            return
+        }
+        pendingList.append(n)
+        waiters[key] = []  // resolve() needs an entry to remove `n`
+        let snapshot = pendingList
+        pendingSequence &+= 1  // subscribers skip a snapshot without a new sequence
+        let delivery = enqueueLocked(.snapshot(snapshot, pendingSequence))
+        lock.unlock()
+        afterDeliveryEnqueued?()
+        publish(delivery)
     }
 
     /// Resolve `n` with `reaction`. No-op if `n` is not pending (NOTIF-008).
@@ -254,12 +280,23 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             afterDelivery: afterDelivery
         )
         deliveries.append(delivery)
-        let caller = Self.currentThreadID
+        let caller = ThreadWaitGraph.currentThread
         if drainerThread == 0 {
             drainerThread = caller
             return (delivery, true, false)
         }
-        let shouldWait = drainerThread != caller && NotificationDeliveryContext.depth == 0
+        let wantsWait = drainerThread != caller && NotificationDeliveryContext.depth == 0
+        // The wait joins the process-wide wait-for graph under the hub lock, in the same
+        // critical section that makes the delivery visible to the drainer, so the drainer
+        // cannot release this edge before it is recorded (ADR-0172). A refused wait does
+        // not block: the drainer delivers this snapshot in order.
+        let shouldWait =
+            wantsWait
+            && ThreadWaitGraph.shared.beginWait(
+                caller: caller,
+                owner: drainerThread,
+                resource: ObjectIdentifier(delivery)
+            )
         return (delivery, false, shouldWait)
     }
 
@@ -269,6 +306,7 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             drainDeliveries()
         } else if plan.shouldWait {
             plan.delivery.completed.wait()
+            ThreadWaitGraph.shared.endWait(caller: ThreadWaitGraph.currentThread)
         }
     }
 
@@ -300,12 +338,10 @@ public final class NotificationHub: NotificationHubProtocol, @unchecked Sendable
             }
             delivery.afterDelivery()
             NotificationDeliveryContext.depth -= 1
+            // Remove the waits on this delivery before its waiter wakes (ADR-0172).
+            ThreadWaitGraph.shared.release(resource: ObjectIdentifier(delivery))
             delivery.completed.signal()
         }
-    }
-
-    private static var currentThreadID: UInt64 {
-        UInt64(pthread_mach_thread_np(pthread_self()))
     }
 
     private func attachPendingSubscriber<S>(_ subscriber: S)

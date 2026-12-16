@@ -16,7 +16,7 @@ from typing import Any
 from reactivex import Observable
 from reactivex import operators as ops
 
-from vmx.messages._sender import canonical_sender
+from vmx.messages._sender import canonical_sender, sender_messages
 from vmx.messages.property_changed import PropertyChangedMessage
 
 
@@ -45,7 +45,8 @@ def property_value_changed_messages_for(
     Returns
     -------
     Observable[Any]
-        Cold observable; each subscription attaches a new filter to ``hub.messages``.
+        Cold observable; each subscription filters the sender's messages from the hub's
+        sender-keyed route (spec/03 §3.7), or from ``hub.messages`` when the hub has none.
     """
 
     identity = canonical_sender(source)
@@ -57,7 +58,7 @@ def property_value_changed_messages_for(
             and msg.property_name == property_name
         )
 
-    result: Observable[Any] = hub.messages.pipe(
+    result: Observable[Any] = sender_messages(hub, source).pipe(
         ops.filter(_is_matching),
         ops.map(lambda _: getattr(source, property_name)),
     )

@@ -1,3 +1,5 @@
+import Combine
+import Foundation
 //
 // VMX-002 regression — background construct/destruct vs dispose lifecycle race.
 //
@@ -20,8 +22,7 @@
 // fixed code satisfies deterministically regardless of timing.
 //
 import XCTest
-import Combine
-import Foundation
+
 @testable import VMx
 
 final class LifecycleRaceTests: XCTestCase {
@@ -81,9 +82,9 @@ final class LifecycleRaceTests: XCTestCase {
         let firstHub = MessageHub()
         let secondHub = MessageHub()
         let first = try ComponentVM.builder().name("first")
-            .services(hub: firstHub, dispatcher: NullDispatcher.INSTANCE).build()
+            .services(hub: firstHub, dispatcher: NullDispatcher.shared).build()
         let second = try ComponentVM.builder().name("second")
-            .services(hub: secondHub, dispatcher: NullDispatcher.INSTANCE).build()
+            .services(hub: secondHub, dispatcher: NullDispatcher.shared).build()
         let rendezvous = DispatchGroup()
         rendezvous.enter()
         rendezvous.enter()
@@ -126,14 +127,14 @@ final class LifecycleRaceTests: XCTestCase {
     /// LIFE-015 — opposing admitted construct hooks that each dispose the other
     /// VM (a foreign hook wait in both directions) complete without deadlock, and
     /// each VM's terminal cleanup runs exactly once.
-    func testOpposingActiveLifecycleHooksCrossDisposeWithoutDeadlock() throws {
+    func testLife015OpposingActiveLifecycleHooksCrossDisposeWithoutDeadlock() throws {
         let rendezvous = DispatchGroup()
         rendezvous.enter()
         rendezvous.enter()
         var first: ComponentVM!
         var second: ComponentVM!
         first = try ComponentVM.builder().name("first")
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
             .onConstruct {
                 rendezvous.leave()
                 rendezvous.wait()
@@ -141,7 +142,7 @@ final class LifecycleRaceTests: XCTestCase {
             }
             .build()
         second = try ComponentVM.builder().name("second")
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: NullDispatcher.shared)
             .onConstruct {
                 rendezvous.leave()
                 rendezvous.wait()
@@ -151,19 +152,31 @@ final class LifecycleRaceTests: XCTestCase {
         let cleanupLock = NSLock()
         var firstCleanups = 0
         var secondCleanups = 0
-        first.own { cleanupLock.lock(); firstCleanups += 1; cleanupLock.unlock() }
-        second.own { cleanupLock.lock(); secondCleanups += 1; cleanupLock.unlock() }
+        first.own {
+            cleanupLock.lock()
+            firstCleanups += 1
+            cleanupLock.unlock()
+        }
+        second.own {
+            cleanupLock.lock()
+            secondCleanups += 1
+            cleanupLock.unlock()
+        }
         let firstDone = DispatchSemaphore(value: 0)
         let secondDone = DispatchSemaphore(value: 0)
 
         let constructLock = NSLock()
         var constructErrors: [Error] = []
         DispatchQueue.global().async {
-            do { try first.construct() } catch { constructLock.withLock { constructErrors.append(error) } }
+            do { try first.construct() } catch {
+                constructLock.withLock { constructErrors.append(error) }
+            }
             firstDone.signal()
         }
         DispatchQueue.global().async {
-            do { try second.construct() } catch { constructLock.withLock { constructErrors.append(error) } }
+            do { try second.construct() } catch {
+                constructLock.withLock { constructErrors.append(error) }
+            }
             secondDone.signal()
         }
 
@@ -187,7 +200,7 @@ final class LifecycleRaceTests: XCTestCase {
         var constructCalls = 0
         let vm = try ComponentVM.builder()
             .name("vm")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: NullDispatcher.shared)
             .onConstruct { constructCalls += 1 }
             .build()
         var statuses: [ConstructionStatus] = []
@@ -221,8 +234,9 @@ final class LifecycleRaceTests: XCTestCase {
         XCTAssertEqual(statusAfterDisposeReturn, .disposed)
         XCTAssertEqual(cleanupAfterDisposeReturn, 1)
         XCTAssertTrue(completionAfterDisposeReturn)
-        XCTAssertEqual(constructCalls, 0,
-                       "a hook must not start after transient publication disposed the VM")
+        XCTAssertEqual(
+            constructCalls, 0,
+            "a hook must not start after transient publication disposed the VM")
         XCTAssertEqual(statuses, [.constructing, .disposed])
         XCTAssertEqual(
             propertyChanges,
@@ -239,7 +253,7 @@ final class LifecycleRaceTests: XCTestCase {
         let hub = MessageHub()
         let vm = try ComponentVM.builder()
             .name("vm")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: NullDispatcher.shared)
             .build()
         var reentrantError: Error?
         let cancel = hub.messages
@@ -255,14 +269,15 @@ final class LifecycleRaceTests: XCTestCase {
 
         try vm.construct()
 
-        XCTAssertTrue(reentrantError is StatusTransitionError,
-                      "LIFE-008 applies until terminal publication has completed")
+        XCTAssertTrue(
+            reentrantError is StatusTransitionError,
+            "LIFE-008 applies until terminal publication has completed")
         cancel.cancel()
     }
 
     /// LIFE-015 — disposal waits for an admitted lifecycle hook and suppresses
     /// post-hook work after terminal supersession.
-    func testDisposeDuringReconstructDestructHookSkipsConstructPhase() throws {
+    func testLife015DisposeDuringReconstructDestructHookSkipsConstructPhase() throws {
         let hub = MessageHub()
         let destructEntered = DispatchSemaphore(value: 0)
         let releaseDestruct = DispatchSemaphore(value: 0)
@@ -276,7 +291,7 @@ final class LifecycleRaceTests: XCTestCase {
         var cleanupOverlappedHook = false
         let vm = try ComponentVM.builder()
             .name("vm")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: NullDispatcher.shared)
             .onConstruct {
                 counterLock.lock()
                 constructCalls += 1
@@ -302,16 +317,29 @@ final class LifecycleRaceTests: XCTestCase {
         try vm.construct()
 
         DispatchQueue.global().async {
-            do { try vm.reconstruct() } catch { reconstructLock.withLock { reconstructErrors.append(error) } }
+            do { try vm.reconstruct() } catch {
+                reconstructLock.withLock { reconstructErrors.append(error) }
+            }
             reconstructDone.signal()
         }
         XCTAssertEqual(destructEntered.wait(timeout: .now() + hangGuard), .success)
         let disposeDone = DispatchSemaphore(value: 0)
         let secondDisposeDone = DispatchSemaphore(value: 0)
+        // The first dispose() publishes Disposed, then waits for the hook's lease.
+        // The second starts only after that, so the first one always owns the
+        // disposal and the second returns at once (dispose() is idempotent).
+        let disposedPublished = DispatchSemaphore(value: 0)
+        let disposedProbe = hub.messages
+            .compactMap { $0 as? ConstructionStatusChangedMessage }
+            .filter { $0.sender === vm && $0.status == .disposed }
+            .sink { _ in disposedPublished.signal() }
         DispatchQueue.global().async {
             vm.dispose()
             disposeDone.signal()
         }
+        XCTAssertEqual(
+            disposedPublished.wait(timeout: .now() + hangGuard), .success,
+            "the first dispose publishes Disposed before it waits for the hook")
         DispatchQueue.global().async {
             vm.dispose()
             secondDisposeDone.signal()
@@ -324,8 +352,9 @@ final class LifecycleRaceTests: XCTestCase {
         counterLock.lock()
         let cleanupsWhileHookHeld = cleanupCalls
         counterLock.unlock()
-        XCTAssertEqual(cleanupsWhileHookHeld, 0,
-                       "terminal cleanup must not overlap the admitted hook")
+        XCTAssertEqual(
+            cleanupsWhileHookHeld, 0,
+            "terminal cleanup must not overlap the admitted hook")
         releaseDestruct.signal()
         XCTAssertEqual(disposeDone.wait(timeout: .now() + hangGuard), .success)
         XCTAssertEqual(secondDisposeDone.wait(timeout: .now() + hangGuard), .success)
@@ -340,12 +369,15 @@ final class LifecycleRaceTests: XCTestCase {
         let cleanups = cleanupCalls
         let overlapped = cleanupOverlappedHook
         counterLock.unlock()
-        XCTAssertEqual(calls, 1,
-                       "a disposed reconstruct must not enter its second construct phase")
-        XCTAssertEqual(cleanups, 1,
-                       "cleanup completes exactly once after the hook releases its lease")
+        XCTAssertEqual(
+            calls, 1,
+            "a disposed reconstruct must not enter its second construct phase")
+        XCTAssertEqual(
+            cleanups, 1,
+            "cleanup completes exactly once after the hook releases its lease")
         XCTAssertFalse(overlapped, "terminal cleanup must not overlap the admitted hook")
         XCTAssertEqual(vm.status, .disposed)
+        disposedProbe.cancel()
     }
 
     /// A `dispose()` that lands while a background `construct()` is in flight
@@ -368,8 +400,8 @@ final class LifecycleRaceTests: XCTestCase {
             .filter { $0.sender === vm }
             .sink { statuses.append($0.status) }
 
-        try vm.construct()   // emits .constructing; background completion parked
-        vm.dispose()     // terminal before the parked work runs
+        try vm.construct()  // emits .constructing; background completion parked
+        vm.dispose()  // terminal before the parked work runs
         dispatcher.flush()  // background closure must now no-op (abort)
 
         XCTAssertEqual(vm.status, .disposed)
@@ -404,8 +436,8 @@ final class LifecycleRaceTests: XCTestCase {
             .filter { $0.sender === vm }
             .sink { statuses.append($0.status) }
 
-        try vm.destruct()    // emits .destructing; background completion parked
-        vm.dispose()     // terminal before the parked work runs
+        try vm.destruct()  // emits .destructing; background completion parked
+        vm.dispose()  // terminal before the parked work runs
         dispatcher.flush()
 
         XCTAssertEqual(vm.status, .disposed)
@@ -435,7 +467,7 @@ final class LifecycleRaceTests: XCTestCase {
             .background(true)
             .build()
 
-        try vm.construct()            // emits .constructing; completion parked
+        try vm.construct()  // emits .constructing; completion parked
         XCTAssertEqual(vm.status, .constructing)
 
         // Second invocation while in flight MUST raise (spec/12 LIFE-008).
@@ -460,7 +492,7 @@ final class LifecycleRaceTests: XCTestCase {
         vm = ComponentVM(
             name: "life008-destruct",
             hub: MessageHub(),
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onDestruct: {
                 do {
                     try vm.destruct()
@@ -545,7 +577,7 @@ final class LifecycleRaceTests: XCTestCase {
                 disposeDone.signal()
             }
             disposeGate.signal()  // release the dispose thread
-            gate.signal()         // release the background construct completion
+            gate.signal()  // release the background construct completion
             disposeDone.wait()
             dispatcher.waitForCompletion()
             cancel.cancel()

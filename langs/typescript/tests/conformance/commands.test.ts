@@ -2,12 +2,13 @@ import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { config, map, Subject, type Observable } from "rxjs";
+import { map, Subject, type Observable } from "rxjs";
 import {
   AsyncRelayCommand,
   RelayCommand,
   RelayCommandOf,
 } from "../../src/index.js";
+import { withUnhandledErrors } from "../support/helpers.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -69,6 +70,22 @@ describe("CMD-003", () => {
     expect(parameterized.canExecute(1)).toBe(false);
     parameterized.execute(1);
     expect(calls).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CMD-024
+// ---------------------------------------------------------------------------
+
+describe("CMD-024", () => {
+  it("a raising predicate makes canExecute return false", () => {
+    const cmd = RelayCommand.builder()
+      .predicate(() => {
+        throw new Error("boom");
+      })
+      .build();
+    expect(() => cmd.canExecute()).not.toThrow();
+    expect(cmd.canExecute()).toBe(false);
   });
 });
 
@@ -220,11 +237,15 @@ describe("CMD-016", () => {
   });
 
   it("a raise from the final disposal notification publishes nothing more", () => {
-    // RelayCommand and RelayCommandOf set the disposed flag, publish one final
-    // notification, then complete the subject. A raise from that notification
-    // reaches the open subject, so only the disposed check drops it (#1341).
-    // AsyncRelayCommand publishes no final notification.
-    const commands = [RelayCommand.builder().build(), RelayCommandOf.builder<number>().build()];
+    // RelayCommand, RelayCommandOf and AsyncRelayCommand set the disposed flag,
+    // publish one final notification, then complete the subject. A raise from
+    // that notification reaches the open subject, so only the disposed check
+    // drops it (#1341, CMD-025).
+    const commands = [
+      RelayCommand.builder().build(),
+      RelayCommandOf.builder<number>().build(),
+      AsyncRelayCommand.builder().build(),
+    ];
     for (const command of commands) {
       let fired = 0;
       command.canExecuteChanged.subscribe(() => {
@@ -756,20 +777,6 @@ describe("CMD-020", () => {
 // CMD-021 — ADR-0191
 // ---------------------------------------------------------------------------
 
-/** Runs `act` with rxjs unhandled-error reports recorded, then drains them. */
-async function withUnhandledErrors(act: () => void): Promise<unknown[]> {
-  const unhandled: unknown[] = [];
-  const previous = config.onUnhandledError;
-  config.onUnhandledError = (error) => unhandled.push(error);
-  try {
-    act();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  } finally {
-    config.onUnhandledError = previous;
-  }
-  return unhandled;
-}
-
 interface RaisableCommand {
   readonly canExecuteChanged: Observable<void>;
   raiseCanExecuteChanged(): void;
@@ -813,13 +820,253 @@ describe("CMD-021", () => {
         expect(a).toBe(3);
         expect(b).toBe(3);
 
-        // A sync relay's dispose sends a final notification, so A may fail
-        // once more inside this window.
-        cmd.dispose();
+        // Command disposal is call-fed in C# and Python (spec/03 §3.6, ADR-0278);
+        // TypeScript returns normally. A sync command's final notification
+        // reaches A, which fails once more. The async command sends none until #1849.
+        expect(() => cmd.dispose()).not.toThrow();
+        if (name !== "AsyncRelayCommand") {
+          expect(a).toBe(4);
+          expect(b).toBe(4);
+        }
       });
 
       // rxjs reports each of A's failures once.
       expect(unhandled).toHaveLength(a);
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// CMD-022
+// ---------------------------------------------------------------------------
+
+describe("CMD-022", () => {
+  it("an externally cancelled async execution stays in flight until its body ends", async () => {
+    const external = new AbortController();
+    let runs = 0;
+    let started!: () => void;
+    const startedSeen = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const command = AsyncRelayCommand.builder()
+      .task(async (signal) => {
+        runs += 1;
+        started();
+        await new Promise<void>((_, reject) => {
+          signal.addEventListener("abort", () => {
+            void released.then(() => reject(new Error("cancelled after release")));
+          });
+        });
+      })
+      .build();
+    const flags: boolean[] = [];
+    command.canExecuteChanged.subscribe(() => flags.push(command.isExecuting));
+    const run = command.executeAsync(external.signal);
+    await startedSeen;
+
+    external.abort(new Error("stop"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(command.isExecuting).toBe(true);
+    expect(command.canExecute()).toBe(false);
+    await command.executeAsync();
+    expect(runs).toBe(1);
+
+    release();
+    await expect(run).rejects.toThrow("cancelled after release");
+    expect(command.isExecuting).toBe(false);
+    expect(command.canExecute()).toBe(true);
+    expect(flags).toEqual([true, false]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CMD-023
+// ---------------------------------------------------------------------------
+
+describe("CMD-023", () => {
+  it("a failing start observer does not cancel the run", async () => {
+    let calls = 0;
+    const cmd = AsyncRelayCommand.builder()
+      .task(() => {
+        calls += 1;
+        return Promise.resolve();
+      })
+      .build();
+    let failing = true;
+    const notified: boolean[] = [];
+    cmd.canExecuteChanged.subscribe(() => {
+      if (failing) {
+        failing = false;
+        throw new Error("start observer failed");
+      }
+    });
+    cmd.canExecuteChanged.subscribe(() => notified.push(cmd.isExecuting));
+
+    const unhandled = await withUnhandledErrors(async () => {
+      await cmd.executeAsync();
+    });
+
+    expect(calls).toBe(1);
+    expect(cmd.isExecuting).toBe(false);
+    expect(notified).toEqual([true, false]);
+    expect(unhandled).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CMD-025
+// ---------------------------------------------------------------------------
+
+describe("CMD-025", () => {
+  it("disposing an idle concrete command notifies CanExecuteChanged once, reading it inert", () => {
+    const relay = RelayCommand.builder().build();
+    const parameterized = RelayCommandOf.builder<number>().build();
+    const asyncCommand = AsyncRelayCommand.builder().build();
+    const seen: string[] = [];
+    relay.canExecuteChanged.subscribe(() => seen.push(`relay:${relay.canExecute()}`));
+    parameterized.canExecuteChanged.subscribe(() => seen.push(`of:${parameterized.canExecute(0)}`));
+    asyncCommand.canExecuteChanged.subscribe(() => seen.push(`async:${asyncCommand.canExecute()}`));
+
+    for (const command of [relay, parameterized, asyncCommand]) {
+      command.dispose();
+      command.dispose();
+    }
+
+    expect(seen).toEqual(["relay:false", "of:false", "async:false"]);
+  });
+
+  it("disposing an in-flight async command notifies once after its start and not when the cancelled run ends", async () => {
+    let started!: () => void;
+    const startedSeen = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const command = AsyncRelayCommand.builder()
+      .task(async (signal) => {
+        started();
+        await new Promise<void>((_, reject) => {
+          signal.addEventListener("abort", () => reject(new DOMException("cancelled", "AbortError")));
+        });
+      })
+      .build();
+    const seen: boolean[] = [];
+    command.canExecuteChanged.subscribe(() => seen.push(command.canExecute()));
+    const run = command.executeAsync();
+    await startedSeen;
+
+    command.dispose();
+    command.dispose();
+    // Start notification, then the one disposal notification, before the run ends.
+    expect(seen).toEqual([false, false]);
+
+    await run;
+    expect(seen).toEqual([false, false]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CMD-027
+// ---------------------------------------------------------------------------
+
+describe("CMD-027", () => {
+  it("a reason function gates CanExecute and reports the reason", () => {
+    let reason: string | null = "busy";
+    const task = vi.fn();
+    const cmd = RelayCommand.builder()
+      .task(task)
+      .blockedReason(() => reason)
+      .build();
+    const notified = vi.fn();
+    cmd.canExecuteChanged.subscribe(notified);
+
+    expect(cmd.canExecute()).toBe(false);
+    expect(cmd.blockedReason()).toBe("busy");
+    cmd.execute();
+    expect(task).not.toHaveBeenCalled();
+
+    reason = null;
+    cmd.raiseCanExecuteChanged();
+    expect(notified).toHaveBeenCalledTimes(1);
+    expect(cmd.canExecute()).toBe(true);
+    expect(cmd.blockedReason()).toBeNull();
+  });
+
+  it("a false predicate blocks CanExecute, and a null reason reports nothing", () => {
+    const cmd = RelayCommand.builder()
+      .predicate(() => false)
+      .blockedReason(() => null)
+      .build();
+    expect(cmd.canExecute()).toBe(false);
+    expect(cmd.blockedReason()).toBeNull();
+  });
+
+  it("the parameterized form passes the parameter to the reason function", () => {
+    const seen: number[] = [];
+    const cmd = RelayCommandOf.builder<number>()
+      .blockedReason((n) => {
+        seen.push(n);
+        return n > 5 ? "too large" : null;
+      })
+      .build();
+    expect(cmd.canExecute(3)).toBe(true);
+    expect(cmd.canExecute(9)).toBe(false);
+    expect(cmd.blockedReason(9)).toBe("too large");
+    expect(seen).toEqual([3, 9, 9]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CMD-028
+// ---------------------------------------------------------------------------
+
+describe("CMD-028", () => {
+  it("a disposed command reports no reason and does not call the function", () => {
+    const reason = vi.fn(() => "busy");
+    const cmd = RelayCommand.builder().blockedReason(reason).build();
+
+    cmd.dispose();
+
+    expect(cmd.blockedReason()).toBeNull();
+    expect(cmd.canExecute()).toBe(false);
+    expect(reason).not.toHaveBeenCalled();
+  });
+
+  it("an in-flight async command reports no reason, although its reason function returns text", async () => {
+    // Null until the body starts, because a non-null reason at admission refuses the run.
+    // The body sets the flag once it waits for the release, and the function reads it.
+    let waiting = false;
+    const reasonOf = (): string | null => (waiting ? "busy" : null);
+    let started!: () => void;
+    const startedSeen = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const cmd = AsyncRelayCommand.builder()
+      .task(async () => {
+        started();
+        waiting = true;
+        await released;
+      })
+      .blockedReason(reasonOf)
+      .build();
+    const run = cmd.executeAsync();
+    await startedSeen;
+
+    expect(reasonOf(), "the reason function itself reports text").toBe("busy");
+    expect(cmd.isExecuting).toBe(true);
+    expect(cmd.blockedReason(), "an in-flight command reports no reason").toBeNull();
+
+    release();
+    await run;
+    expect(cmd.isExecuting).toBe(false);
+    expect(cmd.blockedReason(), "a completed command reports its reason again").toBe("busy");
+  });
 });

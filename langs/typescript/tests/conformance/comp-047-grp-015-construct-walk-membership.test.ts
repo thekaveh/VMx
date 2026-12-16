@@ -17,33 +17,7 @@ import {
   MessageHub,
   RxDispatcher,
 } from "../../src/index.js";
-
-class DeferredScheduler {
-  #work: Array<() => void> = [];
-
-  schedule(work: () => void): { unsubscribe(): void } {
-    this.#work.push(work);
-    return { unsubscribe() {} };
-  }
-
-  runAll(): void {
-    while (this.#work.length > 0) {
-      const batch = this.#work;
-      this.#work = [];
-      for (const work of batch) work();
-    }
-  }
-
-  /** Runs the oldest queued work only. */
-  runFirst(): void {
-    this.#work.shift()?.();
-  }
-
-  /** Runs the newest queued work only. */
-  runLast(): void {
-    this.#work.pop()?.();
-  }
-}
+import { DeferredScheduler } from "../support/helpers.js";
 
 interface Container {
   readonly status: S;

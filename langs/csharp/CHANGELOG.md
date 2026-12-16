@@ -14,7 +14,76 @@ All notable changes to the C# flavor are documented here. The format is based on
 
 ## [3.30.0] — unreleased source version
 
+First NuGet release of `VMx`. No earlier version reached NuGet: the
+`csharp-v1.0.0` to `csharp-v2.6.0` tags were never published, and the other
+versions were source-only. This package therefore also contains the changes in
+the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
+
 ### Added
+
+- `ExpandableState.SetExpanded(bool expanded)` sets the expansion from a Boolean: true has the effect of `Expand()` and false of `Collapse()` (spec/05 §8, ADR-0339, EXP-010). A call with the current value emits nothing on `IsExpandedChanged` and re-evaluates no command, and a call after `Dispose()` does nothing. `IsExpanded` stays read-only.
+
+- The writable modeled `ComponentVM<M>` takes an optional model equality: `ComponentVMOptions<M>.ModelEquals`, the `ComponentVMBuilder<M>.ModelEquals(...)` step and a protected constructor overload (spec/05 §3.4, ADR-0338, CVM-017). It is called as `equals(current, candidate)` before each assignment; true makes the assignment silent, and a throwing equality reaches the caller with the model unchanged. Without it the default `EqualityComparer<M>.Default` applies. Construction, `RepublishModel` and the read-only variants do not call it.
+
+- `HierarchicalVM<TModel, TVM>` gains `IsChildrenMaterialized` and `MaterializedSubtree()` (spec/18 §4.1, ADR-0337, HIER-050, HIER-051). `IsChildrenMaterialized` is true when the node holds a child cache: false before the first `Children` read, after `InvalidateChildren()`, and after a rejected hydration. `MaterializedSubtree()` returns, as a new list, the node followed by its materialized descendants in pre-order; the list is a snapshot that a later structural change does not alter. Neither member calls a children factory, constructs a node or publishes a message, and a disposed node answers both. `MaterializedSubtree()` was a private helper that returned a lazy enumerator; it is now public and returns a list. A subclass member with either name hides the base member.
+
+- `AsyncResourceVM<T>` gains a constructor overload with an `initialValue` seed (spec/23 §3, ARES-018, ARES-019, #2178). A seeded VM starts in `Ready` with the seed as its accepted value. Construction calls no loader and publishes no notification; load is disabled, reload is enabled and cancel is disabled. The seed is an ordinary accepted value for retention and cleanup: with `cleanupValue`, it is cleaned exactly once when a reload discards it, when a newer success replaces it, when `Reset()` releases it, or at disposal. If construction throws, the seed is not cleaned. The existing constructors are unchanged.
+
+- `ObserveProperty(vm => vm.Property, equalityComparer)` returns a typed value stream of one component view-model property (spec/05 §2.4, ADR-0335, CVM-014 to CVM-016, #2176). Each subscription emits the current value during the subscribe call and each later changed value, skips values equal to the previous one under the optional comparer, and completes when the view-model is disposed. The stream reads the VM-local `PropertyChanged` event, not the message hub.
+
+- `FormVM<TM>` gains `IsApproving` and `TryApproveAsync()` (spec/20 §2, §5.3, ADR-0334, #365). `IsApproving` is read-only: true from the admission of an approval until it settles, and false after disposal. It has no change notification of its own, since `ApproveCommand.CanExecuteChanged` already fires at admission and at settlement. `TryApproveAsync()` runs the same approval as `ApproveAsync()` and returns true only when this call's persister completed and its commit was applied; it returns false when the call is refused, released before its persister starts, when disposal suppresses the commit, or when a reset that committed in flight supersedes the commit. `FORM-051` and `FORM-052` conformance tests cover them.
+
+- `FilteredCompositeVM<VM>` gains `MoveToFirstVisible()`, `MoveToLastVisible()` and a settable `Wrap` property, default `false` (spec/06 §9, ADR-0333, #620). The two moves select the first and last item of `Visible`, and all four moves assign through `SetCurrent`, so `Changed` fires once per effective change. With `Wrap` on, next on the last visible item selects the first and previous on the first selects the last; without it both clamp, as before. Next and previous select the first visible item when no item is current, with or without `Wrap`, and every move sets `Current` to null on an empty projection. Setting `Wrap` never fires `Changed`. `COMP-062` to `COMP-065` conformance tests cover them.
+
+- `FormVM<TM>.Reset(initial)` replaces `Model` and `Snapshot` together, so a form whose target changes starts pristine (`IsDirty` is false) without persisting or being rebuilt. It revalidates and commits in one step, and publishes `ErrorsChanged` on a change, one `CanExecuteChanged` when validity or strict dirtiness changed, and one model `PropertyChangedMessage`, with no `FormRevertedMessage` (spec/20 §5.6, ADR-0332, #617). A reset that commits while an approval is in flight supersedes that approval's post-persist commit, so a late save cannot put the old record back; the approval still reports `OnApproved` for the record it saved. `FORM-047` to `FORM-050` conformance tests cover it.
+
+- `DecoratorCommand`, `ConfirmationDecoratorCommand` and `CompositeCommand` implement `IReasonedCommand`, so `BlockedReason(parameter)` reports the blocked reason of their inner commands (spec/04 §8.1 to §8.3, ADR-0331, #2552). A decorator returns its inner command's reason, and a composite returns the first non-null child reason in child order while every child is blocked. Each returns null when disposed, and forwards the parameter as `CanExecute` does. `CMDD-021` and `CMDD-022` conformance tests cover them.
+
+- `BlockedReason(() => ...)` on `RelayCommandBuilder`, `RelayCommandBuilder<T>` and `AsyncRelayCommandBuilder` adds a reason function beside the predicate. A non-null reason makes `CanExecute` false, and `BlockedReason()` returns it; the parameterized `BlockedReason(parameter)` passes the parameter to the function. `BlockedReason()` returns null while the command is disposed or in flight, and a reason function that throws blocks the command without a reason. `IReasonedCommand` and `IReasonedCommand<T>` declare the query, which `RelayCommand`, `RelayCommand<T>` and `AsyncRelayCommand` implement (spec/04 §5.1, ADR-0330, #616). `CMD-027` and `CMD-028` conformance tests cover them.
+
+- `WithParameter(source)`, a `RelayCommand<T>` extension, turns a parameterized command and a parameter source into a relay command that every wrapper accepts. The source is read at each call, and disposing the result leaves the parameterized command (spec/04 §9.5, ADR-0329, #1842). `CMD-026` conformance test covers it.
+
+- `SelectionSet<TKey>` holds a keyed multi-selection in selection order, beside `Current` (spec/21 §11, ADR-0324, #1643). `Add`, `Remove` and `Toggle` report whether the set changed or the key's new state, `AddRange` selects each key, `Replace` makes the keys the whole selection, and `Retain(keep)` and `Clear()` deselect. `Changed` is a hot stream that emits the new `Items` once per operation that changes the set, never when nothing changed, and delivers a change made during delivery in order to every subscriber. `Dispose()` empties the set without emitting and completes `Changed`. `COL-095` to `COL-097` conformance tests cover them.
+
+- `MessagesFrom(this IMessageHub hub, object sender)` returns the messages of one sender through a sender-keyed route that `MessageHub` provides (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `WhenPropertyChanged`, `PropertyValueChangedMessagesFor` and `SubscribeValue` subscribe through the route, so a `Send` no longer runs one filter per sender-scoped subscription. A custom `IMessageHub` keeps the filter over `Messages`. The messages and their order do not change.
+
+- `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves Items, CurrentToken and HasMore unchanged, and publishes nothing (spec 21 §6.2, #1894).
+
+- `ModalVM<T>` implements `IDismissalNotifyingModalVM<T>`, whose `Dismissed` stream emits the result once inside `Dismiss`, after `Result` and `IsDismissed` are set, then completes. A subscriber that joins after the dismissal receives the stored result at once. The interface is an extension, so existing `IModalVM<T>` implementers stay source-compatible. `DIA-014` and `DIA-015` conformance tests cover it (spec/19 §3, ADR-0319, #1638).
+
+- `new MessageHub(bool developmentDiagnostics)` sets the development drain bound per hub, in any build: `true` applies it and `false` applies none. `new MessageHub()` keeps the default, which applies it in a Debug build and not in a Release build (spec/03 §3.3, ADR-0317, #2502). A hub with the bound off delivers a finite batch of any length. `HUB-015` conformance test covers it.
+
+- `ReadOnlyObservableList<T>` has a public constructor, `new ReadOnlyObservableList<T>(list)`, that wraps an `ObservableList<T>` a consumer owns in a read-only facade (spec/21 §3.7, ADR-0313, #1861). The facade reads through to the list and stays attached to it, so create one facade per list. `COL-093` conformance test covers it.
+
+- `ChangeSet<TKey>` collects keyed added, changed and removed marks that coalesce until the host takes them (spec/21 §10, ADR-0309, #1658). `MarkAdded`, `MarkChanged` and `MarkRemoved` combine per key by the §10.1 table. `Take()` returns a `ChangeSetDiff<TKey>` with `Added`, `Changed` and `Removed` lists in the set's order, and empties the set, so a mark made after it belongs to the next take. `Pending` emits when a mark makes an empty set non-empty. `Dispose()` clears the set and completes `Pending`. Every member is safe from any thread. `COL-088` to `COL-092` conformance tests cover them, and a unit test covers four threads marking 1,000 distinct keys each.
+
+- `PagedComposition<TVM>` has four page commands, `MoveToFirstPageCommand`, `MoveToPreviousPageCommand`, `MoveToNextPageCommand` and `MoveToLastPageCommand`, each a `RelayCommand` (spec/21 §5.1, ADR-0308, #1628). Each runs its move method when its predicate holds: first and previous when `CurrentPageIndex > 0`, next and last when `CurrentPageIndex < PageCount - 1`. The pager builds a command on first read and disposes it in `Dispose()`, after which the command is inert. `PagedComposition<TVM>.Refresh()` re-reads an unobserved source and clamps `CurrentPageIndex`, publishing `PageCount`, `CurrentPageIndex` when the clamp moved it, and `Items`; after disposal it changes nothing. `COL-086` and `COL-087` conformance tests cover them.
+
+- `FilteredCompositeVM<VM>.Refresh()` reruns the current predicate over the source and reconciles `Current` by the cursor policy, as a predicate change does (spec/06 §9, ADR-0307, #1631). It is for a predicate that reads state outside the source. It raises one `Changed`, and a disposed view changes nothing. `ScoredFilteredCompositeVM<VM>.RefreshScores()` runs the same recompute and is unchanged. `COMP-061` conformance test covers it.
+
+- `FilteredCompositeVM<VM>` takes an optional `IComparer<VM>` that orders the visible items (ADR-0306, #2564). It is a new last parameter of the public constructor, set through `SetComparer(IComparer<VM>?)`, and read through a protected `Comparer` property. Equal items keep source order. A `ScoredFilteredCompositeVM<VM>` orders by descending score, then the comparer, then source order. Setting or clearing the comparer recomputes the projection and raises one `Reset` and one `Changed`, and changes nothing after `Dispose`. `COMP-059` and `COMP-060` conformance tests cover the ordering, the rollback of a throwing comparer, and the scored tie-break.
+
+- `FilteredCompositeVM<VM>` is an observed paging source (ADR-0305, #1629). The view enumerates as its `Visible` sequence, implements `IReadOnlyCollection<VM>` and `INotifyCollectionChanged`, and raises one `Reset` after each projection recompute, after `Current` is reconciled and before `Changed`. A change of `Current` alone raises none, and nothing is raised after `Dispose`. `PagedComposition<TVM>` accepts the view as its source with no change to the pager. `COL-084` and `COL-085` conformance tests cover the paging rules and the `Reset` rules.
+
+- `COL-082` and `COL-083` conformance tests for the any-change stream of `ObservableList<T>` (ADR-0304, #1632). The existing `CollectionChanged` event already fires once per effective change, after the granular event and before `Count`, and once at the outermost batch exit. C# adds no member and changes no behavior.
+
+- `AsyncResourceVM<T>.RefreshAsync(CancellationToken)` and `EnsureLoadedAsync(CancellationToken)` intents (ADR-0302, `ARES-014`, `ARES-015`). `RefreshAsync` loads from `Idle` and reloads from `Loading`, `Ready` or `Error`, superseding a current operation. `EnsureLoadedAsync` loads from `Idle` and retries from `Error`, and in `Loading` or `Ready` starts nothing and completes at once without waiting. Both are admitted in one step under the resource gate, and a disposed resource is a silent no-op. Neither adds a command.
+
+- `AsyncResourceVM<T>.Reset()` intent returns a loaded, failed or loading resource to `Idle` and releases its accepted or retained value through the cleanup callback once (ADR-0303, `ARES-016`, `ARES-017`, #1622). It cancels the current operation and both async commands, makes in-flight work stale, and publishes one `State` change. It has no command. From `Idle` and after disposal it is a silent no-op, and it never calls the loader.
+
+- `ARES-001` tests assert the construction hint (ADR-0296, #1589). This flavor already behaved this way.
+
+- `CMD-024` conformance test: a raising predicate makes `CanExecute` return `false` (ADR-0293).
+
+- `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
+
+- `FormVMBuilder<TM>.BuildWithSnapshotter()`, trim-safe (#1713). The `net8.0`
+  build declares `IsAotCompatible`; both `FormVM<TM>` constructors and `Build()`
+  carry `RequiresUnreferencedCode` and `RequiresDynamicCode`.
+
+- `CMDD-020` conformance test: a `CompositeCommand` stops at a child whose `Execute` throws (ADR-0269).
+
+- `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 
 - `HIER-045` conformance tests (ADR-0258, #1919). An eager `HierarchicalVM`
   skips a disposed child in `Construct()` and `Reconstruct()`, and the live
@@ -33,21 +102,22 @@ All notable changes to the C# flavor are documented here. The format is based on
   (ADR-0229, #1597). A subclass that declares its own `Dispatcher` member gets
   warning CS0108. A nested subclass whose base initializer names an enclosing
   `Dispatcher` identifier now binds to the inherited property, so it must
-  qualify that identifier with its enclosing type.
+  qualify that identifier with its enclosing type. In any subclass, an unqualified
+  `Dispatcher` type name (for example Avalonia `Dispatcher.UIThread` or WPF
+  `Dispatcher.CurrentDispatcher`) now binds to this property. Write the
+  namespace-qualified type, or add a `using` alias (#2295).
 
 - `ARES-013` conformance tests (ADR-0228, #671). A discard-mode retry
   cancelled from a value-less `Error` restores that `Error`.
 
-- `DelayedTask`: a disposable helper that holds at most one delayed
-
-- Added: `AGG-008` conformance tests (ADR-0224, ADR-0226, #1324). A refused
+- `AGG-008` conformance tests (ADR-0224, ADR-0226, #1324). A refused
   `Construct()` or `Reconstruct()` disposes the fresh candidate and keeps the
   owned candidate's status and parent. C# already behaved this way.
 
-- Added: `DelayedTask`: a disposable helper that holds at most one delayed
-  action on an injected scheduler. `Schedule` replaces a pending action and
-  restarts its delay, `Cancel` stops it, `IsPending` reports it, and disposal
-  cancels it (ADR-0219, spec/11 §6.3, `DLY-001`..`DLY-005`, #670).
+- `DelayedTask`: a disposable helper that holds at most one delayed action on
+  an injected scheduler. `Schedule` replaces a pending action and restarts its
+  delay, `Cancel` stops it, `IsPending` reports it, and disposal cancels it
+  (ADR-0219, spec/11 §6.3, `DLY-001`..`DLY-005`, #670).
 
 - `COMP-053` conformance tests (ADR-0218, #1312). The selector receives
   the live membership. This flavor already behaved this way.
@@ -169,7 +239,55 @@ All notable changes to the C# flavor are documented here. The format is based on
   now hides the new one and gets warning CS0108, which fails a build that
   treats warnings as errors (`FWD-005`, ADR-0151, spec 3.30.0) (#650).
 
+- `DerivedProperty.FromSources`, the N-source factory name that Python, TypeScript, Swift and Rust use (ADR-0327, #1586).
+
 ### Changed
+
+- Container membership checks use an identity index (#2503).
+
+- Internal: `NotifyPropertyChanged` no longer allocates a closure and two delegates per property change. It passes its state to the `FirstFailure.Capture` state overload through `static` lambdas. The hub message and local event keep their order, payloads and first-error rethrow (#2501).
+
+- `TokenPagedComposition` constructor gains an optional `cleanupItem` parameter after
+  `pagesEqual` (ADR-0301, #1627). Existing source calls compile unchanged; recompile
+  binary consumers.
+
+- `PackageProjectUrl` names the documentation site,
+  `https://thekaveh.github.io/VMx/`, instead of the repository, and the package
+  README links its guide pages on the site (#1870). `RepositoryUrl` is
+  unchanged.
+
+- Internal: `RelayCommand` and `RelayCommand<T>` share one internal core for the trigger, notification and disposal code, and `RelayCommand`, `RelayCommand<T>` and `ModeledCrudCommands` use one disposed-flag form. No public member changes (#1932).
+
+- `Clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` no longer raises a local `Reset`, publishes a hub `Reset` or dirties a batch (ADR-0292, #1781).
+
+- A `TokenPagedComposition` load whose page is empty no longer publishes a `Reset` collection event. It still publishes the `Items`, `CurrentToken` and `HasMore` notifications and re-signals both commands (ADR-0287, spec/21 §6.2, `COL-078`, #2310).
+
+- `COMP-057`: a disposed composite or group refuses membership changes (ADR-0285, #1800).
+
+- Structural calls send the receiver's `TreeStructureChangedMessage` before the moved child's `Parent` message, so a change made by a `Parent` subscriber is published after the call's own structure message (ADR-0284, `HIER-049`, #1908). Counts and values are unchanged.
+
+- `TokenPagedComposition` takes an optional `cleanupItem` callback. It runs once for each
+  item that a replacing refresh displaces, that a fetched page does not commit, or that the
+  pager holds at `Dispose`, after the notifications of the releasing operation. A failing
+  callback skips no later item. Without it nothing changes (ADR-0301, spec/21 §6.2,
+  `COL-079`..`COL-081`, #1627).
+
+- Document that the caller owns `TokenPagedComposition` items; the pager never disposes them (ADR-0273, `COL-077`). No behavior change.
+
+- Internal: the one-step is-current setter, the builder `Parent(...)` setters and their fields, and the unused `ToIntermediate` are removed. No public member changes (#1935).
+
+- Internal refactor with no public change: the mutation scope of
+  `ServicedObservableCollection`, the membership subscription of the
+  serviced, composite and group types, the owner-chain walk and the lazy
+  population of `CompositeVM` and `GroupVM` each have one implementation.
+  Exception messages are unchanged (#1941).
+
+- The `netstandard2.0` build no longer references `System.Collections.Immutable`.
+  `AsyncRelayCommandBuilder` keeps its triggers in an array copied per step, so
+  each `Triggers` call still returns a new builder and the public API is
+  unchanged. The package is still pinned centrally for the test projects.
+  On `netstandard2.0`, a disposed `AggregateChangeStream` now reports its full
+  type name as `ObjectDisposedException.ObjectName`, as `net8.0` already did.
 
 - Disposing a live `CompositeCommand`, `DecoratorCommand` or
   `ConfirmationDecoratorCommand` now raises the wrapper's own
@@ -266,7 +384,69 @@ All notable changes to the C# flavor are documented here. The format is based on
   from an `ApproveErrors` observer on the delivering thread also defers it.
   Before, it completed the channels during that delivery.
 
+- `CMD-023` conformance test and stream-fed start notifications (ADR-0276, #1909): a failing `CanExecuteChanged` observer on the execution-start notification no longer cancels an `AsyncRelayCommand` run, an `AsyncResourceVM` load or a `FormVM` approval.
+
+- A subscription made after disposal to a VMx-owned stream now receives
+  completion only, instead of a disposed-object error or a raise at subscribe;
+  subjects are still released (spec/01 §4, ADR-0310, `DISP-015`, #1839).
+
+- Disposing an `AsyncRelayCommand` now raises `CanExecuteChanged` once, after
+  the command is inert, so a bound control shows the disabled state (spec/04
+  §10.2, ADR-0311, `CMD-025`, #1849).
+
+- `ConfirmationDecoratorCommand.ExecuteAsync` makes its parameter optional (#1841).
+
+- A cancelled `DialogServiceModalExtensions.Present` dismisses the modal with its cancellation result (ADR-0312, #1841).
+
+- Internal: `ComponentVMBase` keeps its five test-only lifecycle probes in one lazily created holder, null until a test sets one, instead of five fields on every instance. The test-only members keep their names and behavior (#1934).
+
+### Deprecated
+
+- `DerivedProperty.FromMany`: use `FromSources` (ADR-0327, #1586).
+
+- The public parameterless constructors of `RelayCommandBuilder`, `RelayCommandBuilder<T>` and `AsyncRelayCommandBuilder`: use `RelayCommand.Builder()`, `RelayCommand<T>.Builder()` and `AsyncRelayCommand.Builder()` (ADR-0327, #1586). The next C# major removes them.
+
 ### Fixed
+
+- The lifecycle table loads through a source-generated context. Before, the
+  first `Construct()` in a trimmed or NativeAOT app threw (#1713).
+
+- A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
+
+- A null projected child fails with the null-child error.
+
+- A confirmed modeled-CRUD Update or Delete runs only on the item current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
+
+- A modeled leaf's setter prepares the hint, commits `Model` and `ModeledHint` together, then notifies. A failing hinter changes nothing, and a nested assignment supersedes the outer hint notification and callback (ADR-0282, `CVM-013`, #1879).
+
+- Batch attachment: a structural root that gains a parent hands its parked items to the new structural root, and a resent parked instance is reported once (ADR-0281, `HIER-047`, `HIER-048`, #1880).
+
+- A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877). The `WaitForGraph` members that `VMx.Notifications` calls stay internal and frozen until the next VMx major.
+
+- `ConfirmationVM` and `NotificationVM` raise their resolution changes even when the hub's `Resolve` throws, as `Dismiss` does (ADR-0278, `NOTIF-023`, #1847).
+
+- A `TreeSelection.CurrentChanged` subscriber that throws no longer stops later subscribers or detaches itself. `Select`, `Clear` and `Dispose` rethrow the first failure after every subscriber has run (#2302, ADR-0277, `HIER-046`).
+
+- A failing `IsExpandedChanged` subscriber no longer stops the expansion commands' triggers, and the verb call returns normally (#1882, spec 03 §3.6).
+
+- A structural call on a `GroupVM` or `CompositeVM` made during that container's own
+  publication is refused (ADR-0264, ADR-0266, #1915, `GRP-018`, `COMP-055`). Every
+  structural mutator (`Add`, `Insert`, indexer set, `Remove`, `RemoveAt`, `Clear`,
+  `Move`) holds the membership transaction through its publication. A subscriber
+  that calls one on the same container gets `InvalidOperationException` before the
+  change, so the hub sees the outer change first. Before, group `Remove`,
+  `RemoveAt`, `Clear` and `Move`, and composite `Move`, published with no transaction
+  open. A batch's outermost `Reset` holds the transaction too. If a transaction is
+  already open when the batch closes, the `Reset` waits for that transaction to end.
+  A structural call from another thread during these publications now fails at once.
+
+- A batch that closes while another thread ends a `CompositeVM` or `GroupVM` membership transaction delivers its `Reset` before the transaction is released (ADR-0266, #2735). The end step checks for the deferred `Reset` and releases the transaction under one lock. Before, a `Reset` that closed between the check and the release was lost until a later change.
+
+- `TokenPagedComposition`: a load or refresh whose auto-construct fails throws the
+  construct failure and destructs the items it constructed, in reverse order
+  (spec/21 §6.2, ADR-0261, #1907, `COL-075`). A failed compensation throws an
+  `AggregateException` that holds both failures. Before, the earlier items stayed
+  `Constructed` outside `Items`.
 
 - The child-transition helper refuses a walk that would wait on itself. A walk that
   lists its own view-model, or that joins a child whose walk waits back on it, throws
@@ -1046,13 +1226,32 @@ All notable changes to the C# flavor are documented here. The format is based on
   A `Dispose()` marks the form disposed and returns, and the publisher tears
   it down after its outermost scope ends.
 
+- `RelayCommand<T>` passes `null` to its delegates when `T` is a `Nullable<V>` type (ADR-0312, #1841).
+
 ## [VMx.Notifications 1.2.0] — unreleased source version
+
+First NuGet release of `VMx.Notifications`. No earlier version of this package
+was published. Its earlier changes are recorded inside the `VMx` sections of
+`langs/csharp/CHANGELOG.md`, from 2.0.0 on.
+
+- Added: `NotificationVM.WithoutExpiry(notification, hub, scheduler)`, a factory for a notification that never auto-dismisses and keeps full opacity (spec/16 §6, #1640).
+- Changed: `PackageProjectUrl` names the documentation site,
+  `https://thekaveh.github.io/VMx/`, instead of the repository, and the
+  package README links its guide pages on the site (#1870).
+- Changed: the `net8.0` build declares `IsAotCompatible` (#1713).
+
+### Fixed
+
+- A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877).
+
+- A failing `Pending` subscriber no longer drops the snapshots queued behind it. Each snapshot reaches every subscriber, and a caller raises only its own failure (ADR-0274, `NOTIF-022`).
 
 - Fixed: every command of a disposing `NotificationVM` or `ConfirmationVM` now
   reports `CanExecute` false from the start of `Dispose()` (ADR-0196, spec/16
   §6.2, #1458, `NOTIF-018`). Before, a command that was not yet disposed
   reported true inside a disposal `CanExecuteChanged` notification, while its
   `Execute` did nothing.
+
 - Fixed: `NotificationVM` and `ConfirmationVM` keep `RemainingTime` and
   `Opacity` from their first resolution or disposal (ADR-0197, `NOTIF-019`,
   #1306). Before, both values kept decaying with the scheduler clock after
@@ -1060,21 +1259,26 @@ All notable changes to the C# flavor are documented here. The format is based on
   values.
   After auto-dismiss both values are 0, even when the expiry timer fires while
   the clock still reads a little before expiry.
+
 - Fixed: a `Pending` subscription made after `NotificationHub` disposal
   receives completion only, with no snapshot and no error (ADR-0197,
   `NOTIF-020`, #1476). Before, it received `ObjectDisposedException`, and a
   `NotificationVM` built over a disposed hub threw.
+
 - Fixed: when a `Pending` subscriber disposes the hub and then throws, the
   queued completion still runs, so `Pending` completes and its subject is
   disposed before any waiting thread wakes. Before, the abandoned queue
   dropped it for good.
+
 - Fixed: `NotificationHub.Resolve` and `Dispose` complete their waiters even
   when a `Pending` subscriber throws. The waiters had already left the hub, so
   their `Post` tasks stayed pending forever.
+
 - Fixed: `NotificationVM` disposes every subscription and its dismiss command
   when one disposal throws, and `ConfirmationVM` disposes its approve and reject
   commands even when the base teardown throws. The first failure is rethrown
   after every step (#538).
+
 - Fixed: a `Pending` subscriber or `PropertyChanged` handler that fails during
   `NotificationVM` auto-dismiss or a decay tick no longer escapes to the scheduler.
   On `DefaultScheduler.Instance` the failure ended the process, and under a test
@@ -1082,21 +1286,33 @@ All notable changes to the C# flavor are documented here. The format is based on
   even when the hub resolve throws, and a decay tick reschedules after a handler
   failure. An override of `OnExpire` is not contained, so its failure still reaches
   the scheduler (spec/16 §6, ADR-0257, #1875, `NOTIF-021`).
+
 - The NuGet package ships its own README describing the notification hub and
   its dependency on `VMx` (#351).
+
 - Changed: the independently versioned notification package is prepared for
   its first public NuGet artifact, including symbols. It depends on
   `VMx >= 3.30.0`, the version of the `VMx` package built from the same
   source. The public API does not change.
+
 - The `netstandard2.0` dependency floors move to the 10.0.14 servicing releases
   of `System.Text.Json`, `System.Collections.Immutable`, and
   `Microsoft.Bcl.AsyncInterfaces` (#519, #646).
+
 - Changed: the declared `MinSpecVersion` is 3.30.0, not 2.6.0. The package
   implements `NOTIF-018` to `NOTIF-020`, which spec 3.30.0 added (#1812). The
   value is assembly metadata, and the public API does not change.
 
 ## [VMx.Extensions.DependencyInjection 2.1.1] — unreleased source version
 
+First NuGet release of `VMx.Extensions.DependencyInjection`. No earlier version
+of this package was published. Its earlier changes are recorded inside the `VMx`
+sections of `langs/csharp/CHANGELOG.md`, from 1.0.0 on.
+
+- Changed: `PackageProjectUrl` names the documentation site,
+  `https://thekaveh.github.io/VMx/`, instead of the repository, and the
+  package README links its guide pages on the site (#1870).
+- Changed: the `net8.0` build declares `IsAotCompatible` (#1713).
 - Changed: packaging-only patch for the first public NuGet artifact. The
   package keeps its 2.1.x API and min-spec declaration and depends on
   `VMx >= 3.30.0`, the version of the `VMx` package built from the same
@@ -1227,7 +1443,7 @@ All notable changes to the C# flavor are documented here. The format is based on
   adapter is executed by `VMx.Tests` and, in CI, against real WPF bindings on a
   Dispatcher thread (#341).
 
-## [3.23.0] — 2026-07-25
+## [3.23.0] — source version of 2026-07-25, not tagged
 
 ### Added
 
@@ -1258,7 +1474,7 @@ All notable changes to the C# flavor are documented here. The format is based on
 - A taskless async command is now a true no-op and does not emit transient
   execution-state notifications.
 
-## [3.22.1] — 2026-07-23
+## [3.22.1] — source version of 2026-07-23, not tagged
 
 ### Changed
 
@@ -1339,7 +1555,7 @@ All notable changes to the C# flavor are documented here. The format is based on
   preserve hook and child-cascade failures after publishing transactional
   rollback instead of completing successfully (ADR-0109).
 
-## [3.22.0] — 2026-07-14
+## [3.22.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 
@@ -1348,7 +1564,7 @@ Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 - The existing best-effort disposal cascade is now part of the normative
   cross-flavor contract (LIFE-013, ADR-0108).
 
-## [3.21.0] — 2026-07-14
+## [3.21.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 
@@ -1373,7 +1589,7 @@ Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 - Confirmation and form error channels now serialize terminal teardown with
   active error publication so disposal cannot race a continuation.
 
-## [3.20.1] — 2026-07-14
+## [3.20.1] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 
@@ -1392,7 +1608,7 @@ Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
   child from its old parent instead of leaving the identity in two child lists
   (HIER-018, ADR-0105).
 
-## [3.20.0] — 2026-07-12
+## [3.20.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.20.0` and keeps C# at full library parity: 391/391
 conformance IDs covered.
@@ -1412,7 +1628,7 @@ conformance IDs covered.
   netstandard2.0 consumers before protected NuGet OIDC publication, then polls
   public artifacts before creating package-specific GitHub release notes.
 
-## [3.19.0] — 2026-07-12
+## [3.19.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.19.0` and keeps C# at full library parity: 380/380
 conformance IDs covered.
@@ -1429,7 +1645,7 @@ conformance IDs covered.
   boundaries and value-equal emissions, isolate signal failure/completion, and
   cancel only the helper-owned subscription on disposal.
 
-## [3.18.0] — 2026-07-12
+## [3.18.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.18.0` and keeps C# at full library parity: 373/373
 conformance IDs covered.
@@ -1450,7 +1666,7 @@ conformance IDs covered.
   aggregate output, and idempotent disposal detaches only aggregate-owned
   subscriptions without owning source items.
 
-## [3.17.0] — 2026-07-12
+## [3.17.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.17.0` and keeps C# at full library parity: 363/363
 conformance IDs covered.
@@ -1469,7 +1685,7 @@ conformance IDs covered.
 - Key lookup and present-key upsert use the captured-key index; item lifecycle
   remains caller-owned and external transactions still defer only hub delivery.
 
-## [3.16.0] — 2026-07-12
+## [3.16.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.16.0` and keeps C# at full library parity: 354/354
 conformance IDs covered.
@@ -1489,7 +1705,7 @@ conformance IDs covered.
 - Empty clear and same-index move are true no-ops; reset/move operations never
   acquire item lifecycle ownership.
 
-## [3.15.0] — 2026-07-11
+## [3.15.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.15.0` and keeps C# at full library parity: 346/346
 conformance IDs covered.
@@ -1502,7 +1718,7 @@ conformance IDs covered.
   Re-entrant ordering, batching, disposal, and subscriber failure behavior follow
   the existing hub contract (`SUBV-001..004`, ADR-0095).
 
-## [3.14.0] — 2026-07-11
+## [3.14.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.14.0` and keeps C# at full library parity: 342/342
 conformance IDs covered.
@@ -1513,7 +1729,7 @@ conformance IDs covered.
   surface is unchanged because ADR-0094 records TypeScript-only message
   predicate ergonomics and adds no language-neutral conformance requirement.
 
-## [3.13.0] — 2026-07-11
+## [3.13.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.13.0` and keeps C# at full library parity: 342/342
 conformance IDs covered.
@@ -1525,7 +1741,7 @@ conformance IDs covered.
   hinter, and callback work, and emits one ordinary `"Model"` hub/local pair
   (`CVM-010`, ADR-0093).
 
-## [3.12.0] — 2026-07-11
+## [3.12.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.12.0` and keeps C# at full library parity: 341/341
 conformance IDs covered.
@@ -1539,7 +1755,7 @@ conformance IDs covered.
   distinct value-equal candidate is retained silently instead of replacing the
   live model and rerunning validators.
 
-## [3.11.0] — 2026-07-11
+## [3.11.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.11.0` and keeps C# at full library parity: 340/340
 conformance IDs covered.
@@ -1551,7 +1767,7 @@ conformance IDs covered.
   ADR-0091). The existing `FormVM.SetModel` terminal guard satisfies the same
   contract.
 
-## [3.10.0] — 2026-07-10
+## [3.10.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.10.0` and keeps C# at full library parity: 339/339
 conformance IDs covered.
@@ -1562,7 +1778,7 @@ conformance IDs covered.
 - `ComponentVMBase.Own(...)` registers `IDisposable` or `Action` resources for
   exactly-once LIFO terminal cleanup (`DISP-007..013`).
 
-## [3.9.0] — 2026-07-10
+## [3.9.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.9.0` and keeps C# at full library parity: 332/332
 conformance IDs covered.
@@ -1572,7 +1788,7 @@ conformance IDs covered.
 - `ObservableList<T>.ReplaceAll(...)` snapshots input and emits one Reset plus
   cardinality-dependent `Count` (`COL-040..047`).
 
-## [3.8.0] — 2026-07-10
+## [3.8.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.8.0` and keeps C# at full library parity: 324/324
 conformance IDs covered.
@@ -1583,7 +1799,7 @@ conformance IDs covered.
   non-replacing deduplication, park/reject orphan policy, structured rejection
   results, and root-owned disposal cleanup (`HIER-023..030`).
 
-## [3.7.0] — 2026-07-10
+## [3.7.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.7.0` and keeps C# at full library parity: 316/316
 conformance IDs covered.
@@ -1594,7 +1810,7 @@ conformance IDs covered.
   including independent snapshots, revalidation, deterministic race semantics,
   and existing approval error routing (`FORM-024..029`).
 
-## [3.6.0] — 2026-07-10
+## [3.6.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.6.0` and keeps C# at full library parity: 310/310
 conformance IDs covered.
@@ -1611,7 +1827,7 @@ conformance IDs covered.
   the existing `ICommandBuilder` interfaces, so relay-specific capabilities do
   not require a cast.
 
-## [3.5.0] — 2026-07-10
+## [3.5.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.5.0` and keeps C# at full library parity: 304/304
 conformance IDs covered.
@@ -1623,7 +1839,7 @@ conformance IDs covered.
 - Atomic identity-preserving `Move(fromIndex, toIndex)` with one standard
   `NotifyCollectionChangedAction.Move` event (`COL-032..039`).
 
-## [3.4.0] — 2026-07-10
+## [3.4.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.4.0` and keeps C# at full library parity: 296/296
 conformance IDs covered.
@@ -1636,7 +1852,7 @@ conformance IDs covered.
 - A public disposal-surface inventory documenting completion, owned teardown,
   post-dispose behavior, and second-call behavior.
 
-## [3.3.0] — 2026-07-10
+## [3.3.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.3.0` and keeps C# at full library parity: 290/290
 conformance IDs covered.
@@ -1652,7 +1868,7 @@ conformance IDs covered.
 - Component, modeled-component, composite, aggregate, and flagship Notes
   Showcase emission sites now use the shared dual-channel helper.
 
-## [3.2.0] — 2026-07-10
+## [3.2.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.2.0` and keeps C# at full library parity: 287/287
 conformance IDs covered.
@@ -1669,7 +1885,7 @@ conformance IDs covered.
 - `NullMessageHub` implements the additive transaction capability, executing
   the body while continuing to publish nothing.
 
-## [3.1.0] — 2026-07-01
+## [3.1.0] — source version of 2026-07-01, not tagged
 
 Implements `spec-v3.1.0` and keeps C# at full library parity: 281/281
 conformance IDs covered.
@@ -1706,7 +1922,7 @@ conformance IDs covered.
   change driven by one command (e.g. `RefreshCommand` restoring `HasMore`) should
   re-enable the other, matching Python/TypeScript/Swift.
 
-## [3.0.0] — 2026-06-28
+## [3.0.0] — source version of 2026-06-28, not tagged
 
 The **v3 framework overhaul** — a breaking release that hardens the
 lifecycle/dispose concurrency path and reconciles the public surface across
@@ -1798,7 +2014,7 @@ composite builders, plus four ADRs capturing absorption-audit decisions.
 - `VMx.Extensions.DependencyInjection` — unchanged (Version 2.1.0,
   MinSpecVersion 2.1.0). DI surface has not required updates since v2.1.0.
 
-## [2.5.0] — 2026-06-10
+## [2.5.0] — source version of 2026-06-10, not tagged
 
 Implements `spec-v2.5.0` (ADR-0037). `VMx.Notifications` companion bumps to
 1.2.0 (min spec 2.5.0).
@@ -2064,7 +2280,7 @@ opt-in notifications sub-package, and a localization hook.
   `DerivedProperty`, `ExpandableState`) implement `IDisposable` and are
   idempotent.
 
-## [1.2.0] — 2026-05-23
+## [1.2.0] — source version of 2026-05-23, not tagged
 
 ### Added
 
@@ -2091,7 +2307,7 @@ opt-in notifications sub-package, and a localization hook.
   `LifecycleTransitionValidator` `Lazy<T>` thread-safety, and
   `Directory.Packages.props` central transitive pinning.
 
-## [1.1.0] — 2026-05-23
+## [1.1.0] — source version of 2026-05-23, not tagged
 
 ### Added
 

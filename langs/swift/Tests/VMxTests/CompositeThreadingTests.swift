@@ -1,3 +1,5 @@
+import Combine
+import Foundation
 //
 // CompositeThreadingTests.swift — composite foreground-dispatch + async-selection.
 //
@@ -11,8 +13,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
-import Foundation
+
 @testable import VMx
 
 final class CompositeThreadingTests: XCTestCase {
@@ -30,7 +31,7 @@ final class CompositeThreadingTests: XCTestCase {
     /// foreground: with `ManualDispatcher`, the committed state flips before
     /// callbacks while its `propertyChanged` delivery remains buffered until
     /// `flushForeground()` is called.
-    func testCOMP006PreviousChildIsCurrentDispatchedOnForeground() throws {
+    func testComp006PreviousChildIsCurrentDispatchedOnForeground() throws {
         let hub = MessageHub()
         let dispatcher = ManualDispatcher()
         let vmA = try ComponentVM.builder()
@@ -49,7 +50,7 @@ final class CompositeThreadingTests: XCTestCase {
         try composite.construct()
 
         // Make vmA current. No previous child → no scheduleForeground;
-        // vmA._setIsCurrent(true) runs synchronously.
+        // vmA._commitIsCurrent(true) and _publishIsCurrent() run synchronously.
         composite.selectChild(vmA)
         XCTAssertTrue(vmA.isCurrent)
 
@@ -72,7 +73,7 @@ final class CompositeThreadingTests: XCTestCase {
         XCTAssertTrue(vmB.isCurrent, "the new flag must commit before publication")
         XCTAssertTrue(composite.current === vmB, "composite.current already points to vmB")
 
-        // Advance the foreground scheduler — delivers vmA._setIsCurrent(false).
+        // Advance the foreground scheduler — delivers vmA._publishIsCurrent() for the false commit.
         dispatcher.flushForeground()
 
         XCTAssertEqual(isCurrentChanges.count, 1, "exactly one isCurrent emission after flush")
@@ -86,7 +87,7 @@ final class CompositeThreadingTests: XCTestCase {
     /// catchable path is `setCurrent(_:)` which throws `CompositeMembershipError`
     /// (VMX-026 / ADR-0053); the `current` property setter traps via
     /// `preconditionFailure` because Swift setters cannot be `throws`.
-    func testCOMP009SetCurrentThrowsOnNonChild() throws {
+    func testComp009SetCurrentThrowsOnNonChild() throws {
         let hub = MessageHub()
         let dispatcher = ManualDispatcher()
         let vmA = try ComponentVM.builder()
@@ -123,7 +124,7 @@ final class CompositeThreadingTests: XCTestCase {
     /// scheduler: with `asyncSelection(true)` and `ManualDispatcher`,
     /// `selectChild` does NOT change `current` synchronously; only after
     /// `flushForeground()` is called.
-    func testCOMP010AsyncSelectionDefersCurrentChange() throws {
+    func testComp010AsyncSelectionDefersCurrentChange() throws {
         let hub = MessageHub()
         let dispatcher = ManualDispatcher()
         let vmA = try ComponentVM.builder()
@@ -174,7 +175,7 @@ final class CompositeThreadingTests: XCTestCase {
     /// COMP-010 (TOCTOU) — if the child is removed between `selectChild` and
     /// `flushForeground`, the deferred selection is silently dropped, upholding
     /// the spec/06 §3 invariant that a non-null `current` is always a member.
-    func testCOMP010AsyncSelectionDropsRemovedChild() throws {
+    func testComp010AsyncSelectionDropsRemovedChild() throws {
         let hub = MessageHub()
         let dispatcher = ManualDispatcher()
         let vmA = try ComponentVM.builder()
@@ -189,8 +190,8 @@ final class CompositeThreadingTests: XCTestCase {
             .build()
         try composite.construct()
 
-        composite.selectChild(vmA)    // deferred onto foreground
-        _ = composite.remove(vmA)     // removed before dispatch fires
+        composite.selectChild(vmA)  // deferred onto foreground
+        _ = composite.remove(vmA)  // removed before dispatch fires
 
         dispatcher.flushForeground()  // TOCTOU guard drops the stale selection
 
@@ -201,14 +202,14 @@ final class CompositeThreadingTests: XCTestCase {
     /// COMP-026 — a blocked current-flag notification does not stop another thread's
     /// selection: the later assignment completes and exactly the final current child
     /// has its current flag set.
-    func testConcurrentCurrentAssignmentsLeaveOneCurrentFlag() throws {
+    func testComp026ConcurrentCurrentAssignmentsLeaveOneCurrentFlag() throws {
         let hub = MessageHub()
         let first = try ComponentVM.builder().name("first")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE).build()
+            .services(hub: hub, dispatcher: NullDispatcher.shared).build()
         let second = try ComponentVM.builder().name("second")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE).build()
+            .services(hub: hub, dispatcher: NullDispatcher.shared).build()
         let composite = try CompositeVM<ComponentVM>.builder().name("composite")
-            .services(hub: hub, dispatcher: NullDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: NullDispatcher.shared)
             .children { [first, second] }.build()
         // Children are populated from the factory during _onConstruct(); the
         // composite must be constructed or `_setCurrent` traps on an empty child list.

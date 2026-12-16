@@ -26,7 +26,7 @@ public sealed class ConfirmationVM : NotificationVM
     /// <param name="lifespan">Override the default 300-second lifespan.</param>
     /// <param name="tickInterval">
     /// Optional decay-tick cadence forwarded to <see cref="NotificationVM"/>
-    /// (VMX-135) so a binding view can repaint the fade. Defaults to poll-only.
+    /// so a binding view can repaint the fade. Defaults to poll-only.
     /// </param>
     public ConfirmationVM(
         Notification notification,

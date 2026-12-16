@@ -6,7 +6,6 @@ import {
   ConstructionStatus,
   StatusTransitionError,
   MessageHub,
-  RxDispatcher,
   ComponentVM,
   CompositeVM,
   CompositeVMOf,
@@ -23,16 +22,14 @@ import {
   type IMessage,
   type IMessageHub,
 } from "../../src/index.js";
+import { makeDispatcher, makeHub } from "../support/helpers.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-
-function makeHub() { return new MessageHub(); }
-function makeDisp() { return RxDispatcher.immediate(); }
 
 function makeVM(name = "vm") {
   return ComponentVM.builder()
     .name(name)
-    .services(makeHub(), makeDisp())
+    .services(makeHub(), makeDispatcher())
     .build();
 }
 
@@ -42,7 +39,7 @@ class DisposeProbeVM extends ComponentVMBase {
     hub: IMessageHub,
     private readonly disposeHook: () => void = () => undefined,
   ) {
-    super({ name, hint: "", hub, dispatcher: makeDisp() });
+    super({ name, hint: "", hub, dispatcher: makeDispatcher() });
   }
 
   get type(): ViewModelType {
@@ -108,7 +105,7 @@ class HookLeaseProbeVM extends ComponentVMBase {
       name: "hook-lease",
       hint: "",
       hub,
-      dispatcher: makeDisp(),
+      dispatcher: makeDispatcher(),
       onConstruct,
     });
   }
@@ -129,7 +126,7 @@ class HookLeaseProbeVM extends ComponentVMBase {
 describe("LIFE-001", () => {
   it("construct from Destructed transitions through Constructing to Constructed", () => {
     const hub = makeHub();
-    const vm = ComponentVM.builder().name("v").services(hub, makeDisp()).build();
+    const vm = ComponentVM.builder().name("v").services(hub, makeDispatcher()).build();
     const observed: ConstructionStatus[] = [];
     hub.messages.subscribe((m) => {
       if (m instanceof ConstructionStatusChangedMessage) observed.push(m.status);
@@ -149,7 +146,7 @@ describe("LIFE-001", () => {
 describe("LIFE-002", () => {
   it("destruct from Constructed transitions through Destructing to Destructed", () => {
     const hub = makeHub();
-    const vm = ComponentVM.builder().name("v").services(hub, makeDisp()).build();
+    const vm = ComponentVM.builder().name("v").services(hub, makeDispatcher()).build();
     vm.construct();
     const observed: ConstructionStatus[] = [];
     hub.messages.subscribe((m) => {
@@ -170,7 +167,7 @@ describe("LIFE-002", () => {
 describe("LIFE-003", () => {
   it("reconstruct emits the full Destruct then Construct sequence", () => {
     const hub = makeHub();
-    const vm = ComponentVM.builder().name("v").services(hub, makeDisp()).build();
+    const vm = ComponentVM.builder().name("v").services(hub, makeDispatcher()).build();
     vm.construct();
     const observed: ConstructionStatus[] = [];
     hub.messages.subscribe((m) => {
@@ -200,7 +197,7 @@ describe("LIFE-004", () => {
     ];
     for (const fromStatus of states) {
       const hub = makeHub();
-      const vm = ComponentVM.builder().name("v").services(hub, makeDisp()).build();
+      const vm = ComponentVM.builder().name("v").services(hub, makeDispatcher()).build();
       if (fromStatus === ConstructionStatus.Constructed) vm.construct();
       const observed: ConstructionStatus[] = [];
       hub.messages.subscribe((m) => {
@@ -218,7 +215,7 @@ describe("LIFE-004", () => {
     for (const state of ["constructing", "destructing"] as const) {
       const hub = makeHub();
       let vm: ComponentVM;
-      const builder = ComponentVM.builder().name(`life-004-${state}`).services(hub, makeDisp());
+      const builder = ComponentVM.builder().name(`life-004-${state}`).services(hub, makeDispatcher());
       vm = (state === "constructing"
         ? builder.onConstruct(() => vm.dispose())
         : builder.onDestruct(() => vm.dispose())
@@ -248,7 +245,7 @@ describe("LIFE-004", () => {
       let hookCalls = 0;
       const vm = ComponentVM.builder()
         .name("observer-dispose")
-        .services(hub, makeDisp())
+        .services(hub, makeDispatcher())
         .onConstruct(() => { hookCalls += 1; })
         .onDestruct(() => { hookCalls += 1; })
         .build();
@@ -274,7 +271,7 @@ describe("LIFE-004", () => {
     let vm: ComponentVM;
     vm = ComponentVM.builder()
       .name("reconstruct-dispose")
-      .services(makeHub(), makeDisp())
+      .services(makeHub(), makeDispatcher())
       .onConstruct(() => { constructCalls += 1; })
       .onDestruct(() => { if (disposeDuringDestruct) vm.dispose(); })
       .build();
@@ -316,7 +313,7 @@ describe("LIFE-015", () => {
     let composite!: CompositeVM<ComponentVM>;
     composite = CompositeVM.builder<ComponentVM>()
       .name("life-015-composite")
-      .services(makeHub(), makeDisp())
+      .services(makeHub(), makeDispatcher())
       .children(() => {
         factoryCalls += 1;
         return [makeVM("late")];
@@ -336,7 +333,7 @@ describe("LIFE-015", () => {
     let composite!: CompositeVMOf<string, ComponentVM>;
     composite = CompositeVMOf.builder<string, ComponentVM>()
       .name("life-015-composite-of")
-      .services(makeHub(), makeDisp())
+      .services(makeHub(), makeDispatcher())
       .childrenModels(() => {
         factoryCalls += 1;
         return ["late"];
@@ -357,7 +354,7 @@ describe("LIFE-015", () => {
     let group!: GroupVM<ComponentVM>;
     group = GroupVM.builder<ComponentVM>()
       .name("life-015-group")
-      .services(makeHub(), makeDisp())
+      .services(makeHub(), makeDispatcher())
       .children(() => {
         factoryCalls += 1;
         return [makeVM("late")];
@@ -383,7 +380,7 @@ describe("LIFE-015", () => {
     let constructError: unknown = null;
     composite = CompositeVM.builder<ComponentVM>()
       .name("life-015-deferred-composite")
-      .services(makeHub(), makeDisp())
+      .services(makeHub(), makeDispatcher())
       .children(() => {
         factoryCalls += 1;
         return [makeVM("late")];
@@ -422,7 +419,7 @@ describe("LIFE-015", () => {
     let constructError: unknown = null;
     group = GroupVM.builder<ComponentVM>()
       .name("life-015-deferred-group")
-      .services(makeHub(), makeDisp())
+      .services(makeHub(), makeDispatcher())
       .children(() => {
         factoryCalls += 1;
         return [makeVM("late")];
@@ -509,7 +506,7 @@ describe("LIFE-008", () => {
     let innerError: unknown;
     const vm = ComponentVM.builder()
       .name("v")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .onConstruct(() => {
         // At this point the VM is Constructing and in-flight is true.
         // A second construct() call MUST raise.
@@ -529,7 +526,7 @@ describe("LIFE-008", () => {
     let innerError: unknown;
     const vm = ComponentVM.builder()
       .name("v")
-      .services(makeHub(), makeDisp())
+      .services(makeHub(), makeDispatcher())
       .onDestruct(() => {
         try {
           vm.destruct();
@@ -553,7 +550,7 @@ describe("LIFE-008", () => {
 describe("LIFE-009", () => {
   it("construct from Constructed is idempotent (no-op)", () => {
     const hub = makeHub();
-    const vm = ComponentVM.builder().name("v").services(hub, makeDisp()).build();
+    const vm = ComponentVM.builder().name("v").services(hub, makeDispatcher()).build();
     vm.construct();
     const observed: ConstructionStatus[] = [];
     hub.messages.subscribe((m) => {
@@ -574,7 +571,7 @@ describe("LIFE-009", () => {
 describe("LIFE-010", () => {
   it("destruct from Destructed is idempotent (no-op)", () => {
     const hub = makeHub();
-    const vm = ComponentVM.builder().name("v").services(hub, makeDisp()).build();
+    const vm = ComponentVM.builder().name("v").services(hub, makeDispatcher()).build();
     const observed: ConstructionStatus[] = [];
     hub.messages.subscribe((m) => {
       if (m instanceof ConstructionStatusChangedMessage) observed.push(m.status);
@@ -634,7 +631,7 @@ describe("LIFE-011", () => {
       if (from === "Constructing") {
         vm = ComponentVM.builder()
           .name("v")
-          .services(hub, makeDisp())
+          .services(hub, makeDispatcher())
           .onConstruct(() => {
             captured = invoke(vm, op);
           })
@@ -645,7 +642,7 @@ describe("LIFE-011", () => {
       if (from === "Destructing") {
         vm = ComponentVM.builder()
           .name("v")
-          .services(hub, makeDisp())
+          .services(hub, makeDispatcher())
           .onDestruct(() => {
             captured = invoke(vm, op);
           })
@@ -655,7 +652,7 @@ describe("LIFE-011", () => {
         return [captured, vm.status];
       }
 
-      vm = ComponentVM.builder().name("v").services(hub, makeDisp()).build();
+      vm = ComponentVM.builder().name("v").services(hub, makeDispatcher()).build();
       if (from === "Constructed") vm.construct();
       else if (from === "Disposed") vm.dispose();
       // Destructed is the initial state — no action needed.
@@ -687,7 +684,7 @@ describe("LIFE-011", () => {
 describe("LIFE-012", () => {
   it("dispose from Disposed emits no message", () => {
     const hub = makeHub();
-    const vm = ComponentVM.builder().name("v").services(hub, makeDisp()).build();
+    const vm = ComponentVM.builder().name("v").services(hub, makeDispatcher()).build();
     vm.dispose();
     const observed: ConstructionStatus[] = [];
     hub.messages.subscribe((m) => {
@@ -711,7 +708,7 @@ describe("LIFE-014", () => {
     let failConstruct = true;
     const ctorVm = ComponentVM.builder()
       .name("life-014")
-      .services(makeHub(), makeDisp())
+      .services(makeHub(), makeDispatcher())
       .onConstruct(() => {
         if (failConstruct) throw new Error("construct hook failed");
       })
@@ -730,7 +727,7 @@ describe("LIFE-014", () => {
     let failDestruct = true;
     const dtorVm = ComponentVM.builder()
       .name("life-014b")
-      .services(makeHub(), makeDisp())
+      .services(makeHub(), makeDispatcher())
       .onDestruct(() => {
         if (failDestruct) throw new Error("destruct hook failed");
       })
@@ -763,7 +760,7 @@ describe("LIFE-013", () => {
     });
     parent = CompositeVM.builder<ComponentVMBase>()
       .name("parent")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => [])
       .build();
     parent.add(child);
@@ -780,7 +777,7 @@ describe("LIFE-013", () => {
     let composite!: CompositeVM<ComponentVM>;
     composite = CompositeVM.builder<ComponentVM>()
       .name("composite")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => {
         composite.dispose();
         return [lateComposite];
@@ -795,7 +792,7 @@ describe("LIFE-013", () => {
     let group!: GroupVM<ComponentVM>;
     group = GroupVM.builder<ComponentVM>()
       .name("group")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .children(() => {
         group.dispose();
         return [lateGroup];
@@ -809,7 +806,7 @@ describe("LIFE-013", () => {
 
   it("dispose on a parent disposes every child depth-first", () => {
     const hub = makeHub();
-    const disp = makeDisp();
+    const disp = makeDispatcher();
 
     const gc1 = ComponentVM.builder().name("gc1").services(hub, disp).build();
     const gc2 = ComponentVM.builder().name("gc2").services(hub, disp).build();
@@ -862,7 +859,7 @@ describe("LIFE-013", () => {
     "AggregateVM%d disposes every child slot before disposing itself",
     (arity) => {
       const hub = makeHub();
-      const disp = makeDisp();
+      const disp = makeDispatcher();
       const aggName = `agg${arity}`;
       const child = (n: number) =>
         ComponentVM.builder().name(`c${n}`).services(hub, disp).build();
@@ -946,13 +943,13 @@ describe("LIFE-013", () => {
 
       if (kind === "composite") {
         parent = CompositeVM.builder<ComponentVMBase>()
-          .name("parent").services(hub, makeDisp()).children(() => [first, second]).build();
+          .name("parent").services(hub, makeDispatcher()).children(() => [first, second]).build();
       } else if (kind === "group") {
         parent = GroupVM.builder<ComponentVMBase>()
-          .name("parent").services(hub, makeDisp()).children(() => [first, second]).build();
+          .name("parent").services(hub, makeDispatcher()).children(() => [first, second]).build();
       } else {
         parent = AggregateVM2.builder<ComponentVMBase, ComponentVMBase>()
-          .name("parent").services(hub, makeDisp())
+          .name("parent").services(hub, makeDispatcher())
           .component1(() => first).component2(() => second).build();
       }
       parent.construct();
@@ -1023,7 +1020,7 @@ describe("LIFE-013", () => {
       const rollbackError = new Error("construct rollback publication failed");
       const vm = ComponentVM.builder()
         .name("probe")
-        .services(hub, makeDisp())
+        .services(hub, makeDispatcher())
         .background(background)
         .build();
       hub.failNext(ConstructionStatus.Constructing, publicationError);
@@ -1047,7 +1044,7 @@ describe("LIFE-013", () => {
     const hub = new StatusPublicationFaultHub();
     const vm = ComponentVM.builder()
       .name("probe")
-      .services(hub, makeDisp())
+      .services(hub, makeDispatcher())
       .build();
     vm.construct();
 

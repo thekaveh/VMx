@@ -35,9 +35,15 @@ EXEMPT_SPEC_FILES = frozenset(
     }
 )
 EXEMPT_SPEC_PREFIXES = ("spec/ADRs/", "spec/fixtures/", "spec/proposals/")
+# Files under an exempt prefix that still need an ADR. The lifecycle table is
+# normative runtime data: C#, Python, TypeScript and Swift decide lifecycle
+# legality from it, and chapter 02 section 8 delegates the full matrix to it.
+ADR_REQUIRED_SPEC_FILES = frozenset({"spec/fixtures/lifecycle-transitions.json"})
 
 
 def is_exempt(path: str) -> bool:
+    if path in ADR_REQUIRED_SPEC_FILES:
+        return False
     return path in EXEMPT_SPEC_FILES or path.startswith(EXEMPT_SPEC_PREFIXES)
 
 
@@ -65,15 +71,32 @@ def merge_base(base_sha: str, head_sha: str) -> str | None:
 
 
 def changed_spec_files(diff_base: str, head_sha: str) -> list[str]:
-    names = git("diff", "--name-only", diff_base, head_sha, "--", "spec/").splitlines()
+    # --no-renames: a chapter moved into an exempt folder must still show its old path.
+    names = git(
+        "diff", "--name-only", "--no-renames", diff_base, head_sha, "--", "spec/"
+    ).splitlines()
     return [name for name in names if not is_exempt(name)]
 
 
 def added_adrs(diff_base: str, head_sha: str) -> list[str]:
+    """Return the numbered ADR files added since *diff_base* under a new number.
+
+    Git reports a renamed ADR whose text changed by half or more as a delete and an
+    add. Its number already exists at the merge base, so it is not a new ADR.
+    """
     added = git(
         "diff", "--name-only", "--diff-filter=A", diff_base, head_sha, "--", "spec/ADRs/"
     ).splitlines()
-    return [path for path in added if NUMBERED_ADR.fullmatch(path)]
+    base_numbers = {
+        path[len("spec/ADRs/") :][:4]
+        for path in git("ls-tree", "-r", "--name-only", diff_base, "--", "spec/ADRs/").splitlines()
+        if NUMBERED_ADR.fullmatch(path)
+    }
+    return [
+        path
+        for path in added
+        if NUMBERED_ADR.fullmatch(path) and path[len("spec/ADRs/") :][:4] not in base_numbers
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -4,9 +4,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use vmx::{
-    CollectionChangeAction, Command, ConstructionStatus, Dispatcher, ImmediateDispatcher,
-    ManualDispatcher, Message, MessageHub, NullDispatcher, ObservableMembershipSource, VmNode,
-    VmxError,
+    CollectionChangeAction, ConstructionStatus, Dispatcher, ImmediateDispatcher, ManualDispatcher,
+    Message, MessageHub, NullDispatcher, ObservableMembershipSource, VmNode, VmxError,
 };
 
 type Child = vmx::ComponentVm<&'static str>;
@@ -119,8 +118,8 @@ fn select_component_sets_current_and_child_current_flag() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    assert!(changes.contains(&(composite.id(), "current".to_string())));
-    assert!(changes.contains(&(item.id(), "is_current".to_string())));
+    assert!(changes.contains(&(composite.id(), "current".into())));
+    assert!(changes.contains(&(item.id(), "is_current".into())));
 }
 
 /// COMP-004 — Construct waits until all children reach Constructed
@@ -253,6 +252,134 @@ fn modeled_composite_maps_model_factory_output_to_children() {
     assert_eq!(composite.len(), 2);
     assert_eq!(composite.get(0).unwrap().model(), 1);
     assert_eq!(composite.get(1).unwrap().model(), 2);
+}
+
+/// A modeled composite over the given model factory, mapping each model to a
+/// child that holds it.
+fn modeled_composite_over(
+    children_models: impl Fn() -> Vec<i32> + Send + Sync + 'static,
+) -> vmx::ModeledCompositeVm<i32, vmx::ComponentVm<i32>, NullDispatcher> {
+    vmx::ModeledCompositeVm::builder()
+        .name("modeled")
+        .services(MessageHub::new(), NullDispatcher::new())
+        .children_models(children_models)
+        .child_model_to_child_view_model(|model| {
+            vmx::ComponentVm::with_model(
+                format!("child-{model}"),
+                model,
+                MessageHub::new(),
+                NullDispatcher::new(),
+            )
+        })
+        .build()
+        .unwrap()
+}
+
+/// COMP-007 — The construct hook runs before the modeled children are projected
+#[test]
+fn modeled_composite_construct_hook_runs_before_projection() {
+    let projections = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&projections);
+    let composite = modeled_composite_over(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        vec![1, 2]
+    });
+    let hook_view = composite.clone();
+    let seen_by_hook = Arc::new(Mutex::new(Vec::new()));
+    {
+        let seen = Arc::clone(&seen_by_hook);
+        composite.on_construct(move || {
+            seen.lock().unwrap().push(hook_view.len());
+            Ok(())
+        });
+    }
+
+    composite.construct().unwrap();
+
+    assert_eq!(*seen_by_hook.lock().unwrap(), vec![0]);
+    assert_eq!(projections.load(Ordering::SeqCst), 1);
+    assert_eq!(composite.len(), 2);
+}
+
+/// LIFE-008 — Concurrent operation while transitioning raises
+///
+/// The first construct holds its projection open on another thread. A second
+/// construct then fails from `Constructing`, and the population is attached
+/// once.
+#[test]
+fn overlapping_first_constructs_project_and_attach_once() {
+    const WAIT: Duration = Duration::from_secs(5);
+    let projections = Arc::new(AtomicUsize::new(0));
+    let (entered_tx, entered_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let entered_tx = Mutex::new(entered_tx);
+    let release_rx = Mutex::new(release_rx);
+    let counted = Arc::clone(&projections);
+    let composite = modeled_composite_over(move || {
+        // Only the first projection holds its construct open.
+        if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+            let _ = entered_tx.lock().unwrap().send(());
+            let _ = release_rx.lock().unwrap().recv_timeout(WAIT);
+        }
+        vec![1, 2]
+    });
+
+    let first_vm = composite.clone();
+    let first = std::thread::spawn(move || first_vm.construct());
+    entered_rx
+        .recv_timeout(WAIT)
+        .expect("the first construct reached its projection");
+
+    let (second_tx, second_rx) = mpsc::channel();
+    let second_vm = composite.clone();
+    let second_call = std::thread::spawn(move || {
+        let _ = second_tx.send(second_vm.construct());
+    });
+    let second = second_rx.recv_timeout(WAIT);
+    release_tx.send(()).unwrap();
+
+    assert_eq!(first.join().unwrap(), Ok(()));
+    second_call.join().unwrap();
+    assert_eq!(projections.load(Ordering::SeqCst), 1, "one projection");
+    assert_eq!(composite.len(), 2, "one population attached");
+    let second = second.expect("the second construct returns while the first is constructing");
+    assert!(
+        matches!(
+            second,
+            Err(VmxError::InvalidLifecycleTransition {
+                from: ConstructionStatus::Constructing,
+                ..
+            })
+        ),
+        "second construct: {second:?}"
+    );
+}
+
+/// COMP-007 — A construct after dispose projects no children
+#[test]
+fn modeled_composite_construct_after_dispose_projects_nothing() {
+    let projections = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&projections);
+    let composite = modeled_composite_over(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        vec![1, 2]
+    });
+    composite.dispose().unwrap();
+
+    let result = composite.construct();
+
+    assert_eq!(projections.load(Ordering::SeqCst), 0, "no projection");
+    assert!(composite.is_empty());
+    assert!(
+        matches!(
+            result,
+            Err(VmxError::InvalidLifecycleTransition {
+                from: ConstructionStatus::Disposed,
+                ..
+            })
+        ),
+        "construct after dispose: {result:?}"
+    );
 }
 
 /// COMP-008 — can_select_component returns false for non-children
@@ -1720,20 +1847,18 @@ fn on_current_changed_fires_after_current_changes() {
 fn initial_current_selector_invokes_on_current_changed_once() {
     let (a, b, c) = (child("a"), child("b"), child("c"));
     let children = vec![a.clone(), b, c];
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let seen = observed.clone();
     let composite = vmx::CompositeVm::builder()
         .name("root")
         .services(MessageHub::new(), NullDispatcher::new())
         .children(move || children.clone())
         .current(|items: Vec<Child>| items.first().cloned())
+        .on_current_changed(move |current| {
+            seen.lock().unwrap().push(current.map(|vm| vm.name()));
+        })
         .build()
         .unwrap();
-    // Rust's builder has no `on_current_changed`; registering on the built,
-    // still-Destructed composite is the equivalent configuration point.
-    let observed = Arc::new(Mutex::new(Vec::new()));
-    let seen = observed.clone();
-    composite.on_current_changed(move |current| {
-        seen.lock().unwrap().push(current.map(|vm| vm.name()));
-    });
 
     composite.construct().unwrap();
 
@@ -1742,6 +1867,35 @@ fn initial_current_selector_invokes_on_current_changed_once() {
         vec![Some("a".to_string())]
     );
     assert_eq!(composite.current(), Some(a));
+}
+
+/// COMP-026 — the modeled builder accepts OnCurrentChanged.
+#[test]
+fn modeled_builder_on_current_changed_reports_the_initial_selection() {
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let seen = observed.clone();
+    let modeled = vmx::ModeledCompositeVm::builder()
+        .name("modeled")
+        .services(MessageHub::new(), NullDispatcher::new())
+        .children_models(|| vec![1, 2])
+        .child_model_to_child_view_model(|model| {
+            vmx::ComponentVm::with_model(
+                format!("child-{model}"),
+                model,
+                MessageHub::new(),
+                NullDispatcher::new(),
+            )
+        })
+        .current(|items| items.first().cloned())
+        .on_current_changed(move |current| {
+            seen.lock().unwrap().push(current.map(|vm| vm.model()));
+        })
+        .build()
+        .unwrap();
+
+    modeled.construct().unwrap();
+
+    assert_eq!(observed.lock().unwrap().clone(), vec![Some(1)]);
 }
 
 /// COMP-026 — opposing callbacks selecting across two composites do not deadlock.
@@ -2144,7 +2298,7 @@ mod reentrant_selection {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
-    use vmx::{Command, CompositeVm, Message, VmxResult};
+    use vmx::{CompositeVm, Message, VmxResult};
 
     type Composite = CompositeVm<Child>;
 

@@ -1,4 +1,4 @@
-# 6.2.8.1. Specialized ViewModels & Coordinators
+# 6.2.9.1. Specialized ViewModels & Coordinators
 
 The specialized primitives are not alternate container shapes. Each one solves
 a workflow problem that occurs in many apps, and it wraps or coordinates other
@@ -16,7 +16,7 @@ property instead.
   <a href="../../../../assets/diagrams/specialized-vm-family.png">PNG</a>
 </p>
 
-## 6.2.8.1.1. Choose A Page
+## 6.2.9.1.1. Choose A Page
 
 - [FormVM](form-vm.md): edit a snapshot of a model, validate it, and approve or
   revert it.
@@ -31,7 +31,7 @@ The Notes Workspace editor composes `FormVM` and `DiscriminatorVM`, and its
 notifications pane projects pending notifications into `NotificationVM`
 instances. Each page links its example files.
 
-## 6.2.8.1.2. Related Primitives
+## 6.2.9.1.2. Related Primitives
 
 - [ViewModel Families](../index.md)
 - [Command Families](../../command-families.md)

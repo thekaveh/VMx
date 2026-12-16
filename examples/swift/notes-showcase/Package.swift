@@ -12,7 +12,7 @@ let package = Package(
     name: "NotesShowcase",
     platforms: [.macOS(.v13)],
     dependencies: [
-        .package(path: "../../../langs/swift"),
+        .package(path: "../../../langs/swift")
     ],
     targets: [
         .target(

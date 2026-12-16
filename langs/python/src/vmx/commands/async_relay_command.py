@@ -16,8 +16,10 @@ Behavior contract:
 - A faulting task (non-cancellation) propagates to the awaiter of
   ``execute_async``; on the fire-and-forget ``execute()`` path — which has no
   caller to propagate to — it is routed to the :attr:`errors` channel instead of
-  being swallowed (mirrors ``ConfirmationDecoratorCommand``, VMX-009 / ADR-0049).
+  being swallowed (mirrors ``ConfirmationDecoratorCommand``, ADR-0049).
 - Builder is IMMUTABLE (BLD-001): every setter returns a NEW builder instance.
+- A reason function that returns non-null makes ``can_execute`` False and blocks admission.
+  ``blocked_reason()`` returns None while in flight or disposed (spec/04 §5.1, §10.2).
 """
 
 from __future__ import annotations
@@ -33,18 +35,28 @@ from types import TracebackType
 from typing import Literal, TypeVar
 
 import reactivex as rx
-from reactivex import operators as ops
 from reactivex.subject import Subject
 
 from vmx._asyncio_runner import ScheduledRun, post_to_loop, submit_background
 from vmx._disposal import _run_disposal_steps
-from vmx._subscriber_failures import FanOutSubject
+from vmx._late_subscription import completes_after_dispose
+from vmx._subscriber_failures import FanOutSubject, log_stream_fed_failure
+from vmx.commands.relay_command import _log_trigger_failure
 
 TEmission = TypeVar("TEmission")
 
 _logger = logging.getLogger(__name__)
 
 CancellationOrigin = Literal["command", "external"]
+
+
+async def _wait_for_body(inner: asyncio.Task[None]) -> None:
+    """Wait until the body ends; forward each further cancellation to it."""
+    while not inner.done():
+        try:
+            await asyncio.wait((inner,))
+        except asyncio.CancelledError:
+            inner.cancel()
 
 
 class _ExecutionWaiter(asyncio.Future[None]):
@@ -93,9 +105,11 @@ class AsyncRelayCommand:
         triggers: list[rx.Observable[object]],
         *,
         throw_on_cancel: bool = False,
+        blocked_reason: Callable[[], str | None] | None = None,
     ) -> None:
         self._task = task
         self._predicate = predicate
+        self._blocked_reason = blocked_reason
         self._throw_on_cancel = throw_on_cancel
         self._gate = RLock()
         self._can_execute_changed_delivery_gate = RLock()
@@ -125,8 +139,17 @@ class AsyncRelayCommand:
     def can_execute(self, parameter: object = None) -> bool:
         """Return False while in flight; otherwise the predicate result (or True).
 
-        A predicate that raises is treated as False (defensive).
+        A predicate that raises is treated as False (defensive). The reason function
+        runs only once the predicate allows the run. A non-null reason, or a reason
+        function that raises, makes the result False (spec/04 §5.1, rules 2 and 4).
         """
+        allowed = self._can_execute_without_reason()
+        if self._blocked_reason is None or not allowed:
+            return allowed
+        return self._reason_is_clear()
+
+    def _can_execute_without_reason(self) -> bool:
+        """Return the in-flight, disposal and predicate gate, without the reason."""
         with self._gate:
             if self._disposed or self._is_executing:
                 return False
@@ -138,6 +161,41 @@ class AsyncRelayCommand:
             return False
         with self._gate:
             return allowed and not self._disposed and not self._is_executing
+
+    def _reason_is_clear(self) -> bool:
+        """Return True when the reason function reports no reason (spec/04 §5.1).
+
+        A reason function that raises counts as a failing predicate (rule 4). The
+        command must still be idle and not disposed when the function returns.
+        """
+        reason = self._blocked_reason
+        if reason is None:
+            return True
+        try:
+            if reason() is not None:
+                return False
+        except Exception:
+            return False
+        with self._gate:
+            return not self._disposed and not self._is_executing
+
+    def blocked_reason(self, parameter: object = None) -> str | None:
+        """Return the reason the command cannot run, or ``None`` (spec/04 §5.1).
+
+        ``None`` while an execution is in flight or the command is disposed (the
+        function is not called), when no reason function is set, and when the
+        function returns ``None`` or raises. The function is evaluated on each call.
+        """
+        with self._gate:
+            if self._disposed or self._is_executing:
+                return None
+        reason = self._blocked_reason
+        if reason is None:
+            return None
+        try:
+            return reason()
+        except Exception:
+            return None
 
     async def execute_async(self, parameter: object = None) -> None:
         """Run the async task once, observing cancellation.
@@ -153,7 +211,7 @@ class AsyncRelayCommand:
         await self._run_admitted(task_factory)
 
     def _admit(self) -> Callable[[], Awaitable[None]] | None:
-        """Admit one run: evaluate the predicate and mark the command executing.
+        """Admit one run: evaluate the predicate and reason, then mark the command executing.
 
         Returns the task factory when admitted, or ``None`` when gated out. Runs
         synchronously, so ``execute()`` admits before it returns (spec/04 §10.2).
@@ -171,6 +229,8 @@ class AsyncRelayCommand:
                 allowed = self._predicate()
             except Exception:
                 allowed = False
+        if allowed and self._blocked_reason is not None:
+            allowed = self._reason_is_clear()
         with self._gate:
             if (
                 not allowed
@@ -202,9 +262,10 @@ class AsyncRelayCommand:
         first_error: tuple[BaseException, TracebackType | None] | None = None
         try:
             if not start_notified:
-                self.raise_can_execute_changed()
+                self._raise_start_notification()
+            inner: asyncio.Task[None] | None = None
             try:
-                inner: asyncio.Task[None] = asyncio.ensure_future(task_factory())
+                inner = asyncio.ensure_future(task_factory())
                 with self._gate:
                     self._current_task = inner
                     self._current_loop = asyncio.get_running_loop()
@@ -213,6 +274,10 @@ class AsyncRelayCommand:
                     inner.cancel()
                 await _ExecutionWaiter(inner, self._mark_external_cancellation)
             except asyncio.CancelledError:
+                # The body is still running when the awaiter is cancelled from
+                # outside. Wait for it to end before the flag clears (ADR-0267).
+                if inner is not None:
+                    await _wait_for_body(inner)
                 # Non-throwing default (DIA-007 alignment): swallow only the
                 # cancellation WE requested via cancel(); re-raise an external one so
                 # asyncio cancellation semantics are preserved.
@@ -255,7 +320,7 @@ class AsyncRelayCommand:
         # The start notification goes out with the flag flip, before the task
         # is scheduled, so observers see is_executing and the event together.
         try:
-            self.raise_can_execute_changed()
+            self._raise_start_notification()
         except BaseException:
             # No run was scheduled: release the admission so the command is
             # not left executing with nothing to clear it, and tell the
@@ -316,9 +381,9 @@ class AsyncRelayCommand:
         """Observable that emits ``None`` on each trigger and in-flight state flip.
 
         The backing Subject is sealed behind ``as_observable`` so callers can only
-        subscribe — never ``on_next``/``dispose`` the internal stream (VMX-013).
+        subscribe — never ``on_next``/``dispose`` the internal stream.
         """
-        return self._can_execute_changed_subject.pipe(ops.as_observable())
+        return completes_after_dispose(self._can_execute_changed_subject)
 
     @property
     def errors(self) -> rx.Observable[BaseException]:
@@ -329,7 +394,7 @@ class AsyncRelayCommand:
         :meth:`execute_async` to observe it inline. Cancellations never reach this
         channel. Completes on :meth:`dispose`.
         """
-        return self._errors.pipe(ops.as_observable())
+        return completes_after_dispose(self._errors)
 
     def _on_done(
         self,
@@ -406,6 +471,21 @@ class AsyncRelayCommand:
             self._can_execute_changed_delivery_gate,
         )
 
+    def _raise_start_notification(self) -> None:
+        """Raise the execution-start ``can_execute_changed`` (stream-fed, ADR-0276).
+
+        A failing observer is logged and the run still starts (spec/03 §3.6).
+        """
+        try:
+            self.raise_can_execute_changed()
+        except Exception:
+            log_stream_fed_failure(
+                _logger,
+                "AsyncRelayCommand.execution_start",
+                "can_execute_changed handler raised on the execution-start notification; "
+                "isolating per ADR-0276",
+            )
+
     def _raise_from_trigger(self) -> None:
         """Raise ``can_execute_changed`` for a trigger emission (stream-fed).
 
@@ -415,9 +495,7 @@ class AsyncRelayCommand:
         try:
             self.raise_can_execute_changed()
         except Exception:
-            _logger.exception(
-                "can_execute_changed handler raised on a trigger emission; isolating per ADR-0191"
-            )
+            _log_trigger_failure(_logger, "AsyncRelayCommand.can_execute_changed")
 
     def dispose(self) -> None:
         """Cancel any in-flight task, release subscriptions, complete the subjects.
@@ -433,10 +511,20 @@ class AsyncRelayCommand:
                 return
         self._tear_down()
 
+    def _send_final_can_execute_changed(self) -> None:
+        """Send the one disposal notification (spec/04 §10.2, ADR-0311).
+
+        Bypasses :meth:`_emit_subject`, which returns early once ``_disposed`` is
+        set. Runs after the command is inert and before the subjects complete.
+        """
+        with self._can_execute_changed_delivery_gate:
+            self._can_execute_changed_subject.on_next(None)
+
     def _tear_down(self) -> None:
         """Run every terminal step, preserving the first failure."""
         _run_disposal_steps(
             self.cancel,
+            self._send_final_can_execute_changed,
             *(sub.dispose for sub in self._subscriptions),
             self._can_execute_changed_subject.on_completed,
             self._can_execute_changed_subject.dispose,
@@ -466,6 +554,7 @@ class AsyncRelayCommandBuilder:
     _predicate: Callable[[], bool] | None = dataclasses.field(default=None)
     _triggers: tuple[rx.Observable[object], ...] = dataclasses.field(default_factory=tuple)
     _throw_on_cancel: bool = dataclasses.field(default=False)
+    _blocked_reason: Callable[[], str | None] | None = dataclasses.field(default=None)
 
     def task(self, callable_: Callable[[], Awaitable[None]]) -> AsyncRelayCommandBuilder:
         """Set the cancellable async task. Returns a new builder."""
@@ -474,6 +563,10 @@ class AsyncRelayCommandBuilder:
     def predicate(self, callable_: Callable[[], bool]) -> AsyncRelayCommandBuilder:
         """Set the predicate that gates can_execute. Returns a new builder."""
         return dataclasses.replace(self, _predicate=callable_)
+
+    def blocked_reason(self, callable_: Callable[[], str | None]) -> AsyncRelayCommandBuilder:
+        """Set the reason function that gates can_execute. Returns a new builder."""
+        return dataclasses.replace(self, _blocked_reason=callable_)
 
     def triggers(self, observable: rx.Observable[object]) -> AsyncRelayCommandBuilder:
         """Add a trigger observable (additive). Returns a new builder."""
@@ -490,4 +583,5 @@ class AsyncRelayCommandBuilder:
             self._predicate,
             list(self._triggers),
             throw_on_cancel=self._throw_on_cancel,
+            blocked_reason=self._blocked_reason,
         )

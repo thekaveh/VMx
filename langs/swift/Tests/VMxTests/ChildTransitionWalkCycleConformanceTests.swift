@@ -1,3 +1,4 @@
+import VMx
 //
 // Child-transition walk cycle conformance tests (spec/02-lifecycle.md §6.1,
 // ADR-0255).
@@ -12,7 +13,6 @@
 // event log that ChildTransitionHelperConformanceTests.swift defines.
 //
 import XCTest
-import VMx
 
 final class ChildTransitionWalkCycleConformanceTests: XCTestCase {
     private var hub: MessageHub!

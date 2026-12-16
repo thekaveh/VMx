@@ -2,6 +2,7 @@ using System.Reactive.Concurrency;
 using System.Reflection;
 using FluentAssertions;
 using Microsoft.Reactive.Testing;
+using VMx.Commands;
 using VMx.Components;
 using VMx.Lifecycle;
 using VMx.Messages;
@@ -46,11 +47,12 @@ public class XamlRecipeTests
     /// </summary>
     private sealed class NotePage
     {
-        public NotePage(ComponentVM<Note> vm)
+        public NotePage(ComponentVM<Note> vm, RelayCommand save)
         {
             // docs-snippet:start maui-binding-context
-            BindingContext = new BindableVm<Note>(
+            var note = new BindableVm<Note>(
                 vm, new SynchronizationContextScheduler(SynchronizationContext.Current!));
+            BindingContext = new BindableScreen<Note>(note, save);
             // docs-snippet:end maui-binding-context
         }
 
@@ -204,6 +206,7 @@ public class XamlRecipeTests
         var vm = CreateVm(hub);
         using var main = new EventLoopScheduler(start => new Thread(start) { Name = "vmx-main", IsBackground = true });
         using var delivered = new ManualResetEventSlim();
+        var save = RelayCommand.Builder().Task(() => { }).Build();
         BindableVm<Note>? adapter = null;
         string? deliveredOn = null;
         using (var built = new ManualResetEventSlim())
@@ -211,7 +214,7 @@ public class XamlRecipeTests
             main.Schedule(() =>
             {
                 SynchronizationContext.SetSynchronizationContext(new LoopSynchronizationContext(main));
-                adapter = (BindableVm<Note>)new NotePage(vm).BindingContext;
+                adapter = ((BindableScreen<Note>)new NotePage(vm, save).BindingContext).Note;
                 adapter.PropertyChanged += (_, e) =>
                 {
                     if (e.PropertyName != nameof(BindableVm<Note>.Model))

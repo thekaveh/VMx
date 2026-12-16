@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import { observeOn, filter } from "rxjs/operators";
 import { TestScheduler } from "rxjs/testing";
 import {
-  MessageHub,
   RxDispatcher,
   ComponentVMOf,
   CompositeVM,
@@ -11,8 +10,7 @@ import {
   ConstructionStatus,
 } from "../../src/index.js";
 import type { IMessage } from "../../src/index.js";
-
-function makeHub() { return new MessageHub(); }
+import { makeHub } from "../support/helpers.js";
 
 // A virtual-time scheduler whose queued work runs only on an explicit flush().
 // This mirrors the C# Microsoft.Reactive.Testing.TestScheduler / Python

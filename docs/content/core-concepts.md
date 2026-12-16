@@ -8,10 +8,12 @@ naming changes by flavor.
 
 ## 4.2. Lifecycle-Aware ViewModels
 
-Every VM participates in the same construction state machine:
-`Destructed`, `Constructing`, `Constructed`, `Destructing`, and terminal
-`Disposed`. Construction, destruction, reconstruction, and disposal are part of
-the framework contract rather than host-app convention.
+Component-family VMs (component, composite, group, aggregate, and hierarchical
+VMs) follow the same construction state machine: `Destructed`, `Constructing`,
+`Constructed`, `Destructing`, and terminal `Disposed`. Construction,
+destruction, reconstruction, and disposal are part of the framework contract
+rather than host-app convention. Form, discriminator, modal, and notification
+VMs have disposal only and no construction states.
 
 Disposal is framework-wide and idempotent: independent teardown paths may call
 it without consumer-side coordination. It is valid from any state and runs a
@@ -20,9 +22,9 @@ is in the [Disposal Contract](primitives/disposal-contract.md).
 
 ## 4.3. Message Hub And Dispatcher
 
-Each VM receives a message hub and dispatcher. The hub carries property,
-lifecycle and collection messages across the tree, while the dispatcher
-centralizes foreground and background scheduling for reactive work.
+Component-family VMs receive a message hub and dispatcher. The hub carries
+property, lifecycle and collection messages across the tree, while the
+dispatcher centralizes foreground and background scheduling for reactive work.
 `CompositeVM` and `GroupVM` send one `CollectionChangedMessage` for each local
 collection change (ADR-0142). A batch that changes the collection sends one
 `Reset`. A renderer can follow composite and group membership through the hub.

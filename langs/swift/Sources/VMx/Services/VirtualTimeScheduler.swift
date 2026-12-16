@@ -1,3 +1,4 @@
+import Combine
 //
 // VirtualTimeScheduler — deterministic, time-advancing Combine `Scheduler`.
 //
@@ -20,7 +21,6 @@
 // therefore maps 1:1; `milliseconds`/`microseconds`/`nanoseconds` scale down.
 //
 import Foundation
-import Combine
 
 /// A Combine `Scheduler` with a virtual, advance-only clock. Scheduled work is
 /// enqueued keyed by its due virtual instant and run deterministically by
@@ -38,7 +38,8 @@ public final class VirtualTimeScheduler: Combine.Scheduler {
         /// `SignedNumeric` + `Comparable` (Strideable) AND
         /// `SchedulerTimeIntervalConvertible` (Combine `Scheduler`).
         public struct Stride: SchedulerTimeIntervalConvertible,
-                              Comparable, SignedNumeric {
+            Comparable, SignedNumeric
+        {
 
             /// The interval in seconds.
             public var value: Double
@@ -123,13 +124,25 @@ public final class VirtualTimeScheduler: Combine.Scheduler {
 
         let dueTime: Double
         let seq: Int
-        let work: () -> Void
+        /// The action. Cleared on cancel or when the item starts, so a
+        /// finished item keeps no captures in the queue.
+        var work: (() -> Void)?
         var state: State = .pending
 
         init(dueTime: Double, seq: Int, work: @escaping () -> Void) {
             self.dueTime = dueTime
             self.seq = seq
             self.work = work
+        }
+
+        /// Marks a pending item cancelled and returns its action, so the caller
+        /// releases it after the lock. Call with `lock` held.
+        func cancelLocked() -> (() -> Void)? {
+            guard state == .pending else { return nil }
+            state = .cancelled
+            let dropped = work
+            work = nil
+            return dropped
         }
     }
 
@@ -145,9 +158,9 @@ public final class VirtualTimeScheduler: Combine.Scheduler {
     // MARK: - Scheduler conformance
 
     public var now: SchedulerTimeType {
-        lock.lock()
-        defer { lock.unlock() }
-        return SchedulerTimeType(currentSeconds)
+        return lock.withLock {
+            return SchedulerTimeType(currentSeconds)
+        }
     }
 
     public var minimumTolerance: SchedulerTimeType.Stride { SchedulerTimeType.Stride(0) }
@@ -231,10 +244,10 @@ public final class VirtualTimeScheduler: Combine.Scheduler {
         AnyCancellable { [weak self, weak item] in
             guard let self, let item else { return }
             self.lock.lock()
-            if item.state == .pending {
-                item.state = .cancelled
-            }
+            let dropped = item.cancelLocked()
             self.lock.unlock()
+            // Released after the lock, so a capture's deinit never runs under it.
+            withExtendedLifetime(dropped) {}
         }
     }
 
@@ -262,8 +275,10 @@ public final class VirtualTimeScheduler: Combine.Scheduler {
             }
             first.state = .running
             currentSeconds = Swift.max(currentSeconds, first.dueTime)
+            let work = first.work
+            first.work = nil
             lock.unlock()
-            first.work()  // may enqueue more (re-locks via enqueue)
+            work?()  // may enqueue more (re-locks via enqueue)
             lock.lock()
             first.state = .completed
             lock.unlock()

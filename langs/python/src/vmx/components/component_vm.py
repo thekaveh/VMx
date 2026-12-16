@@ -5,14 +5,21 @@ See spec/05-component-vm.md §Variants.
 
 from __future__ import annotations
 
+import operator
 from collections.abc import Callable
-from typing import Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar, overload
 
+from typing_extensions import deprecated
+
+from vmx._renamed_keywords import UNSET, _Unset, resolve_required
 from vmx.components.base import _ComponentVMBase
 from vmx.components.protocols import ViewModelType
 from vmx.messages.protocols import Message
 from vmx.services.dispatcher import Dispatcher
 from vmx.services.message_hub import MessageHubProto
+
+if TYPE_CHECKING:
+    from vmx.components.builders import ComponentVMBuilder, ComponentVMOfBuilder
 
 M = TypeVar("M")
 
@@ -63,6 +70,8 @@ class ComponentVM(_ComponentVMBase):
     @staticmethod
     def builder() -> ComponentVMBuilder:
         """Return a new immutable builder for :class:`ComponentVM`."""
+        from vmx.components.builders import ComponentVMBuilder
+
         return ComponentVMBuilder()
 
     @classmethod
@@ -79,11 +88,13 @@ class ComponentVM(_ComponentVMBase):
     ) -> ComponentVM:
         """Construct a :class:`ComponentVM` from keyword options in one call.
 
-        An additive alternative to :meth:`builder` (ADR-0055 / VMX-020).
+        An additive alternative to :meth:`builder` (ADR-0055; spec/10-builders.md §7).
         Delegates to :class:`ComponentVMBuilder`, so required-field validation
         (``BuilderValidationError`` on a missing ``name``/``hub``/``dispatcher``)
         and the resulting VM are identical to the fluent path.
         """
+        from vmx.components.builders import ComponentVMBuilder
+
         builder = ComponentVMBuilder().hint(hint).background(background)
         if name is not None:
             builder = builder.name(name)
@@ -111,6 +122,26 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
     Type identifier: ``ViewModelType.COMPONENT``.
     """
 
+    @overload
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        model: M,
+        modeled_hinter: Callable[[M], str] | None = None,
+        on_model_changed: Callable[[M], None] | None = None,
+        model_equals: Callable[[M, M], bool] | None = None,
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        on_construct: Callable[[], None] | None = None,
+        on_destruct: Callable[[], None] | None = None,
+        background: bool = False,
+        vm_type: ViewModelType = ViewModelType.COMPONENT,
+    ) -> None: ...
+
+    @overload
+    @deprecated("initial_model is deprecated; use model (#1593).")
     def __init__(
         self,
         *,
@@ -119,6 +150,25 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         initial_model: M,
         modeled_hinter: Callable[[M], str] | None = None,
         on_model_changed: Callable[[M], None] | None = None,
+        model_equals: Callable[[M, M], bool] | None = None,
+        hub: MessageHubProto[Message],
+        dispatcher: Dispatcher,
+        on_construct: Callable[[], None] | None = None,
+        on_destruct: Callable[[], None] | None = None,
+        background: bool = False,
+        vm_type: ViewModelType = ViewModelType.COMPONENT,
+    ) -> None: ...
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        hint: str = "",
+        model: M | _Unset = UNSET,
+        initial_model: M | _Unset = UNSET,
+        modeled_hinter: Callable[[M], str] | None = None,
+        on_model_changed: Callable[[M], None] | None = None,
+        model_equals: Callable[[M, M], bool] | None = None,
         hub: MessageHubProto[Message],
         dispatcher: Dispatcher,
         on_construct: Callable[[], None] | None = None,
@@ -126,6 +176,7 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         background: bool = False,
         vm_type: ViewModelType = ViewModelType.COMPONENT,
     ) -> None:
+        resolved = resolve_required("ComponentVMOf", "model", model, "initial_model", initial_model)
         super().__init__(
             name=name,
             hint=hint,
@@ -135,12 +186,17 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
             on_destruct=on_destruct,
             background=background,
         )
-        self._model: M = initial_model
+        self._model: M = resolved
         self._modeled_hinter: Callable[[M], str] = (
             modeled_hinter if modeled_hinter is not None else _empty_hint
         )
         self._on_model_changed_cb: Callable[[M], None] | None = on_model_changed
-        self._modeled_hint: str = self._modeled_hinter(initial_model)
+        self._model_equals: Callable[[M, M], bool] = (
+            model_equals if model_equals is not None else operator.eq
+        )
+        self._modeled_hint: str = self._modeled_hinter(resolved)
+        # Counts accepted assignments; a nested assignment makes an outer one stale (CVM-013).
+        self._model_generation: int = 0
         self._vm_type: ViewModelType = vm_type
 
     @property
@@ -170,26 +226,49 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         """Apply terminal- and equality-guarded update per spec/05-component-vm.md."""
         if self._is_disposed():
             return
-        if self._model == value:
+        # An equal candidate is silent: no commit, hint, notification or callback (CVM-017).
+        if self._model_equals(self._model, value):
             return
 
-        self._model = value
-
-        self._notify_property_changed("model")
-
-        # Recompute modeled_hint.
+        # Prepare the hint first: a hinter failure propagates and changes nothing.
+        # Then commit Model and modeled_hint together, so every observer sees a
+        # consistent pair (spec/05 §3, CVM-013).
         new_hint = self._modeled_hinter(value)
-        if self._modeled_hint != new_hint:
-            self._modeled_hint = new_hint
-            self._notify_property_changed("modeled_hint")
+        hint_changed = self._modeled_hint != new_hint
+        self._model_generation += 1
+        generation = self._model_generation
+        self._model = value
+        self._modeled_hint = new_hint
 
-        # Invoke on_model_changed callback.
-        if self._on_model_changed_cb is not None:
-            self._on_model_changed_cb(value)
+        # A local-handler failure is held until the remaining steps have run, then the
+        # first failure is raised (the call-fed route, spec/03 §3.6).
+        first_error: BaseException | None = None
+
+        def hold(step: Callable[[], None]) -> None:
+            nonlocal first_error
+            try:
+                step()
+            except BaseException as error:
+                if first_error is None:
+                    first_error = error
+
+        hold(lambda: self._notify_property_changed("model"))
+        # A nested assignment already published the newer hint and callback, so this
+        # outer call stops here (CVM-013).
+        if generation == self._model_generation:
+            if hint_changed:
+                hold(lambda: self._notify_property_changed("modeled_hint"))
+            if self._on_model_changed_cb is not None:
+                callback = self._on_model_changed_cb
+                hold(lambda: callback(value))
+        if first_error is not None:
+            raise first_error
 
     @staticmethod
     def builder() -> ComponentVMOfBuilder[M]:
         """Return a new immutable builder for :class:`ComponentVMOf`."""
+        from vmx.components.builders import ComponentVMOfBuilder
+
         return ComponentVMOfBuilder()
 
     @classmethod
@@ -203,6 +282,7 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
         hint: str = "",
         modeled_hinter: Callable[[M], str] | None = None,
         on_model_changed: Callable[[M], None] | None = None,
+        model_equals: Callable[[M, M], bool] | None = None,
         on_construct: Callable[[], None] | None = None,
         on_destruct: Callable[[], None] | None = None,
         background: bool = False,
@@ -210,12 +290,14 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
     ) -> ComponentVMOf[M]:
         """Construct a :class:`ComponentVMOf` from keyword options in one call.
 
-        An additive alternative to :meth:`builder` (ADR-0055 / VMX-020).
+        An additive alternative to :meth:`builder` (ADR-0055; spec/10-builders.md §7).
         Delegates to :class:`ComponentVMOfBuilder`, so required-field validation
         (``BuilderValidationError`` on a missing ``name``/``hub``/``dispatcher``)
         and the resulting VM are identical to the fluent path. ``model`` is a
         required keyword.
         """
+        from vmx.components.builders import ComponentVMOfBuilder
+
         builder: ComponentVMOfBuilder[M] = ComponentVMOfBuilder()
         builder = builder.model(model).hint(hint).background(background).vm_type(vm_type)
         if name is not None:
@@ -228,12 +310,10 @@ class ComponentVMOf(Generic[M], _ComponentVMBase):
             builder = builder.modeled_hinter(modeled_hinter)
         if on_model_changed is not None:
             builder = builder.on_model_changed(on_model_changed)
+        if model_equals is not None:
+            builder = builder.model_equals(model_equals)
         if on_construct is not None:
             builder = builder.on_construct(on_construct)
         if on_destruct is not None:
             builder = builder.on_destruct(on_destruct)
         return builder.build()
-
-
-# Deferred import to avoid circular references — builders imports component_vm.
-from vmx.components.builders import ComponentVMBuilder, ComponentVMOfBuilder  # noqa: E402

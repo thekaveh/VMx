@@ -126,8 +126,6 @@ internal sealed class ForwardingMembership(IComponentVM wrapper, IComponentVM wr
         _wrapped.SetParent(parent is null ? null : new ParentAdapter(parent, this));
     }
 
-    internal void SetIsCurrent(bool value) => _wrapped.SetIsCurrent(value);
-
     internal bool CommitIsCurrent(bool value) => _wrapped.CommitIsCurrent(value);
 
     internal void PublishIsCurrent() => _wrapped.PublishIsCurrent();

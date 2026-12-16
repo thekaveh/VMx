@@ -12,13 +12,21 @@
     <MinSpecVersion>3.30.0</MinSpecVersion>
   </PropertyGroup>
 
+  <!-- Trim and AOT analyzers for net8.0 (#1713). The pin keeps the implicit
+       ILLink entry in packages.lock.json stable across SDK patch releases. -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <KnownILLinkPack Update="Microsoft.NET.ILLink.Tasks" ILLinkPackVersion="8.0.34" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="System.Reactive" />
     <!-- Microsoft.Bcl.AsyncInterfaces is no longer referenced directly (no IAsync*/
          await using/ValueTask usage); it arrives transitively via System.Text.Json on
          netstandard2.0 and stays pinned through the central PackageVersion (VMX-070). -->
     <PackageReference Include="System.Text.Json" Condition="'$(TargetFramework)' == 'netstandard2.0'" />
-    <PackageReference Include="System.Collections.Immutable" Condition="'$(TargetFramework)' == 'netstandard2.0'" />
   </ItemGroup>
 
   <ItemGroup>
@@ -38,6 +46,7 @@
     <!-- Allow test projects to access internal members (e.g. ComponentVMBase.Parent, IsCurrent setter). -->
     <InternalsVisibleTo Include="VMx.Tests" />
     <InternalsVisibleTo Include="VMx.Conformance.Tests" />
+    <InternalsVisibleTo Include="VMx.Notifications" />
   </ItemGroup>
   <ItemGroup>
     <!-- RS0016/RS0017 fail the build when the public API differs from

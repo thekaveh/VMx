@@ -36,10 +36,11 @@ export class RxDispatcher implements IDispatcher {
    *                stack AND the microtask queue, so background work does not
    *                starve pending I/O, timers, or paint).
    *
-   * VMX-087: background previously used `asapScheduler` (a Promise microtask),
+   * Background previously used `asapScheduler` (a Promise microtask),
    * which drains before the next macrotask and can starve the event loop —
    * contradicting the "background" intent. `asyncScheduler` is the genuine
-   * macrotask deferral. `immediate()` remains fully synchronous for tests.
+   * macrotask deferral (spec/11-threading.md §2). `immediate()` remains fully
+   * synchronous for tests.
    */
   static default(): RxDispatcher {
     return new RxDispatcher(queueScheduler, asyncScheduler);

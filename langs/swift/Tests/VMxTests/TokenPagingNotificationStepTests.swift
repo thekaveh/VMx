@@ -1,3 +1,4 @@
+import Combine
 //
 // TokenPagingNotificationStepTests.swift — COL-073 structural and ordering coverage.
 //
@@ -15,7 +16,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class TokenPagingNotificationStepTests: XCTestCase {
@@ -62,10 +63,13 @@ final class TokenPagingNotificationStepTests: XCTestCase {
     /// Observes the collection, property and one command's eligibility signals. A
     /// command raises its own canExecuteChanged when it starts and finishes, so the
     /// trace observes the command that the test does not execute.
-    private func record(_ sut: TokenPagedComposition<Int, String>, observingRefresh: Bool) -> Trace {
+    private func record(_ sut: TokenPagedComposition<Int, String>, observingRefresh: Bool) -> Trace
+    {
         let trace = Trace()
         sut.collectionChanged
-            .sink { event in trace.append(event.action == .reset ? "collection:reset" : "collection:other") }
+            .sink { event in
+                trace.append(event.action == .reset ? "collection:reset" : "collection:other")
+            }
             .store(in: &cancellables)
         sut.propertyChanged
             .sink { trace.append("property:\($0)") }
@@ -84,7 +88,7 @@ final class TokenPagingNotificationStepTests: XCTestCase {
 
     /// COL-073 — structural: no token-paging publisher can fail, so no notification
     /// step can be skipped by a failing subscriber.
-    func testCOL073TokenPagingPublishersCannotFail() {
+    func testCol073TokenPagingPublishersCannotFail() {
         let sut = pager(FirstPage(([1, 2], nil)))
 
         XCTAssertTrue(failureType(of: sut.collectionChanged) == Never.self)
@@ -95,7 +99,7 @@ final class TokenPagingNotificationStepTests: XCTestCase {
 
     /// COL-073 — an appending load runs the Reset event, the three property
     /// notifications and the command re-signal once each, in that order.
-    func testCOL073AppendingLoadRunsEveryStepOnceInOrder() async throws {
+    func testCol073AppendingLoadRunsEveryStepOnceInOrder() async throws {
         let sut = pager(FirstPage(([1, 2], nil)))
         let trace = record(sut, observingRefresh: true)
 
@@ -116,7 +120,7 @@ final class TokenPagingNotificationStepTests: XCTestCase {
     }
 
     /// COL-073 — a replacing refresh runs the same steps once each, in the same order.
-    func testCOL073ReplacingRefreshRunsEveryStepOnceInOrder() async throws {
+    func testCol073ReplacingRefreshRunsEveryStepOnceInOrder() async throws {
         let firstPage = FirstPage(([1, 2], "t2"))
         let sut = pager(firstPage)
         try await sut.loadMoreCommand.executeAsync()
@@ -142,7 +146,7 @@ final class TokenPagingNotificationStepTests: XCTestCase {
 
     /// COL-073 — a Reset subscriber that disposes the composition stops the later
     /// property and command steps.
-    func testCOL073DisposingResetSubscriberStopsTheLaterSteps() async throws {
+    func testCol073DisposingResetSubscriberStopsTheLaterSteps() async throws {
         let sut = pager(FirstPage(([1, 2], nil)))
         let trace = Trace()
         sut.collectionChanged
@@ -157,6 +161,7 @@ final class TokenPagingNotificationStepTests: XCTestCase {
 
         try await sut.loadMoreCommand.executeAsync()
 
-        XCTAssertEqual(trace.entries, [])
+        // Only the refresh command's one disposal notification (CMD-025).
+        XCTAssertEqual(trace.entries, ["command:canExecuteChanged"])
     }
 }

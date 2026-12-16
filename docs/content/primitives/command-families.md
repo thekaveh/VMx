@@ -23,7 +23,8 @@ workflow needs it.
 
 The shipped command surface breaks down into a few layers:
 
-- `RelayCommand`, parameterized `RelayCommand<T>`, and `AsyncRelayCommand`
+- `RelayCommand`, parameterized `RelayCommand<T>` (`RelayCommandOf` in Python,
+  TypeScript, Swift and Rust), and `AsyncRelayCommand`
 - decorators: `CompositeCommand`, `DecoratorCommand`,
   `ConfirmationDecoratorCommand`
 - fluent helpers: `Confirm`, `PrecedeWith`, `SucceedWith`, `WrapWith`
@@ -82,19 +83,28 @@ state. A repeated disposal and the inner command's subscribers get nothing
 
 Representative naming differences:
 
-| Concept          | C#                         | Python                        | TypeScript                 | Swift                      | Rust                          |
-| ---------------- | -------------------------- | ----------------------------- | -------------------------- | -------------------------- | ----------------------------- |
-| Builder entry    | `RelayCommand.Builder()`   | `RelayCommand.builder()`      | `RelayCommand.builder()`   | `RelayCommand.builder()`   | `RelayCommand::builder()`     |
-| Trigger setter   | `Triggers(...)`            | `triggers(...)`               | `triggers(...)`            | `triggers(...)`            | `trigger(...)`                |
-| Imperative raise | `RaiseCanExecuteChanged()` | `raise_can_execute_changed()` | `raiseCanExecuteChanged()` | `raiseCanExecuteChanged()` | `raise_can_execute_changed()` |
-| Confirm helper   | extension `Confirm(...)`   | `confirm(...)` helper         | `confirm(...)` helper      | `confirm(...)` helper      | `confirm(...)`                |
+| Concept               | C#                                         | Python                             | TypeScript                      | Swift                           | Rust                              |
+| --------------------- | ------------------------------------------ | ---------------------------------- | ------------------------------- | ------------------------------- | --------------------------------- |
+| Builder entry         | `RelayCommand.Builder()`                   | `RelayCommand.builder()`           | `RelayCommand.builder()`        | `RelayCommand.builder()`        | `RelayCommand::builder()`         |
+| Parameterized command | `RelayCommand<T>`                          | `RelayCommandOf[T]`                | `RelayCommandOf<T>`             | `RelayCommandOf<T>`             | `RelayCommandOf<T>`               |
+| Parameterized builder | `RelayCommand<T>.Builder()`                | `RelayCommandOf.builder()`         | `RelayCommandOf.builder<T>()`   | `RelayCommandOf<T>.builder()`   | `RelayCommandOf::<T>::builder()`  |
+| Trigger setter        | `Triggers(...)`                            | `triggers(...)`                    | `triggers(...)`                 | `triggers(...)`                 | `trigger(...)`                    |
+| Filtered trigger | `Triggers(hub.Messages.Where(...).Select(_ => Unit.Default))` | `triggers(hub.messages.pipe(ops.filter(...)))` | `triggers(hub.messages.pipe(filter(...)))` | `triggers(hub.messages.filter(...).map { _ in () }.eraseToAnyPublisher())` | `trigger_when(hub, filter)` |
+| Imperative raise      | `RaiseCanExecuteChanged()`                 | `raise_can_execute_changed()`      | `raiseCanExecuteChanged()`      | `raiseCanExecuteChanged()`      | `raise_can_execute_changed()`     |
+| Confirm helper        | extension `Confirm(...)`                   | `confirm(...)` helper              | `confirm(...)` helper           | `confirm(...)` helper           | `confirm(...)`                    |
+| Dialog confirm helper | extension `Confirm(dialogService, prompt)` | `confirm_with_dialog_service(...)` | `confirmWithDialogService(...)` | `confirmWithDialogService(...)` | Rust has no dialog-service helper |
+| Fix a parameter       | extension `WithParameter(...)`             | `with_parameter(...)` helper       | `withParameter(...)` helper     | `withParameter(...)` helper     | `with_parameter(...)` method      |
 
 ### 6.3.4.1. Rust Notes
 
 In Rust, the fluent helpers come from the `CommandExt` trait
 (`use vmx::CommandExt;`). Every `Command + Clone + 'static` type implements it.
-`RelayCommand` also has the same methods inherently, so its calls need no
-import.
+`RelayCommand`, `CompositeCommand`, `DecoratorCommand` and
+`ConfirmationDecoratorCommand` also have `can_execute` and `execute` inherently,
+so their calls need no import.
+
+`RelayCommandOf::with_parameter` is an inherent method. It returns a
+`RelayCommand`, so the result takes every `CommandExt` helper.
 
 A command that is not `Clone`, or an `Arc<dyn Command>`, uses the helpers
 through an `Arc`. Pass `NO_PREDICATE` or `NO_HOOK` for an absent `wrap_with`
@@ -189,6 +199,45 @@ decorators forward inner `CanExecuteChanged` notifications but do not expose a
 synthetic raise method. Retain the owning relay reference when decorating a
 command that needs imperative invalidation.
 
+### 6.3.5.1. Blocked Reason
+
+A relay or async command can say why it is blocked. The builder's
+`blockedReason` step takes a function that returns the application's text, or
+`null`. A non-null reason makes `canExecute()` false, so the reason never
+disagrees with the gate. `blockedReason()` returns the text for a view to show
+beside a disabled control.
+
+Core never formats or localizes the text. A disposed command reports no reason,
+and an async command reports none while it runs. A view re-reads the reason on
+`canExecuteChanged`. Raise that notification, through a trigger or
+`raiseCanExecuteChanged()`, when an input of the reason changes. A parameterized
+command passes its parameter to the function.
+
+<!-- checked-snippet: langs/typescript/tests/unit/blockedReasonRecipe.test.ts#blocked-reason -->
+
+```ts
+let credits = 40;
+const creditsChanged = new Subject<void>();
+const buy = RelayCommand.builder()
+  .task(() => {
+    credits -= 100;
+  })
+  .blockedReason(() => (credits < 100 ? "Not enough credits" : null))
+  .triggers(creditsChanged)
+  .build();
+
+// The view re-reads the gate and the reason on each notification.
+const buyButton = { enabled: false, tooltip: "" };
+buy.canExecuteChanged.subscribe(() => {
+  buyButton.enabled = buy.canExecute();
+  buyButton.tooltip = buy.blockedReason() ?? "";
+});
+
+creditsChanged.next(); // still short: disabled, with the reason as tooltip
+credits = 120;
+creditsChanged.next(); // enough credits: enabled, no tooltip
+```
+
 ## 6.3.6. Example
 
 Canonical relay-command shape, closing the current tab of a composite:
@@ -213,6 +262,22 @@ concrete examples.
 
 To bind a form's approval, bind `form.approveCommand` directly. Its
 `CanExecute` turns false while a save is in flight (ADR-0143).
+
+To wrap a parameterized command, fix its parameter first. `withParameter`
+returns a parameterless relay command that reads the parameter each time it
+runs, so this confirmation removes the tag that is selected when the user
+confirms:
+
+```ts
+const removeSelected = confirm(
+  withParameter(removeTag, () => selectedTag),
+  () => dialogService.confirm("Remove the tag?"),
+);
+```
+
+Disposing `removeSelected` does not dispose `removeTag`. The C# and Python
+wrappers also pass the parameter they receive to each inner command
+(ADR-0009).
 
 ## 6.3.7. Common Pitfalls
 

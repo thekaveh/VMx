@@ -50,6 +50,23 @@ may supersede active work: the latest admitted start wins, so a loader that
 ignores cancellation cannot overwrite newer state. Loader faults become Error
 state and do not also escape through the async command error channel.
 
+Pass an initial value to start in `Ready` without loading; the first new value then comes from `reload`.
+
+The `refresh` and `ensureLoaded` intents (`refresh_async` and
+`ensure_loaded_async` in Rust, `RefreshAsync` and `EnsureLoadedAsync` in C#,
+`ensure_loaded` in Python) choose the admitted operation from the status, and
+neither is a command (ADR-0302, `ARES-014`, `ARES-015`). `refresh` loads from
+Idle and reloads from Loading, Ready, or Error; from Loading the reload
+supersedes the current operation. `ensureLoaded` loads from Idle, retries from
+Error, and starts nothing from Loading or Ready: it completes at once and does
+not wait for the current operation. Both are silent no-ops after disposal. Use
+`ensureLoaded` for "load when needed" and `refresh` when the caller always
+wants a new value.
+
+The `reset` intent (`Reset()` in C#) returns a loaded, failed, or loading
+resource to Idle and releases its value. It has no command (ADR-0303,
+`ARES-016`, `ARES-017`).
+
 Retention defaults to `DiscardPrevious`, which releases an accepted value
 before the replacement load. `RetainPrevious` keeps that value visible while
 loading and restores it on cancellation. An optional cleanup callback makes
@@ -151,6 +168,15 @@ and inject them through the loader closure.
 
 For a pushed connection state that reconnects over time, use the connection
 state recipe in [Integration](../integration/index.md) instead.
+
+To add behavior around an `AsyncResourceVM`, such as a retry rule, a poll, or
+a load gate, write a view-model that owns the resource as a member instead of
+subclassing it. Call `Own(...)` in C#, `_own(...)` in Python, and `own(...)` in
+the other flavors, so the resource is disposed with its owner. Only Python and
+TypeScript allow a subclass: the class is sealed in C# and `final` in Swift, and
+Rust has no class inheritance, so the member form is the only form there. The
+polling recipe below shows the pattern in
+[Retry, Polling And Cancellation](#6531-retry-polling-and-cancellation).
 
 ### 6.5.3.1. Retry, Polling And Cancellation
 
@@ -281,6 +307,23 @@ copy(): void {
 Dispose the task with the view-model. A test advances the virtual-time
 scheduler by two seconds and checks that the label is gone.
 
+### 6.5.3.4. Returning To Idle On A Context Change
+
+When the context changes, for example when a pane is re-pointed to another
+item, call `reset()` instead of disposing the resource and building a new one.
+The reset cancels in-flight work, releases the value, and leaves the resource
+Idle, so the next `refresh()` or `ensureLoaded()` starts from a clean state. A
+late result from the cancelled work is stale: its value is cleaned and never
+shown. A reset from Idle, or after disposal, publishes nothing.
+
+| Flavor     | Call      |
+| ---------- | --------- |
+| C#         | `Reset()` |
+| Python     | `reset()` |
+| TypeScript | `reset()` |
+| Swift      | `reset()` |
+| Rust       | `reset()` |
+
 ## 6.5.4. Reactive Search Sources
 
 `SearchableState<TItem>` always keeps its existing lazy item supplier. Add the
@@ -406,7 +449,7 @@ VMx has no compare-and-assign helper, by design (spec 05 §2.3, ADR-0083 §4.4).
 `_notifyPropertyChanged` does not compare or assign values. The setter keeps
 the idiom: compare, assign, then notify. The `quantity` setter above shows it:
 an assignment of the same value returns early and publishes nothing. See
-[Authoring A Mutable Property](viewmodel-families/component-family.md#6229-authoring-a-mutable-property)
+[Authoring A Mutable Property](viewmodel-families/component-family.md#6239-authoring-a-mutable-property)
 for the helper name in each flavor.
 
 ### 6.5.5.3. Expansion Commands
@@ -417,6 +460,8 @@ for the helper name in each flavor.
 is the matching `can*` check, and its `CanExecuteChanged` fires on every
 expansion change. The helper builds each command on its first read and owns
 it: disposing the helper disposes the commands, which are then inert.
+`SetExpanded(value)` sets the state from a Boolean and behaves as `Expand()`
+or `Collapse()`.
 
 The helper publishes nothing to a message hub. The owning VM publishes
 `isExpanded` with a one-line forwarder, and re-exports the commands it binds:
@@ -473,14 +518,14 @@ commands use as their trigger.
 
 ## 6.5.6. Cross-Language Surface
 
-| Helper                    | Key surface                                       |
-| ------------------------- | ------------------------------------------------- |
-| `SearchableState<TItem>`  | search term, filtered view, force-search          |
-| `ExpandableState`         | expanded flag, expand/collapse/toggle + commands  |
-| `DerivedProperty<TValue>` | value, value-changed, optional write-back         |
-| `DiscriminatorVM<TKey>`   | active key, modal depth, clear/open/close helpers |
-| `FormVM<TM>`              | model, snapshot, dirty/valid state, approve/deny  |
-| `AsyncResourceVM<T>`      | state snapshot, load/reload/cancel commands       |
+| Helper                    | Key surface                                                            |
+| ------------------------- | ---------------------------------------------------------------------- |
+| `SearchableState<TItem>`  | search term, filtered view, force-search                               |
+| `ExpandableState`         | expanded flag, expand/collapse/toggle/set + commands                   |
+| `DerivedProperty<TValue>` | value, value-changed, optional write-back                              |
+| `DiscriminatorVM<TKey>`   | active key, modal depth, clear/open/close helpers                      |
+| `FormVM<TM>`              | model, snapshot, dirty/valid state, approve/deny                       |
+| `AsyncResourceVM<T>`      | state, load/reload/cancel commands, refresh/ensureLoaded/reset intents |
 
 ## 6.5.7. Example
 
@@ -505,6 +550,8 @@ That composition style is the norm in VMx.
 - Using `DerivedProperty` as an imperative setter shortcut instead of letting it
   stay source-driven.
 - Treating `AsyncResourceVM` as a cache, transport client, or paging owner.
+- Subclassing `AsyncResourceVM` to add behavior. Own it as a member instead,
+  as §6.5.3 shows.
 - Forgetting cleanup when the loaded value owns a handle or subscription.
 
 ## 6.5.9. Related Primitives

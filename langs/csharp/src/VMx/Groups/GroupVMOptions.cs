@@ -9,7 +9,7 @@ namespace VMx.Groups;
 /// <see cref="GroupVM{VM}.Create(GroupVMOptions{VM})"/> as a one-call alternative
 /// to the fluent <see cref="GroupVMBuilder{VM}"/>; the
 /// factory delegates to that builder, so validation and the resulting VM are
-/// identical (ADR-0055 / VMX-020).
+/// identical (ADR-0055; spec/10-builders.md §7).
 /// </summary>
 /// <typeparam name="VM">The child viewmodel type.</typeparam>
 public sealed record GroupVMOptions<VM>

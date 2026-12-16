@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from tests.schedulers import QueueScheduler
 from vmx.aggregates.builders import AggregateVM2Builder, AggregateVM3Builder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder
@@ -25,20 +26,12 @@ KINDS = ["composite", "group", "aggregate"]
 LAYOUTS = ["sb", "bb", "ssb"]
 
 
-class _Queue:
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        self.actions.append(action)
-
-
 class _Env:
     def __init__(self) -> None:
-        self.fg = _Queue()
-        self.bg = _Queue()
-        self.dispatcher = RxDispatcher(self.fg, self.bg)  # type: ignore[arg-type]
-        self.hub: MessageHub[object] = MessageHub()
+        self.fg = QueueScheduler()
+        self.bg = QueueScheduler()
+        self.dispatcher = RxDispatcher(self.fg, self.bg)
+        self.hub: MessageHub = MessageHub()
         self.log: list[str] = []
         self.errors: list[BaseException] = []
         self.hub.messages.subscribe(self._record)

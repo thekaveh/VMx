@@ -1,3 +1,4 @@
+import Combine
 //
 // ReleaseOutsideLockTests.swift — a user object released by a VMx primitive
 // must be released after the primitive's non-recursive critical section, so a
@@ -10,7 +11,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class ReleaseOutsideLockTests: XCTestCase {
@@ -46,7 +47,7 @@ final class ReleaseOutsideLockTests: XCTestCase {
         if let error = failure.value { XCTFail("\(description) threw \(error)") }
     }
 
-    /// HUB-010 — a re-entrantly sent message whose deinit sends on the hub is
+    /// A re-entrantly sent message whose deinit sends on the hub is
     /// released outside the hub's gate after the drain delivers it.
     func testHubDrainReleasesMessagesOutsideGate() {
         runOffMain("nested drain") {
@@ -66,7 +67,7 @@ final class ReleaseOutsideLockTests: XCTestCase {
         }
     }
 
-    /// HUB-012 — messages dropped by a dispose inside a transaction are
+    /// Messages dropped by a dispose inside a transaction are
     /// released outside the hub's gate.
     func testHubDisposeReleasesDroppedMessagesOutsideGate() {
         runOffMain("dispose in transaction") {
@@ -91,7 +92,7 @@ final class ReleaseOutsideLockTests: XCTestCase {
         }
     }
 
-    /// COL-065 — a token refresh that replaces the accumulator releases the
+    /// A token refresh that replaces the accumulator releases the
     /// prior items after the state queue, so an item's deinit can read it.
     func testTokenRefreshReleasesReplacedItemsOutsideStateQueue() {
         runOffMain("refresh items") {
@@ -109,12 +110,14 @@ final class ReleaseOutsideLockTests: XCTestCase {
         }
     }
 
-    /// COL-065 — a token refresh releases the replaced continuation token
+    /// A token refresh releases the replaced continuation token
     /// after the state queue, so the token's deinit can read `currentToken`.
     func testTokenRefreshReleasesReplacedTokenOutsideStateQueue() {
         runOffMain("refresh token") {
             let owner = WeakBox<TokenPagedComposition<Int, ReadingToken>>()
-            let comp = TokenPagedComposition<Int, ReadingToken>(fetchNext: { _ in ([1], ReadingToken(owner)) })
+            let comp = TokenPagedComposition<Int, ReadingToken>(fetchNext: { _ in
+                ([1], ReadingToken(owner))
+            })
             owner.value = comp
             try Self.await { try await comp.refreshCommand.executeAsync() }
             try Self.await { try await comp.refreshCommand.executeAsync() }

@@ -45,6 +45,20 @@ public class CommandConformanceTests
         cmd.CanExecute(null).Should().BeFalse("predicate returns false → CanExecute is false");
     }
 
+    // CMD-024 — a raising predicate makes CanExecute return false.
+    [Fact, Trait("Conformance", "CMD-024")]
+    public void CMD_024_Raising_Predicate_CanExecute_Returns_False()
+    {
+        var cmd = RelayCommand.Builder()
+            .Predicate(() => throw new InvalidOperationException("boom"))
+            .Build();
+
+        // Must not propagate — returns false defensively.
+        var act = () => cmd.CanExecute(null);
+        act.Should().NotThrow();
+        cmd.CanExecute(null).Should().BeFalse("throwing predicate is treated as false");
+    }
+
     // CMD-004 — Trigger emission fires CanExecuteChanged.
     [Fact, Trait("Conformance", "CMD-004")]
     public void CMD_004_Trigger_Emission_Fires_CanExecuteChanged()
@@ -479,6 +493,52 @@ public class CommandConformanceTests
     // -----------------------------------------------------------------------
     // Fixture DTOs
     // -----------------------------------------------------------------------
+
+    // CMD-022 — An externally cancelled async execution stays in flight until its body ends.
+    [Fact, Trait("Conformance", "CMD-022")]
+    public async Task CMD_022_External_Cancellation_Holds_InFlight_Until_Body_Ends()
+    {
+        using var external = new CancellationTokenSource();
+        var started = new TaskCompletionSource();
+        var cancelled = new TaskCompletionSource();
+        var release = new TaskCompletionSource();
+        var runs = 0;
+        var flags = new List<bool>();
+        var cmd = AsyncRelayCommand.Builder()
+            .Task(async ct =>
+            {
+                runs++;
+                started.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.Infinite, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    cancelled.TrySetResult();
+                    await release.Task;
+                    throw;
+                }
+            })
+            .Build();
+        cmd.CanExecuteChanged += (_, _) => flags.Add(cmd.IsExecuting);
+        var run = cmd.ExecuteAsync(null, external.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        external.Cancel();
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        cmd.IsExecuting.Should().BeTrue();
+        cmd.CanExecute(null).Should().BeFalse();
+        await cmd.ExecuteAsync();
+        runs.Should().Be(1);
+
+        release.SetResult();
+        await FluentActions.Awaiting(() => run).Should().ThrowAsync<OperationCanceledException>();
+        cmd.IsExecuting.Should().BeFalse();
+        cmd.CanExecute(null).Should().BeTrue();
+        flags.Should().Equal(true, false);
+    }
 
     private sealed class CommandTruthTable
     {

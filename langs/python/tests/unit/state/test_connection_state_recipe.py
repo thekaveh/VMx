@@ -3,6 +3,7 @@
 The blocks between the docs-snippet markers are shown verbatim, dedented, in
 docs/content/integration/index.md; `make docs-check` keeps them
 equal. No conformance ID: this is a recipe over ComponentVMOf, not a primitive.
+The public-import region backs docs/content/primitives/patterns-and-anti-patterns.md.
 """
 
 from __future__ import annotations
@@ -10,7 +11,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
+# docs-snippet:start public-import
 from vmx import NULL_DISPATCHER, ComponentVMOf, Message, MessageHub, PropertyChangedMessage
+
+# docs-snippet:end public-import
 
 
 # docs-snippet:start connection-state
@@ -34,7 +38,8 @@ def advance(current: FeedState, reported: FeedState) -> FeedState:
 
 def _feed(hub: MessageHub[Message]) -> ComponentVMOf[FeedState]:
     feed: ComponentVMOf[FeedState] = (
-        ComponentVMOf.builder()
+        ComponentVMOf[FeedState]
+        .builder()
         .name("feed")
         .model(FeedState(Feed.CONNECTED))
         .services(hub, NULL_DISPATCHER)

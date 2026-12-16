@@ -5,15 +5,19 @@ export interface CommandDoubleOptions {
   readonly canExecute?: boolean;
 }
 
-/** Runner-neutral controllable double for a parameterless command. */
-export class CommandDouble implements ICommand {
+/**
+ * State shared by the parameterless and parameterized command doubles: the
+ * re-evaluation subject, the enabled flag, the stored failure and the disposed
+ * flag. Each public double keeps its own `canExecute`, `execute`, recording and
+ * `clear()`. Not exported.
+ */
+class CommandDoubleCore {
   readonly #canExecuteChanged = new Subject<void>();
   #canExecute: boolean;
   #failure: Error | null = null;
-  #executionCount = 0;
   #disposed = false;
 
-  constructor(options: CommandDoubleOptions = {}) {
+  constructor(options: CommandDoubleOptions) {
     this.#canExecute = options.canExecute ?? true;
   }
 
@@ -21,17 +25,13 @@ export class CommandDouble implements ICommand {
     return this.#canExecuteChanged.asObservable();
   }
 
-  get executionCount(): number {
-    return this.#executionCount;
-  }
-
-  canExecute(): boolean {
+  /** True when the double is not disposed and its enabled flag is set. */
+  canRun(): boolean {
     return !this.#disposed && this.#canExecute;
   }
 
-  execute(): void {
-    if (!this.canExecute()) return;
-    this.#executionCount += 1;
+  /** Throws the stored failure, when one is set. */
+  throwFailure(): void {
     if (this.#failure !== null) throw this.#failure;
   }
 
@@ -47,10 +47,6 @@ export class CommandDouble implements ICommand {
 
   failWith(error: Error | null): void {
     this.#failure = error;
-  }
-
-  clear(): void {
-    this.#executionCount = 0;
   }
 
   dispose(): void {
@@ -60,20 +56,65 @@ export class CommandDouble implements ICommand {
   }
 }
 
-/** Runner-neutral controllable double for a parameterized command. */
-export class CommandDoubleOf<T> implements ICommandOf<T> {
-  readonly #canExecuteChanged = new Subject<void>();
-  readonly #executions: T[] = [];
-  #canExecute: boolean;
-  #failure: Error | null = null;
-  #disposed = false;
+/** Runner-neutral controllable double for a parameterless command. */
+export class CommandDouble implements ICommand {
+  readonly #core: CommandDoubleCore;
+  #executionCount = 0;
 
   constructor(options: CommandDoubleOptions = {}) {
-    this.#canExecute = options.canExecute ?? true;
+    this.#core = new CommandDoubleCore(options);
   }
 
   get canExecuteChanged(): Observable<void> {
-    return this.#canExecuteChanged.asObservable();
+    return this.#core.canExecuteChanged;
+  }
+
+  get executionCount(): number {
+    return this.#executionCount;
+  }
+
+  canExecute(): boolean {
+    return this.#core.canRun();
+  }
+
+  execute(): void {
+    if (!this.canExecute()) return;
+    this.#executionCount += 1;
+    this.#core.throwFailure();
+  }
+
+  setCanExecute(value: boolean): void {
+    this.#core.setCanExecute(value);
+  }
+
+  raiseCanExecuteChanged(): void {
+    this.#core.raiseCanExecuteChanged();
+  }
+
+  failWith(error: Error | null): void {
+    this.#core.failWith(error);
+  }
+
+  clear(): void {
+    this.#executionCount = 0;
+  }
+
+  dispose(): void {
+    this.#core.dispose();
+  }
+}
+
+/** Runner-neutral controllable double for a parameterized command. */
+export class CommandDoubleOf<T> implements ICommandOf<T> {
+  readonly #core: CommandDoubleCore;
+  readonly #executions: T[] = [];
+
+  constructor(options: CommandDoubleOptions = {}) {
+    this.#core = new CommandDoubleCore(options);
+  }
+
+  get canExecuteChanged(): Observable<void> {
+    return this.#core.canExecuteChanged;
   }
 
   get executions(): readonly T[] {
@@ -81,27 +122,25 @@ export class CommandDoubleOf<T> implements ICommandOf<T> {
   }
 
   canExecute(_parameter: T): boolean {
-    return !this.#disposed && this.#canExecute;
+    return this.#core.canRun();
   }
 
   execute(parameter: T): void {
     if (!this.canExecute(parameter)) return;
     this.#executions.push(parameter);
-    if (this.#failure !== null) throw this.#failure;
+    this.#core.throwFailure();
   }
 
   setCanExecute(value: boolean): void {
-    if (this.#disposed || value === this.#canExecute) return;
-    this.#canExecute = value;
-    this.raiseCanExecuteChanged();
+    this.#core.setCanExecute(value);
   }
 
   raiseCanExecuteChanged(): void {
-    if (!this.#disposed) this.#canExecuteChanged.next();
+    this.#core.raiseCanExecuteChanged();
   }
 
   failWith(error: Error | null): void {
-    this.#failure = error;
+    this.#core.failWith(error);
   }
 
   clear(): void {
@@ -109,9 +148,7 @@ export class CommandDoubleOf<T> implements ICommandOf<T> {
   }
 
   dispose(): void {
-    if (this.#disposed) return;
-    this.#disposed = true;
-    this.#canExecuteChanged.complete();
+    this.#core.dispose();
   }
 }
 

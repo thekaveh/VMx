@@ -39,7 +39,7 @@ class _Box:
         b = self._leaf("b")
         if kind == "composite":
             self.vm: Any = (
-                CompositeVMBuilder()
+                CompositeVMBuilder[ComponentVM]()
                 .name("box")
                 .services(self.hub, self.dispatcher)
                 .children(lambda: [a, b])
@@ -47,7 +47,7 @@ class _Box:
             )
         elif kind == "group":
             self.vm = (
-                GroupVMBuilder()
+                GroupVMBuilder[ComponentVM]()
                 .name("box")
                 .services(self.hub, self.dispatcher)
                 .children(lambda: [a, b])
@@ -55,7 +55,7 @@ class _Box:
             )
         else:
             self.vm = (
-                AggregateVM2Builder()
+                AggregateVM2Builder[ComponentVM, ComponentVM]()
                 .name("box")
                 .services(self.hub, self.dispatcher)
                 .component_1(lambda: self._leaf("a"))

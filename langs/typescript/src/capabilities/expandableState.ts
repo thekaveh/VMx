@@ -116,6 +116,17 @@ export class ExpandableState
   }
 
   /**
+   * Sets the expansion from a Boolean: `true` behaves as `expand()` and `false`
+   * as `collapse()`. A call with the current value changes nothing: it emits no
+   * `isExpandedChanged` value and raises no `canExecuteChanged`. After
+   * `dispose()` the call does nothing. `isExpanded` stays read-only.
+   */
+  setExpanded(expanded: boolean): void {
+    if (expanded) this.expand();
+    else this.collapse();
+  }
+
+  /**
    * Disposes the commands that were read, then completes `isExpandedChanged`.
    * Every step runs; the first failure is rethrown. Idempotent: subsequent
    * calls are a no-op.

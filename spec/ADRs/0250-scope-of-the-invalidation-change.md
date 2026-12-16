@@ -27,11 +27,11 @@ ADR-0247 §2.3 (D3) includes Python `_invalidate_subtree_nodes` in the change. T
 
 ### 1.3 Code on origin/develop
 
-- Python `invalidate_subtree` (`langs/python/src/vmx/hierarchical/hierarchical_vm.py` L679-L687) calls `_invalidate_subtree_nodes`. That function uses an explicit stack (L689-L704). It was merged in commit eeff14ab, pull request #2228.
+- Python `invalidate_subtree` (`langs/python/src/vmx/hierarchical/hierarchical_vm.py` at commit `ae8704c^`, L679-L687) calls `_invalidate_subtree_nodes`. That function uses an explicit stack (L689-L704 at commit `ae8704c^`). It was merged in commit eeff14ab, pull request #2228.
 - Before eeff14ab, in commit 28f91cd6, the same function recursed once per level. Its self-call is at L671 of the same file.
 - ADR-0247 section 1 measured the recursion on origin/develop 3b027405, before pull request #2228. There `invalidateSubtree` failed in Python at 974 to 1036 levels, and the default recursion limit is 1000. This ADR does not repeat that measurement.
-- The other flavors have their iterative invalidation on origin/develop. TypeScript `invalidateSubtree` is at `langs/typescript/src/hierarchical/hierarchicalVm.ts` L601, and its explicit stack is at L606 (commit 28f91cd6, pull request #2222). C# `InvalidateSubtree` and `DropSubtree` are at `langs/csharp/src/VMx/Hierarchical/HierarchicalVM.cs` L589-L596 (commit 0aca93e3, pull request #2223). Rust `invalidate_subtree_from_live_ancestor` is at `langs/rust/src/hierarchical.rs` L986, and its explicit stack is at L991 (commit c938339c, pull request #2224).
-- Swift `invalidateMaterializedSubtree` is iterative on origin/develop (`langs/swift/Sources/VMx/Hierarchical/HierarchicalVM.swift`, from L740). Its iterative form landed with pull request #2225 (commit 7d445367), which is merged. This section described the state before that merge.
+- The other flavors have their iterative invalidation on origin/develop. TypeScript `invalidateSubtree` is at `langs/typescript/src/hierarchical/hierarchicalVm.ts` at commit `ae8704c^`, L601, and its explicit stack is at L606 at that commit (commit 28f91cd6, pull request #2222). C# `InvalidateSubtree` and `DropSubtree` are at `langs/csharp/src/VMx/Hierarchical/HierarchicalVM.cs` at commit `ae8704c^`, L589-L596 (commit 0aca93e3, pull request #2223). Rust `invalidate_subtree_from_live_ancestor` is at `langs/rust/src/hierarchical.rs` at commit `ae8704c^`, L986, and its explicit stack is at L991 at that commit (commit c938339c, pull request #2224).
+- Swift `invalidateMaterializedSubtree` is iterative on origin/develop (`langs/swift/Sources/VMx/Hierarchical/HierarchicalVM.swift` at commit `ae8704c^`, from L740). Its iterative form landed with pull request #2225 (commit 7d445367), which is merged.
 
 ## 2. Decision
 
@@ -41,7 +41,7 @@ The issue body is the source for the scope. ADR-0247 section 1 is corrected as f
 
 (a) The issue names path-cache invalidation as in scope. It names Python `invalidate_subtree` as out of scope. It does not name `invalidateSubtree` in camelCase. The sentence "`invalidateSubtree` still recurses once per level in every flavor" describes the code before the fix. It does not describe the scope of the issue.
 
-(b) The attach cycle check is not in the Summary, the requested outcome or the Scope of the issue. The issue names the Python attach check only in its evidence table, at df169610 L352-L358. The requested outcome does not ask for the attach check. On origin/develop the same check starts in `_attach_child` (defined at L347), which calls `_reject_reparent_cycle` at L359. The cases of that check are at L412, L414, L416 and L418 of the same file.
+(b) The attach cycle check is not in the Summary, the requested outcome or the Scope of the issue. The issue names the Python attach check only in its evidence table, at df169610 L352-L358. The requested outcome does not ask for the attach check. At commit `ae8704c^`, in `langs/python/src/vmx/hierarchical/hierarchical_vm.py`, the same check starts in `_attach_child` (defined at L347), which calls `_reject_reparent_cycle` at L359. The cases of that check are at L412, L414, L416 and L418 of the same file.
 
 The decision text of ADR-0247 is not changed. Only its section 1 reading of the issue is corrected here.
 
@@ -58,7 +58,7 @@ The Python part stays (§2.3). Section 2.3 names the commit that would remove it
 
 Status: decided 2026-11-27 under the owner's delegated design rule (cross-flavor uniform and simplest). The Python part of the invalidation change stays. The four other flavors use an explicit stack, and removing the Python part would bring back the recursion limit that §2.2 names. The owner may still reverse this with the commit named below. The commit that would remove it is eeff14ab (pull request #2228). That commit is a combined change. It adds the Python root pointer of ADR-0248 R3 and the iterative invalidation. Reverting the whole commit would also remove the root pointer and the cycle check that reads it, so it is not a Python-only removal.
 
-A Python-only removal swaps the explicit stack in `_invalidate_subtree_nodes` (`langs/python/src/vmx/hierarchical/hierarchical_vm.py` L689-L704) with the recursive form that commit 28f91cd6 had at L666-L673. It keeps the root pointer. The answer to this owner item affects only the Python function. The other four flavors do not depend on it.
+A Python-only removal swaps the explicit stack in `_invalidate_subtree_nodes` (`langs/python/src/vmx/hierarchical/hierarchical_vm.py` at commit `ae8704c^`, L689-L704) with the recursive form that commit 28f91cd6 had at L666-L673. It keeps the root pointer. The answer to this owner item affects only the Python function. The other four flavors do not depend on it.
 
 ### 2.4 Scope
 

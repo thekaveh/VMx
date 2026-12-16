@@ -1,5 +1,4 @@
 using VMx.Components;
-using VMx.Services;
 
 namespace VMx.Composites;
 
@@ -20,47 +19,14 @@ public sealed class CompositeVMOfM<M, VM> : CompositeVMBase<VM>, ICompositeVM<M,
     private readonly Func<M, VM> _childModelToChildViewModel;
     private bool _populated;
 
-    private CompositeVMOfM(
-        string name,
-        string hint,
-        IMessageHub hub,
-        IDispatcher dispatcher,
-        bool asyncSelection,
-        bool autoConstructOnAdd,
-        Func<IEnumerable<M>> childrenModels,
-        Func<M, VM> childModelToChildViewModel,
-        Action? onConstruct,
-        Action? onDestruct,
-        Func<IEnumerable<VM>, VM?>? currentSelector,
-        Action<VM?>? onCurrentChanged,
-        ChildOrder destructOrder)
-        : base(name, hint, hub, dispatcher, asyncSelection, autoConstructOnAdd, onConstruct, onDestruct, currentSelector, onCurrentChanged, destructOrder)
+    internal CompositeVMOfM(CompositeVMOfMBuilder<M, VM>.State state) : base(state.Shared)
     {
-        _childrenModels = childrenModels;
-        _childModelToChildViewModel = childModelToChildViewModel;
+        _childrenModels = state.ChildrenModels!;
+        _childModelToChildViewModel = state.ChildModelToChildViewModel!;
     }
 
     /// <summary>Returns a new empty builder for <see cref="CompositeVMOfM{M,VM}"/>.</summary>
     public static CompositeVMOfMBuilder<M, VM> Builder() => CompositeVMOfMBuilder<M, VM>.Empty;
-
-    /// <summary>Internal factory called by the builder.</summary>
-    internal static CompositeVMOfM<M, VM> Create(
-        string name,
-        string hint,
-        IMessageHub hub,
-        IDispatcher dispatcher,
-        bool asyncSelection,
-        bool autoConstructOnAdd,
-        Func<IEnumerable<M>> childrenModels,
-        Func<M, VM> childModelToChildViewModel,
-        Action? onConstruct,
-        Action? onDestruct,
-        Func<IEnumerable<VM>, VM?>? currentSelector,
-        Action<VM?>? onCurrentChanged,
-        ChildOrder destructOrder)
-        => new(name, hint, hub, dispatcher, asyncSelection, autoConstructOnAdd,
-               childrenModels, childModelToChildViewModel,
-               onConstruct, onDestruct, currentSelector, onCurrentChanged, destructOrder);
 
     /// <inheritdoc/>
     protected override void PopulateChildren()
@@ -78,6 +44,9 @@ public sealed class CompositeVMOfM<M, VM> : CompositeVMBase<VM>, ICompositeVM<M,
             UnownedCandidates.Dispose(this, children);
             throw;
         }
-        AttachPopulation(children, () => _populated = true);
+        // A projector that throws, or a population that the preflight refuses,
+        // disposes the children nobody owns (spec/06 §6, ADR-0224); the composite
+        // keeps no children.
+        AttachPopulation(children, () => _populated = true, disposeRefused: true);
     }
 }

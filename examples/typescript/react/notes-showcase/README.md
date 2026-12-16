@@ -2,7 +2,7 @@
 
 VMx flagship example — Notes Workspace, the TypeScript / React flavor. This
 single-page web app is built on React 19 + Vite. It drives a single
-`WorkspaceVM` that exercises 19 VMx features. The
+`WorkspaceVM` that exercises the shared Notes Workspace scenario. The
 [parity matrix](../../../notes-showcase-parity.md) has the full feature table.
 
 The [VM hierarchy diagram](../../../assets/notes-showcase-vm-hierarchy.svg)
@@ -93,7 +93,7 @@ examples/typescript/react/notes-showcase/
 | #   | Feature                                                  | Where                                                                                                                                                                                                                                                           |
 | --- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | Notebook tree projection                                 | `viewmodels/notebooksRootVM.ts`, `viewmodels/notebookVM.ts` (`HierarchicalVM` nodes under a hidden root; a `TreeSelection` holds `current`)                                                                         |
-| 2   | App-owned `current` selection (models `CompositeVM.Current`, ch. 6) | `viewmodels/notesViewVM.ts` (app-owned `current` slot)                                                                                                                                                                                                          |
+| 2   | `CompositeVM.Current` selection (ch. 6) — notes selection | `viewmodels/notesViewVM.ts` (`current` reads and writes the `#inner` `CompositeVM<NoteVM>`; visible notes come from a `FilteredCompositeVM<NoteVM>` `#view`)                                                                                                                                                                                                          |
 | 3   | `ComponentVMOf<M>` modeled                               | `viewmodels/noteVM.ts`, `viewmodels/notebookVM.ts`                                                                                                                                                                                                              |
 | 4   | `FormVM` snapshot / revert / validation                  | `viewmodels/noteFormVM.ts` (owns a strict `FormVM<NoteModel>`)                                                                                                                                                                                                  |
 | 5   | `DerivedProperty`                                        | `viewmodels/statusBarVM.ts`, `capabilityActionsVM.actions`                                                                                                                                                                                                      |
@@ -107,7 +107,7 @@ examples/typescript/react/notes-showcase/
 | 13  | `IDialogService`                                         | `viewmodels/dialogService.ts`; implemented by `views/adapter/ReactDialogService.tsx` + `views/components/modals/`. Export saves a browser download through `views/adapter/downloadExporter.ts`                                                                  |
 | 14  | Capability-aware UI                                      | `viewmodels/capabilityActionsVM.ts` + `views/components/CapabilityActions.tsx`                                                                                                                                                                                  |
 | 15  | `AggregateVM6` (ch. 8, ADR-0034)                         | `viewmodels/workspaceVM.ts` (wraps an `AggregateVM6<…>` of the six children)                                                                                                                                                                                    |
-| 16  | `ThemeVM` scenario contract (THEME-001..005)             | `models/themeModel.ts`, `viewmodels/themeVM.ts`, `messages/themeChanged.ts`, `views/adapter/themeAdapter.ts`, `views/components/ThemeControls.tsx` (workspace-owned `ThemeVM` sibling bound through the React adapter; outside the `AggregateVM6` child list; see the parity matrix theme footnote) |
+| 16  | `ThemeVM` scenario contract (THEME-NNN)                  | `models/themeModel.ts`, `viewmodels/themeVM.ts`, `messages/themeChanged.ts`, `views/adapter/themeAdapter.ts`, `views/components/ThemeControls.tsx` (workspace-owned `ThemeVM` sibling bound through the React adapter; outside the `AggregateVM6` child list; see the parity matrix theme footnote) |
 | 17  | `TokenPagedComposition`                                  | `viewmodels/globalSearchVM.ts` + repository token-paged `searchNotes`                                                                                                                                                                                           |
 | 18  | `DiscriminatorVM`                                        | `viewmodels/noteFormVM.ts` edit/preview editor mode                                                                                                                                                                                                             |
 | 19  | Tag autocomplete                                         | `viewmodels/noteFormVM.ts` composes `SearchableState<string>` over workspace tags                                                                                                                                                                               |
@@ -129,10 +129,11 @@ orphans an earlier one.
 `Mod` is `Cmd` or `Ctrl` on every platform. The new-note and new-notebook keys
 use `Alt`, because Chromium reserves `Ctrl+N` and `Ctrl+Shift+N` on Windows and
 Linux. They match the physical `N` key, so Option on macOS does not change
-them. `useHotkeys` in `src/views/components/Layout.tsx` registers the bindings.
-Each map entry calls a VM command's `execute()` when the matching `canExecute`
-predicate is truthy.
-Thus the bindings keep the Pure-VM contract.
+them. On Windows, AltGr reports Ctrl and Alt together. A press with AltGr active
+types its character and runs no shortcut, so use the left Ctrl and Alt keys for
+these bindings. `Layout.tsx` calls `useHotkeys` (`src/views/hooks/useHotkeys.ts`) with the
+bindings. Each entry calls a VM command's `execute()` only when its `canExecute`
+predicate is truthy, so the bindings keep the Pure-VM contract.
 
 ## 5. References
 

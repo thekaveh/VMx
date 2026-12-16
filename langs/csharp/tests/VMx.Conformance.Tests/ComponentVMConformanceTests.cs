@@ -255,6 +255,95 @@ public class ComponentVMConformanceTests
         countSeen.Should().Equal(new int?[] { 2 });
     }
 
+    // ── CVM-012 — A failed reconstruct is reported on the command's channel ──
+
+    /// <summary>
+    /// CVM-012: when the construct hook of a constructed component raises on its
+    /// second call, ReconstructCommand.Execute raises that error and the VM rolls
+    /// back to Destructed (spec/05 §5, spec/02 §2.5, ADR-0263).
+    /// </summary>
+    [Fact, Trait("Conformance", "CVM-012")]
+    public void CVM_012_Failed_Reconstruct_Raises_From_Command_Execute()
+    {
+        var hub = new TestHub();
+        var dispatcher = new TestDispatcher();
+        var vm = ComponentVM.Builder().Name("v").Services(hub, dispatcher)
+            .OnConstruct(FailOnSecondCall("construct failed on reconstruct"))
+            .Build();
+        vm.Construct();
+        var command = vm.ReconstructCommand;
+        command.CanExecute(null).Should().BeTrue();
+
+        var act = () => command.Execute(null);
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("construct failed on reconstruct");
+        vm.Status.Should().Be(ConstructionStatus.Destructed);
+    }
+
+    /// <summary>
+    /// CVM-012: when a constructed child's construct hook raises on its second
+    /// call, the composite's ReconstructCommand.Execute raises that error once and
+    /// the composite is left Destructed, the same outcome as a plain component.
+    /// </summary>
+    [Fact, Trait("Conformance", "CVM-012")]
+    public void CVM_012_Failed_Child_Reconstruct_Raises_From_Composite_Command_Execute()
+    {
+        var hub = new TestHub();
+        var dispatcher = new TestDispatcher();
+        var child = ComponentVM.Builder().Name("child").Services(hub, dispatcher)
+            .OnConstruct(FailOnSecondCall("child construct failed on reconstruct"))
+            .Build();
+        var parent = CompositeVM<ComponentVM>.Builder().Name("parent")
+            .Services(hub, dispatcher)
+            .Children(() => new[] { child })
+            .Build();
+        parent.Construct();
+        var command = parent.ReconstructCommand;
+        command.CanExecute(null).Should().BeTrue();
+
+        var act = () => command.Execute(null);
+
+        act.Should().Throw<InvalidOperationException>()
+            .WithMessage("child construct failed on reconstruct");
+        parent.Status.Should().Be(ConstructionStatus.Destructed);
+    }
+
+    /// <summary>
+    /// CVM-012: a successful reconstruct raises nothing from ReconstructCommand.Execute
+    /// and leaves the component Constructed.
+    /// </summary>
+    [Fact, Trait("Conformance", "CVM-012")]
+    public void CVM_012_Successful_Reconstruct_Raises_Nothing()
+    {
+        var hub = new TestHub();
+        var dispatcher = new TestDispatcher();
+        var vm = ComponentVM.Builder().Name("w").Services(hub, dispatcher)
+            .OnConstruct(() => { })
+            .OnDestruct(() => { })
+            .Build();
+        vm.Construct();
+        var command = vm.ReconstructCommand;
+
+        var act = () => command.Execute(null);
+
+        act.Should().NotThrow();
+        vm.Status.Should().Be(ConstructionStatus.Constructed);
+    }
+
+    /// <summary>
+    /// Returns a construct hook that raises <paramref name="message"/> on its
+    /// second call and succeeds on every other call.
+    /// </summary>
+    private static Action FailOnSecondCall(string message)
+    {
+        var calls = 0;
+        return () =>
+        {
+            if (++calls == 2) throw new InvalidOperationException(message);
+        };
+    }
+
     /// <summary>
     /// Reads <paramref name="read"/> on a thread pool thread. Returns null when
     /// the read does not finish, which happens while the calling thread holds
@@ -547,6 +636,68 @@ public class ComponentVMConformanceTests
         reentrantTrace.Should().Equal("hub:model", "local:model", "hub:model", "local:model");
     }
 
+    // ── CVM-017 — A model equality decides whether an assignment is silent ───
+
+    /// <summary>
+    /// CVM-017: with a model equality that compares only Id, a new object with the same Id
+    /// and changed content emits nothing and leaves the model, ModeledHint and callback
+    /// unchanged; a different Id emits one Model notification per channel and runs the
+    /// callback once; the equality receives (current, candidate) (spec/05 §3.4).
+    /// </summary>
+    [Fact, Trait("Conformance", "CVM-017")]
+    public void CVM_017_Model_Equality_Decides_Whether_An_Assignment_Is_Silent()
+    {
+        var hub = new TestHub();
+        var calls = new List<(KeyedModel Current, KeyedModel Candidate)>();
+        var callbacks = new List<KeyedModel>();
+        var original = new KeyedModel(1, "first");
+        var vm = ComponentVM<KeyedModel>.Builder()
+            .Name("keyed")
+            .Services(hub, new TestDispatcher())
+            .Model(original)
+            .ModeledHinter(model => $"hint:{model.Text}")
+            .ModelEquals((current, candidate) =>
+            {
+                calls.Add((current, candidate));
+                return current.Id == candidate.Id;
+            })
+            .OnModelChanged(callbacks.Add)
+            .Build();
+        var hubNotifications = new List<string>();
+        hub.Messages.Subscribe(message =>
+        {
+            if (message is IPropertyChangedMessage<IComponentVM> { SenderObject: var sender } pcm
+                && ReferenceEquals(sender, vm))
+                hubNotifications.Add(pcm.PropertyName);
+        });
+        var localNotifications = new List<string?>();
+        vm.PropertyChanged += (_, args) => localNotifications.Add(args.PropertyName);
+
+        var sameId = new KeyedModel(1, "second");
+        vm.Model = sameId;
+
+        calls.Should().ContainSingle();
+        calls[0].Current.Should().BeSameAs(original);
+        calls[0].Candidate.Should().BeSameAs(sameId);
+        vm.Model.Should().BeSameAs(original);
+        vm.ModeledHint.Should().Be("hint:first");
+        callbacks.Should().BeEmpty();
+        hubNotifications.Should().BeEmpty();
+        localNotifications.Should().BeEmpty();
+
+        var otherId = new KeyedModel(2, "third");
+        vm.Model = otherId;
+
+        calls.Should().HaveCount(2);
+        calls[1].Current.Should().BeSameAs(original);
+        calls[1].Candidate.Should().BeSameAs(otherId);
+        vm.Model.Should().BeSameAs(otherId);
+        vm.ModeledHint.Should().Be("hint:third");
+        callbacks.Should().ContainSingle().Which.Should().BeSameAs(otherId);
+        hubNotifications.Count(name => name == "Model").Should().Be(1);
+        localNotifications.Count(name => name == "Model").Should().Be(1);
+    }
+
     // ── Mock composite for CVM-006 ────────────────────────────────────────────
 
     /// <summary>
@@ -601,6 +752,8 @@ public class ComponentVMConformanceTests
 
         public void RaiseLocalValueNotification() => RaisePropertyChanged(nameof(Value));
     }
+
+    private sealed record KeyedModel(int Id, string Text);
 
     private sealed class ReferenceModel(int value) : IEquatable<ReferenceModel>
     {

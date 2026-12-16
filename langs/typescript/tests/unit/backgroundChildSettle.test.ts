@@ -18,30 +18,7 @@ import {
   RxDispatcher,
   StatusTransitionError,
 } from "../../src/index.js";
-
-class DeferredScheduler {
-  #work: Array<() => void> = [];
-
-  schedule(work: () => void): { unsubscribe(): void } {
-    this.#work.push(work);
-    return { unsubscribe() {} };
-  }
-
-  /** Run the work queued so far; work it schedules waits for the next call. */
-  runOne(): void {
-    const batch = this.#work;
-    this.#work = [];
-    for (const work of batch) work();
-  }
-
-  runAll(): void {
-    while (this.#work.length > 0) {
-      const batch = this.#work;
-      this.#work = [];
-      for (const work of batch) work();
-    }
-  }
-}
+import { DeferredScheduler } from "../support/helpers.js";
 
 function setup() {
   const bg = new DeferredScheduler();

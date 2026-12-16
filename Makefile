@@ -14,7 +14,7 @@ docs-build:
 	$(PYTHON) docs/assets/diagrams/generate_diagrams.py --check
 	$(PYTHON) tools/generate-doc-diagrams.py --check
 	$(PYTHON) -m scripts.docs.validate_diagrams
-	mkdocs build --strict
+	$(PYTHON) -m mkdocs build --strict
 
 docs-check:
 	$(PYTHON) -m ruff check scripts/docs tests/docs docs/assets/diagrams tools/generate-doc-diagrams.py tools/docs --config langs/python/pyproject.toml
@@ -24,11 +24,11 @@ docs-check:
 	$(PYTHON) tools/generate-doc-diagrams.py --check
 	$(PYTHON) -m scripts.docs.validate_diagrams
 	$(PYTHON) -m pytest tests/docs docs/assets/diagrams/test_generate_diagrams.py tools/tests/test_docs_code_tabs.py -q
-	mkdocs build --strict
+	$(PYTHON) -m mkdocs build --strict
 
 docs-serve:
 	$(PYTHON) -m scripts.docs.build_docs --site
-	mkdocs serve
+	$(PYTHON) -m mkdocs serve
 
 docs-wiki:
 	$(PYTHON) -m scripts.docs.build_docs --wiki

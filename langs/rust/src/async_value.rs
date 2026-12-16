@@ -1,3 +1,7 @@
+//! Executor-neutral completion value.
+//!
+//! Spec: `spec/04-commands.md` and `spec/19-dialogs.md`; ADR-0106.
+
 use crate::{lock, wait};
 use std::any::Any;
 use std::future::Future;
@@ -227,8 +231,8 @@ impl<T: Clone + Send + 'static> AsyncValue<T> {
 
     // Only the notification waiter tests observe the native wait.
     #[cfg(all(test, feature = "notifications"))]
-    pub(crate) fn observe_wait(&self) -> crate::runtime::wait_observation::Observation<'_> {
-        crate::runtime::wait_observation::observe(&self.inner.ready)
+    pub(crate) fn observe_wait(&self) -> crate::sync_support::wait_observation::Observation<'_> {
+        crate::sync_support::wait_observation::observe(&self.inner.ready)
     }
 
     /// Maps the eventual value through an executor-neutral continuation.

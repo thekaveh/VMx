@@ -25,19 +25,35 @@ Releases are published to [npm](https://www.npmjs.com/package/@thekaveh/vmx)
 from `typescript-v*` tags on `main`, with provenance. Version 3.30.0 is on npm
 and implements spec 3.29.0; the 3.31.0 source line is not published.
 
-To build from source instead of npm, use a VMx checkout cloned beside the
-consumer:
+To build from source instead of npm, pack a VMx checkout cloned beside the
+consumer and install the tarball. A folder install would link the checkout, so
+VMx would load the checkout's own `rxjs` copy:
 
 ```bash
 npm --prefix ../VMx/langs/typescript ci
 npm --prefix ../VMx/langs/typescript run build
-npm install ../VMx/langs/typescript rxjs
+rm -rf /tmp/vmx-packs && mkdir -p /tmp/vmx-packs
+npm pack ../VMx/langs/typescript --pack-destination /tmp/vmx-packs
+npm install /tmp/vmx-packs/thekaveh-vmx-[0-9]*.tgz rxjs
 ```
 
 `rxjs` is a **peer dependency** (`^7.8.0`: 7.8 or a later 7.x), so the
 consumer and VMx share one rxjs instance. VMx exposes rxjs types, such as
 `Observable<T>`, in its public API. Install rxjs beside `@thekaveh/vmx`. This
 also satisfies pnpm strict isolation and prevents a second rxjs copy.
+
+### Bundle size
+
+Gzip size (level 9) of each entry point, measured for 3.31.0 with `npm run check:size`,
+with `rxjs` excluded:
+
+| Entry                          | Gzip bytes |
+| ------------------------------ | ---------: |
+| `@thekaveh/vmx`                |     35,990 |
+| `@thekaveh/vmx/notifications`  |      2,000 |
+| `@thekaveh/vmx/conformance`    |      4,788 |
+| `@thekaveh/vmx/testing`        |      7,844 |
+| `@thekaveh/vmx/devtools`       |      3,301 |
 
 ## 3. Quick start
 
@@ -78,7 +94,7 @@ const tabs = CompositeVM.builder<ComponentVMOf<TabModel>>()
 
 // 4. Transition the lifecycle from Destructed → Constructed before use.
 tabs.construct();
-console.log(tabs.status);             // ConstructionStatus.Constructed
+console.log(tabs.status);             // 4 (ConstructionStatus.Constructed)
 
 tabs.current = tab2;
 console.log(tabs.current?.model.title); // "Settings"
@@ -87,14 +103,14 @@ tabs.dispose();
 hub.dispose();
 ```
 
-See [Getting Started with VMx — TypeScript](https://github.com/thekaveh/VMx/blob/main/docs/content/getting-started/typescript.md)
+See [Getting Started with VMx — TypeScript](https://thekaveh.github.io/VMx/getting-started/typescript/)
 for the full walkthrough.
 
 ### 3.1 Cross-language naming
 
 The concepts and the quick-start shape are identical across the five flavors.
 Identifier casing follows each language idiom (ADR-0006). See the
-[cross-language naming table](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/cross-language-naming.md).
+[cross-language naming table](https://thekaveh.github.io/VMx/flavors/cross-language-naming/).
 
 ### 3.2 Browser usage
 
@@ -127,6 +143,7 @@ Key exports:
 | `ComponentVMOf<M>`              | Leaf viewmodel with a typed model                |
 | `ReadonlyComponentVMOf<M>`      | Leaf VM with read-only model                     |
 | `CompositeVM<VM>` / `CompositeVMOf<M,VM>` | Ordered collection + current slot      |
+| `FilteredCompositeVM<VM>`       | Filtered, cursor-owning view over a source composite (spec/06) |
 | `GroupVM<VM>`                   | Collection without current selection             |
 | `IVmCollection<VM>`            | Shared group/composite collection + atomic move  |
 | `ISelectableVmCollection<VM>`  | Composite-only current-selection extension       |
@@ -156,10 +173,13 @@ Key exports:
 | `AsyncResourceVM<T>`            | Cancellable latest-wins async value state |
 | `ILocalizer` / `NullLocalizer`  | i18n hook + null-default             |
 | 22× capability interfaces       | `vmx/capabilities/*` (re-exported) — opt-in |
+| `asCapability`, `CapabilityMap` | `vmx/capabilities` — typed check over the registry marker |
 | `HierarchicalVM<TModel, TVM>`   | Recursive tree VM with key-aware `attachMany`    |
 | `TreeSelection<TVM>`            | One current node per tree, cleared when it leaves the tree |
 | `TreeStructureChangedMessage`   | Tree-structural-change notification  |
+| `DiscriminatorVM<TKey>`         | Single active-key coordinator (spec/22)          |
 | `FormVM<TM>` / `FormVMOptions<TM>` | Snapshot/revert form lifecycle    |
+| `ModalVM<T>`                    | Result-bearing modal viewmodel base (spec/19)    |
 | `IDialogService` / `NullDialogService` | File/confirm/notify dialogs + null |
 | `ServicedObservableCollection<T>` | Complete local-before-hub mutation surface |
 | `KeyedServicedObservableCollection<TKey, TItem>` | Ordered serviced surface plus captured-key index |
@@ -168,7 +188,7 @@ Key exports:
 | `ObservableDictionary<K1, K2, V>` | Multi-key observable dictionary    |
 | `PagedComposition<TVM>`         | Pageable iterable decorator          |
 | Fluent command helpers          | `confirm` / `precedeWith` / `succeedWith` / `wrapWith` over commands |
-| `propertyValueChangedMessagesFor` | Hub helper yielding an `Observable<TProperty>` of property-value snapshots |
+| `propertyValueChangedMessagesFor` | Hub helper yielding an `Observable<unknown>` of property-value snapshots |
 | `whenPropertyChanged`           | Hub helper yielding matching property-change messages for one name or an array of names |
 | `isPropertyChanged` / `isCollectionChanged` / `isConstructionStatusChanged` / `isTreeStructureChanged` | Filter-safe predicates for mixed raw messages |
 | `subscribeValue`                | Fixed-VM selected-state bridge returning an RxJS `Subscription` |
@@ -183,7 +203,7 @@ changing the ordered message shape.
 Same-index move, empty clear, and empty-to-empty replacement are no-ops. Items
 remain caller-owned. Use `ObservableList<T>` for list-local batching and the
 `Count` channel. See
-[TypeScript serviced collections](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/typescript.md#743-serviced-collections).
+[TypeScript serviced collections](https://thekaveh.github.io/VMx/flavors/typescript/#743-serviced-collections).
 
 ### 4.2 Raw message predicates
 
@@ -192,14 +212,14 @@ remain caller-owned. Use `ObservableList<T>` for list-local batching and the
 cast. Each works directly with `Array.filter` or RxJS `filter`.
 `isTreeStructureChanged` also matches a tree message from a second package
 copy. They are TypeScript-only type ergonomics (ADR-0094, ADR-0163). See
-[TypeScript raw message predicates](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/typescript.md#745-raw-message-predicates).
+[TypeScript raw message predicates](https://thekaveh.github.io/VMx/flavors/typescript/#745-raw-message-predicates).
 
 ### 4.3 Imperative engine bridge
 
 `subscribeValue` pushes a selected value from one fixed VM into an imperative
 host as `(current, previous)`. It returns an RxJS `Subscription` that the host
 owns; VMx does not attach it to the observed VM's lifetime. See
-[TypeScript imperative engine bridge](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/typescript.md#744-imperative-engine-bridge).
+[TypeScript imperative engine bridge](https://thekaveh.github.io/VMx/flavors/typescript/#744-imperative-engine-bridge).
 
 ### 4.4 Consumer conformance adapter
 
@@ -208,7 +228,9 @@ operation/assertion suites against consumer factories. It imports no Vitest or
 Jest API and does not parse YAML. See the
 [v1 schema](https://github.com/thekaveh/VMx/blob/main/spec/schemas/consumer-conformance-v1.schema.json),
 ADR-0102, and
-[TypeScript consumer conformance adapter](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/typescript.md#746-consumer-conformance-adapter).
+[TypeScript consumer conformance adapter](https://thekaveh.github.io/VMx/flavors/typescript/#746-consumer-conformance-adapter).
+
+The validator is compiled at build time, so the package has no runtime dependency.
 
 ### 4.5 Testing utilities
 
@@ -216,7 +238,7 @@ ADR-0102, and
 doubles, and a FormVM harness. The root entry re-exports nothing from it, and
 the package stays `sideEffects: false`. The subpath is public API under package
 SemVer. See
-[TypeScript runner-neutral testing support](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/typescript.md#747-runner-neutral-testing-support).
+[TypeScript runner-neutral testing support](https://thekaveh.github.io/VMx/flavors/typescript/#747-runner-neutral-testing-support).
 
 ### 4.6 DevTools observability
 
@@ -225,7 +247,7 @@ SemVer. See
 only bounded scalar metadata; state appears only through consumer snapshot
 selectors. Dispose the bridge before its owning hub. The bridge ignores
 incoming DevTools dispatches and gives no replay or time-travel guarantee. See
-[TypeScript DevTools observability](https://github.com/thekaveh/VMx/blob/main/docs/content/flavors/typescript.md#748-devtools-observability).
+[TypeScript DevTools observability](https://thekaveh.github.io/VMx/flavors/typescript/#748-devtools-observability).
 
 ### 4.7 Custom schedulers
 
@@ -259,6 +281,11 @@ The opt-in `@thekaveh/vmx/notifications` sub-path export adds:
 Implements every library conformance ID; THEME scenario IDs live in the
 example apps. See [`spec/12-conformance.md`](https://github.com/thekaveh/VMx/blob/main/spec/12-conformance.md).
 `npm test` in §7 runs the conformance suite with the unit tests.
+
+File names: a new file in `tests/conformance` uses the lowercase ID-range form,
+for example `form-046-to-048-<topic>.test.ts`. A camelCase name spells `VM` in
+capitals (`formVM.ts`), and a kebab-case name stays all lowercase
+(`form-001-to-010-form-vm.test.ts`).
 
 ## 7. Development
 

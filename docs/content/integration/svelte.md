@@ -17,14 +17,15 @@ the `svelte/store` contract shared with Svelte 4; it is tested on Svelte 5.
 
 ## 9.10.2. Mapping
 
-| Svelte                                 | VMx                                  |
-| -------------------------------------- | ------------------------------------ |
-| store `set(...)` / `$derived` override | `PropertyChangedMessage<T>` handler  |
-| `on:click` / `onclick`                 | `command.execute()` in the handler   |
-| `derived(...)` / `$derived(...)`       | `DerivedProperty<T>` / `fromSources` |
-| store stop function / `$effect` return | dispose the hub subscription         |
+| Svelte                                 | VMx                                          |
+| -------------------------------------- | -------------------------------------------- |
+| store `set(...)` / `$derived` override | `PropertyChangedMessage<T>` handler          |
+| `on:click` / `onclick`                 | `command.execute()` in the handler           |
+| `disabled` on a button                 | `canExecuteChanged` handler + `canExecute()` |
+| store stop function / `$effect` return | dispose the subscriptions                    |
 
-The view owns only its hub subscription. Whoever created the VM constructs and
+The view owns only its subscriptions: the hub and the command's
+`canExecuteChanged`. Whoever created the VM constructs and
 disposes it; neither adapter changes the VM's lifecycle. Both adapters observe
 properties announced with `PropertyChangedMessage`. Lifecycle status arrives as
 `ConstructionStatusChangedMessage` and needs its own filter.
@@ -45,8 +46,24 @@ of the exact pin in the fixture's `package.json`. The store uses only the
 ```ts
 // vmStore.ts
 import { readable, type Readable } from "svelte/store";
-import { filter } from "rxjs";
-import { type ComponentVMOf, type IMessageHub, PropertyChangedMessage } from "@thekaveh/vmx";
+import {
+  type ComponentVMOf,
+  type ICommand,
+  type IMessageHub,
+  whenPropertyChanged,
+} from "@thekaveh/vmx";
+
+/**
+ * Whether `command` can run now. Each (re)connection re-reads the command, as
+ * `vmStore` does, so a change made while the store had no subscribers is shown.
+ */
+export function canExecuteStore(command: ICommand): Readable<boolean> {
+  return readable(command.canExecute(), (set) => {
+    const subscription = command.canExecuteChanged.subscribe(() => set(command.canExecute()));
+    set(command.canExecute());
+    return () => subscription.unsubscribe();
+  });
+}
 
 /**
  * A store for one VM property. Svelte runs the start function for the first
@@ -60,14 +77,7 @@ export function vmStore<M, K extends keyof ComponentVMOf<M>>(
   property: K,
 ): Readable<ComponentVMOf<M>[K]> {
   return readable(vm[property], (set) => {
-    const subscription = hub.messages
-      .pipe(
-        filter(
-          (m): m is PropertyChangedMessage<unknown> =>
-            m instanceof PropertyChangedMessage && m.sender === vm && m.propertyName === property,
-        ),
-      )
-      .subscribe(() => set(vm[property]));
+    const subscription = whenPropertyChanged(hub, vm, property).subscribe(() => set(vm[property]));
     try {
       // Read after subscribing, so a change in between is not lost.
       set(vm[property]);
@@ -86,7 +96,7 @@ export function vmStore<M, K extends keyof ComponentVMOf<M>>(
 <script lang="ts">
   import type { ComponentVMOf, ICommand, IMessageHub } from "@thekaveh/vmx";
   import type { Note } from "./note";
-  import { vmStore } from "./vmStore";
+  import { canExecuteStore, vmStore } from "./vmStore";
 
   export let vm: ComponentVMOf<Note>;
   export let hub: IMessageHub;
@@ -95,10 +105,12 @@ export function vmStore<M, K extends keyof ComponentVMOf<M>>(
   // A new vm or hub creates a new store; `$model` moves to it and releases
   // the old one.
   $: model = vmStore(vm, hub, "model");
+  // Save is disabled while its command cannot run.
+  $: canSave = canExecuteStore(saveCommand);
 </script>
 
 <h1>{$model.title}</h1>
-<button on:click={() => saveCommand.execute()}>Save</button>
+<button disabled={!$canSave} on:click={() => saveCommand.execute()}>Save</button>
 ```
 
 Attachment order matters. `start` subscribes to the hub first and then reads
@@ -118,12 +130,11 @@ with changing inputs:
 
 ```svelte
 <script lang="ts">
-  import { filter } from "rxjs";
   import {
-    PropertyChangedMessage,
     type ComponentVMOf,
     type ICommand,
     type IMessageHub,
+    whenPropertyChanged,
   } from "@thekaveh/vmx";
   import type { Note } from "./note";
 
@@ -135,6 +146,9 @@ with changing inputs:
 
   const { vm, hub, saveCommand }: Props = $props();
 
+  // Save is disabled while its command cannot run.
+  let canSave = $state(false);
+
   // A fresh box per update: a republished model keeps its reference.
   let note = $derived({ model: vm.model });
 
@@ -142,26 +156,26 @@ with changing inputs:
     // Reading `vm` and `hub` here re-runs the effect, after its cleanup,
     // whenever either input changes.
     const source = vm;
-    const subscription = hub.messages
-      .pipe(
-        filter(
-          (m) =>
-            m instanceof PropertyChangedMessage &&
-            m.sender === source &&
-            m.propertyName === "model",
-        ),
-      )
-      .subscribe(() => {
-        note = { model: source.model };
-      });
+    const subscription = whenPropertyChanged(hub, source, "model").subscribe(() => {
+      note = { model: source.model };
+    });
     // Catch up with changes made between the render and the subscription.
     note = { model: source.model };
+    return () => subscription.unsubscribe();
+  });
+
+  $effect(() => {
+    const command = saveCommand;
+    const subscription = command.canExecuteChanged.subscribe(() => {
+      canSave = command.canExecute();
+    });
+    canSave = command.canExecute();
     return () => subscription.unsubscribe();
   });
 </script>
 
 <h1>{note.model.title}</h1>
-<button onclick={() => saveCommand.execute()}>Save</button>
+<button disabled={!canSave} onclick={() => saveCommand.execute()}>Save</button>
 ```
 
 `note` recomputes whenever `vm` changes, and the effect overrides it on each

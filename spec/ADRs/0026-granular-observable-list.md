@@ -1,6 +1,6 @@
 # ADR 0026 — `ObservableList<T>` (granular collection notifications)
 
-**Status:** Accepted (2026-05-27)
+**Status:** Accepted (2026-05-27; extended by ADR-0304)
 **Spec version:** introduced in 2.1.0
 
 ## 1. Context

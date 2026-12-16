@@ -22,6 +22,11 @@ export {
 // Messages
 export type { IMessage, ITypedMessage } from "./messages/types.js";
 export { PropertyChangedMessage } from "./messages/propertyChanged.js";
+export type { AggregateVMInit } from "./aggregates/ownership.js";
+export type { ComponentVMOfInit } from "./components/componentVMOf.js";
+export type { CompositeVMInit } from "./composites/compositeVM.js";
+export type { CompositeVMOfInit } from "./composites/compositeVMOf.js";
+export type { GroupVMInit } from "./groups/groupVM.js";
 export { propertyValueChangedMessagesFor } from "./messages/propertyValueChanged.js";
 export { whenPropertyChanged } from "./messages/whenPropertyChanged.js";
 export {
@@ -65,6 +70,8 @@ export {
   type ItemReplacedEvent,
 } from "./collections/observableList.js";
 export { ReadOnlyObservableList } from "./collections/readOnlyObservableList.js";
+export { ChangeSet, type ChangeSetDiff } from "./collections/changeSet.js";
+export { SelectionSet } from "./collections/selectionSet.js";
 export {
   ObservableDictionary,
   type DictionaryEntry,
@@ -141,6 +148,7 @@ export {
   confirmWithDialogService,
   precedeWith,
   succeedWith,
+  withParameter,
   wrapWith,
 } from "./commands/fluent.js";
 
@@ -166,6 +174,7 @@ export {
   ReadonlyComponentVMOf,
   ReadonlyComponentVMOfBuilder,
 } from "./components/readonlyComponentVMOf.js";
+export { observeProperty } from "./components/observeProperty.js";
 
 // Composites
 export { CompositeVMBase } from "./composites/compositeVMBase.js";
@@ -218,6 +227,7 @@ export {
 // Forwarding decorators
 export { ForwardingComponentVM } from "./forwarding/forwardingComponentVM.js";
 export { ForwardingCompositeVM } from "./forwarding/forwardingCompositeVM.js";
+export { ForwardingVMBase } from "./forwarding/forwardingVMBase.js";
 
 // Tree utilities
 export { walk, find, walkExpanded } from "./tree/walk.js";
@@ -228,7 +238,7 @@ export {
   HierarchicalVM,
   HierarchicalVMBuilder,
   MissingParentPolicy,
-} from "./hierarchical/hierarchicalVm.js";
+} from "./hierarchical/hierarchicalVM.js";
 export { TreeSelection } from "./hierarchical/treeSelection.js";
 export type {
   BatchAttachOptions,
@@ -236,7 +246,7 @@ export type {
   BatchAttachResult,
   HierarchicalVMOptions,
   HierarchicalVMConstructionContext,
-} from "./hierarchical/hierarchicalVm.js";
+} from "./hierarchical/hierarchicalVM.js";
 
 // Dialogs (spec v2.1)
 export type {
@@ -249,7 +259,7 @@ export { ModalVM } from "./dialogs/modalVM.js";
 export { NullDialogService } from "./dialogs/nullDialogService.js";
 
 // Forms (spec v2.1)
-export { FormVM, FormVMBuilder } from "./forms/formVm.js";
+export { FormVM, FormVMBuilder } from "./forms/formVM.js";
 export type {
   FieldValidator,
   FormVMOptions,
@@ -258,7 +268,7 @@ export type {
   Persister,
   ResetOnApproved,
   Snapshotter,
-} from "./forms/formVm.js";
+} from "./forms/formVM.js";
 export { FormRevertedMessage } from "./messages/formReverted.js";
 
 // Expandable state helper (spec v2.0)
@@ -276,6 +286,7 @@ export {
   type DerivedFromSourcesOptions,
   fromFive,
   fromFour,
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- the deprecated alias stays exported until 4.0.0 (#1586)
   fromMany,
   fromOne,
   fromSources,
@@ -289,7 +300,9 @@ export { NullLocalizer } from "./localization/nullLocalizer.js";
 
 // Capabilities (spec v2.0)
 export {
+  asCapability,
   CAPABILITIES,
+  type CapabilityMap,
   type CapabilityName,
   declareCapabilities,
   hasCapability,

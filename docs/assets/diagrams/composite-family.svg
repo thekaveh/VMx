@@ -110,7 +110,7 @@
 <rect x="1040" y="596" width="610" height="112" rx="8" fill="rgba(15, 23, 42, 0.94)" stroke="#fb923c" stroke-width="1.2"/>
 <text x="1056" y="620" fill="#f8fafc" font-size="13" font-weight="700" text-anchor="start">Why separate primitives</text>
 <text x="1056" y="642" fill="#cbd5e1" font-size="12" font-weight="400" text-anchor="start">CompositeVM adds Current; both families share VMCollection.</text>
-<text x="1056" y="660" fill="#cbd5e1" font-size="12" font-weight="400" text-anchor="start">AggregateVM owns fixed slots; HierarchicalVM owns trees.</text>
+<text x="1056" y="660" fill="#cbd5e1" font-size="12" font-weight="400" text-anchor="start">AggregateVM owns fixed slots; HierarchicalVM owns its node.</text>
 <text x="1056" y="678" fill="#cbd5e1" font-size="12" font-weight="400" text-anchor="start">Paging helpers sit beside containers, not under them.</text>
 <rect x="339" y="138" width="186" height="20" rx="10" fill="#0f172a" stroke="#94a3b8" stroke-width="1"/>
 <text x="432" y="152" fill="#94a3b8" font-size="11" font-weight="700" text-anchor="middle">same IList minus Current</text>

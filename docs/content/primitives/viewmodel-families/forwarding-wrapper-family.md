@@ -1,6 +1,6 @@
-# 6.2.7. Forwarding & Wrapper Family
+# 6.2.8. Forwarding & Wrapper Family
 
-## 6.2.7.1. When To Use It
+## 6.2.8.1. When To Use It
 
 Use forwarding wrappers when you need to instrument, adapt, or selectively
 override a shipped VM without rewriting its whole surface. Logging, policy
@@ -16,7 +16,7 @@ checks, caching, and host-specific decoration are the common cases.
   <a href="../../../assets/diagrams/forwarding-wrapper-family.png">PNG</a>
 </p>
 
-## 6.2.7.2. Shape And Ownership
+## 6.2.8.2. Shape And Ownership
 
 VMx ships two forwarding families:
 
@@ -60,7 +60,7 @@ After the wrapped VM is disposed, neither helper emits anything. C#
 decorators expose protected `NotifyPropertyChanged` and `RaisePropertyChanged`
 (`FWD-006`, ADR-0221, ADR-0223).
 
-## 6.2.7.3. Lifecycle And Messaging
+## 6.2.8.3. Lifecycle And Messaging
 
 Forwarding decorators do not add their own lifecycle semantics. They inherit the
 inner VM's behavior unless an override changes it. In practice this means:
@@ -71,7 +71,7 @@ inner VM's behavior unless an override changes it. In practice this means:
 - a wrapper that does not forward `dispose()` keeps its registered resources
   until the wrapped VM is disposed
 
-## 6.2.7.4. Cross-Language Surface
+## 6.2.8.4. Cross-Language Surface
 
 | Concept                    | C#                                     | Python                        | TypeScript                      | Swift                            | Rust                                      |
 | -------------------------- | -------------------------------------- | ----------------------------- | ------------------------------- | -------------------------------- | ----------------------------------------- |
@@ -79,7 +79,7 @@ inner VM's behavior unless an override changes it. In practice this means:
 | Composite wrapper          | `ForwardingCompositeVM<VM>`            | `ForwardingCompositeVM[VM]`   | `ForwardingCompositeVM<VM>`     | `ForwardingCompositeVM<Child>`   | `ForwardingCompositeVm<VM>`               |
 | Canonical wrapped contract | `IComponentVM<M>` / `ICompositeVM<VM>` | component/composite protocols | component/composite base shapes | component/composite base classes | `ComponentVm<M>` / `CompositeVm<VM>`      |
 
-## 6.2.7.5. Example
+## 6.2.8.5. Example
 
 The key design point is that the wrapper changes behavior by composition, not by
 copying or re-implementing the wrapped VM:
@@ -141,7 +141,7 @@ Swift is the explicit divergence here: `name` and `hint` are stored `let`
 properties on `ComponentVMBase`, so the nearest overridable analog is
 `modeledHint`, not `hint`.
 
-## 6.2.7.6. Common Pitfalls
+## 6.2.8.6. Common Pitfalls
 
 - Re-implementing the entire VM instead of forwarding and overriding the one
   member that actually differs.
@@ -152,7 +152,7 @@ properties on `ComponentVMBase`, so the nearest overridable analog is
 - Treating forwarding as a new hierarchy root. It is a wrapper around an
   existing contract, not a separate primitive family.
 
-## 6.2.7.7. Conformance
+## 6.2.8.7. Conformance
 
 - `FWD-001` — transparent member, lifecycle, command, and selection delegation
 - `FWD-002` — selective override without reimplementing the wrapped surface
@@ -163,8 +163,11 @@ properties on `ComponentVMBase`, so the nearest overridable analog is
 - `FWD-006` — decorator notification helpers emit through the wrapped
   component
 
-## 6.2.7.8. Related Primitives
+## 6.2.8.8. Related Primitives
 
+- Alternatives: a subclass of the [component base](component-family.md), as step 5
+  of [Choosing A Type](choosing-a-type.md) describes, when you add state or
+  commands instead of decorating a shipped VM.
 - [Component Family](component-family.md)
 - [Composite Family](composite-family.md)
 - [Builders, Collections & Tree Utilities](../builders-collections-tree-utilities.md)

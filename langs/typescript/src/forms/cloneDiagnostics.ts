@@ -12,6 +12,8 @@ export type SnapshotPhase =
   | "approve snapshot advance"
   | "approve reset model"
   | "approve reset snapshot"
+  | "reset model"
+  | "reset snapshot"
   | "deny/revert";
 
 function hasReachableEnumerableAccessor(

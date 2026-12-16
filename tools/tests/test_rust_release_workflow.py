@@ -51,13 +51,15 @@ def test_rust_ci_keeps_example_lockfiles_immutable() -> None:
 
 
 def test_rust_ci_denies_advisories_in_every_committed_lockfile() -> None:
-    workflow = _workflow("rust.yml")
+    # The pull-request audit of every Cargo lock runs in security-audit.yml (#1831).
+    workflow = _workflow("security-audit.yml")
 
     assert "cargo install cargo-audit --version 0.22.2 --locked" in workflow
     for relative in (
         "langs/rust/Cargo.lock",
         "examples/rust/console/hello-vmx/Cargo.lock",
         "examples/rust/tui/notes-showcase/Cargo.lock",
+        "benchmarks/rust/Cargo.lock",
     ):
         assert f"cargo audit --file {relative} --deny warnings" in workflow
 
@@ -178,7 +180,7 @@ def test_branch_rust_ci_runs_every_gate_on_the_msrv() -> None:
     ):
         assert command in commands, command
     assert "RUSTDOCFLAGS: -D warnings" in job
-    assert "needs: [audit, build, msrv, examples, package, public-api, coverage]" in workflow
+    assert "needs: [build, msrv, examples, package, public-api, coverage]" in workflow
 
 
 def test_branch_rust_ci_treats_rustdoc_warnings_as_errors() -> None:

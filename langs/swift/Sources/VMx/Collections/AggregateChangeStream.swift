@@ -64,19 +64,19 @@ public final class AggregateChangeStream<Item: AnyObject> {
         func routeEmission(
             stage: (EmissionClassification) -> Void
         ) -> Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            switch phase {
-            case .stagingSetup:
-                stage(.setup)
-                return false
-            case .stagingMembership:
-                stage(.membership)
-                return false
-            case .admitted:
-                return true
-            case .terminal:
-                return false
+            return lock.withLock {
+                switch phase {
+                case .stagingSetup:
+                    stage(.setup)
+                    return false
+                case .stagingMembership:
+                    stage(.membership)
+                    return false
+                case .admitted:
+                    return true
+                case .terminal:
+                    return false
+                }
             }
         }
 
@@ -113,18 +113,18 @@ public final class AggregateChangeStream<Item: AnyObject> {
         /// Ends the epoch and hands back the subscription for the caller to
         /// cancel after it leaves the aggregate gate (ADR-0214).
         func detach() -> AnyCancellable? {
-            lock.lock()
-            defer { lock.unlock() }
-            phase = .terminal
-            let current = subscription
-            subscription = nil
-            return current
+            return lock.withLock {
+                phase = .terminal
+                let current = subscription
+                subscription = nil
+                return current
+            }
         }
 
         var isActive: Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return phase == .admitted
+            return lock.withLock {
+                return phase == .admitted
+            }
         }
     }
 
@@ -306,10 +306,11 @@ public final class AggregateChangeStream<Item: AnyObject> {
             registrationOrder.append(identifier)
         }
         if emitInitial {
-            work.append(.notification(
-                PendingChange(AggregateChange(reason: .initial)),
-                recipients: [identifier]
-            ))
+            work.append(
+                .notification(
+                    PendingChange(AggregateChange(reason: .initial)),
+                    recipients: [identifier]
+                ))
             shouldProcess = startProcessingLocked()
         }
         gate.unlock()
@@ -371,10 +372,11 @@ public final class AggregateChangeStream<Item: AnyObject> {
             let coalesced = batchDepth > 0
             let recipients = registrationOrder
             if coalesced { markBatchDirtyLocked(recipients) }
-            work.append(.structural(
-                coalesced: coalesced,
-                recipients: recipients
-            ))
+            work.append(
+                .structural(
+                    coalesced: coalesced,
+                    recipients: recipients
+                ))
             shouldProcess = startProcessingLocked()
         }
         gate.unlock()
@@ -394,19 +396,21 @@ public final class AggregateChangeStream<Item: AnyObject> {
         var shouldProcess = false
         gate.lock()
         if !completed,
-           setupComplete,
-           entries[entry.identity] === entry,
-           entry.refcount > 0,
-           entry.isActive {
+            setupComplete,
+            entries[entry.identity] === entry,
+            entry.refcount > 0,
+            entry.isActive
+        {
             let coalesced = batchDepth > 0
             let recipients = registrationOrder
             if coalesced { markBatchDirtyLocked(recipients) }
-            work.append(.item(
-                entry: entry,
-                epoch: entry.epoch,
-                coalesced: coalesced,
-                recipients: recipients
-            ))
+            work.append(
+                .item(
+                    entry: entry,
+                    epoch: entry.epoch,
+                    coalesced: coalesced,
+                    recipients: recipients
+                ))
             shouldProcess = startProcessingLocked()
         }
         gate.unlock()
@@ -495,16 +499,19 @@ public final class AggregateChangeStream<Item: AnyObject> {
         recipients: [UUID]
     ) {
         guard !completed,
-              entries[entry.identity] === entry,
-              entry.epoch == epoch,
-              entry.refcount > 0,
-              entry.isActive else { return }
+            entries[entry.identity] === entry,
+            entry.epoch == epoch,
+            entry.refcount > 0,
+            entry.isActive
+        else { return }
         prepend(
-            [PendingChange(
-                AggregateChange(reason: .item, item: entry.item),
-                entry: entry,
-                epoch: epoch
-            )],
+            [
+                PendingChange(
+                    AggregateChange(reason: .item, item: entry.item),
+                    entry: entry,
+                    epoch: epoch
+                )
+            ],
             coalesced: coalesced,
             recipients: recipients
         )
@@ -516,7 +523,8 @@ public final class AggregateChangeStream<Item: AnyObject> {
             gate.lock()
             let valid: Bool
             if let entry = pending.entry {
-                valid = !completed
+                valid =
+                    !completed
                     && entries[entry.identity] === entry
                     && entry.epoch == pending.epoch
                     && entry.refcount > 0
@@ -557,12 +565,13 @@ public final class AggregateChangeStream<Item: AnyObject> {
         var plan = makePlan(snapshot, setup: setup)
         for (identity, item) in plan.orderedItems where entries[identity] == nil {
             nextEpoch &+= 1
-            plan.staged.append(Entry(
-                item: item,
-                epoch: nextEpoch,
-                refcount: plan.counts[identity] ?? 1,
-                setup: setup
-            ))
+            plan.staged.append(
+                Entry(
+                    item: item,
+                    epoch: nextEpoch,
+                    refcount: plan.counts[identity] ?? 1,
+                    setup: setup
+                ))
         }
         gate.unlock()
 
@@ -622,11 +631,12 @@ public final class AggregateChangeStream<Item: AnyObject> {
         stagingLock.unlock()
         for (entry, classification) in pending where classification == .membership {
             if entries[entry.identity] === entry, entry.isActive {
-                changes.append(PendingChange(
-                    AggregateChange(reason: .item, item: entry.item),
-                    entry: entry,
-                    epoch: entry.epoch
-                ))
+                changes.append(
+                    PendingChange(
+                        AggregateChange(reason: .item, item: entry.item),
+                        entry: entry,
+                        epoch: entry.epoch
+                    ))
             }
         }
     }
@@ -669,10 +679,11 @@ public final class AggregateChangeStream<Item: AnyObject> {
             let recipients = registrationOrder.filter(batchRecipients.contains)
             batchRecipients.removeAll()
             if !recipients.isEmpty {
-                work.append(.notification(
-                    PendingChange(AggregateChange(reason: .batch)),
-                    recipients: recipients
-                ))
+                work.append(
+                    .notification(
+                        PendingChange(AggregateChange(reason: .batch)),
+                        recipients: recipients
+                    ))
                 shouldProcess = startProcessingLocked()
             }
         }
@@ -699,9 +710,9 @@ public final class AggregateChangeStream<Item: AnyObject> {
     }
 }
 
-public extension AggregateChangeStream where Item: ComponentVMBase {
+extension AggregateChangeStream where Item: ComponentVMBase {
     /// Selects each current component's standard local property-change stream.
-    static func forComponents<Source>(_ source: Source) -> AggregateChangeStream<Item>
+    public static func forComponents<Source>(_ source: Source) -> AggregateChangeStream<Item>
     where Source: ObservableMembershipSource, Source.Item == Item {
         AggregateChangeStream(source: source) {
             $0.propertyChanged.map { _ in () }.eraseToAnyPublisher()
@@ -727,7 +738,7 @@ private struct AggregateOutputPublisher<Item: AnyObject>: Publisher {
     }
 }
 
-fileprivate final class AggregateOutputEndpoint<Item: AnyObject>: Subscription {
+private final class AggregateOutputEndpoint<Item: AnyObject>: Subscription {
     private let lock = NSRecursiveLock()
     private var owner: AggregateChangeStream<Item>?
     private var downstream: AnySubscriber<AggregateChange<Item>, Never>?

@@ -1,6 +1,6 @@
 # ADR 0143 — FormVM admits one approval at a time
 
-- **Status:** Accepted
+- **Status:** Accepted (extended by ADR-0334)
 - **Date:** 2026-10-12
 - **Spec version:** 3.27.0
 - **Related:** [ADR-0048](0048-v3-form-vm-semantics.md) (captured `OnApproved`

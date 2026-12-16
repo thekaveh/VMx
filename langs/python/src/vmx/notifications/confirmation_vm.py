@@ -43,7 +43,7 @@ class ConfirmationVM(NotificationVM):
         Optional override for the default 300-second lifespan.
     tick_interval:
         Optional decay-tick cadence forwarded to :class:`NotificationVM`
-        (VMX-135) so a binding view can repaint the fade.
+        so a binding view can repaint the fade.
     """
 
     def __init__(
