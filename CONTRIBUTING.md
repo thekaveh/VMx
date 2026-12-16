@@ -396,10 +396,13 @@ Behavior changes start in `spec/`. The rules are:
   A numbered ADR file (`NNNN-kebab-title.md`) is required; other files under
   `spec/ADRs/` do not count.
 - Files exempt from the ADR requirement: `spec/README.md`, `spec/HISTORY.md`,
-  `spec/VERSION`, `spec/ADRs/**`, `spec/fixtures/**`, `spec/12-conformance.md` (adding catalog
+  `spec/VERSION`, `spec/ADRs/**`,
+  `spec/fixtures/**` except `spec/fixtures/lifecycle-transitions.json`,
+  `spec/12-conformance.md` (adding catalog
   IDs is governed by the conformance-stub rule below, not by ADRs), and
   `spec/proposals/**` (historical planning artifacts; landed proposals are
-  already covered by the ADR they introduced).
+  already covered by the ADR they introduced). The lifecycle table is normative
+  runtime data, so a change to it needs an ADR or the `no-adr-needed` label.
 - A new conformance test ID in `spec/12-conformance.md` requires a matching test stub
   in **every** active language flavor in the same PR. The `Enforce conformance coverage`
   step of the `conformance` CI workflow enforces this by running

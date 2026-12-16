@@ -1179,3 +1179,5 @@ v3.30.0 also lets the TypeScript `isPropertyChanged`, `isCollectionChanged` and 
 v3.30.0 also adds `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount` to the TypeScript and Swift `ManualDispatcher`, and VMx adds no message script, quiescence assert or dialog double (ADR-0343, #1670).
 
 v3.30.0 also adds the informative Python helper `messages_of(hub, message_type)`, a typed stream of one message class on the hub (chapter 03 §7.5, ADR-0347, #1582). The other flavors keep their idioms, and no conformance ID is added.
+
+v3.30.0 also makes a change to `spec/fixtures/lifecycle-transitions.json` need an ADR, as a chapter change does (ADR-0350, #1787). The other three fixtures stay exempt; no chapter, conformance ID or flavor changes.
