@@ -6,10 +6,12 @@ self-contained markdown file numbered `NNNN-kebab-title.md`.
 ADRs capture the *why* behind every normative spec change. Per the spec
 discipline rule (CONTRIBUTING §3), any modification to a `spec/NN-*.md`
 chapter requires a new ADR in the same PR. Exempt paths — `spec/README.md`,
-`spec/VERSION`, `spec/HISTORY.md`, `spec/ADRs/**`, `spec/fixtures/**`,
+`spec/VERSION`, `spec/HISTORY.md`, `spec/ADRs/**`,
+`spec/fixtures/**` except `spec/fixtures/lifecycle-transitions.json`,
 `spec/proposals/**`, and `spec/12-conformance.md` — are enforced by
 `.github/workflows/spec-discipline.yml`; typo-only chapter changes can be
-waived by a maintainer via the `no-adr-needed` label.
+waived by a maintainer via the `no-adr-needed` label. The lifecycle table is
+normative runtime data, so a change to it needs an ADR.
 
 ## 1. Index
 
@@ -364,6 +366,7 @@ cross-references each ADR carries.
 | [0347](0347-python-typed-message-stream.md)                                         | Python typed stream of one message class                                                                              | 3.30.0       | Accepted                                                                                                                                                         |
 | [0348](0348-swift-shared-singleton-accessor.md)                                     | Swift shared-instance accessor for the null-object and dispatcher values                                              | 3.30.0       | Accepted                                                                                                                                                         |
 | [0349](0349-typescript-conformance-validator-compiled-at-build-time.md)             | TypeScript conformance validator compiled at build time                                                               | 3.30.0       | Accepted                                                                                                                                                         |
+| [0350](0350-lifecycle-fixture-needs-an-adr.md)                                      | A change to the lifecycle transition table needs an ADR                                                               | 3.30.0       | Accepted                                                                                                                                                         |
 
 ### 1.1 Consolidation opportunities (informative — VMX-120)
 
