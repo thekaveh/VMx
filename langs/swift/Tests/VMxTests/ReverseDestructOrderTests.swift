@@ -9,6 +9,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class ReverseDestructOrderTests: XCTestCase {
@@ -36,8 +37,10 @@ final class ReverseDestructOrderTests: XCTestCase {
 
     // ── Helpers ──────────────────────────────────────────────────────────
 
-    private func leaf(_ name: String, dispatcher: Dispatcher = ImmediateDispatcher.INSTANCE,
-                      background: Bool = false) -> ComponentVM {
+    private func leaf(
+        _ name: String, dispatcher: Dispatcher = ImmediateDispatcher.shared,
+        background: Bool = false
+    ) -> ComponentVM {
         try! ComponentVM.builder()
             .name(name)
             .services(hub: hub, dispatcher: dispatcher)
@@ -76,10 +79,12 @@ final class ReverseDestructOrderTests: XCTestCase {
         try container.construct()
         log = []
         try container.reconstruct()
-        XCTAssertEqual(children(.destructed), teardown, "reconstruct destruct phase",
-                       file: file, line: line)
-        XCTAssertEqual(children(.constructed), forward, "reconstruct construct phase",
-                       file: file, line: line)
+        XCTAssertEqual(
+            children(.destructed), teardown, "reconstruct destruct phase",
+            file: file, line: line)
+        XCTAssertEqual(
+            children(.constructed), forward, "reconstruct construct phase",
+            file: file, line: line)
 
         log = []
         container.dispose()
@@ -98,7 +103,7 @@ final class ReverseDestructOrderTests: XCTestCase {
         let (a, b, c) = (leaf("a"), leaf("b"), leaf("c"))
         let group = try GroupVM<ComponentVM>.builder()
             .name("g")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .children { [a, b, c] }
             .destructOrder(.reverse)
             .build()
@@ -112,7 +117,7 @@ final class ReverseDestructOrderTests: XCTestCase {
         let (a, b, c) = (leaf("a"), leaf("b"), leaf("c"))
         let group = try GroupVM<ComponentVM>.builder()
             .name("g")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .children { [a, b, c] }
             .build()
         XCTAssertEqual(group.destructOrder, .insertion)
@@ -122,13 +127,14 @@ final class ReverseDestructOrderTests: XCTestCase {
     /// GRP-014 — `create(_:)` honors `destructOrder: .reverse`.
     func testGrp014CreateOptionsReverse() throws {
         let (a, b, c) = (leaf("a"), leaf("b"), leaf("c"))
-        let group = try GroupVM<ComponentVM>.create(GroupVMOptions(
-            name: "g",
-            hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
-            children: { [a, b, c] },
-            destructOrder: .reverse
-        ))
+        let group = try GroupVM<ComponentVM>.create(
+            GroupVMOptions(
+                name: "g",
+                hub: hub,
+                dispatcher: ImmediateDispatcher.shared,
+                children: { [a, b, c] },
+                destructOrder: .reverse
+            ))
         try assertOrders(group, name: "g", reverse: true)
     }
 
@@ -149,7 +155,10 @@ final class ReverseDestructOrderTests: XCTestCase {
             .destructOrder(.reverse)
             .build()
         try group.construct()
-        for _ in 0..<10 { dispatcher.flushBackground(); dispatcher.flushForeground() }
+        for _ in 0..<10 {
+            dispatcher.flushBackground()
+            dispatcher.flushForeground()
+        }
         XCTAssertEqual(group.status, .constructed)
 
         log = []
@@ -157,7 +166,10 @@ final class ReverseDestructOrderTests: XCTestCase {
         XCTAssertEqual(c.status, .destructing)
         XCTAssertEqual(b.status, .constructed)
         XCTAssertEqual(a.status, .constructed)
-        for _ in 0..<10 { dispatcher.flushBackground(); dispatcher.flushForeground() }
+        for _ in 0..<10 {
+            dispatcher.flushBackground()
+            dispatcher.flushForeground()
+        }
         XCTAssertEqual(group.status, .destructed)
         XCTAssertEqual(children(.destructed), ["c", "b", "a"])
         XCTAssertEqual(log.last, "g:destructed")
@@ -172,7 +184,7 @@ final class ReverseDestructOrderTests: XCTestCase {
         let (a, b, c) = (leaf("a"), leaf("b"), leaf("c"))
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("p")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .children { [a, b, c] }
             .current { $0.last }
             .destructOrder(.reverse)
@@ -192,7 +204,7 @@ final class ReverseDestructOrderTests: XCTestCase {
         let (a, b, c) = (leaf("a"), leaf("b"), leaf("c"))
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("p")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .children { [a, b, c] }
             .build()
         XCTAssertEqual(composite.destructOrder, .insertion)
@@ -204,7 +216,7 @@ final class ReverseDestructOrderTests: XCTestCase {
     func testComp046ModeledCompositeReverse() throws {
         let composite = try CompositeVMOf<String, ComponentVM>.builder()
             .name("m")
-            .services(hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: hub, dispatcher: ImmediateDispatcher.shared)
             .childrenModels { ["a", "b", "c"] }
             .childModelToChildViewModel { [unowned self] in leaf($0) }
             .destructOrder(.reverse)
@@ -216,13 +228,14 @@ final class ReverseDestructOrderTests: XCTestCase {
     /// COMP-046 — `create(_:)` honors `destructOrder: .reverse`.
     func testComp046CreateOptionsReverse() throws {
         let (a, b, c) = (leaf("a"), leaf("b"), leaf("c"))
-        let composite = try CompositeVM<ComponentVM>.create(CompositeVMOptions(
-            name: "p",
-            hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
-            children: { [a, b, c] },
-            destructOrder: .reverse
-        ))
+        let composite = try CompositeVM<ComponentVM>.create(
+            CompositeVMOptions(
+                name: "p",
+                hub: hub,
+                dispatcher: ImmediateDispatcher.shared,
+                children: { [a, b, c] },
+                destructOrder: .reverse
+            ))
         try assertOrders(composite, name: "p", reverse: true)
     }
 }

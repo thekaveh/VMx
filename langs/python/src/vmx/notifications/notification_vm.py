@@ -18,6 +18,7 @@ from reactivex.internal.exceptions import DisposedException
 from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._disposal_scope import _DisposalScope
 from vmx._late_subscription import completes_after_dispose
 from vmx._subscriber_failures import log_stream_fed_failure
 from vmx.commands.relay_command import RelayCommand
@@ -30,7 +31,7 @@ _logger = logging.getLogger(__name__)
 _DEFAULT_LIFESPAN = timedelta(seconds=60)
 
 
-class NotificationVM:
+class NotificationVM(_DisposalScope):
     """Render-side ViewModel for a :class:`Notification`.
 
     Exposes UI-bindable state:

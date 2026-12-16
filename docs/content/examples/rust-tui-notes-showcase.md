@@ -27,7 +27,7 @@ state, lifecycle, filtering, paging, commands, notifications, and editor mode.
 - `NoteFormVm` uses strict `FormVm<NoteDraft>` validation with `save()` and
   `revert()` methods. No key reaches them or edits the title, body, or tags,
   so the terminal editor always shows the stored note.
-- `GlobalSearchVm` keeps its term in a `SearchableState` and pages repository
+- `GlobalSearchVm` keeps its term in a field and pages repository
   search results with `TokenPagedComposition`. Load More continues the term of
   the loaded pages, as in the four flagships.
 - `NotificationsVm` uses `NotificationHub` and `NotificationVm` wrappers. It

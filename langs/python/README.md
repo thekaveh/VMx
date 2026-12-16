@@ -10,7 +10,8 @@ spec-compatible with the C#, TypeScript, Swift, and Rust flavors.
 ## 1. Status
 
 **v3.30.0** — implements spec 3.30.0 end-to-end. Every library conformance ID
-passes. Supports Python 3.10–3.14.
+passes. Supports Python 3.10–3.14. The free-threaded build of CPython 3.14 (`3.14t`)
+runs the full test suite in an advisory CI job; it is not yet supported.
 `mypy --strict` clean. Opt-in `vmx.notifications` subpackage ships an
 `INotificationHub` for async confirmations.
 
@@ -182,6 +183,7 @@ from vmx import ComponentVM, ConstructionStatus, MessageHub, RelayCommand, RxDis
 | `PagedComposition[TVM]`                           | Pageable iterable decorator                                             |
 | Fluent command helpers                            | `confirm` / `precede_with` / `succeed_with` / `wrap_with` over commands |
 | `property_value_changed_messages_for`             | Hub helper yielding an observable of property-value snapshots           |
+| `messages_of`                                     | Hub helper yielding a typed observable of one message class             |
 | `subscribe_value`                                 | Fixed-VM selected-state bridge returning `DisposableBase`              |
 
 ### 4.1 Serviced collections
@@ -238,7 +240,7 @@ the conformance suite with the unit tests.
 
 ```bash
 # From this directory; run the sync once in every new git worktree
-uv sync --locked --all-extras
+uv sync --locked --all-groups
 uv run python -m pytest
 uv run ruff check
 uv run ruff format --check

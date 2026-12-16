@@ -15,9 +15,8 @@ import type { Subscription } from "rxjs";
 import type { IMessageHub } from "../services/messageHub.js";
 import { CollectionChangedMessage } from "../messages/collectionChanged.js";
 import type { ObservableMembershipSource } from "./observableMembership.js";
-import { emittedIndex } from "./emittedIndex.js";
+import { emittedIndex, indexOutOfRange } from "./emittedIndex.js";
 import { resolveSpliceStart } from "./spliceStart.js";
-import { itemAt } from "./itemAt.js";
 
 export { CollectionChangedMessage };
 
@@ -45,7 +44,7 @@ export class ServicedObservableCollection<T>
 
   /** Return the item at *index*. */
   at(index: number): T | undefined {
-    return itemAt(this.#items, index);
+    return this.#items.at(index);
   }
 
   /** Return a shallow copy of the backing array. */
@@ -191,7 +190,7 @@ export class ServicedObservableCollection<T>
       index < 0 ||
       index >= this.#items.length
     ) {
-      throw new RangeError(`Index ${String(index)} out of bounds`);
+      throw indexOutOfRange(index);
     }
     return emittedIndex(index);
   }

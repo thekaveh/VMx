@@ -5,10 +5,10 @@ See spec/06-composite-vm.md.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from functools import partial
 from threading import Condition, Lock, RLock, get_ident
-from typing import Generic, TypeVar, overload
+from typing import TYPE_CHECKING, Generic, TypeVar, overload
 
 import reactivex as rx
 from reactivex.abc import DisposableBase, SchedulerBase
@@ -18,43 +18,43 @@ from typing_extensions import deprecated
 from vmx._first_failure import run_every_step
 from vmx._indexes import _reject_bool_index
 from vmx._late_subscription import completes_after_dispose
-from vmx._refusals import child_is_none, container_disposing, transaction_in_progress
+from vmx._refusals import child_is_none, transaction_in_progress
 from vmx._renamed_keywords import UNSET, _Unset, resolve_optional, resolve_required
 from vmx._subscriber_failures import FanOutSubject
-from vmx._wait_for_graph import WAITS
 from vmx.collections import BatchUpdateHandle, CollectionChangedEvent
+from vmx.components._child_walk import transition_container_children
 from vmx.components._container_helpers import (
-    attach_late_start_locked,
+    attach_members,
+    attach_population,
     auto_construct_attached,
-    claim_deferred_batch_reset,
-    compensate_auto_construct,
+    begin_membership_transaction,
+    begin_membership_transaction_locked,
     construct_walk,
     deliver_collection_changed,
     emit_collection_changed,
+    end_membership_transaction,
     enter_batch,
     exit_batch,
-    finish_add_start,
+    index_add,
+    index_clear,
+    index_remove,
     is_indexed_member,
     is_member,
     join_if_pending,
     maybe_auto_construct,
+    release_membership_transaction_locked,
     seal_or_next_late,
+    wait_for_foreign_transaction_locked,
 )
 from vmx.components._late_child_starts import (
     _LateChildStarts,
     _LateWalk,
-    _StartRecord,
 )
+from vmx.components._ownership import _ParentCompositeVM, _ParentTransfer
 from vmx.components._unowned_candidates import dispose_unowned_candidates
 from vmx.components.base import (
-    _begin_parent_transfer,
-    _commit_parent_transfer,
     _ComponentVMBase,
-    _enter_selection_scope,
     _leave_selection_scope,
-    _ownership_reservation_batch,
-    _ParentCompositeVM,
-    _ParentTransfer,
 )
 from vmx.components.child_order import ChildOrder, _in_destruct_order, _require_child_order
 from vmx.components.protocols import ViewModelType
@@ -62,6 +62,9 @@ from vmx.lifecycle.status import ConstructionStatus
 from vmx.messages.protocols import Message
 from vmx.services.dispatcher import Dispatcher
 from vmx.services.message_hub import MessageHubProto
+
+if TYPE_CHECKING:
+    from vmx.composites.builders import CompositeVMBuilder, CompositeVMOfBuilder
 
 VM = TypeVar("VM", bound=_ComponentVMBase)
 M = TypeVar("M")
@@ -157,12 +160,9 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         self._current_publication_threads: list[int] = []
         self._membership_transaction_active: bool = False
         self._membership_transaction_owner: int | None = None
-        # The child an in-flight add, insert or replacement attached and has
-        # not admitted yet; a rollback may still remove it (#1064). Such a
-        # child is not a member for selection (spec/06 §4.3 rule 2, ADR-0173).
-        self._pending_admission: VM | None = None
-        # The children an in-flight _attach_population attached and has not
-        # committed yet; like _pending_admission, not members for selection.
+        # The children an in-flight add, insert, replacement or population attached
+        # and has not admitted yet: a rollback may still remove them (#1064). Such
+        # a child is not a member for selection (spec/06 §4.3 rule 2, ADR-0173).
         self._staged_population: tuple[VM, ...] | None = None
         # Set while the open membership transaction is uncommitted: its
         # rollback could still undo a staged attach, population or transfer
@@ -253,15 +253,15 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def detach_for_transfer(self, vm: _ComponentVMBase) -> _ParentTransfer:
         with self._membership_gate:
-            self._begin_membership_transaction_locked()
+            begin_membership_transaction_locked(self)
             index = next((i for i, child in enumerate(self._children) if child is vm), -1)
             if index < 0:
-                self._release_membership_transaction_locked()
+                release_membership_transaction_locked(self)
                 # No link was written, so this close queues nothing (ADR-0242).
                 _leave_selection_scope()
                 raise RuntimeError("recorded parent does not contain child identity")
             child = self._children.pop(index)
-            self._index_remove(child)
+            index_remove(self, child)
             was_current = self._current is child
             # The detach is staged until the transfer commits or rolls back
             # (spec/06 §4.3 rule 4).
@@ -284,7 +284,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 if first_error is None:
                     first_error = error
             try:
-                self._end_membership_transaction(propagate_dispose_failure=first_error is None)
+                end_membership_transaction(self, propagate_dispose_failure=first_error is None)
             except BaseException as error:
                 if first_error is None:
                     first_error = error
@@ -298,10 +298,10 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                         child._set_parent(None)
                         return
                     self._children.insert(min(index, len(self._children)), child)
-                    self._index_add(child)
+                    index_add(self, child)
                     child._set_parent(self)
             finally:
-                self._end_membership_transaction(propagate_dispose_failure=False)
+                end_membership_transaction(self, propagate_dispose_failure=False)
 
         return _ParentTransfer(commit, rollback)
 
@@ -440,69 +440,22 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         # (mirrors insert and ObservableList).
         if value is None:
             raise child_is_none()
-        self._begin_membership_transaction()
-        transfer: _ParentTransfer | None = None
-        old: VM | None = None
-        original_status: ConstructionStatus | None = None
-        record: _StartRecord | None = None
-        succeeded = False
-        try:
-            original_status = value.status
-            transfer = _begin_parent_transfer(value, self)
-            with self._membership_gate:
-                self._require_transaction_can_continue_locked()
-                resolved_index = index + len(self._children) if index < 0 else index
-                # *old* keeps this composite as its parent until the commit,
-                # which frees it and clears current in one locked section. No
-                # other container can adopt it while it is still current here
-                # (COMP-006), and a rollback can always put it back (#1219).
-                old = self._children[index]
-                self._children[index] = value
-                self._index_remove(old)
-                self._index_add(value)
-                value._set_parent(self)
-                self._stage_admission_locked(value)
-                record = self._attach_late_start_locked(value)
-            self._auto_construct_attached(value, record)
-            with self._membership_gate:
-                self._require_transaction_can_continue_locked()
-        except BaseException as original_error:
-            compensation_error: BaseException | None = None
-            with self._membership_gate:
-                if old is not None and is_indexed_member(self._member_index, value):
-                    actual_index = next(
-                        i for i, child in enumerate(self._children) if child is value
-                    )
-                    self._children[actual_index] = old
-                    self._index_remove(value)
-                    self._index_add(old)
-                    value._set_parent(None)
-                self._pending_admission = None
-                self._late_starts.remove(value, record)
-            compensation_error = compensate_auto_construct(value, original_status)
-            if transfer is not None:
-                transfer.rollback()
-            if compensation_error is not None:
-                raise compensation_error from original_error
-            raise
-        else:
-            commit_error = _commit_parent_transfer(transfer)
-            # Admitted after the old parent's detach commit (COMP-006).
-            self._admit_after_transfer_commit()
+        replaced: list[VM] = []
 
-            def free_old_and_clear_current() -> None:
-                self._detach_clearing_current(old)
-
-            def raise_commit_error() -> None:
-                if commit_error is not None:
-                    raise commit_error
-
-            # The change is committed: every publication step runs even when
-            # an earlier one raises (e.g. on_current_changed), and the first
-            # failure is re-raised.
-            run_every_step(
-                raise_commit_error,
-                free_old_and_clear_current,
+        def place_locked() -> list[Callable[[], None]]:
+            resolved_index = index + len(self._children) if index < 0 else index
+            # *old* keeps this composite as its parent until the commit,
+            # which frees it and clears current in one locked section. No
+            # other container can adopt it while it is still current here
+            # (COMP-006), and a rollback can always put it back (#1219).
+            old = self._children[index]
+            replaced.append(old)
+            self._children[index] = value
+            index_remove(self, old)
+            index_add(self, value)
+            value._set_parent(self)
+            return [
+                lambda: self._detach_clearing_current(old),
                 lambda: self._emit_collection_changed(
                     CollectionChangedEvent(
                         action="remove", old_items=(old,), old_index=resolved_index
@@ -513,14 +466,27 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                         action="add", new_items=(value,), new_index=resolved_index
                     )
                 ),
-            )
-            succeeded = True
-        finally:
-            try:
-                self._end_membership_transaction(propagate_dispose_failure=succeeded)
-            finally:
-                # After the transaction ends (ADR-0218).
-                finish_add_start(record)
+            ]
+
+        def undo_locked(_child: VM) -> None:
+            # Put the replaced child back in its slot; the value leaves the composite.
+            old = replaced[0]
+            actual_index = next(i for i, child in enumerate(self._children) if child is value)
+            self._children[actual_index] = old
+            index_remove(self, value)
+            index_add(self, old)
+            value._set_parent(None)
+
+        attach_members(
+            self,
+            self,
+            (value,),
+            place_locked=place_locked,
+            start=lambda child, record: auto_construct_attached(self, child, record),
+            late_start=True,
+            admission=self,
+            undo_locked=undo_locked,
+        )
 
     def __delitem__(self, index: int) -> None:
         self._remove_at(index)
@@ -549,134 +515,57 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         _reject_bool_index(index)
         if item is None:
             raise child_is_none()
-        self._begin_membership_transaction()
-        transfer: _ParentTransfer | None = None
-        attached = False
-        original_status: ConstructionStatus | None = None
-        record: _StartRecord | None = None
-        succeeded = False
-        try:
-            original_status = item.status
-            transfer = _begin_parent_transfer(item, self)
-            with self._membership_gate:
-                self._require_transaction_can_continue_locked()
-                if index < 0:
-                    index = max(index + len(self._children), 0)
-                elif index > len(self._children):
-                    index = len(self._children)
-                self._children.insert(index, item)
-                self._index_add(item)
-                item._set_parent(self)
-                attached = True
-                self._stage_admission_locked(item)
-                record = self._attach_late_start_locked(item)
-            self._auto_construct_attached(item, record)
-            with self._membership_gate:
-                self._require_transaction_can_continue_locked()
-        except BaseException as original_error:
-            compensation_error: BaseException | None = None
-            with self._membership_gate:
-                if attached and is_indexed_member(self._member_index, item):
-                    self._remove_member_locked(item)
-                    item._set_parent(None)
-                self._pending_admission = None
-                self._late_starts.remove(item, record)
-            compensation_error = compensate_auto_construct(item, original_status)
-            if transfer is not None:
-                transfer.rollback()
-            if compensation_error is not None:
-                raise compensation_error from original_error
-            raise
-        else:
-            commit_error = _commit_parent_transfer(transfer)
-            # Admitted after the old parent's detach commit (COMP-006).
-            self._admit_after_transfer_commit()
 
-            def raise_commit_error() -> None:
-                if commit_error is not None:
-                    raise commit_error
-
-            # The add is committed: it publishes even when the transfer commit
-            # failed, and the commit error re-raises first, as in the indexer
-            # and population paths (#727, #1054).
-            run_every_step(
-                raise_commit_error,
+        def place_locked() -> list[Callable[[], None]]:
+            position = index
+            if position < 0:
+                position = max(position + len(self._children), 0)
+            elif position > len(self._children):
+                position = len(self._children)
+            self._children.insert(position, item)
+            index_add(self, item)
+            item._set_parent(self)
+            return [
                 lambda: self._emit_collection_changed(
-                    CollectionChangedEvent(action="add", new_items=(item,), new_index=index)
-                ),
-            )
-            succeeded = True
-        finally:
-            try:
-                self._end_membership_transaction(propagate_dispose_failure=succeeded)
-            finally:
-                # After the transaction ends (ADR-0218).
-                finish_add_start(record)
+                    CollectionChangedEvent(action="add", new_items=(item,), new_index=position)
+                )
+            ]
+
+        attach_members(
+            self,
+            self,
+            (item,),
+            place_locked=place_locked,
+            start=lambda child, record: auto_construct_attached(self, child, record),
+            late_start=True,
+            admission=self,
+        )
 
     def append(self, item: VM) -> None:
         """Append *item*, emitting a collection-changed event."""
         if item is None:
             raise child_is_none()
-        self._begin_membership_transaction()
-        transfer: _ParentTransfer | None = None
-        attached = False
-        original_status: ConstructionStatus | None = None
-        record: _StartRecord | None = None
-        succeeded = False
-        try:
-            original_status = item.status
-            transfer = _begin_parent_transfer(item, self)
-            with self._membership_gate:
-                self._require_transaction_can_continue_locked()
-                self._children.append(item)
-                self._index_add(item)
-                item._set_parent(self)
-                idx = len(self._children) - 1
-                attached = True
-                self._stage_admission_locked(item)
-                record = self._attach_late_start_locked(item)
-            self._auto_construct_attached(item, record)
-            with self._membership_gate:
-                self._require_transaction_can_continue_locked()
-        except BaseException as original_error:
-            compensation_error: BaseException | None = None
-            with self._membership_gate:
-                if attached and is_indexed_member(self._member_index, item):
-                    self._remove_member_locked(item)
-                    item._set_parent(None)
-                self._pending_admission = None
-                self._late_starts.remove(item, record)
-            compensation_error = compensate_auto_construct(item, original_status)
-            if transfer is not None:
-                transfer.rollback()
-            if compensation_error is not None:
-                raise compensation_error from original_error
-            raise
-        else:
-            commit_error = _commit_parent_transfer(transfer)
-            # Admitted after the old parent's detach commit (COMP-006).
-            self._admit_after_transfer_commit()
 
-            def raise_commit_error() -> None:
-                if commit_error is not None:
-                    raise commit_error
-
-            # The add is committed: it publishes even when the transfer commit
-            # failed, and the commit error re-raises first, as in the indexer
-            # and population paths (#727, #1054).
-            run_every_step(
-                raise_commit_error,
+        def place_locked() -> list[Callable[[], None]]:
+            position = len(self._children)
+            self._children.append(item)
+            index_add(self, item)
+            item._set_parent(self)
+            return [
                 lambda: self._emit_collection_changed(
-                    CollectionChangedEvent(action="add", new_items=(item,), new_index=idx)
-                ),
-            )
-            succeeded = True
-        finally:
-            try:
-                self._end_membership_transaction(propagate_dispose_failure=succeeded)
-            finally:
-                # After the transaction ends (ADR-0218).
-                finish_add_start(record)
+                    CollectionChangedEvent(action="add", new_items=(item,), new_index=position)
+                )
+            ]
+
+        attach_members(
+            self,
+            self,
+            (item,),
+            place_locked=place_locked,
+            start=lambda child, record: auto_construct_attached(self, child, record),
+            late_start=True,
+            admission=self,
+        )
 
     def add(self, item: VM) -> None:
         """Alias for ``append``."""
@@ -684,7 +573,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def remove(self, item: VM) -> bool:
         """Remove first occurrence of *item*.  Returns True on success."""
-        self._begin_membership_transaction()
+        begin_membership_transaction(self)
         succeeded = False
         try:
             with _current_change_coordinator:
@@ -716,7 +605,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             )
             succeeded = True
         finally:
-            self._end_membership_transaction(propagate_dispose_failure=succeeded)
+            end_membership_transaction(self, propagate_dispose_failure=succeeded)
         return True
 
     def remove_at(self, index: int) -> None:
@@ -725,7 +614,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def clear(self) -> None:
         """Remove all children, emitting a Reset event. An empty clear emits nothing."""
-        self._begin_membership_transaction()
+        begin_membership_transaction(self)
         succeeded = False
         try:
             with _current_change_coordinator:
@@ -737,7 +626,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                         if child._parent is self:
                             child._set_parent(None)
                     self._children.clear()
-                    self._index_clear()
+                    index_clear(self)
                 if previous is not None:
                     previous_flag_changed = previous._commit_is_current(False)
 
@@ -759,7 +648,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 )
             succeeded = True
         finally:
-            self._end_membership_transaction(propagate_dispose_failure=succeeded)
+            end_membership_transaction(self, propagate_dispose_failure=succeeded)
 
     def move(self, from_index: int, to_index: int) -> None:
         """Move an existing child to its final index without rewiring it.
@@ -767,7 +656,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         Move is a membership change (spec/06 §4.2), so it holds the membership
         transaction through publication (ADR-0264).
         """
-        self._begin_membership_transaction()
+        begin_membership_transaction(self)
         succeeded = False
         try:
             with self._membership_gate:
@@ -777,9 +666,9 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                     succeeded = True
                     return
                 item = self._children.pop(from_index)
-                self._index_remove(item)
+                index_remove(self, item)
                 self._children.insert(to_index, item)
-                self._index_add(item)
+                index_add(self, item)
             self._emit_collection_changed(
                 CollectionChangedEvent(
                     action="move",
@@ -791,7 +680,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             )
             succeeded = True
         finally:
-            self._end_membership_transaction(propagate_dispose_failure=succeeded)
+            end_membership_transaction(self, propagate_dispose_failure=succeeded)
 
     def copy_to(self, target: list[VM], array_index: int) -> None:
         """Copy children into *target* starting at *array_index*.
@@ -809,7 +698,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def _remove_at(self, index: int) -> None:
         _reject_bool_index(index)
-        self._begin_membership_transaction()
+        begin_membership_transaction(self)
         succeeded = False
         try:
             with _current_change_coordinator:
@@ -840,38 +729,18 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             )
             succeeded = True
         finally:
-            self._end_membership_transaction(propagate_dispose_failure=succeeded)
+            end_membership_transaction(self, propagate_dispose_failure=succeeded)
 
     def _remove_at_locked(self, index: int) -> tuple[VM, bool]:
         item = self._children[index]
         del self._children[index]
-        self._index_remove(item)
+        index_remove(self, item)
         if item._parent is self:
             item._set_parent(None)
         was_current = self._current is item
         if was_current:
             self._current = None
         return item, was_current
-
-    # The identity index of _children (#2503). Callers hold the membership gate
-    # and call these right after the write to _children that each one mirrors.
-
-    def _index_add(self, child: VM) -> None:
-        self._member_index[id(child._ownership_identity)] = child
-
-    def _index_remove(self, child: VM) -> None:
-        key = id(child._ownership_identity)
-        if self._member_index.get(key) is child:
-            del self._member_index[key]
-
-    def _index_clear(self) -> None:
-        self._member_index.clear()
-
-    def _remove_member_locked(self, child: VM) -> None:
-        """Remove *child* by identity (``list.remove`` compares with ``==``)."""
-        position = next(i for i, member in enumerate(self._children) if member is child)
-        del self._children[position]
-        self._index_remove(child)
 
     # ── Batch + auto-construct (spec/06-composite-vm.md §4.1, §5.1) ──
 
@@ -892,12 +761,6 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
 
     def _deliver_collection_changed(self, event: CollectionChangedEvent) -> None:
         deliver_collection_changed(self, event)
-
-    def _attach_late_start_locked(self, child: VM) -> _StartRecord | None:
-        return attach_late_start_locked(self, child)
-
-    def _auto_construct_attached(self, child: VM, record: _StartRecord | None) -> None:
-        auto_construct_attached(self, child, record)
 
     def _maybe_auto_construct(self, child: VM) -> None:
         maybe_auto_construct(self, child)
@@ -966,7 +829,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         visited: dict[int, VM] = {}
         # The commit step is bound to this hook's walk (ADR-0186, #1374).
         commit = self._construct_commit_for_running_hook()
-        walking = self._transition_container_children(
+        walking = transition_container_children(
             self._construct_walk(joined, visited, walk),
             construct=True,
             after=apply_initial_current,
@@ -1014,7 +877,7 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
             if get_ident() in self._current_publication_threads:
                 self._dispose_deferred = True
                 return
-            if not self._wait_for_foreign_transaction_locked():
+            if not wait_for_foreign_transaction_locked(self):
                 return
             if self._membership_transaction_active or self._active_current_publications > 0:
                 self._dispose_deferred = True
@@ -1038,97 +901,13 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                 return True
         return self._is_disposed()
 
-    def _require_child_admission(self) -> None:
-        if self._dispose_requested or self._dispose_deferred:
-            raise container_disposing()
-        if self._membership_transaction_active:
-            raise transaction_in_progress()
+    def _transaction_ending_locked(self) -> None:
+        # The transaction ends, so no staged change remains uncommitted.
+        self._transaction_staged = False
 
-    def _begin_membership_transaction_locked(self) -> None:
-        self._require_child_admission()
-        self._membership_transaction_active = True
-        self._membership_transaction_owner = get_ident()
-        WAITS.acquire(self._membership_gate, get_ident())
-        # The transaction is a selection-input scope (ADR-0242). Its end closes it.
-        _enter_selection_scope()
-
-    def _release_membership_transaction_locked(self) -> None:
-        self._membership_transaction_active = False
-        self._membership_transaction_owner = None
-        WAITS.release(self._membership_gate)
-        self._membership_condition.notify_all()
-
-    def _wait_for_foreign_transaction_locked(self) -> bool:
-        """Wait while another thread owns the membership transaction (ADR-0122).
-
-        A wait that would close a wait-for cycle records the disposal for the
-        transaction owner instead, which disposes this container when its
-        transaction ends (ADR-0153). Return False when the caller has nothing
-        left to do.
-        """
-        caller = get_ident()
-        while self._membership_transaction_active and self._membership_transaction_owner != caller:
-            if not WAITS.try_begin_wait(self._membership_gate, caller):
-                self._dispose_deferred = True
-                return False
-            try:
-                self._membership_condition.wait()
-            finally:
-                WAITS.end_wait(caller)
-            if self._dispose_requested:
-                return False
-        return True
-
-    def _require_transaction_can_continue_locked(self) -> None:
-        if self._dispose_requested or self._dispose_deferred:
-            raise container_disposing()
-
-    def _begin_membership_transaction(self) -> None:
-        with self._membership_gate:
-            self._begin_membership_transaction_locked()
-
-    def _end_membership_transaction(self, *, propagate_dispose_failure: bool = True) -> None:
-        """End the transaction and run a deferred dispose().
-
-        The caller passes whether its operation succeeded as an explicit flag.
-        ``sys.exc_info()`` cannot tell: it also reports an exception that a
-        caller frame handles, such as an ``except`` block or the child walk
-        around an on_destruct hook (#1152). A failed operation keeps its own
-        error as the first failure (spec/06 §4.2).
-
-        A batch Reset deferred behind this transaction is raised first, while
-        the transaction is still held (ADR-0266). A failure of that Reset is
-        raised only when the operation succeeded, as a deferred dispose is.
-        """
-        reset_failure: BaseException | None = None
-        while True:
-            with self._membership_condition:
-                # The transaction ends, so no staged change remains uncommitted.
-                self._transaction_staged = False
-                if not claim_deferred_batch_reset(self):
-                    self._release_membership_transaction_locked()
-                    # The deferral stays set until dispose() admits it, so no transaction
-                    # or selection starts between this release and dispose() (#1064).
-                    dispose = self._dispose_deferred and self._active_current_publications == 0
-                    break
-            try:
-                self._deliver_collection_changed(CollectionChangedEvent(action="reset"))
-            except BaseException as error:
-                if reset_failure is None:
-                    reset_failure = error
-        # Closes the scope after the gate is released: a queued Select and
-        # Deselect notification runs with no container lock held (ADR-0242).
-        try:
-            _leave_selection_scope()
-        finally:
-            if dispose:
-                try:
-                    self.dispose()
-                except BaseException:
-                    if propagate_dispose_failure:
-                        raise
-        if reset_failure is not None and propagate_dispose_failure:
-            raise reset_failure
+    def _dispose_gate_open_locked(self) -> bool:
+        """A deferred dispose waits while a Current change is being published (#1064)."""
+        return self._active_current_publications == 0
 
     def _end_current_publication(self, *, propagate_dispose_failure: bool) -> None:
         with self._membership_condition:
@@ -1180,6 +959,12 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         (spec/06 §6, ADR-0224, COMP-040).
         """
         candidates = list(children)
+        hooks_started = False
+
+        def mark_hooks_started() -> None:
+            nonlocal hooks_started
+            hooks_started = True
+
         try:
             if any(child is None for child in candidates):
                 raise child_is_none()
@@ -1188,118 +973,24 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
                     "factory population contains a duplicate child identity "
                     "(duplicate canonical child identity)"
                 )
-            self._begin_membership_transaction()
-        except BaseException:
-            if dispose_refused:
-                dispose_unowned_candidates(self, candidates)
-            raise
-        transfers: list[_ParentTransfer | None] = []
-        original_statuses: list[ConstructionStatus] = []
-        parent: _ParentCompositeVM = self
-        succeeded = False
-        hooks_started = False
-        try:
-            with _ownership_reservation_batch(candidates):
-                for child in candidates:
-                    transfer = _begin_parent_transfer(child, parent)
-                    transfers.append(transfer)
-                    original_statuses.append(child.status)
-            with self._membership_gate:
-                self._require_transaction_can_continue_locked()
-                for child in candidates:
-                    self._children.append(child)
-                    self._index_add(child)
-                    child._set_parent(parent)
-                self._staged_population = tuple(candidates)
-                self._transaction_staged = True
-
-            # Populate the complete snapshot before invoking any child hook,
-            # but never execute user lifecycle hooks while holding the
-            # destination membership gate.
-            hooks_started = True
-            for child in candidates:
-                if (
-                    self.status is ConstructionStatus.CONSTRUCTING
-                    and child.status is not ConstructionStatus.CONSTRUCTED
-                ):
-                    child.construct()
-                    self._join_if_pending(child)
-                else:
-                    self._maybe_auto_construct(child)
-            with self._membership_gate:
-                self._require_transaction_can_continue_locked()
-        except BaseException as original_error:
-            compensation_error: BaseException | None = None
-            for child, original_status in reversed(
-                list(zip(candidates, original_statuses, strict=False))
-            ):
-                with self._membership_gate:
-                    if is_indexed_member(self._member_index, child):
-                        self._remove_member_locked(child)
-                # Detached first: a deferred compensation destructs only a
-                # child with no parent (ADR-0218 rule 7).
-                if child._parent is parent:
-                    child._set_parent(None)
-                error = compensate_auto_construct(child, original_status)
-                if compensation_error is None:
-                    compensation_error = error
-            # Every candidate is detached: none is left to select (rule 2).
-            with self._membership_gate:
-                self._staged_population = None
-            for staged_transfer in reversed(transfers):
-                if staged_transfer is not None:
-                    staged_transfer.rollback()
-            if compensation_error is not None:
-                raise compensation_error from original_error
-            raise
-        else:
-            commit_error: BaseException | None = None
-            for staged_transfer in transfers:
-                commit_failure = _commit_parent_transfer(staged_transfer)
-                if commit_error is None:
-                    commit_error = commit_failure
-            # Admitted after the old parents' detach commits (COMP-006).
-            self._admit_after_transfer_commit()
-            self._populated = True
-            population_error = commit_error
-
-            def raise_commit_error() -> None:
-                if population_error is not None:
-                    raise population_error
-
-            def publish_add(child: VM) -> None:
-                with self._membership_gate:
-                    index = next(
-                        (i for i, candidate in enumerate(self._children) if candidate is child),
-                        -1,
-                    )
-                if index >= 0:
-                    self._emit_collection_changed(
-                        CollectionChangedEvent(
-                            action="add",
-                            new_items=(child,),
-                            new_index=index,
-                        )
-                    )
-
-            # Every committed child publishes, even after a raising subscriber;
-            # the first failure is re-raised (#727).
-            run_every_step(
-                raise_commit_error,
-                *(lambda child=child: publish_add(child) for child in candidates),
+            attach_population(
+                self, self, candidates, admission=self, on_hooks_started=mark_hooks_started
             )
-            succeeded = True
         finally:
-            self._end_membership_transaction(propagate_dispose_failure=succeeded)
-            if dispose_refused and not hooks_started:
+            # Runs after the transaction ends, on failure and on success (ADR-0218).
+            if dispose_refused and candidates and not hooks_started:
                 dispose_unowned_candidates(self, candidates)
 
     # ── Private helpers ───────────────────────────────────────────────────────
 
-    def _stage_admission_locked(self, item: VM) -> None:
-        """Mark *item* attached but not admitted (spec/06 §4.3 rules 2 and 4)."""
-        self._pending_admission = item
+    def _stage_admission_locked(self, children: Sequence[VM]) -> None:
+        """Mark *children* attached but not admitted (spec/06 §4.3 rules 2 and 4)."""
+        self._staged_population = tuple(children)
         self._transaction_staged = True
+
+    def _unstage_admission_locked(self) -> None:
+        """Drop the staging of a failed attach, before its transfers roll back."""
+        self._staged_population = None
 
     def _admit_locked(self) -> None:
         """Admit the staged child or population (spec/06 §4.3 rules 2 and 4).
@@ -1307,7 +998,6 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         It becomes a member for selection before collection-changed
         publishes, and the owner thread may select again.
         """
-        self._pending_admission = None
         self._staged_population = None
         self._transaction_staged = False
 
@@ -1329,10 +1019,8 @@ class _CompositeVMBase(Generic[VM], _ComponentVMBase, _ParentCompositeVM):
         """Contained, and not staged by an add or population (rule 2)."""
         staged = self._staged_population
         return (
-            value is not self._pending_admission
-            and (staged is None or not any(child is value for child in staged))
-            and is_indexed_member(self._member_index, value)
-        )
+            staged is None or not any(child is value for child in staged)
+        ) and is_indexed_member(self._member_index, value)
 
     def _caller_owns_uncommitted_transaction_locked(self) -> bool:
         """The caller owns this composite's uncommitted transaction (rule 4)."""
@@ -1673,6 +1361,8 @@ class CompositeVM(Generic[VM], _CompositeVMBase[VM]):
     @staticmethod
     def builder() -> CompositeVMBuilder[VM]:
         """Return a new immutable builder for :class:`CompositeVM`."""
+        from vmx.composites.builders import CompositeVMBuilder
+
         return CompositeVMBuilder()
 
     @classmethod
@@ -1701,6 +1391,8 @@ class CompositeVM(Generic[VM], _CompositeVMBase[VM]):
         and the resulting VM are identical to the fluent path. ``children`` is
         required (pass ``lambda: ()`` for an initially empty composite).
         """
+        from vmx.composites.builders import CompositeVMBuilder
+
         builder: CompositeVMBuilder[VM] = CompositeVMBuilder()
         builder = (
             builder.hint(hint)
@@ -1837,6 +1529,8 @@ class CompositeVMOf(Generic[M, VM], _CompositeVMBase[VM]):
     @staticmethod
     def builder() -> CompositeVMOfBuilder[M, VM]:
         """Return a new immutable builder for :class:`CompositeVMOf`."""
+        from vmx.composites.builders import CompositeVMOfBuilder
+
         return CompositeVMOfBuilder()
 
     def _populate_children(self) -> None:
@@ -1853,7 +1547,3 @@ class CompositeVMOf(Generic[M, VM], _CompositeVMBase[VM]):
         # disposes the children nobody owns (spec/06 §6, ADR-0224); the composite
         # keeps no children.
         self._attach_population(children, dispose_refused=True)
-
-
-# Deferred import to avoid circular references.
-from vmx.composites.builders import CompositeVMBuilder, CompositeVMOfBuilder  # noqa: E402

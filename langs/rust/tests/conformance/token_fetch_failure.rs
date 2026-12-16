@@ -2,6 +2,7 @@
 //! the command's error route, the join result, or the blocking call's `Err`.
 //! A panicking loader resumes on the blocking caller (spec 21 §6.2).
 
+use super::support::eventually;
 use std::{
     panic::{catch_unwind, AssertUnwindSafe},
     sync::{
@@ -9,22 +10,13 @@ use std::{
         mpsc, Arc, Mutex,
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use vmx::{
     AsyncRelayCommand, Subscription, TokenPagedComposition, ValueSubscription, VmxError, VmxResult,
 };
 
 type Pager = TokenPagedComposition<i32, usize>;
-
-/// Polls `done` until it holds, and fails after a bound.
-fn wait_until(what: &str, done: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !done() {
-        assert!(Instant::now() < deadline, "{what}");
-        thread::sleep(Duration::from_millis(5));
-    }
-}
 
 fn offline() -> VmxError {
     VmxError::Other("offline".to_string())
@@ -90,9 +82,13 @@ fn failed_load_through_execute_changes_nothing_and_reports_once() {
 
     pages.load_more_command().execute();
 
-    wait_until("the failed load reached error_stream()", || {
-        !errors.lock().unwrap().is_empty()
-    });
+    assert!(
+        eventually(Duration::from_secs(5), || !errors
+            .lock()
+            .unwrap()
+            .is_empty()),
+        "the failed load reached error_stream()"
+    );
     thread::sleep(Duration::from_millis(50));
     assert_eq!(*errors.lock().unwrap(), vec![offline()]);
     assert_loaded_prefix_unchanged(&pages);
@@ -110,9 +106,13 @@ fn failed_refresh_through_execute_changes_nothing_and_reports_once() {
 
     pages.refresh_command().execute();
 
-    wait_until("the failed refresh reached error_stream()", || {
-        !errors.lock().unwrap().is_empty()
-    });
+    assert!(
+        eventually(Duration::from_secs(5), || !errors
+            .lock()
+            .unwrap()
+            .is_empty()),
+        "the failed refresh reached error_stream()"
+    );
     thread::sleep(Duration::from_millis(50));
     assert_eq!(*errors.lock().unwrap(), vec![offline()]);
     assert_loaded_prefix_unchanged(&pages);
@@ -221,9 +221,12 @@ fn cancelled_loader_error_publishes_nothing_through_execute() {
     let (errors, _errors_subscription) = record_errors(&pages.load_more_command());
 
     pages.load_more_command().execute();
-    wait_until("the cancelled load finished", || {
-        !pages.load_more_command().is_executing()
-    });
+    assert!(
+        eventually(Duration::from_secs(5), || !pages
+            .load_more_command()
+            .is_executing()),
+        "the cancelled load finished"
+    );
     thread::sleep(Duration::from_millis(50));
 
     assert!(errors.lock().unwrap().is_empty());

@@ -6,7 +6,7 @@ See spec/18-hierarchical-vm.md and ADR-0028.
 from __future__ import annotations
 
 from collections.abc import Callable, Hashable, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from itertools import islice
 from typing import Any, Generic, TypeVar, overload
@@ -72,6 +72,34 @@ class _BatchAttachCandidate(Generic[TVM]):
     # Keys and nodes of the candidate's materialized descendants, pre-order
     # (spec/18 §6, ADR-0212). They join the index when the candidate attaches.
     subtree: tuple[tuple[Hashable, TVM], ...] = ()
+
+
+@dataclass
+class _BatchAttachState(Generic[TVM]):
+    """Mutable state that one ``attach_many`` call passes through its phases."""
+
+    root: TVM
+    key_of: Callable[[TVM], Hashable]
+    parent_key_of: Callable[[TVM], Hashable | None]
+    on_missing_parent: MissingParentPolicy
+    parked: list[TVM]
+    incoming: list[TVM]
+    added: list[TVM] = field(default_factory=list)
+    duplicates: list[TVM] = field(default_factory=list)
+    orphans: list[TVM] = field(default_factory=list)
+    rejections: list[BatchAttachRejection[TVM]] = field(default_factory=list)
+    # Indexed keys: the existing tree, then each attached candidate and its subtree.
+    existing: dict[Hashable, TVM] = field(default_factory=dict)
+    candidates: list[_BatchAttachCandidate[TVM]] = field(default_factory=list)
+    candidate_keys: set[Hashable] = field(default_factory=set)
+    # Each candidate's own key and item; its subtree claims stay in candidate_keys only.
+    candidate_items: dict[Hashable, TVM] = field(default_factory=dict)
+    # The descendant claims of accepted candidates, by key (ADR-0212).
+    descendant_claims: dict[Hashable, TVM] = field(default_factory=dict)
+    unresolved: list[_BatchAttachCandidate[TVM]] = field(default_factory=list)
+
+    def result(self) -> BatchAttachResult[TVM]:
+        return BatchAttachResult(self.added, self.duplicates, self.orphans, self.rejections)
 
 
 class _ReadOnlyList(Sequence[_T]):
@@ -261,6 +289,34 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         if self._children_view is None:
             self._children_view = _ReadOnlyList(self._children_list)
         return self._children_view
+
+    @property
+    def is_children_materialized(self) -> bool:
+        """``True`` when this node holds a child cache (spec chapter 18 §4.1).
+
+        It is ``False`` before the first :attr:`children` read, after
+        :meth:`invalidate_children`, and after a rejected hydration. Reading it
+        calls no children factory, constructs no node and publishes no message.
+        """
+        return self._children_list is not None
+
+    def materialized_subtree(self) -> list[TVM]:
+        """This node and its materialized descendants, in pre-order (spec chapter 18 §4.1).
+
+        The node comes first, then each materialized child cache is walked in
+        child order. Reading it calls no children factory, constructs no node and
+        publishes no message. Each call returns a new list, so a later structural
+        change does not alter a list returned before.
+        """
+        result: list[TVM] = []
+        stack: list[TVM] = [self]  # type: ignore[list-item]
+        while stack:
+            node = stack.pop()
+            result.append(node)
+            cached = node._children_list
+            if cached is not None:
+                stack.extend(reversed(cached))
+        return result
 
     # ── Path ─────────────────────────────────────────────────────────────────
 
@@ -472,14 +528,20 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
         incoming = list(items)
         parked = list(root._parked_attach_items)
         root._parked_attach_items.clear()
-        added: list[TVM] = []
-        duplicates: list[TVM] = []
-        orphans: list[TVM] = []
-        rejections: list[BatchAttachRejection[TVM]] = []
+        state = _BatchAttachState(root, key_of, parent_key_of, on_missing_parent, parked, incoming)
+        if not self._index_existing(state):
+            return state.result()
+        self._classify(state)
+        self._resolve_parents(state)
+        self._classify_unresolved(state)
+        return state.result()
 
-        existing: dict[Hashable, TVM] = {}
+    def _index_existing(self, state: _BatchAttachState[TVM]) -> bool:
+        """Index the keys of the existing tree. A selector failure rejects every item."""
+        root, key_of, parked = state.root, state.key_of, state.parked
+        incoming, rejections, existing = state.incoming, state.rejections, state.existing
         try:
-            for node in root._materialized_subtree():
+            for node in root.materialized_subtree():
                 key = key_of(node)
                 self._validate_batch_key(key)
                 existing.setdefault(key, node)
@@ -493,14 +555,17 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                         str(exc),
                     )
                 )
-            return BatchAttachResult(added, duplicates, orphans, rejections)
+            return False
+        return True
 
-        candidates: list[_BatchAttachCandidate[TVM]] = []
-        candidate_keys: set[Hashable] = set()
-        # Each candidate's own key and item; its subtree claims stay in candidate_keys only.
-        candidate_items: dict[Hashable, TVM] = {}
-        # The descendant claims of accepted candidates, by key (ADR-0212).
-        descendant_claims: dict[Hashable, TVM] = {}
+    def _classify(self, state: _BatchAttachState[TVM]) -> None:
+        """Classify each parked and incoming item, and claim the keys of its subtree."""
+        root, key_of, parent_key_of = state.root, state.key_of, state.parent_key_of
+        parked, incoming, on_missing_parent = state.parked, state.incoming, state.on_missing_parent
+        existing, candidates = state.existing, state.candidates
+        candidate_keys, candidate_items = state.candidate_keys, state.candidate_items
+        descendant_claims, rejections = state.descendant_claims, state.rejections
+        duplicates = state.duplicates
         for item, was_parked in [
             *((item, True) for item in parked),
             *((item, False) for item in incoming),
@@ -572,7 +637,7 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             claimed: set[Hashable] = {key}
             subtree_rejection: BatchAttachRejectionReason | None = None
             subtree_detail: str | None = None
-            for descendant in islice(item._materialized_subtree(), 1, None):
+            for descendant in islice(item.materialized_subtree(), 1, None):
                 try:
                     descendant_key = key_of(descendant)
                     self._validate_batch_key(descendant_key)
@@ -611,6 +676,10 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                 )
             )
 
+    def _resolve_parents(self, state: _BatchAttachState[TVM]) -> None:
+        """Attach candidates whose parent is indexed, in rounds, until none makes progress."""
+        root, existing, added = state.root, state.existing, state.added
+        rejections, candidates = state.rejections, state.candidates
         unresolved = candidates
         while unresolved:
             next_unresolved: list[_BatchAttachCandidate[TVM]] = []
@@ -655,7 +724,12 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
             unresolved = next_unresolved
             if not progressed:
                 break
+        state.unresolved = unresolved
 
+    def _classify_unresolved(self, state: _BatchAttachState[TVM]) -> None:
+        """Drop stale parked copies, then classify each unresolved candidate."""
+        root, added, rejections = state.root, state.added, state.rejections
+        orphans, unresolved = state.orphans, state.unresolved
         # An item this batch attached is in the tree now, so an earlier move of its parked
         # copy onto the root's list is stale and is dropped (ADR-0281).
         root._parked_attach_items[:] = [
@@ -683,8 +757,6 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
                 orphans.append(candidate.item)
                 if candidate.retain_if_missing:
                     root._parked_attach_items.append(candidate.item)
-
-        return BatchAttachResult(added, duplicates, orphans, rejections)
 
     def invalidate_children(self) -> None:
         """Drop this node's materialized child cache.
@@ -800,15 +872,6 @@ class HierarchicalVM(Generic[TModel, TVM], _ComponentVMBase):
 
     def _tree_root(self) -> TVM:
         return self._structural_root
-
-    def _materialized_subtree(self) -> Iterator[TVM]:
-        stack: list[TVM] = [self]  # type: ignore[list-item]
-        while stack:
-            node = stack.pop()
-            yield node
-            cached = node._children_list
-            if cached is not None:
-                stack.extend(reversed(cached))
 
     @staticmethod
     def _validate_batch_key(key: Hashable) -> None:

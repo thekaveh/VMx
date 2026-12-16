@@ -120,7 +120,7 @@ Flavor spellings that differ from the spec spelling
   component base
     C#, TypeScript, Swift: subclass ComponentVMBase
     Python: subclass ComponentVM or ComponentVMOf; containers bind to
-      _ComponentVMBase in vmx.components.base (not exported)
+      ComponentVMBase, exported from vmx and vmx.components
     Rust: a struct keeps a ComponentVm field and implements VmNode,
       forwarding each method to that field. A struct without
       VmNode is the plain wrapper of step 5.

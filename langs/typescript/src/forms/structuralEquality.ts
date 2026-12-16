@@ -343,7 +343,7 @@ export function deepEquals(
   const bKeys = Object.keys(bObj);
   if (aKeys.length !== bKeys.length) return false;
   for (const key of aKeys) {
-    if (!Object.prototype.hasOwnProperty.call(bObj, key)) return false;
+    if (!Object.hasOwn(bObj, key)) return false;
     if (!deepEquals(aObj[key], bObj[key], visited)) return false;
   }
   return true;

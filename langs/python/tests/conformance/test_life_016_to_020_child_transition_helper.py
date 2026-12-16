@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from tests.schedulers import QueueScheduler
 from vmx import (
     ComponentVM,
     ConstructionStatus,
@@ -24,27 +25,13 @@ from vmx import (
 )
 
 
-class _Queue:
-    """A scheduler that runs nothing until the test drains it."""
-
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        self.actions.append(action)
-
-
 class _Env:
     """Manual foreground and background queues plus a status-message log."""
 
     def __init__(self, *, manual: bool = True) -> None:
-        self.fg = _Queue()
-        self.bg = _Queue()
-        self.dispatcher = (
-            RxDispatcher(self.fg, self.bg)  # type: ignore[arg-type]
-            if manual
-            else RxDispatcher.immediate()
-        )
+        self.fg = QueueScheduler()
+        self.bg = QueueScheduler()
+        self.dispatcher = RxDispatcher(self.fg, self.bg) if manual else RxDispatcher.immediate()
         self.hub: MessageHub[Any] = MessageHub()
         self.log: list[str] = []
         self.hub.messages.subscribe(self._record)

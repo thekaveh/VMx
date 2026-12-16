@@ -34,7 +34,8 @@ public protocol DialogService {
     func pickFileToOpen(filter: FileFilter?, title: String?) async -> String?
 
     /// Presents a file-save dialog. Returns the selected path, or `nil` on cancel.
-    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async -> String?
+    func pickFileToSave(filter: FileFilter?, title: String?, suggestedName: String?) async
+        -> String?
 
     /// Presents a confirmation prompt. Returns `true` when confirmed,
     /// `false` when cancelled or dismissed.
@@ -50,50 +51,50 @@ public protocol DialogService {
 
 // MARK: - Convenience overloads (optional parameters)
 
-public extension DialogService {
+extension DialogService {
     /// `pickFileToOpen` with no filter or title.
-    func pickFileToOpen() async -> String? {
+    public func pickFileToOpen() async -> String? {
         await pickFileToOpen(filter: nil, title: nil)
     }
 
     /// `pickFileToOpen` with filter only.
-    func pickFileToOpen(filter: FileFilter?) async -> String? {
+    public func pickFileToOpen(filter: FileFilter?) async -> String? {
         await pickFileToOpen(filter: filter, title: nil)
     }
 
     /// `pickFileToSave` with no parameters.
-    func pickFileToSave() async -> String? {
+    public func pickFileToSave() async -> String? {
         await pickFileToSave(filter: nil, title: nil, suggestedName: nil)
     }
 
     /// `pickFileToSave` with filter only.
-    func pickFileToSave(filter: FileFilter?) async -> String? {
+    public func pickFileToSave(filter: FileFilter?) async -> String? {
         await pickFileToSave(filter: filter, title: nil, suggestedName: nil)
     }
 
     /// `pickFileToSave` with filter and title only.
-    func pickFileToSave(filter: FileFilter?, title: String?) async -> String? {
+    public func pickFileToSave(filter: FileFilter?, title: String?) async -> String? {
         await pickFileToSave(filter: filter, title: title, suggestedName: nil)
     }
 
     /// `confirm` without a title.
-    func confirm(_ message: String) async -> Bool {
+    public func confirm(_ message: String) async -> Bool {
         await confirm(message, title: nil)
     }
 
     /// `notify` with default severity (`info`) and no title.
-    func notify(_ message: String) async {
+    public func notify(_ message: String) async {
         await notify(message, title: nil, severity: .info)
     }
 
     /// `notify` with explicit title but default severity (`info`).
-    func notify(_ message: String, title: String?) async {
+    public func notify(_ message: String, title: String?) async {
         await notify(message, title: title, severity: .info)
     }
 
     /// Default modal presentation preserves null-object safety. Host services
     /// override this method to bridge a modal VM to native UI.
-    func present<M: ModalVM>(_ modalVM: M) async -> M.Result {
+    public func present<M: ModalVM>(_ modalVM: M) async -> M.Result {
         // First result wins: an already-dismissed modal keeps its result.
         modalVM.dismiss(modalVM.cancellationResult)
         return await modalVM.waitResult()

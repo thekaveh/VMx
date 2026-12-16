@@ -1,3 +1,4 @@
+import Combine
 //
 // ConfirmationDecoratorCommand — gates execution on an async confirm delegate.
 //
@@ -39,7 +40,6 @@
 // scenario is directly testable.
 //
 import Foundation
-import Combine
 
 public final class ConfirmationDecoratorCommand: Command, ReasonedCommand {
     private let inner: Command
@@ -47,9 +47,11 @@ public final class ConfirmationDecoratorCommand: Command, ReasonedCommand {
     private let errorsSubject = PassthroughSubject<Error, Never>()
     private let disposal = DisposalFlag()
 
-    // Test-only seam: called when the flow that a fire-and-forget `execute()`
-    // starts has ended, so a test can check what it did not do.
-    var onExecuteSettledForTesting: (@Sendable () -> Void)?
+    #if DEBUG
+        // Test-only seam: called when the flow that a fire-and-forget `execute()`
+        // starts has ended, so a test can check what it did not do.
+        var onExecuteSettledForTesting: (@Sendable () -> Void)?
+    #endif
     private let changes: WrapperChangeStream
 
     public init(_ inner: Command, confirm: @escaping () async throws -> Bool) {
@@ -85,10 +87,14 @@ public final class ConfirmationDecoratorCommand: Command, ReasonedCommand {
     /// neither awaits the inner operation nor re-emits its failures (CMDD-015).
     public func execute() {
         let command = UncheckedSendableBox(self)
-        let settled = onExecuteSettledForTesting
+        #if DEBUG
+            let settled = onExecuteSettledForTesting
+        #endif
         Task { [command] in
             await command.value.confirmThenStartInner()
-            settled?()
+            #if DEBUG
+                settled?()
+            #endif
         }
     }
 

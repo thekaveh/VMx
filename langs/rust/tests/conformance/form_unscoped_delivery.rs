@@ -13,9 +13,10 @@
 //!
 //! Every wait is bounded by [`BOUND`], so a stall fails instead of hanging.
 
+use super::support::join_by;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::thread::{self, JoinHandle, ThreadId};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 #[cfg(feature = "test-seams")]
@@ -24,16 +25,6 @@ use vmx::{FormVm, ValueSubscription, VmxError};
 
 /// The hang guard of every wait in this file.
 const BOUND: Duration = Duration::from_secs(10);
-
-/// Joins `handle`, failing instead of hanging when it does not return by
-/// `deadline`.
-fn join_by<T>(handle: JoinHandle<T>, deadline: Instant, what: &str) -> T {
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not return: deadlock");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap()
-}
 
 /// A form whose model is invalid below zero.
 fn form(persister: fn(&i32) -> vmx::VmxResult<()>) -> FormVm<i32> {

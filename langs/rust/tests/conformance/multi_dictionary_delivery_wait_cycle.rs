@@ -6,9 +6,10 @@
 //!
 //! The threads are ordered by observed wait registrations, not by sleeps.
 
+use super::support::{eventually, join_by};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle, ThreadId};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use vmx::{
@@ -33,29 +34,6 @@ fn changes(stream: &MessageHub) -> (Arc<Mutex<Vec<Change>>>, vmx::Subscription) 
         }
     });
     (seen, subscription)
-}
-
-/// Polls `condition` until it holds or the bound passes. Returns whether it
-/// held, so a batch body never panics inside the library.
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + BOUND;
-    while !condition() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(1));
-    }
-    true
-}
-
-/// Joins `handle`, failing instead of hanging when it does not return by
-/// `deadline`.
-fn join_by<T>(handle: JoinHandle<T>, deadline: Instant, what: &str) -> T {
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not return: deadlock");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap()
 }
 
 /// A thread id that a test publishes once the thread runs.
@@ -96,8 +74,9 @@ fn a_mutation_whose_delivery_wait_closes_a_cycle_queues_its_change() {
             hub.batch(|| {
                 batch_open.store(true, Ordering::SeqCst);
                 // A's hub message waits for this batch.
-                let a_waits =
-                    eventually(|| a_thread.get().is_some_and(wait_registered_for_testing));
+                let a_waits = eventually(BOUND, || {
+                    a_thread.get().is_some_and(wait_registered_for_testing)
+                });
                 if a_waits {
                     dictionary.insert(2, 2, 20);
                 }
@@ -111,7 +90,7 @@ fn a_mutation_whose_delivery_wait_closes_a_cycle_queues_its_change() {
         let a_thread = a_thread.clone();
         let batch_open = Arc::clone(&batch_open);
         thread::spawn(move || {
-            assert!(eventually(|| batch_open.load(Ordering::SeqCst)));
+            assert!(eventually(BOUND, || batch_open.load(Ordering::SeqCst)));
             a_thread.set(thread::current().id());
             dictionary.insert(1, 1, 10);
         })
@@ -152,7 +131,9 @@ fn a_mutation_without_a_cycle_waits_for_the_delivery() {
                 if change.new_index == Some(0))
             {
                 // Hold the delivery until B records its wait for it.
-                let waited = eventually(|| b_thread.get().is_some_and(wait_registered_for_testing));
+                let waited = eventually(BOUND, || {
+                    b_thread.get().is_some_and(wait_registered_for_testing)
+                });
                 release.store(waited, Ordering::SeqCst);
             }
         })
@@ -167,7 +148,7 @@ fn a_mutation_without_a_cycle_waits_for_the_delivery() {
         let b_thread = b_thread.clone();
         let release = Arc::clone(&release);
         thread::spawn(move || {
-            assert!(eventually(|| !dictionary.entries().is_empty()));
+            assert!(eventually(BOUND, || !dictionary.entries().is_empty()));
             b_thread.set(thread::current().id());
             dictionary.insert(2, 2, 20);
             release.load(Ordering::SeqCst)

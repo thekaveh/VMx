@@ -73,12 +73,15 @@ CHECK_COMMANDS: dict[str, tuple[str, ...]] = {
             "-m ruff format --check --config langs/python/pyproject.toml starters/python-console/"
         ),
     ),
+    "Mypy tools/ and scripts/docs/": (
+        _tool("-m mypy --config-file tools/mypy.ini tools scripts/docs"),
+    ),
     "Run tool's own unit tests": (_tool("-m pytest tools/tests/ -v"),),
     "Check uv and docs locks against their regeneration commands": (
         _tool("tools/check-dependency-locks.py"),
     ),
     "Check version consistency": (
-        "uv --project langs/python run --locked --extra tools python "
+        "uv --project langs/python run --locked --no-default-groups --group tools python "
         "tools/check-python-interpreter.py --venv langs/python/.venv -- "
         "tools/check-version-consistency.py",
     ),

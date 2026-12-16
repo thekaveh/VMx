@@ -560,7 +560,7 @@ each child. Where a VM must send nothing, use the null hub.
 | C#         | `NullMessageHub.Instance` |
 | Python     | `NullMessageHub()`        |
 | TypeScript | `NullMessageHub.INSTANCE` |
-| Swift      | `NullMessageHub.INSTANCE` |
+| Swift      | `NullMessageHub.shared`   |
 | Rust       | `NullMessageHub::hub()`   |
 
 A private hub is correct when the tree is deliberately isolated: its messages

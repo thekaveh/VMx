@@ -146,7 +146,7 @@ public class ContainerBatchThreadingTests
         var handle = batch.Enter();
         using var closed = new ManualResetEventSlim();
         Thread? closer = null;
-        batch.RaiseProbe = () =>
+        batch.BeforeMarkDirtyForTesting = () =>
         {
             closer = new Thread(() =>
             {
@@ -158,7 +158,7 @@ public class ContainerBatchThreadingTests
         };
 
         batch.Raise(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, "a", 0));
-        batch.RaiseProbe = null;
+        batch.BeforeMarkDirtyForTesting = null;
         closer!.Join();
 
         lock (delivered) delivered.Should().Equal(NotifyCollectionChangedAction.Reset);
@@ -198,5 +198,79 @@ public class ContainerBatchThreadingTests
 
         Volatile.Read(ref eventsAfterLastAdd).Should().BeGreaterThan(0);
         composite.Count.Should().Be(adds);
+    }
+
+    [Fact]
+    public void Composite_Batch_Closed_Between_The_Transaction_Steps_Still_Delivers_Its_Reset()
+    {
+        // The probe runs in the composite's end of the Move, before the transaction
+        // is released. Another thread closes the batch there, so its Reset waits
+        // for the transaction. The end must deliver that Reset before it releases
+        // the transaction (ADR-0266, #2735).
+        using var hub = new MessageHub();
+        var composite = Composite(hub);
+        composite.Add(Child(hub, "a"));
+        composite.Add(Child(hub, "b"));
+        var localActions = new List<NotifyCollectionChangedAction>();
+        composite.CollectionChanged += (_, e) => localActions.Add(e.Action);
+        var messages = HubMessages(hub, composite);
+
+        var batch = composite.BatchUpdate();
+        composite.EndTransactionProbeForTesting = () =>
+        {
+            composite.EndTransactionProbeForTesting = null;
+            CloseOnAnotherThread(batch);
+        };
+        RunOnAnotherThread(() => composite.Move(0, 1));
+
+        localActions.Should().Equal(NotifyCollectionChangedAction.Reset);
+        messages.Select(message => message.Action).Should().Equal(NotifyCollectionChangedAction.Reset);
+        composite.MembershipTransactionActiveForTesting.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Group_Batch_Closed_Between_The_Transaction_Steps_Still_Delivers_Its_Reset()
+    {
+        // The same race as the composite test, on GroupVM (ADR-0266, #2735).
+        using var hub = new MessageHub();
+        var group = Group(hub);
+        group.Add(Child(hub, "a"));
+        group.Add(Child(hub, "b"));
+        var localActions = new List<NotifyCollectionChangedAction>();
+        group.CollectionChanged += (_, e) => localActions.Add(e.Action);
+        var messages = HubMessages(hub, group);
+
+        var batch = group.BatchUpdate();
+        group.EndTransactionProbeForTesting = () =>
+        {
+            group.EndTransactionProbeForTesting = null;
+            CloseOnAnotherThread(batch);
+        };
+        RunOnAnotherThread(() => group.Move(0, 1));
+
+        localActions.Should().Equal(NotifyCollectionChangedAction.Reset);
+        messages.Select(message => message.Action).Should().Equal(NotifyCollectionChangedAction.Reset);
+    }
+
+    /// <summary>Disposes <paramref name="batch"/> on a new thread and waits up to five seconds.</summary>
+    private static void CloseOnAnotherThread(IDisposable batch)
+    {
+        var closer = new Thread(batch.Dispose);
+        closer.Start();
+        closer.Join(TimeSpan.FromSeconds(5)).Should().BeTrue("the batch close returns");
+    }
+
+    /// <summary>Runs <paramref name="action"/> on a new thread, waits up to five seconds and rethrows its failure.</summary>
+    private static void RunOnAnotherThread(Action action)
+    {
+        Exception? failure = null;
+        var runner = new Thread(() =>
+        {
+            try { action(); }
+            catch (Exception error) { failure = error; }
+        });
+        runner.Start();
+        runner.Join(TimeSpan.FromSeconds(5)).Should().BeTrue("the membership change returns");
+        failure.Should().BeNull();
     }
 }

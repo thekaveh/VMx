@@ -6,13 +6,14 @@
 //! [`HOOK_BOUND`] and records whether the operation it waited for finished, so
 //! a regression fails an assertion and does not hang the suite.
 
+use super::support::join_bounded;
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc, Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 use vmx::{ConstructionStatus, TokenPagedComposition, VmNode, VmxResult};
 
@@ -138,15 +139,6 @@ fn load_first_page(pages: &Pager, backend: &Backend) {
     assert_eq!(pages.current_token(), Some(1));
 }
 
-fn join_bounded(handle: JoinHandle<()>, what: &str) {
-    let deadline = Instant::now() + BOUND;
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not finish");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap_or_else(|_| panic!("{what} panicked"));
-}
-
 /// Arms a hook that runs `operation` on a new thread and waits for it to
 /// finish. The returned flag reports whether it finished within the wait.
 fn arm_and_wait(
@@ -171,7 +163,7 @@ fn arm_and_wait(
 
 fn join_spawned(spawned: &Spawned, what: &str) {
     let worker = spawned.lock().unwrap().take().expect("the hook ran");
-    join_bounded(worker, what);
+    join_bounded(worker, BOUND, what);
 }
 
 /// The ad hoc load of cases 2 and 3: it appends `[2]` with token 2.
@@ -235,7 +227,7 @@ fn load_inside_refresh_comparison(pages: Pager, backend: &Backend) {
 
     let refresh_pages = pages.clone();
     let refresh = thread::spawn(move || refresh_pages.refresh().unwrap());
-    join_bounded(refresh, "the refresh");
+    join_bounded(refresh, BOUND, "the refresh");
     join_spawned(&spawned, "the load");
 
     assert!(

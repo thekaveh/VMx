@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 /// A presenter that keeps the open modals, the shape of a host modal stack.
@@ -17,7 +18,7 @@ private final class ModalStackPresenter {
 
 final class ModalDismissalSignalTests: XCTestCase {
     /// DIA-014 — The dismissal signal fires inside Dismiss: the subscriber receives the result once, before `dismiss` returns, with `isDismissed` and `result` already set.
-    func testDIA014SignalFiresInsideDismissWithStateSet() {
+    func testDia014SignalFiresInsideDismissWithStateSet() {
         let presenter = ModalStackPresenter()
         let modal = BasicModalVM(cancellationResult: "cancel")
         presenter.open(modal)
@@ -40,11 +41,12 @@ final class ModalDismissalSignalTests: XCTestCase {
         XCTAssertEqual(deliveries, ["accepted"])
         XCTAssertEqual(dismissedDuringDelivery, [true])
         XCTAssertEqual(resultsDuringDelivery, ["accepted"])
-        XCTAssertTrue(presenter.openModals.isEmpty, "the presenter drops the modal before dismiss returns")
+        XCTAssertTrue(
+            presenter.openModals.isEmpty, "the presenter drops the modal before dismiss returns")
     }
 
     /// DIA-014 — The signal completes after its one result, and a later Dismiss or Dispose delivers nothing.
-    func testDIA014SignalCompletesAndLaterDismissOrDisposeDeliversNothing() {
+    func testDia014SignalCompletesAndLaterDismissOrDisposeDeliversNothing() {
         let presenter = ModalStackPresenter()
         let modal = BasicModalVM(cancellationResult: "cancel")
         presenter.open(modal)
@@ -72,7 +74,7 @@ final class ModalDismissalSignalTests: XCTestCase {
     }
 
     /// DIA-014 — Dispose on an undismissed modal delivers the cancellation result through the signal.
-    func testDIA014DisposeOnUndismissedModalDeliversCancellationResult() {
+    func testDia014DisposeOnUndismissedModalDeliversCancellationResult() {
         let presenter = ModalStackPresenter()
         let modal = BasicModalVM(cancellationResult: "cancel")
         presenter.open(modal)
@@ -94,7 +96,7 @@ final class ModalDismissalSignalTests: XCTestCase {
     }
 
     /// DIA-015 — A subscriber that joins after the dismissal receives the stored result at once, then completion.
-    func testDIA015LateSubscriberReceivesStoredResultThenCompletion() {
+    func testDia015LateSubscriberReceivesStoredResultThenCompletion() {
         let modal = BasicModalVM(cancellationResult: "cancel")
         modal.dismiss("chosen")
         var deliveries: [String] = []
@@ -113,7 +115,7 @@ final class ModalDismissalSignalTests: XCTestCase {
     }
 
     /// DIA-015 — A failing subscriber does not stop the next one. Swift subscribers cannot fail, so the first subscriber calls `dismiss` again from inside its delivery: the second still receives the first result, and both `dismiss` calls return normally.
-    func testDIA015ReentrantSubscriberDoesNotStopTheNextOne() {
+    func testDia015ReentrantSubscriberDoesNotStopTheNextOne() {
         let modal = BasicModalVM(cancellationResult: "cancel")
         var firstDeliveries: [String] = []
         var secondDeliveries: [String] = []

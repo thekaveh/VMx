@@ -1,10 +1,11 @@
+import Combine
 //
 // DelayedTaskTests.swift — DelayedTask edge cases beyond DLY-001..DLY-005.
 //
 // See spec/11-threading.md §6.3 and ADR-0219.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 private final class RunCounter: @unchecked Sendable {

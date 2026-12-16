@@ -1,3 +1,4 @@
+import Combine
 //
 // NotificationHubDisposeTests.swift — NOTIF-017 and NOTIF-020 conformance.
 //
@@ -23,7 +24,7 @@
 // sink closures to avoid value-copy semantics on var arrays.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 // Disambiguate VMx.Notification from Foundation.Notification.
@@ -67,7 +68,8 @@ final class NotificationHubDisposeTests: XCTestCase {
         // Subscribe to pending completion BEFORE posting so we don't miss it.
         let completionFlag = CompletionFlag()
         let events = PendingEvents()
-        let completedExpectation = expectation(description: "NOTIF-017: pending completes on dispose")
+        let completedExpectation = expectation(
+            description: "NOTIF-017: pending completes on dispose")
         // Fulfilled by the recording subscriber itself, after it has recorded
         // the snapshot, so the baseline below counts the in-flight snapshot.
         let appeared = expectation(description: "NOTIF-017: n appears in pending")
@@ -95,24 +97,29 @@ final class NotificationHubDisposeTests: XCTestCase {
 
         // In-flight post must resolve with .pending.
         let reaction = await inFlightTask.value
-        XCTAssertEqual(reaction, .pending,
-                       "NOTIF-017: in-flight post must resolve with .pending after dispose")
+        XCTAssertEqual(
+            reaction, .pending,
+            "NOTIF-017: in-flight post must resolve with .pending after dispose")
 
         // `pending` must complete.
         await fulfillment(of: [completedExpectation], timeout: hangGuard)
-        XCTAssertTrue(completionFlag.completed,
-                      "NOTIF-017: pending must complete (.finished) on dispose")
-        XCTAssertEqual(events.values.count, valuesBeforeDispose,
-                       "NOTIF-017: dispose sends no final pending snapshot (ADR-0197)")
-        XCTAssertEqual(events.completions, 1,
-                       "NOTIF-017: pending completes once")
+        XCTAssertTrue(
+            completionFlag.completed,
+            "NOTIF-017: pending must complete (.finished) on dispose")
+        XCTAssertEqual(
+            events.values.count, valuesBeforeDispose,
+            "NOTIF-017: dispose sends no final pending snapshot (ADR-0197)")
+        XCTAssertEqual(
+            events.completions, 1,
+            "NOTIF-017: pending completes once")
 
         // Post AFTER dispose must return .pending immediately without enqueuing
         // (must not hang).
         let late = Notif(type: .notification, message: "late")
         let lateReaction = await hub.post(late)
-        XCTAssertEqual(lateReaction, .pending,
-                       "NOTIF-017: post after dispose must return .pending immediately")
+        XCTAssertEqual(
+            lateReaction, .pending,
+            "NOTIF-017: post after dispose must return .pending immediately")
         // Immediacy note (NOTIF-017 parity): Python `late.done()` / C#
         // `late.IsCompleted` assert the returned future is settled *before*
         // awaiting. Swift's `post` is `async` and yields its value directly with
@@ -156,16 +163,19 @@ final class NotificationHubDisposeTests: XCTestCase {
             receiveCompletion: { _ in late.complete() },
             receiveValue: { late.record($0) }
         ).store(in: &cancellables)
-        XCTAssertEqual(late.completions, 1,
-                       "NOTIF-020: a late subscriber receives completion once")
-        XCTAssertTrue(late.values.isEmpty,
-                      "NOTIF-020: a late subscriber receives no value")
+        XCTAssertEqual(
+            late.completions, 1,
+            "NOTIF-020: a late subscriber receives completion once")
+        XCTAssertTrue(
+            late.values.isEmpty,
+            "NOTIF-020: a late subscriber receives no value")
 
         // Value-only subscriber: no value either.
         let valueOnly = PendingEvents()
         hub.pending.sink { valueOnly.record($0) }.store(in: &cancellables)
-        XCTAssertTrue(valueOnly.values.isEmpty,
-                      "NOTIF-020: a late value-only subscriber receives no value")
+        XCTAssertTrue(
+            valueOnly.values.isEmpty,
+            "NOTIF-020: a late value-only subscriber receives no value")
     }
 
     /// A `pending` subscriber that disposes the hub and then subscribes again

@@ -1,3 +1,5 @@
+import Combine
+import NotesShowcaseCore
 //
 // NotesShowcaseApp — @main composition root for the Notes Showcase SwiftUI app.
 //
@@ -13,9 +15,7 @@
 // coexist — the placeholder `main.swift` was deleted when this file was added.
 //
 import SwiftUI
-import Combine
 import VMx
-import NotesShowcaseCore
 
 private final class AppTransferBox<Value>: @unchecked Sendable {
     let value: Value

@@ -252,7 +252,8 @@ public final class ObservableList<T> {
             mutatedInBatch = true
             return
         }
-        itemReplacedSubject.send(ItemReplacedEvent(newItem: newItem, oldItem: oldItem, index: index))
+        itemReplacedSubject.send(
+            ItemReplacedEvent(newItem: newItem, oldItem: oldItem, index: index))
         collectionChangedSubject.send(.reset())
         // Count does not change on replace — no propertyChanged("Count")
     }
@@ -269,7 +270,7 @@ public final class ObservableList<T> {
 
 // MARK: - Value-based removal (requires Equatable)
 
-public extension ObservableList where T: Equatable {
+extension ObservableList where T: Equatable {
     /// Remove the first occurrence of `item`, emitting `itemRemoved` (and `Count`
     /// when it changed) exactly as `removeAt(_:)` does. Returns `true` when the item
     /// was found and removed, `false` otherwise — parity with the canonical
@@ -277,7 +278,7 @@ public extension ObservableList where T: Equatable {
     /// extension because the designated `ObservableList<T>` is unconstrained
     /// (mirroring the ADR-0059 §2.2 pattern the ADR-0009 catalogue prescribes).
     @discardableResult
-    func remove(_ item: T) -> Bool {
+    public func remove(_ item: T) -> Bool {
         guard let index = items.firstIndex(of: item) else { return false }
         removeAt(index)
         return true

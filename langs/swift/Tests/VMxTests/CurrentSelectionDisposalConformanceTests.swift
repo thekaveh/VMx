@@ -14,6 +14,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// Records each hub message as `"sender:status"` or `"sender.property"`, in
@@ -77,7 +78,7 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
     private func vm(
         _ name: String,
         hub: MessageHubProtocol,
-        dispatcher: Dispatcher = ImmediateDispatcher.INSTANCE,
+        dispatcher: Dispatcher = ImmediateDispatcher.shared,
         background: Bool = false,
         onConstruct: (() throws -> Void)? = nil,
         onDestruct: (() throws -> Void)? = nil
@@ -98,7 +99,7 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
         let hub = MessageHub()
         var changes: [String?] = []
         let p = CompositeVM<ComponentVMBase>(
-            name: "p", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "p", hub: hub, dispatcher: ImmediateDispatcher.shared,
             onCurrentChanged: { changes.append($0?.name) }
         )
         let a = vm("a", hub: hub)
@@ -137,10 +138,10 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
     func testComp050DisposingForwardingDecoratorClearsCurrent() throws {
         let hub = MessageHub()
         let p = CompositeVM<ComponentVMBase>(
-            name: "p", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "p", hub: hub, dispatcher: ImmediateDispatcher.shared
         )
         let inner = ComponentVMOf<Int>(
-            name: "inner", initialModel: 0, hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "inner", initialModel: 0, hub: hub, dispatcher: ImmediateDispatcher.shared
         )
         let decorator = ForwardingComponentVM(inner)
         p.add(decorator)
@@ -165,7 +166,7 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
         var errors: [Error] = []
         var nils = 0
         p = CompositeVM<ComponentVMBase>(
-            name: "p", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "p", hub: hub, dispatcher: ImmediateDispatcher.shared,
             onCurrentChanged: { value in
                 guard value == nil else { return }
                 nils += 1
@@ -192,7 +193,7 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
         let a = vm("a", hub: hub)
         let b = vm("b", hub: hub)
         let p = CompositeVM<ComponentVMBase>(
-            name: "p", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "p", hub: hub, dispatcher: ImmediateDispatcher.shared,
             currentSelector: { children in children.last }
         )
         p.add(a)
@@ -224,7 +225,7 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
         var canSetC: [Bool] = []
         var changes: [String?] = []
         p = CompositeVM<ComponentVMBase>(
-            name: "p", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "p", hub: hub, dispatcher: ImmediateDispatcher.shared,
             onCurrentChanged: { value in
                 changes.append(value?.name)
                 guard value == nil, p.status == .destructing else { return }
@@ -235,17 +236,19 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
             }
         )
         a = vm("a", hub: hub)
-        b = vm("b", hub: hub, onDestruct: {
-            do { try p.setCurrent(c) } catch { errors.append(error) }
-            p.current = c
-            c.select()
-            canSelectC.append(p.canSelectComponent(c))
-            canSetC.append(p.canSetCurrent(c))
-            do { try p.setCurrent(a) } catch { errors.append(error) }
-            p.current = a
-            do { try p.setCurrent(nil) } catch { errors.append(error) }
-            p.current = nil
-        })
+        b = vm(
+            "b", hub: hub,
+            onDestruct: {
+                do { try p.setCurrent(c) } catch { errors.append(error) }
+                p.current = c
+                c.select()
+                canSelectC.append(p.canSelectComponent(c))
+                canSetC.append(p.canSetCurrent(c))
+                do { try p.setCurrent(a) } catch { errors.append(error) }
+                p.current = a
+                do { try p.setCurrent(nil) } catch { errors.append(error) }
+                p.current = nil
+            })
         c = vm("c", hub: hub)
         p.add(a)
         p.add(b)
@@ -291,16 +294,18 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
         var b: ComponentVMBase!
         var threadError: Error?
         let done = DispatchSemaphore(value: 0)
-        let a = vm("a", hub: hub, onDestruct: {
-            DispatchQueue.global().async {
-                do { try p.setCurrent(b) } catch { threadError = error }
-                done.signal()
-            }
-            XCTAssertEqual(done.wait(timeout: .now() + hangGuard), .success)
-        })
+        let a = vm(
+            "a", hub: hub,
+            onDestruct: {
+                DispatchQueue.global().async {
+                    do { try p.setCurrent(b) } catch { threadError = error }
+                    done.signal()
+                }
+                XCTAssertEqual(done.wait(timeout: .now() + hangGuard), .success)
+            })
         b = vm("b", hub: hub)
         p = CompositeVM<ComponentVMBase>(
-            name: "p", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "p", hub: hub, dispatcher: ImmediateDispatcher.shared
         )
         p.add(b)
         p.add(a)
@@ -353,7 +358,7 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
         var a: ComponentVMBase!
         var c: ComponentVMBase!
         p = CompositeVM<ComponentVMBase>(
-            name: "p", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "p", hub: hub, dispatcher: ImmediateDispatcher.shared,
             onCurrentChanged: { value in
                 guard let value, value === c else { return }
                 p.dispose()
@@ -403,7 +408,7 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
             let members: () -> [ComponentVMBase]
             if kind == "composite" {
                 let composite = CompositeVM<ComponentVMBase>(
-                    name: "box", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+                    name: "box", hub: hub, dispatcher: ImmediateDispatcher.shared
                 )
                 composite.add(a)
                 composite.add(b)
@@ -411,7 +416,7 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
                 members = { composite.snapshot() }
             } else {
                 let group = GroupVM<ComponentVMBase>(
-                    name: "box", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+                    name: "box", hub: hub, dispatcher: ImmediateDispatcher.shared
                 )
                 group.add(a)
                 group.add(b)
@@ -454,14 +459,14 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
             let box: ComponentVMBase
             if kind == "composite" {
                 let composite = CompositeVM<ComponentVMBase>(
-                    name: "box", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+                    name: "box", hub: hub, dispatcher: ImmediateDispatcher.shared
                 )
                 composite.add(a)
                 composite.add(b)
                 box = composite
             } else {
                 let group = GroupVM<ComponentVMBase>(
-                    name: "box", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+                    name: "box", hub: hub, dispatcher: ImmediateDispatcher.shared
                 )
                 group.add(a)
                 group.add(b)
@@ -486,16 +491,16 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
         let hub = MessageHub()
         var made = 0
         let box = AggregateVM2<ComponentVMBase, ComponentVMBase>(
-            name: "box", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "box", hub: hub, dispatcher: ImmediateDispatcher.shared,
             factory1: { () -> ComponentVMBase in
                 made += 1
                 return ComponentVMBase(
-                    name: "a\(made)", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+                    name: "a\(made)", hub: hub, dispatcher: ImmediateDispatcher.shared)
             },
             factory2: { () -> ComponentVMBase in
                 made += 1
                 return ComponentVMBase(
-                    name: "b\(made)", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+                    name: "b\(made)", hub: hub, dispatcher: ImmediateDispatcher.shared)
             }
         )
         try box.construct()
@@ -528,7 +533,7 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
     func testLife022HelperSkipsDisposedMember() throws {
         let hub = MessageHub()
         let leaf = MemberWalkingLeaf(
-            name: "leaf", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "leaf", hub: hub, dispatcher: ImmediateDispatcher.shared
         )
         let m1 = vm("m1", hub: hub)
         let m2 = vm("m2", hub: hub)
@@ -579,14 +584,14 @@ final class CurrentSelectionDisposalConformanceTests: XCTestCase {
     func testLife022WalkDoesNotSkipChildInItsDisposeCascade() throws {
         let hub = MessageHub()
         let leaf = DisposeHookLeaf(
-            name: "leaf", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "leaf", hub: hub, dispatcher: ImmediateDispatcher.shared
         )
         let box = GroupVM<ComponentVMBase>(
-            name: "box", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "box", hub: hub, dispatcher: ImmediateDispatcher.shared
         )
         box.add(leaf)
         let outer = GroupVM<ComponentVMBase>(
-            name: "outer", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE
+            name: "outer", hub: hub, dispatcher: ImmediateDispatcher.shared
         )
         outer.add(box)
         try outer.construct()

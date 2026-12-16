@@ -81,6 +81,7 @@ mod conformance {
     // Every case here observes the wait-for graph through a test seam.
     #[cfg(feature = "test-seams")]
     mod hierarchical_materialization_wait_cycle;
+    mod hierarchical_materialized_read;
     mod hub_collection_changes;
     mod hub_disposal_during_publication;
     // Every case here observes the wait-for graph through a test seam.
@@ -130,6 +131,7 @@ mod conformance {
     mod serviced_collection_wait_cycle;
     mod stream_wait_cycle;
     mod subscribe_value;
+    mod support;
     mod threading;
     mod token_clone_reentry;
     mod token_fetch_failure;

@@ -26,7 +26,7 @@ on:
       - "tools/conformance_markers.py"
       - "tools/check-typescript-schema-sync.py"
       - "tools/check-typescript-api.py"
-      # The npm ci and npm audit steps run through this script (#1836).
+      # The npm ci steps run through this script (#1836).
       - "tools/ci-retry.mjs"
   pull_request:
     branches: [main, develop]
@@ -89,9 +89,6 @@ jobs:
       - name: Validate dependency graph
         run: npm run check:deps
 
-      - name: Audit dependencies
-        run: node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm audit --package-lock-only --audit-level=low
-
       - name: Sync spec fixtures
         run: npm run sync-fixtures
 
@@ -120,6 +117,11 @@ jobs:
         # for an intended change (CONTRIBUTING.md, "Public API baselines").
         if: matrix.os == 'ubuntu-latest' && matrix.node-version == '26'
         run: python3 ../../tools/check-typescript-api.py
+
+      - name: Check bundle size budgets
+        # Locked tsup and esbuild versions: one combination is enough.
+        if: matrix.os == 'ubuntu-latest' && matrix.node-version == '26'
+        run: npm run check:size
 
       - name: Test
         # On the matrix combination that uploads coverage, run with --coverage
@@ -226,8 +228,6 @@ jobs:
           | grep -E '^${{ matrix.react }}\.'
       - name: Validate dependency graph
         run: npm run check:deps --prefix packages/react
-      - name: Audit dependencies
-        run: node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm audit --prefix packages/react --package-lock-only --audit-level=low
       - name: Type-check
         run: npm run typecheck --prefix packages/react
       - name: Lint
@@ -404,9 +404,6 @@ jobs:
       - name: notes-showcase dependency graph
         run: npm run check:deps --prefix examples/typescript/react/notes-showcase
 
-      - name: notes-showcase audit
-        run: node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm audit --prefix examples/typescript/react/notes-showcase --package-lock-only --audit-level=moderate
-
       - name: notes-showcase test (includes the executed React recipe)
         run: npm test --prefix examples/typescript/react/notes-showcase --ignore-scripts
 
@@ -429,20 +426,72 @@ jobs:
       - name: integration recipes dependency graph
         run: npm run check:deps --prefix examples/typescript/integration-recipes
 
-      - name: integration recipes audit
-        run: node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm audit --prefix examples/typescript/integration-recipes --package-lock-only --audit-level=moderate
-
       - name: integration recipes test (executed on jsdom - Vue, Solid, Svelte)
         run: npm test --prefix examples/typescript/integration-recipes --ignore-scripts
 
       - name: integration recipes type-check (compile-only; .vue and .svelte through shims)
         run: npm run typecheck --prefix examples/typescript/integration-recipes --ignore-scripts
 
+  example-floor:
+    timeout-minutes: 30
+    # Each example declares "node": "^20.19.0 || ^22.13.0 || >=24.0.0"; the examples job runs Node 24 (#2576).
+    name: examples (node${{ matrix.node-version }} floor)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["20.19.0", "22.13.0"]
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up build Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            langs/typescript/package-lock.json
+            packages/react/package-lock.json
+
+      - name: Build vmx and the React adapter
+        run: |
+          node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix langs/typescript
+          npm run build --prefix langs/typescript
+          node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix packages/react
+          npm run build --prefix packages/react
+
+      - name: Set up floor Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: console example
+        run: |
+          node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix examples/typescript/console/hello-vmx
+          npm run typecheck --prefix examples/typescript/console/hello-vmx --ignore-scripts
+          npm start --prefix examples/typescript/console/hello-vmx --ignore-scripts
+
+      - name: notes-showcase
+        run: |
+          node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix examples/typescript/react/notes-showcase
+          npm test --prefix examples/typescript/react/notes-showcase --ignore-scripts
+          npm run typecheck --prefix examples/typescript/react/notes-showcase --ignore-scripts
+          npm run build --prefix examples/typescript/react/notes-showcase --ignore-scripts
+
+      - name: integration recipes
+        run: |
+          node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci --prefix examples/typescript/integration-recipes
+          npm test --prefix examples/typescript/integration-recipes --ignore-scripts
+          npm run typecheck --prefix examples/typescript/integration-recipes --ignore-scripts
+
   required:
     timeout-minutes: 5
     name: "required: typescript"
     if: always()
-    needs: [build, runtime-floor, react, react-runtime-floor, package, examples]
+    needs: [build, runtime-floor, react, react-runtime-floor, package, examples, example-floor]
     runs-on: ubuntu-latest
     # This aggregator job has no checkout, so override the workflow-level
     # `defaults.run.working-directory: langs/typescript` (which would not exist

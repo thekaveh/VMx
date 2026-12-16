@@ -15,9 +15,10 @@
 //!
 //! The threads are ordered by observed wait registrations, not by sleeps.
 
+use super::support::{eventually, join_by};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::thread::{self, JoinHandle, ThreadId};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use vmx::{wait_registered_for_testing, FormVm, Message, MessageHub, VmxResult};
@@ -83,29 +84,6 @@ impl Slot {
     fn get(&self) -> Option<ThreadId> {
         *self.0.lock().unwrap()
     }
-}
-
-/// Polls `condition` until it holds or the bound passes. Returns whether it
-/// held, so a sink or subscriber never panics inside the library.
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + BOUND;
-    while !condition() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(1));
-    }
-    true
-}
-
-/// Joins `handle`, failing instead of hanging when it does not return by
-/// `deadline`.
-fn join_by<T>(handle: JoinHandle<T>, deadline: Instant, what: &str) -> T {
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not return: deadlock");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap()
 }
 
 fn custom(name: &str) -> Message {
@@ -214,7 +192,7 @@ fn run(sink: Sink, call: Call, order: Order) -> Outcome {
             if order == Order::FormWaitFirst && call != Call::ReadIsDirty {
                 let y = y_slot.get();
                 ordered.store(
-                    eventually(|| y.is_some_and(wait_registered_for_testing)),
+                    eventually(BOUND, || y.is_some_and(wait_registered_for_testing)),
                     Ordering::SeqCst,
                 );
             }
@@ -288,7 +266,7 @@ fn run(sink: Sink, call: Call, order: Order) -> Outcome {
             if order == Order::SendFirst && call != Call::ReadIsDirty {
                 let x = x_slot.get();
                 ordered.store(
-                    eventually(|| x.is_some_and(wait_registered_for_testing)),
+                    eventually(BOUND, || x.is_some_and(wait_registered_for_testing)),
                     Ordering::SeqCst,
                 );
             }
@@ -562,7 +540,7 @@ fn a_refused_update_that_panics_at_replay_reaches_the_publishers_update() {
             y_draining_tx.send(()).unwrap();
             let _ = release_y_rx.lock().unwrap().recv_timeout(BOUND);
             let x = x_slot.get();
-            eventually(|| x.is_some_and(wait_registered_for_testing));
+            eventually(BOUND, || x.is_some_and(wait_registered_for_testing));
             form.set_model(Y_MODEL);
             armed.store(true, Ordering::SeqCst);
         }

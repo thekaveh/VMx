@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { ConstructionStatus, type IAsyncCommand } from "@thekaveh/vmx";
+import {
+  AsyncResourceStatus,
+  ConstructionStatus,
+  type IAsyncCommand,
+} from "@thekaveh/vmx";
 import {
   type Notification,
   NotificationHub,
@@ -146,12 +150,15 @@ describe("WorkspaceVM", () => {
       ws.selectNotebook(personal!);
       await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
       expect(unhandled).toEqual([]);
+      expect(ws.notesView.notesLoadStatus).toBe(AsyncResourceStatus.Error);
+      expect(ws.notesView.notesStatusText).toBe("Could not load notes.");
 
       ws.selectNotebook(work!);
       await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
       ws.selectNotebook(personal!);
       await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
       expect(ws.notesView.boundNotebookId).toBe("nb-personal");
+      expect(ws.notesView.notesLoadStatus).toBe(AsyncResourceStatus.Ready);
     } finally {
       process.off("unhandledRejection", onUnhandled);
       ws.dispose();

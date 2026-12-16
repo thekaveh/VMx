@@ -728,7 +728,10 @@ carries consumer node data, and a Rust token read holds no lock while
 `Token::clone` runs. A built Rust `CompositeVm` or `GroupVm` runs its children
 factory on the first construct, and Rust containers own their registered
 members. v3.30.0 also adds a no-expiry `NotificationVM` factory in every flavor
-(`NOTIF-026`, ADR-0320, #1640).
+(`NOTIF-026`, ADR-0320, #1640). TypeScript `whenPropertyChanged` and
+`isPropertyChanged` gain typed property-name overloads for editor completion
+(ADR-0344). TypeScript also adds `asCapability`, a typed check over the
+capability marker, and ADR-0345 records why VMx ships no capability projection. Python view-models support the `with` statement; leaving the block disposes the view-model (ADR-0346). The TypeScript conformance subpath uses a validator compiled at build time; `ajv` is no longer a runtime dependency (ADR-0349).
 
 ADR-0262 bounds a notification's remaining time by its lifespan and clamps its opacity to [0, 1] in every flavor. The Python threading rule takes Option A, which locks the resolution claim and the remaining-time read.
 
@@ -1149,6 +1152,8 @@ v3.30.0 also adds a blocked reason beside `CanExecute` for relay and async comma
 
 v3.30.0 also makes the command wrappers forward the blocked reason (ADR-0331, #616, `CMDD-021`..`CMDD-022`).
 
+v3.30.0 also names the Swift accessor of the six shared null-object and dispatcher values `shared`; `INSTANCE` stays as a deprecated alias (ADR-0348, #1948).
+
 v3.30.0 also adds `FormVM` reset, which replaces the model and the snapshot without persisting (ADR-0332, #617, `FORM-047`..`FORM-050`).
 
 v3.30.0 also adds first, last and wrap to the filtered composite cursor (ADR-0333, #620, `COMP-062`..`COMP-065`).
@@ -1158,3 +1163,21 @@ v3.30.0 also adds `IsApproving` and `TryApproveAsync` to `FormVM` (ADR-0334, #36
 v3.30.0 also adds a typed value stream of one view-model property that starts with the current value (ADR-0335, chapter 05 §2.4, `CVM-014`, `CVM-015` and `CVM-016`).
 
 v3.30.0 also adds an initial value to `AsyncResourceVM`: a seeded constructor starts in `Ready` without a load, and the seed is an accepted value for retention and cleanup (ADR-0336, #2178, `ARES-018` and `ARES-019`).
+
+v3.30.0 also makes the materialized state of a `HierarchicalVM` public in every flavor: `IsChildrenMaterialized` reports whether a node holds a child cache, and `MaterializedSubtree()` lists the node and its materialized descendants without calling a children factory (ADR-0337, #2180, `HIER-050` and `HIER-051`).
+
+v3.30.0 also lets a writable modeled leaf take an optional model equality, `equals(current, candidate)`, on its constructor, options and builder paths. An assignment that the equality reports equal stays silent: no model or hint change, no notification and no `OnModelChanged` call. Without the option the flavor's default equality applies, and Rust keeps the model type's `PartialEq` (ADR-0338, chapter 05 §3.4, `CVM-017`).
+
+v3.30.0 also adds `SetExpanded(value)` to `ExpandableState` in every flavor, which sets the expansion from a Boolean and behaves as `Expand()` or `Collapse()` (ADR-0339, `EXP-010`).
+
+v3.30.0 also lets the list hooks of `@thekaveh/vmx-react` render at most once per animation frame with `{ schedule: "frame" }` (ADR-0340, #1662). No conformance ID is added.
+
+v3.30.0 also records that `@thekaveh/vmx-react` binds hub-less state with `useObservableState` and accepts `null` sources (ADR-0341, #1663). No conformance ID is added.
+
+v3.30.0 also lets the TypeScript `isPropertyChanged`, `isCollectionChanged` and `isConstructionStatusChanged` predicates match a message from a second package copy by its exact own fields, and routes `whenPropertyChanged`, `propertyValueChangedMessagesFor`, the testing recorders and the DevTools classifier through them (ADR-0342, #1666). No conformance ID is added.
+
+v3.30.0 also adds `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount` to the TypeScript and Swift `ManualDispatcher`, and VMx adds no message script, quiescence assert or dialog double (ADR-0343, #1670).
+
+v3.30.0 also adds the informative Python helper `messages_of(hub, message_type)`, a typed stream of one message class on the hub (chapter 03 §7.5, ADR-0347, #1582). The other flavors keep their idioms, and no conformance ID is added.
+
+v3.30.0 also makes a change to `spec/fixtures/lifecycle-transitions.json` need an ADR, as a chapter change does (ADR-0350, #1787). The other three fixtures stay exempt; no chapter, conformance ID or flavor changes.

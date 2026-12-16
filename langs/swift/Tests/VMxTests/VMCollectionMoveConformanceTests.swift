@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class VMCollectionMoveConformanceTests: XCTestCase {
@@ -10,7 +11,8 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
     }
 
     private func composite(_ children: [ComponentVM] = [], autoConstruct: Bool = false)
-        -> CompositeVM<ComponentVM> {
+        -> CompositeVM<ComponentVM>
+    {
         try! CompositeVM<ComponentVM>.builder()
             .name("composite").withNullServices().children { children }
             .autoConstructOnAdd(autoConstruct).build()
@@ -28,7 +30,8 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
 
     /// Drives every shared VMCollection operation through the protocol only.
     private func exerciseShared<C: VMCollection>(_ value: C, _ a: C.Child, _ b: C.Child) throws
-        -> [CollectionChangedAction] {
+        -> [CollectionChangedAction]
+    {
         var actions: [CollectionChangedAction] = []
         let cancel = value.collectionChanged.sink { actions.append($0.action) }
         defer { cancel.cancel() }
@@ -37,7 +40,8 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
         value.insert(b, at: 0)
         XCTAssertEqual(value.count, 2)
         XCTAssertTrue(value.at(0) === b && value.at(1) === a)
-        XCTAssertEqual(value.map { ObjectIdentifier($0) }, [ObjectIdentifier(b), ObjectIdentifier(a)])
+        XCTAssertEqual(
+            value.map { ObjectIdentifier($0) }, [ObjectIdentifier(b), ObjectIdentifier(a)])
         try value.move(from: 0, to: 1)
         XCTAssertTrue(value.at(0) === a && value.at(1) === b)
         let batch = value.batchUpdate()
@@ -49,7 +53,7 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
     }
 
     /// COL-032 — composites and groups share VMCollection while selection remains composite-only.
-    func testCOL032SharedContractSeparatesSelection() throws {
+    func testCol032SharedContractSeparatesSelection() throws {
         let c = composite()
         let g = group()
         XCTAssertEqual(acceptsCollection(c), 0)
@@ -65,15 +69,19 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
         // Only the composite satisfies the selectable capability; the group
         // exposes no current-child slot.
         XCTAssertTrue((c as AnyObject) is any SelectableVMCollection)
-        XCTAssertFalse((g as AnyObject) is any SelectableVMCollection,
-                       "GroupVM must not satisfy SelectableVMCollection")
-        XCTAssertFalse(Mirror(reflecting: g).children.contains { $0.label == "current" },
-                       "GroupVM must expose no current slot")
+        XCTAssertFalse(
+            (g as AnyObject) is any SelectableVMCollection,
+            "GroupVM must not satisfy SelectableVMCollection")
+        XCTAssertFalse(
+            Mirror(reflecting: g).children.contains { $0.label == "current" },
+            "GroupVM must expose no current slot")
     }
 
     /// COL-033 — forward move emits one Move event with both indices and the same item.
-    func testCOL033ForwardMoveEmitsOneMoveEvent() throws {
-        let a = leaf("a"), b = leaf("b"), c = leaf("c")
+    func testCol033ForwardMoveEmitsOneMoveEvent() throws {
+        let a = leaf("a")
+        let b = leaf("b")
+        let c = leaf("c")
         let value = composite([a, b, c])
         try value.construct()
         var events: [CollectionChangedEvent] = []
@@ -91,8 +99,10 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
     }
 
     /// COL-034 — backward move is supported by GroupVM through the shared contract.
-    func testCOL034BackwardMoveWorksForGroup() throws {
-        let a = leaf("a"), b = leaf("b"), c = leaf("c")
+    func testCol034BackwardMoveWorksForGroup() throws {
+        let a = leaf("a")
+        let b = leaf("b")
+        let c = leaf("c")
         let value = group([a, b, c])
         try value.construct()
         var events: [CollectionChangedEvent] = []
@@ -108,8 +118,10 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
     }
 
     /// COL-035 — same-index move is a true no-op and emits no event.
-    func testCOL035SameIndexIsTrueNoOp() throws {
-        let a = leaf("a"), b = leaf("b"), c = leaf("c")
+    func testCol035SameIndexIsTrueNoOp() throws {
+        let a = leaf("a")
+        let b = leaf("b")
+        let c = leaf("c")
         let value = composite([a, b, c])
         try value.construct()
         var events: [CollectionChangedEvent] = []
@@ -125,8 +137,10 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
     }
 
     /// COL-036 — invalid move bounds throw without mutation or publication.
-    func testCOL036InvalidBoundsAreAtomic() throws {
-        let a = leaf("a"), b = leaf("b"), c = leaf("c")
+    func testCol036InvalidBoundsAreAtomic() throws {
+        let a = leaf("a")
+        let b = leaf("b")
+        let c = leaf("c")
         let value = composite([a, b, c])
         try value.construct()
         var events: [CollectionChangedEvent] = []
@@ -141,7 +155,7 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
     }
 
     /// COL-037 — move preserves identity, parent, lifecycle, and current selection.
-    func testCOL037MovePreservesIdentityParentLifecycleAndCurrent() throws {
+    func testCol037MovePreservesIdentityParentLifecycleAndCurrent() throws {
         let a = leaf("a")
         let value = composite([a, leaf("b"), leaf("c")])
         try value.construct()
@@ -157,7 +171,7 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
     }
 
     /// COL-038 — a move inside a batch produces exactly one Reset at batch end.
-    func testCOL038BatchedMoveCollapsesToReset() throws {
+    func testCol038BatchedMoveCollapsesToReset() throws {
         let value = composite([leaf("a"), leaf("b"), leaf("c")])
         try value.construct()
         var events: [CollectionChangedEvent] = []
@@ -172,7 +186,7 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
     }
 
     /// COL-039 — moving an auto-constructed child never constructs it again.
-    func testCOL039MoveDoesNotReconstructAutoConstructedChild() throws {
+    func testCol039MoveDoesNotReconstructAutoConstructedChild() throws {
         var constructs = 0
         let value = composite([], autoConstruct: true)
         try value.construct()
@@ -189,7 +203,7 @@ final class VMCollectionMoveConformanceTests: XCTestCase {
     /// Supplementary disposal check (not COL-033, which covers a forward move):
     /// a disposed container rejects move, and a disposed group ignores removal
     /// and clear.
-    func testCOL033DisposedContainersAreInert() {
+    func testCol033DisposedContainersAreInert() {
         let c = composite()
         let g = group()
         for name in ["a", "b", "c"] {

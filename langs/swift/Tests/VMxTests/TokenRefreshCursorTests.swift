@@ -1,3 +1,4 @@
+import Combine
 //
 // TokenRefreshCursorTests.swift — COL-065: a token-paged refresh keeps
 // `items` and `currentToken` describing one loaded prefix (spec 21 §6.2,
@@ -7,7 +8,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class TokenRefreshCursorTests: XCTestCase {
@@ -75,7 +76,9 @@ final class TokenRefreshCursorTests: XCTestCase {
     private func record(_ sut: TokenPagedComposition<Int, String>) -> Trace {
         let trace = Trace()
         sut.collectionChanged
-            .sink { event in trace.append(event.action == .reset ? "collection:reset" : "collection:other") }
+            .sink { event in
+                trace.append(event.action == .reset ? "collection:reset" : "collection:other")
+            }
             .store(in: &cancellables)
         sut.propertyChanged
             .sink { trace.append("property:\($0)") }
@@ -87,7 +90,7 @@ final class TokenRefreshCursorTests: XCTestCase {
     }
 
     /// COL-065 — token-paged refresh keeps the cursor aligned with the retained accumulator.
-    func testCOL065UnchangedHeadRefreshKeepsCursorSoLoadMoreNeverRefetchesPageTwo() async throws {
+    func testCol065UnchangedHeadRefreshKeepsCursorSoLoadMoreNeverRefetchesPageTwo() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await load(sut, 3)
@@ -107,7 +110,7 @@ final class TokenRefreshCursorTests: XCTestCase {
     }
 
     /// COL-065 — a shorter matching non-terminal head keeps the accumulator and cursor.
-    func testShorterMatchingNonTerminalHeadKeepsAccumulatorAndCursor() async throws {
+    func testCol065ShorterMatchingNonTerminalHeadKeepsAccumulatorAndCursor() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await load(sut, 2)
@@ -126,7 +129,7 @@ final class TokenRefreshCursorTests: XCTestCase {
     }
 
     /// COL-065 — an unchanged single page adopts a changed opaque token.
-    func testUnchangedSinglePageAdoptsChangedOpaqueTokenWithoutReset() async throws {
+    func testCol065UnchangedSinglePageAdoptsChangedOpaqueTokenWithoutReset() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await load(sut, 1)
@@ -141,7 +144,7 @@ final class TokenRefreshCursorTests: XCTestCase {
     }
 
     /// COL-065 — an unchanged single page adopts a newly terminal token.
-    func testUnchangedSinglePageAdoptsNewlyTerminalToken() async throws {
+    func testCol065UnchangedSinglePageAdoptsNewlyTerminalToken() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await load(sut, 1)
@@ -156,7 +159,7 @@ final class TokenRefreshCursorTests: XCTestCase {
     }
 
     /// COL-065 — a changed head replaces the accumulator and adopts the refreshed token.
-    func testChangedHeadReplacesAccumulatorAndAdoptsRefreshedToken() async throws {
+    func testCol065ChangedHeadReplacesAccumulatorAndAdoptsRefreshedToken() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await load(sut, 2)
@@ -171,7 +174,7 @@ final class TokenRefreshCursorTests: XCTestCase {
     }
 
     /// COL-065 — a terminal first page shorter than the accumulator replaces it.
-    func testTerminalFirstPageShorterThanAccumulatorReplacesIt() async throws {
+    func testCol065TerminalFirstPageShorterThanAccumulatorReplacesIt() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await load(sut, 2)
@@ -185,7 +188,7 @@ final class TokenRefreshCursorTests: XCTestCase {
     }
 
     /// COL-065 — an empty terminal first page clears a non-empty accumulator.
-    func testEmptyTerminalFirstPageClearsNonEmptyAccumulator() async throws {
+    func testCol065EmptyTerminalFirstPageClearsNonEmptyAccumulator() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await load(sut, 2)
@@ -201,7 +204,7 @@ final class TokenRefreshCursorTests: XCTestCase {
     }
 
     /// COL-065 — an empty first page with a continuation replaces and adopts the token.
-    func testEmptyFirstPageWithContinuationReplacesAndAdoptsToken() async throws {
+    func testCol065EmptyFirstPageWithContinuationReplacesAndAdoptsToken() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await load(sut, 2)
@@ -215,7 +218,7 @@ final class TokenRefreshCursorTests: XCTestCase {
     }
 
     /// COL-065 — a refresh after reaching the end keeps the terminal cursor.
-    func testRefreshAfterReachingTheEndKeepsTerminalCursor() async throws {
+    func testCol065RefreshAfterReachingTheEndKeepsTerminalCursor() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await load(sut, 4)
@@ -231,7 +234,7 @@ final class TokenRefreshCursorTests: XCTestCase {
     }
 
     /// COL-065 — the no-mutation branch publishes properties, then the command signal.
-    func testNoMutationBranchPublishesPropertiesThenCommandSignal() async throws {
+    func testCol065NoMutationBranchPublishesPropertiesThenCommandSignal() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await load(sut, 3)
@@ -239,16 +242,18 @@ final class TokenRefreshCursorTests: XCTestCase {
 
         try await sut.refreshCommand.executeAsync()
 
-        XCTAssertEqual(trace.entries, [
-            "property:items",
-            "property:currentToken",
-            "property:hasMore",
-            "loadMore:canExecuteChanged",
-        ])
+        XCTAssertEqual(
+            trace.entries,
+            [
+                "property:items",
+                "property:currentToken",
+                "property:hasMore",
+                "loadMore:canExecuteChanged",
+            ])
     }
 
     /// COL-065 — the replacement branch publishes one reset, properties, then the command signal.
-    func testReplacementBranchPublishesResetPropertiesThenCommandSignal() async throws {
+    func testCol065ReplacementBranchPublishesResetPropertiesThenCommandSignal() async throws {
         let backend = Backend()
         let sut = pager(backend)
         try await load(sut, 3)
@@ -257,17 +262,19 @@ final class TokenRefreshCursorTests: XCTestCase {
 
         try await sut.refreshCommand.executeAsync()
 
-        XCTAssertEqual(trace.entries, [
-            "collection:reset",
-            "property:items",
-            "property:currentToken",
-            "property:hasMore",
-            "loadMore:canExecuteChanged",
-        ])
+        XCTAssertEqual(
+            trace.entries,
+            [
+                "collection:reset",
+                "property:items",
+                "property:currentToken",
+                "property:hasMore",
+                "loadMore:canExecuteChanged",
+            ])
     }
 
     /// COL-065 — a refresh that completes after a later load started commits and publishes nothing.
-    func testLoadStartedDuringRefreshMakesTheRefreshResultStale() async throws {
+    func testCol065LoadStartedDuringRefreshMakesTheRefreshResultStale() async throws {
         let gate = NSLock()
         var requested: [String?] = []
         var continuations: [CheckedContinuation<Page, Error>] = []
@@ -397,13 +404,14 @@ final class TokenRefreshCursorTests: XCTestCase {
         gate.withLock { refreshPage = changedHead }
         try await sut.refreshCommand.executeAsync()
 
-        XCTAssertEqual(sut.items.map { ObjectIdentifier($0) }, changedHead.map { ObjectIdentifier($0) })
+        XCTAssertEqual(
+            sut.items.map { ObjectIdentifier($0) }, changedHead.map { ObjectIdentifier($0) })
         XCTAssertTrue(changedHead.allSatisfy(\.isConstructed))
         XCTAssertTrue(loaded.allSatisfy { $0.status == .constructed })
     }
 
     /// COL-065 — a comparer that disposes the pager stops auto-construction.
-    func testComparerThatDisposesThePagerStopsAutoConstruction() async throws {
+    func testCol065ComparerThatDisposesThePagerStopsAutoConstruction() async throws {
         let first = try ComponentVM.builder().name("first").withNullServices().build()
         let replacement = try ComponentVM.builder().name("replacement").withNullServices().build()
         var pages: [[ComponentVM]] = [[first], [replacement]]

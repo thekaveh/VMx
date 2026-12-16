@@ -1,3 +1,4 @@
+import Combine
 //
 // Expand/collapse conformance tests — EXP-001..008
 // (spec/14-capabilities.md §2.2, spec/13-tree-utilities.md, spec/05 §8).
@@ -12,7 +13,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 // MARK: - EXP-005 test fixture
@@ -28,8 +29,8 @@ private final class ExpandableComposite: ComponentVMBase, Expandable, _TreeConta
         _expanded = expanded
         super.init(
             name: name,
-            hub: NullMessageHub.INSTANCE,
-            dispatcher: NullDispatcher.INSTANCE
+            hub: NullMessageHub.shared,
+            dispatcher: NullDispatcher.shared
         )
     }
 
@@ -98,21 +99,21 @@ final class ExpandCollapseTests: XCTestCase {
     /// EXP-005 — walkExpanded prunes children of collapsed Expandable nodes; non-Expandable nodes are always descended.
     func testExp005WalkExpandedPrunesCollapsed() throws {
         // Leaves
-        let a  = try! ComponentVM.builder().name("a").withNullServices().build()
+        let a = try! ComponentVM.builder().name("a").withNullServices().build()
         let b1 = try! ComponentVM.builder().name("b1").withNullServices().build()
         let b2 = try! ComponentVM.builder().name("b2").withNullServices().build()
 
         // b is Expandable and collapsed → its children (b1, b2) must be pruned.
-        let b    = ExpandableComposite("b", children: [b1, b2], expanded: false)
+        let b = ExpandableComposite("b", children: [b1, b2], expanded: false)
         // root is Expandable and expanded → its children (a, b) ARE visited.
         let root = ExpandableComposite("root", children: [a, b], expanded: true)
 
         let result = try walkExpanded(root)
         XCTAssertTrue(result.contains { $0 === root }, "root must appear")
-        XCTAssertTrue(result.contains { $0 === a },    "a must appear (root is expanded)")
-        XCTAssertTrue(result.contains { $0 === b },    "b must appear (root is expanded)")
-        XCTAssertFalse(result.contains { $0 === b1 },  "b1 must be pruned (b is collapsed)")
-        XCTAssertFalse(result.contains { $0 === b2 },  "b2 must be pruned (b is collapsed)")
+        XCTAssertTrue(result.contains { $0 === a }, "a must appear (root is expanded)")
+        XCTAssertTrue(result.contains { $0 === b }, "b must appear (root is expanded)")
+        XCTAssertFalse(result.contains { $0 === b1 }, "b1 must be pruned (b is collapsed)")
+        XCTAssertFalse(result.contains { $0 === b2 }, "b2 must be pruned (b is collapsed)")
         XCTAssertEqual(result.map(\.name), ["root", "a", "b"])
 
         // After expanding b, its children appear.
@@ -143,7 +144,7 @@ final class ExpandCollapseTests: XCTestCase {
         XCTAssertTrue(collapse.canExecute())
         XCTAssertTrue(toggle.canExecute())
 
-        state.expand() // a no-op verb is not an expansion change
+        state.expand()  // a no-op verb is not an expansion change
         XCTAssertEqual(counts, [1, 1, 1])
 
         state.collapse()
@@ -165,7 +166,7 @@ final class ExpandCollapseTests: XCTestCase {
 
         state.expandCommand.execute()
         XCTAssertTrue(state.isExpanded)
-        state.expandCommand.execute() // the predicate is false while expanded
+        state.expandCommand.execute()  // the predicate is false while expanded
         XCTAssertEqual(observed, [true])
 
         state.collapseCommand.execute()
@@ -235,5 +236,33 @@ final class ExpandCollapseTests: XCTestCase {
 
         XCTAssertEqual(values, [true, false])
         XCTAssertEqual(signals, 2)
+    }
+
+    /// EXP-010 — setExpanded(_:) sets the state from a Boolean; the current value emits nothing and a call after dispose changes nothing
+    func testExp010SetExpandedSetsFromBoolean() {
+        let state = ExpandableState()
+        var values: [Bool] = []
+        var signals = 0
+        var cancellables = Set<AnyCancellable>()
+        state.isExpandedChanged.sink { values.append($0) }.store(in: &cancellables)
+        state.expandCommand.canExecuteChanged.sink { signals += 1 }.store(in: &cancellables)
+
+        state.setExpanded(false)  // already collapsed: no emission, no command change
+        XCTAssertFalse(state.isExpanded)
+        XCTAssertEqual(values, [])
+        XCTAssertEqual(signals, 0)
+
+        state.setExpanded(true)
+        state.setExpanded(true)  // already expanded: no emission, no command change
+        XCTAssertTrue(state.isExpanded)
+        XCTAssertEqual(values, [true])
+        XCTAssertEqual(signals, 1)
+
+        state.dispose()
+        let signalsAtDispose = signals
+        state.setExpanded(false)
+        XCTAssertTrue(state.isExpanded)
+        XCTAssertEqual(values, [true])
+        XCTAssertEqual(signals, signalsAtDispose)
     }
 }

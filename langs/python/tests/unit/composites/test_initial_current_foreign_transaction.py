@@ -18,6 +18,7 @@ import pytest
 from reactivex.scheduler import ImmediateScheduler
 
 from tests.liveness import HANG_GUARD, join_thread, wait_event
+from tests.schedulers import QueueScheduler
 from vmx.components._late_child_starts import _LateChildStage
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
@@ -29,30 +30,6 @@ from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
 
 S = ConstructionStatus
-
-
-class _QueueScheduler:
-    """Queues background work so a test decides when each item runs."""
-
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-        self._lock = threading.Lock()
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        with self._lock:
-            self.actions.append(action)
-
-    def run_first(self) -> None:
-        with self._lock:
-            action = self.actions.pop(0)
-        action(self, None)
-
-    def run_all(self) -> None:
-        while True:
-            with self._lock:
-                if not self.actions:
-                    return
-            self.run_first()
 
 
 class _Root:
@@ -107,9 +84,9 @@ class _Root:
         assert self.order.index("current") < self.order.index("root:CONSTRUCTED")
 
 
-def _services() -> tuple[_QueueScheduler, RxDispatcher, MessageHub]:
-    bg = _QueueScheduler()
-    dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
+def _services() -> tuple[QueueScheduler, RxDispatcher, MessageHub]:
+    bg = QueueScheduler()
+    dispatcher = RxDispatcher(ImmediateScheduler(), bg)
     return bg, dispatcher, MessageHub()
 
 

@@ -19,6 +19,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// How long the stress loops run.
@@ -115,7 +116,9 @@ final class FormVMPublicationDeliveryTests: XCTestCase {
     /// must not wait for Y's sink. Y raises the notification directly: an
     /// approval admitted on Y would itself wait for P's scope (spec/20 §5.5,
     /// ADR-0176), so its sink could not run during the publication.
-    private func runCaseOneProbe(_ call: SinkCall, file: StaticString = #filePath, line: UInt = #line) {
+    private func runCaseOneProbe(
+        _ call: SinkCall, file: StaticString = #filePath, line: UInt = #line
+    ) {
         let log = DeliveryLog()
         let persistOnce = OnceGate()
         weak var weakForm: FormVM<String>?
@@ -169,7 +172,8 @@ final class FormVMPublicationDeliveryTests: XCTestCase {
             try? await boxedForm.value.approveAsync()
             pDone.signal()
         }
-        guard wait(pInErrorsSink, "P never reached its errorsChanged sink", file: file, line: line) else {
+        guard wait(pInErrorsSink, "P never reached its errorsChanged sink", file: file, line: line)
+        else {
             return
         }
         Thread {
@@ -179,7 +183,7 @@ final class FormVMPublicationDeliveryTests: XCTestCase {
         }.start()
 
         guard wait(pDone, "approval P stalled", file: file, line: line),
-              wait(yDone, "thread Y stalled", file: file, line: line)
+            wait(yDone, "thread Y stalled", file: file, line: line)
         else { return }
 
         // Y's call waited until P's `onApproved` was delivered (#533).
@@ -187,11 +191,14 @@ final class FormVMPublicationDeliveryTests: XCTestCase {
         XCTAssertEqual(events.first, "approved", file: file, line: line)
         switch call {
         case .setModel:
-            XCTAssertEqual(events.dropFirst().first, "y call returned: sink", file: file, line: line)
+            XCTAssertEqual(
+                events.dropFirst().first, "y call returned: sink", file: file, line: line)
         case .deny:
-            XCTAssertEqual(events.dropFirst().first, "y call returned: reset", file: file, line: line)
+            XCTAssertEqual(
+                events.dropFirst().first, "y call returned: reset", file: file, line: line)
         case .dispose:
-            XCTAssertEqual(events.dropFirst().first, "y call returned: reset", file: file, line: line)
+            XCTAssertEqual(
+                events.dropFirst().first, "y call returned: reset", file: file, line: line)
             XCTAssertFalse(form.approveCommand.canExecute(), file: file, line: line)
         }
         if call != .dispose {
@@ -262,8 +269,8 @@ final class FormVMPublicationDeliveryTests: XCTestCase {
         }.start()
 
         guard wait(pDone, "approval P stalled"),
-              wait(yDone, "thread Y stalled"),
-              wait(approvals, "onApproved")
+            wait(yDone, "thread Y stalled"),
+            wait(approvals, "onApproved")
         else { return }
         XCTAssertEqual(log.events, ["p set", "y set"])
         XCTAssertEqual(form.model, "sink")
@@ -372,7 +379,7 @@ final class FormVMPublicationDeliveryTests: XCTestCase {
         }.start()
 
         guard wait(approvalDone, "the approving thread stalled"),
-              wait(zDone, "thread Z stalled")
+            wait(zDone, "thread Z stalled")
         else { return }
         XCTAssertEqual(seen?.model, "pristine", "onApproved observers see the reset state")
         XCTAssertEqual(seen?.valid, true)
@@ -451,15 +458,17 @@ final class FormVMPublicationDeliveryTests: XCTestCase {
                 // how far A's replay got when B was admitted.
                 if captured != 10 { throw PersistFailure() }
             },
-            validators: ["value": { value in
-                if value == 1 || value == 2 {
-                    let onA = onApprovingThread()
-                    lock.lock()
-                    validated.append((value, onA))
-                    lock.unlock()
+            validators: [
+                "value": { value in
+                    if value == 1 || value == 2 {
+                        let onA = onApprovingThread()
+                        lock.lock()
+                        validated.append((value, onA))
+                        lock.unlock()
+                    }
+                    return nil
                 }
-                return nil
-            }],
+            ],
             resetOnApproved: { _ in
                 lock.lock()
                 approvingThread = pthread_self()
@@ -480,7 +489,9 @@ final class FormVMPublicationDeliveryTests: XCTestCase {
             .sink { [weak form] _ in
                 // Skip A's admission, which runs before the reset, and B's
                 // notifications.
-                guard let form, onApprovingThreadIfKnown() == true, aSinkOnce.claim() else { return }
+                guard let form, onApprovingThreadIfKnown() == true, aSinkOnce.claim() else {
+                    return
+                }
                 Task.detached {
                     do {
                         try await boxedForm.value.approveAsync()

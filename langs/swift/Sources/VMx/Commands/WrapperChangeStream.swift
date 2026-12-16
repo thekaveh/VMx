@@ -1,3 +1,4 @@
+import Combine
 //
 // WrapperChangeStream — the `canExecuteChanged` stream a command wrapper owns.
 //
@@ -10,7 +11,6 @@
 // inner streams are never completed; they stay with the inner commands.
 //
 import Foundation
-import Combine
 
 final class WrapperChangeStream {
     private let subject = PassthroughSubject<Void, Never>()

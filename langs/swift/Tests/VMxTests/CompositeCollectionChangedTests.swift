@@ -1,3 +1,4 @@
+import Combine
 //
 // CompositeCollectionChangedTests.swift — CollectionChanged event conformance.
 //
@@ -7,7 +8,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class CompositeCollectionChangedTests: XCTestCase {
@@ -19,15 +20,11 @@ final class CompositeCollectionChangedTests: XCTestCase {
         super.tearDown()
     }
 
-    private func leaf(_ name: String) -> ComponentVM {
-        try! ComponentVM.builder().name(name).withNullServices().build()
-    }
-
     // ── COMP-001 ─────────────────────────────────────────────────────────
 
     /// Disposing a composite or group completes collectionChanged
     /// (supplementary lifecycle check; not a COMP-001 assertion).
-    func testCOMP001DisposeCompletesCollectionChanged() throws {
+    func testComp001DisposeCompletesCollectionChanged() throws {
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("c").withNullServices().children { [] }.build()
         let group = try GroupVM<ComponentVM>.builder()
@@ -47,7 +44,7 @@ final class CompositeCollectionChangedTests: XCTestCase {
         XCTAssertEqual(completed, ["composite", "group"])
     }
     /// COMP-001 — Add emits CollectionChanged(action=.add) with correct payload.
-    func testCOMP001CompositeAddEmitsCollectionChangedAdd() throws {
+    func testComp001CompositeAddEmitsCollectionChangedAdd() throws {
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("c").withNullServices().children { [] }.build()
         try composite.construct()
@@ -71,7 +68,7 @@ final class CompositeCollectionChangedTests: XCTestCase {
     // ── COMP-002 ─────────────────────────────────────────────────────────
 
     /// COMP-002 — Remove emits CollectionChanged(action=.remove) with correct payload.
-    func testCOMP002CompositeRemoveEmitsCollectionChangedRemove() throws {
+    func testComp002CompositeRemoveEmitsCollectionChangedRemove() throws {
         let child = leaf("child")
         let composite = try CompositeVM<ComponentVM>.builder()
             .name("c").withNullServices().children { [child] }.build()
@@ -96,7 +93,7 @@ final class CompositeCollectionChangedTests: XCTestCase {
     // ── GRP-001 ──────────────────────────────────────────────────────────
 
     /// GRP-001 — GroupVM add emits CollectionChanged(action=.add) with correct payload.
-    func testGRP001GroupAddEmitsCollectionChangedAdd() throws {
+    func testGrp001GroupAddEmitsCollectionChangedAdd() throws {
         let group = try GroupVM<ComponentVM>.builder()
             .name("g").withNullServices().children { [] }.build()
         try group.construct()

@@ -72,42 +72,6 @@ def test_toggle_expansion_emits_is_expanded_property_changed_message() -> None:
     assert vm.is_expanded is True
 
 
-def test_setting_model_emits_model_and_notebook_name_messages() -> None:
-    vm = _build(name="Old Name")
-    vm.construct()
-    observed: list[str] = []
-    vm.hub.messages.subscribe(
-        on_next=lambda m: (
-            observed.append(cast(PropertyChangedMessage[object], m).property_name)
-            if isinstance(m, PropertyChangedMessage)
-            else None
-        )
-    )
-
-    vm.model = NotebookModel(id=vm.model.id, name="New Name", parent_id=vm.model.parent_id)
-
-    assert "model" in observed
-    assert "notebook_name" in observed
-    assert vm.notebook_name == "New Name"
-
-
-def test_setting_model_to_equal_value_is_no_op() -> None:
-    vm = _build(name="Same")
-    vm.construct()
-    observed: list[str] = []
-    vm.hub.messages.subscribe(
-        on_next=lambda m: (
-            observed.append(cast(PropertyChangedMessage[object], m).property_name)
-            if isinstance(m, PropertyChangedMessage)
-            else None
-        )
-    )
-
-    vm.model = vm.model
-
-    assert "model" not in observed
-
-
 def test_expand_and_collapse_predicates_track_state() -> None:
     vm = _build(initially_expanded=False)
     vm.construct()
@@ -142,30 +106,23 @@ def test_builder_requires_name_and_model() -> None:
         NotebookVM.builder().name("x").build()
 
 
-# ── Phase 5.b binding-gap #2: children accessor ─────────────────────────────
+# ── Tree children: supplied by the children factory ─────────────────────────
 
 
-def test_children_is_empty_when_no_getter_supplied() -> None:
+def test_children_is_empty_when_no_factory_supplied() -> None:
     vm = _build()
     assert vm.children == []
 
 
-def test_children_getter_late_bind_returns_supplied_list() -> None:
-    parent = _build(notebook_id="nb-parent")
-    child_a = _build(notebook_id="nb-a")
-    child_b = _build(notebook_id="nb-b")
-    parent.set_children_getter(lambda _: [child_a, child_b])
-    assert parent.children == [child_a, child_b]
-
-
-def test_children_getter_via_builder() -> None:
+def test_children_factory_sets_parent() -> None:
     child = _build(notebook_id="nb-c")
-    vm = (
-        NotebookVM.builder()
-        .name("parent")
-        .services(MessageHub[Message](), RxDispatcher.immediate())
-        .model(NotebookModel(id="nb-parent", name="P", parent_id=None))
-        .children_getter(lambda _: [child])
-        .build()
+    vm = NotebookVM(
+        name="parent",
+        hint="",
+        model=NotebookModel(id="nb-parent", name="P", parent_id=None),
+        hub=MessageHub[Message](),
+        dispatcher=RxDispatcher.immediate(),
+        children_factory=lambda _: [child],
     )
     assert vm.children == [child]
+    assert child.parent is vm

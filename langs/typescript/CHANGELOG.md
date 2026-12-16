@@ -10,6 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `npm run check:size` and per-entry gzip size budgets (`size-budgets.json`), checked in CI (#1720).
+
+- `asCapability(obj, name)` and `CapabilityMap` give a typed check over the capability marker: it returns the interface of a capability that `obj` declared with `declareCapabilities`, or `undefined`, so a consumer needs no local shape or cast. `hasCapability` is unchanged (ADR-0345).
+
+- `whenPropertyChanged` and `isPropertyChanged` accept typed property names from the sender type, so editors offer them (ADR-0344).
+
+- `ManualDispatcher` in `@thekaveh/vmx/testing` reports `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount`, as the Rust `ManualDispatcher` does (#1670).
+
+- `ExpandableState.setExpanded(expanded)` sets the expansion from a Boolean: `true` runs `expand()` and `false` runs `collapse()` (spec 05 §8, ADR-0339, #2184, `EXP-010`). A call with the current value emits nothing on `isExpandedChanged` and raises no `canExecuteChanged`. After `dispose()` the call does nothing. `isExpanded` stays read-only.
+
+- `ComponentVMOf` takes an optional model equality (spec 05 §3.4, ADR-0338, #2183, `CVM-017`): the constructor input and `create()` options take `modelEquals`, and the builder has the step `modelEquals(fn)`. The setter calls `fn(current, candidate)` after the disposal guard and before it assigns. `true` makes the assignment silent, with no model or hint change, no notification and no `onModelChanged`. Without the option the comparison stays `===`. A throwing function reaches the caller with the model unchanged. Construction, `republishModel()` and the read-only variants never call it.
+
+- `HierarchicalVM` gains the getter `isChildrenMaterialized` and the method `materializedSubtree()` (spec 18 §4.1, ADR-0337, `HIER-050`, `HIER-051`). `isChildrenMaterialized` is true if and only if the node holds a child cache, so it is false before the first `children` read, after `invalidateChildren`, and after a rejected hydration. `materializedSubtree()` returns the node followed by its materialized descendants in pre-order, as a new array on each call. Neither read calls a children factory, constructs a node or publishes a message, and a disposed node answers both. Subclass conflict: `HierarchicalVM` is open to subclassing, so a subclass that already declares a member named `isChildrenMaterialized` or `materializedSubtree` collides with the base. An incompatible signature fails to compile, and a compatible one silently overrides the base member, which `attachMany` also calls through `materializedSubtree()`. Rename the subclass member to keep it.
+
 - `observeProperty(source, propertyName, options?)` returns a typed rxjs `Observable` of one property of a view-model (spec 05 §2.4, ADR-0335, #2176, `CVM-014`..`CVM-016`). Each subscription emits the property's current value during the subscribe call, then each value that changes under `options.equality` (default `Object.is`). It reads the source's VM-local `propertyChanged` surface, not the message hub. It completes when the source is disposed, and a subscription made after disposal completes at once with no value. Unsubscribing registers nothing on the source. A throwing getter or equality ends that subscription with an error.
 
 - `FormVM` gains `isApproving` and `tryApproveAsync()` (spec 20 §2 and §5.3, ADR-0334, #365, `FORM-051`, `FORM-052`). `isApproving` is true from an admitted approval until it settles, and false after dispose; `approveCommand.canExecuteChanged` announces its changes. `tryApproveAsync()` runs the same approval as `approveAsync()` and resolves `true` only when this call's save committed.
@@ -251,7 +265,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - `AsyncResourceVMOptions<T>` takes an optional `initialValue` (spec 23 §3, ADR-0336, #2178, `ARES-018`, `ARES-019`). When the key is present, even with `undefined` or `null`, the resource starts in `Ready` with that value, calls no loader and publishes nothing. Presence decides, not the value. Under `cleanupValue` the seed is cleaned exactly once: when a reload discards it, when a newer success replaces it, when `reset()` releases it, or at disposal. A construction that throws does not clean it. Without the option, behavior is unchanged.
 
+- `@thekaveh/vmx/fixtures/*` exports the four spec fixtures, for example the command truth table that `adaptCommandTruthTableFixture` adapts (#1885).
+
 ### Changed
+
+- The conformance subpath uses a validator compiled at build time; `ajv` is no longer a runtime dependency (ADR-0349, #1720).
+
+- The bundle targets ES2022: class private fields are native, with no `WeakMap` helpers. Public class fields keep assignment semantics (`useDefineForClassFields: false`). The Node floor stays 20.5.0 (#1885).
+
+- Every index refusal of the collections and containers now reads `Index N out of range`. The six `ObservableList`, `ServicedObservableCollection` and `KeyedServicedObservableCollection` guards said `out of bounds`, and the two `move` guards said `Move index N out of range`. The error type stays `RangeError` (#1892).
+
+- `isPropertyChanged`, `isCollectionChanged` and `isConstructionStatusChanged` also match a message from a second copy of the package by its exact own fields; `whenPropertyChanged`, `propertyValueChangedMessagesFor`, the testing recorders and the DevTools classifier classify through them (ADR-0342, #1666).
 
 - Container membership checks use an identity index (#2503).
 
@@ -394,6 +418,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `CompositeVMOfInit`, `GroupVMInit` and `AggregateVMInit` are exported (#2559).
 
 ### Fixed
+
+- The README states the `Observable<unknown>` return of `propertyValueChangedMessagesFor`.
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`). A null projected child fails with the null-child error.
 

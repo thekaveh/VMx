@@ -1,3 +1,4 @@
+import Combine
 //
 // HierarchicalVM structural mutation + hub notifications conformance tests.
 //
@@ -15,7 +16,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 // ── Concrete CRTP node + model ───────────────────────────────────────────────
@@ -36,7 +37,8 @@ private final class StructureRecorder {
     init(hub: MessageHub, receiver: AnyObject? = nil) {
         hub.messages.sink { msg in
             if let m = msg as? TreeStructureChangedMessage,
-               receiver == nil || m.sender === receiver {
+                receiver == nil || m.sender === receiver
+            {
                 self.structure.append(m)
             }
             if let m = msg as? PropertyChangedMessage, m.propertyName == "parent" {
@@ -61,7 +63,7 @@ final class HierarchicalMutationTests: XCTestCase {
             model: MyModel(value: "m"),
             childrenFactory: { _ in children },
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             name: name
         )
     }
@@ -145,7 +147,7 @@ final class HierarchicalMutationTests: XCTestCase {
         treeMsgs.removeAll()
 
         // ── Reparent ─────────────────────────────────────────────────────
-        parent.addChild(child)   // re-attach to parent
+        parent.addChild(child)  // re-attach to parent
         treeMsgs.removeAll()
 
         let newParent = makeNode(hub, name: "newParent")
@@ -170,7 +172,8 @@ final class HierarchicalMutationTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        let trace = messages
+        let trace =
+            messages
             .map { "\($0.change)(\($0.index))" }
             .joined(separator: ", ")
         var mirror = before.map { ObjectIdentifier($0) }
@@ -184,12 +187,14 @@ final class HierarchicalMutationTests: XCTestCase {
             case .reparented:
                 mirror.append(id)
             default:
-                XCTFail("index \(m.index) is out of range for \(m.change); messages: [\(trace)]",
+                XCTFail(
+                    "index \(m.index) is out of range for \(m.change); messages: [\(trace)]",
                     file: file, line: line)
                 return
             }
         }
-        XCTAssertEqual(mirror, receiver.children.map { ObjectIdentifier($0) },
+        XCTAssertEqual(
+            mirror, receiver.children.map { ObjectIdentifier($0) },
             "messages: [\(trace)]", file: file, line: line)
     }
 
@@ -202,7 +207,8 @@ final class HierarchicalMutationTests: XCTestCase {
         let recorder = StructureRecorder(hub: hub, receiver: root)
         hub.messages.sink { msg in
             guard let m = msg as? PropertyChangedMessage, m.propertyName == "parent",
-                  m.sender === child, child.parent === root else { return }
+                m.sender === child, child.parent === root
+            else { return }
             root.removeChild(child)
         }.store(in: &recorder.bag)
 
@@ -229,7 +235,8 @@ final class HierarchicalMutationTests: XCTestCase {
         let recorder = StructureRecorder(hub: hub, receiver: root)
         hub.messages.sink { msg in
             guard let m = msg as? PropertyChangedMessage, m.propertyName == "parent",
-                  m.sender === a, a.parent == nil else { return }
+                m.sender === a, a.parent == nil
+            else { return }
             root.addChild(d)
         }.store(in: &recorder.bag)
 
@@ -253,7 +260,8 @@ final class HierarchicalMutationTests: XCTestCase {
         let recorder = StructureRecorder(hub: hub, receiver: receiver)
         hub.messages.sink { msg in
             guard let m = msg as? PropertyChangedMessage, m.propertyName == "parent",
-                  m.sender === x, x.parent === receiver, e.parent == nil else { return }
+                m.sender === x, x.parent === receiver, e.parent == nil
+            else { return }
             receiver.addChild(e)
         }.store(in: &recorder.bag)
 
@@ -276,7 +284,8 @@ final class HierarchicalMutationTests: XCTestCase {
         let parents = StructureRecorder(hub: childHub)
         childHub.messages.sink { msg in
             guard let m = msg as? PropertyChangedMessage, m.propertyName == "parent",
-                  m.sender === child, child.parent === root else { return }
+                m.sender === child, child.parent === root
+            else { return }
             root.removeChild(child)
         }.store(in: &parents.bag)
 
@@ -322,7 +331,9 @@ final class HierarchicalMutationTests: XCTestCase {
             var structureMessages: [TreeStructureChangedMessage] = []
             var bag = Set<AnyCancellable>()
             hub.messages.sink { msg in
-                if let structure = msg as? TreeStructureChangedMessage { structureMessages.append(structure) }
+                if let structure = msg as? TreeStructureChangedMessage {
+                    structureMessages.append(structure)
+                }
             }.store(in: &bag)
 
             let leaf = self.makeNode(hub, name: "leaf")
@@ -335,14 +346,18 @@ final class HierarchicalMutationTests: XCTestCase {
             _ = leaf.path
 
             // Self-reparenting must throw HierarchyError.invalidReparent exactly.
-            XCTAssertThrowsError(try leaf.reparentChild(leaf),
-                "reparentChild(self) should throw HierarchyError.invalidReparent") { error in
+            XCTAssertThrowsError(
+                try leaf.reparentChild(leaf),
+                "reparentChild(self) should throw HierarchyError.invalidReparent"
+            ) { error in
                 XCTAssertEqual(error as? HierarchyError, .invalidReparent)
             }
 
             // Reparenting an ancestor under its own descendant must throw the same error.
-            XCTAssertThrowsError(try leaf.reparentChild(root),
-                "reparentChild(ancestor) should throw HierarchyError.invalidReparent") { error in
+            XCTAssertThrowsError(
+                try leaf.reparentChild(root),
+                "reparentChild(ancestor) should throw HierarchyError.invalidReparent"
+            ) { error in
                 XCTAssertEqual(error as? HierarchyError, .invalidReparent)
             }
 
@@ -356,7 +371,9 @@ final class HierarchicalMutationTests: XCTestCase {
             XCTAssertEqual(leaf.depth, 2, "leaf.depth should remain 2")
 
             // No structure messages should have been published.
-            XCTAssertEqual(structureMessages.count, 0, "No TreeStructureChangedMessages expected on guard rejection")
+            XCTAssertEqual(
+                structureMessages.count, 0,
+                "No TreeStructureChangedMessages expected on guard rejection")
 
             let newParent = self.makeNode(hub, name: "newParent")
             guard case .success = newParent.addChild(leaf) else {
@@ -371,8 +388,9 @@ final class HierarchicalMutationTests: XCTestCase {
             let transfer = try XCTUnwrap(structureMessages.first)
             XCTAssertTrue(transfer.sender === newParent)
             XCTAssertTrue(transfer.affected === leaf)
-            XCTAssertEqual(transfer.change, .reparented,
-                           "HIER-018: the addChild transfer publishes Reparented, not Added")
+            XCTAssertEqual(
+                transfer.change, .reparented,
+                "HIER-018: the addChild transfer publishes Reparented, not Added")
         }
     }
 
@@ -409,7 +427,9 @@ final class HierarchicalMutationTests: XCTestCase {
         if stackBytes > 0 { thread.stackSize = stackBytes }
         thread.start()
         let result = finished.wait(timeout: .now() + seconds)
-        XCTAssertEqual(result, .success, "the body returns within \(seconds) s (liveness bound, Liveness.swift)")
+        XCTAssertEqual(
+            result, .success,
+            "the body returns within \(seconds) s (liveness bound, Liveness.swift)")
     }
 
     /// ADR-0248 R2 case (d): a parented node of the receiver's own tree is
@@ -424,8 +444,10 @@ final class HierarchicalMutationTests: XCTestCase {
             _ = mid.children
 
             self.assertInvalidReparent(leaf.addChild(mid), "addChild(parented ancestor)")
-            XCTAssertThrowsError(try leaf.reparentChild(mid),
-                "reparentChild(parented ancestor) should throw HierarchyError.invalidReparent") { error in
+            XCTAssertThrowsError(
+                try leaf.reparentChild(mid),
+                "reparentChild(parented ancestor) should throw HierarchyError.invalidReparent"
+            ) { error in
                 XCTAssertEqual(error as? HierarchyError, .invalidReparent)
             }
             XCTAssertTrue(mid.parent === root, "mid.parent should remain root")
@@ -496,8 +518,10 @@ final class HierarchicalMutationTests: XCTestCase {
             XCTAssertTrue(leaf.parent === mid, "leaf.parent should remain mid")
 
             self.assertInvalidReparent(leaf.addChild(mid), "addChild(surviving ancestor)")
-            XCTAssertThrowsError(try leaf.reparentChild(mid),
-                "reparentChild(surviving ancestor) should throw HierarchyError.invalidReparent") { error in
+            XCTAssertThrowsError(
+                try leaf.reparentChild(mid),
+                "reparentChild(surviving ancestor) should throw HierarchyError.invalidReparent"
+            ) { error in
                 XCTAssertEqual(error as? HierarchyError, .invalidReparent)
             }
             XCTAssertTrue(leaf.parent === mid, "leaf.parent should remain mid")
@@ -538,8 +562,10 @@ final class HierarchicalMutationTests: XCTestCase {
         runWatched(stackBytes: 16 * 1024 * 1024) {
             let hub = MessageHub()
             let (deepRoot, deepTail) = self.makeChain(hub, depth: 5_000)
-            XCTAssertThrowsError(try deepTail.reparentChild(deepRoot),
-                "reparentChild(tree root) should throw HierarchyError.invalidReparent") { error in
+            XCTAssertThrowsError(
+                try deepTail.reparentChild(deepRoot),
+                "reparentChild(tree root) should throw HierarchyError.invalidReparent"
+            ) { error in
                 XCTAssertEqual(error as? HierarchyError, .invalidReparent)
             }
             XCTAssertNil(deepRoot.parent, "a refused tree root stays a root")

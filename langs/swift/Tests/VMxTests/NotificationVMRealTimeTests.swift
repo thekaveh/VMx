@@ -1,3 +1,4 @@
+import Combine
 //
 // NotificationVMRealTimeTests.swift — notification VMs on a real-time scheduler.
 //
@@ -11,7 +12,7 @@
 // thread, as in an app.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 private typealias Notif = VMx.Notification
@@ -60,8 +61,9 @@ final class NotificationVMRealTimeTests: XCTestCase {
             notification: n, hub: hub, scheduler: DispatchQueue.main, lifespan: 0.2)
 
         await fulfillment(of: [poster.resolved], timeout: 5.0)
-        XCTAssertEqual(poster.reaction, .approve,
-                       "the lifespan timer resolves the notification with .approve")
+        XCTAssertEqual(
+            poster.reaction, .approve,
+            "the lifespan timer resolves the notification with .approve")
         XCTAssertTrue(sut.isResolved)
         XCTAssertEqual(sut.remaining, 0, accuracy: 0.0001)
         sut.dispose()
@@ -92,10 +94,12 @@ final class NotificationVMRealTimeTests: XCTestCase {
         let resolvedAt = names.firstIndex(of: "isResolved")
         XCTAssertNotNil(resolvedAt, "the lifespan timer resolves the VM")
         let ticks = names[..<(resolvedAt ?? names.endIndex)]
-        XCTAssertTrue(ticks.contains("remaining"),
-                      "a decay tick raises remaining before the lifespan ends")
-        XCTAssertTrue(ticks.contains("opacity"),
-                      "a decay tick raises opacity before the lifespan ends")
+        XCTAssertTrue(
+            ticks.contains("remaining"),
+            "a decay tick raises remaining before the lifespan ends")
+        XCTAssertTrue(
+            ticks.contains("opacity"),
+            "a decay tick raises opacity before the lifespan ends")
         XCTAssertGreaterThan(firstTickRemaining ?? 0, 0)
         XCTAssertLessThan(firstTickOpacity ?? 1, 1)
         XCTAssertEqual(poster.reaction, .approve)
@@ -114,8 +118,9 @@ final class NotificationVMRealTimeTests: XCTestCase {
         XCTAssertFalse(sut.isResolved, "a confirmation does not resolve on expiry")
         XCTAssertTrue(isPending(hub, n), "the hub notification stays pending")
         XCTAssertNil(poster.reaction)
-        XCTAssertEqual(sut.remaining, 0, accuracy: 0.0001,
-                       "remaining still measures the lifespan in real time")
+        XCTAssertEqual(
+            sut.remaining, 0, accuracy: 0.0001,
+            "remaining still measures the lifespan in real time")
 
         sut.rejectCommand.execute()
         await fulfillment(of: [poster.resolved], timeout: 5.0)
@@ -144,15 +149,18 @@ final class NotificationVMRealTimeTests: XCTestCase {
     func testRealTimeSchedulersMeasureSeconds() {
         let queue = DispatchQueue.main
         let start = queue.now
-        XCTAssertEqual(queue.seconds(from: start, to: start.advanced(by: .milliseconds(1500))),
-                       1.5, accuracy: 0.0001)
-        XCTAssertEqual(queue.seconds(from: start.advanced(by: .seconds(2)), to: start),
-                       -2, accuracy: 0.0001)
+        XCTAssertEqual(
+            queue.seconds(from: start, to: start.advanced(by: .milliseconds(1500))),
+            1.5, accuracy: 0.0001)
+        XCTAssertEqual(
+            queue.seconds(from: start.advanced(by: .seconds(2)), to: start),
+            -2, accuracy: 0.0001)
 
         let runLoop = RunLoop.main
         let date = runLoop.now
-        XCTAssertEqual(runLoop.seconds(from: date, to: date.advanced(by: .seconds(3))),
-                       3, accuracy: 0.0001)
+        XCTAssertEqual(
+            runLoop.seconds(from: date, to: date.advanced(by: .seconds(3))),
+            3, accuracy: 0.0001)
 
         let operationQueue = OperationQueue.main
         let instant = operationQueue.now

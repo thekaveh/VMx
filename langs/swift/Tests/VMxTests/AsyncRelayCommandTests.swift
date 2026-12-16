@@ -1,3 +1,5 @@
+import Combine
+import Foundation
 //
 // AsyncRelayCommandTests — CMD-012, CMD-016, CMD-018, CMD-019, CMD-020, CMD-025, CMD-027, CMD-028.
 //
@@ -12,8 +14,7 @@
 //   readiness, then the test cancels and awaits the run Task.
 //
 import XCTest
-import Combine
-import Foundation
+
 @testable import VMx
 
 private actor CancellationObservation {
@@ -263,7 +264,7 @@ final class AsyncRelayCommandTests: XCTestCase {
             .task {
                 startedExp.fulfill()
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 1_000_000) // 1 ms
+                    try? await Task.sleep(nanoseconds: 1_000_000)  // 1 ms
                 }
                 try Task.checkCancellation()
             }
@@ -296,14 +297,15 @@ final class AsyncRelayCommandTests: XCTestCase {
                 startedExp.fulfill()
                 // Spin until Swift Task cancellation arrives, then cooperatively cancel.
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 1_000_000) // 1 ms
+                    try? await Task.sleep(nanoseconds: 1_000_000)  // 1 ms
                 }
                 try Task.checkCancellation()
             }
             .build()
 
-        XCTAssertTrue(cmd.canExecute(),
-                      "command must be executable before first run")
+        XCTAssertTrue(
+            cmd.canExecute(),
+            "command must be executable before first run")
 
         // Start the async body in a detached Task so we can cancel() while it runs.
         let run = Task<Void, Error> {
@@ -313,10 +315,12 @@ final class AsyncRelayCommandTests: XCTestCase {
         await fulfillment(of: [startedExp], timeout: hangGuard)
 
         // Body is now in flight — assert in-flight state.
-        XCTAssertTrue(cmd.isExecuting,
-                      "isExecuting must be true while the body is running")
-        XCTAssertFalse(cmd.canExecute(),
-                       "canExecute must be false while executing (double-run guard)")
+        XCTAssertTrue(
+            cmd.isExecuting,
+            "isExecuting must be true while the body is running")
+        XCTAssertFalse(
+            cmd.canExecute(),
+            "canExecute must be false while executing (double-run guard)")
 
         // Cancel and await — must NOT throw (non-throwing default).
         cmd.cancel()
@@ -330,10 +334,12 @@ final class AsyncRelayCommandTests: XCTestCase {
         }
 
         XCTAssertFalse(threwOnCancel)
-        XCTAssertFalse(cmd.isExecuting,
-                       "isExecuting must be false after cancel completes")
-        XCTAssertTrue(cmd.canExecute(),
-                      "canExecute must be true again after cancel (predicate nil → true)")
+        XCTAssertFalse(
+            cmd.isExecuting,
+            "isExecuting must be false after cancel completes")
+        XCTAssertTrue(
+            cmd.canExecute(),
+            "canExecute must be true again after cancel (predicate nil → true)")
         cmd.dispose()
     }
 
@@ -469,10 +475,12 @@ final class AsyncRelayCommandTests: XCTestCase {
             XCTFail("throwOnCancel mode must throw CancellationError; got: \(error)")
         }
 
-        XCTAssertTrue(caughtCancellation,
-                      "awaiter must observe CancellationError when throwOnCancel is set")
-        XCTAssertFalse(cmd.isExecuting,
-                       "isExecuting must be false after cancel, even in throwOnCancel mode")
+        XCTAssertTrue(
+            caughtCancellation,
+            "awaiter must observe CancellationError when throwOnCancel is set")
+        XCTAssertFalse(
+            cmd.isExecuting,
+            "isExecuting must be false after cancel, even in throwOnCancel mode")
         cmd.dispose()
     }
 
@@ -653,8 +661,9 @@ final class AsyncRelayCommandTests: XCTestCase {
         cmd.execute()
         await fulfillment(of: [failed], timeout: 2.0)
 
-        XCTAssertEqual(log.entries, ["change", "change", "error(true, isExecuting: false)"],
-                       "CMD-020: start, completion, then the fault")
+        XCTAssertEqual(
+            log.entries, ["change", "change", "error(true, isExecuting: false)"],
+            "CMD-020: start, completion, then the fault")
         cancellables.removeAll()
         cmd.dispose()
     }
@@ -710,13 +719,16 @@ final class AsyncRelayCommandTests: XCTestCase {
         run.cancel()
         await fulfillment(of: [cancelledExp], timeout: hangGuard)
 
-        XCTAssertTrue(cmd.isExecuting,
-                      "isExecuting must stay true until the cancelled body ends")
-        XCTAssertFalse(cmd.canExecute(),
-                       "canExecute must stay false until the cancelled body ends")
+        XCTAssertTrue(
+            cmd.isExecuting,
+            "isExecuting must stay true until the cancelled body ends")
+        XCTAssertFalse(
+            cmd.canExecute(),
+            "canExecute must stay false until the cancelled body ends")
         try? await cmd.executeAsync()
-        XCTAssertEqual(probe.runs, 1,
-                       "a second executeAsync must not start a second body")
+        XCTAssertEqual(
+            probe.runs, 1,
+            "a second executeAsync must not start a second body")
 
         probe.release()
         var threwCancellation = false
@@ -728,12 +740,15 @@ final class AsyncRelayCommandTests: XCTestCase {
             XCTFail("the awaiter must receive a cancellation after the body ends; got: \(error)")
         }
 
-        XCTAssertTrue(threwCancellation,
-                      "the awaiter must receive the external cancellation")
-        XCTAssertFalse(cmd.isExecuting,
-                       "isExecuting must be false after the body has ended")
-        XCTAssertTrue(cmd.canExecute(),
-                      "canExecute must be true again after the body has ended")
+        XCTAssertTrue(
+            threwCancellation,
+            "the awaiter must receive the external cancellation")
+        XCTAssertFalse(
+            cmd.isExecuting,
+            "isExecuting must be false after the body has ended")
+        XCTAssertTrue(
+            cmd.canExecute(),
+            "canExecute must be true again after the body has ended")
         cmd.dispose()
     }
 

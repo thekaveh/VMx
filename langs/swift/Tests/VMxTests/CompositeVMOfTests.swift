@@ -7,6 +7,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
+
 @testable import VMx
 
 final class CompositeVMOfTests: XCTestCase {

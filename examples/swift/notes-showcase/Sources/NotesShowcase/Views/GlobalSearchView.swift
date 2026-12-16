@@ -1,5 +1,5 @@
-import SwiftUI
 import NotesShowcaseCore
+import SwiftUI
 
 struct GlobalSearchView: View {
     @StateObject private var bindable: BindableVM<GlobalSearchVM>

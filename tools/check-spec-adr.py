@@ -35,9 +35,15 @@ EXEMPT_SPEC_FILES = frozenset(
     }
 )
 EXEMPT_SPEC_PREFIXES = ("spec/ADRs/", "spec/fixtures/", "spec/proposals/")
+# Files under an exempt prefix that still need an ADR. The lifecycle table is
+# normative runtime data: C#, Python, TypeScript and Swift decide lifecycle
+# legality from it, and chapter 02 section 8 delegates the full matrix to it.
+ADR_REQUIRED_SPEC_FILES = frozenset({"spec/fixtures/lifecycle-transitions.json"})
 
 
 def is_exempt(path: str) -> bool:
+    if path in ADR_REQUIRED_SPEC_FILES:
+        return False
     return path in EXEMPT_SPEC_FILES or path.startswith(EXEMPT_SPEC_PREFIXES)
 
 

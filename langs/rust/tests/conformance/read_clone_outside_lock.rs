@@ -9,6 +9,7 @@
 //! does not hang the suite.
 
 use super::bounded_wait::within_timeout;
+use super::support::wait_until;
 use std::cell::Cell;
 use std::hash::{Hash, Hasher};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -404,15 +405,6 @@ fn hold_for(
     })
 }
 
-/// Waits, for at most [`BOUND`], until `flag` is set.
-fn wait_until(flag: &AtomicBool) {
-    let started = Instant::now();
-    while !flag.load(Ordering::SeqCst) {
-        assert!(started.elapsed() < BOUND, "the read's clone never started");
-        thread::sleep(Duration::from_millis(1));
-    }
-}
-
 /// Runs `read` on a thread whose item clone holds (see
 /// [`hold_until_written`]), then runs `write` on another thread once the hold
 /// has started. The writes must finish within [`WRITE_BOUND`], while the hold
@@ -425,7 +417,7 @@ fn read_and_write<R: Send + 'static>(
     write: impl FnOnce() + Send + 'static,
 ) -> R {
     let reader = thread::spawn(read);
-    wait_until(&entered);
+    wait_until(BOUND, || entered.load(Ordering::SeqCst));
     let (done, finished) = mpsc::channel();
     thread::spawn(move || {
         write();
@@ -600,7 +592,7 @@ fn paged_remove_at_completes_once_the_clone_of_its_item_finishes() {
             .map(|item| item.id)
             .collect::<Vec<u32>>()
     });
-    wait_until(&entered);
+    wait_until(BOUND, || entered.load(Ordering::SeqCst));
     let remover = pager.clone();
     let clone_finished = Arc::clone(&finished);
     let (removed, clone_done) = within_timeout(
@@ -710,7 +702,7 @@ fn observable_list_remove_announces_a_change_whose_clone_panics() {
         let list = Arc::clone(&list);
         thread::spawn(move || list.get(0).map(|item| item.id))
     };
-    wait_until(&entered);
+    wait_until(BOUND, || entered.load(Ordering::SeqCst));
 
     let key = panicking(2, &probe, &unarmed);
     armed.store(true, Ordering::SeqCst);
@@ -749,7 +741,7 @@ where
         let list = Arc::clone(list);
         thread::spawn(move || list.get(0))
     };
-    wait_until(&entered);
+    wait_until(BOUND, || entered.load(Ordering::SeqCst));
     (reader, release)
 }
 
@@ -984,7 +976,7 @@ fn key_view_removal_discards_the_removed_key_without_a_copy() {
         let view = view.clone();
         thread::spawn(move || view.get(0).map(|key| key.id))
     };
-    wait_until(&entered);
+    wait_until(BOUND, || entered.load(Ordering::SeqCst));
     copies.store(0, Ordering::SeqCst);
     let count_changes = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&count_changes);
@@ -1058,7 +1050,7 @@ fn paged_remove_at_clone_of_the_removed_item_may_read_the_pager() {
                 .collect::<Vec<u32>>()
         })
     };
-    wait_until(&entered);
+    wait_until(BOUND, || entered.load(Ordering::SeqCst));
     let removed = within_timeout("PagedComposition::remove_at", BOUND, {
         let pager = pager.clone();
         move || pager.remove_at(0).map(|item| item.id)
@@ -1110,7 +1102,7 @@ fn paged_remove_at_waits_for_no_other_items_clone() {
                 .collect::<Vec<u32>>()
         })
     };
-    wait_until(&entered);
+    wait_until(BOUND, || entered.load(Ordering::SeqCst));
     let (removed, took) = within_timeout("PagedComposition::remove_at", BOUND, {
         let pager = pager.clone();
         move || {

@@ -1903,8 +1903,13 @@ fn async_execution_stays_in_flight_until_body_ends_after_handle_drop() {
         *lock.lock().unwrap() = true;
         released.notify_all();
     }
+    // Admission ends with its completion notification, but the flag clear and
+    // the notification are separate steps, so wait for both before reading the
+    // count. Without this, a Windows run read the count between the two steps
+    // (develop run 49211451213).
     let deadline = Instant::now() + Duration::from_secs(5);
-    while command.is_executing() && Instant::now() < deadline {
+    while (command.is_executing() || fired.load(Ordering::SeqCst) < 2) && Instant::now() < deadline
+    {
         std::thread::sleep(Duration::from_millis(1));
     }
 

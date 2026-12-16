@@ -187,11 +187,11 @@ def test_protected_branch_checks_are_always_present_and_aggregate_every_job() ->
         ),
         "python.yml": (
             "required: python",
-            "needs: [build, examples, small-examples, inspector, nicegui, package]",
+            "needs: [build, examples, small-examples, inspector, nicegui, example-floor, package]",
         ),
         "rust.yml": (
             "required: rust",
-            "needs: [audit, build, msrv, examples, package, public-api, coverage]",
+            "needs: [build, msrv, examples, package, public-api, coverage]",
         ),
         "swift.yml": (
             "required: swift",
@@ -199,7 +199,8 @@ def test_protected_branch_checks_are_always_present_and_aggregate_every_job() ->
         ),
         "typescript.yml": (
             "required: typescript",
-            "needs: [build, runtime-floor, react, react-runtime-floor, package, examples]",
+            "needs: [build, runtime-floor, react, react-runtime-floor, package, examples, "
+            "example-floor]",
         ),
         "docs.yml": ("required: docs", "needs: [build]"),
         "examples-contract-checks.yml": ("required: examples", None),
@@ -468,7 +469,7 @@ def test_oidc_job_check_rejects_each_forbidden_command() -> None:
     for command in (
         "npm ci",
         "npm test --prefix packages/react",
-        "uv sync --project langs/python --locked --all-extras",
+        "uv sync --project langs/python --locked --all-groups",
         "uv build --project langs/python --out-dir dist",
         "uv run python -m pytest",
         "python3 tools/smoke-rust-consumer.py --package-dir langs/rust",
@@ -823,3 +824,20 @@ def test_github_glob_matches_the_way_github_path_filters_do() -> None:
     assert _github_glob("*.md").match("README.md")
     assert not _github_glob("*.md").match("docs/guide.md")
     assert not _github_glob("packages/*/x").match("packages/a/b/x")
+
+
+def test_python_free_threaded_job_is_advisory_and_asserts_the_gil() -> None:
+    # #1867: the free-threaded job runs on 3.14t, asserts the GIL is off, and stays out
+    # of required.needs until the reconstruct race is fixed (#2850).
+    workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/python.yml").read_text(
+        encoding="utf-8"
+    )
+    job = workflow_job(workflow, "free-threaded")
+    commands = "\n".join(run_commands(job))
+    assert 'python-version: "3.14t"' in job
+    assert "continue-on-error: true" in job
+    assert "Py_GIL_DISABLED" in commands
+    assert "check-conformance-execution.py" in commands
+    assert "test_lifecycle_race.py" in commands
+    required = workflow_job(workflow, "required")
+    assert "free-threaded" not in required

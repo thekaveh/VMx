@@ -115,7 +115,7 @@ No one of them implies the others. See
 The optional TypeScript entry point `@thekaveh/vmx/conformance` validates and
 executes consumer-owned operation/assertion suites. Those suites do not become
 part of the normative VMx behavior catalog. The root `@thekaveh/vmx` entry does not
-export this tooling or load its Ajv validator.
+export this tooling or load its schema validator.
 
 The canonical schema is
 `spec/schemas/consumer-conformance-v1.schema.json`. It is a non-normative,
@@ -199,6 +199,11 @@ cause.
 `adaptCommandTruthTableFixture` adapts every row of the VMx command truth-table
 fixture without changing it. The adapter does not replace the `CMD-007` test or
 the five-flavor conformance suites.
+
+The fixture ships with the package: load it with
+`require("@thekaveh/vmx/fixtures/command-truthtable.json")`, or with
+`import fixture from "@thekaveh/vmx/fixtures/command-truthtable.json" with { type: "json" }`
+on Node 20.10 or later.
 
 ### 10.5.3. Non-Goals And Follow-Up Gate
 

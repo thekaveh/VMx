@@ -15,6 +15,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class DictionaryKeyViewOrderTests: XCTestCase {
@@ -105,8 +106,9 @@ final class DictionaryKeyViewOrderTests: XCTestCase {
     /// COL-067 — dictionary events and the hub message follow the key-view
     /// updates on add, set insert, delete and clear, which change both views,
     /// and on mutations that change one key view or none.
-    func testCOL067DictionaryEventsAndHubMessageFollowTheKeyViews() throws {
-        let added = Snapshot(entries: "a1one,b2two,c3three", size: 3, keys1: "a,b,c", keys2: "1,2,3")
+    func testCol067DictionaryEventsAndHubMessageFollowTheKeyViews() throws {
+        let added = Snapshot(
+            entries: "a1one,b2two,c3three", size: 3, keys1: "a,b,c", keys2: "1,2,3")
         try check("add", expected: added) { try $0.add("c", 3, "three") }
         try check("set insert", expected: added) { $0.set("c", 3, "three") }
         try check("delete", expected: Snapshot(entries: "b2two", size: 1, keys1: "b", keys2: "2")) {
@@ -119,7 +121,8 @@ final class DictionaryKeyViewOrderTests: XCTestCase {
         try check(
             "add of a new keys2 value only",
             changed: ["keys2"],
-            expected: Snapshot(entries: "a1one,b2two,a3three", size: 3, keys1: "a,b", keys2: "1,2,3")
+            expected: Snapshot(
+                entries: "a1one,b2two,a3three", size: 3, keys1: "a,b", keys2: "1,2,3")
         ) { try $0.add("a", 3, "three") }
         // Only the keys2 value 1 disappears; ("a", 3) keeps "a" in keys1.
         try check(

@@ -12,18 +12,8 @@
 import Combine
 import Foundation
 import XCTest
-@testable import VMx
 
-/// A value shared with a test thread.
-private final class SharedValue<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: T
-    init(_ value: T) { storage = value }
-    var value: T {
-        get { lock.withLock { storage } }
-        set { lock.withLock { storage = newValue } }
-    }
-}
+@testable import VMx
 
 /// The operations the tests need from a composite or a group.
 private struct Container {
@@ -39,7 +29,7 @@ private struct Container {
 
     static func composite(_ name: String) -> Container {
         let vm = CompositeVM<ComponentVM>(
-            name: name, hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            name: name, hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
         return Container(
             vm: vm,
             addResult: vm.addResult,
@@ -50,7 +40,7 @@ private struct Container {
 
     static func group(_ name: String) -> Container {
         let vm = GroupVM<ComponentVM>(
-            name: name, hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            name: name, hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
         return Container(
             vm: vm,
             addResult: vm.addResult,
@@ -72,7 +62,7 @@ final class ContainerDisposalWaitCycleTests: XCTestCase {
     private func child(_ name: String) throws -> ComponentVM {
         try ComponentVM.builder()
             .name(name)
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
             .build()
     }
 
@@ -88,7 +78,9 @@ final class ContainerDisposalWaitCycleTests: XCTestCase {
     /// Y's `collectionChanged` sink. Thread A adds to X, and its X sink
     /// disposes Y, so A holds X's transaction and waits for Y's. B's sink
     /// then disposes X: that wait would close the cycle.
-    private func runCrossContainerDisposal(_ x: Container, file: StaticString = #filePath, line: UInt = #line) throws {
+    private func runCrossContainerDisposal(
+        _ x: Container, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
         let y = Container.composite("y")
         let c = try child("c")
 
@@ -121,10 +113,11 @@ final class ContainerDisposalWaitCycleTests: XCTestCase {
 
         Thread.detachNewThread {
             threadB.value = ThreadWaitGraph.currentThread
-            _ = y.addResult(try! ComponentVM.builder()
-                .name("e")
-                .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
-                .build())
+            _ = y.addResult(
+                try! ComponentVM.builder()
+                    .name("e")
+                    .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
+                    .build())
             bDone.signal()
         }
         XCTAssertEqual(bInSink.wait(timeout: .now() + hangGuard), .success, file: file, line: line)
@@ -134,12 +127,20 @@ final class ContainerDisposalWaitCycleTests: XCTestCase {
             aDone.signal()
         }
 
-        XCTAssertEqual(aDone.wait(timeout: .now() + hangGuard), .success, "thread A (adding to x) hung", file: file, line: line)
-        XCTAssertEqual(bDone.wait(timeout: .now() + hangGuard), .success, "thread B (disposing x) hung", file: file, line: line)
-        XCTAssertTrue(bRefused.value, "the disposal's wait closed a cycle and was refused", file: file, line: line)
+        XCTAssertEqual(
+            aDone.wait(timeout: .now() + hangGuard), .success, "thread A (adding to x) hung",
+            file: file, line: line)
+        XCTAssertEqual(
+            bDone.wait(timeout: .now() + hangGuard), .success, "thread B (disposing x) hung",
+            file: file, line: line)
+        XCTAssertTrue(
+            bRefused.value, "the disposal's wait closed a cycle and was refused", file: file,
+            line: line)
         XCTAssertEqual(x.vm.status, .disposed, file: file, line: line)
         XCTAssertEqual(y.vm.status, .disposed, file: file, line: line)
-        XCTAssertEqual(c.status, .disposed, "the deferred disposal includes the added child", file: file, line: line)
+        XCTAssertEqual(
+            c.status, .disposed, "the deferred disposal includes the added child", file: file,
+            line: line)
     }
 
     func testCompositeDisposalThatWouldCloseAMembershipCycleDefersToTheOwner() throws {
@@ -152,7 +153,9 @@ final class ContainerDisposalWaitCycleTests: XCTestCase {
 
     /// Without a cycle, a cross-thread `dispose()` waits for the add to end
     /// and its child snapshot includes the added child (ADR-0122).
-    private func runDisposalDuringAnAdd(_ x: Container, file: StaticString = #filePath, line: UInt = #line) throws {
+    private func runDisposalDuringAnAdd(
+        _ x: Container, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
         let added = try child("added")
         let threadB = SharedValue<UInt64>(0)
         let bWaiting = DispatchSemaphore(value: 0)
@@ -181,11 +184,19 @@ final class ContainerDisposalWaitCycleTests: XCTestCase {
             disposed.signal()
         }
 
-        XCTAssertEqual(disposed.wait(timeout: .now() + hangGuard), .success, "dispose() hung", file: file, line: line)
-        XCTAssertEqual(addReturned.wait(timeout: .now() + hangGuard), .success, "the add hung", file: file, line: line)
-        XCTAssertEqual(addEndedBeforeDispose.value, true, "dispose() returned before the add ended", file: file, line: line)
+        XCTAssertEqual(
+            disposed.wait(timeout: .now() + hangGuard), .success, "dispose() hung", file: file,
+            line: line)
+        XCTAssertEqual(
+            addReturned.wait(timeout: .now() + hangGuard), .success, "the add hung", file: file,
+            line: line)
+        XCTAssertEqual(
+            addEndedBeforeDispose.value, true, "dispose() returned before the add ended",
+            file: file, line: line)
         XCTAssertEqual(x.vm.status, .disposed, file: file, line: line)
-        XCTAssertEqual(added.status, .disposed, "the disposal snapshot includes the added child", file: file, line: line)
+        XCTAssertEqual(
+            added.status, .disposed, "the disposal snapshot includes the added child", file: file,
+            line: line)
     }
 
     func testCompositeDisposalWaitsForAnAddOnAnotherThread() throws {

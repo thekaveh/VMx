@@ -5,6 +5,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 final class WithParameterTests: XCTestCase {
@@ -33,18 +34,21 @@ final class WithParameterTests: XCTestCase {
         bound.execute()
         state.selected = "gamma"
         try await confirm(bound, { true }).executeAsync()
-        XCTAssertEqual(state.received, ["beta", "gamma"],
-                       "CMD-026: each call runs the task with the source's value at that time")
+        XCTAssertEqual(
+            state.received, ["beta", "gamma"],
+            "CMD-026: each call runs the task with the source's value at that time")
 
         remove.raiseCanExecuteChanged()
-        XCTAssertEqual(state.notes, 1,
-                       "CMD-026: a change raised on the parameterized command notifies the bound command once")
+        XCTAssertEqual(
+            state.notes, 1,
+            "CMD-026: a change raised on the parameterized command notifies the bound command once")
 
         bound.dispose()
         XCTAssertFalse(bound.canExecute(), "CMD-026: a disposed bound command is inert")
         remove.execute("delta")
-        XCTAssertEqual(state.received, ["beta", "gamma", "delta"],
-                       "CMD-026: disposing the bound command leaves the parameterized command running")
+        XCTAssertEqual(
+            state.received, ["beta", "gamma", "delta"],
+            "CMD-026: disposing the bound command leaves the parameterized command running")
         sink.cancel()
     }
 }

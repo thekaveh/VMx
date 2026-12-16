@@ -13,17 +13,8 @@
 import Combine
 import Foundation
 import XCTest
-@testable import VMx
 
-private final class SharedValue<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var storage: T
-    init(_ value: T) { storage = value }
-    var value: T {
-        get { lock.withLock { storage } }
-        set { lock.withLock { storage = newValue } }
-    }
-}
+@testable import VMx
 
 final class MembershipWaitStaleEdgeTests: XCTestCase {
     private var cancellables = Set<AnyCancellable>()
@@ -38,13 +29,13 @@ final class MembershipWaitStaleEdgeTests: XCTestCase {
     private func child(_ name: String) throws -> ComponentVM {
         try ComponentVM.builder()
             .name(name)
-            .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
             .build()
     }
 
     private func composite(_ name: String) -> CompositeVM<ComponentVM> {
         CompositeVM<ComponentVM>(
-            name: name, hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+            name: name, hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
     }
 
     /// The operations the tests need from a composite or a group.
@@ -58,8 +49,9 @@ final class MembershipWaitStaleEdgeTests: XCTestCase {
     private func container(_ name: String, group: Bool) -> Container {
         if group {
             let g = GroupVM<ComponentVM>(
-                name: name, hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
-            return Container(vm: g, add: g.addResult, dispose: g.dispose, changes: g.collectionChanged)
+                name: name, hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
+            return Container(
+                vm: g, add: g.addResult, dispose: g.dispose, changes: g.collectionChanged)
         }
         let c = composite(name)
         return Container(vm: c, add: c.addResult, dispose: c.dispose, changes: c.collectionChanged)
@@ -116,10 +108,11 @@ final class MembershipWaitStaleEdgeTests: XCTestCase {
 
         Thread.detachNewThread {
             threadB.value = ThreadWaitGraph.currentThread
-            _ = y.add(try! ComponentVM.builder()
-                .name("e")
-                .services(hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
-                .build())
+            _ = y.add(
+                try! ComponentVM.builder()
+                    .name("e")
+                    .services(hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
+                    .build())
             x.dispose()
             bDone.signal()
         }
@@ -131,16 +124,25 @@ final class MembershipWaitStaleEdgeTests: XCTestCase {
             aDone.signal()
         }
 
-        XCTAssertEqual(aDone.wait(timeout: .now() + hangGuard), .success, "thread A hung", file: file, line: line)
-        XCTAssertEqual(bDone.wait(timeout: .now() + hangGuard), .success, "thread B hung", file: file, line: line)
-        XCTAssertFalse(holdA.value, "thread A was held between its wake and its endWait", file: file, line: line)
-        XCTAssertEqual(heldUntilBDecided.value, .success, "B's wait on X was decided while A was held",
-                       file: file, line: line)
-        XCTAssertEqual(bAccepted.value, true, "B waited for A's transaction instead of seeing a stale cycle",
-                       file: file, line: line)
+        XCTAssertEqual(
+            aDone.wait(timeout: .now() + hangGuard), .success, "thread A hung", file: file,
+            line: line)
+        XCTAssertEqual(
+            bDone.wait(timeout: .now() + hangGuard), .success, "thread B hung", file: file,
+            line: line)
+        XCTAssertFalse(
+            holdA.value, "thread A was held between its wake and its endWait", file: file,
+            line: line)
+        XCTAssertEqual(
+            heldUntilBDecided.value, .success, "B's wait on X was decided while A was held",
+            file: file, line: line)
+        XCTAssertEqual(
+            bAccepted.value, true, "B waited for A's transaction instead of seeing a stale cycle",
+            file: file, line: line)
         XCTAssertEqual(y.vm.status, .disposed, file: file, line: line)
         XCTAssertEqual(x.vm.status, .disposed, file: file, line: line)
-        XCTAssertEqual(c.status, .disposed, "B's disposal waited for A's add", file: file, line: line)
+        XCTAssertEqual(
+            c.status, .disposed, "B's disposal waited for A's add", file: file, line: line)
     }
 
     func testCompositeDisposalAfterAReleasedTransactionWaitsAndSucceeds() throws {

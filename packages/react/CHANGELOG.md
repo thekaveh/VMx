@@ -28,7 +28,25 @@ this package also contains the changes in the 0.1.2 section of
   the command sends on its `errors` channel while the component is mounted
   (#1394). The new `UseCommandOptions` type describes the option.
 
+- `useFormVm(form, store)` binds a `FormVM`: `model`, `snapshot`, `isDirty`,
+  `isValid`, `errors`, and the last command-path `approveError` (#1651).
+
+- `useObservableList` and `useVmCollection` take `{ schedule: "frame" }` and
+  re-render at most once per animation frame (#1662).
+
+- `useObservableState(source, changed, read, equality?)` binds a VMx object
+  without a hub (#1663).
+
+- `useVm`, `useObservableList` and `useObservableState` accept a `null` source
+  (#1663).
+
 ### Changed
+
+- `useObservableList` takes `ListSource<T>`, so the read-only key views of
+  `ObservableDictionary` bind without a cast (#1663).
+
+- `useObservableList` and `useVmCollection` copy the collection once per render
+  instead of once per event (#1662).
 
 - `useObservableList` subscribes once, to `ObservableList.collectionChanged`
   (ADR-0304, #1632), instead of its four granular streams. It re-renders on the

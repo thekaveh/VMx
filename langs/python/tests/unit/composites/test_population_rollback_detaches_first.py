@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 from reactivex.scheduler import ImmediateScheduler
 
+from tests.schedulers import QueueScheduler
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder
@@ -26,20 +27,6 @@ from vmx.services.message_hub import MessageHub
 S = ConstructionStatus
 
 
-class _Queue:
-    """Queues background work so the test decides when it runs."""
-
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        self.actions.append(action)
-
-    def run_all(self) -> None:
-        while self.actions:
-            self.actions.pop(0)(self, None)
-
-
 def _failing_hook() -> None:
     raise RuntimeError("population failed")
 
@@ -48,9 +35,9 @@ def _failing_hook() -> None:
 def test_population_rollback_destructs_a_child_that_settles_during_compensation(
     kind: str,
 ) -> None:
-    bg = _Queue()
+    bg = QueueScheduler()
     hub: MessageHub = MessageHub()
-    dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
+    dispatcher = RxDispatcher(ImmediateScheduler(), bg)
     child = ComponentVMBuilder().name("c").services(hub, dispatcher).background(True).build()
     blocker = (
         ComponentVMBuilder()

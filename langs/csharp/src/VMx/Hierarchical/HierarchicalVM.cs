@@ -160,6 +160,37 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
     /// </summary>
     public IReadOnlyList<TVM> Children => _children ??= MaterializeChildren();
 
+    /// <summary>
+    /// <see langword="true"/> when this node holds a child cache, which a first
+    /// <see cref="Children"/> read, an eager construct or a structural call installs and
+    /// <see cref="InvalidateChildren"/> drops (spec/18 §4.1, ADR-0337). Reading it calls no
+    /// children factory, constructs no node and publishes no message.
+    /// </summary>
+    public bool IsChildrenMaterialized => _children is not null;
+
+    /// <summary>
+    /// The node followed by its materialized descendants in pre-order: each child's subtree
+    /// comes after the node and before the next sibling (spec/18 §4.1, ADR-0337). The result is
+    /// a new list snapshot on each call, so a later structural change does not alter it. The
+    /// read calls no children factory, constructs no node and publishes no message, and a
+    /// disposed node answers it, with its disposed descendants included.
+    /// </summary>
+    public IReadOnlyList<TVM> MaterializedSubtree()
+    {
+        var subtree = new List<TVM>();
+        var stack = new Stack<TVM>();
+        stack.Push((TVM)this);
+        while (stack.Count > 0)
+        {
+            var node = stack.Pop();
+            subtree.Add(node);
+            if (node._children is null) continue;
+            for (var index = node._children.Count - 1; index >= 0; index--)
+                stack.Push(node._children[index]);
+        }
+        return subtree;
+    }
+
     // ── Path ─────────────────────────────────────────────────────────────────
 
     /// <summary>
@@ -355,236 +386,298 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         var incoming = items.ToList();
         var parked = root._parkedAttachItems.ToList();
         root._parkedAttachItems.Clear();
-        var added = new List<TVM>();
-        var duplicates = new List<TVM>();
-        var orphans = new List<TVM>();
-        var rejections = new List<BatchAttachRejection<TVM>>();
-        var existing = new Dictionary<TKey, TVM>();
+        var batch = new BatchAttach<TKey>(root, keyOf, parentKeyOf, onMissingParent, incoming, parked);
+        if (!batch.IndexExisting()) return batch.ToResult();
+        batch.Classify();
+        batch.ResolveParents();
+        batch.ClassifyUnresolved();
+        return batch.ToResult();
+    }
 
-        try
-        {
-            foreach (var node in root.MaterializedSubtree())
-            {
-                var key = keyOf(node);
-                if (key is null) throw new InvalidOperationException("keyOf returned null.");
-                if (!existing.TryGetValue(key, out _)) existing.Add(key, node);
-            }
-        }
-        catch (Exception exception)
-        {
-            root._parkedAttachItems.AddRange(parked);
-            rejections.AddRange(parked.Concat(incoming).Select(item => new BatchAttachRejection<TVM>(
-                item,
-                BatchAttachRejectionReason.SelectorFailed,
-                exception.Message)));
-            return new BatchAttachResult<TVM>(added, duplicates, orphans, rejections);
-        }
-
-        var candidates = new List<BatchCandidate<TKey>>();
-        var candidateKeys = new HashSet<TKey>();
-        // Each candidate's own key and item; its subtree claims stay in candidateKeys only.
-        var candidateItems = new Dictionary<TKey, TVM>();
+    // The state of one AttachMany call. AttachMany runs the four phases in order, one
+    // method each; the phases share these fields (spec/18 §6, ADR-0212, ADR-0281).
+    private sealed class BatchAttach<TKey> where TKey : notnull
+    {
+        private readonly TVM _root;
+        private readonly Func<TVM, TKey> _keyOf;
+        private readonly Func<TVM, BatchParentKey<TKey>> _parentKeyOf;
+        private readonly MissingParentPolicy _onMissingParent;
+        private readonly List<TVM> _incoming;
+        private readonly List<TVM> _parked;
+        private readonly List<TVM> _added = new();
+        private readonly List<TVM> _duplicates = new();
+        private readonly List<TVM> _orphans = new();
+        private readonly List<BatchAttachRejection<TVM>> _rejections = new();
+        private readonly Dictionary<TKey, TVM> _existing = new();
+        private readonly List<BatchCandidate<TKey>> _candidates = new();
+        private readonly HashSet<TKey> _candidateKeys = new();
+        // Each candidate's own key and item; its subtree claims stay in _candidateKeys only.
+        private readonly Dictionary<TKey, TVM> _candidateItems = new();
         // The descendant claims of accepted candidates, by key (ADR-0212).
-        var descendantClaims = new Dictionary<TKey, TVM>();
-        foreach (var entry in parked.Select(item => (Item: item, WasParked: true))
-                     .Concat(incoming.Select(item => (Item: item, WasParked: false))))
+        private readonly Dictionary<TKey, TVM> _descendantClaims = new();
+        private List<BatchCandidate<TKey>> _unresolved = new();
+
+        public BatchAttach(
+            TVM root,
+            Func<TVM, TKey> keyOf,
+            Func<TVM, BatchParentKey<TKey>> parentKeyOf,
+            MissingParentPolicy onMissingParent,
+            List<TVM> incoming,
+            List<TVM> parked)
         {
-            TKey key;
-            BatchParentKey<TKey> parentKey;
+            _root = root;
+            _keyOf = keyOf;
+            _parentKeyOf = parentKeyOf;
+            _onMissingParent = onMissingParent;
+            _incoming = incoming;
+            _parked = parked;
+        }
+
+        // Phase 1: index the keys of the existing tree. Returns false when a selector
+        // fails; the parked items go back to the root and every item is rejected.
+        public bool IndexExisting()
+        {
             try
             {
-                key = keyOf(entry.Item);
-                if (key is null) throw new InvalidOperationException("keyOf returned null.");
-                parentKey = parentKeyOf(entry.Item);
+                foreach (var node in _root.MaterializedSubtree())
+                {
+                    var key = KeyOf(node);
+                    if (!_existing.TryGetValue(key, out _)) _existing.Add(key, node);
+                }
+                return true;
             }
             catch (Exception exception)
             {
-                if (entry.WasParked) root._parkedAttachItems.Add(entry.Item);
-                rejections.Add(new BatchAttachRejection<TVM>(
-                    entry.Item,
+                _root._parkedAttachItems.AddRange(_parked);
+                _rejections.AddRange(_parked.Concat(_incoming).Select(item => new BatchAttachRejection<TVM>(
+                    item,
                     BatchAttachRejectionReason.SelectorFailed,
-                    exception.Message));
-                continue;
+                    exception.Message)));
+                return false;
             }
-
-            if (existing.ContainsKey(key))
-            {
-                duplicates.Add(entry.Item);
-                rejections.Add(new BatchAttachRejection<TVM>(
-                    entry.Item,
-                    BatchAttachRejectionReason.DuplicateExistingKey));
-                continue;
-            }
-            if (descendantClaims.TryGetValue(key, out var claimHolder)
-                && ReferenceEquals(claimHolder, entry.Item))
-            {
-                // The item is a descendant of an earlier candidate, so it is
-                // attached outside the indexed tree (spec/18 §6, ADR-0212).
-                rejections.Add(new BatchAttachRejection<TVM>(
-                    entry.Item,
-                    BatchAttachRejectionReason.AlreadyAttached));
-                continue;
-            }
-            // The same instance as the candidate that holds its key is reported once,
-            // by that candidate (ADR-0281), so it is skipped here with no report.
-            if (candidateItems.TryGetValue(key, out var keyHolder) && ReferenceEquals(keyHolder, entry.Item))
-                continue;
-            if (candidateKeys.Contains(key))
-            {
-                duplicates.Add(entry.Item);
-                rejections.Add(new BatchAttachRejection<TVM>(
-                    entry.Item,
-                    BatchAttachRejectionReason.DuplicateBatchKey));
-                continue;
-            }
-            if (entry.Item._hierarchicalParent is not null)
-            {
-                rejections.Add(new BatchAttachRejection<TVM>(
-                    entry.Item,
-                    BatchAttachRejectionReason.AlreadyAttached));
-                continue;
-            }
-
-            // The candidate also claims every key of its materialized subtree
-            // (spec/18 §6, ADR-0212); the first claim of a key stays
-            // authoritative.
-            var subtree = new List<KeyValuePair<TKey, TVM>>();
-            var claimed = new HashSet<TKey> { key };
-            BatchAttachRejectionReason? subtreeRejection = null;
-            string? subtreeDetail = null;
-            foreach (var descendant in entry.Item.MaterializedSubtree().Skip(1))
-            {
-                TKey descendantKey;
-                try
-                {
-                    descendantKey = keyOf(descendant);
-                    if (descendantKey is null) throw new InvalidOperationException("keyOf returned null.");
-                }
-                catch (Exception exception)
-                {
-                    subtreeRejection = BatchAttachRejectionReason.SelectorFailed;
-                    subtreeDetail = exception.Message;
-                    break;
-                }
-                if (existing.ContainsKey(descendantKey))
-                {
-                    subtreeRejection = BatchAttachRejectionReason.DuplicateExistingKey;
-                    break;
-                }
-                if (candidateKeys.Contains(descendantKey) || !claimed.Add(descendantKey))
-                {
-                    subtreeRejection = BatchAttachRejectionReason.DuplicateBatchKey;
-                    break;
-                }
-                subtree.Add(new KeyValuePair<TKey, TVM>(descendantKey, descendant));
-            }
-            if (subtreeRejection == BatchAttachRejectionReason.SelectorFailed)
-            {
-                if (entry.WasParked) root._parkedAttachItems.Add(entry.Item);
-                rejections.Add(new BatchAttachRejection<TVM>(
-                    entry.Item,
-                    BatchAttachRejectionReason.SelectorFailed,
-                    subtreeDetail));
-                continue;
-            }
-            if (subtreeRejection is { } duplicateReason)
-            {
-                duplicates.Add(entry.Item);
-                rejections.Add(new BatchAttachRejection<TVM>(entry.Item, duplicateReason));
-                continue;
-            }
-
-            candidateKeys.UnionWith(claimed);
-            candidateItems.Add(key, entry.Item);
-            foreach (var claim in subtree)
-                descendantClaims.Add(claim.Key, claim.Value);
-
-            candidates.Add(new BatchCandidate<TKey>(
-                entry.Item,
-                key,
-                parentKey,
-                entry.WasParked || onMissingParent == MissingParentPolicy.Park,
-                subtree));
         }
 
-        var unresolved = candidates;
-        while (unresolved.Count > 0)
+        // Phase 2: classify each parked item, then each incoming item, and claim the keys
+        // of an accepted candidate's materialized subtree (ADR-0212).
+        public void Classify()
         {
-            var next = new List<BatchCandidate<TKey>>();
-            var progressed = false;
-            foreach (var candidate in unresolved)
+            foreach (var entry in _parked.Select(item => (Item: item, WasParked: true))
+                         .Concat(_incoming.Select(item => (Item: item, WasParked: false))))
             {
-                TVM? parent;
-                if (candidate.ParentKey.IsRoot)
-                    parent = root;
-                else
-                    existing.TryGetValue(candidate.ParentKey.Key, out parent);
-                if (parent is null)
-                {
-                    next.Add(candidate);
-                    continue;
-                }
-
-                var parkedBefore = candidate.Item._parkedAttachItems.ToList();
+                TKey key;
+                BatchParentKey<TKey> parentKey;
                 try
                 {
-                    parent.AddChild(candidate.Item);
+                    key = KeyOf(entry.Item);
+                    parentKey = _parentKeyOf(entry.Item);
                 }
                 catch (Exception exception)
                 {
-                    RollbackBatchAttach(parent, candidate.Item);
-                    // A link that succeeded moved the candidate's parked items to the root;
-                    // the rolled-back attach returns them, in order (ADR-0281).
-                    if (parkedBefore.Count > 0 && candidate.Item._parkedAttachItems.Count == 0)
-                    {
-                        root._parkedAttachItems.RemoveAll(item => parkedBefore.Any(moved => ReferenceEquals(moved, item)));
-                        candidate.Item._parkedAttachItems.AddRange(parkedBefore);
-                    }
-                    rejections.Add(new BatchAttachRejection<TVM>(
-                        candidate.Item,
-                        BatchAttachRejectionReason.AttachmentFailed,
+                    if (entry.WasParked) _root._parkedAttachItems.Add(entry.Item);
+                    _rejections.Add(new BatchAttachRejection<TVM>(
+                        entry.Item,
+                        BatchAttachRejectionReason.SelectorFailed,
                         exception.Message));
                     continue;
                 }
 
-                existing.Add(candidate.Key, candidate.Item);
-                foreach (var claim in candidate.Subtree)
-                    existing.Add(claim.Key, claim.Value);
-                added.Add(candidate.Item);
-                progressed = true;
+                if (_existing.ContainsKey(key))
+                {
+                    _duplicates.Add(entry.Item);
+                    _rejections.Add(new BatchAttachRejection<TVM>(
+                        entry.Item,
+                        BatchAttachRejectionReason.DuplicateExistingKey));
+                    continue;
+                }
+                if (_descendantClaims.TryGetValue(key, out var claimHolder)
+                    && ReferenceEquals(claimHolder, entry.Item))
+                {
+                    // The item is a descendant of an earlier candidate, so it is
+                    // attached outside the indexed tree (spec/18 §6, ADR-0212).
+                    _rejections.Add(new BatchAttachRejection<TVM>(
+                        entry.Item,
+                        BatchAttachRejectionReason.AlreadyAttached));
+                    continue;
+                }
+                // The same instance as the candidate that holds its key is reported once,
+                // by that candidate (ADR-0281), so it is skipped here with no report.
+                if (_candidateItems.TryGetValue(key, out var keyHolder) && ReferenceEquals(keyHolder, entry.Item))
+                    continue;
+                if (_candidateKeys.Contains(key))
+                {
+                    _duplicates.Add(entry.Item);
+                    _rejections.Add(new BatchAttachRejection<TVM>(
+                        entry.Item,
+                        BatchAttachRejectionReason.DuplicateBatchKey));
+                    continue;
+                }
+                if (entry.Item._hierarchicalParent is not null)
+                {
+                    _rejections.Add(new BatchAttachRejection<TVM>(
+                        entry.Item,
+                        BatchAttachRejectionReason.AlreadyAttached));
+                    continue;
+                }
+
+                // The candidate also claims every key of its materialized subtree
+                // (spec/18 §6, ADR-0212); the first claim of a key stays
+                // authoritative.
+                var subtree = new List<KeyValuePair<TKey, TVM>>();
+                var claimed = new HashSet<TKey> { key };
+                BatchAttachRejectionReason? subtreeRejection = null;
+                string? subtreeDetail = null;
+                foreach (var descendant in entry.Item.MaterializedSubtree().Skip(1))
+                {
+                    TKey descendantKey;
+                    try
+                    {
+                        descendantKey = KeyOf(descendant);
+                    }
+                    catch (Exception exception)
+                    {
+                        subtreeRejection = BatchAttachRejectionReason.SelectorFailed;
+                        subtreeDetail = exception.Message;
+                        break;
+                    }
+                    if (_existing.ContainsKey(descendantKey))
+                    {
+                        subtreeRejection = BatchAttachRejectionReason.DuplicateExistingKey;
+                        break;
+                    }
+                    if (_candidateKeys.Contains(descendantKey) || !claimed.Add(descendantKey))
+                    {
+                        subtreeRejection = BatchAttachRejectionReason.DuplicateBatchKey;
+                        break;
+                    }
+                    subtree.Add(new KeyValuePair<TKey, TVM>(descendantKey, descendant));
+                }
+                if (subtreeRejection == BatchAttachRejectionReason.SelectorFailed)
+                {
+                    if (entry.WasParked) _root._parkedAttachItems.Add(entry.Item);
+                    _rejections.Add(new BatchAttachRejection<TVM>(
+                        entry.Item,
+                        BatchAttachRejectionReason.SelectorFailed,
+                        subtreeDetail));
+                    continue;
+                }
+                if (subtreeRejection is { } duplicateReason)
+                {
+                    _duplicates.Add(entry.Item);
+                    _rejections.Add(new BatchAttachRejection<TVM>(entry.Item, duplicateReason));
+                    continue;
+                }
+
+                _candidateKeys.UnionWith(claimed);
+                _candidateItems.Add(key, entry.Item);
+                foreach (var claim in subtree)
+                    _descendantClaims.Add(claim.Key, claim.Value);
+
+                _candidates.Add(new BatchCandidate<TKey>(
+                    entry.Item,
+                    key,
+                    parentKey,
+                    entry.WasParked || _onMissingParent == MissingParentPolicy.Park,
+                    subtree));
             }
-            unresolved = next;
-            if (!progressed) break;
         }
 
-        // An item this batch attached is in the tree now, so an earlier move of its parked
-        // copy onto the root's list is stale and is dropped (ADR-0281).
-        root._parkedAttachItems.RemoveAll(item => added.Any(attached => ReferenceEquals(attached, item)));
-
-        // A subtree key maps to the candidate that claims it, so a parent key
-        // that names the candidate's own descendant is a cycle (ADR-0212).
-        var unresolvedByKey = new Dictionary<TKey, BatchCandidate<TKey>>();
-        foreach (var candidate in unresolved)
+        // Phase 3: resolve parents in rounds, attaching each candidate whose parent is in the
+        // tree, until no candidate makes progress. Then drop the parked copies of items this
+        // batch attached (ADR-0281).
+        public void ResolveParents()
         {
-            unresolvedByKey.Add(candidate.Key, candidate);
-            foreach (var claim in candidate.Subtree)
-                unresolvedByKey.Add(claim.Key, candidate);
-        }
-        foreach (var candidate in unresolved)
-        {
-            var isCycle = BatchParentChainCycles(candidate, unresolvedByKey);
-            var reason = isCycle
-                ? BatchAttachRejectionReason.Cycle
-                : BatchAttachRejectionReason.MissingParent;
-            rejections.Add(new BatchAttachRejection<TVM>(candidate.Item, reason));
-            if (!isCycle)
+            _unresolved = _candidates;
+            while (_unresolved.Count > 0)
             {
-                orphans.Add(candidate.Item);
-                if (candidate.RetainIfMissing) root._parkedAttachItems.Add(candidate.Item);
+                var next = new List<BatchCandidate<TKey>>();
+                var progressed = false;
+                foreach (var candidate in _unresolved)
+                {
+                    TVM? parent;
+                    if (candidate.ParentKey.IsRoot)
+                        parent = _root;
+                    else
+                        _existing.TryGetValue(candidate.ParentKey.Key, out parent);
+                    if (parent is null)
+                    {
+                        next.Add(candidate);
+                        continue;
+                    }
+
+                    var parkedBefore = candidate.Item._parkedAttachItems.ToList();
+                    try
+                    {
+                        parent.AddChild(candidate.Item);
+                    }
+                    catch (Exception exception)
+                    {
+                        RollbackBatchAttach(parent, candidate.Item);
+                        // A link that succeeded moved the candidate's parked items to the root;
+                        // the rolled-back attach returns them, in order (ADR-0281).
+                        if (parkedBefore.Count > 0 && candidate.Item._parkedAttachItems.Count == 0)
+                        {
+                            _root._parkedAttachItems.RemoveAll(item => parkedBefore.Any(moved => ReferenceEquals(moved, item)));
+                            candidate.Item._parkedAttachItems.AddRange(parkedBefore);
+                        }
+                        _rejections.Add(new BatchAttachRejection<TVM>(
+                            candidate.Item,
+                            BatchAttachRejectionReason.AttachmentFailed,
+                            exception.Message));
+                        continue;
+                    }
+
+                    _existing.Add(candidate.Key, candidate.Item);
+                    foreach (var claim in candidate.Subtree)
+                        _existing.Add(claim.Key, claim.Value);
+                    _added.Add(candidate.Item);
+                    progressed = true;
+                }
+                _unresolved = next;
+                if (!progressed) break;
+            }
+
+            // An item this batch attached is in the tree now, so an earlier move of its parked
+            // copy onto the root's list is stale and is dropped (ADR-0281).
+            _root._parkedAttachItems.RemoveAll(item => _added.Any(attached => ReferenceEquals(attached, item)));
+        }
+
+        // Phase 4: classify each unresolved candidate as a cycle, an orphan or a missing parent.
+        public void ClassifyUnresolved()
+        {
+            // A subtree key maps to the candidate that claims it, so a parent key
+            // that names the candidate's own descendant is a cycle (ADR-0212).
+            var unresolvedByKey = new Dictionary<TKey, BatchCandidate<TKey>>();
+            foreach (var candidate in _unresolved)
+            {
+                unresolvedByKey.Add(candidate.Key, candidate);
+                foreach (var claim in candidate.Subtree)
+                    unresolvedByKey.Add(claim.Key, candidate);
+            }
+            foreach (var candidate in _unresolved)
+            {
+                var isCycle = BatchParentChainCycles(candidate, unresolvedByKey);
+                var reason = isCycle
+                    ? BatchAttachRejectionReason.Cycle
+                    : BatchAttachRejectionReason.MissingParent;
+                _rejections.Add(new BatchAttachRejection<TVM>(candidate.Item, reason));
+                if (!isCycle)
+                {
+                    _orphans.Add(candidate.Item);
+                    if (candidate.RetainIfMissing) _root._parkedAttachItems.Add(candidate.Item);
+                }
             }
         }
 
-        return new BatchAttachResult<TVM>(added, duplicates, orphans, rejections);
+        public BatchAttachResult<TVM> ToResult() =>
+            new BatchAttachResult<TVM>(_added, _duplicates, _orphans, _rejections);
+
+        // The one null-key check: a selector that returns null fails the item it is called for.
+        private TKey KeyOf(TVM node)
+        {
+            var key = _keyOf(node);
+            if (key is null) throw new InvalidOperationException("keyOf returned null.");
+            return key;
+        }
     }
 
     /// <summary>
@@ -761,20 +854,6 @@ public abstract class HierarchicalVM<TModel, TVM> : ComponentVMBase, IEnumerable
         for (TVM? node = _hierarchicalParent; node is not null; node = node._hierarchicalParent)
             if (ReferenceEquals(node, candidate)) return true;
         return false;
-    }
-
-    private IEnumerable<TVM> MaterializedSubtree()
-    {
-        var stack = new Stack<TVM>();
-        stack.Push((TVM)this);
-        while (stack.Count > 0)
-        {
-            var node = stack.Pop();
-            yield return node;
-            if (node._children is null) continue;
-            for (var index = node._children.Count - 1; index >= 0; index--)
-                stack.Push(node._children[index]);
-        }
     }
 
     private static bool BatchParentChainCycles<TKey>(

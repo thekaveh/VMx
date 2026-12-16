@@ -1,3 +1,4 @@
+import Combine
 //
 // NoteVM — leaf view-model for a single note.
 //
@@ -12,7 +13,6 @@
 // `_notifyPropertyChanged` are `public` on the base class.
 //
 import Foundation
-import Combine
 import VMx
 
 /// Leaf view-model for a single note.
@@ -23,8 +23,9 @@ import VMx
 /// `confirmDelete` delegate is wired, `deleteCommand` is wrapped in a
 /// `ConfirmationDecoratorCommand`.
 public final class NoteVM: ComponentVMBase,
-                            Selectable, Deselectable,
-                            Closable, Deletable, Savable {
+    Selectable, Deselectable,
+    Closable, Deletable, Savable
+{
     // `Deletable` and `Savable` have `associatedtype Item`; Swift resolves
     // `Item = NoteVM` from the method signatures below.
     //
@@ -136,10 +137,11 @@ public final class NoteVM: ComponentVMBase,
         guard let deletedTitle else { return }
         try await _onDelete?(item)
         if let notificationHub = _notificationHub {
-            notificationHub.postWithoutWaiting(VMx.Notification(
-                type: .notification,
-                message: "Note deleted: \u{201C}\(deletedTitle)\u{201D}"
-            ))
+            notificationHub.postWithoutWaiting(
+                VMx.Notification(
+                    type: .notification,
+                    message: "Note deleted: \u{201C}\(deletedTitle)\u{201D}"
+                ))
         }
     }
 

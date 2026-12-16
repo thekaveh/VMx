@@ -53,6 +53,8 @@ HierarchicalVM<TModel, TVM>:
 
     InvalidateChildren() -> void       # drop this node's materialized child cache
     InvalidateSubtree() -> void        # drop this node + materialized descendants
+    IsChildrenMaterialized : bool      # true when this node holds a child cache (§4.1)
+    MaterializedSubtree() -> IReadOnlyList<TVM>  # this node, then materialized descendants (§4.1)
     AttachMany(items, selectors, policy) -> BatchAttachResult<TVM>
     ParkedAttachCount : int            # pending missing-parent nodes on root
 ```
@@ -175,6 +177,29 @@ each node separately, so the entire tree is materialized at construct time when
 every node is eager; a children factory usually passes the option on to the
 nodes it creates. Eager mode is required if the consumer wants depth-first
 construction to apply to the whole tree at startup.
+
+### 4.1 Reading the materialized tree
+
+A node is *materialized* when it holds a child cache. A factory hydration, an
+eager `construct()` or a structural call installs the cache, and
+`InvalidateChildren` drops it (§5). Two public reads report the materialized
+state without loading the tree: a check that reports whether the node holds a
+child cache, and `MaterializedSubtree()`, which lists the node and its
+materialized descendants. Each flavor spells them in its own idiom (ADR-0006,
+ADR-0337). The reads follow four rules:
+
+1. `IsChildrenMaterialized` is true if and only if the node holds a child cache:
+   false before the first read, after `InvalidateChildren`, and after a rejected
+   hydration (§4).
+1. `MaterializedSubtree()` returns the node first, then its materialized
+   descendants in the `walk` order of §9, as a new list on each call. A later
+   structural change does not change a list returned before.
+1. Neither read calls a children factory, constructs a node or publishes a
+   message. A change of `IsChildrenMaterialized` publishes nothing of its own:
+   hydration stays silent (§4), and invalidation publishes only the `Children`
+   change (§5).
+1. A disposed node answers both reads, and its disposed descendants are in the
+   list.
 
 ## 5. Child-cache invalidation
 
@@ -536,3 +561,4 @@ this chapter, and chapter 12 states the behavior of each ID.
 | `HIER-041`                                                             | §7.1 disposed nodes (ADR-0190)                             |
 | `HIER-045`                                                             | §3 eager construction uses the child walk (ADR-0258)       |
 | `HIER-046`                                                             | §10.3 subscriber failures (ADR-0191, ADR-0277)             |
+| `HIER-050`, `HIER-051`                                                 | §4.1 reading the materialized tree (ADR-0337)              |

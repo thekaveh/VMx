@@ -14,6 +14,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// Thread-safe event log shared by sinks, the hub, and callbacks.
@@ -62,7 +63,8 @@ private final class QueueLogHub<Model>: MessageHubProtocol {
     func send(_ message: any Message) {
         if message is FormRevertedMessage {
             log.append("reverted")
-        } else if let changed = message as? PropertyChangedMessage, changed.propertyName == "model" {
+        } else if let changed = message as? PropertyChangedMessage, changed.propertyName == "model"
+        {
             log.append("model=\(form.map { "\($0.model)" } ?? "?")")
         }
         subject.send(message)
@@ -170,7 +172,7 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
     }
 
     /// FORM-039 — a `setModel` from `resetOnApproved` replays after `onApproved`.
-    func testResetSetModelReplaysAfterOnApproved() async throws {
+    func testForm039ResetSetModelReplaysAfterOnApproved() async throws {
         let log = QueueEventLog()
         let hub = QueueLogHub<String>(log)
         weak var weakForm: FormVM<String>?
@@ -205,14 +207,15 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
         XCTAssertEqual(seen?.dirty, false)
         XCTAssertEqual(seen?.valid, true)
         // The replay publishes its own notifications after `onApproved`.
-        XCTAssertEqual(log.events(after: "approved"), ["errors=[\"value\"]", "canExecute", "model=x"])
+        XCTAssertEqual(
+            log.events(after: "approved"), ["errors=[\"value\"]", "canExecute", "model=x"])
         XCTAssertEqual(form.model, "x")
         XCTAssertEqual(form.errors, ["value": "rejected"])
         XCTAssertEqual(lastErrors, form.errors)
     }
 
     /// FORM-039 — a deny from a settlement `canExecuteChanged` observer replays after `onApproved`.
-    func testSettlementObserverDenyReplaysAfterOnApproved() async throws {
+    func testForm039SettlementObserverDenyReplaysAfterOnApproved() async throws {
         let log = QueueEventLog()
         let hub = QueueLogHub<String>(log)
         let armed = Once(armed: false)
@@ -251,7 +254,7 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
     }
 
     /// FORM-039 — calls from `resetOnApproved` replay in call order.
-    func testResetSetModelThenDenyReplayInCallOrder() async throws {
+    func testForm039ResetSetModelThenDenyReplayInCallOrder() async throws {
         let log = QueueEventLog()
         let hub = QueueLogHub<String>(log)
         weak var weakForm: FormVM<String>?
@@ -280,7 +283,7 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
     }
 
     /// FORM-040 — a queued update prepares at call time; equality never skips the enqueue.
-    func testQueuedUpdatePreparesAtCallTimeAndReplaysInOrder() async throws {
+    func testForm040QueuedUpdatePreparesAtCallTimeAndReplaysInOrder() async throws {
         let log = QueueEventLog()
         let hub = QueueLogHub<Int>(log)
         let armed = Once(armed: false)
@@ -291,10 +294,12 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
                 armed.arm()
             },
             hub: hub,
-            validators: ["value": { candidate in
-                log.append("validate=\(candidate)")
-                return nil
-            }]
+            validators: [
+                "value": { candidate in
+                    log.append("validate=\(candidate)")
+                    return nil
+                }
+            ]
         )
         hub.form = form
         form.setModel(2)
@@ -331,7 +336,7 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
     }
 
     /// FORM-040 — a nested update made during call-time preparation makes the outer call stale.
-    func testNestedUpdateDuringCallTimePreparationWinsOverTheOuterCall() async throws {
+    func testForm040NestedUpdateDuringCallTimePreparationWinsOverTheOuterCall() async throws {
         let log = QueueEventLog()
         let hub = QueueLogHub<Int>(log)
         let reenter = Once()
@@ -340,10 +345,12 @@ final class FormApprovalUpdateQueueTests: XCTestCase {
             initial: 1,
             persister: { _ in },
             hub: hub,
-            validators: ["value": { candidate in
-                if candidate == 7, reenter.claim() { weakForm?.setModel(8) }
-                return nil
-            }],
+            validators: [
+                "value": { candidate in
+                    if candidate == 7, reenter.claim() { weakForm?.setModel(8) }
+                    return nil
+                }
+            ],
             resetOnApproved: { _ in
                 weakForm?.setModel(7)
                 return 0

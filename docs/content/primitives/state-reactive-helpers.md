@@ -460,6 +460,8 @@ for the helper name in each flavor.
 is the matching `can*` check, and its `CanExecuteChanged` fires on every
 expansion change. The helper builds each command on its first read and owns
 it: disposing the helper disposes the commands, which are then inert.
+`SetExpanded(value)` sets the state from a Boolean and behaves as `Expand()`
+or `Collapse()`.
 
 The helper publishes nothing to a message hub. The owning VM publishes
 `isExpanded` with a one-line forwarder, and re-exports the commands it binds:
@@ -519,7 +521,7 @@ commands use as their trigger.
 | Helper                    | Key surface                                                            |
 | ------------------------- | ---------------------------------------------------------------------- |
 | `SearchableState<TItem>`  | search term, filtered view, force-search                               |
-| `ExpandableState`         | expanded flag, expand/collapse/toggle + commands                       |
+| `ExpandableState`         | expanded flag, expand/collapse/toggle/set + commands                   |
 | `DerivedProperty<TValue>` | value, value-changed, optional write-back                              |
 | `DiscriminatorVM<TKey>`   | active key, modal depth, clear/open/close helpers                      |
 | `FormVM<TM>`              | model, snapshot, dirty/valid state, approve/deny                       |

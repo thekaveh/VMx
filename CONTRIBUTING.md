@@ -72,7 +72,7 @@ Name a C# conformance test file `<PREFIX>_<NNN>…_Tests.cs` when it tests confo
 cd langs/python
 export UV_PYTHON=3.12
 uv python install "$UV_PYTHON"
-uv sync --locked --all-extras
+uv sync --locked --all-groups
 uv run python ../../tools/check-python-interpreter.py --venv .venv
 uv run python -m pytest
 uv run ruff check
@@ -82,9 +82,9 @@ uv run mypy --config-file mypy-tests.ini tests
 ```
 
 Each new git worktree has its own `langs/python/.venv`, so run
-`uv sync --locked --all-extras` once in every new worktree before the first
-test. `pytest` is only in the `test` extra, and the `tools/tests` parser pin
-`markdown-it-py` is only in the `tools` extra.
+`uv sync --locked --all-groups` once in every new worktree before the first
+test. `pytest` is only in the `test` dependency group, and the `tools/tests` parser pin
+`markdown-it-py` is only in the `tools` dependency group.
 
 Always run `uv run python -m pytest`, never a bare `pytest` command through `uv run`.
 Before the sync, a bare `pytest` command falls back to the next `pytest` on
@@ -123,13 +123,32 @@ while tests run.
 cd langs/swift
 swift build -c release
 swift test --parallel
+swift format lint --strict --recursive --parallel .
 ```
 
-Swift requires the toolchain of a current Xcode (CI uses Swift 6.0 and later;
-the manifest declares tools version 5.9) and a macOS / iOS / tvOS / watchOS
+Swift requires the toolchain of a current Xcode (CI builds pull requests with
+the default Xcode of `macos-15` (Swift 6.1.2); pushes also build with Xcode 16.0
+(Swift 6.0) and the default Xcode of `macos-26`, the newest generally available
+image; the manifest declares tools version 5.9) and a macOS / iOS / tvOS / watchOS
 host — the flavor depends on Combine, which
 is not available on Linux. See `langs/swift/README.md` §5 for the conformance
 summary and the Swift-specific divergences.
+
+Swift formatting follows the root `.swift-format` file. The `swift` workflow
+formats the root `Package.swift` and the Swift files under `langs/swift`,
+`examples/swift`, `starters/swift-package` and `benchmarks/swift` with the
+swift-format of Xcode 16.0 (Swift 6.0), then runs `swift format lint --strict`. It fails when a file
+changes or a rule reports. From the repository root, with Swift 6.0 or later:
+
+```bash
+swift format format --in-place --recursive --parallel Package.swift langs/swift examples/swift starters/swift-package benchmarks/swift
+swift format lint --strict --recursive --parallel Package.swift langs/swift examples/swift starters/swift-package benchmarks/swift
+```
+
+A newer swift-format can lay out some code differently. When the check fails
+on a pull request, download the patch it made and apply it:
+`gh run download <run-id> -n swift-format-patch`, then
+`git apply swift-format.patch`.
 
 Do not chain a member access onto a dictionary lookup, as in
 `dict[key]?.field`. Apple Swift 6.4 (swiftlang-6.4.0.34.1) at `-Onone` can
@@ -142,7 +161,7 @@ Bind the lookup first, with `if let value = dict[key] { ... }` or
 `swift` workflow runs `python3 tools/check-swift-subscript-chains.py` (#1462).
 It fails on any `]?.`, also one split over two lines, in the root
 `Package.swift` and in the Swift files under `langs/swift`, `examples/swift`
-and `starters/swift-package`.
+and `starters/swift-package`. The `swift` workflow also runs `python3 tools/check-swift-forwarding-overrides.py` (#1933).
 
 ### 2.5 Rust
 
@@ -198,7 +217,7 @@ Before the first command:
 
 - Export `UV_PYTHON=3.12`, as §2.2 does. The interpreter wrapper compares the interpreter's
   version with `UV_PYTHON`, and it fails when the variable is unset.
-- Sync the Python environment once: `uv --project langs/python sync --locked --all-extras`.
+- Sync the Python environment once: `uv --project langs/python sync --locked --all-groups`.
 - Use a clone with all tags. `tools/check-version-consistency.py` reads `git tag --list`,
   and in a shallow clone every released version reads as MISSING. Run `git fetch --tags`
   first if the clone is shallow.
@@ -217,13 +236,15 @@ uv --project langs/python run python tools/check-python-interpreter.py --venv la
 # Ruff lint and format check of the Python starter, which is its own project.
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff check --config langs/python/pyproject.toml --config "lint.isort.known-first-party = ['notes_app']" --config "lint.isort.known-third-party = ['vmx']" starters/python-console/
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff format --check --config langs/python/pyproject.toml starters/python-console/
+# Mypy type check of tools/ and scripts/docs, configured by tools/mypy.ini.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m mypy --config-file tools/mypy.ini tools scripts/docs
 # The tools' own tests. The generated-site tests in tools/tests/test_docs_code_tabs.py
 # skip until the docs site is built: python -m scripts.docs.build_docs --site
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m pytest tools/tests/ -v
 # Uv and docs locks against their regeneration commands.
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-dependency-locks.py
 # spec/VERSION, the flavor manifests and compatibility-matrix.md are consistent, and each matrix version has a git tag.
-uv --project langs/python run --locked --extra tools python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-version-consistency.py
+uv --project langs/python run --locked --no-default-groups --group tools python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-version-consistency.py
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-fixture-contracts.py
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-workflow-pins.py
 # Every tracked fixture copy and schema copy listed in §3.4.
@@ -253,7 +274,7 @@ before pushing:
 ```bash
 # Executed conformance evidence for one flavor, from its runner's own report.
 # Each flavor workflow runs this after its tests; for example, Python:
-(cd langs/python && uv sync --locked --all-extras && \
+(cd langs/python && uv sync --locked --all-groups && \
     uv run python -m pytest --junitxml=conformance-results.xml \
     -o junit_family=xunit1)
 python3 tools/check-conformance-execution.py --flavor python \
@@ -375,10 +396,13 @@ Behavior changes start in `spec/`. The rules are:
   A numbered ADR file (`NNNN-kebab-title.md`) is required; other files under
   `spec/ADRs/` do not count.
 - Files exempt from the ADR requirement: `spec/README.md`, `spec/HISTORY.md`,
-  `spec/VERSION`, `spec/ADRs/**`, `spec/fixtures/**`, `spec/12-conformance.md` (adding catalog
+  `spec/VERSION`, `spec/ADRs/**`,
+  `spec/fixtures/**` except `spec/fixtures/lifecycle-transitions.json`,
+  `spec/12-conformance.md` (adding catalog
   IDs is governed by the conformance-stub rule below, not by ADRs), and
   `spec/proposals/**` (historical planning artifacts; landed proposals are
-  already covered by the ADR they introduced).
+  already covered by the ADR they introduced). The lifecycle table is normative
+  runtime data, so a change to it needs an ADR or the `no-adr-needed` label.
 - A new conformance test ID in `spec/12-conformance.md` requires a matching test stub
   in **every** active language flavor in the same PR. The `Enforce conformance coverage`
   step of the `conformance` CI workflow enforces this by running
@@ -684,7 +708,7 @@ tag that implements it, and before `spec/VERSION` moves past it. The earlier
    `uv --project langs/python run python -m pytest tools/tests/test_adr_release_records.py`
    passes, and `tools/tests/adr_release_records_allowlist.json` has no key that
    starts with `"B X.Y.Z `.
-3. `uv --project langs/python run --locked --extra tools python tools/check-version-consistency.py`
+3. `uv --project langs/python run --locked --no-default-groups --group tools python tools/check-version-consistency.py`
    exits 0.
 
 Then create and push the tag as **Tags** in §4.3 describes:
@@ -750,6 +774,11 @@ poster. `README.md` and `docs/content/index.md` each keep a copy, and
 `make docs-check` fails when a copy differs from `docs/opener.yaml`. To change
 the opener, edit `docs/opener.yaml` and both copies in the same PR.
 
+The cross-language naming tables are generated from `docs/naming.yaml`. Edit that
+file and run `python -m scripts.docs.naming --write`; `make docs-check` fails when a
+table differs from it or when a symbol named in a cell is missing from that
+flavor's public API.
+
 Run these checks before you open a documentation PR. Use a Python with
 `docs/requirements.txt` installed:
 
@@ -763,7 +792,10 @@ The `docs` workflow runs `make docs-check` on every PR, and on each push to
 `develop` and `main` that changes documentation paths. It deploys the site only
 from `main`. The `wiki` workflow publishes the wiki only from pushes to `main`.
 A manual run of `wiki` (`workflow_dispatch`) publishes only when it runs on
-`main`; on any other branch it builds the wiki and skips the publish.
+`main`; on any other branch it builds the wiki and skips the publish. The
+scheduled `docs-drift` workflow compares the served `revision.txt` and the
+published wiki with the commit of the last publishing run on `main`, and fails
+on a difference.
 
 Do not edit the wiki directly. Each wiki sync deletes every wiki page and
 writes the generated pages again, so a direct edit is lost at the next

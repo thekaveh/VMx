@@ -1056,7 +1056,7 @@ function fieldRecord<V>(source?: Readonly<Record<string, V>>): Record<string, V>
 }
 
 function ownValue<V>(record: Readonly<Record<string, V>>, key: string): V | undefined {
-  return Object.prototype.hasOwnProperty.call(record, key) ? record[key] : undefined;
+  return Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
 // ---------------------------------------------------------------------------

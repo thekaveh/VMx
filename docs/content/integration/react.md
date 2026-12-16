@@ -24,6 +24,7 @@ default or an explicit equality function such as `shallowEqual`.
 | `useParameterizedCommand`               | `canExecuteChanged` for the parameter, an `execute` that changes when the parameter changes, and an optional `errors` hook (needs 0.1.3) |
 | `useVmChildren`                         | `HierarchicalVM` children snapshot, refreshed on add, remove, and reparent (needs 0.1.3)                                                 |
 | `useObservableList` / `useVmCollection` | identity-preserving collection snapshots                                                                                                 |
+| `useObservableState`                    | change stream of a hub-less VMx object, with its read value (needs 0.1.3)                                                                |
 | `useDerivedProperty`                    | first and later derived values; unseeded state                                                                                           |
 | `useAsyncResource`                      | discriminated async-resource state                                                                                                       |
 
@@ -160,8 +161,10 @@ function Total() {
 A source that emits `undefined` as its value renders the same as an unseeded
 property.
 
-Never call a hook conditionally or pass `null`. Mount a child which owns one
-unconditional binding when a VM is optional:
+Do not call a hook conditionally. A hook may take `null`: `useVm` and
+`useObservableState` then return `null` without calling a selector or
+subscribing, and `useObservableList` returns an empty array. When a VM is
+optional, mount a child which owns one unconditional binding:
 
 <!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-optional-vm -->
 
@@ -175,11 +178,30 @@ function BoundEditor({ vm }: { vm: EditorVM }) {
 }
 ```
 
-`FormVM` has no public hub, so `useVm` cannot bind it directly, and an approve
-publishes nothing on the hub (spec/20 §8). Wrap the form in an application VM
-that republishes its state, as the Notes showcase `NoteFormVM` does, or
-subscribe in an effect to `onApproved`, `approveErrors` (approve failures),
-and `errorsChanged` (validation errors).
+`useFormVm(form, store)` binds a `FormVM`. The store must wrap the hub the form
+was built with; the hook adds the approve and validation signals, which the hub
+does not carry (spec/20 §8). `approveError` holds the last failure of
+`approveCommand`.
+
+<!-- checked-snippet: examples/typescript/react/notes-showcase/tests/recipes/reactRecipe.test.tsx#react-form -->
+
+```tsx
+function NoteForm({ form }: { form: FormVM<Titled> }) {
+  const state = useFormVm(form, store);
+  const save = useCommand(form.approveCommand);
+  return (
+    <div>
+      <input
+        value={state.model.title}
+        onChange={(event) => form.setModel({ title: event.target.value })}
+      />
+      {state.isDirty ? <span>unsaved</span> : null}
+      {state.approveError === undefined ? null : <p role="alert">Save failed</p>}
+      <button disabled={!save.canExecute} onClick={save.execute}>Save</button>
+    </div>
+  );
+}
+```
 
 ## 9.8.5. StrictMode, SSR, Hydration, And Virtualization
 
@@ -192,6 +214,12 @@ rendering.
 Virtualized lists should bind once with `useVmCollection` or
 `useObservableList`, use stable model keys, and pass item identities into rows.
 Rows that display mutable VM state may call `useVm` locally.
+
+A list that changes once per message or tick can pass `{ schedule: "frame" }` to
+`useObservableList` or `useVmCollection`. The hook then renders at most once per
+animation frame and reads the current list, so no item is lost. Without
+`requestAnimationFrame` (server rendering, some tests) it renders after each
+change.
 
 ## 9.8.6. Flagship And Release Policy
 

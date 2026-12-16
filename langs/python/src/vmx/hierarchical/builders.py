@@ -4,6 +4,10 @@ Each setter returns a NEW builder instance via ``dataclasses.replace`` (BLD-001)
 ``build()`` validates required fields and raises ``BuilderValidationError`` on failure
 (BLD-002). Per ADR-0035 §2 H1 / H2.
 
+The ``name``, ``hint`` and ``services`` setters and their state come from
+:class:`vmx.builders._serviced._ServicedBuilder`. ``services`` is overridden here
+only to keep its hub parameter typed ``MessageHubProto[Any]``.
+
 In Python, ``HierarchicalVM[TModel, TVM]`` is concrete-enough to instantiate
 directly (unlike the C# variant), so the builder constructs a plain
 ``HierarchicalVM`` by default. Consumers with a concrete subclass set a
@@ -20,6 +24,7 @@ from collections.abc import Callable, Iterable
 from typing import Any, Generic, TypeVar
 
 from vmx.builders import _validation
+from vmx.builders._serviced import _ServicedBuilder
 from vmx.builders.exceptions import BuilderValidationError
 from vmx.services.dispatcher import Dispatcher
 from vmx.services.message_hub import MessageHub, MessageHubProto
@@ -31,15 +36,15 @@ _MODEL_SENTINEL = object()  # marker for "model not set"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
-class HierarchicalVMBuilder(Generic[TModel, TVM]):
+class HierarchicalVMBuilder(_ServicedBuilder, Generic[TModel, TVM]):
     """Immutable fluent builder for :class:`HierarchicalVM`.
 
     Required fields: ``model(TModel)``, ``children_factory(callable)``,
     ``services(hub, dispatcher)``.
 
-    Optional: ``name``, ``hint``, ``eager_children``,
-    ``vm_factory`` (override the concrete VM class), plus the ``with_default_services``
-    Wither (default-services opt-in) per ADR-0035 §2 H2.
+    Optional: ``name`` (default: the concrete class name), ``hint``,
+    ``eager_children``, ``vm_factory`` (override the concrete VM class), plus the
+    ``with_default_services`` Wither (default-services opt-in) per ADR-0035 §2 H2.
 
     Usage::
 
@@ -64,14 +69,9 @@ class HierarchicalVMBuilder(Generic[TModel, TVM]):
         )
     """
 
-    __orig_class__: object = dataclasses.field(init=False, repr=False, compare=False)
     _model: object = dataclasses.field(default=_MODEL_SENTINEL)
     _model_set: bool = dataclasses.field(default=False)
     _children_factory: Callable[[Any], Iterable[Any]] | None = dataclasses.field(default=None)
-    _hub: MessageHubProto[Any] | None = dataclasses.field(default=None)
-    _dispatcher: Dispatcher | None = dataclasses.field(default=None)
-    _name: str | None = dataclasses.field(default=None)
-    _hint: str = dataclasses.field(default="")
     _eager_children: bool = dataclasses.field(default=False)
     _vm_factory: Callable[..., Any] | None = dataclasses.field(default=None)
 
@@ -92,14 +92,6 @@ class HierarchicalVMBuilder(Generic[TModel, TVM]):
     ) -> HierarchicalVMBuilder[TModel, TVM]:
         """Set the required hub + dispatcher."""
         return dataclasses.replace(self, _hub=hub, _dispatcher=dispatcher)
-
-    def name(self, value: str) -> HierarchicalVMBuilder[TModel, TVM]:
-        """Set the optional ``name`` (default: concrete class name)."""
-        return dataclasses.replace(self, _name=value)
-
-    def hint(self, value: str) -> HierarchicalVMBuilder[TModel, TVM]:
-        """Set the optional ``hint`` (default: empty string)."""
-        return dataclasses.replace(self, _hint=value)
 
     def eager_children(self, value: bool) -> HierarchicalVMBuilder[TModel, TVM]:
         """When ``True``, the built node constructs its children at construct() time.

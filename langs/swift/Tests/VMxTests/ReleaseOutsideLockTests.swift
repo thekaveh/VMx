@@ -1,3 +1,4 @@
+import Combine
 //
 // ReleaseOutsideLockTests.swift — a user object released by a VMx primitive
 // must be released after the primitive's non-recursive critical section, so a
@@ -10,7 +11,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class ReleaseOutsideLockTests: XCTestCase {
@@ -114,7 +115,9 @@ final class ReleaseOutsideLockTests: XCTestCase {
     func testTokenRefreshReleasesReplacedTokenOutsideStateQueue() {
         runOffMain("refresh token") {
             let owner = WeakBox<TokenPagedComposition<Int, ReadingToken>>()
-            let comp = TokenPagedComposition<Int, ReadingToken>(fetchNext: { _ in ([1], ReadingToken(owner)) })
+            let comp = TokenPagedComposition<Int, ReadingToken>(fetchNext: { _ in
+                ([1], ReadingToken(owner))
+            })
             owner.value = comp
             try Self.await { try await comp.refreshCommand.executeAsync() }
             try Self.await { try await comp.refreshCommand.executeAsync() }

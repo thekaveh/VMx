@@ -4,6 +4,7 @@
 // See spec/04-commands.md §8.2 and ADR-0012.
 //
 import XCTest
+
 @testable import VMx
 
 final class DecoratorCommandTests: XCTestCase {
@@ -14,7 +15,8 @@ final class DecoratorCommandTests: XCTestCase {
     /// across @escaping closures captured by the builder's task/predicate.
     private final class Recorder { var entries: [String] = [] }
 
-    private func makeCommand(label: String, into recorder: Recorder, enabled: Bool) -> RelayCommand {
+    private func makeCommand(label: String, into recorder: Recorder, enabled: Bool) -> RelayCommand
+    {
         RelayCommand.builder()
             .task { recorder.entries.append(label) }
             .predicate { enabled }
@@ -52,12 +54,13 @@ final class DecoratorCommandTests: XCTestCase {
         let inner = makeCommand(label: "inner", into: rec, enabled: true)
         let dec = DecoratorCommand(
             inner,
-            preExecute:  { rec.entries.append("pre") },
+            preExecute: { rec.entries.append("pre") },
             postExecute: { rec.entries.append("post") }
         )
         dec.execute()
-        XCTAssertEqual(rec.entries, ["pre", "inner", "post"],
-                       "execute() must invoke pre → inner → post in order")
+        XCTAssertEqual(
+            rec.entries, ["pre", "inner", "post"],
+            "execute() must invoke pre → inner → post in order")
     }
 
     /// CMDD-006 — execute() is a complete no-op (pre/inner/post all skipped)
@@ -67,12 +70,13 @@ final class DecoratorCommandTests: XCTestCase {
         let inner = makeCommand(label: "inner", into: rec, enabled: true)
         let dec = DecoratorCommand(
             inner,
-            preExecute:  { rec.entries.append("pre") },
+            preExecute: { rec.entries.append("pre") },
             postExecute: { rec.entries.append("post") },
             extraPredicate: { false }
         )
         dec.execute()
-        XCTAssertTrue(rec.entries.isEmpty,
-                      "execute() must be a no-op when canExecute() is false")
+        XCTAssertTrue(
+            rec.entries.isEmpty,
+            "execute() must be a no-op when canExecute() is false")
     }
 }

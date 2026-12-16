@@ -14,7 +14,7 @@ from urllib.parse import unquote, urlparse, urlsplit
 import yaml
 from markdown_it import MarkdownIt
 
-from scripts.docs import build_docs
+from scripts.docs import build_docs, naming
 from scripts.docs.links import (
     find_html_link_attributes,
     find_links,
@@ -231,7 +231,9 @@ def check_project_opening(repo_root: Path) -> list[Finding]:
                     f"{relative}: project opening differs from canonical summary",
                 )
             )
-        expected_source = os.path.relpath(opener.poster_source, start=relative.parent or Path("."))
+        expected_source = os.path.relpath(
+            str(opener.poster_source), start=str(relative.parent or Path("."))
+        )
         if not _has_canonical_poster(markdown, expected_source, opener.poster_alt):
             findings.append(
                 Finding(
@@ -1084,6 +1086,7 @@ def check(repo_root: Path) -> list[Finding]:
     findings.extend(check_table_code_pipes(repo_root))
     findings.extend(check_placeholders(repo_root))
     findings.extend(check_checked_snippets(repo_root))
+    findings.extend(Finding("error", problem) for problem in naming.check(repo_root))
     return findings
 
 

@@ -47,7 +47,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Sync Python dependencies (for pytest)
-        run: uv --project langs/python sync --locked --all-extras
+        run: uv --project langs/python sync --locked --all-groups
       - name: Assert tools Python identity
         id: interpreter
         run: uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv --capture-output
@@ -81,6 +81,9 @@ jobs:
           uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff check --config langs/python/pyproject.toml --config "lint.isort.known-first-party = ['notes_app']" --config "lint.isort.known-third-party = ['vmx']" starters/python-console/
           uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff format --check --config langs/python/pyproject.toml starters/python-console/
 
+      - name: Mypy tools/ and scripts/docs/
+        # Not strict: tools/mypy.ini checks the repository scripts (#2577).
+        run: uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m mypy --config-file tools/mypy.ini tools scripts/docs
       - name: Run tool's own unit tests
         # The two generated-site tests in test_docs_code_tabs.py need the docs
         # site, which this job does not build. The docs job runs them after
@@ -101,7 +104,7 @@ jobs:
         # are mutually consistent, and that every matrix-row version has a matching
         # git tag (pre-v2.0 rows are informational-only; the tool exits 0).
         run: >-
-          uv --project langs/python run --locked --extra tools
+          uv --project langs/python run --locked --no-default-groups --group tools
           python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-version-consistency.py
 
       - name: Validate canonical fixture contracts

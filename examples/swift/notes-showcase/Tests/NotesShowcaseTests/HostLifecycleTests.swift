@@ -11,6 +11,7 @@ import AppKit
 import SwiftUI
 import VMx
 import XCTest
+
 @testable import NotesShowcase
 
 /// Records what the hosted view observed, on whichever thread it ran.
@@ -90,7 +91,8 @@ final class HostLifecycleTests: XCTestCase {
             vm.model = "from worker"
         }
         wait(for: [probe.delivered], timeout: 10)
-        XCTAssertEqual(probe.deliveriesOffMain, 0, "every change reached the view on the main thread")
+        XCTAssertEqual(
+            probe.deliveriesOffMain, 0, "every change reached the view on the main thread")
         XCTAssertEqual(probe.renderedTitles.last, "from worker")
 
         window.contentViewController = nil

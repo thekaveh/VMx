@@ -55,9 +55,10 @@ struct Options {
 
     private static func count(_ flag: String, _ text: String, minimum: Int) throws -> Int {
         guard !text.isEmpty, text.allSatisfy({ $0.isASCII && $0.isNumber }),
-              let value = Int(text), value >= minimum
+            let value = Int(text), value >= minimum
         else {
-            throw UsageError(description: "\(flag) needs an integer of at least \(minimum), not \(text)")
+            throw UsageError(
+                description: "\(flag) needs an integer of at least \(minimum), not \(text)")
         }
         return value
     }
@@ -70,9 +71,10 @@ func parseSlowdown(_ setting: String?) throws -> [String: Int] {
     var slowdown: [String: Int] = [:]
     for entry in (setting ?? "").split(separator: ",") {
         guard let split = entry.lastIndex(of: "="), split > entry.startIndex,
-              let iterations = Int(entry[entry.index(after: split)...]), iterations >= 0
+            let iterations = Int(entry[entry.index(after: split)...]), iterations >= 0
         else {
-            throw UsageError(description: "VMX_BENCH_SLOWDOWN entry \(entry) is not case-id=iterations")
+            throw UsageError(
+                description: "VMX_BENCH_SLOWDOWN entry \(entry) is not case-id=iterations")
         }
         slowdown[String(entry[..<split])] = iterations
     }
@@ -189,15 +191,20 @@ enum Harness {
                 family: "vm_per_entity", units: 10_000, ticks: size(3),
                 visibleUnits: 10_000, visibleStructures: rtsStructures),
             rtsViewModelCase(
-                family: "visible_vms", units: 2_000, ticks: size(100), visibleUnits: 200, visibleStructures: 20),
+                family: "visible_vms", units: 2_000, ticks: size(100), visibleUnits: 200,
+                visibleStructures: 20),
             rtsViewModelCase(
-                family: "visible_vms", units: 10_000, ticks: size(100), visibleUnits: 200, visibleStructures: 20),
+                family: "visible_vms", units: 10_000, ticks: size(100), visibleUnits: 200,
+                visibleStructures: 20),
             rtsStoreChangeSetCase(units: 2_000, ticks: size(100)),
             rtsStoreChangeSetCase(units: 10_000, ticks: size(100)),
         ]
-        let unknownSlowdown = slowdown.keys.filter { id in !allCases.contains { $0.id == id } }.sorted()
+        let unknownSlowdown = slowdown.keys.filter { id in !allCases.contains { $0.id == id } }
+            .sorted()
         if !unknownSlowdown.isEmpty {
-            printError("error: VMX_BENCH_SLOWDOWN names unknown cases: \(unknownSlowdown.joined(separator: ", "))")
+            printError(
+                "error: VMX_BENCH_SLOWDOWN names unknown cases: \(unknownSlowdown.joined(separator: ", "))"
+            )
             return 2
         }
         let cases = allCases.filter { entry in
@@ -216,11 +223,15 @@ enum Harness {
                     if round >= options.warmup { entry.samples.append(value) }
                 }
             }
-            probe = options.only == nil
-                ? try lifecycleMemoryProbe(batches: 6, cyclesPerBatch: options.quick ? 1_000 : 20_000)
+            probe =
+                options.only == nil
+                ? try lifecycleMemoryProbe(
+                    batches: 6, cyclesPerBatch: options.quick ? 1_000 : 20_000)
                 : [("skipped", .string("--only"))]
             // Printed after the case lines; the value never changes the exit status.
-            diamondRatio = cases.contains { $0.id == "derived.diamond" } ? try diamondEvaluationsPerUpdate(100) : nil
+            diamondRatio =
+                cases.contains { $0.id == "derived.diamond" }
+                ? try diamondEvaluationsPerUpdate(100) : nil
         } catch {
             printError("error: \(error)")
             return 1
@@ -230,7 +241,9 @@ enum Harness {
             return false
         }
 
-        let text = report(options: options, slowdown: slowdown, cases: cases, probe: probe).encoded() + "\n"
+        let text =
+            report(options: options, slowdown: slowdown, cases: cases, probe: probe).encoded()
+            + "\n"
         if let out = options.out {
             do {
                 try text.write(toFile: out, atomically: true, encoding: .utf8)
@@ -243,12 +256,17 @@ enum Harness {
         }
         for entry in cases {
             let stats = Stats(entry.samples)
-            let padded = entry.id.padding(toLength: Swift.max(36, entry.id.count), withPad: " ", startingAt: 0)
-            printError(String(format: "%@ %10.1f ns/op  ±%.1f%%", padded, stats.median, stats.relMad * 100))
+            let padded = entry.id.padding(
+                toLength: Swift.max(36, entry.id.count), withPad: " ", startingAt: 0)
+            printError(
+                String(format: "%@ %10.1f ns/op  ±%.1f%%", padded, stats.median, stats.relMad * 100)
+            )
         }
         if let diamondRatio {
-            printError(String(
-                format: "derived.diamond: %.2f evaluations of D per update (glitch-free is 1)", diamondRatio))
+            printError(
+                String(
+                    format: "derived.diamond: %.2f evaluations of D per update (glitch-free is 1)",
+                    diamondRatio))
         }
         if !bounded {
             printError("lifecycle.memory probe exceeded its bound")

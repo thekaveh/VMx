@@ -20,17 +20,19 @@ enum JSON {
         let inner = indent + "  "
         switch self {
         case .null: return "null"
-        case let .bool(value): return value ? "true" : "false"
-        case let .int(value): return String(value)
-        case let .double(value): return value.isFinite ? "\(value)" : "null"
-        case let .string(value): return JSON.quoted(value)
-        case let .array(values):
+        case .bool(let value): return value ? "true" : "false"
+        case .int(let value): return String(value)
+        case .double(let value): return value.isFinite ? "\(value)" : "null"
+        case .string(let value): return JSON.quoted(value)
+        case .array(let values):
             if values.isEmpty { return "[]" }
             let items = values.map { inner + $0.encoded(indent: inner) }
             return "[\n" + items.joined(separator: ",\n") + "\n" + indent + "]"
-        case let .object(fields):
+        case .object(let fields):
             if fields.isEmpty { return "{}" }
-            let items = fields.map { key, value in inner + JSON.quoted(key) + ": " + value.encoded(indent: inner) }
+            let items = fields.map { key, value in
+                inner + JSON.quoted(key) + ": " + value.encoded(indent: inner)
+            }
             return "{\n" + items.joined(separator: ",\n") + "\n" + indent + "}"
         }
     }
@@ -56,7 +58,9 @@ enum JSON {
 
 /// Runs `arguments` through /usr/bin/env and returns its trimmed standard
 /// output, or nil when it cannot start or exits non-zero.
-private func runProcess(_ arguments: [String], in directory: URL?, mergeStandardError: Bool = false) -> String? {
+private func runProcess(_ arguments: [String], in directory: URL?, mergeStandardError: Bool = false)
+    -> String?
+{
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     process.arguments = arguments
@@ -87,7 +91,9 @@ private func sourceDirectory() -> URL? {
 /// The first line of `swift --version`, the toolchain on PATH.
 private func swiftVersion() -> String {
     let output = runProcess(["swift", "--version"], in: nil, mergeStandardError: true) ?? ""
-    let line = output.split(separator: "\n").first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    let line = output.split(separator: "\n").first {
+        !$0.trimmingCharacters(in: .whitespaces).isEmpty
+    }
     return line.map { $0.trimmingCharacters(in: .whitespaces) } ?? "unknown"
 }
 
@@ -104,19 +110,19 @@ private func sysctlString(_ name: String) -> String? {
 
 private var architecture: String {
     #if arch(arm64)
-    return "arm64"
+        return "arm64"
     #elseif arch(x86_64)
-    return "x86_64"
+        return "x86_64"
     #else
-    return "unknown"
+        return "unknown"
     #endif
 }
 
 private var profile: String {
     #if DEBUG
-    return "debug"
+        return "debug"
     #else
-    return "release"
+        return "release"
     #endif
 }
 
@@ -138,7 +144,9 @@ private func caseReport(_ entry: Case) -> JSON {
     ])
 }
 
-func report(options: Options, slowdown: [String: Int], cases: [Case], probe: [(String, JSON)]) -> JSON {
+func report(options: Options, slowdown: [String: Int], cases: [Case], probe: [(String, JSON)])
+    -> JSON
+{
     let directory = sourceDirectory()
     let commit = runProcess(["git", "rev-parse", "HEAD"], in: directory)
     let status = runProcess(["git", "status", "--porcelain"], in: directory)
@@ -152,27 +160,36 @@ func report(options: Options, slowdown: [String: Int], cases: [Case], probe: [(S
         ("commit", commit.map { .string($0) } ?? .null),
         ("dirty", .bool(!(status ?? "").isEmpty)),
         ("package_version", .string(VMxVersion.current)),
-        ("runtime", .object([
-            ("name", .string("swift")),
-            ("version", .string(swiftVersion())),
-            ("profile", .string(profile)),
-        ])),
-        ("hardware", .object([
-            ("cpu_model", .string(sysctlString("machdep.cpu.brand_string") ?? "unknown")),
-            ("logical_cores", .int(info.activeProcessorCount)),
-            ("arch", .string(architecture)),
-            ("platform", .string("darwin")),
-            ("os_description", .string(info.operatingSystemVersionString)),
-        ])),
-        ("workload", .object([
-            ("seed", .int(options.seed)),
-            ("warmup_rounds", .int(options.warmup)),
-            ("measured_rounds", .int(options.rounds)),
-            ("order", .string("rotated: round r starts at case r mod n")),
-            ("quick", .bool(options.quick)),
-            ("gc", .string("arc")),
-            ("slowdown", .object(slowdown.keys.sorted().map { ($0, .int(slowdown[$0] ?? 0)) })),
-        ])),
+        (
+            "runtime",
+            .object([
+                ("name", .string("swift")),
+                ("version", .string(swiftVersion())),
+                ("profile", .string(profile)),
+            ])
+        ),
+        (
+            "hardware",
+            .object([
+                ("cpu_model", .string(sysctlString("machdep.cpu.brand_string") ?? "unknown")),
+                ("logical_cores", .int(info.activeProcessorCount)),
+                ("arch", .string(architecture)),
+                ("platform", .string("darwin")),
+                ("os_description", .string(info.operatingSystemVersionString)),
+            ])
+        ),
+        (
+            "workload",
+            .object([
+                ("seed", .int(options.seed)),
+                ("warmup_rounds", .int(options.warmup)),
+                ("measured_rounds", .int(options.rounds)),
+                ("order", .string("rotated: round r starts at case r mod n")),
+                ("quick", .bool(options.quick)),
+                ("gc", .string("arc")),
+                ("slowdown", .object(slowdown.keys.sorted().map { ($0, .int(slowdown[$0] ?? 0)) })),
+            ])
+        ),
         ("cases", .array(cases.map(caseReport))),
         ("probes", .object([("lifecycle.memory", .object(probe))])),
     ])

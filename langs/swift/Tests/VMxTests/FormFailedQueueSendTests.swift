@@ -14,6 +14,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 /// Thread-safe event log shared by the hub sink and the persister.
@@ -53,15 +54,17 @@ final class FormFailedQueueSendTests: XCTestCase {
             initial: "x",
             persister: { (_: String) in log.append("persisted") },
             hub: hub,
-            validators: ["name": { candidate in
-                if candidate == "a", reenter, let form = weakForm {
-                    reenter = false
-                    form.approveCommand.execute()
-                    form.setModel("b")
-                    form.setModel("c")
+            validators: [
+                "name": { candidate in
+                    if candidate == "a", reenter, let form = weakForm {
+                        reenter = false
+                        form.approveCommand.execute()
+                        form.setModel("b")
+                        form.setModel("c")
+                    }
+                    return nil
                 }
-                return nil
-            }]
+            ]
         )
         weakForm = form
         // Hold the scheduled persister task, so the test controls when it runs.
@@ -88,7 +91,8 @@ final class FormFailedQueueSendTests: XCTestCase {
         XCTAssertEqual(held.count, 1)
 
         for operation in held { await operation() }
-        XCTAssertEqual(log.events, ["model message", "model message", "persister task started", "persisted"])
+        XCTAssertEqual(
+            log.events, ["model message", "model message", "persister task started", "persisted"])
         XCTAssertEqual(canExecuteChanged, 2, "the settlement notified once")
         XCTAssertTrue(form.approveCommand.canExecute(), "the approval settled")
         XCTAssertEqual(form.model, "c")

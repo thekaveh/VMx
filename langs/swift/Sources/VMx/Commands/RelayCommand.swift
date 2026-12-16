@@ -1,3 +1,4 @@
+import Combine
 //
 // RelayCommand — concrete `Command` backed by a predicate + task closure.
 //
@@ -23,7 +24,6 @@
 // The state and its disposal rules live in `RelayCore`, which `RelayCommandOf` shares.
 //
 import Foundation
-import Combine
 
 public final class RelayCommand: Command, ReasonedCommand {
     private let core: RelayCore<Void>

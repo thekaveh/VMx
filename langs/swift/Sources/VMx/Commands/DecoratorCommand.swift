@@ -1,3 +1,4 @@
+import Combine
 //
 // DecoratorCommand — wraps a single inner command with pre/post + extra-predicate.
 //
@@ -19,7 +20,6 @@
 //   completes canExecuteChanged. The inner command stays owned by its creator.
 //
 import Foundation
-import Combine
 
 public final class DecoratorCommand: Command, ReasonedCommand {
     private let inner: Command

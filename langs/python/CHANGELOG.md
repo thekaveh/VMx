@@ -18,6 +18,14 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `messages_of(hub, message_type)` in `vmx.messages` and `vmx`: the hub messages of one class as a typed `Observable` (spec 03 §7.5, informative, ADR-0347, #1582).
+
+- `ComponentVMBase`, the public name of the component base class, exported from `vmx` and `vmx.components`; `_ComponentVMBase` stays importable from `vmx.components.base`. The API baseline records the nine supported subclass members as `protected` (#1578).
+
+- `ComponentVMOf` accepts an optional `model_equals` in its constructor, in `create()` and as the builder step `model_equals(...)`. It is a `Callable[[M, M], bool]` called as `equals(current, candidate)` before each model assignment. A true result makes the assignment silent: the model, `modeled_hint`, notifications and `on_model_changed` stay as they were. Without it, `==` applies. A throwing equality reaches the caller with the model unchanged. Construction, `republish_model` and `ReadonlyComponentVMOf` never call it (spec chapter 05 §3.4, ADR-0338, `CVM-017`).
+
+- `HierarchicalVM` gains the public materialized check `is_children_materialized` (a read-only property, true when the node holds a child cache) and the public read `materialized_subtree()`, which returns the node and its materialized descendants in pre-order as a new list. Neither calls a children factory, constructs a node or publishes a message, so a consumer can dispose or inspect the loaded part of a tree without loading more of it. Subclass conflict: a subclass that already declares `is_children_materialized` or `materialized_subtree` now shadows the new member, so rename that member before upgrading (spec chapter 18 §4.1, ADR-0337, `HIER-050` and `HIER-051`).
+
 - `observe_property(source, property_name, getter=None, *, equality=None)` returns a typed value stream of one view-model property. Each subscription reads the VM-local `property_changed` surface, not the message hub, emits the property's current value before `subscribe` returns, then emits each changed value (default equality `==`, or `equality`). The stream completes when the source is disposed, and a getter or equality failure ends that subscription with an error. It is exported from `vmx` and `vmx.components` (spec chapter 05 §2.4, ADR-0335, #2176, `CVM-014` to `CVM-016`).
 
 - `FormVM` gains `is_approving`, read-only and true from admission of an approval until its settlement, and `try_approve_async()`, which runs the approval like `approve_async()` and returns `True` only when the call's persister completed and its commit was applied. `is_approving` is announced through the existing `approve_command` notifications (spec chapter 20 §2 and §5.3, ADR-0334, #365, `FORM-051` and `FORM-052`).
@@ -225,7 +233,18 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
   a failed construction does not clean it (spec chapter 23 §3, §8 and §9, ADR-0336, `ARES-018`
   and `ARES-019`).
 
+- `ExpandableState.set_expanded(expanded)` sets the expansion from a Boolean: true runs `expand()`
+  and false runs `collapse()`. A call with the current value emits nothing and raises no command
+  `can_execute_changed`, and a call after `dispose()` changes nothing. `is_expanded` stays
+  read-only (spec chapter 05 §8, ADR-0339, `EXP-010`).
+
+- Python view-models support the `with` statement. `ComponentVM`, `ComponentVMOf`, `CompositeVM`, `GroupVM`, the aggregates, `HierarchicalVM`, `AsyncResourceVM`, the forwarding VMs, `NotificationVM`, `ConfirmationVM` and `FormVM` gain `__enter__` and `__exit__`. Entering returns the view-model and does not construct it. Leaving the block on any path, including an exception or `asyncio.CancelledError`, calls `dispose()`, and the exception is not suppressed (ADR-0346).
+
 ### Changed
+
+- The package publishes no extras. The maintainer dependencies `test`, `typing`, `lint`, `tools` and `dev` are now dependency groups (PEP 735), which are not part of the wheel or sdist metadata (#1869). `pip install "vmx[tools]"` and the other four forms now install `vmx` alone, with a pip warning. From a source checkout or sdist, install them with `uv sync --all-groups` or `uv sync --group <name>`, or with `pip install --group <name>` (pip 25.1+).
+
+- The free-threaded build of CPython 3.14 (`3.14t`) runs the full test suite in an advisory CI job; it is not yet supported (#1867).
 
 - Container membership checks use an identity index (#2503).
 
@@ -323,6 +342,12 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 - The lifecycle transition table loads from the package data only (ADR-0314, #1786). A missing `vmx/lifecycle/_data/lifecycle-transitions.json` raises `FileNotFoundError`; the validator no longer searches parent directories for `spec/fixtures/`.
 
 - A property-change notification no longer allocates a closure and two lambdas per change: `_notify_property_changed` runs the hub send and the local `property_changed` notification in inline `try` blocks. The hub message, the order of the two halves, and the rethrow of the first error are unchanged (#2501).
+
+- Internal: the builders of the component, composite, group, aggregate and hierarchical view models share one private base, `vmx.builders._serviced._ServicedBuilder`, for their `name`, `hint` and `services` setters and state (#1931). Public setter names, signatures and build validation do not change. The private `__init__` parameters of `ComponentVMOfBuilder`, `ReadonlyComponentVMOfBuilder` and `HierarchicalVMBuilder` now list the common fields first; keyword calls and `Builder()` work as before.
+
+- Internal: `ForwardingComponentVM` and `ForwardingCompositeVM` share one set of component-surface forwarders in `_ForwardingMembership`, and the new `_is_disposed` forwarder reads the wrapped VM's state instead of raising `AttributeError` on a decorator. A test fails when a base member has neither a decorator override nor an allowlist entry (#1933).
+
+- Internal: the container ownership code and child walk moved from `components/base.py` into private modules, builder and view-model modules follow one import rule, and batch-named unit tests moved to their area folders. Public API and behavior are unchanged (#1942).
 
 ### Deprecated
 

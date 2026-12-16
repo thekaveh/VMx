@@ -10,6 +10,8 @@ subclass-able VM. Composition instead:
   predicate is the starred flag, then the custom filter, then the search term.
 * paged view: :class:`vmx.PagedComposition` over the visible notes.
 * search: :class:`vmx.SearchableState` (debounced 150 ms).
+* notes load: one :class:`vmx.AsyncResourceVM` of :class:`NotebookNotes`
+  (spec/23). A newer bind cancels an older load.
 """
 
 from __future__ import annotations
@@ -23,6 +25,9 @@ from reactivex.abc import SchedulerBase
 from reactivex.scheduler import ImmediateScheduler, TimeoutScheduler
 from reactivex.scheduler.eventloop import AsyncIOThreadSafeScheduler
 from vmx import (
+    AsyncResourceReady,
+    AsyncResourceStatus,
+    AsyncResourceVM,
     ComponentVM,
     CompositeVM,
     ConstructionStatus,
@@ -73,6 +78,14 @@ def default_timer_scheduler(dispatcher: Dispatcher) -> SchedulerBase:
     except RuntimeError:
         return TimeoutScheduler()
     return AsyncIOThreadSafeScheduler(loop)
+
+
+@dataclasses.dataclass(frozen=True)
+class NotebookNotes:
+    """The notes that one notebook load produced: the value of the notes resource."""
+
+    notebook_id: str
+    notes: tuple[NoteModel, ...]
 
 
 def default_search_scheduler(dispatcher: Dispatcher, debounce_seconds: float) -> SchedulerBase:
@@ -153,11 +166,25 @@ class NotesViewVM(
         )
         # Re-broadcast paged property changes through our own hub.
         self._paged.on_property_changed.subscribe(on_next=self._on_paged_changed)
-        # Edge-case backfill (rapid-selection concurrency): bind_to_async
-        # increments this token before awaiting; on resume a stale token is
-        # discarded so the most-recent select wins. Parity with TS
-        # NotesViewVM #activeBindingToken.
-        self._active_binding_token: int = 0
+        # The notebook of the newest bind request. The notes load reads it when
+        # it starts; a newer bind cancels an older load (spec/23 §6), so the
+        # latest selection wins.
+        self._requested_notebook_id: str | None = None
+        # The notes last installed in the items. A load result that is already
+        # installed is not applied again, which would dispose the live notes.
+        self._applied_notes: NotebookNotes | None = None
+        # Owned: disposed with this VM, and cancelled on destruct and dispose.
+        self._notes_load: AsyncResourceVM[NotebookNotes] = self._own(
+            AsyncResourceVM(
+                name=f"{name}:notes-load",
+                loader=self._load_requested_notes,
+                hub=hub,
+                dispatcher=dispatcher,
+            )
+        )
+        self._notes_load_changed = self._own(
+            self._notes_load.property_changed.subscribe(on_next=self._on_notes_load_changed)
+        )
         # Edge-case backfill (readonly notebook gating): mirrors the readonly
         # flag of the currently-bound notebook. Set by the WorkspaceVM when
         # the user changes notebook selection; consulted by
@@ -217,6 +244,21 @@ class NotesViewVM(
     @property
     def bound_notebook_id(self) -> str | None:
         return self._bound_notebook_id
+
+    @property
+    def notes_load_status(self) -> AsyncResourceStatus:
+        """Status of the notes load: Idle, Loading, Ready or Error."""
+        return self._notes_load.state.status
+
+    @property
+    def notes_status_text(self) -> str:
+        """Status line for the notes list: loading, a load failure, or empty."""
+        status = self._notes_load.state.status
+        if status is AsyncResourceStatus.LOADING:
+            return "Loading notes…"
+        if status is AsyncResourceStatus.ERROR:
+            return "Could not load notes."
+        return ""
 
     @property
     def current_notebook_is_readonly(self) -> bool:
@@ -365,20 +407,39 @@ class NotesViewVM(
 
     # ── Bind-to (async fetch) ──────────────────────────────────────────────
     async def bind_to_async(self, notebook_id: str) -> None:
-        """Cancel any in-flight fetch, load notes for *notebook_id*, replace items.
+        """Load the notes of *notebook_id* and show them, unless a newer bind supersedes.
 
-        Edge-case backfill (rapid-selection concurrency): increments a
-        per-call token before awaiting; on resume a stale token is discarded
-        so the most-recent select wins. Parity with TS
-        ``NotesViewVM.bindToAsync`` (``#activeBindingToken``).
+        The load is the notes :class:`vmx.AsyncResourceVM` (spec/23). A newer
+        bind cancels it, so the latest selection wins. A failed load leaves the
+        items unchanged and sets :attr:`notes_load_status` to ``Error``. The
+        call returns after the items change.
         """
-        self._active_binding_token += 1
-        my_token = self._active_binding_token
+        self._requested_notebook_id = notebook_id
+        await self._notes_load.refresh()
+        self._commit_loaded_notes()
+
+    async def _load_requested_notes(self) -> NotebookNotes:
+        # Zero-argument loader. bind_to_async sets the id just before it starts
+        # the load, and a newer bind cancels a load that has not yet begun.
+        notebook_id = self._requested_notebook_id
+        assert notebook_id is not None
         notes = await self._repo.load_notes(notebook_id)
-        if my_token != self._active_binding_token:
-            return  # superseded by a newer bind_to_async
-        self._bound_notebook_id = notebook_id
-        self._replace_items(notes)
+        return NotebookNotes(notebook_id, tuple(notes))
+
+    def _commit_loaded_notes(self) -> None:
+        # Install only the newest successful load for the requested notebook,
+        # and each loaded value once.
+        if self.status is not ConstructionStatus.CONSTRUCTED:
+            return
+        state = self._notes_load.state
+        if not isinstance(state, AsyncResourceReady):
+            return
+        loaded = state.value
+        if loaded.notebook_id != self._requested_notebook_id or loaded is self._applied_notes:
+            return
+        self._applied_notes = loaded
+        self._bound_notebook_id = loaded.notebook_id
+        self._replace_items(list(loaded.notes))
 
     def _replace_items(self, notes: list[NoteModel]) -> None:
         # A clear does not dispose a child: copy the previous notes, clear the
@@ -498,6 +559,12 @@ class NotesViewVM(
         if property_name == "current":
             self._notify_property_changed("current")
 
+    def _on_notes_load_changed(self, property_name: str) -> None:
+        # Every notes-load transition publishes "state"; the status and its text derive from it.
+        if property_name == "state":
+            self._notify_property_changed("notes_load_status")
+            self._notify_property_changed("notes_status_text")
+
     def _build_page_label(self) -> str:
         pages = max(1, self._paged.page_count)
         return f"Page {self._paged.current_page_index + 1} of {pages}"
@@ -518,6 +585,7 @@ class NotesViewVM(
         for prev in previous:
             prev.dispose()
         self._bound_notebook_id = None
+        self._applied_notes = None
 
     def _on_construct(self) -> None:
         self._complete_lifecycle_hook_after(
@@ -526,8 +594,8 @@ class NotesViewVM(
         super()._on_construct()
 
     def _on_destruct(self) -> None:
-        # Invalidate a load still in flight so it cannot repopulate this VM.
-        self._active_binding_token += 1
+        # Cancel a load still in flight so it cannot repopulate this VM.
+        self._notes_load.cancel()
         self._release_children()
         self._complete_lifecycle_hook_after(
             self._transition_children([self._inner], construct=False)
@@ -535,8 +603,8 @@ class NotesViewVM(
         super()._on_destruct()
 
     def _on_dispose(self) -> None:
-        # Invalidate a load still in flight so it cannot repopulate this VM.
-        self._active_binding_token += 1
+        # Cancel a load still in flight so it cannot repopulate this VM.
+        self._notes_load.cancel()
         self._release_children()
         # kept in the hook: children, paged and search release in this order.
         self._paged.dispose()

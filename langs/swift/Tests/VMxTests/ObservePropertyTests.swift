@@ -4,6 +4,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 /// A probe whose `count` getter counts its reads, so a test can tell whether a
@@ -14,10 +15,8 @@ private final class PropertyProbeVM: ComponentVMBase {
     private(set) var reads = 0
 
     var count: Int {
-        get {
-            reads += 1
-            return storedCount
-        }
+        reads += 1
+        return storedCount
     }
 
     var label: String { storedLabel }
@@ -68,7 +67,7 @@ private final class ManualDemandSubscriber: Subscriber {
 final class ObservePropertyTests: XCTestCase {
 
     private func makeVM() -> PropertyProbeVM {
-        PropertyProbeVM(name: "probe", hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+        PropertyProbeVM(name: "probe", hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
     }
 
     // Rule 1: the current value is emitted before the subscribe call returns.

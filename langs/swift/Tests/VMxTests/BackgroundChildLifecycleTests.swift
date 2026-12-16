@@ -1,3 +1,4 @@
+import Combine
 //
 // Background-child lifecycle tests (spec/02-lifecycle.md §6).
 //
@@ -12,7 +13,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class BackgroundChildLifecycleTests: XCTestCase {
@@ -63,7 +64,8 @@ final class BackgroundChildLifecycleTests: XCTestCase {
     // ── Construct / destruct wait for background children ──────────────
 
     func testCompositeWaitsForBackgroundChildren() throws {
-        let c1 = background("c1"), c2 = background("c2")
+        let c1 = background("c1")
+        let c2 = background("c2")
         let composite = CompositeVM<ComponentVM>(name: "comp", hub: hub, dispatcher: dispatcher)
         composite.add(c1)
         composite.add(c2)
@@ -82,14 +84,17 @@ final class BackgroundChildLifecycleTests: XCTestCase {
         XCTAssertEqual(composite.status, .destructed)
         XCTAssertEqual(c1.status, .destructed)
         XCTAssertEqual(c2.status, .destructed)
-        XCTAssertEqual(statuses(of: "comp"), [
-            "comp:constructing", "comp:constructed",
-            "comp:destructing", "comp:destructed",
-        ])
+        XCTAssertEqual(
+            statuses(of: "comp"),
+            [
+                "comp:constructing", "comp:constructed",
+                "comp:destructing", "comp:destructed",
+            ])
     }
 
     func testGroupWaitsForBackgroundChildren() throws {
-        let g1 = background("g1"), g2 = background("g2")
+        let g1 = background("g1")
+        let g2 = background("g2")
         let group = GroupVM<ComponentVM>(name: "grp", hub: hub, dispatcher: dispatcher)
         group.add(g1)
         group.add(g2)
@@ -150,8 +155,9 @@ final class BackgroundChildLifecycleTests: XCTestCase {
     }
 
     /// COMP-025 — the selector runs once every child is Constructed.
-    func testCompositeSelectorRunsAfterBackgroundChildrenConstruct() throws {
-        let t1 = background("t1"), t2 = background("t2")
+    func testComp025CompositeSelectorRunsAfterBackgroundChildrenConstruct() throws {
+        let t1 = background("t1")
+        let t2 = background("t2")
         let composite = CompositeVM<ComponentVM>(
             name: "comp", hub: hub, dispatcher: dispatcher,
             currentSelector: { $0.last }
@@ -167,7 +173,8 @@ final class BackgroundChildLifecycleTests: XCTestCase {
     }
 
     func testCompositeReconstructWaitsForBackgroundChildren() throws {
-        let r1 = background("r1"), r2 = background("r2")
+        let r1 = background("r1")
+        let r2 = background("r2")
         let composite = CompositeVM<ComponentVM>(name: "comp", hub: hub, dispatcher: dispatcher)
         composite.add(r1)
         composite.add(r2)
@@ -181,16 +188,19 @@ final class BackgroundChildLifecycleTests: XCTestCase {
         XCTAssertEqual(composite.status, .constructed)
         XCTAssertEqual(r1.status, .constructed)
         XCTAssertEqual(r2.status, .constructed)
-        XCTAssertEqual(statuses(of: "comp"), [
-            "comp:destructing", "comp:destructed",
-            "comp:constructing", "comp:constructed",
-        ])
+        XCTAssertEqual(
+            statuses(of: "comp"),
+            [
+                "comp:destructing", "comp:destructed",
+                "comp:constructing", "comp:constructed",
+            ])
     }
 
     // ── A failing background child rolls the parent back ─────
 
     func testFailingBackgroundChildRollsBackComposite() throws {
-        let ok = background("ok"), bad = background("bad", failing: true)
+        let ok = background("ok")
+        let bad = background("bad", failing: true)
         let composite = CompositeVM<ComponentVM>(name: "comp", hub: hub, dispatcher: dispatcher)
         composite.add(ok)
         composite.add(bad)
@@ -229,7 +239,8 @@ final class BackgroundChildLifecycleTests: XCTestCase {
     // ── Dispose while waiting publishes no stray settle ────────────────
 
     func testDisposeWhileWaitingPublishesNoSettle() throws {
-        let w1 = background("w1"), w2 = background("w2")
+        let w1 = background("w1")
+        let w2 = background("w2")
         let composite = CompositeVM<ComponentVM>(name: "comp", hub: hub, dispatcher: dispatcher)
         composite.add(w1)
         composite.add(w2)
@@ -307,7 +318,7 @@ final class BackgroundChildLifecycleTests: XCTestCase {
             add(lateBackground)
             XCTAssertEqual(lateBackground.status, .constructing, kind)
 
-            pump() // the original child settles; the late one has not
+            pump()  // the original child settles; the late one has not
             XCTAssertEqual(first.status, .constructed, kind)
             XCTAssertEqual(lateBackground.status, .constructing, kind)
             XCTAssertEqual(status(), .constructing, kind)
