@@ -157,6 +157,7 @@ def test_every_uv_setup_selects_python() -> None:
                 assert (
                     'python-version: "3.12"' in setup
                     or 'python-version: "3.14t"' in setup  # #1867: the advisory free-threaded job
+                    or 'python-version: "3.10"' in setup  # #2576: the example floor job
                     or "python-version: ${{ matrix.python-version }}" in setup
                 )
 

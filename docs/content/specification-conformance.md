@@ -115,7 +115,7 @@ No one of them implies the others. See
 The optional TypeScript entry point `@thekaveh/vmx/conformance` validates and
 executes consumer-owned operation/assertion suites. Those suites do not become
 part of the normative VMx behavior catalog. The root `@thekaveh/vmx` entry does not
-export this tooling or load its Ajv validator.
+export this tooling or load its schema validator.
 
 The canonical schema is
 `spec/schemas/consumer-conformance-v1.schema.json`. It is a non-normative,

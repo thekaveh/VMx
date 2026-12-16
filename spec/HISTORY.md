@@ -731,7 +731,7 @@ members. v3.30.0 also adds a no-expiry `NotificationVM` factory in every flavor
 (`NOTIF-026`, ADR-0320, #1640). TypeScript `whenPropertyChanged` and
 `isPropertyChanged` gain typed property-name overloads for editor completion
 (ADR-0344). TypeScript also adds `asCapability`, a typed check over the
-capability marker, and ADR-0345 records why VMx ships no capability projection. Python view-models support the `with` statement; leaving the block disposes the view-model (ADR-0346).
+capability marker, and ADR-0345 records why VMx ships no capability projection. Python view-models support the `with` statement; leaving the block disposes the view-model (ADR-0346). The TypeScript conformance subpath uses a validator compiled at build time; `ajv` is no longer a runtime dependency (ADR-0349).
 
 ADR-0262 bounds a notification's remaining time by its lifespan and clamps its opacity to [0, 1] in every flavor. The Python threading rule takes Option A, which locks the resolution claim and the remaining-time read.
 
@@ -1179,3 +1179,5 @@ v3.30.0 also lets the TypeScript `isPropertyChanged`, `isCollectionChanged` and 
 v3.30.0 also adds `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount` to the TypeScript and Swift `ManualDispatcher`, and VMx adds no message script, quiescence assert or dialog double (ADR-0343, #1670).
 
 v3.30.0 also adds the informative Python helper `messages_of(hub, message_type)`, a typed stream of one message class on the hub (chapter 03 §7.5, ADR-0347, #1582). The other flavors keep their idioms, and no conformance ID is added.
+
+v3.30.0 also makes a change to `spec/fixtures/lifecycle-transitions.json` need an ADR, as a chapter change does (ADR-0350, #1787). The other three fixtures stay exempt; no chapter, conformance ID or flavor changes.

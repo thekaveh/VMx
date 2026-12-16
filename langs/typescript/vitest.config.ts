@@ -10,7 +10,7 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["src/**"],
-      exclude: ["src/fixtures/**"],
+      exclude: ["src/fixtures/**", "src/**/*.generated.js"],
       thresholds: {
         statements: 85,
         branches: 78,

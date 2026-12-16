@@ -236,6 +236,8 @@ uv --project langs/python run python tools/check-python-interpreter.py --venv la
 # Ruff lint and format check of the Python starter, which is its own project.
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff check --config langs/python/pyproject.toml --config "lint.isort.known-first-party = ['notes_app']" --config "lint.isort.known-third-party = ['vmx']" starters/python-console/
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m ruff format --check --config langs/python/pyproject.toml starters/python-console/
+# Mypy type check of tools/ and scripts/docs, configured by tools/mypy.ini.
+uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m mypy --config-file tools/mypy.ini tools scripts/docs
 # The tools' own tests. The generated-site tests in tools/tests/test_docs_code_tabs.py
 # skip until the docs site is built: python -m scripts.docs.build_docs --site
 uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- -m pytest tools/tests/ -v
@@ -394,10 +396,13 @@ Behavior changes start in `spec/`. The rules are:
   A numbered ADR file (`NNNN-kebab-title.md`) is required; other files under
   `spec/ADRs/` do not count.
 - Files exempt from the ADR requirement: `spec/README.md`, `spec/HISTORY.md`,
-  `spec/VERSION`, `spec/ADRs/**`, `spec/fixtures/**`, `spec/12-conformance.md` (adding catalog
+  `spec/VERSION`, `spec/ADRs/**`,
+  `spec/fixtures/**` except `spec/fixtures/lifecycle-transitions.json`,
+  `spec/12-conformance.md` (adding catalog
   IDs is governed by the conformance-stub rule below, not by ADRs), and
   `spec/proposals/**` (historical planning artifacts; landed proposals are
-  already covered by the ADR they introduced).
+  already covered by the ADR they introduced). The lifecycle table is normative
+  runtime data, so a change to it needs an ADR or the `no-adr-needed` label.
 - A new conformance test ID in `spec/12-conformance.md` requires a matching test stub
   in **every** active language flavor in the same PR. The `Enforce conformance coverage`
   step of the `conformance` CI workflow enforces this by running
@@ -769,6 +774,11 @@ poster. `README.md` and `docs/content/index.md` each keep a copy, and
 `make docs-check` fails when a copy differs from `docs/opener.yaml`. To change
 the opener, edit `docs/opener.yaml` and both copies in the same PR.
 
+The cross-language naming tables are generated from `docs/naming.yaml`. Edit that
+file and run `python -m scripts.docs.naming --write`; `make docs-check` fails when a
+table differs from it or when a symbol named in a cell is missing from that
+flavor's public API.
+
 Run these checks before you open a documentation PR. Use a Python with
 `docs/requirements.txt` installed:
 
@@ -782,7 +792,10 @@ The `docs` workflow runs `make docs-check` on every PR, and on each push to
 `develop` and `main` that changes documentation paths. It deploys the site only
 from `main`. The `wiki` workflow publishes the wiki only from pushes to `main`.
 A manual run of `wiki` (`workflow_dispatch`) publishes only when it runs on
-`main`; on any other branch it builds the wiki and skips the publish.
+`main`; on any other branch it builds the wiki and skips the publish. The
+scheduled `docs-drift` workflow compares the served `revision.txt` and the
+published wiki with the commit of the last publishing run on `main`, and fails
+on a difference.
 
 Do not edit the wiki directly. Each wiki sync deletes every wiki page and
 writes the generated pages again, so a direct edit is lost at the next

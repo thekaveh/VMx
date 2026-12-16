@@ -11,6 +11,8 @@
 - Package name: `@thekaveh/vmx`
 - Bundles: dual ESM + CJS, with `notifications`, `conformance`, `testing`, and
   `devtools` subpaths
+- Bundle size (gzip, `rxjs` excluded, 3.31.0 from `npm run check:size`): root 35,990;
+  notifications 2,000; conformance 4,788; testing 7,844; devtools 3,301 bytes
 - Naming idiom: camelCase
 
 ## 7.4.2. What To Reach For
@@ -136,6 +138,8 @@ operation/assertion suites and executes consumer factories without depending on
 a test framework. It is isolated from the root runtime entry. Full schema,
 factory, teardown, diagnostics, and non-goal guidance lives in
 [Specification & Conformance](../specification-conformance.md).
+
+The validator is compiled at build time, so the package has no runtime dependency.
 
 ## 7.4.7. Runner-Neutral Testing Support
 

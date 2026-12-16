@@ -295,6 +295,12 @@ def _run(args: list[str], *, cwd: Path, timeout: float = 120) -> None:
     subprocess.run(args, cwd=cwd, check=True, timeout=timeout)
 
 
+def assert_no_runtime_ajv(workdir: Path) -> None:
+    """Fail when a packed package installs ajv, which the build-time validator removed (#1720)."""
+    if (workdir / "node_modules" / "ajv").exists():
+        raise RuntimeError("the packed package must not install ajv")
+
+
 def run_smoke(
     version: str,
     *,
@@ -326,6 +332,9 @@ def run_smoke(
             cwd=workdir,
             timeout=_remaining(deadline, 120),
         )
+        if package_dir is not None:
+            # Older published versions still install ajv; only a packed package must not.
+            assert_no_runtime_ajv(workdir)
         _run(["node", "smoke.mjs"], cwd=workdir, timeout=_remaining(deadline, 120))
         _run(["node", "smoke.cjs"], cwd=workdir, timeout=_remaining(deadline, 120))
         _run(typescript_command(), cwd=workdir, timeout=_remaining(deadline, 120))

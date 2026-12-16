@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `npm run check:size` and per-entry gzip size budgets (`size-budgets.json`), checked in CI (#1720).
+
 - `asCapability(obj, name)` and `CapabilityMap` give a typed check over the capability marker: it returns the interface of a capability that `obj` declared with `declareCapabilities`, or `undefined`, so a consumer needs no local shape or cast. `hasCapability` is unchanged (ADR-0345).
 
 - `whenPropertyChanged` and `isPropertyChanged` accept typed property names from the sender type, so editors offer them (ADR-0344).
@@ -266,6 +268,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `@thekaveh/vmx/fixtures/*` exports the four spec fixtures, for example the command truth table that `adaptCommandTruthTableFixture` adapts (#1885).
 
 ### Changed
+
+- The conformance subpath uses a validator compiled at build time; `ajv` is no longer a runtime dependency (ADR-0349, #1720).
 
 - The bundle targets ES2022: class private fields are native, with no `WeakMap` helpers. Public class fields keep assignment semantics (`useDefineForClassFields: false`). The Node floor stays 20.5.0 (#1885).
 

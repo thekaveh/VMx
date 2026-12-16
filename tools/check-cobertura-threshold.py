@@ -77,17 +77,17 @@ def check_coverage(
                 if marker_index >= 0:
                     filename = filename[marker_index:]
                 for line in class_element.findall("./lines/line"):
-                    key = (package_name, filename, line.attrib["number"])
+                    line_key = (package_name, filename, line.attrib["number"])
                     covered = int(line.attrib.get("hits", "0")) > 0
-                    merged_lines[key] = merged_lines.get(key, False) or covered
+                    merged_lines[line_key] = merged_lines.get(line_key, False) or covered
                     if line.attrib.get("branch", "false").lower() != "true":
                         continue
                     match = re.search(r"\((\d+)/(\d+)\)", line.attrib.get("condition-coverage", ""))
                     if match is None:
                         raise ValueError("Cobertura branch line lacks condition counters")
                     branch = (int(match.group(1)), int(match.group(2)))
-                    previous = merged_branches.get(key, (0, branch[1]))
-                    merged_branches[key] = (
+                    previous = merged_branches.get(line_key, (0, branch[1]))
+                    merged_branches[line_key] = (
                         max(previous[0], branch[0]),
                         max(previous[1], branch[1]),
                     )

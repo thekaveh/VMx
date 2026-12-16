@@ -491,25 +491,30 @@ viewmodels, and `first` and `second` are note viewmodels.
 ### 6.6.7.2. Coalescing Host Refresh
 
 A hub transaction stays lossless, so a host adapter coalesces expensive work
-itself. Wrap command-side multi-VM mutations in `hub.batch(...)`. Then schedule
-one invalidation for the synchronous drain:
+itself. Wrap command-side multi-VM mutations in `hub.batch(...)`. Mark each
+changed sender in a `ChangeSet`, and let a `DelayedTask` run one flush per
+batch of marks (spec 21 §10):
+
+<!-- checked-snippet: langs/typescript/tests/unit/coalescingHostRefreshRecipe.test.ts#coalescing-host-refresh -->
 
 ```typescript
-let invalidationPending = false;
-const sub = app.canvas.hub.messages.subscribe(() => {
-  if (invalidationPending) return;
-  invalidationPending = true;
-  queueMicrotask(() => {
-    try {
-      app.refreshShell();
-      version += 1;
-      for (const listener of listeners) listener();
-    } finally {
-      invalidationPending = false;
-    }
+const changes = new ChangeSet<unknown>();
+const flush = new DelayedTask(asapScheduler); // one microtask per batch
+changes.pending.subscribe(() => {
+  flush.schedule(0, () => {
+    app.refreshShell(changes.take());
+    version += 1;
+    for (const listener of listeners) listener();
   });
 });
+const sub = app.canvas.hub.messages.subscribe((message) => {
+  changes.markChanged(message.sender);
+});
 ```
+
+`take()` empties the set before the refresh runs. A change made during the
+refresh marks the set again, which emits `pending` and schedules the next
+flush, so no change is lost.
 
 For a transaction that publishes `N` messages to `S` subscribers, the hub
 performs `N × S` message callbacks; it discards no typed event. All `N`
@@ -669,7 +674,7 @@ hub.dispose()
 - Reading Rust's deprecated `MessageHub::history()`, which is always empty.
   Attach a `MessageRecorder` before the sends to inspect.
 - Treating a hub transaction as message deduplication. It defers and orders;
-  host adapters decide whether expensive rendering should be coalesced.
+  host adapters coalesce expensive rendering themselves, for example with a `ChangeSet` (§6.6.7.2).
 - Waiting inside a transaction for another thread that must send through the
   same hub.
 - Assuming background lifecycle completion arrives on a background thread in
