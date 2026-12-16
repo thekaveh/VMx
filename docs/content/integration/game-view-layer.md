@@ -208,8 +208,9 @@ so an equal projection publishes nothing:
 ```python
 # A facade for the selected unit, keyed by its entity id. The inert hub
 # keeps per-entity changes off the shared UI hub.
-facade = (
-    ComponentVMOf.builder()
+facade: ComponentVMOf[UnitView] = (
+    ComponentVMOf[UnitView]
+    .builder()
     .name(f"unit-{entity}")
     .model(project_unit(entity, unit))
     .services(NullMessageHub(), NULL_DISPATCHER)

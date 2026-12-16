@@ -68,7 +68,7 @@ final class GameViewLayerRecipeTests: XCTestCase {
 
         for tick in 1...2 {
             if tick == 2 {
-                unit.hp = 40 // the simulation step damages the unit
+                unit.hp = 40  // the simulation step damages the unit
             }
             // The presenter runs once per tick, after the simulation step.
             facade.model = GameViewLayerRecipeTests.projectUnit(entity, unit)
