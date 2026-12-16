@@ -1181,3 +1181,8 @@ v3.30.0 also adds `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCo
 v3.30.0 also adds the informative Python helper `messages_of(hub, message_type)`, a typed stream of one message class on the hub (chapter 03 §7.5, ADR-0347, #1582). The other flavors keep their idioms, and no conformance ID is added.
 
 v3.30.0 also makes a change to `spec/fixtures/lifecycle-transitions.json` need an ADR, as a chapter change does (ADR-0350, #1787). The other three fixtures stay exempt; no chapter, conformance ID or flavor changes.
+
+v3.30.0 also records the release-prep decisions for the Rust package (ADR-0246):
+the packaged `vmx-rs` README and CHANGELOG are corrected before the
+`rust-v0.37.0` tag. These are release-process records, and they add no behavior
+and no conformance ID.
