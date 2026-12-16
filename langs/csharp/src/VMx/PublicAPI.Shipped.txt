@@ -301,7 +301,7 @@ VMx.Collections.TokenPagedComposition<TVM, TToken>.Items.get -> System.Collectio
 VMx.Collections.TokenPagedComposition<TVM, TToken>.LoadMoreCommand.get -> VMx.Commands.AsyncRelayCommand!
 VMx.Collections.TokenPagedComposition<TVM, TToken>.PropertyChanged -> System.ComponentModel.PropertyChangedEventHandler?
 VMx.Collections.TokenPagedComposition<TVM, TToken>.RefreshCommand.get -> VMx.Commands.AsyncRelayCommand!
-VMx.Collections.TokenPagedComposition<TVM, TToken>.TokenPagedComposition(System.Func<TToken?, System.Threading.Tasks.Task<VMx.Collections.TokenPage<TVM, TToken>!>!>! fetchNext, bool autoConstructOnAdd = false, System.Func<System.Collections.Generic.IReadOnlyList<TVM>!, System.Collections.Generic.IReadOnlyList<TVM>!, bool>? pagesEqual = null) -> void
+VMx.Collections.TokenPagedComposition<TVM, TToken>.TokenPagedComposition(System.Func<TToken?, System.Threading.Tasks.Task<VMx.Collections.TokenPage<TVM, TToken>!>!>! fetchNext, bool autoConstructOnAdd = false, System.Func<System.Collections.Generic.IReadOnlyList<TVM>!, System.Collections.Generic.IReadOnlyList<TVM>!, bool>? pagesEqual = null, System.Action<TVM>? cleanupItem = null) -> void
 VMx.Commands.AsyncRelayCommand
 VMx.Commands.AsyncRelayCommand.CanExecute(object? parameter) -> bool
 VMx.Commands.AsyncRelayCommand.CanExecuteChanged -> System.EventHandler?
@@ -333,7 +333,6 @@ VMx.Commands.ConfirmationDecoratorCommand.ConfirmationDecoratorCommand(System.Wi
 VMx.Commands.ConfirmationDecoratorCommand.Dispose() -> void
 VMx.Commands.ConfirmationDecoratorCommand.Errors.get -> System.IObservable<System.Exception!>!
 VMx.Commands.ConfirmationDecoratorCommand.Execute(object? parameter) -> void
-VMx.Commands.ConfirmationDecoratorCommand.ExecuteAsync(object? parameter) -> System.Threading.Tasks.Task!
 VMx.Commands.DecoratorCommand
 VMx.Commands.DecoratorCommand.CanExecute(object? parameter) -> bool
 VMx.Commands.DecoratorCommand.CanExecuteChanged -> System.EventHandler?
@@ -639,7 +638,7 @@ VMx.Composites.FilteredCompositeVM<VM>.Changed -> System.EventHandler?
 VMx.Composites.FilteredCompositeVM<VM>.Current.get -> VM?
 VMx.Composites.FilteredCompositeVM<VM>.Current.set -> void
 VMx.Composites.FilteredCompositeVM<VM>.Dispose() -> void
-VMx.Composites.FilteredCompositeVM<VM>.FilteredCompositeVM(VMx.Composites.CompositeVMBase<VM!>! source, System.Func<VM!, bool>? predicate = null, VMx.Composites.FilteredCursorPolicy cursorPolicy = VMx.Composites.FilteredCursorPolicy.SnapToFirst) -> void
+VMx.Composites.FilteredCompositeVM<VM>.FilteredCompositeVM(VMx.Composites.CompositeVMBase<VM!>! source, System.Func<VM!, bool>? predicate = null, VMx.Composites.FilteredCursorPolicy cursorPolicy = VMx.Composites.FilteredCursorPolicy.SnapToFirst, System.Collections.Generic.IComparer<VM!>? comparer = null) -> void
 VMx.Composites.FilteredCompositeVM<VM>.FilteredCompositeVM(VMx.Composites.CompositeVMBase<VM!>! source, System.Func<VM!, bool>? predicate, VMx.Composites.FilteredCursorPolicy cursorPolicy, bool deferInitialRecompute) -> void
 VMx.Composites.FilteredCompositeVM<VM>.MoveToNextVisible() -> void
 VMx.Composites.FilteredCompositeVM<VM>.MoveToPreviousVisible() -> void

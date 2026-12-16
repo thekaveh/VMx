@@ -6,6 +6,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
+
 @testable import VMx
 
 final class TreeUtilitiesTests: XCTestCase {
@@ -34,7 +35,7 @@ final class TreeUtilitiesTests: XCTestCase {
             .name("root").withNullServices()
             .children { [inner as ComponentVMBase, leaf3] }
             .build()
-        try root.construct()   // cascades to inner (no-op) and leaf3
+        try root.construct()  // cascades to inner (no-op) and leaf3
 
         // DFS pre-order: root → inner → leaf1 → leaf2 → leaf3
         XCTAssertEqual(try walk(root).map(\.name), ["root", "inner", "leaf1", "leaf2", "leaf3"])
@@ -46,7 +47,9 @@ final class TreeUtilitiesTests: XCTestCase {
     /// can't be forced from a test; the pre-construct all-null state exercises the
     /// same declaration-order null-filter the catalog scenario targets.
     func testUtil002AggregateNilSlotsSkipped() throws {
-        let c1 = makeLeaf("c1"); let c2 = makeLeaf("c2"); let c3 = makeLeaf("c3")
+        let c1 = makeLeaf("c1")
+        let c2 = makeLeaf("c2")
+        let c3 = makeLeaf("c3")
         let agg = try AggregateVM3<ComponentVM, ComponentVM, ComponentVM>.builder()
             .name("agg").withNullServices()
             .component1 { c1 }.component2 { c2 }.component3 { c3 }
@@ -87,7 +90,7 @@ final class TreeUtilitiesTests: XCTestCase {
             .component1 { c1 }
             .component2 { c2 }
             .build()
-        try agg.construct()   // populates component1 = c1, component2 = c2
+        try agg.construct()  // populates component1 = c1, component2 = c2
 
         // root has agg (AggregateVM2) and c3 as children; uses ComponentVMBase
         // child type to accommodate heterogeneous children.

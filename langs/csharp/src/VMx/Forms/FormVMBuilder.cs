@@ -111,6 +111,10 @@ public sealed class FormVMBuilder<TM>
     /// <exception cref="BuilderValidationException">
     /// Thrown when <c>Initial</c> or <c>Persister</c> has not been set.
     /// </exception>
+#if NET8_0_OR_GREATER
+    [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(FormVMTrimming.DefaultSnapshotterMessage)]
+    [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(FormVMTrimming.DefaultSnapshotterMessage)]
+#endif
     public FormVM<TM> Build()
     {
         if (!_state.InitialSet) throw new BuilderValidationException("Initial");
@@ -122,6 +126,30 @@ public sealed class FormVMBuilder<TM>
             _state.Hub,
             _state.Strict,
             _state.Snapshotter,
+            _state.Validators,
+            _state.ModelValidator,
+            _state.ResetOnApproved);
+    }
+
+    /// <summary>
+    /// Like <see cref="Build"/>, but requires <c>Snapshotter</c> and never reaches the
+    /// reflection-based default snapshotter, so it is safe in a trimmed or NativeAOT app.
+    /// </summary>
+    /// <exception cref="BuilderValidationException">
+    /// Thrown when <c>Initial</c>, <c>Persister</c> or <c>Snapshotter</c> has not been set.
+    /// </exception>
+    public FormVM<TM> BuildWithSnapshotter()
+    {
+        if (!_state.InitialSet) throw new BuilderValidationException("Initial");
+        BuilderValidationException.Require(_state.Persister, "Persister");
+        BuilderValidationException.Require(_state.Snapshotter, "Snapshotter");
+
+        return new FormVM<TM>(
+            _state.Snapshotter,
+            _state.Initial!,
+            _state.Persister,
+            _state.Hub,
+            _state.Strict,
             _state.Validators,
             _state.ModelValidator,
             _state.ResetOnApproved);

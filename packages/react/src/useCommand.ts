@@ -1,10 +1,12 @@
 import { useCallback } from "react";
 import type { ICommand } from "@thekaveh/vmx";
 
-import { useCanExecuteChanged, useCommandErrors } from "./internal/commandBinding.js";
+import { useCanExecuteChanged, useCommandErrors, useCommandSnapshot } from "./internal/commandBinding.js";
 
 export interface UseCommandResult {
   readonly canExecute: boolean;
+  /** The command's blocked reason, or null; re-read on each `canExecuteChanged`. */
+  readonly blockedReason: string | null;
   readonly execute: () => void;
 }
 
@@ -22,7 +24,9 @@ export interface UseCommandOptions {
 export function useCommand(command: ICommand, options?: UseCommandOptions): UseCommandResult {
   const getSnapshot = useCallback(() => command.canExecute(), [command]);
   const canExecute = useCanExecuteChanged(command, getSnapshot);
+  const readReason = useCallback(() => command.blockedReason?.() ?? null, [command]);
+  const blockedReason = useCommandSnapshot(command, readReason);
   const execute = useCallback(() => command.execute(), [command]);
   useCommandErrors(command, options?.onError);
-  return { canExecute, execute };
+  return { canExecute, blockedReason, execute };
 }

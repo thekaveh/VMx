@@ -1,3 +1,4 @@
+@preconcurrency import Dispatch
 //
 // Dispatcher — paired foreground / background work scheduler.
 //
@@ -6,7 +7,6 @@
 // Rx Scheduler used by the C# / Python / TS flavors.
 //
 import Foundation
-@preconcurrency import Dispatch
 
 /// Pair of execution targets for VMx work. Mirrors `IDispatcher` in the
 /// other flavors. A dispatcher is intentionally just a "schedule this

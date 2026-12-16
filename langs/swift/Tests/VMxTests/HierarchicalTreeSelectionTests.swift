@@ -6,6 +6,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 private final class SelectionNode: HierarchicalVM<String, SelectionNode> {}
@@ -28,7 +29,7 @@ private func makeNode(
             return children()
         },
         hub: hub,
-        dispatcher: ImmediateDispatcher.INSTANCE,
+        dispatcher: ImmediateDispatcher.shared,
         name: name
     )
 }
@@ -330,6 +331,28 @@ final class HierarchicalTreeSelectionTests: XCTestCase {
         XCTAssertNil(selection.current)
         XCTAssertEqual(recorder.values, [])
     }
+
+    /// HIER-046 — a failing `currentChanged` subscriber stops no other subscriber.
+    /// Structural: `currentChanged` has the failure type `Never`, so a subscriber cannot
+    /// fail the stream. Each subscriber receives every change and the completion (ADR-0277).
+    func testHier046EverySubscriberReceivesEachChange() throws {
+        let tree = makeTree()
+        let selection = TreeSelection(root: tree.root)
+        let _: AnyPublisher<SelectionNode?, Never> = selection.currentChanged
+        let first = SelectionRecorder(selection)
+        let second = SelectionRecorder(selection)
+
+        try selection.select(tree.a)
+        selection.clear()
+        try selection.select(tree.aa)
+        tree.root.removeChild(tree.a)
+        selection.dispose()
+
+        XCTAssertEqual(first.values, ["A", "nil", "AA", "nil"])
+        XCTAssertEqual(second.values, ["A", "nil", "AA", "nil"])
+        XCTAssertTrue(first.completed)
+        XCTAssertTrue(second.completed)
+    }
 }
 
 /// Owner VM forwarding `currentChanged` to its own property notification
@@ -339,10 +362,11 @@ private final class TreeScreenVM: ComponentVMBase {
 
     init(root: SelectionNode, hub: MessageHubProtocol) {
         selection = TreeSelection(root: root)
-        super.init(name: "TreeScreenVM", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
-        own(selection.currentChanged.sink { [weak self] _ in
-            self?._notifyPropertyChanged("selectedNode")
-        })
+        super.init(name: "TreeScreenVM", hub: hub, dispatcher: ImmediateDispatcher.shared)
+        own(
+            selection.currentChanged.sink { [weak self] _ in
+                self?._notifyPropertyChanged("selectedNode")
+            })
         own { [selection] in selection.dispose() }
     }
 
@@ -371,7 +395,6 @@ final class TreeSelectionUnitTests: XCTestCase {
         selection?.clear()
         XCTAssertNil(selection?.current)
     }
-
 
     func testSelectsTheRoot() throws {
         let tree = makeTree()

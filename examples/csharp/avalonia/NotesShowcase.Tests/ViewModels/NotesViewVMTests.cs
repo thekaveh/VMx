@@ -9,6 +9,7 @@ using VMx.Dialogs;
 using VMx.Lifecycle;
 using VMx.Messages;
 using VMx.Services;
+using VMx.State;
 using Xunit;
 
 namespace NotesShowcase.Tests.ViewModels;
@@ -16,7 +17,7 @@ namespace NotesShowcase.Tests.ViewModels;
 public sealed class NotesViewVMTests
 {
     private static NotesViewVM BuildVM(
-        InMemoryNoteRepository repo,
+        INoteRepository repo,
         IScheduler? searchScheduler = null,
         TimeSpan? debounce = null)
     {
@@ -324,6 +325,46 @@ public sealed class NotesViewVMTests
         Assert.DoesNotContain(reload, n => n.Id == target.NoteId);
     }
 
+    [Fact]
+    public async Task A_deleted_note_leaves_the_composite_and_the_view_and_reaches_Disposed()
+    {
+        var repo = new InMemoryNoteRepository(
+            SeedData.Build(),
+            loadAllDelay: TimeSpan.Zero,
+            loadNotesDelay: TimeSpan.Zero,
+            saveNoteDelay: TimeSpan.Zero,
+            deleteNoteDelay: TimeSpan.Zero);
+        var vm = BuildVM(repo);
+        vm.Construct();
+        await vm.BindToAsync("nb-personal");
+        var target = vm.Inner[0];
+
+        target.DeleteCommand.Execute(null);
+        await TestWait.WaitUntilAsync(() => target.Status == ConstructionStatus.Disposed);
+
+        Assert.DoesNotContain(target, vm.Inner);
+        Assert.DoesNotContain(target, vm.FilteredItems);
+        Assert.Equal(ConstructionStatus.Disposed, target.Status);
+        vm.Dispose();
+    }
+
+    [Fact]
+    public async Task Replacing_the_notebook_disposes_the_previous_notes_and_auto_constructs_the_new_ones()
+    {
+        var (vm, _) = await BuildAndBindAsync("nb-reviews");
+        var previous = vm.Inner.ToArray();
+        vm.Current = previous[0];
+
+        await vm.BindToAsync("nb-work");
+
+        Assert.All(previous, note => Assert.Equal(ConstructionStatus.Disposed, note.Status));
+        Assert.NotEmpty(vm.Inner);
+        Assert.All(vm.Inner, note => Assert.Equal("nb-work", note.Model.NotebookId));
+        Assert.All(vm.Inner, note => Assert.Equal(ConstructionStatus.Constructed, note.Status));
+        Assert.Null(vm.Current);
+        vm.Dispose();
+    }
+
     // Spec §8.3.2 / ADR-0145: awaiting a ConfirmationDecoratorCommand over an
     // async inner command waits for the inner operation. The note's confirmed
     // delete therefore resumes only after the repository delete finishes.
@@ -483,7 +524,6 @@ public sealed class NotesViewVMTests
             .Services(hub, dispatcher)
             .Repository(repo)
             .PageSize(2)
-            .SearchDebounce(TimeSpan.Zero)
             .Build();
 
         vm.SearchTerm = "review";
@@ -514,7 +554,6 @@ public sealed class NotesViewVMTests
             .Services(new MessageHub(), dispatcher)
             .Repository(repo)
             .PageSize(1)
-            .SearchDebounce(TimeSpan.Zero)
             .Build();
 
         vm.SearchTerm = "review";
@@ -612,12 +651,68 @@ public sealed class NotesViewVMTests
             .Services(new MessageHub(), dispatcher)
             .Repository(repo)
             .PageSize(1)
-            .SearchDebounce(TimeSpan.Zero)
             .Build();
     }
 
     private static bool MatchesTerm(NoteVM note, string term)
         => NoteSearch.Matches(note.Model, term);
+
+    [Fact]
+    public async Task GlobalSearchVM_notifies_once_per_changed_term_and_searches_with_it()
+    {
+        var repo = new HeldSearchRepository();
+        var vm = BuildGlobalSearch(repo);
+        var changed = new List<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(GlobalSearchVM.SearchTerm)) changed.Add(vm.SearchTerm);
+        };
+
+        vm.SearchTerm = "review";
+        vm.SearchTerm = "review";
+        Assert.Equal(new[] { "review" }, changed);
+
+        vm.Search();
+        await TestWait.WaitUntilAsync(() => repo.Searches.Count == 1 && !vm.RefreshCommand.IsExecuting);
+        Assert.Equal(new (string Term, string? Token)[] { ("review", null) }, repo.Searches);
+        vm.Dispose();
+    }
+
+    [Fact]
+    public async Task GlobalSearchVM_disposes_each_result_it_lets_go_across_fifty_searches()
+    {
+        // Fifty distinct terms: the single letters a-z (e last), and the doubled letters aa-xx.
+        var terms = Enumerable.Range(0, 26).Where(i => i != 4)
+            .Select(i => ((char)('a' + i)).ToString())
+            .Concat(Enumerable.Range(0, 24).Select(i => new string((char)('a' + i), 2)))
+            .Append("e")
+            .ToArray();
+        var repo = new InMemoryNoteRepository(SeedData.Build(), loadNotesDelay: TimeSpan.Zero);
+        var vm = BuildGlobalSearch(repo);
+
+        // Every result that appeared in Results, after any refresh, is recorded.
+        var seen = new HashSet<NoteVM>(ReferenceEqualityComparer.Instance);
+        foreach (var term in terms)
+        {
+            vm.SearchTerm = term;
+            await vm.RefreshCommand.ExecuteAsync();
+            seen.UnionWith(vm.Results);
+        }
+        var held = vm.Results.ToArray();
+        var heldSet = new HashSet<NoteVM>(held, ReferenceEqualityComparer.Instance);
+        var released = seen.Where(result => !heldSet.Contains(result)).ToArray();
+
+        Assert.NotEmpty(released);
+        Assert.NotEmpty(held);
+        Assert.All(released, result =>
+            Assert.Equal(ConstructionStatus.Disposed, result.Status));
+        Assert.All(held, result =>
+            Assert.NotEqual(ConstructionStatus.Disposed, result.Status));
+
+        vm.Dispose();
+        Assert.All(held, result =>
+            Assert.Equal(ConstructionStatus.Disposed, result.Status));
+    }
 
     [Fact]
     public async Task GlobalSearchVM_loads_more_for_the_term_of_the_loaded_pages_after_an_unsearched_term_edit()
@@ -741,7 +836,6 @@ public sealed class NotesViewVMTests
             .Services(new MessageHub(), new RxDispatcher(ImmediateScheduler.Instance, ImmediateScheduler.Instance))
             .Repository(SearchRuleRepository())
             .PageSize(5)
-            .SearchDebounce(TimeSpan.Zero)
             .Build();
 
         vm.SearchTerm = query;
@@ -749,5 +843,161 @@ public sealed class NotesViewVMTests
 
         Assert.Equal(expected, vm.Results.Select(n => n.Model.Title).ToArray());
         vm.Dispose();
+    }
+
+    [Fact]
+    public async Task A_failed_load_ends_in_error_and_leaves_the_items_and_selection_unchanged()
+    {
+        var vm = BuildVM(new UnavailableNotesRepository());
+        vm.Construct();
+
+        await vm.BindToAsync("nb-reviews");
+
+        Assert.Equal(AsyncResourceStatus.Error, vm.NotesLoadStatus);
+        Assert.Equal("Could not load notes.", vm.NotesStatusText);
+        Assert.Null(vm.BoundNotebookId);
+        Assert.Empty(vm.FilteredItems);
+        vm.Dispose();
+    }
+
+    [Fact]
+    public async Task A_pending_load_shows_the_loading_status_and_text()
+    {
+        var repo = new HeldFirstLoadRepository();
+        var vm = BuildVM(repo);
+        vm.Construct();
+
+        var bind = vm.BindToAsync("nb-reviews");
+        await repo.FirstLoadStarted;
+
+        Assert.Equal(AsyncResourceStatus.Loading, vm.NotesLoadStatus);
+        Assert.Equal("Loading notes…", vm.NotesStatusText);
+
+        repo.ReleaseFirstLoad();
+        await bind;
+
+        Assert.Equal(AsyncResourceStatus.Ready, vm.NotesLoadStatus);
+        Assert.Equal(string.Empty, vm.NotesStatusText);
+        Assert.Equal("nb-reviews", vm.BoundNotebookId);
+        vm.Dispose();
+    }
+
+    [Fact]
+    public async Task Overlapping_binds_only_the_latest_request_commits()
+    {
+        // Select A, then B, then A again. The first A load is held and resolves last.
+        var repo = new HeldFirstLoadRepository();
+        var vm = BuildVM(repo);
+        vm.Construct();
+
+        var firstA = vm.BindToAsync("nb-reviews");
+        await repo.FirstLoadStarted;
+        await vm.BindToAsync("nb-work");
+        await vm.BindToAsync("nb-reviews");
+        repo.ReleaseFirstLoad();
+        await firstA;
+
+        Assert.Equal("nb-reviews", vm.BoundNotebookId);
+        Assert.NotEmpty(vm.FilteredItems);
+        Assert.All(vm.FilteredItems, n => Assert.Equal("nb-reviews", n.Model.NotebookId));
+        Assert.Equal(AsyncResourceStatus.Ready, vm.NotesLoadStatus);
+        vm.Dispose();
+    }
+
+    [Fact]
+    public async Task A_bind_that_finds_its_value_already_applied_keeps_the_live_items()
+    {
+        var (vm, _) = await BuildAndBindAsync("nb-reviews");
+        var before = vm.FilteredItems.ToArray();
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        // A cancelled request starts no load; the resource still holds the applied value.
+        await vm.BindToAsync("nb-reviews", cancelled.Token);
+
+        Assert.True(before.SequenceEqual(vm.FilteredItems, ReferenceEqualityComparer.Instance));
+        vm.Dispose();
+    }
+
+    [Fact]
+    public async Task Disposing_while_a_load_is_pending_ends_the_bind_without_items()
+    {
+        var repo = new HeldFirstLoadRepository();
+        var vm = BuildVM(repo);
+        vm.Construct();
+
+        var bind = vm.BindToAsync("nb-reviews");
+        await repo.FirstLoadStarted;
+        vm.Dispose();
+        repo.ReleaseFirstLoad();
+        await bind;
+
+        Assert.Null(vm.BoundNotebookId);
+        Assert.Empty(vm.FilteredItems);
+    }
+
+    // Holds the first LoadNotesAsync call until ReleaseFirstLoad. The held call ignores
+    // its cancellation token, as a superseded loader may; later calls run at once.
+    private sealed class HeldFirstLoadRepository : INoteRepository
+    {
+        private readonly InMemoryNoteRepository _inner =
+            new(SeedData.Build(), loadNotesDelay: TimeSpan.Zero);
+        private readonly TaskCompletionSource _firstLoadStarted =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _loads;
+
+        public Task FirstLoadStarted => _firstLoadStarted.Task;
+
+        public void ReleaseFirstLoad() => _release.TrySetResult();
+
+        public async Task<IReadOnlyList<NoteModel>> LoadNotesAsync(string notebookId, CancellationToken ct = default)
+        {
+            if (Interlocked.Increment(ref _loads) != 1)
+                return await _inner.LoadNotesAsync(notebookId, ct);
+            _firstLoadStarted.TrySetResult();
+            await _release.Task;
+            return await _inner.LoadNotesAsync(notebookId, CancellationToken.None);
+        }
+
+        public Task<(IReadOnlyList<NotebookModel> Notebooks, IReadOnlyList<NoteModel> Notes)> LoadAllAsync(CancellationToken ct = default)
+            => _inner.LoadAllAsync(ct);
+        public Task<NoteSearchPage> SearchNotesAsync(string term, string? token, int pageSize, CancellationToken ct = default)
+            => _inner.SearchNotesAsync(term, token, pageSize, ct);
+        public Task SaveNoteAsync(NoteModel note, CancellationToken ct = default)
+            => _inner.SaveNoteAsync(note, ct);
+        public Task DeleteNoteAsync(string id, CancellationToken ct = default)
+            => _inner.DeleteNoteAsync(id, ct);
+        public Task AddNotebookAsync(NotebookModel notebook, CancellationToken ct = default)
+            => _inner.AddNotebookAsync(notebook, ct);
+        public Task ExportAsync(IReadOnlyList<NotebookModel> notebooks, IReadOnlyList<NoteModel> notes, string path, CancellationToken ct = default)
+            => _inner.ExportAsync(notebooks, notes, path, ct);
+    }
+
+    // Every note load fails after the loader yields, as an unreachable repository does.
+    private sealed class UnavailableNotesRepository : INoteRepository
+    {
+        private readonly InMemoryNoteRepository _inner =
+            new(SeedData.Build(), loadNotesDelay: TimeSpan.Zero);
+
+        public async Task<IReadOnlyList<NoteModel>> LoadNotesAsync(string notebookId, CancellationToken ct = default)
+        {
+            await Task.Yield();
+            throw new IOException("the notes repository is unreachable");
+        }
+
+        public Task<(IReadOnlyList<NotebookModel> Notebooks, IReadOnlyList<NoteModel> Notes)> LoadAllAsync(CancellationToken ct = default)
+            => _inner.LoadAllAsync(ct);
+        public Task<NoteSearchPage> SearchNotesAsync(string term, string? token, int pageSize, CancellationToken ct = default)
+            => _inner.SearchNotesAsync(term, token, pageSize, ct);
+        public Task SaveNoteAsync(NoteModel note, CancellationToken ct = default)
+            => _inner.SaveNoteAsync(note, ct);
+        public Task DeleteNoteAsync(string id, CancellationToken ct = default)
+            => _inner.DeleteNoteAsync(id, ct);
+        public Task AddNotebookAsync(NotebookModel notebook, CancellationToken ct = default)
+            => _inner.AddNotebookAsync(notebook, ct);
+        public Task ExportAsync(IReadOnlyList<NotebookModel> notebooks, IReadOnlyList<NoteModel> notes, string path, CancellationToken ct = default)
+            => _inner.ExportAsync(notebooks, notes, path, ct);
     }
 }

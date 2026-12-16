@@ -1,3 +1,4 @@
+import Foundation
 //
 // Ends a single-process test run when one test case hangs (#1461).
 //
@@ -12,7 +13,6 @@
 // `VMX_TEST_CASE_TIMEOUT_SECONDS` overrides the default bound of 300 s.
 //
 import XCTest
-import Foundation
 
 final class TestCaseHangGuard: NSObject, XCTestObservation, @unchecked Sendable {
     static let seconds: Int = {

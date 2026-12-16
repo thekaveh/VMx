@@ -32,7 +32,13 @@ public sealed class ReadOnlyObservableList<T> :
 {
     private readonly ObservableList<T> _source;
 
-    internal ReadOnlyObservableList(ObservableList<T> source)
+    /// <summary>
+    /// Creates a read-only facade over <paramref name="source"/>. The facade
+    /// stays attached to <paramref name="source"/>; create one per list
+    /// (spec/21 §3.7).
+    /// </summary>
+    /// <param name="source">The list the facade reads through to.</param>
+    public ReadOnlyObservableList(ObservableList<T> source)
     {
         _source = source;
         // Each facade handler runs even when an earlier one throws; the first

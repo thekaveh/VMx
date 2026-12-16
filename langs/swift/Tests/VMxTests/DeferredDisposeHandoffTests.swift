@@ -17,17 +17,8 @@
 import Combine
 import Foundation
 import XCTest
-@testable import VMx
 
-private final class Shared<T>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: T
-    init(_ value: T) { stored = value }
-    var value: T {
-        get { lock.withLock { stored } }
-        set { lock.withLock { stored = newValue } }
-    }
-}
+@testable import VMx
 
 /// A group that runs `beforeDispose` on each main-thread `dispose()` call,
 /// with the call's 1-based number, before the base disposal.
@@ -79,12 +70,15 @@ final class DeferredDisposeHandoffTests: XCTestCase {
     }
 
     private func makeGroup() -> HandoffGroup {
-        HandoffGroup(name: "group", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE)
+        HandoffGroup(
+            name: "group", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared)
     }
 
-    private func makeComposite(onCurrentChanged: ((ComponentVM?) -> Void)? = nil) -> HandoffComposite {
+    private func makeComposite(onCurrentChanged: ((ComponentVM?) -> Void)? = nil)
+        -> HandoffComposite
+    {
         HandoffComposite(
-            name: "composite", hub: NullMessageHub.INSTANCE, dispatcher: ImmediateDispatcher.INSTANCE,
+            name: "composite", hub: NullMessageHub.shared, dispatcher: ImmediateDispatcher.shared,
             onCurrentChanged: onCurrentChanged
         )
     }
@@ -95,14 +89,14 @@ final class DeferredDisposeHandoffTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        guard case let .failure(.attachmentFailed(error))? = result else {
+        guard case .failure(.attachmentFailed(let error))? = result else {
             return XCTFail(
                 "the foreign add during the handoff was not refused: \(String(describing: result))",
                 file: file, line: line
             )
         }
         XCTAssertTrue(
-            String(describing: type(of: error)).hasSuffix("DisposalAdmissionError"),
+            error is ContainerDisposalAdmissionError,
             "expected a disposal-in-progress refusal, got \(error)",
             file: file, line: line
         )
@@ -128,10 +122,10 @@ final class DeferredDisposeHandoffTests: XCTestCase {
         let x = try leaf("x")
         let group = makeGroup()
         try group.construct()
-        let workerResult = Shared<Result<Void, ContainerOwnershipError>?>(nil)
-        let workerJoin = Shared<DispatchTimeoutResult?>(nil)
+        let workerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let workerJoin = SharedValue<DispatchTimeoutResult?>(nil)
         group.beforeDispose = { [unowned group, unowned self] call in
-            guard call == 2 else { return } // the handoff from the transaction end
+            guard call == 2 else { return }  // the handoff from the transaction end
             workerJoin.value = self.runOnWorker { workerResult.value = group.addResult(x) }
         }
         group.collectionChanged.sink { [unowned group] _ in
@@ -164,11 +158,11 @@ final class DeferredDisposeHandoffTests: XCTestCase {
         let workerProgress = DispatchSemaphore(value: 0)
         let workerDone = DispatchSemaphore(value: 0)
         let mainAddReturned = DispatchSemaphore(value: 0)
-        let workerResult = Shared<Result<Void, ContainerOwnershipError>?>(nil)
-        let handlerWait = Shared<DispatchTimeoutResult?>(nil)
-        let hookWait = Shared<DispatchTimeoutResult?>(nil)
+        let workerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let handlerWait = SharedValue<DispatchTimeoutResult?>(nil)
+        let hookWait = SharedValue<DispatchTimeoutResult?>(nil)
         group.beforeDispose = { [unowned group] call in
-            guard call == 2 else { return } // the handoff from the transaction end
+            guard call == 2 else { return }  // the handoff from the transaction end
             Thread.detachNewThread {
                 workerResult.value = group.addResult(x)
                 workerProgress.signal()
@@ -191,7 +185,9 @@ final class DeferredDisposeHandoffTests: XCTestCase {
 
         XCTAssertEqual(workerDone.wait(timeout: deadline()), .success)
         XCTAssertEqual(hookWait.value, .success)
-        XCTAssertNil(handlerWait.value, "the foreign add was admitted and its handler waited for the main add")
+        XCTAssertNil(
+            handlerWait.value,
+            "the foreign add was admitted and its handler waited for the main add")
         assertDisposalRefusal(workerResult.value)
         XCTAssertEqual(group.mainCalls, 2)
         XCTAssertFalse(group.snapshot().contains { $0 === x })
@@ -208,10 +204,10 @@ final class DeferredDisposeHandoffTests: XCTestCase {
         let x = try leaf("x")
         let composite = makeComposite()
         try composite.construct()
-        let workerResult = Shared<Result<Void, ContainerOwnershipError>?>(nil)
-        let workerJoin = Shared<DispatchTimeoutResult?>(nil)
+        let workerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let workerJoin = SharedValue<DispatchTimeoutResult?>(nil)
         composite.beforeDispose = { [unowned composite, unowned self] call in
-            guard call == 2 else { return } // the handoff from the transaction end
+            guard call == 2 else { return }  // the handoff from the transaction end
             workerJoin.value = self.runOnWorker { workerResult.value = composite.addResult(x) }
         }
         composite.collectionChanged.sink { [unowned composite] _ in
@@ -236,17 +232,17 @@ final class DeferredDisposeHandoffTests: XCTestCase {
     func testCompositePublicationHandoffRefusesAForeignAdd() throws {
         let b = try leaf("b")
         let x = try leaf("x")
-        let compositeRef = Shared<HandoffComposite?>(nil)
+        let compositeRef = SharedValue<HandoffComposite?>(nil)
         let composite = makeComposite(onCurrentChanged: { value in
             if Thread.isMainThread && value != nil { compositeRef.value?.dispose() }
         })
         compositeRef.value = composite
         composite.add(b)
         try composite.construct()
-        let workerResult = Shared<Result<Void, ContainerOwnershipError>?>(nil)
-        let workerJoin = Shared<DispatchTimeoutResult?>(nil)
+        let workerResult = SharedValue<Result<Void, ContainerOwnershipError>?>(nil)
+        let workerJoin = SharedValue<DispatchTimeoutResult?>(nil)
         composite.beforeDispose = { [unowned composite, unowned self] call in
-            guard call == 2 else { return } // the handoff from the publication end
+            guard call == 2 else { return }  // the handoff from the publication end
             workerJoin.value = self.runOnWorker { workerResult.value = composite.addResult(x) }
         }
 

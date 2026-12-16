@@ -8,6 +8,7 @@
 import Combine
 import Foundation
 import XCTest
+
 @testable import VMx
 
 final class LazyBuiltinCommandTests: XCTestCase {
@@ -66,8 +67,10 @@ final class LazyBuiltinCommandTests: XCTestCase {
 
     func testCommandsReadBeforeAnyTransitionRaiseCanExecuteChangedOnTheTransition() throws {
         let vm = makeVM()
-        let commands = [vm.selectCommand, vm.deselectCommand, vm.selectNextCommand,
-                        vm.selectPreviousCommand, vm.reconstructCommand]
+        let commands = [
+            vm.selectCommand, vm.deselectCommand, vm.selectNextCommand,
+            vm.selectPreviousCommand, vm.reconstructCommand,
+        ]
         var changes = Array(repeating: 0, count: commands.count)
         let subscriptions = commands.enumerated().map { index, command in
             command.canExecuteChanged.sink { changes[index] += 1 }
@@ -76,7 +79,8 @@ final class LazyBuiltinCommandTests: XCTestCase {
         try vm.construct()
 
         for (index, count) in changes.enumerated() {
-            XCTAssertGreaterThan(count, 0, "command \(index) must raise canExecuteChanged on the transition")
+            XCTAssertGreaterThan(
+                count, 0, "command \(index) must raise canExecuteChanged on the transition")
         }
         _ = subscriptions
         vm.dispose()

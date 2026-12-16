@@ -6,7 +6,7 @@ advertised extension point ``MessageHubProto`` and forced ``# type: ignore`` at 
 ``with_null_services`` call sites.  This test wires a *structural* hub — one that
 satisfies the protocol without subclassing ``MessageHub`` — through ``services()``
 and verifies the VM publishes to it, proving the protocol is honoured at runtime
-(the ``mypy --strict`` gate proves it at type-check time).
+(the tests' mypy run, ``mypy-tests.ini``, proves it at type-check time).
 """
 
 from __future__ import annotations
@@ -38,7 +38,8 @@ class _RecordingHub:
 
 def test_component_builder_accepts_hub_protocol() -> None:
     # Bind the structural hub to the protocol-typed name: if ``services`` still
-    # demanded the concrete class this would be a type error under mypy --strict.
+    # demanded the concrete class this would be a type error in the tests' mypy
+    # run (mypy-tests.ini).
     recording = _RecordingHub()
     hub: MessageHubProto[Message] = recording
 
@@ -56,7 +57,7 @@ def test_modeled_component_builder_accepts_hub_protocol() -> None:
     hub: MessageHubProto[Message] = recording
 
     vm = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[str]()
         .name("modeled")
         .model("hello")
         .services(hub, RxDispatcher.immediate())

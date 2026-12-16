@@ -17,6 +17,11 @@ class ManualScheduler implements SchedulerLike {
     return this.#scheduler.now();
   }
 
+  /** Pending actions, delayed ones included; 0 after dispose. */
+  get queued(): number {
+    return this.#disposed ? 0 : this.#scheduler.actions.length;
+  }
+
   schedule<T>(
     work: (this: SchedulerAction<T>, state?: T) => void,
     delay = 0,
@@ -60,6 +65,21 @@ export class ManualDispatcher implements IDispatcher {
   flushAll(): void {
     this.flushForeground();
     this.flushBackground();
+  }
+
+  /** Number of foreground actions waiting for a flush. */
+  get foregroundQueuedCount(): number {
+    return this.#foreground.queued;
+  }
+
+  /** Number of background actions waiting for a flush. */
+  get backgroundQueuedCount(): number {
+    return this.#background.queued;
+  }
+
+  /** Number of actions waiting in both queues. */
+  get queuedCount(): number {
+    return this.foregroundQueuedCount + this.backgroundQueuedCount;
   }
 
   dispose(): void {

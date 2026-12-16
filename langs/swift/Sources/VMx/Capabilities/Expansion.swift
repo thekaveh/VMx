@@ -139,6 +139,18 @@ public final class ExpandableState: Expandable, Collapsible, ExpansionTogglable 
         }
     }
 
+    /// Sets the expansion from a Boolean: `true` behaves as `expand()` and
+    /// `false` as `collapse()`. A call with the current value changes nothing,
+    /// so `isExpandedChanged` and the commands' `canExecuteChanged` stay silent.
+    /// After `dispose()` the call does nothing. `isExpanded` stays read-only.
+    public func setExpanded(_ expanded: Bool) {
+        if expanded {
+            expand()
+        } else {
+            collapse()
+        }
+    }
+
     /// Dispose the commands that were read, complete `isExpandedChanged`, and
     /// make later mutations inert. `isExpanded` retains its last reading.
     /// Idempotent.

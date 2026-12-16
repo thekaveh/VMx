@@ -1,3 +1,4 @@
+import Combine
 //
 // RelayCommand — concrete `Command` backed by a predicate + task closure.
 //
@@ -5,6 +6,8 @@
 //
 // Behavior contract (mirrors the other flavors):
 // - Predicate nil → `canExecute()` returns true unconditionally.
+// - A reason function (builder `blockedReason(_:)`, spec/04 §5.1) makes `canExecute()` false while
+//   it returns text, and `blockedReason()` reports that text (`ReasonedCommand`).
 // - Task nil → `execute()` is a no-op (no error raised).
 // - `execute()` is gated on `canExecute()`: if false, returns immediately.
 // - The task and predicate closures are non-throwing (`() -> Void`, `() -> Bool`).
@@ -18,26 +21,13 @@
 // - Builder is immutable: every setter returns a new builder instance.
 // - Triggers are additive across `.triggers(...)` calls.
 //
+// The state and its disposal rules live in `RelayCore`, which `RelayCommandOf` shares.
+//
 import Foundation
-import Combine
 
-public final class RelayCommand: Command {
-    private let task: (() -> Void)?
-    private let predicate: (() -> Bool)?
-    private let sendCanExecuteChanged: () -> Void
-    private let finishCanExecuteChanged: () -> Void
-    private let canExecuteChangedPublisher: AnyPublisher<Void, Never>
+public final class RelayCommand: Command, ReasonedCommand {
+    private let core: RelayCore<Void>
     private let errorsSubject = PassthroughSubject<Error, Never>()
-    private var cancellables: Set<AnyCancellable> = []
-    private let disposalLock = NSLock()
-    private var disposed = false
-
-    /// Re-reads disposal under the lock, so a `dispose()` on another thread is seen.
-    private var isDisposed: Bool {
-        disposalLock.lock()
-        defer { disposalLock.unlock() }
-        return disposed
-    }
 
     public convenience init(
         task: (() -> Void)?,
@@ -48,54 +38,58 @@ public final class RelayCommand: Command {
     }
 
     /// With `concurrentDelivery`, `canExecuteChanged` goes through a
-    /// `VMxConcurrentSubject`, which holds no lock while a sink runs, so a
-    /// sink on one thread never blocks a send on another. `FormVM` uses it
-    /// for its approve and deny commands (ADR-0174 §2.3). Otherwise a Combine
-    /// `PassthroughSubject` delivers it.
+    /// `VMxConcurrentSubject` (see `RelayCore`). `FormVM` uses it for its
+    /// approve and deny commands (ADR-0174 §2.3).
     init(
         task: (() -> Void)?,
         predicate: (() -> Bool)?,
         triggers: [AnyPublisher<Void, Never>],
-        concurrentDelivery: Bool
+        concurrentDelivery: Bool,
+        blockedReason: (() -> String?)? = nil
     ) {
-        self.task = task
-        self.predicate = predicate
-        if concurrentDelivery {
-            let subject = VMxConcurrentSubject<Void, Never>()
-            sendCanExecuteChanged = { subject.send(()) }
-            finishCanExecuteChanged = { subject.send(completion: .finished) }
-            canExecuteChangedPublisher = subject.eraseToAnyPublisher()
+        let coreTask: ((()) -> Void)?
+        if let body = task {
+            coreTask = { (_: ()) in body() }
         } else {
-            let subject = PassthroughSubject<Void, Never>()
-            sendCanExecuteChanged = { subject.send(()) }
-            finishCanExecuteChanged = { subject.send(completion: .finished) }
-            canExecuteChangedPublisher = subject.eraseToAnyPublisher()
+            coreTask = nil
         }
-
-        let send = sendCanExecuteChanged
-        for trigger in triggers {
-            trigger
-                .sink { _ in send() }
-                .store(in: &cancellables)
+        let corePredicate: ((()) -> Bool)?
+        if let check = predicate {
+            corePredicate = { (_: ()) in check() }
+        } else {
+            corePredicate = nil
         }
+        let coreReason: ((()) -> String?)?
+        if let reason = blockedReason {
+            coreReason = { (_: ()) in reason() }
+        } else {
+            coreReason = nil
+        }
+        core = RelayCore(
+            task: coreTask,
+            predicate: corePredicate,
+            triggers: triggers,
+            concurrentDelivery: concurrentDelivery,
+            blockedReason: coreReason
+        )
     }
 
     public func canExecute() -> Bool {
-        guard !isDisposed else { return false }
-        guard let predicate else { return true }
-        // Swift closures can't "throw and be treated as false" without an
-        // explicit `throws` signature; this matches the other flavors'
-        // behavior at the level of "predicate returned false".
-        return predicate() && !isDisposed
+        core.canExecute(())
+    }
+
+    /// Application text that explains why `canExecute()` is false, or nil (spec/04 §5.1).
+    /// Nil when no reason function was set. Re-read on each call.
+    public func blockedReason() -> String? {
+        core.blockedReason(())
     }
 
     public func execute() {
-        guard canExecute() else { return }
-        task?()
+        core.execute(())
     }
 
     public var canExecuteChanged: AnyPublisher<Void, Never> {
-        canExecuteChangedPublisher
+        core.canExecuteChanged
     }
 
     /// Failures of this command's execution that the command reports, one per failed `execute()`.
@@ -114,20 +108,12 @@ public final class RelayCommand: Command {
     /// Emits one re-evaluation notification without invoking user closures.
     /// Repeated calls are additive; calls after disposal are no-ops.
     public func raiseCanExecuteChanged() {
-        guard !isDisposed else { return }
-        sendCanExecuteChanged()
+        core.raise()
     }
 
     /// Idempotent. Subsequent calls are a no-op.
     public func dispose() {
-        disposalLock.lock()
-        let wasDisposed = disposed
-        disposed = true
-        disposalLock.unlock()
-        guard !wasDisposed else { return }
-        sendCanExecuteChanged()
-        cancellables.removeAll()
-        finishCanExecuteChanged()
+        guard core.dispose() else { return }
         errorsSubject.send(completion: .finished)
     }
 

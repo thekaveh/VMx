@@ -11,6 +11,7 @@ import { BuilderValidationError } from "../builders/exceptions.js";
 import { isUnset } from "../builders/required.js";
 import { patchState } from "../builders/builderState.js";
 import { ComponentVMBase } from "../components/componentVMBase.js";
+import { requireChild } from "../components/requireChild.js";
 import { ViewModelType } from "../components/types.js";
 import { ConstructionStatus } from "../lifecycle/status.js";
 import { PropertyChangedMessage } from "../messages/propertyChanged.js";
@@ -82,6 +83,39 @@ interface BatchAttachCandidate<TVM, TKey> {
    * (spec/18 §6, ADR-0212). They join the index when the candidate attaches.
    */
   subtree: Array<readonly [TKey, TVM]>;
+}
+
+/**
+ * The state one `attachMany` call threads through its four phases (spec/18 §6).
+ * Each phase method reads and writes these fields in place.
+ */
+interface BatchAttachState<TVM, TKey> {
+  readonly root: TVM;
+  readonly options: BatchAttachOptions<TVM, TKey>;
+  readonly parked: readonly TVM[];
+  readonly incoming: readonly TVM[];
+  readonly policy: MissingParentPolicy;
+  readonly added: TVM[];
+  readonly duplicates: TVM[];
+  readonly orphans: TVM[];
+  readonly rejections: BatchAttachRejection<TVM>[];
+  /** The materialized tree's nodes, first node per key. */
+  readonly existing: Map<TKey, TVM>;
+  readonly candidates: BatchAttachCandidate<TVM, TKey>[];
+  readonly candidateKeys: Set<TKey>;
+  /**
+   * Each accepted candidate's own key, by key (HIER-048). The subtree claims
+   * stay in candidateKeys only.
+   */
+  readonly candidateOwnKeys: Map<TKey, TVM>;
+  /** The descendant claims of accepted candidates, by key (ADR-0212). */
+  readonly descendantClaims: Map<TKey, TVM>;
+}
+
+/** The result of one `attachMany` call, read from its state after the phases. */
+function batchResult<TVM, TKey>(state: BatchAttachState<TVM, TKey>): BatchAttachResult<TVM> {
+  const { added, duplicates, orphans, rejections } = state;
+  return { added, duplicates, orphans, rejections };
 }
 
 /**
@@ -234,6 +268,31 @@ export abstract class HierarchicalVM<
     return this.#children;
   }
 
+  /**
+   * True if and only if this node holds a child cache: false before the first
+   * `children` read, after `invalidateChildren`, and after a rejected
+   * hydration. Reading it calls no children factory (spec/18 §4.1).
+   */
+  get isChildrenMaterialized(): boolean {
+    return this.#children !== null;
+  }
+
+  /**
+   * A snapshot of this node followed by its materialized descendants in
+   * pre-order, as a new array on each call. It calls no children factory,
+   * constructs no node and publishes no message (spec/18 §4.1).
+   */
+  materializedSubtree(): TVM[] {
+    const nodes: TVM[] = [];
+    const stack: TVM[] = [this.#self];
+    while (stack.length > 0) {
+      const node = stack.pop() as TVM;
+      nodes.push(node);
+      if (node.#children !== null) stack.push(...[...node.#children].reverse());
+    }
+    return nodes;
+  }
+
   // ── Path ─────────────────────────────────────────────────────────────────
 
   /**
@@ -273,7 +332,7 @@ export abstract class HierarchicalVM<
   addChild(child: TVM): void {
     this.#rejectStructuralReentry();
     // Runtime guard: callers may pass null/undefined from untyped contexts.
-    if ((child as unknown) == null) throw new Error("child must not be null");
+    requireChild(child);
     this.#rejectIfDisposed();
     this.#attachChild(child, false);
   }
@@ -285,13 +344,13 @@ export abstract class HierarchicalVM<
   removeChild(child: TVM): void {
     this.#rejectStructuralReentry();
     // Runtime guard: callers may pass null/undefined from untyped contexts.
-    if ((child as unknown) == null) throw new Error("child must not be null");
+    requireChild(child);
     this.#rejectIfDisposed();
     const list = this.#requireChildren();
     const index = list.indexOf(child);
     if (index < 0) return; // not a child — no-op
     list.splice(index, 1);
-    child.#setHierarchicalParent(null);
+    child.#setHierarchicalParent(null, false);
     this._hub.send(
       new TreeStructureChangedMessage(
         this.#self,
@@ -301,6 +360,9 @@ export abstract class HierarchicalVM<
         index,
       ),
     );
+    // The structure message goes first; the child's Parent message follows,
+    // so a change made by a Parent subscriber is published after it (ADR-0284).
+    child.#notifyParentChanged();
   }
 
   /**
@@ -310,7 +372,7 @@ export abstract class HierarchicalVM<
   reparentChild(child: TVM): void {
     this.#rejectStructuralReentry();
     // Runtime guard: callers may pass null/undefined from untyped contexts.
-    if ((child as unknown) == null) throw new Error("child must not be null");
+    requireChild(child);
     this.#rejectIfDisposed();
     this.#attachChild(child, true);
   }
@@ -345,18 +407,24 @@ export abstract class HierarchicalVM<
     if (oldList !== null && oldIndex >= 0) oldList.splice(oldIndex, 1);
     try {
       list.push(child);
-      child.#setHierarchicalParent(this.#self);
+      child.#setHierarchicalParent(this.#self, false);
     } catch (error) {
       const inserted = list.indexOf(child);
       if (inserted >= 0) list.splice(inserted, 1);
       if (oldList !== null && oldIndex >= 0) oldList.splice(oldIndex, 0, child);
       if (child.#hierarchicalParent !== oldParent) {
-        child.#setHierarchicalParent(oldParent);
+        child.#setHierarchicalParent(oldParent, false);
       }
       throw error;
     }
 
     const reparented = explicitReparent || oldParent !== null;
+    // HIER-047: items parked while the child was a structural root join the
+    // receiver's structural root. This runs only after the link succeeded.
+    if (child.#parkedAttachItems.length > 0) {
+      this.#treeRoot().#parkedAttachItems.push(...child.#parkedAttachItems);
+      child.#parkedAttachItems = [];
+    }
     this._hub.send(
       new TreeStructureChangedMessage(
         this.#self,
@@ -366,6 +434,9 @@ export abstract class HierarchicalVM<
         reparented ? -1 : newIndex,
       ),
     );
+    // The structure message goes first; the child's Parent message follows,
+    // so a change made by a Parent subscriber is published after it (ADR-0284).
+    child.#notifyParentChanged();
   }
 
   /** Number of missing-parent items retained on this node's structural root. */
@@ -389,15 +460,38 @@ export abstract class HierarchicalVM<
     const incoming = Array.from(items);
     const parked = [...root.#parkedAttachItems];
     root.#parkedAttachItems = [];
-    const added: TVM[] = [];
-    const duplicates: TVM[] = [];
-    const orphans: TVM[] = [];
-    const rejections: BatchAttachRejection<TVM>[] = [];
-    const policy = options.onMissingParent ?? MissingParentPolicy.Park;
+    const state: BatchAttachState<TVM, TKey> = {
+      root,
+      options,
+      parked,
+      incoming,
+      policy: options.onMissingParent ?? MissingParentPolicy.Park,
+      added: [],
+      duplicates: [],
+      orphans: [],
+      rejections: [],
+      existing: new Map<TKey, TVM>(),
+      candidates: [],
+      candidateKeys: new Set<TKey>(),
+      candidateOwnKeys: new Map<TKey, TVM>(),
+      descendantClaims: new Map<TKey, TVM>(),
+    };
+    if (!this.#indexExisting(state)) return batchResult(state);
+    this.#classify(state);
+    const unresolved = this.#resolveParents(state);
+    this.#classifyUnresolved(state, unresolved);
+    return batchResult(state);
+  }
 
-    const existing = new Map<TKey, TVM>();
+  /**
+   * Phase 1 (spec/18 §6): index the keys of the existing tree. Returns false
+   * when a selector failed: every parked and incoming item is then rejected as
+   * SelectorFailed, and the parked list is kept.
+   */
+  #indexExisting<TKey>(state: BatchAttachState<TVM, TKey>): boolean {
+    const { root, options, parked, incoming, existing, rejections } = state;
     try {
-      for (const node of root.#materializedSubtree()) {
+      for (const node of root.materializedSubtree()) {
         const key = options.keyOf(node);
         this.#validateBatchKey(key);
         if (!existing.has(key)) existing.set(key, node);
@@ -411,13 +505,31 @@ export abstract class HierarchicalVM<
           error,
         ));
       }
-      return { added, duplicates, orphans, rejections };
+      return false;
     }
+    return true;
+  }
 
-    const candidates: BatchAttachCandidate<TVM, TKey>[] = [];
-    const candidateKeys = new Set<TKey>();
-    // The descendant claims of accepted candidates, by key (ADR-0212).
-    const descendantClaims = new Map<TKey, TVM>();
+  /**
+   * Phase 2 (spec/18 §6, ADR-0212): classify each parked item, then each
+   * incoming item, as a candidate, a duplicate or a rejection. A candidate
+   * claims the keys of its materialized subtree.
+   */
+  #classify<TKey>(state: BatchAttachState<TVM, TKey>): void {
+    const {
+      root,
+      options,
+      parked,
+      incoming,
+      policy,
+      existing,
+      duplicates,
+      rejections,
+      candidates,
+      candidateKeys,
+      candidateOwnKeys,
+      descendantClaims,
+    } = state;
     const activeItems: Array<readonly [TVM, boolean]> = [
       ...parked.map((item) => [item, true] as const),
       ...incoming.map((item) => [item, false] as const),
@@ -451,6 +563,11 @@ export abstract class HierarchicalVM<
         rejections.push({ item, reason: BatchAttachRejectionReason.AlreadyAttached });
         continue;
       }
+      if (candidateOwnKeys.get(key) === item) {
+        // HIER-048: the same instance as the candidate that holds its key is one
+        // entry, so a parked item sent again is neither reported nor attached twice.
+        continue;
+      }
       if (candidateKeys.has(key)) {
         duplicates.push(item);
         rejections.push({ item, reason: BatchAttachRejectionReason.DuplicateBatchKey });
@@ -467,7 +584,7 @@ export abstract class HierarchicalVM<
       const claimed = new Set<TKey>([key]);
       let subtreeRejection: BatchAttachRejectionReason | null = null;
       let subtreeError: unknown = undefined;
-      for (const descendant of item.#materializedSubtree().slice(1)) {
+      for (const descendant of item.materializedSubtree().slice(1)) {
         let descendantKey: TKey;
         try {
           descendantKey = options.keyOf(descendant);
@@ -500,6 +617,7 @@ export abstract class HierarchicalVM<
       }
 
       for (const claim of claimed) candidateKeys.add(claim);
+      candidateOwnKeys.set(key, item);
       for (const [subtreeKey, node] of subtree) descendantClaims.set(subtreeKey, node);
       candidates.push({
         item,
@@ -509,7 +627,17 @@ export abstract class HierarchicalVM<
         subtree,
       });
     }
+  }
 
+  /**
+   * Phase 3 (spec/18 §6): attach each candidate whose parent is in the tree,
+   * in rounds, until a round attaches nothing. Returns the candidates that
+   * remain unattached.
+   */
+  #resolveParents<TKey>(
+    state: BatchAttachState<TVM, TKey>,
+  ): BatchAttachCandidate<TVM, TKey>[] {
+    const { root, existing, candidates, added, rejections } = state;
     let unresolved = candidates;
     while (unresolved.length > 0) {
       const next: BatchAttachCandidate<TVM, TKey>[] = [];
@@ -522,10 +650,19 @@ export abstract class HierarchicalVM<
           next.push(candidate);
           continue;
         }
+        // HIER-047: the candidate's parked items, read before its attach. A
+        // rolled-back attach returns them to the candidate.
+        const carriedParked = [...candidate.item.#parkedAttachItems];
         try {
           parent.addChild(candidate.item);
         } catch (error) {
           this.#rollbackBatchAttach(parent, candidate.item);
+          if (carriedParked.length > 0) {
+            root.#parkedAttachItems = root.#parkedAttachItems.filter(
+              (item) => !carriedParked.includes(item),
+            );
+            candidate.item.#parkedAttachItems = carriedParked;
+          }
           rejections.push(this.#rejection(
             candidate.item,
             BatchAttachRejectionReason.AttachmentFailed,
@@ -541,6 +678,23 @@ export abstract class HierarchicalVM<
       unresolved = next;
       if (!progressed) break;
     }
+    return unresolved;
+  }
+
+  /**
+   * Phase 4 (spec/18 §6, ADR-0281): drop the parked copies of items this batch
+   * attached, then classify the unattached rest as cycles, orphans or parked
+   * items.
+   */
+  #classifyUnresolved<TKey>(
+    state: BatchAttachState<TVM, TKey>,
+    unresolved: BatchAttachCandidate<TVM, TKey>[],
+  ): void {
+    const { root, added, orphans, rejections } = state;
+    // An item this batch attached is in the tree now, so an earlier move of its parked
+    // copy onto the root's list is stale and is dropped (ADR-0281).
+    const attachedHere = new Set<TVM>(added);
+    root.#parkedAttachItems = root.#parkedAttachItems.filter((item) => !attachedHere.has(item));
 
     // A subtree key maps to the candidate that claims it, so a parent key
     // that names the candidate's own descendant is a cycle (ADR-0212).
@@ -560,8 +714,6 @@ export abstract class HierarchicalVM<
         if (candidate.retainIfMissing) root.#parkedAttachItems.push(candidate.item);
       }
     }
-
-    return { added, duplicates, orphans, rejections };
   }
 
   /**
@@ -732,17 +884,6 @@ export abstract class HierarchicalVM<
     return false;
   }
 
-  #materializedSubtree(): TVM[] {
-    const nodes: TVM[] = [];
-    const stack: TVM[] = [this.#self];
-    while (stack.length > 0) {
-      const node = stack.pop() as TVM;
-      nodes.push(node);
-      if (node.#children !== null) stack.push(...[...node.#children].reverse());
-    }
-    return nodes;
-  }
-
   #validateBatchKey(key: unknown): void {
     if (key == null) throw new Error("keyOf must not return null or undefined");
   }
@@ -806,12 +947,22 @@ export abstract class HierarchicalVM<
     return chain;
   }
 
-  #setHierarchicalParent(parent: TVM | null): void {
+  /**
+   * Links this node to parent and restamps its subtree. When notify is true it
+   * also publishes the Parent message; a structural call passes false and calls
+   * #notifyParentChanged after its own TreeStructureChangedMessage (ADR-0284).
+   */
+  #setHierarchicalParent(parent: TVM | null, notify = true): void {
     if (this.#hierarchicalParent === parent) return;
     this.#hierarchicalParent = parent;
     this.#root = parent === null ? this.#self : parent.#root;
     this.#pathCache = null; // Invalidate path cache.
     this.#invalidatePathCacheDescendants();
+    if (notify) this.#notifyParentChanged();
+  }
+
+  /** Publishes the Parent PropertyChangedMessage for this node on its hub. */
+  #notifyParentChanged(): void {
     this._hub.send(
       PropertyChangedMessage.create(
         this.#self,

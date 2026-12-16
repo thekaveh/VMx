@@ -35,7 +35,15 @@ class ScoredFilteredCompositeVM(FilteredCompositeVM[VM]):
             score = self._scorer(item)
             if score is not None:
                 scored.append((index, score, item))
-        scored.sort(key=lambda entry: (-entry[1], entry[0]))
+        if self._key is None:
+            scored.sort(key=lambda entry: (-entry[1], entry[0]))
+        else:
+            # Descending score, then the comparer, then source order. Both sorts
+            # are stable: the comparer sort keeps source order for equal items,
+            # and the score sort keeps the comparer order within equal scores.
+            key = self._key
+            scored.sort(key=lambda entry: key(entry[2]), reverse=self._reverse)
+            scored.sort(key=lambda entry: -entry[1])
         return [item for _, _, item in scored]
 
     def refresh_scores(self) -> None:

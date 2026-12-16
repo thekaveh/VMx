@@ -1,4 +1,7 @@
-import { Ajv2020, type ErrorObject } from "ajv/dist/2020.js";
+import {
+  validate,
+  type GeneratedValidationError,
+} from "./consumerConformanceValidator.generated.js";
 import schema from "./schemas/consumer-conformance-v1.schema.json" with {
   type: "json",
 };
@@ -11,9 +14,6 @@ import type { ConsumerConformanceSuite } from "./types.js";
 export const consumerConformanceSchema = schema as Readonly<
   Record<string, unknown>
 >;
-
-const ajv = new Ajv2020({ allErrors: true, strict: true });
-const validate = ajv.compile(consumerConformanceSchema);
 
 export function parseConsumerConformance(
   input: unknown,
@@ -51,9 +51,9 @@ function duplicateCaseIdIssues(
 }
 
 function toValidationIssue(
-  error: ErrorObject,
+  error: GeneratedValidationError,
 ): ConsumerConformanceValidationIssue {
-  const params = error.params as Record<string, unknown>;
+  const params = error.params;
   const missing =
     error.keyword === "required" && typeof params["missingProperty"] === "string"
       ? params["missingProperty"]

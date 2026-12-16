@@ -8,14 +8,123 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [4.0.0] — unreleased source version
 
-Swift 4.0.0 is a major release because one change below breaks existing
-callers: `walk(_:)`, `walkExpanded(_:)` and `find(_:where:)` now throw. README
+Swift 4.0.0 is a major release because two changes below break existing
+callers: `walk(_:)`, `walkExpanded(_:)` and `find(_:where:)` now throw, and
+`NotificationHubProtocol` gains a requirement. README
 §6.1 requires a flavor major bump for the flavor's own source-breaking change,
 even when the spec bump is minor. Swift 4.0.0 still implements spec 3.30.0. The
 last public Swift release is 3.24.0. This package also contains the changes in
 the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
+
+- `ManualDispatcher` reports `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount`, as the Rust `ManualDispatcher` does (#1670).
+
+- `CVM-017` tests the existing model equality.
+
+- `HierarchicalVM.isChildrenMaterialized` and `HierarchicalVM.materializedSubtree()` read a node's loaded tree without loading more of it (spec/18 §4.1, ADR-0337, `HIER-050`, `HIER-051`, #2180). `isChildrenMaterialized` is `true` exactly while the node holds a child cache. `materializedSubtree()` returns the node and its materialized descendants in pre-order, as a new array on each call. Neither read calls a children factory, constructs a node or publishes a message, and a disposed node answers both. Both are new members, so a subclass that declares a member of either name must rename it; no existing member changes.
+
+- `AsyncResourceVM` gains a convenience initializer, `init(name:initialValue:loader:hub:dispatcher:hint:retention:cleanupValue:)`, that starts in `Ready(initialValue)` without calling the loader or publishing a notification (spec/23 §3, §8, §9, `ARES-018`, `ARES-019`, #2178). The seed is an accepted value: `.discardPrevious` releases it at reload start, `.retainPrevious` keeps it through `Loading` and `Error`, and with `cleanupValue` it is cleaned once, by a replacing success, `reset()` or disposal. The designated initializer is unchanged.
+
+- `observeProperty(_:_:_:)` returns the typed value stream of one property of a component view-model, selected by a key path (spec/05 §2.4, ADR-0335, `CVM-014`..`CVM-016`, #2176). Each subscription emits the property's current value during the subscribe call, then each changed value, and completes when the source is disposed; a notification of another property does not read it. Cancelling the subscription detaches it from the source, and values wait for demand rather than being dropped. The `Equatable` overload compares values with `==`; the `isEqual:` overload takes a custom comparison. `subscribeValue` and the hub helpers are unchanged.
+
+- `FormVM` gains `isApproving`, a read-only flag that is `true` from an approval's admission until its settlement and `false` after disposal, and `tryApproveAsync()`, which runs `approveAsync()` and returns `true` when its persister completed and its commit was applied (spec/20 §2, §5.3, ADR-0334, #365, `FORM-051`, `FORM-052`). Both are additive: `approveAsync()`, the approve command and `onApproved` are unchanged.
+
+- `FormVM.reset(_:)` replaces the model and the snapshot together, without persisting (spec/20 §5.6, ADR-0332, #617, `FORM-047`..`FORM-050`). A reset always commits, revalidates the new model, and publishes in the `setModel` order: the error map when it changed, `canExecuteChanged` when validity or strict dirty state changed, then one model message, with no `FormRevertedMessage`. A reset that commits while an approval is in flight supersedes that approval's post-persist commit: the approval still settles and publishes `onApproved`, but it neither calls `resetOnApproved` nor advances the snapshot. A reset made from `resetOnApproved` is queued until `onApproved` returns. `FormVM` gains a method only, so existing callers are unchanged.
+
+- `CompositeCommand`, `DecoratorCommand` and `ConfirmationDecoratorCommand` conform to `ReasonedCommand` (ADR-0331, spec/04 §8.1 to §8.3, `CMDD-021`, `CMDD-022`, #2552). A decorator reports its inner command's blocked reason; a composite reports the first child reason in child order only while every child is blocked. A disposed wrapper reports nil. `canExecute()`, `execute()` and disposal are unchanged.
+
+- `blockedReason(_:)` on the relay and async command builders and on `RelayCommandOf`, with the `ReasonedCommand` capability protocol (ADR-0330, spec/04 §5.1, `CMD-027`, `CMD-028`, #616). While the reason function returns text, `canExecute()` is false and `blockedReason()` returns that text; a nil result does not block. `blockedReason()` is nil while the command is disposed or in flight, and the function is re-read on each call. The application raises `canExecuteChanged` when its reason inputs change. `Command` gains no requirement, so existing conformers are unchanged.
+
+- `withParameter(_:_:)` turns a parameterized command into a relay command that every wrapper accepts (ADR-0329, #1842, `CMD-026`).
+
+- `SelectionSet<Key>`: a keyed multi-selection beside `Current`, with one change per operation (ADR-0324, spec/21 §11, `COL-095`..`COL-097`, #1643). `items` lists the selected keys in selection order. `add(_:)`, `remove(_:)` and `toggle(_:)` change one key, and `addRange(_:)`, `replace(_:)`, `retain(_:)` and `clear()` change many and emit once. `changed` is a hot publisher of the new `items` that emits only when the keys or their order change; a subscriber may change the set during delivery. `dispose()` empties the set without emitting and completes `changed`, and later operations do nothing. The helper never changes `Current` or `IsCurrent`.
+
+- `MessageHubProtocol.messages(from:)` returns the messages of one sender through a sender-keyed route (spec 03 §3.7, ADR-0323, `HUB-016` and `HUB-017`, #1635). `MessageHub` provides the route and the sender-scoped helpers use it; other conforming hubs keep the filter over `messages`. The protocol gains no requirement, and the messages and their order do not change.
+
+- `COL-094` conformance tests cover a failed token-page fetch: a failed load or refresh fails through its command, leaves `items`, `currentToken` and `hasMore` unchanged, and publishes nothing (spec 21 §6.2, #1894).
+
+- `NotificationVM.withoutExpiry(notification:hub:scheduler:)` builds a notification that never auto-dismisses. It arms no lifespan timer and no decay tick, and its `remaining` stays at the 60 s lifespan and its `opacity` at 1.0 until the notification is resolved or the VM is disposed. The `NOTIF-026` conformance test covers it (spec/16 §6, ADR-0320, #1640).
+
+- `DismissalNotifyingModalVM` is a refining protocol of `ModalVM` with `dismissed: AnyPublisher<Result, Never>`, and `BasicModalVM` conforms. The signal emits the accepted result once inside `dismiss(_:)` and `dispose()`, before they return, then completes; a subscriber that joins after the dismissal receives the stored result at once. `ModalVM` gains no requirement, so existing implementers stay source-compatible. The `DIA-014` and `DIA-015` conformance tests cover it (ADR-0319, #1638).
+
+- `MessageHub(developmentDiagnostics:diagnosticHandler:)` sets the development drain bound per hub, in any build: `true` applies it, `false` never applies it. `MessageHub()` and `MessageHub(diagnosticHandler:)` keep the DEBUG default. The `HUB-015` conformance test covers a hub with diagnostics off delivering a 10,001-message batch (#2502).
+
+- `ReadOnlyObservableList` has a public initializer, `ReadOnlyObservableList(_:)`, that wraps an `ObservableList` a consumer owns in a read-only view (spec/21 §3.7, ADR-0313, #1861). The view reads through to the list and stays attached to it, so create one view per list. The `COL-093` conformance test covers it.
+
+- `ChangeSet<Key>`: keyed added, changed and removed marks that coalesce until the host takes
+  them. `markAdded(_:)`, `markChanged(_:)` and `markRemoved(_:)` record one mark for a key, and a
+  key holds one pending kind by the table in spec/21 §10.1. `take()` returns a `ChangeSetDiff`
+  with `added`, `changed` and `removed` lists in the set's order and empties the set, so a mark
+  made during a flush belongs to the next take. `pending` emits when a mark makes an empty set
+  non-empty. `dispose()` clears the set and completes `pending`; later marks do nothing
+  (ADR-0309, spec/21 §10, `COL-088`..`COL-092`, #1658).
+
+- `PagedComposition` page commands: `moveToFirstPageCommand`, `moveToPreviousPageCommand`,
+  `moveToNextPageCommand` and `moveToLastPageCommand` are cached `RelayCommand` properties over the
+  four page moves. The first and previous commands are enabled when `currentPageIndex > 0`; the
+  next and last commands when `currentPageIndex < pageCount - 1`. They re-evaluate on changes to
+  `currentPageIndex` and `pageCount` only. `dispose()` disposes the commands that were read, and a
+  command read after disposal is inert. Swift adds no `refresh`: `setSource(_:)` already delivers a
+  source change (ADR-0308, spec/21 §5.1, `COL-086`, `COL-087`, #1628).
+
+- `FilteredCompositeVM.moveToFirstVisible()`, `moveToLastVisible()` and a settable `wrap` (default `false`): Home and End moves select the first and last visible item in `visible` order, and with `wrap` on, next on the last item selects the first and previous on the first selects the last. Every move goes through `setCurrent(_:)`, so `changed` fires once per effective change, and setting `wrap` publishes nothing. A disposed projection ignores the moves. Existing moves, initializers and conformers are unchanged (ADR-0333, spec/06 §9, `COMP-062`..`COMP-065`, #620).
+
+- `FilteredCompositeVM` ordering: an optional comparer orders the visible items. Pass it as
+  `areInIncreasingOrder` to the new convenience initializer, or set it, or clear it with `nil`,
+  through `setOrder(_:)`. Items that compare equal keep source order. A `ScoredFilteredCompositeVM`
+  orders by descending score, then by the comparer, then by source order. Setting or clearing the
+  comparer recomputes the projection once: one reset, then one `changed`. A disposed projection
+  ignores it. Existing initializers and the scored order are unchanged (ADR-0306, spec/06 §9,
+  `COMP-059`, `COMP-060`, #2564).
+
+- `FilteredCompositeVM.collectionChanged` and `PagedComposition(sourceFiltered:pageSize:)`: a
+  filtered view is an observed paging source. After each projection recompute it publishes one
+  reset-action `CollectionChangedEvent` before `changed`, and a change of `current` alone publishes
+  none. `dispose()` completes the stream. The pager pages `visible` in view order, clamps its page
+  index on each reset, and never reads or changes `current` (ADR-0305, spec/21 §5.5, `COL-084`,
+  `COL-085`, #1629).
+
+- `ObservableList.collectionChanged` and `ReadOnlyObservableList.collectionChanged`: one
+  any-change stream under the name that `CompositeVM` and `GroupVM` already use. It sends a
+  reset-action `CollectionChangedEvent` once for each effective change, after the granular event
+  and before `propertyChanged("Count")`, and once at the outermost batch exit that mutated the list.
+  The four granular publishers are unchanged (ADR-0304, spec/21 §3.2, `COL-082`, `COL-083`, #1632).
+
+- `AsyncResourceVM.reset()` intent returns a loaded, failed or loading resource to `Idle` and
+  releases its value through `cleanupValue`, once (ADR-0303, `ARES-016`, `ARES-017`, #1622).
+  It has no command. From `Idle` and after disposal it is a silent no-op that never calls the
+  loader.
+
+- `AsyncResourceVM.refresh()` and `AsyncResourceVM.ensureLoaded()` intents (ADR-0302,
+  `ARES-014`, `ARES-015`, #2182). `refresh()` loads from `Idle` and reloads from any other
+  status, superseding the current operation. `ensureLoaded()` loads from `Idle`, retries from
+  `Error`, and starts nothing in `Loading` or `Ready`. Both are silent no-ops after disposal.
+  Neither adds a command; `ARES-001`..`ARES-013` keep their meaning.
+
+- `NotificationHubProtocol.postWithoutWaiting(_:)`, a non-suspending post. It adds the
+  notification to `pending` before it returns, and a later `resolve` removes it
+  (ADR-0300, #1641).
+
+- `TokenPagedComposition` gains a `cleanupItem:` designated initializer. The callback
+  releases each item the composition displaces, drops uncommitted or holds at disposal,
+  once, after the notification steps (ADR-0301, spec/21 §6.2, `COL-079`..`COL-081`,
+  #1627). The previous initializer stays as a convenience initializer, so existing calls
+  compile unchanged.
+
+- `ARES-001` tests assert the construction hint (ADR-0296, #1589). This flavor already behaved this way.
+
+- `CMD-024` structural test: a Swift predicate cannot throw (ADR-0293).
+
+- `FORM-009` conformance test for the awaited approve of a clean strict form (ADR-0291, #1803).
+
+- `EXP-009` conformance test: a failing change subscriber does not stop the expansion command triggers (ADR-0275).
+
+- `NOTIF-022` conformance test: a failing `Pending` subscriber drops no snapshot (ADR-0274).
+
+- `CMDD-020` conformance test: the composite runs its children in order; a Swift child cannot throw (ADR-0269).
+
+- `HUB-014` conformance test: the development drain bound reports a publish cycle (ADR-0268).
 
 - `HIER-045` conformance markers (ADR-0258, #1919).
   `testEagerConstructSkipsDisposedChild` and
@@ -195,7 +304,36 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   publisher completes when the command is disposed. `execute()` still returns no
   error.
 
+- `FilteredCompositeVM.refresh()`, a public member that reruns the current predicate over the
+  source and reconciles `current` by the cursor policy, as `setPredicate(_:)` does. It publishes
+  one reset and one `changed`. A disposed projection changes nothing. Use it when a predicate
+  reads state outside the source, such as a search term, instead of setting an equivalent
+  predicate again (spec/06 §9, `COMP-061`, ADR-0307, #1631).
+
+- `ExpandableState.setExpanded(_:)` sets the expansion from a Boolean: `true` behaves as `expand()` and `false` as `collapse()`. A call with the current value changes nothing, and a call after `dispose()` does nothing. `EXP-010` covers it (spec/05 §8, ADR-0339).
+
 ### Changed
+
+- Internal: a property change no longer copies the subscriber array of its local `propertyChanged` stream. `VMxConcurrentSubject.send(_:)` iterates a copy-on-write snapshot of the entries, so the notification allocates no array. No public member changes (#2501).
+
+- An overflow of an enabled development drain bound with no `diagnosticHandler` calls `preconditionFailure`, so it traps in every build, not only DEBUG (#2502). A default DEBUG hub traps as before; a release hub has the bound off by default.
+
+- **Breaking:** `NotificationHubProtocol` gains the requirement `postWithoutWaiting(_:)`; a
+  type outside VMx that conforms to the protocol must implement it (ADR-0300).
+
+- Internal: `RelayCommand` and `RelayCommandOf` share one internal core for the trigger, notification and disposal code, and the command wrappers keep their disposal state in one internal type. No public member changes (#1932).
+
+- Internal: one disposal-refusal marker, one thread key, one one-shot latch and `withLock` sections replace repeated Swift code. The dynamic type name of a `GroupVM` disposal refusal's inner error is now `ContainerDisposalAdmissionError` (#1947).
+
+- `clear()` on an empty `ObservableDictionary`, `CompositeVM` or `GroupVM` no longer raises a local `Reset`, publishes a hub `Reset` or dirties a batch (ADR-0292, #1781).
+
+- A `TokenPagedComposition` load whose page is empty no longer publishes a `Reset` collection event. It still publishes the `items`, `currentToken` and `hasMore` notifications and re-signals both commands (ADR-0287, spec/21 §6.2, `COL-078`, #2310).
+
+- `COMP-057`: a disposed composite or group refuses membership changes (ADR-0285, #1800).
+
+- Structural calls send the receiver's `TreeStructureChangedMessage` before the moved child's `Parent` message, so a change made by a `Parent` subscriber is published after the call's own structure message (ADR-0284, `HIER-049`, #1908). Counts and values are unchanged.
+
+- Document that the caller owns `TokenPagedComposition` items; the pager never disposes them (ADR-0273, `COL-077`). No behavior change.
 
 - Internal: the one-step is-current setter and the unused `toFinal` and `CodingKeys` of the lifecycle transition table are removed. No public member changes (#1935).
 
@@ -281,7 +419,45 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   construct the VMs are not affected. ADR-0225 records this decision and its
   version consequence: the change ships in this major release.
 
+- `CMD-021` disposal step and `NOTIF-023` conformance tests (#1847).
+
+- `DISP-015` conformance tests (#1839).
+
+- Disposing an `AsyncRelayCommand` now sends one `canExecuteChanged`
+  notification once the command is inert, so a bound control shows the disabled
+  state (spec/04 §10.2, ADR-0311, `CMD-025`, #1849).
+
+- Container membership checks use an identity index (#2503).
+
+- Internal: `ForwardingComponentVM` and `ForwardingCompositeVM` share the four selection rules in one internal `ForwardingSelection`, and `tools/check-swift-forwarding-overrides.py` fails when a base view-model member has no override in a decorator and no reviewed allowlist entry (#1933).
+
+- Internal: the 13 view-model builders share one internal core for the name, hint, hub and dispatcher settings and their checks, and `ReadonlyComponentVMOfBuilder` reuses the writable builder's state. No public member changes (#1931).
+
+- Internal: the test-only seams compile only in debug builds (`#if DEBUG`), so a release build stores no seam state and takes no lock to read one (#1934).
+
+- Internal: `ComponentVMBase.swift` is split into the base class, container
+  ownership, the child walk, `ViewModelType` and `VMxConcurrentSubject`, and the
+  base class, the builders, `ChildOrder`, `CollectionChangedMessage` and the
+  aggregate child enumeration moved to the same areas as in the other flavors.
+  No public API or behavior changes (#1945).
+
+### Deprecated
+
+- `FormVMBuilder.withDefaultServices()` is deprecated; `build()` already defaults the hub to `NullMessageHub.INSTANCE` (ADR-0327, #1586). 5.0.0 removes it.
+
+- `INSTANCE` on `NullMessageHub`, `NullDispatcher`, `ImmediateDispatcher`, `NullDialogService`, `NullLocalizer` and `NullNotificationHub`: use `shared` (ADR-0348, #1948).
+
 ### Fixed
+
+- A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
+
+- A confirmed modeled-CRUD Update or Delete runs only on the item current when the prompt opened; a selection change while the prompt is open skips the action (ADR-0283, `COMP-056`, #1906).
+
+- A modeled leaf's setter prepares the hint, commits `Model` and `ModeledHint` together, then notifies. A failing hinter changes nothing, and a nested assignment supersedes the outer hint notification and callback (ADR-0282, `CVM-013`, #1879).
+
+- Batch attachment: a structural root that gains a parent hands its parked items to the new structural root, and a resent parked instance is reported once (ADR-0281, `HIER-047`, `HIER-048`, #1880).
+
+- A cross-thread notification-hub `Post`, `Resolve` or `Dispose` wait joins the wait-for graph. A cyclic wait is refused and returns at once; its snapshot is delivered later, in order (ADR-0280, `NOTIF-024`, #1877).
 
 - A failed built-in `reconstruct()` is reported on its command's `errors` channel,
   once per failed execution, instead of being dropped by `try?` (ADR-0263, #1920,
@@ -369,6 +545,15 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   `error.localizedDescription` names the missing builder field (spec/10 §3)
   and no longer shows Foundation's generic text (#1596). `description`,
   `missingField` and every initializer are unchanged.
+
+- `LocalizedError` conformance for the seven remaining public error types:
+  `DerivedPropertyError`, `DerivedPropertySourcesError`, `TreeSelectionError`,
+  `HierarchyError`, `ContainerOwnershipError`, `KeyedServicedCollectionError`
+  and `VMCollectionIndexError`. Each case has a message, so
+  `error.localizedDescription` no longer shows Foundation's generic text.
+  `ContainerOwnershipError.attachmentFailed` shows the wrapped error's message
+  (#2327). Cases, payloads, `Equatable` conformances and `String(describing:)`
+  output are unchanged.
 
 - `TokenPagedComposition.loadMoreCommand` and `refreshCommand` no longer race
   when a first read runs with `dispose()` on another thread (#1922). Both were
@@ -1330,7 +1515,7 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 - A taskless async command is now a true no-op and does not emit transient
   execution-state notifications.
 
-## [3.23.0] — 2026-07-23
+## [3.23.0] — source version of 2026-07-23, not tagged
 
 ### Added
 
@@ -1411,7 +1596,7 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
   keeps its clock monotonic when overdue work runs, and retains work scheduled
   through Combine's `Void`-returning overloads until advancement.
 
-## [3.22.0] — 2026-07-14
+## [3.22.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 
@@ -1420,7 +1605,7 @@ Implements `spec-v3.22.0` with 395/395 library conformance IDs covered.
 - The existing non-throwing, complete disposal cascade is now part of the
   normative cross-flavor contract (LIFE-013, ADR-0108).
 
-## [3.21.0] — 2026-07-14
+## [3.21.0] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
 
@@ -1451,7 +1636,7 @@ Implements `spec-v3.21.0` with 395/395 library conformance IDs covered.
   and disposal while allowing admitted mutations to finish their observable
   contract.
 
-## [3.20.1] — 2026-07-14
+## [3.20.1] — source version of 2026-07-14, not tagged
 
 Implements `spec-v3.20.1` with 391/391 library conformance IDs covered.
 
@@ -1485,7 +1670,7 @@ conformance IDs covered.
   keeps the accepted value visible, and acquisition-based cleanup releases
   discarded, replaced, stale, and terminal values exactly once.
 
-## [3.19.0] — 2026-07-12
+## [3.19.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.19.0` and keeps Swift at full library parity: 380/380
 conformance IDs covered.
@@ -1502,7 +1687,7 @@ conformance IDs covered.
   boundaries and value-equal emissions, isolate source completion, and cancel
   only the helper-owned subscription on disposal.
 
-## [3.18.0] — 2026-07-12
+## [3.18.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.18.0` and keeps Swift at full library parity: 373/373
 conformance IDs covered.
@@ -1523,7 +1708,7 @@ conformance IDs covered.
   batches coalesce aggregate output, and idempotent disposal detaches only
   aggregate-owned subscriptions without owning source items.
 
-## [3.17.0] — 2026-07-12
+## [3.17.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.17.0` and keeps Swift at full library parity: 363/363
 conformance IDs covered.
@@ -1541,7 +1726,7 @@ conformance IDs covered.
 - Key lookup and present-key upsert use the captured-key index; item lifecycle
   remains caller-owned and external transactions still defer only hub delivery.
 
-## [3.16.0] — 2026-07-12
+## [3.16.0] — source version of 2026-07-12, not tagged
 
 Implements `spec-v3.16.0` and keeps Swift at full library parity: 354/354
 conformance IDs covered.
@@ -1561,7 +1746,7 @@ conformance IDs covered.
 - Empty clear, empty-to-empty replacement, and same-index move no-ops are
   notification-free; serviced mutations never acquire item lifecycle ownership.
 
-## [3.15.0] — 2026-07-11
+## [3.15.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.15.0` and keeps Swift at full library parity: 346/346
 conformance IDs covered.
@@ -1575,7 +1760,7 @@ conformance IDs covered.
   and subscriber failure behavior follow the existing hub contract
   (`SUBV-001..004`, ADR-0095).
 
-## [3.14.0] — 2026-07-11
+## [3.14.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.14.0` and keeps Swift at full library parity: 342/342
 conformance IDs covered.
@@ -1586,7 +1771,7 @@ conformance IDs covered.
   surface is unchanged because ADR-0094 records TypeScript-only message
   predicate ergonomics and adds no language-neutral conformance requirement.
 
-## [3.13.0] — 2026-07-11
+## [3.13.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.13.0` and keeps Swift at full library parity: 342/342
 conformance IDs covered.
@@ -1598,7 +1783,7 @@ conformance IDs covered.
   hinter, and callback work, and emits one ordinary `"model"` hub/local pair
   (`CVM-010`, ADR-0093).
 
-## [3.12.0] — 2026-07-11
+## [3.12.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.12.0` and keeps Swift at full library parity: 341/341
 conformance IDs covered.
@@ -1612,7 +1797,7 @@ conformance IDs covered.
   distinct equality-equal candidate is retained silently instead of replacing
   the live model and rerunning validators.
 
-## [3.11.0] — 2026-07-11
+## [3.11.0] — source version of 2026-07-11, not tagged
 
 Implements `spec-v3.11.0` and keeps Swift at full library parity: 340/340
 conformance IDs covered.
@@ -1624,7 +1809,7 @@ conformance IDs covered.
   work after disposal (`DISP-014`, ADR-0091). The read-only modeled component's
   internal update path inherits the same terminal guard.
 
-## [3.10.0] — 2026-07-10
+## [3.10.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.10.0` and keeps Swift at full library parity: 339/339
 conformance IDs covered.
@@ -1635,7 +1820,7 @@ conformance IDs covered.
   for exactly-once LIFO terminal cleanup; the existing public read-only `hub`
   now forms the common cross-flavor baseline (`DISP-007..013`).
 
-## [3.9.0] — 2026-07-10
+## [3.9.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.9.0` and keeps Swift at full library parity: 332/332
 conformance IDs covered.
@@ -1647,7 +1832,7 @@ conformance IDs covered.
 - `withBatch` now accepts throwing closures and restores batch state with
   `rethrows` semantics.
 
-## [3.8.0] — 2026-07-10
+## [3.8.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.8.0` and keeps Swift at full library parity: 324/324
 conformance IDs covered.
@@ -1658,7 +1843,7 @@ conformance IDs covered.
   non-replacing deduplication, park/reject orphan policy, structured rejection
   results, and root-owned disposal cleanup (`HIER-023..030`).
 
-## [3.7.0] — 2026-07-10
+## [3.7.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.7.0` and keeps Swift at full library parity: 316/316
 conformance IDs covered.
@@ -1670,7 +1855,7 @@ conformance IDs covered.
   deterministic race semantics, and existing approval error routing
   (`FORM-024..029`).
 
-## [3.6.0] — 2026-07-10
+## [3.6.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.6.0` and keeps Swift at full library parity: 310/310
 conformance IDs covered.
@@ -1681,7 +1866,7 @@ conformance IDs covered.
   `AsyncRelayCommand`, including exact live, repeated, trigger-additive,
   in-flight, and post-dispose behavior (`CMD-014..019`).
 
-## [3.5.0] — 2026-07-10
+## [3.5.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.5.0` and keeps Swift at full library parity: 304/304
 conformance IDs covered.
@@ -1693,7 +1878,7 @@ conformance IDs covered.
 - Catchable, atomic identity-preserving `move(from:to:)` and `.move`
   collection events (`COL-032..039`).
 
-## [3.4.0] — 2026-07-10
+## [3.4.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.4.0` and keeps Swift at full library parity: 296/296
 conformance IDs covered.
@@ -1706,7 +1891,7 @@ conformance IDs covered.
 - A public disposal-surface inventory documenting completion, owned teardown,
   post-dispose behavior, and second-call behavior.
 
-## [3.3.0] — 2026-07-10
+## [3.3.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.3.0` and keeps Swift at full library parity: 290/290
 conformance IDs covered.
@@ -1723,7 +1908,7 @@ conformance IDs covered.
   Showcase setters now use the shared helper after equality checks and
   assignment.
 
-## [3.2.0] — 2026-07-10
+## [3.2.0] — source version of 2026-07-10, not tagged
 
 Implements `spec-v3.2.0` and keeps Swift at full library parity: 287/287
 conformance IDs covered.
@@ -1740,7 +1925,7 @@ conformance IDs covered.
 - `NullMessageHub` executes transaction bodies while continuing to publish
   nothing.
 
-## [3.1.0] — 2026-07-01
+## [3.1.0] — source version of 2026-07-01, not tagged
 
 Implements `spec-v3.1.0` and keeps Swift at full library parity: 281/281
 conformance IDs covered.
@@ -1783,7 +1968,7 @@ conformance IDs covered.
   three-phase behavior (background flush leaves the VM `Constructing`; the
   terminal transition lands only after the foreground flush).
 
-## [3.0.0] — 2026-06-28
+## [3.0.0] — source version of 2026-06-28, not tagged
 
 The **v3 framework overhaul**. Implements `spec-v3.0.0`; the Swift-specific
 convergence is ADR-0053. (This in-development version was grown to full library
@@ -1837,7 +2022,7 @@ Swift's documented subset; see `README.md` §5).
 - ADR-0042 — `CompositeVMBuilder.current` + `onCurrentChanged` (behavior change).
 - Conformance subset bumped 39 → 41 (+ COMP-025, COMP-026).
 
-## [2.5.0] — 2026-06-10
+## [2.5.0] — source version of 2026-06-10, not tagged
 
 Implements the spec-v2.5.0 subset (ADR-0037). 39 conformance IDs claimed
 (honest recount — see the corrected 2.4.0 notes below).

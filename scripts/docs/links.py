@@ -285,7 +285,8 @@ def _commonmark_autolink_target(fragment: str) -> str | None:
         or children[0].markup != "autolink"
     ):
         return None
-    return children[0].attrGet("href")
+    href = children[0].attrGet("href")
+    return href if isinstance(href, str) else None
 
 
 def _markdown_code_and_comment_mask(markdown: str) -> list[bool]:
@@ -544,6 +545,15 @@ def _path_is_at_or_below(path: str, root: str) -> bool:
     return path == root or path.startswith(f"{root}/")
 
 
+def is_site_url(target: str) -> bool:
+    """Return True for a URL on the documentation site."""
+    normalized = _normalized_http_target(target)
+    if normalized is None:
+        return False
+    host, path = normalized
+    return host == "thekaveh.github.io" and _path_is_at_or_below(path, "/VMx")
+
+
 def is_forbidden(target: str, surface: str) -> bool:
     normalized = _normalized_http_target(target)
     if normalized is None:
@@ -557,5 +567,5 @@ def is_forbidden(target: str, surface: str) -> bool:
     if surface == "wiki":
         return is_site or is_repo
     if surface == "repo":
-        return is_site or is_wiki
+        return is_wiki
     raise ValueError(f"unknown surface: {surface}")

@@ -1,10 +1,11 @@
 //! Index-based paging over an in-memory composition.
 //!
-//! Spec: `spec/21-collections.md` §5; ADR-0168 and ADR-0208.
+//! Spec: `spec/21-collections.md` §5; ADR-0168, ADR-0208 and ADR-0308.
 
 use super::{
-    lock, next_id, Arc, AtomicBool, CompositeVm, Dispatcher, Message, MessageHub, Mutex, Ordering,
-    Pageable, PropertyChangedMessage, Subscription, VmNode, Weak,
+    lock, next_id, Arc, AtomicBool, CompositeVm, Dispatcher, FilteredCompositeVm, Message,
+    MessageHub, Mutex, Ordering, Pageable, PropertyChangedMessage, RelayCommand, Subscription,
+    ValueSubscription, VmNode, Weak,
 };
 use crate::clone_locked;
 use crate::collections::{store_value, take_value, StoredValue};
@@ -66,9 +67,24 @@ impl<T> PagerState<T> {
     }
 }
 
+/// The four page commands, each built on its first read (ADR-0159, ADR-0308).
+/// The cache lives beside the core, not inside it, so a cached command's
+/// closures never keep the cache alive.
+#[derive(Default)]
+struct PageCommands {
+    move_to_first: Option<RelayCommand>,
+    move_to_previous: Option<RelayCommand>,
+    move_to_next: Option<RelayCommand>,
+    move_to_last: Option<RelayCommand>,
+}
+
 struct PagerCore<T> {
     state: Mutex<PagerState<T>>,
     hub: MessageHub,
+    /// Receives only the `current_page_index` and `page_count` notifications.
+    /// The page commands use it as their trigger, so the caller's hub never
+    /// reaches them (ADR-0308).
+    page_changes: MessageHub,
     id: usize,
     disposed: AtomicBool,
 }
@@ -81,12 +97,16 @@ impl<T> PagerCore<T> {
             if self.disposed.load(Ordering::Acquire) {
                 return;
             }
-            self.hub
-                .send(Message::PropertyChanged(PropertyChangedMessage {
-                    sender_id: self.id,
-                    sender_name: "PagedComposition".to_string(),
-                    property_name: (*name).to_string(),
-                }));
+            let change = PropertyChangedMessage {
+                sender_id: self.id,
+                sender_name: "PagedComposition".into(),
+                property_name: (*name).to_string().into(),
+            };
+            let feeds_commands = *name == CURRENT_PAGE_INDEX || *name == PAGE_COUNT;
+            self.hub.send(Message::PropertyChanged(change.clone()));
+            if feeds_commands && !self.disposed.load(Ordering::Acquire) {
+                self.page_changes.send(Message::PropertyChanged(change));
+            }
         }
     }
 
@@ -133,6 +153,26 @@ impl<T> PagerCore<T> {
         }
     }
 
+    /// Moves to the first page. The public method and its command share it.
+    fn move_to_first(&self) {
+        self.navigate(|_| 0);
+    }
+
+    /// Moves to the previous page, staying at the first page.
+    fn move_to_previous(&self) {
+        self.navigate(|state| state.current_page_index.saturating_sub(1));
+    }
+
+    /// Moves to the next page, staying at the last page.
+    fn move_to_next(&self) {
+        self.navigate(|state| state.current_page_index.saturating_add(1));
+    }
+
+    /// Moves to the last page, staying at zero for an empty source.
+    fn move_to_last(&self) {
+        self.navigate(PagerState::max_index);
+    }
+
     /// Copies the handles of the current page under the state lock. The
     /// caller clones the items with no lock held.
     fn page_handles(&self) -> Vec<StoredValue<T>> {
@@ -162,13 +202,21 @@ impl<T> PagerCore<T> {
 /// `current_page_index` and `items`. A call that changes nothing publishes
 /// nothing. A pager made with [`from_composite`](Self::from_composite)
 /// replaces its copy with the composite's children after each composite
-/// collection change. After [`dispose`](Self::dispose), the pager stops
-/// following the composite, and its paging and source calls change nothing
-/// and publish nothing (spec/21 §5.5 and §5.6, ADR-0208, ADR-0254).
+/// collection change. A pager made with [`from_filtered`](Self::from_filtered)
+/// replaces its copy with the view's visible items after each of its
+/// [`visible_changed`](FilteredCompositeVm::visible_changed) sends. After
+/// [`dispose`](Self::dispose), the pager stops following its source, and its
+/// paging and source calls change nothing and publish nothing (spec/21 §5.5
+/// and §5.6, ADR-0208, ADR-0254, ADR-0305).
+///
+/// The `move_to_*_page_command` methods return relay commands that move the
+/// pager and follow `current_page_index` and `page_count` (ADR-0308).
 #[derive(Clone)]
 pub struct PagedComposition<T: Clone + Send + 'static> {
     core: Arc<PagerCore<T>>,
     source_subscription: Arc<Mutex<Option<Subscription>>>,
+    view_subscription: Arc<Mutex<Option<ValueSubscription>>>,
+    commands: Arc<Mutex<PageCommands>>,
 }
 
 impl<T: Clone + Send + 'static> PagedComposition<T> {
@@ -190,10 +238,13 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
                     source_generation: 0,
                 }),
                 hub,
+                page_changes: MessageHub::new(),
                 id: next_id(),
                 disposed: AtomicBool::new(false),
             }),
             source_subscription: Arc::new(Mutex::new(None)),
+            view_subscription: Arc::new(Mutex::new(None)),
+            commands: Arc::new(Mutex::new(PageCommands::default())),
         }
     }
 
@@ -207,10 +258,11 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
         self.core.hub.clone()
     }
 
-    /// Stops following a composite source and stops all publication. After the
-    /// call, paging and source calls change no state and publish nothing, and
-    /// reads keep the last values (spec/21 §5.6, ADR-0214, ADR-0254). Repeated
-    /// calls are inert.
+    /// Stops following a composite or filtered source and stops all
+    /// publication. After the call, paging and source calls change no state
+    /// and publish nothing, and reads keep the last values (spec/21 §5.6,
+    /// ADR-0214, ADR-0254). It also disposes the page commands that were
+    /// read, so each one is inert. Repeated calls are inert.
     pub fn dispose(&self) {
         {
             // Set under the state lock, so a mutator that takes the lock after
@@ -221,6 +273,24 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
         }
         let subscription = lock(&self.source_subscription).take();
         drop(subscription);
+        let view_subscription = lock(&self.view_subscription).take();
+        drop(view_subscription);
+        // The flag is set before the cache is read, so a command read after
+        // this point is built inert. The cache stays, so a later read returns
+        // the same inert command.
+        let commands = {
+            let commands = lock(&self.commands);
+            [
+                commands.move_to_first.clone(),
+                commands.move_to_previous.clone(),
+                commands.move_to_next.clone(),
+                commands.move_to_last.clone(),
+            ]
+        };
+        for command in commands.into_iter().flatten() {
+            command.dispose();
+        }
+        self.core.page_changes.dispose();
     }
 
     /// Returns the maximum number of items exposed by a page.
@@ -348,34 +418,114 @@ impl<T: Clone + Send + 'static> PagedComposition<T> {
 
     /// Advances one page, remaining at the final page when already there.
     pub fn next_page(&self) {
-        self.core
-            .navigate(|state| state.current_page_index.saturating_add(1));
+        self.core.move_to_next();
     }
 
     /// Moves back one page, remaining at the first page when already there.
     pub fn previous_page(&self) {
-        self.core
-            .navigate(|state| state.current_page_index.saturating_sub(1));
+        self.core.move_to_previous();
     }
 
     /// Moves to the first page, remaining there when already at the bound.
     pub fn move_to_first_page(&self) {
-        self.core.navigate(|_| 0);
+        self.core.move_to_first();
     }
 
     /// Moves to the previous page, remaining there when already at the bound.
     pub fn move_to_previous_page(&self) {
-        self.previous_page();
+        self.core.move_to_previous();
     }
 
     /// Moves to the next page, remaining there when already at the bound.
     pub fn move_to_next_page(&self) {
-        self.next_page();
+        self.core.move_to_next();
     }
 
     /// Moves to the last page, remaining at zero for an empty source.
     pub fn move_to_last_page(&self) {
-        self.core.navigate(PagerState::max_index);
+        self.core.move_to_last();
+    }
+
+    /// Returns the command that moves to the first page when
+    /// `current_page_index > 0`.
+    ///
+    /// Every call returns a clone of the same command, built on the first
+    /// read. Its eligibility follows each `current_page_index` and
+    /// `page_count` change. The pager owns the command:
+    /// [`dispose`](Self::dispose) disposes it, and callers must not (ADR-0308).
+    pub fn move_to_first_page_command(&self) -> RelayCommand {
+        self.page_command(
+            |commands| &mut commands.move_to_first,
+            |state| state.current_page_index > 0,
+            PagerCore::move_to_first,
+        )
+    }
+
+    /// Returns the command that moves to the previous page when
+    /// `current_page_index > 0`. It follows the same caching and disposal
+    /// rules as [`move_to_first_page_command`](Self::move_to_first_page_command).
+    pub fn move_to_previous_page_command(&self) -> RelayCommand {
+        self.page_command(
+            |commands| &mut commands.move_to_previous,
+            |state| state.current_page_index > 0,
+            PagerCore::move_to_previous,
+        )
+    }
+
+    /// Returns the command that moves to the next page when
+    /// `current_page_index < page_count - 1`. It follows the same caching and
+    /// disposal rules as
+    /// [`move_to_first_page_command`](Self::move_to_first_page_command).
+    pub fn move_to_next_page_command(&self) -> RelayCommand {
+        self.page_command(
+            |commands| &mut commands.move_to_next,
+            |state| state.current_page_index.saturating_add(1) < state.page_count(),
+            PagerCore::move_to_next,
+        )
+    }
+
+    /// Returns the command that moves to the last page when
+    /// `current_page_index < page_count - 1`. It follows the same caching and
+    /// disposal rules as
+    /// [`move_to_first_page_command`](Self::move_to_first_page_command).
+    pub fn move_to_last_page_command(&self) -> RelayCommand {
+        self.page_command(
+            |commands| &mut commands.move_to_last,
+            |state| state.current_page_index.saturating_add(1) < state.page_count(),
+            PagerCore::move_to_last,
+        )
+    }
+
+    /// Builds the command in `slot` on its first read. The cache lock orders
+    /// the build against [`dispose`](Self::dispose), which sets the flag before
+    /// it reads the cache. A command built after that is disposed at once, and
+    /// one built before is in the cache when `dispose` reads it.
+    fn page_command(
+        &self,
+        slot: fn(&mut PageCommands) -> &mut Option<RelayCommand>,
+        predicate: fn(&PagerState<T>) -> bool,
+        task: fn(&PagerCore<T>),
+    ) -> RelayCommand {
+        let mut commands = lock(&self.commands);
+        let slot = slot(&mut commands);
+        if let Some(command) = slot {
+            return command.clone();
+        }
+        let disposed = self.core.disposed.load(Ordering::Acquire);
+        let predicate_core = Arc::clone(&self.core);
+        let task_core = Arc::clone(&self.core);
+        let mut builder = RelayCommand::builder()
+            .shared_action(move || task(&task_core))
+            .can_execute(move || predicate(&lock(&predicate_core.state)));
+        if !disposed {
+            builder = builder.trigger(self.core.page_changes.clone());
+        }
+        let command = builder.build();
+        if disposed {
+            command.dispose();
+        }
+        *slot = Some(command.clone());
+        command
     }
 }
 
@@ -416,9 +566,62 @@ impl<T: VmNode> PagedComposition<T> {
         // change. If a callback replaced the copy after this read began, its
         // copy is kept, so an older read never overwrites it.
         let generation = lock(&pager.core.state).source_generation;
-        let current = store_all(source.children_reader()());
+        pager.install_initial_copy(generation, source.children_reader()());
+        pager
+    }
+
+    /// Creates a composition over the visible items of `view`, with a private
+    /// message hub.
+    ///
+    /// The pager pages a copy of `view.visible()`. After each send of the
+    /// view's [`visible_changed`](FilteredCompositeVm::visible_changed) stream
+    /// it replaces the copy with the current visible items and publishes the
+    /// source change (spec/21 §5.5, ADR-0305). The pager never reads or
+    /// changes the current item of the view or of the source composite. After
+    /// the view is disposed, the pager keeps its last visible items. The pager
+    /// does not keep `view` alive.
+    pub fn from_filtered<D: Dispatcher>(
+        view: &FilteredCompositeVm<T, D>,
+        page_size: usize,
+    ) -> Self {
+        Self::from_filtered_with_hub(view, page_size, MessageHub::new())
+    }
+
+    /// Creates a composition over the visible items of `view` that publishes
+    /// its property changes to `hub` (see
+    /// [`from_filtered`](Self::from_filtered)).
+    pub fn from_filtered_with_hub<D: Dispatcher>(
+        view: &FilteredCompositeVm<T, D>,
+        page_size: usize,
+        hub: MessageHub,
+    ) -> Self {
+        let pager = Self::with_hub(view.visible(), page_size, hub);
+        let core: Weak<PagerCore<T>> = Arc::downgrade(&pager.core);
+        let read = view.visible_reader();
+        let subscription = view.visible_changed().subscribe(move |()| {
+            if let Some(core) = core.upgrade() {
+                if !core.disposed.load(Ordering::Acquire) {
+                    // The view is read before the pager lock is taken.
+                    if let Some(items) = read() {
+                        core.replace_source(items);
+                    }
+                }
+            }
+        });
+        *lock(&pager.view_subscription) = Some(subscription);
+        // The same re-read as from_composite_with_hub, for the visible items.
+        let generation = lock(&pager.core.state).source_generation;
+        pager.install_initial_copy(generation, view.visible());
+        pager
+    }
+
+    /// Installs `items` as the stored copy and clamps the current page, unless
+    /// a replacement landed after `generation` was read. An older read never
+    /// overwrites a newer copy.
+    fn install_initial_copy(&self, generation: u64, items: Vec<T>) {
+        let current = store_all(items);
         let previous = {
-            let mut state = lock(&pager.core.state);
+            let mut state = lock(&self.core.state);
             if state.source_generation == generation {
                 let previous = std::mem::replace(&mut state.source, current);
                 state.clamp();
@@ -428,7 +631,6 @@ impl<T: VmNode> PagedComposition<T> {
             }
         };
         drop(previous);
-        pager
     }
 }
 

@@ -10,12 +10,12 @@ from collections.abc import Callable
 from typing import Any, Generic, TypeVar
 
 from reactivex import Observable
-from reactivex import operators as ops
 from reactivex.abc import DisposableBase
 from reactivex.internal.exceptions import DisposedException
-from reactivex.subject import Subject
 
 from vmx._disposal import _run_disposal_steps
+from vmx._late_subscription import completes_after_dispose
+from vmx._subscriber_failures import FanOutSubject
 from vmx.hierarchical.hierarchical_vm import HierarchicalVM
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.messages.protocols import Message
@@ -57,7 +57,9 @@ class TreeSelection(Generic[TVM]):
         self._root: TVM = root
         self._current: TVM | None = None
         self._disposed = False
-        self._changes: Subject[TVM | None] = Subject()
+        # Every subscriber gets each change, even after one raises, and none is
+        # detached (spec/03 §3.6, ADR-0191, ADR-0277).
+        self._changes: FanOutSubject[TVM | None] = FanOutSubject()
         # Changes waiting for delivery. A subscriber that selects or clears
         # re-entrantly queues its change behind the one being delivered, so
         # every subscriber observes the changes in order (spec/18 §10.3).
@@ -82,7 +84,7 @@ class TreeSelection(Generic[TVM]):
         Emits once for every effective change and replays nothing to a new
         subscriber. Completes without a value when the helper is disposed.
         """
-        return self._changes.pipe(ops.as_observable())
+        return completes_after_dispose(self._changes)
 
     def can_select(self, node: TVM | None) -> bool:
         """Return whether *node* is a member of the root's materialized tree.

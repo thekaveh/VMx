@@ -2,6 +2,7 @@ import type { Subscription } from "rxjs";
 import type { IComponentVM } from "../components/types.js";
 import { canonicalSender } from "./canonicalSender.js";
 import { isPropertyChanged } from "./predicates.js";
+import { senderMessages } from "./senderMessages.js";
 
 export interface SubscribeValueOptions<TValue> {
   readonly equality?: (current: TValue, next: TValue) => boolean;
@@ -19,7 +20,7 @@ export function subscribeValue<TSource extends IComponentVM, TValue>(
   const equality = options?.equality ?? Object.is;
   const identity = canonicalSender(source);
 
-  return source.hub.messages.subscribe((message) => {
+  return senderMessages(source.hub, source).subscribe((message) => {
     if (!isPropertyChanged(message, { sender: identity })) return;
     const next = selector(source);
     if (equality(current, next)) return;

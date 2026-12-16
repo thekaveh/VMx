@@ -8,12 +8,14 @@ import Combine
 /// Null-object `NotificationHubProtocol`: `post` returns `.approve` immediately
 /// without suspension, `resolve` is a no-op, and `pending` is always empty.
 ///
-/// Conforms to ADR-0017 (null-object pattern). The singleton `INSTANCE` is
+/// Conforms to ADR-0017 (null-object pattern). The singleton `shared` is
 /// provided for convenience; `public init()` matches `NullLocalizer` precedent
 /// so it is injectable wherever a `NotificationHubProtocol` is required.
 public final class NullNotificationHub: NotificationHubProtocol, @unchecked Sendable {
-    /// Shared singleton instance. The hub is stateless.
-    public static let INSTANCE = NullNotificationHub()
+    /// The shared instance (ADR-0348). The hub is stateless.
+    public static let shared = NullNotificationHub()
+    @available(*, deprecated, renamed: "shared")
+    public static let INSTANCE = shared
 
     public init() {}
 
@@ -25,6 +27,9 @@ public final class NullNotificationHub: NotificationHubProtocol, @unchecked Send
     public func post(_ n: Notification) async -> NotificationReaction {
         return .approve
     }
+
+    /// No-op: emits nothing.
+    public func postWithoutWaiting(_ n: Notification) {}
 
     /// No-op: there are no pending notifications to resolve.
     public func resolve(_ n: Notification, _ reaction: NotificationReaction) {

@@ -7,6 +7,7 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 /// Records every container `CollectionChangedMessage` delivered on one hub.
@@ -34,7 +35,7 @@ final class ContainerDisposalDuringPublicationTests: XCTestCase {
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private func child(_ hub: MessageHub, _ name: String) -> ComponentVM {
-        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
     }
 
     private func composite(
@@ -45,7 +46,7 @@ final class ContainerDisposalDuringPublicationTests: XCTestCase {
         CompositeVM<ComponentVMBase>(
             name: name,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             onCurrentChanged: onCurrentChanged
         )
     }
@@ -54,7 +55,7 @@ final class ContainerDisposalDuringPublicationTests: XCTestCase {
         GroupVM<ComponentVMBase>(
             name: name,
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE
+            dispatcher: ImmediateDispatcher.shared
         )
     }
 
@@ -89,7 +90,7 @@ final class ContainerDisposalDuringPublicationTests: XCTestCase {
 
     /// COMP-049 — a transfer whose old composite disposes itself from
     /// `onCurrentChanged(nil)` publishes only the new composite's `Add`.
-    func testCOMP049TransferFromSelfDisposingOldCompositePublishesOnlyNewAdd() throws {
+    func testComp049TransferFromSelfDisposingOldCompositePublishesOnlyNewAdd() throws {
         let hub = MessageHub()
         weak var oldRef: CompositeVM<ComponentVMBase>?
         let old = composite(hub, "old") { value in
@@ -118,7 +119,7 @@ final class ContainerDisposalDuringPublicationTests: XCTestCase {
 
     /// COMP-049 — a composite whose local subscriber disposes it during an
     /// `Add` sends no hub message for that change.
-    func testCOMP049CompositeAddDisposedByLocalSubscriberPublishesNothing() throws {
+    func testComp049CompositeAddDisposedByLocalSubscriberPublishesNothing() throws {
         let hub = MessageHub()
         let p = composite(hub, "p")
         let localAdds = disposeOnLocalEvent(p.collectionChanged, .add) { p.dispose() }
@@ -133,7 +134,7 @@ final class ContainerDisposalDuringPublicationTests: XCTestCase {
 
     /// COMP-049 — a composite whose local subscriber disposes it during a
     /// `Move` sends no hub message for that change.
-    func testCOMP049CompositeMoveDisposedByLocalSubscriberPublishesNothing() throws {
+    func testComp049CompositeMoveDisposedByLocalSubscriberPublishesNothing() throws {
         let hub = MessageHub()
         let p = composite(hub, "p")
         try p.addResult(child(hub, "a")).get()
@@ -150,7 +151,7 @@ final class ContainerDisposalDuringPublicationTests: XCTestCase {
 
     /// COMP-049 — a group whose local subscriber disposes it during an `Add`
     /// sends no hub message for that change.
-    func testCOMP049GroupAddDisposedByLocalSubscriberPublishesNothing() throws {
+    func testComp049GroupAddDisposedByLocalSubscriberPublishesNothing() throws {
         let hub = MessageHub()
         let g = group(hub, "g")
         let localAdds = disposeOnLocalEvent(g.collectionChanged, .add) { g.dispose() }
@@ -165,7 +166,7 @@ final class ContainerDisposalDuringPublicationTests: XCTestCase {
 
     /// COMP-049 — a group whose local subscriber disposes it during a `Move`
     /// sends no hub message for that change.
-    func testCOMP049GroupMoveDisposedByLocalSubscriberPublishesNothing() throws {
+    func testComp049GroupMoveDisposedByLocalSubscriberPublishesNothing() throws {
         let hub = MessageHub()
         let g = group(hub, "g")
         try g.addResult(child(hub, "a")).get()

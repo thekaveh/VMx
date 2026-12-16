@@ -74,6 +74,26 @@ _PROTOCOL_DUNDERS = frozenset(
         "__bool__",
     }
 )
+# Underscore members that a subclass calls or overrides, per class qualname.
+# ADR-0066 makes the underscore name the Python access level for subclass API;
+# these are the supported ones (spec 02 §2.2 and §2.3, spec 05 §2.3, ADR-0040,
+# ADR-0083, ADR-0090, ADR-0162, ADR-0223). Every other underscore member stays
+# private and out of the baseline.
+_SUBCLASS_MEMBERS: dict[str, frozenset[str]] = {
+    "ComponentVMBase": frozenset(
+        {
+            "_complete_lifecycle_hook_after",
+            "_notify_property_changed",
+            "_on_construct",
+            "_on_destruct",
+            "_on_dispose",
+            "_own",
+            "_own_member",
+            "_raise_property_changed",
+            "_transition_children",
+        }
+    ),
+}
 
 
 def _clean(text: str) -> str:
@@ -180,7 +200,11 @@ def render_class(cls: type, package_name: str, exported: set[int]) -> list[str]:
         for name, value in vars(owner).items():
             if name in members:
                 continue
-            if name.startswith("_") and name not in _PROTOCOL_DUNDERS:
+            if (
+                name.startswith("_")
+                and name not in _PROTOCOL_DUNDERS
+                and name not in _SUBCLASS_MEMBERS.get(owner.__qualname__, frozenset())
+            ):
                 continue
             if name in _PROTOCOL_DUNDERS:
                 function = getattr(value, "__func__", value)
@@ -218,6 +242,12 @@ def render_class(cls: type, package_name: str, exported: set[int]) -> list[str]:
         if value is inspect.Parameter.empty:
             annotation = vars(owner)["__annotations__"][name]
             lines.append(f"    attribute {name}: {_clean(str(annotation))}")
+        elif name.startswith("_") and name not in _PROTOCOL_DUNDERS:
+            # A supported subclass member: mark its access level.
+            lines.extend(
+                line.replace("    ", "    protected ", 1)
+                for line in _member_lines(name, value, owner)
+            )
         else:
             lines.extend(_member_lines(name, value, owner))
     return lines

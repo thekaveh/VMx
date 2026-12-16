@@ -6,7 +6,8 @@ onto the current TypeScript package and the official React adapter. The
 holds the evidence behind the recipes.
 
 Every example below that carries a checked-snippet marker compiles and runs in
-the React adapter's test suite (`packages/react/tests/migration.test.tsx`). A
+the React adapter's test suite (`packages/react/tests/migration.test.tsx`) or in the
+core's recipes suite (`langs/typescript/tests/unit/componentAuthoringRecipes.test.ts`). A
 "before" shape that no longer compiles is pinned there with `@ts-expect-error`,
 so this page fails its checks if the core changes again. Only the
 `useLocalList` sketch in §9.13.4 has no marker: it stands for a consumer-local
@@ -21,7 +22,7 @@ hook, which the suite does not contain.
 
 Install the targets from npm as the [installation page](../installation.md)
 shows. To consume an unreleased source line, use packed tarballs (section
-9.13.6). Each recipe states the versions it applies to.
+9.13.7). Each recipe states the versions it applies to.
 
 ## 9.13.2. Remove Redundant `hub` Members
 
@@ -159,7 +160,67 @@ The fixture checks that two components using this cache share one hub
 subscription and release it when they unmount, and that a focused `useVm`
 binding releases its subscription on unmount.
 
-## 9.13.6. Install Packed Tarballs, Not A Live Directory Link
+## 9.13.6. Replace A Hand-Written `_onDispose` List With `own()`
+
+**From** core before 3.10.0 **to** core 3.30.0.
+
+A view-model can register a command or subscription where it creates it with
+`own()`. Disposal then releases each registration once, after the disposal hook,
+so the hand-written list in `_onDispose` is no longer needed.
+
+Before:
+
+```ts
+class EditorVM extends ComponentVMBase {
+  readonly closeCommand: RelayCommand;
+  readonly saveCommand: RelayCommand;
+
+  constructor(hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: "editor", hub, dispatcher });
+    this.closeCommand = RelayCommand.builder().task(() => undefined).build();
+    this.saveCommand = RelayCommand.builder().task(() => undefined).build();
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  protected override _onDispose(): void {
+    this.closeCommand.dispose();
+    this.saveCommand.dispose();
+    super._onDispose();
+  }
+}
+```
+
+After: register each command where it is created, and delete the override.
+
+<!-- checked-snippet: langs/typescript/tests/unit/componentAuthoringRecipes.test.ts#upgrade-own -->
+
+```ts
+class EditorVM extends ComponentVMBase {
+  readonly closeCommand: RelayCommand;
+  readonly saveCommand: RelayCommand;
+
+  constructor(hub: IMessageHub, dispatcher: IDispatcher) {
+    super({ name: "editor", hub, dispatcher });
+    // Each command is registered where it is created. Disposal releases each
+    // registration once, so no _onDispose override is needed.
+    this.closeCommand = this.own(
+      RelayCommand.builder().task(() => undefined).build(),
+    );
+    this.saveCommand = this.own(
+      RelayCommand.builder().task(() => undefined).build(),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+}
+```
+
+## 9.13.7. Install Packed Tarballs, Not A Live Directory Link
 
 **From** a directory link to a VMx checkout **to** packed tarballs of core
 and adapter, when consuming an unreleased source line.
@@ -173,13 +234,13 @@ The TypeScript section of the [installation page](../installation.md) gives the
 complete build, pack, and install sequence, including the peer packages. For
 published versions, use plain `npm install`.
 
-## 9.13.7. Codemods
+## 9.13.8. Codemods
 
 No codemod ships. A codemod needs defined syntax boundaries, idempotent output,
 a dry-run review mode, and at least two validated consumer migrations. The
 recipes above are the supported migration path.
 
-## 9.13.8. Other Flavors
+## 9.13.9. Other Flavors
 
 These recipes cover TypeScript and React only. Other flavors do not
 necessarily break in the same way. Each flavor records its own migration notes

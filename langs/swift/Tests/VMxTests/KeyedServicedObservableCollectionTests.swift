@@ -1,5 +1,6 @@
 import Combine
 import XCTest
+
 @testable import VMx
 
 private final class KeyedItem: Equatable {
@@ -53,15 +54,16 @@ final class KeyedServicedObservableCollectionTests: XCTestCase {
         hub: (any MessageHubProtocol)? = nil,
         projections: ((String) -> Void)? = nil
     ) -> KeyedServicedObservableCollection<String, KeyedItem> {
-        KeyedServicedObservableCollection(keyOf: { item in
-            projections?(item.key)
-            if item.key == "throw" { throw KeyProjectionFailure.rejected }
-            return item.key
-        }, hub: hub)
+        KeyedServicedObservableCollection(
+            keyOf: { item in
+                projections?(item.key)
+                if item.key == "throw" { throw KeyProjectionFailure.rejected }
+                return item.key
+            }, hub: hub)
     }
 
     /// COL-056 — lookup uses captured keys without reprojecting and order remains list-like.
-    func testCOL056CapturedLookupAndOrder() throws {
+    func testCol056CapturedLookupAndOrder() throws {
         var projected: [String] = []
         let sut = makeCollection { projected.append($0) }
         let a = KeyedItem("a", "a")
@@ -88,7 +90,7 @@ final class KeyedServicedObservableCollectionTests: XCTestCase {
     }
 
     /// COL-057 — duplicate and projection failures are typed, atomic, and silent.
-    func testCOL057FailuresAreAtomicAndExactThrowingSurfaceCompiles() throws {
+    func testCol057FailuresAreAtomicAndExactThrowingSurfaceCompiles() throws {
         let hub = MessageHub()
         let sut = makeCollection(hub: hub)
         let a = KeyedItem("a", "a")
@@ -129,7 +131,7 @@ final class KeyedServicedObservableCollectionTests: XCTestCase {
     }
 
     /// COL-058 — upsert appends missing keys and replaces present keys in place.
-    func testCOL058UpsertOutcomesAndPayloads() throws {
+    func testCol058UpsertOutcomesAndPayloads() throws {
         let sut = makeCollection()
         let a = KeyedItem("a", "a")
         let b = KeyedItem("b", "b")
@@ -154,7 +156,7 @@ final class KeyedServicedObservableCollectionTests: XCTestCase {
     }
 
     /// COL-059 — keyed delete uses the captured index and reports missing keys silently.
-    func testCOL059DeleteUsesCapturedPreRemovalPosition() throws {
+    func testCol059DeleteUsesCapturedPreRemovalPosition() throws {
         let sut = makeCollection()
         let a = KeyedItem("a", "a")
         let b = KeyedItem("b", "b")
@@ -175,7 +177,7 @@ final class KeyedServicedObservableCollectionTests: XCTestCase {
     }
 
     /// COL-060 — removals and explicit replacement rekey every shifted membership correctly.
-    func testCOL060RemovalAndExplicitRekeyKeepIndexSynchronized() throws {
+    func testCol060RemovalAndExplicitRekeyKeepIndexSynchronized() throws {
         let sut = makeCollection()
         let firstA = KeyedItem("a", "equal")
         let b = KeyedItem("b", "b")
@@ -215,7 +217,7 @@ final class KeyedServicedObservableCollectionTests: XCTestCase {
         XCTAssertTrue(fresh.get("old") === mutable && fresh.get("new") === mutable)
     }
 
-    func testCOL060ReplaceAndUpsertRecaptureDistinctEqualReferenceKeys() throws {
+    func testCol060ReplaceAndUpsertRecaptureDistinctEqualReferenceKeys() throws {
         let sut = KeyedServicedObservableCollection<ReferenceKey, ReferenceKeyItem>(
             keyOf: { $0.key }
         )
@@ -240,7 +242,7 @@ final class KeyedServicedObservableCollectionTests: XCTestCase {
     }
 
     /// COL-061 — replaceAll preflights keys, snapshots self input, and emits one Reset.
-    func testCOL061ReplaceAllPreflightsAndSnapshotsSelf() throws {
+    func testCol061ReplaceAllPreflightsAndSnapshotsSelf() throws {
         let hub = MessageHub()
         var projected: [String] = []
         let sut = makeCollection(hub: hub, projections: { projected.append($0) })
@@ -267,9 +269,11 @@ final class KeyedServicedObservableCollectionTests: XCTestCase {
         try sut.replaceAll([x, y])
         XCTAssertEqual(messages.map(\.action), [.reset])
         XCTAssertEqual(hubMessages.map(\.action), [.reset])
-        XCTAssertTrue(projectedAtLocal.contains("x") && projectedAtLocal.contains("y"),
-                      "every item must be projected before the Reset is observed")
-        XCTAssertEqual(lookupsAtLocal, [true, true], "keys must be installed when Reset is observed")
+        XCTAssertTrue(
+            projectedAtLocal.contains("x") && projectedAtLocal.contains("y"),
+            "every item must be projected before the Reset is observed")
+        XCTAssertEqual(
+            lookupsAtLocal, [true, true], "keys must be installed when Reset is observed")
         XCTAssertTrue(sut.at(0) === x && sut.at(1) === y)
         XCTAssertTrue(sut.get("x") === x && sut.get("y") === y)
         XCTAssertNil(sut.get("a"))
@@ -301,7 +305,7 @@ final class KeyedServicedObservableCollectionTests: XCTestCase {
     }
 
     /// COL-062 — move, clear, removeLast, and value removal preserve keys and ownership.
-    func testCOL062ConveniencesPreserveInvariantsAndOwnership() throws {
+    func testCol062ConveniencesPreserveInvariantsAndOwnership() throws {
         let hub = MessageHub()
         let sut = makeCollection(hub: hub)
         let a = KeyedItem("a", "a")
@@ -359,12 +363,13 @@ final class KeyedServicedObservableCollectionTests: XCTestCase {
     }
 
     /// COL-063 — local delivery is immediate and hub transactions defer equivalent messages.
-    func testCOL063LocalBeforeHubAndHubBatching() throws {
+    func testCol063LocalBeforeHubAndHubBatching() throws {
         let hub = MessageHub()
         let sut = makeCollection(hub: hub)
         var observations: [String] = []
-        sut.collectionChanged.sink { _ in observations.append("local:\(sut.toArray().map(\.value))") }
-            .store(in: &cancellables)
+        sut.collectionChanged.sink { _ in observations.append("local:\(sut.toArray().map(\.value))")
+        }
+        .store(in: &cancellables)
         hub.messages.compactMap { $0 as? CollectionChangedMessage<KeyedItem> }
             .sink { _ in observations.append("hub:\(sut.toArray().map(\.value))") }
             .store(in: &cancellables)
@@ -378,13 +383,15 @@ final class KeyedServicedObservableCollectionTests: XCTestCase {
             _ = sut.delete("a")
             XCTAssertEqual(observations, ["local:[\"a\", \"b\"]", "local:[\"b\"]"])
         }
-        XCTAssertEqual(observations, [
-            "local:[\"a\", \"b\"]", "local:[\"b\"]", "hub:[\"b\"]", "hub:[\"b\"]",
-        ])
+        XCTAssertEqual(
+            observations,
+            [
+                "local:[\"a\", \"b\"]", "local:[\"b\"]", "hub:[\"b\"]", "hub:[\"b\"]",
+            ])
     }
 
     /// COL-064 — reentrant mutation observes a fully synchronized key index per operation.
-    func testCOL064ReentrantMutationKeepsIndexConsistentAndLocalBeforeOwnHub() throws {
+    func testCol064ReentrantMutationKeepsIndexConsistentAndLocalBeforeOwnHub() throws {
         let hub = MessageHub()
         let sut = makeCollection(hub: hub)
         var observations: [String] = []
@@ -413,8 +420,9 @@ final class KeyedServicedObservableCollectionTests: XCTestCase {
 
         XCTAssertEqual(sut.toArray().map(\.key), ["outer", "inner"])
         for key in ["outer", "inner"] {
-            XCTAssertLessThan(observations.firstIndex(of: "local:\(key)")!,
-                              observations.firstIndex(of: "hub:\(key)")!)
+            XCTAssertLessThan(
+                observations.firstIndex(of: "local:\(key)")!,
+                observations.firstIndex(of: "hub:\(key)")!)
         }
     }
 }

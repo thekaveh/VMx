@@ -25,8 +25,9 @@ Rust is the fifth VMx source flavor. It lives under `langs/rust/` as the
     The ledger's section "Recorded Difference: Background Child Settle" has the
     details.
   - Retained idioms: message sender identity uses the `sender_id` and
-    `sender_name` fields (ADR-0120), and `HierarchicalVm<M, N>` takes node data
-    in place of a subclass (ADR-0202).
+    `sender_name` fields (ADR-0120), `HierarchicalVm<M, N>` takes node data
+    in place of a subclass (ADR-0202), and view-models take the concrete
+    `MessageHub`, with no hub trait (ADR-0318).
   - The [Rust parity ledger](../../maintenance/2026-07-16-rust-capability-parity.md)
     records the evidence and the closed items.
 
@@ -103,7 +104,8 @@ that destruct then fails, the container rolls back to `Constructed`, and
 before its call returns is returned from the call instead. A refusal from the
 inline dispose cascade (spec/02 §7.2) is not joined, and it keeps its error.
 
-Wrapper nodes should forward `VmNode::when_lifecycle_settled`. If a node does
+Wrapper nodes implement `VmNode` with `vmx::delegate_vm_node!(Wrapper => field)`, which
+forwards every method, including `when_lifecycle_settled`. If a node does
 not forward it, the container watches its own message hub instead (ADR-0205):
 
 - The container waits for a node that it started when the hub delivered or
@@ -189,7 +191,9 @@ Rust messages carry the action, optional old and new positions, sender ID, and
 property name. They carry no legacy `index` and no typed item payload. Use
 `ObservableList<T>` for granular streams, batching, and `Count` notifications.
 `ObservableList::new(owner_id)` has no hub, and `with_hub(owner_id, hub)` also
-publishes to a hub. Its `item_added()`, `item_removed()`, and `item_replaced()`
+publishes to a hub. Its `collection_changed()` returns a `MessageHub` that fires
+once for each effective change, after the granular event and before `Count`.
+Its `item_added()`, `item_removed()`, and `item_replaced()`
 streams carry typed payloads, `reset()` carries no payload, and
 `property_changed()` sends `Count` after each granular event that changed the
 count:

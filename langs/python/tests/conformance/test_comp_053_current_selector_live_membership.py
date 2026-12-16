@@ -8,11 +8,11 @@ attached while the walk waited (ADR-0218, spec/06 §3.2).
 from __future__ import annotations
 
 from collections.abc import Iterable
-from typing import Any
 
 import pytest
 from reactivex.scheduler import ImmediateScheduler
 
+from tests.schedulers import QueueScheduler
 from vmx.components.builders import ComponentVMBuilder
 from vmx.components.component_vm import ComponentVM
 from vmx.composites.builders import CompositeVMBuilder
@@ -23,25 +23,11 @@ from vmx.services.message_hub import MessageHub
 S = ConstructionStatus
 
 
-class _Queue:
-    """Queues background work so the test decides when it runs."""
-
-    def __init__(self) -> None:
-        self.actions: list[Any] = []
-
-    def schedule(self, action: Any, state: Any = None) -> None:
-        self.actions.append(action)
-
-    def run_all(self) -> None:
-        while self.actions:
-            self.actions.pop(0)(self, None)
-
-
 @pytest.mark.conformance("COMP-053")
 def test_COMP_053_selector_receives_the_live_membership() -> None:
-    bg = _Queue()
-    hub: MessageHub[object] = MessageHub()
-    dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
+    bg = QueueScheduler()
+    hub: MessageHub = MessageHub()
+    dispatcher = RxDispatcher(ImmediateScheduler(), bg)
 
     def child(name: str, *, background: bool = False) -> ComponentVM:
         return (

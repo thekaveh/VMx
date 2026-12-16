@@ -1,5 +1,3 @@
-using System.Reactive.Concurrency;
-using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using FluentAssertions;
 using VMx.Components;
@@ -23,50 +21,6 @@ namespace VMx.Tests.Composites;
 /// </summary>
 public class InitialCurrentForeignTransactionTests
 {
-    private sealed class QueueDispatcher : IDispatcher, IScheduler
-    {
-        private readonly object _gate = new();
-        private readonly List<Action> _work = new();
-
-        public IScheduler Foreground => ImmediateScheduler.Instance;
-        public IScheduler Background => this;
-        public DateTimeOffset Now => DateTimeOffset.UtcNow;
-
-        public IDisposable Schedule<TState>(TState state, Func<IScheduler, TState, IDisposable> action)
-        {
-            lock (_gate) _work.Add(() => action(this, state));
-            return Disposable.Empty;
-        }
-
-        public IDisposable Schedule<TState>(
-            TState state, TimeSpan dueTime, Func<IScheduler, TState, IDisposable> action)
-            => Schedule(state, action);
-
-        public IDisposable Schedule<TState>(
-            TState state, DateTimeOffset dueTime, Func<IScheduler, TState, IDisposable> action)
-            => Schedule(state, action);
-
-        public void RunFirst()
-        {
-            Action work;
-            lock (_gate)
-            {
-                work = _work[0];
-                _work.RemoveAt(0);
-            }
-            work();
-        }
-
-        public void RunAll()
-        {
-            while (true)
-            {
-                lock (_gate) if (_work.Count == 0) return;
-                RunFirst();
-            }
-        }
-    }
-
     /// <summary>A composite whose selector picks its first child, with recorders.</summary>
     private sealed class Root : IDisposable
     {

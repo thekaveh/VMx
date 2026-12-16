@@ -12,10 +12,12 @@ Tests verify:
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from vmx.components.builders import ComponentVMBuilder, ComponentVMOfBuilder
-from vmx.components.component_vm import ComponentVM
+from vmx.components.component_vm import ComponentVM, ComponentVMOf
 from vmx.components.protocols import ViewModelType
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
@@ -31,7 +33,7 @@ from vmx.services.message_hub import MessageHub
 # ---------------------------------------------------------------------------
 
 
-def make_hub() -> MessageHub[object]:
+def make_hub() -> MessageHub:
     return MessageHub()
 
 
@@ -43,7 +45,7 @@ def make_dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def make_vm(name: str = "test-vm", hint: str = "") -> object:
+def make_vm(name: str = "test-vm", hint: str = "") -> ComponentVM:
     """Build a non-modeled ComponentVM."""
     hub = make_hub()
     dispatcher = make_dispatcher()
@@ -54,11 +56,18 @@ def make_vm_of(
     name: str = "test-vm",
     model: object = "initial",
     hint: str = "",
-) -> tuple[object, MessageHub[object]]:
+) -> tuple[ComponentVMOf[object], MessageHub]:
     """Build a ComponentVMOf[str] and return (vm, hub)."""
     hub = make_hub()
     dispatcher = make_dispatcher()
-    vm = ComponentVMOfBuilder().name(name).hint(hint).model(model).services(hub, dispatcher).build()
+    vm = (
+        ComponentVMOfBuilder[object]()
+        .name(name)
+        .hint(hint)
+        .model(model)
+        .services(hub, dispatcher)
+        .build()
+    )
     return vm, hub
 
 
@@ -361,7 +370,7 @@ class TestComponentVMOfModel:
         hub = make_hub()
         dispatcher = make_dispatcher()
         vm = (
-            ComponentVMOfBuilder()
+            ComponentVMOfBuilder[str]()
             .name("v")
             .model("initial")
             .services(hub, dispatcher)
@@ -379,7 +388,7 @@ class TestComponentVMOfModel:
         hub = make_hub()
         dispatcher = make_dispatcher()
         vm = (
-            ComponentVMOfBuilder()
+            ComponentVMOfBuilder[int]()
             .name("v")
             .model(7)
             .services(hub, dispatcher)
@@ -392,7 +401,7 @@ class TestComponentVMOfModel:
         hub = make_hub()
         dispatcher = make_dispatcher()
         vm = (
-            ComponentVMOfBuilder()
+            ComponentVMOfBuilder[int]()
             .name("v")
             .model(7)
             .services(hub, dispatcher)
@@ -406,7 +415,7 @@ class TestComponentVMOfModel:
         hub = make_hub()
         dispatcher = make_dispatcher()
         vm = (
-            ComponentVMOfBuilder()
+            ComponentVMOfBuilder[int]()
             .name("v")
             .model(7)
             .services(hub, dispatcher)
@@ -484,14 +493,14 @@ class TestComponentVMOfBuilder:
         assert exc_info.value.missing_field == "model"
 
     def test_setter_returns_new_instance(self) -> None:
-        b1 = ComponentVMOfBuilder()
+        b1 = ComponentVMOfBuilder[str]()
         b2 = b1.name("x")
         assert b1 is not b2
 
     def test_repeated_build_distinct_vms(self) -> None:
         hub = make_hub()
         dispatcher = make_dispatcher()
-        b = ComponentVMOfBuilder().name("v").model("m").services(hub, dispatcher)
+        b = ComponentVMOfBuilder[str]().name("v").model("m").services(hub, dispatcher)
         vm_a = b.build()
         vm_b = b.build()
         assert vm_a is not vm_b
@@ -502,7 +511,7 @@ class TestComponentVMOfBuilder:
 def test_builder_vm_type_overrides_reported_type() -> None:
     """The optional vm_type setter (spec/10 §2) overrides the reported type."""
     vm = (
-        ComponentVMOfBuilder()
+        ComponentVMOfBuilder[str]()
         .name("typed")
         .model("m")
         .vm_type(ViewModelType.AGGREGATE)
@@ -531,7 +540,7 @@ def test_dispose_during_inflight_background_construct_does_not_resurrect() -> No
 
     bg = _DeferredScheduler()
     dispatcher = RxDispatcher(ImmediateScheduler(), bg)  # type: ignore[arg-type]
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     hook_calls: list[None] = []
     vm = (
         ComponentVMBuilder()
@@ -585,3 +594,144 @@ def test_set_is_current_after_dispose_is_silent_noop() -> None:
     is_current_msgs = [m for m in messages if m.property_name == "is_current"]
     assert is_current_msgs == []
     assert vm.is_current is False
+
+
+class TestComponentVMOfModelEquality:
+    """The optional model equality (spec/05 §3.4, CVM-017) on each construction path."""
+
+    @staticmethod
+    def _same_id_equals(
+        calls: list[tuple[tuple[int, str], tuple[int, str]]],
+    ) -> Callable[[tuple[int, str], tuple[int, str]], bool]:
+        def equals(current: tuple[int, str], candidate: tuple[int, str]) -> bool:
+            calls.append((current, candidate))
+            return current[0] == candidate[0]
+
+        return equals
+
+    @staticmethod
+    def _property_messages(hub: MessageHub) -> list[PropertyChangedMessage]:
+        messages: list[PropertyChangedMessage] = []
+        hub.messages.subscribe(
+            lambda m: messages.append(m) if isinstance(m, PropertyChangedMessage) else None
+        )
+        return messages
+
+    def test_constructor_option_makes_an_equal_candidate_silent(self) -> None:
+        calls: list[tuple[tuple[int, str], tuple[int, str]]] = []
+        hub = make_hub()
+        vm = ComponentVMOf(
+            name="v",
+            model=(1, "first"),
+            model_equals=self._same_id_equals(calls),
+            hub=hub,
+            dispatcher=make_dispatcher(),
+        )
+        messages = self._property_messages(hub)
+
+        vm.model = (1, "second")
+        assert vm.model == (1, "first")
+        assert calls == [((1, "first"), (1, "second"))]
+        assert messages == []
+
+        vm.model = (2, "third")
+        assert vm.model == (2, "third")
+        assert calls[-1] == ((1, "first"), (2, "third"))
+        assert [m.property_name for m in messages] == ["model"]
+
+    def test_create_passes_the_option_through(self) -> None:
+        calls: list[tuple[tuple[int, str], tuple[int, str]]] = []
+        hub = make_hub()
+        vm = ComponentVMOf.create(
+            name="c",
+            model=(1, "first"),
+            model_equals=self._same_id_equals(calls),
+            hub=hub,
+            dispatcher=make_dispatcher(),
+        )
+        messages = self._property_messages(hub)
+
+        vm.model = (1, "second")
+        assert calls == [((1, "first"), (1, "second"))]
+        assert messages == []
+        assert vm.model == (1, "first")
+
+    def test_builder_step_returns_a_new_builder_and_passes_the_option(self) -> None:
+        calls: list[tuple[tuple[int, str], tuple[int, str]]] = []
+        base = ComponentVMOfBuilder[tuple[int, str]]().name("b").model((1, "first"))
+        with_equality = base.model_equals(self._same_id_equals(calls))
+        assert with_equality is not base
+
+        plain_hub = make_hub()
+        equal_hub = make_hub()
+        plain = base.services(plain_hub, make_dispatcher()).build()
+        equal = with_equality.services(equal_hub, make_dispatcher()).build()
+        plain_messages = self._property_messages(plain_hub)
+        equal_messages = self._property_messages(equal_hub)
+
+        plain.model = (1, "second")
+        assert plain.model == (1, "second")
+        assert len(plain_messages) == 1
+        assert calls == []
+
+        equal.model = (1, "second")
+        assert equal.model == (1, "first")
+        assert calls == [((1, "first"), (1, "second"))]
+        assert equal_messages == []
+
+    def test_construction_and_republish_do_not_call_the_equality(self) -> None:
+        calls: list[tuple[tuple[int, str], tuple[int, str]]] = []
+        vm = (
+            ComponentVMOfBuilder[tuple[int, str]]()
+            .name("quiet")
+            .model((1, "first"))
+            .model_equals(self._same_id_equals(calls))
+            .services(make_hub(), make_dispatcher())
+            .build()
+        )
+        vm.republish_model()
+        assert calls == []
+
+    def test_disposed_setter_is_a_silent_noop_and_skips_the_equality(self) -> None:
+        calls: list[tuple[tuple[int, str], tuple[int, str]]] = []
+        vm = (
+            ComponentVMOfBuilder[tuple[int, str]]()
+            .name("gone")
+            .model((1, "first"))
+            .model_equals(self._same_id_equals(calls))
+            .services(make_hub(), make_dispatcher())
+            .build()
+        )
+        vm.dispose()
+        vm.model = (2, "second")
+        assert calls == []
+        assert vm.model == (1, "first")
+
+    def test_throwing_equality_reaches_the_caller_and_leaves_the_model_unchanged(self) -> None:
+        class EqualityError(Exception):
+            pass
+
+        def failing(current: str, candidate: str) -> bool:
+            raise EqualityError(candidate)
+
+        hub = make_hub()
+        callbacks: list[str] = []
+        vm = (
+            ComponentVMOfBuilder[str]()
+            .name("t")
+            .model("old")
+            .modeled_hinter(lambda m: f"hint:{m}")
+            .on_model_changed(callbacks.append)
+            .model_equals(failing)
+            .services(hub, make_dispatcher())
+            .build()
+        )
+        messages = self._property_messages(hub)
+
+        with pytest.raises(EqualityError):
+            vm.model = "new"
+
+        assert vm.model == "old"
+        assert vm.modeled_hint == "hint:old"
+        assert messages == []
+        assert callbacks == []

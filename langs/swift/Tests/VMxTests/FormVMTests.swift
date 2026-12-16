@@ -5,6 +5,7 @@
 //
 
 import XCTest
+
 @testable import VMx
 
 // MARK: - Test model
@@ -47,7 +48,8 @@ final class FormVMTests: XCTestCase {
 
         XCTAssertTrue(sut.isDirty, "isDirty should be true after setModel with a different value")
         XCTAssertEqual(sut.snapshot, initial, "snapshot should remain unchanged after setModel")
-        XCTAssertEqual(sut.model, TestModel(name: "Bob", value: 2), "model should reflect the new value")
+        XCTAssertEqual(
+            sut.model, TestModel(name: "Bob", value: 2), "model should reflect the new value")
     }
 
     // ── FORM-003 ──────────────────────────────────────────────────────────────

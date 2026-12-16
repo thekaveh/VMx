@@ -321,8 +321,12 @@ export class ObservableDictionary<TKey1, TKey2, TValue> {
     return this.#entryAt(key1, key2) !== undefined;
   }
 
-  /** Remove all entries and emit reset. Does NOT fire per-entry itemRemoved events. */
+  /**
+   * Remove all entries and emit reset. Does NOT fire per-entry itemRemoved events.
+   * An empty clear emits nothing.
+   */
   clear(): void {
+    if (this.#keyOrder.length === 0) return;
     this.#data.clear();
     this.#keyOrder.length = 0;
     this.#version += 1;

@@ -25,6 +25,7 @@ helper; the other flavors ship `ModalVM<T>` directly.
 Modal completion is single-winner and host-driven:
 
 - `Dismiss(result)` completes the modal exactly once
+- the dismissal signal fires before `Dismiss` returns; use it to remove a modal from a presenter's stack
 - `Dispose()` completes it with the cancellation result, unless it is already
   dismissed
 - null dialog presentation dismisses an undismissed modal with the cancellation
@@ -42,6 +43,7 @@ the [Disposal Contract](../../disposal-contract.md).
 | ---------------- | -------------- | --------------- | -------------- | ---------------------- | ---------------------------- |
 | Concrete helper  | `ModalVM<T>`   | `ModalVM[T]`    | `ModalVM<T>`   | `BasicModalVM<Result>` | `ModalVm<T>`                 |
 | Awaitable result | `Completion`   | `wait_result()` | `completion`   | `waitResult()`         | `completion()` → `AsyncValue` |
+| Dismissal signal | `Dismissed` (`IDismissalNotifyingModalVM<T>`) | `dismissed` | `dismissed` | `dismissed` (`DismissalNotifyingModalVM`) | `completion().map(...)` |
 | Dismiss method   | `Dismiss(...)` | `dismiss(...)`  | `dismiss(...)` | `dismiss(...)`         | `dismiss(...)`               |
 
 ## 6.2.9.6.5. Example

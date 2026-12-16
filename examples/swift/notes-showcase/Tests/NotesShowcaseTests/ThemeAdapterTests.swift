@@ -1,6 +1,7 @@
-import XCTest
 import SwiftUI
 import VMx
+import XCTest
+
 @testable import NotesShowcase
 @testable import NotesShowcaseCore
 
@@ -15,7 +16,7 @@ final class ThemeAdapterTests: XCTestCase {
         )
         let vm = try ThemeVM.builder()
             .name("theme")
-            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.INSTANCE)
+            .services(hub: MessageHub(), dispatcher: ImmediateDispatcher.shared)
             .initialModel(initial)
             .build()
         try vm.construct()

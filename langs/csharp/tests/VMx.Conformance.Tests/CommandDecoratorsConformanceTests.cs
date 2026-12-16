@@ -7,7 +7,7 @@ using static VMx.Tests.Helpers.Liveness;
 namespace VMx.Conformance.Tests;
 
 /// <summary>
-/// Conformance tests for command decorators, CMDD-001..013 and CMDD-018.
+/// Conformance tests for command decorators, CMDD-001..013, CMDD-018 and CMDD-020.
 /// See spec/04-commands.md §Decorators, ADR-0012 and ADR-0195.
 /// </summary>
 public class CommandDecoratorsConformanceTests
@@ -51,6 +51,25 @@ public class CommandDecoratorsConformanceTests
         using var composite = new CompositeCommand(c1, c2, c3);
         composite.Execute(null);
         log.Should().Equal("c1", "c3");
+    }
+
+    // ── CMDD-020 ────────────────────────────────────────────────────────────
+
+    /// <summary>CMDD-020: a composite stops at a child whose Execute throws.</summary>
+    [Fact, Trait("Conformance", "CMDD-020")]
+    public void CMDD_020_Composite_Stops_At_A_Throwing_Child()
+    {
+        var log = new List<string>();
+        var c1 = BuildRecording(log, "c1", true);
+        var boom = new InvalidOperationException("c2");
+        var c2 = RelayCommand.Builder().Task(() => throw boom).Build();
+        var c3 = BuildRecording(log, "c3", true);
+        using var composite = new CompositeCommand(c1, c2, c3);
+
+        var execute = () => composite.Execute(null);
+
+        execute.Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(boom);
+        log.Should().Equal("c1");
     }
 
     // ── CMDD-003 ────────────────────────────────────────────────────────────

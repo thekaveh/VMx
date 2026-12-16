@@ -1,3 +1,4 @@
+import Combine
 //
 // ConfirmationDecoratorCommand conformance tests — CMDD-007, CMDD-008,
 // CMDD-009, CMDD-010, CMDD-018.
@@ -13,7 +14,7 @@
 // is not observed at the call site in Swift and would produce spurious failures.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class ConfirmationDecoratorCommandTests: XCTestCase {
@@ -50,31 +51,35 @@ final class ConfirmationDecoratorCommandTests: XCTestCase {
         // confirm returns true → inner executes exactly once
         let yes = ConfirmationDecoratorCommand(inner, confirm: { true })
         try await yes.executeAsync()
-        XCTAssertEqual(rec.entries, ["inner"],
-                       "inner must execute once when confirm returns true")
+        XCTAssertEqual(
+            rec.entries, ["inner"],
+            "inner must execute once when confirm returns true")
 
         rec.entries.removeAll()
 
         // confirm returns false → inner is skipped
         let no = ConfirmationDecoratorCommand(inner, confirm: { false })
         try await no.executeAsync()
-        XCTAssertTrue(rec.entries.isEmpty,
-                      "inner must NOT execute when confirm returns false")
+        XCTAssertTrue(
+            rec.entries.isEmpty,
+            "inner must NOT execute when confirm returns false")
     }
 
     /// CMDD-008 — canExecute() delegates verbatim to inner.canExecute().
     func testCmdd008CanExecuteDelegatesToInner() {
         let rec = Recorder()
-        let innerTrue  = makeCommand(label: "x", into: rec, enabled: true)
+        let innerTrue = makeCommand(label: "x", into: rec, enabled: true)
         let innerFalse = makeCommand(label: "x", into: rec, enabled: false)
 
-        let confTrue  = ConfirmationDecoratorCommand(innerTrue,  confirm: { true })
+        let confTrue = ConfirmationDecoratorCommand(innerTrue, confirm: { true })
         let confFalse = ConfirmationDecoratorCommand(innerFalse, confirm: { true })
 
-        XCTAssertTrue(confTrue.canExecute(),
-                      "canExecute() must be true when inner.canExecute() is true")
-        XCTAssertFalse(confFalse.canExecute(),
-                       "canExecute() must be false when inner.canExecute() is false")
+        XCTAssertTrue(
+            confTrue.canExecute(),
+            "canExecute() must be true when inner.canExecute() is true")
+        XCTAssertFalse(
+            confFalse.canExecute(),
+            "canExecute() must be false when inner.canExecute() is false")
     }
 
     /// CMDD-009 — decorators compose: DecoratorCommand(ConfirmationDecoratorCommand(relay)).
@@ -84,21 +89,26 @@ final class ConfirmationDecoratorCommandTests: XCTestCase {
         // Relay fulfils the expectation so the fire-and-forget Task launched by
         // the inner ConfirmationDecorator can be drained deterministically.
         let relay = RelayCommand.builder()
-            .task { rec.entries.append("relay"); exp.fulfill() }
+            .task {
+                rec.entries.append("relay")
+                exp.fulfill()
+            }
             .predicate { true }
             .build()
         let conf = ConfirmationDecoratorCommand(relay, confirm: { true })
-        let dec  = DecoratorCommand(conf)
+        let dec = DecoratorCommand(conf)
 
-        XCTAssertTrue(dec.canExecute(),
-                      "composed canExecute() must propagate through both decorators")
+        XCTAssertTrue(
+            dec.canExecute(),
+            "composed canExecute() must propagate through both decorators")
 
         // Execute through the OUTER decorator so the full chain runs:
         // dec.execute() → conf.execute() (fire-and-forget Task) → relay.
         dec.execute()
         await fulfillment(of: [exp], timeout: hangGuard)
-        XCTAssertEqual(rec.entries, ["relay"],
-                       "relay must execute exactly once via the composed decorators")
+        XCTAssertEqual(
+            rec.entries, ["relay"],
+            "relay must execute exactly once via the composed decorators")
     }
 
     /// CMDD-010 — a throwing confirm surfaces the error on `errors`; inner has no side effect.
@@ -112,23 +122,28 @@ final class ConfirmationDecoratorCommandTests: XCTestCase {
         var cancellables: Set<AnyCancellable> = []
         let exp = expectation(description: "CMDD-010: error received on errors channel")
 
-        let cmd = ConfirmationDecoratorCommand(inner, confirm: {
-            throw TestError.confirm
-        })
+        let cmd = ConfirmationDecoratorCommand(
+            inner,
+            confirm: {
+                throw TestError.confirm
+            })
         cmd.errors.sink { error in
             box.errors.append(error)
             exp.fulfill()
         }.store(in: &cancellables)
 
-        cmd.execute()   // fire-and-forget; the Task catches the thrown confirm error
+        cmd.execute()  // fire-and-forget; the Task catches the thrown confirm error
         await fulfillment(of: [exp], timeout: hangGuard)
 
-        XCTAssertEqual(box.errors.count, 1,
-                       "exactly one error must appear on the errors channel")
-        XCTAssertEqual(box.errors.first as? TestError, .confirm,
-                       "the error must be the confirm error that was thrown")
-        XCTAssertTrue(rec.entries.isEmpty,
-                      "inner must NOT execute when confirm throws")
+        XCTAssertEqual(
+            box.errors.count, 1,
+            "exactly one error must appear on the errors channel")
+        XCTAssertEqual(
+            box.errors.first as? TestError, .confirm,
+            "the error must be the confirm error that was thrown")
+        XCTAssertTrue(
+            rec.entries.isEmpty,
+            "inner must NOT execute when confirm throws")
     }
 
     /// CMDD-018 — the fire-and-forget `execute()` never runs the inner command
@@ -149,8 +164,9 @@ final class ConfirmationDecoratorCommandTests: XCTestCase {
         Self.runMarked(marker) { cmd.execute() }
         await fulfillment(of: [ran], timeout: 2.0)
 
-        XCTAssertEqual(rec.entries, ["outside"],
-                       "CMDD-018: the inner ran once, outside the execute() call")
+        XCTAssertEqual(
+            rec.entries, ["outside"],
+            "CMDD-018: the inner ran once, outside the execute() call")
     }
 
     /// Marks the current thread as inside `body` for the duration of the call.

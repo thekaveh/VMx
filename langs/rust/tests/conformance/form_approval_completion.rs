@@ -111,7 +111,7 @@ fn a_panicking_completion_does_not_stop_the_other_completions() {
     let approve_errors_completed = Arc::new(AtomicUsize::new(0));
     let _errors = {
         let completed = errors_completed.clone();
-        form.errors_changed().subscribe_with_completion(
+        form.error_map_changes().subscribe_with_completion(
             |_| {},
             move || {
                 completed.fetch_add(1, Ordering::SeqCst);
@@ -120,7 +120,7 @@ fn a_panicking_completion_does_not_stop_the_other_completions() {
     };
     let _approve_errors = {
         let completed = approve_errors_completed.clone();
-        form.approve_errors().subscribe_with_completion(
+        form.approve_error_stream().subscribe_with_completion(
             |_| {},
             move || {
                 completed.fetch_add(1, Ordering::SeqCst);

@@ -1,6 +1,11 @@
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Reactive;
+using System.Reactive.Subjects;
+using System.Runtime.ExceptionServices;
 using VMx.Capabilities;
+using VMx.Commands;
+using VMx.Internal;
 
 namespace VMx.Collections;
 
@@ -25,7 +30,13 @@ namespace VMx.Collections;
 /// <see cref="CurrentPageIndex"/> is clamped to 0, <see cref="Items"/> is empty.
 /// </para>
 ///
-/// See spec/21-collections.md §5 and ADR-0023.
+/// <para>
+/// The four page moves are also available as <see cref="RelayCommand"/>s
+/// (<see cref="MoveToFirstPageCommand"/> and its siblings). An unobserved source
+/// is re-read by <see cref="Refresh"/>.
+/// </para>
+///
+/// See spec/21-collections.md §5, ADR-0023 and ADR-0308.
 /// </summary>
 /// <typeparam name="TVM">Element type.</typeparam>
 public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, IDisposable
@@ -34,6 +45,15 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
     private int _pageSize;
     private int _currentPageIndex;
     private bool _disposed;
+
+    // Feeds the page-command triggers: a CurrentPageIndex or PageCount change (ADR-0308).
+    private readonly Subject<Unit> _pagerChanges = new();
+
+    // Built on first read and cached (ADR-0159). The helper owns them: Dispose disposes them.
+    private RelayCommand? _moveToFirstPageCommand;
+    private RelayCommand? _moveToPreviousPageCommand;
+    private RelayCommand? _moveToNextPageCommand;
+    private RelayCommand? _moveToLastPageCommand;
 
     /// <summary>
     /// Creates a new <see cref="PagedComposition{TVM}"/> over
@@ -147,6 +167,48 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
         MoveTo(Math.Max(0, PageCount - 1));
     }
 
+    // ── Page commands (spec/21 §5.1, ADR-0308) ───────────────────────────────
+
+    /// <summary>
+    /// Runs <see cref="MoveToFirstPage"/> when <see cref="CurrentPageIndex"/> is past the first page.
+    /// This pager owns the command: <see cref="Dispose"/> disposes it, and callers must not.
+    /// </summary>
+    public RelayCommand MoveToFirstPageCommand =>
+        _moveToFirstPageCommand ??= BuildCommand(() => CurrentPageIndex > 0, MoveToFirstPage);
+
+    /// <summary>
+    /// Runs <see cref="MoveToPreviousPage"/> when <see cref="CurrentPageIndex"/> is past the first page.
+    /// This pager owns the command: <see cref="Dispose"/> disposes it, and callers must not.
+    /// </summary>
+    public RelayCommand MoveToPreviousPageCommand =>
+        _moveToPreviousPageCommand ??= BuildCommand(() => CurrentPageIndex > 0, MoveToPreviousPage);
+
+    /// <summary>
+    /// Runs <see cref="MoveToNextPage"/> when <see cref="CurrentPageIndex"/> is before the last page.
+    /// This pager owns the command: <see cref="Dispose"/> disposes it, and callers must not.
+    /// </summary>
+    public RelayCommand MoveToNextPageCommand =>
+        _moveToNextPageCommand ??= BuildCommand(() => CurrentPageIndex < PageCount - 1, MoveToNextPage);
+
+    /// <summary>
+    /// Runs <see cref="MoveToLastPage"/> when <see cref="CurrentPageIndex"/> is before the last page.
+    /// This pager owns the command: <see cref="Dispose"/> disposes it, and callers must not.
+    /// </summary>
+    public RelayCommand MoveToLastPageCommand =>
+        _moveToLastPageCommand ??= BuildCommand(() => CurrentPageIndex < PageCount - 1, MoveToLastPage);
+
+    /// <summary>
+    /// Re-reads an unobserved source and clamps <see cref="CurrentPageIndex"/> to it. Call it when the
+    /// source changes without a change stream the pager can see. It publishes <see cref="PageCount"/>,
+    /// <see cref="CurrentPageIndex"/> when the clamp moved it, and <see cref="Items"/>. After
+    /// <see cref="Dispose"/> it changes nothing and publishes nothing (ADR-0308).
+    /// </summary>
+    public void Refresh()
+    {
+        if (_disposed) return;
+        RefreshFromSource();
+    }
+
     // ── PagedComposition-specific surface ─────────────────────────────────────
 
     /// <summary>The decorated source sequence (never mutated by this class).</summary>
@@ -183,7 +245,11 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
 
     // ── Internal ──────────────────────────────────────────────────────────────
 
-    private void OnSourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    private void OnSourceCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        RefreshFromSource();
+
+    // Re-clamps and publishes; shared by the observed handler and Refresh().
+    private void RefreshFromSource()
     {
         // Re-clamp: if CurrentPageIndex is now beyond the (possibly shrunken) PageCount
         var clamped = ClampIndex(_currentPageIndex);
@@ -220,15 +286,33 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
         return index;
     }
 
-    private void OnPropertyChanged(string name) =>
+    private void OnPropertyChanged(string name)
+    {
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        // The command predicates read only these two names, so only they re-evaluate the commands.
+        // The guard keeps a handler that disposes the pager from reaching a disposed subject.
+        if (!_disposed && name is nameof(CurrentPageIndex) or nameof(PageCount))
+            _pagerChanges.OnNext(Unit.Default);
+    }
+
+    // A command read after disposal is built without the trigger subject and disposed at
+    // once, so it is inert (ADR-0214, ADR-0068).
+    private RelayCommand BuildCommand(Func<bool> predicate, Action task)
+    {
+        var builder = RelayCommand.Builder().Predicate(predicate).Task(task);
+        if (!_disposed)
+            builder = builder.Triggers(_pagerChanges);
+        var command = builder.Build();
+        if (_disposed) command.Dispose();
+        return command;
+    }
 
     /// <summary>
-    /// Detaches from the source's <see cref="INotifyCollectionChanged"/> event.
-    /// After disposal, <see cref="PageSize"/> and <see cref="CurrentPageIndex"/>
-    /// writes and the four move calls change no state and raise no
-    /// <see cref="PropertyChanged"/> event. Reads keep the last page size and
-    /// page index (ADR-0214).
+    /// Detaches from the source's <see cref="INotifyCollectionChanged"/> event and disposes the page
+    /// commands that were read, then completes their trigger stream. After disposal,
+    /// <see cref="PageSize"/> and <see cref="CurrentPageIndex"/> writes, the four move calls and
+    /// <see cref="Refresh"/> change no state and raise no <see cref="PropertyChanged"/> event, and
+    /// every page command is inert. Reads keep the last page size and page index (ADR-0214).
     /// </summary>
     public void Dispose()
     {
@@ -236,5 +320,19 @@ public sealed class PagedComposition<TVM> : IPageable, INotifyPropertyChanged, I
         _disposed = true;
         if (_source is INotifyCollectionChanged ncc)
             ncc.CollectionChanged -= OnSourceCollectionChanged;
+
+        // A throwing step does not skip a later one; the first failure is rethrown (#768).
+        ExceptionDispatchInfo? firstError = null;
+        if (_moveToFirstPageCommand is not null)
+            FirstFailure.Capture(ref firstError, _moveToFirstPageCommand.Dispose);
+        if (_moveToPreviousPageCommand is not null)
+            FirstFailure.Capture(ref firstError, _moveToPreviousPageCommand.Dispose);
+        if (_moveToNextPageCommand is not null)
+            FirstFailure.Capture(ref firstError, _moveToNextPageCommand.Dispose);
+        if (_moveToLastPageCommand is not null)
+            FirstFailure.Capture(ref firstError, _moveToLastPageCommand.Dispose);
+        FirstFailure.Capture(ref firstError, _pagerChanges.OnCompleted);
+        FirstFailure.Capture(ref firstError, _pagerChanges.Dispose);
+        firstError?.Throw();
     }
 }

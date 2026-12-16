@@ -9,12 +9,20 @@ export interface ICommand {
   canExecute(): boolean;
   execute(): void;
   readonly canExecuteChanged: Observable<void>;
+  /**
+   * Why the command is blocked, or null (spec 04 §5.1, ADR-0330). A non-null
+   * reason makes `canExecute()` false. Commands without a reason function
+   * report null.
+   */
+  blockedReason?(): string | null;
 }
 
 export interface ICommandOf<T> {
   canExecute(parameter: T): boolean;
   execute(parameter: T): void;
   readonly canExecuteChanged: Observable<void>;
+  /** The parameterized `blockedReason`: the same parameter reaches the reason function. */
+  blockedReason?(parameter: T): string | null;
 }
 
 /**

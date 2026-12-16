@@ -103,4 +103,7 @@ def test_ci_runs_the_nicegui_example_in_the_user_simulation() -> None:
     workflow = (REPO_ROOT / ".github/workflows/python.yml").read_text(encoding="utf-8")
     assert "name: examples (nicegui)" in workflow
     assert "uv sync --locked --directory examples/python/nicegui/notes_showcase" in workflow
-    assert "needs: [build, examples, small-examples, inspector, nicegui, package]" in workflow
+    assert (
+        "needs: [build, examples, small-examples, inspector, nicegui, example-floor, package]"
+        in workflow
+    )

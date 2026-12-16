@@ -11,13 +11,17 @@
 //
 import Combine
 import XCTest
+
 @testable import VMx
 
 /// Records the hub `CollectionChangedMessage`s one container sends, in arrival order.
 private final class HubCollectionLog {
     private(set) var messages: [CollectionChangedMessage<ComponentVMBase>] = []
 
-    init(hub: MessageHub, from container: ComponentVMBase, retaining cancellables: inout Set<AnyCancellable>) {
+    init(
+        hub: MessageHub, from container: ComponentVMBase,
+        retaining cancellables: inout Set<AnyCancellable>
+    ) {
         hub.messages
             .compactMap { $0 as? CollectionChangedMessage<ComponentVMBase> }
             .filter { $0.senderObject === container }
@@ -60,18 +64,23 @@ private func replay(
         switch message.action {
         case .add:
             guard (0...mirror.count).contains(message.newIndex) else {
-                XCTFail("add index \(message.newIndex) is outside the mirror", file: file, line: line)
+                XCTFail(
+                    "add index \(message.newIndex) is outside the mirror", file: file, line: line)
                 return mirror
             }
             mirror.insert(message.newItems[0], at: message.newIndex)
         case .remove:
             guard mirror.indices.contains(message.oldIndex) else {
-                XCTFail("remove index \(message.oldIndex) is outside the mirror", file: file, line: line)
+                XCTFail(
+                    "remove index \(message.oldIndex) is outside the mirror", file: file, line: line
+                )
                 return mirror
             }
             mirror.remove(at: message.oldIndex)
         case .move:
-            guard mirror.indices.contains(message.oldIndex), mirror.indices.contains(message.newIndex) else {
+            guard mirror.indices.contains(message.oldIndex),
+                mirror.indices.contains(message.newIndex)
+            else {
                 XCTFail("move indices are outside the mirror", file: file, line: line)
                 return mirror
             }
@@ -101,7 +110,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     private func child(_ hub: MessageHub, _ name: String) -> ComponentVM {
-        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
     }
 
     /// Runs `outer` on a group holding X, Y and W, with a `collectionChanged`
@@ -115,7 +124,8 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
         line: UInt = #line
     ) throws {
         let hub = MessageHub()
-        let g = GroupVM<ComponentVMBase>(name: "g", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        let g = GroupVM<ComponentVMBase>(
+            name: "g", hub: hub, dispatcher: ImmediateDispatcher.shared)
         let children: [ComponentVMBase] = [child(hub, "x"), child(hub, "y"), child(hub, "w")]
         for item in children { g.add(item) }
         let w = children[2]
@@ -138,7 +148,9 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
             file: file,
             line: line
         )
-        XCTAssertEqual(hubLog.messages.map(\.action), [action], "the hub gets the outer message only", file: file, line: line)
+        XCTAssertEqual(
+            hubLog.messages.map(\.action), [action], "the hub gets the outer message only",
+            file: file, line: line)
         XCTAssertEqual(
             identities(replay(hubLog.messages, onto: before)),
             identities(g.snapshot()),
@@ -149,7 +161,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// GRP-018 — a nested Remove during a group's Remove publication is refused, and the hub sees only the outer change.
-    func testGRP018NestedRemoveDuringRemoveIsRefused() throws {
+    func testGrp018NestedRemoveDuringRemoveIsRefused() throws {
         try assertNestedRemoveIsRefused(
             outer: { g, children in XCTAssertTrue(g.remove(children[0])) },
             expecting: .remove,
@@ -158,7 +170,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// GRP-018 — a nested Remove during a group's RemoveAt publication is refused, and the hub sees only the outer change.
-    func testGRP018NestedRemoveDuringRemoveAtIsRefused() throws {
+    func testGrp018NestedRemoveDuringRemoveAtIsRefused() throws {
         try assertNestedRemoveIsRefused(
             outer: { g, _ in g.removeAt(0) },
             expecting: .remove,
@@ -167,7 +179,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// GRP-018 — a nested Remove during a group's Clear publication is refused, and the hub sees only the outer change.
-    func testGRP018NestedRemoveDuringClearIsRefused() throws {
+    func testGrp018NestedRemoveDuringClearIsRefused() throws {
         try assertNestedRemoveIsRefused(
             outer: { g, _ in g.clear() },
             expecting: .reset,
@@ -176,7 +188,7 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// GRP-018 — a nested Remove during a group's Move publication is refused, and the hub sees only the outer change.
-    func testGRP018NestedRemoveDuringMoveIsRefused() throws {
+    func testGrp018NestedRemoveDuringMoveIsRefused() throws {
         try assertNestedRemoveIsRefused(
             outer: { g, _ in try g.move(from: 0, to: 2) },
             expecting: .move,
@@ -185,12 +197,12 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// GRP-018 — a batch Reset raised with no transaction open is published under one, so a nested Remove from its subscriber is refused.
-    func testGRP018BatchResetPublishesUnderTheTransactionWhenNoneIsOpen() throws {
+    func testGrp018BatchResetPublishesUnderTheTransactionWhenNoneIsOpen() throws {
         let hub = MessageHub()
         let g = GroupVM<ComponentVMBase>(
             name: "g",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         let x = child(hub, "x")
@@ -230,12 +242,12 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// GRP-018 — a batch Reset whose batch ends inside an add's transaction is published after that add's publication, and after its hub message.
-    func testGRP018BatchResetWaitsForTheAddTransaction() throws {
+    func testGrp018BatchResetWaitsForTheAddTransaction() throws {
         let hub = MessageHub()
         let g = GroupVM<ComponentVMBase>(
             name: "g",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         let x = child(hub, "x")
@@ -260,9 +272,11 @@ final class GroupNestedStructuralPublicationTests: XCTestCase {
             .store(in: &cancellables)
         // Constructing V runs inside the add's membership transaction, before the add
         // publishes. Ending the batch there defers its Reset to that transaction's end.
-        let v = ComponentVM(name: "v", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, onConstruct: {
-            batch.dispose()
-        })
+        let v = ComponentVM(
+            name: "v", hub: hub, dispatcher: ImmediateDispatcher.shared,
+            onConstruct: {
+                batch.dispose()
+            })
 
         g.add(v)
 
@@ -286,13 +300,14 @@ final class CompositeNestedStructuralPublicationTests: XCTestCase {
     }
 
     private func child(_ hub: MessageHub, _ name: String) -> ComponentVM {
-        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        ComponentVM(name: name, hub: hub, dispatcher: ImmediateDispatcher.shared)
     }
 
     /// COMP-055 — a nested Remove during a composite's Move publication is refused, and the hub sees only the outer change.
-    func testCOMP055NestedRemoveDuringMoveIsRefused() throws {
+    func testComp055NestedRemoveDuringMoveIsRefused() throws {
         let hub = MessageHub()
-        let p = CompositeVM<ComponentVMBase>(name: "p", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE)
+        let p = CompositeVM<ComponentVMBase>(
+            name: "p", hub: hub, dispatcher: ImmediateDispatcher.shared)
         let x = child(hub, "x")
         let y = child(hub, "y")
         let w = child(hub, "w")
@@ -323,12 +338,12 @@ final class CompositeNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// COMP-055 — a batch Reset raised with no transaction open is published under one, so a nested Remove from its subscriber is refused.
-    func testCOMP055BatchResetPublishesUnderTheTransactionWhenNoneIsOpen() throws {
+    func testComp055BatchResetPublishesUnderTheTransactionWhenNoneIsOpen() throws {
         let hub = MessageHub()
         let p = CompositeVM<ComponentVMBase>(
             name: "p",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         let x = child(hub, "x")
@@ -368,12 +383,12 @@ final class CompositeNestedStructuralPublicationTests: XCTestCase {
     }
 
     /// COMP-055 — a batch Reset whose batch ends inside an add's transaction is published after that add's publication, and after its hub message.
-    func testCOMP055BatchResetWaitsForTheAddTransaction() throws {
+    func testComp055BatchResetWaitsForTheAddTransaction() throws {
         let hub = MessageHub()
         let p = CompositeVM<ComponentVMBase>(
             name: "p",
             hub: hub,
-            dispatcher: ImmediateDispatcher.INSTANCE,
+            dispatcher: ImmediateDispatcher.shared,
             autoConstructOnAdd: true
         )
         let x = child(hub, "x")
@@ -398,9 +413,11 @@ final class CompositeNestedStructuralPublicationTests: XCTestCase {
             .store(in: &cancellables)
         // Constructing V runs inside the add's membership transaction, before the add
         // publishes. Ending the batch there defers its Reset to that transaction's end.
-        let v = ComponentVM(name: "v", hub: hub, dispatcher: ImmediateDispatcher.INSTANCE, onConstruct: {
-            batch.dispose()
-        })
+        let v = ComponentVM(
+            name: "v", hub: hub, dispatcher: ImmediateDispatcher.shared,
+            onConstruct: {
+                batch.dispose()
+            })
 
         p.add(v)
 

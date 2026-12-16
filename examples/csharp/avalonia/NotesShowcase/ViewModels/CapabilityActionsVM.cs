@@ -158,11 +158,12 @@ public sealed class CapabilityActionsVM : ComponentVMBase
         _focusSubject = new BehaviorSubject<object?>(focusedGetter());
         Actions = DerivedProperty.From(_focusSubject, Project);
         ActionsBindable = new BindableDerived<IReadOnlyList<ActionVM>>(Actions);
-        AddNoteCommand = AsyncRelayCommand.Builder()
+        var addNoteCommand = Own(AsyncRelayCommand.Builder()
             .Predicate(_canAddNote)
             .Task(_ => addNoteAction())
             .Triggers(_focusSubject.Select(_ => System.Reactive.Unit.Default))
-            .Build();
+            .Build());
+        AddNoteCommand = addNoteCommand;
     }
 
     /// <inheritdoc/>
@@ -170,9 +171,10 @@ public sealed class CapabilityActionsVM : ComponentVMBase
     {
         if (_ownDisposed) { base.Dispose(); return; }
         _ownDisposed = true;
+        // kept in the hook: the derived projections of _focusSubject dispose
+        // before the subject completes, the order the observers rely on.
         ActionsBindable.Dispose();
         Actions.Dispose();
-        (AddNoteCommand as IDisposable)?.Dispose();
         _focusSubject.OnCompleted();
         _focusSubject.Dispose();
         base.Dispose();

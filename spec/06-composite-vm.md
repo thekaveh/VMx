@@ -208,7 +208,9 @@ The collection raises `INotifyCollectionChanged.CollectionChanged` events:
 - `Insert(i, vm)` → `CollectionChanged(action=Add, newItems=[vm], newIndex=i)`.
 - `RemoveAt(i)` → `CollectionChanged(action=Remove, oldItems=[old], oldIndex=i)`.
 - `Move(from, to)` → one `CollectionChanged(action=Move, oldItems=[vm], newItems=[vm], oldIndex=from, newIndex=to)`.
-- `Clear()` → `CollectionChanged(action=Reset)`.
+- `Clear()` → `CollectionChanged(action=Reset)` when it removes at least one child.
+  `Clear()` on an empty composite raises nothing, publishes nothing and does not
+  dirty a batch (ADR-0292).
 
 Move follows chapter 01 §1.4 exactly: indices are validated before mutation,
 same-index moves emit nothing, and a successful move preserves child identity,
@@ -495,6 +497,25 @@ case. The Swift `current` property setter cannot throw, so it traps
 every flavor: a refused child `select()` or `deselect()` (chapter 05 §6), and a
 selection that only rule 8 refuses (ADR-0188).
 
+### 4.4 Membership changes after disposal (spec v3.30)
+
+After `Disposed`, a composite or group refuses `add`, `remove`, `clear` and
+`move` (ADR-0285). A refused call changes no member, order, parent link or
+`Current`, and publishes no message. Each flavor reports the refusal on this
+channel:
+
+| Flavor     | add                                                      | remove                       | clear                            | move                                                               |
+| ---------- | -------------------------------------------------------- | ---------------------------- | -------------------------------- | ------------------------------------------------------------------ |
+| C#         | throws `ObjectDisposedException`                         | throws the same              | throws the same                  | throws the same                                                    |
+| Python     | raises `RuntimeError`                                    | raises the same              | raises the same                  | raises the same                                                    |
+| TypeScript | throws `Error`                                           | throws the same              | throws the same                  | throws the same                                                    |
+| Swift      | `addResult(_:)` returns `.failure(.attachmentFailed(_))` | `remove(_:)` returns `false` | `clear()` returns with no change | `move(from:to:)` throws `ContainerOwnershipError.attachmentFailed` |
+| Rust       | returns `Err(VmxError::Disposed)`                        | returns the same             | returns the same                 | returns the same                                                   |
+
+`insert`, remove by index, replacement and selection after disposal follow
+`docs/content/primitives/disposal-contract.md` §6.8.5 and are not part of
+`COMP-057`.
+
 ## 5. Children construction orchestration
 
 The non-modeled `CompositeVM<VM>` may be built with the fluent builder or the
@@ -643,8 +664,17 @@ Identical to `CompositeVM<VM>` except the children come from a model factory:
   candidate-cleanup rule of chapter 08 §2 (ADR-0224): it skips a child that has
   a parent, that another ownership transaction holds, or that is an owner on
   the composite's ancestor chain, and it disposes each canonical ownership
-  identity once. The projector's failure propagates. Swift and Rust projectors
-  return plain values and cannot fail.
+  identity once. The projector's failure propagates. Swift projectors
+  return plain values and cannot fail. A Rust projector fails by panicking: the
+  composite applies the same cleanup, and the panic then resumes (ADR-0288).
+- When the attach step refuses the projected population before any child's
+  construct starts, the composite applies the same candidate-cleanup rule and
+  keeps no children. The refusals are a null child (C#, Python and
+  TypeScript), a duplicate child identity, a refused membership transaction,
+  a refused reservation or parent transfer, and a disposal request. The
+  refusal propagates. A failure after a child's construct starts rolls the
+  population back as §4.2 says and disposes nothing, so a later `construct()`
+  projects again (ADR-0286).
 
 The model values themselves are NOT exposed on the composite; the composite is a
 container of VMs, not models. Each child VM is responsible for holding its own
@@ -682,7 +712,10 @@ Behavior:
 - `DeleteCurrentCommand.CanExecute` returns `true` iff `current != null`.
 - When a confirm delegate is supplied, the command is wrapped in a
   `ConfirmationDecoratorCommand` and `Execute` resolves the confirm gate
-  before invoking the action.
+  before invoking the action. The helper reads `current()` immediately before it
+  calls the delegate (the confirmed item). After the delegate resolves `true`, the
+  action runs only when `current()` returns that same item. Otherwise the command
+  completes without running the action and without an error (ADR-0283).
 - The `CanExecute` predicate **values** above (`true` iff `current != null`) are
   verified by `COMP-021` / `COMP-023`. Their **reactivity** is separate: because
   the predicates read the mutable `current` provider, `CanExecuteChanged` cannot
@@ -835,17 +868,23 @@ source `CompositeVM<VM>`.
 
 ```
 FilteredCompositeVM<VM>:
-    source       : CompositeVM<VM>
-    predicate    : (VM) -> bool
-    Visible      : IReadOnlyList<VM>
-    VisibleCount : int
-    Current      : VM?
-    Changed      : Observable/Event
+    source            : CompositeVM<VM>
+    predicate         : (VM) -> bool
+    Visible           : IReadOnlyList<VM>
+    VisibleCount      : int
+    Current           : VM?
+    Changed           : Observable/Event
+    CollectionChanged : Observable/Event (Reset only)
+    Wrap              : bool  # default false
 
     SetPredicate(predicate)
+    Refresh()
+    SetComparer(comparer?)
     SetCurrent(vm?)
     MoveToNextVisible()
     MoveToPreviousVisible()
+    MoveToFirstVisible()
+    MoveToLastVisible()
     Dispose()
 ```
 
@@ -873,9 +912,54 @@ changes `Current`. A handler reads the new `Visible` and `Current`. `Dispose()`
 completes the stream where the flavor's stream completes, and later calls fire
 nothing (ADR-0207).
 
+`Refresh()` runs the current predicate again over the current source children
+and reconciles `Current` by the cursor policy, exactly as a predicate change
+does. It fires `Changed` once and publishes the collection `Reset` of that
+recompute. On a disposed view it changes nothing and fires nothing. On a scored
+view, `RefreshScores()` and `Refresh()` run the same recompute. In C#, Python and
+TypeScript, a predicate that throws during `Refresh()` leaves `Visible`,
+`Current` and `Changed` unchanged, and the error propagates (`COMP-061`,
+ADR-0307).
+
+A filtered view is also an observed paging source (chapter 21 §5.5). C#, Python
+and TypeScript enumerate it as `Visible`. After each projection recompute, after
+`Current` is reconciled and before `Changed`, it publishes one collection
+`Reset`: C# `CollectionChanged`, Python `on_collection_changed`, TypeScript and
+Swift `collectionChanged`, Rust `visible_changed()`. A change of `Current` alone
+publishes none. A failing `Reset` subscriber follows the same rule as a failing
+`Changed` subscriber. `Dispose()` completes this stream where `Changed`
+completes (`COL-084`, ADR-0305).
+
 `ScoredFilteredCompositeVM<VM>` filters out null/absent scores and orders visible
 items by descending score with source-order stable tie breaks. `RefreshScores()`
 forces a recompute when external score state changes.
+
+A view can carry a comparer: C# `IComparer<VM>`, Python `key` with `reverse`, a
+TypeScript compare function, Swift `areInIncreasingOrder`, or a Rust closure
+that returns `Ordering`. The comparer orders the items that pass the predicate,
+and equal items keep source order. A scored view orders by descending score,
+then by the comparer, then by source order. Setting or clearing the comparer is
+a projection recompute, and it changes nothing after `Dispose()`. In C#, Python
+and TypeScript, a comparer that throws in the setter leaves the previous
+comparer, `Visible` and `Current` in place, and the error propagates
+(`COMP-059`, `COMP-060`, ADR-0306).
+
+The moves `MoveToNextVisible()`, `MoveToPreviousVisible()`, `MoveToFirstVisible()`
+and `MoveToLastVisible()` select a visible item through `SetCurrent`, and they
+read only the view's own `Current`. A disposed view ignores all four. On an empty
+projection each move sets `Current` to null. `MoveToFirstVisible()` selects the
+item at index 0 of `Visible`, and `MoveToLastVisible()` selects the item at index
+`VisibleCount - 1`; both use the order of `Visible`, so a comparer decides which
+item is first (ADR-0306). Next and previous select the first visible item when
+`Current` is null or not visible, with or without `Wrap`. Otherwise they step one
+item. Without `Wrap`, next on the last item and previous on the first item leave
+`Current` unchanged. With `Wrap` set to true, next on the last item selects the
+first item, and previous on the first item selects the last. When the only visible
+item is `Current`, every move leaves `Current` unchanged, with or without `Wrap`.
+`Changed` fires once when a move changes `Current` and never when it does not. A
+move that changes only `Current` publishes no collection `Reset`. Setting `Wrap`
+stores the value, fires nothing, and moves nothing, also after `Dispose()`
+(`COMP-062`..`COMP-065`, ADR-0333).
 
 A view whose first recompute throws, from its predicate or its scorer, detaches
 from its source before the failure propagates (ADR-0224). A later source change
@@ -900,15 +984,23 @@ the behavior of each ID.
 | `COMP-013`                                     | §4.1 batch updates                                                                              |
 | `COMP-014`..`COMP-018`                         | §8 search / filter (ADR-0014)                                                                   |
 | `COMP-019`..`COMP-024`                         | §7 modeled CRUD commands (ADR-0016)                                                             |
+| `COMP-056`                                     | §7 modeled CRUD confirmed action (ADR-0283)                                                     |
 | `COMP-025`, `COMP-026`, `COMP-053`             | §3.2 builder hooks (ADR-0042, ADR-0218)                                                         |
 | `COMP-027`                                     | chapter 01 §1.3 and chapter 05 §6.1 `Parent` back-reference                                     |
 | `COMP-028`..`COMP-037`                         | §9 filtered composite views                                                                     |
+| `COL-084`, `COL-085`                           | §9 filtered view as a paging source (ADR-0305)                                                  |
 | `COMP-038`..`COMP-041`, `COMP-048`, `COMP-054` | §4.2 atomic child ownership transfer (ADR-0187, ADR-0218)                                       |
 | `COMP-042`..`COMP-045`                         | §4 hub publication (chapter 01 §1.4, ADR-0142)                                                  |
 | `COMP-046`                                     | §5 `DestructOrder` (ADR-0161)                                                                   |
 | `COMP-049`                                     | §4 disposal during publication (ADR-0190)                                                       |
 | `COMP-050`..`COMP-052`                         | §3, §3.1, §4.3 and §5 `Disposed` child, `Destructing` and child `select()` (ADR-0188, ADR-0189) |
 | `COMP-055`                                     | §4.1 batch exit, §4.2 publication                                                               |
+| `COMP-057`                                     | §4.4 membership changes after disposal (ADR-0285)                                               |
+| `COMP-058`                                     | §6 refused projection cleanup (ADR-0224, ADR-0286)                                              |
+| `COMP-059`                                     | §9 comparer order with stable ties (ADR-0306)                                                   |
+| `COMP-060`                                     | §9 scored order: descending score, then the comparer, then source order (ADR-0306)              |
+| `COMP-061`                                     | §9 `Refresh()` recompute without a source change (ADR-0307)                                     |
+| `COMP-062`..`COMP-065`                         | §9 first, last and wrap moves (ADR-0333)                                                        |
 | `SRCH-001`..`SRCH-008`                         | §8, §8.1 and §8.2 source changes, timing and ownership (ADR-0198)                               |
 | `SRCH-009`                                     | §8.2 failing predicate or subscriber (ADR-0191)                                                 |
 | `SRCH-010`                                     | §8.2 failed post-subscribe reconcile releases the signal (ADR-0232)                             |

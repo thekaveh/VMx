@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from vmx.lifecycle import transition_validator
 from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.lifecycle.transition_validator import final_state, is_legal, require
@@ -66,3 +67,13 @@ def test_final_state_dispose_from_constructed() -> None:
 def test_final_state_raises_for_illegal_op() -> None:
     with pytest.raises(StatusTransitionError):
         final_state(ConstructionStatus.DISPOSED, "construct")
+
+
+def test_missing_package_data_raises_file_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    def missing() -> str:
+        raise FileNotFoundError("hidden by test")
+
+    monkeypatch.setattr(transition_validator, "_load_from_importlib", missing)
+    monkeypatch.setattr(transition_validator, "_table", None)
+    with pytest.raises(FileNotFoundError, match=r"lifecycle-transitions\.json"):
+        is_legal(ConstructionStatus.DESTRUCTED, "construct")

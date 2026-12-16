@@ -52,8 +52,8 @@ public sealed class HeadlessSmokeTests
             .MessageHub(hub)
             .Dispatcher(new AvaloniaDispatcher())
             .Build();
-        await workspace.ConstructAsync();
-        // ConstructAsync and BindToAsync marshal their INPC-raising tails
+        await workspace.ConstructAndLoadAsync();
+        // ConstructAndLoadAsync and BindToAsync marshal their INPC-raising tails
         // onto the UI dispatcher (foreground-dispatch contract) — drain it so the
         // queued work runs before assertions.
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
@@ -101,8 +101,8 @@ public sealed class HeadlessSmokeTests
             .MessageHub(hub)
             .Dispatcher(new AvaloniaDispatcher())
             .Build();
-        await workspace.ConstructAsync();
-        // ConstructAsync and BindToAsync marshal their INPC-raising tails
+        await workspace.ConstructAndLoadAsync();
+        // ConstructAndLoadAsync and BindToAsync marshal their INPC-raising tails
         // onto the UI dispatcher (foreground-dispatch contract) — drain it so the
         // queued work runs before assertions.
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
@@ -152,14 +152,14 @@ public sealed class HeadlessSmokeTests
             .MessageHub(hub)
             .Dispatcher(dispatcher)
             .Build();
-        await workspace.ConstructAsync();
-        // ConstructAsync and BindToAsync marshal their INPC-raising tails
+        await workspace.ConstructAndLoadAsync();
+        // ConstructAndLoadAsync and BindToAsync marshal their INPC-raising tails
         // onto the UI dispatcher (foreground-dispatch contract) — drain it so the
         // queued work runs before assertions.
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
 
         // NOTE: this smoke test binds after construct, so it covers the view
-        // plumbing only. The real App binds BEFORE ConstructAsync completes;
+        // plumbing only. The real App binds BEFORE ConstructAndLoadAsync completes;
         // that ordering depends on the Roots PropertyChanged raise, which is
         // pinned by NotebooksRootVMTests.PopulateAsync_raises_PropertyChanged
         // _for_Roots (the raise was missing and this test masked it).

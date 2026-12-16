@@ -46,7 +46,9 @@ other VM.
 Important behavior from the spec:
 
 - `Model` changes publish only on real value change.
-- `ModeledHint` recomputes only when the model actually changes.
+- `ModeledHint` recomputes only when the model actually changes. The hint is computed
+  before `Model` changes, so a failing hinter leaves both unchanged, and a `"model"`
+  observer reads the new hint.
 - A model assignment that begins after disposal is inert before equality,
   retained-state mutation, hint recomputation, callbacks, or either
   notification channel. The previous model and hint remain readable.
@@ -59,17 +61,19 @@ Important behavior from the spec:
 
 ## 6.2.3.4. Cross-Language Surface
 
-| Concept               | C#                       | Python                     | TypeScript                 | Swift                      | Rust                     |
-| --------------------- | ------------------------ | -------------------------- | -------------------------- | -------------------------- | ------------------------ |
-| Unmodeled leaf        | `ComponentVM`            | `ComponentVM`              | `ComponentVM`              | `ComponentVM`              | `ComponentVm`            |
-| Modeled leaf          | `ComponentVM<M>`         | `ComponentVMOf[M]`         | `ComponentVMOf<M>`         | `ComponentVMOf<M>`         | `ComponentVm<M>`         |
-| Readonly leaf         | `ReadonlyComponentVM<M>` | `ReadonlyComponentVMOf[M]` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVm<M>` |
-| Builder entry         | `Builder()`              | `builder()`                | `builder()`                | `builder()`                | `builder()`              |
-| Property channel      | `INotifyPropertyChanged` | `property_changed`         | `propertyChanged`          | `propertyChanged`          | `property_changed()`     |
-| Shared hub            | `Hub`                    | `hub`                      | `hub`                      | `hub`                      | `hub()`                  |
-| Own until dispose     | `Own(...)`               | `_own(...)`                | `own(...)`                 | `own(...)`                 | `own(...)`               |
-| Republish model       | `RepublishModel()`       | `republish_model()`        | `republishModel()`         | `republishModel()`         | `republish_model()`      |
-| Model-change callback | `OnModelChanged(...)`    | `on_model_changed(...)`    | `onModelChanged(...)`      | `onModelChanged(...)`      | `on_model_changed(...)`  |
+| Concept                              | C#                       | Python                     | TypeScript                 | Swift                      | Rust                     |
+| ------------------------------------ | ------------------------ | -------------------------- | -------------------------- | -------------------------- | ------------------------ |
+| Unmodeled leaf                       | `ComponentVM`            | `ComponentVM`              | `ComponentVM`              | `ComponentVM`              | `ComponentVm`            |
+| Modeled leaf                         | `ComponentVM<M>`         | `ComponentVMOf[M]`         | `ComponentVMOf<M>`         | `ComponentVMOf<M>`         | `ComponentVm<M>`         |
+| Readonly leaf                        | `ReadonlyComponentVM<M>` | `ReadonlyComponentVMOf[M]` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVMOf<M>` | `ReadonlyComponentVm<M>` |
+| Builder entry                        | `Builder()`              | `builder()`                | `builder()`                | `builder()`                | `builder()`              |
+| Property channel                     | `INotifyPropertyChanged` | `property_changed`         | `propertyChanged`          | `propertyChanged`          | `property_changed()`     |
+| Shared hub                           | `Hub`                    | `hub`                      | `hub`                      | `hub`                      | `hub()`                  |
+| Own until dispose                    | `Own(...)`               | `_own(...)`                | `own(...)`                 | `own(...)`                 | `own(...)`               |
+| Republish model                      | `RepublishModel()`       | `republish_model()`        | `republishModel()`         | `republishModel()`         | `republish_model()`      |
+| Model-change callback                | `OnModelChanged(...)`    | `on_model_changed(...)`    | `onModelChanged(...)`      | `onModelChanged(...)`      | `on_model_changed(...)`  |
+| Model equality                       | `ModelEquals(...)`       | `model_equals(...)`        | `modelEquals(...)`         | `modelEquals(...)`         | `M: PartialEq`           |
+| Assign and return the previous model | —                        | —                          | —                          | —                          | `replace_model(...)`     |
 
 ## 6.2.3.5. Explicitly Republishing The Retained Model
 
@@ -271,9 +275,9 @@ ADR-0161).
 ## 6.2.3.8. Callbacks And Construction Order
 
 - VMx calls some callbacks only after construction: an `AsyncResourceVM` loader,
-  the children-models factory and mapper of a modeled composite, a
-  `currentSelector`, and the `onCurrentChanged` callback of a composite (after
-  each change of `current`). A `HierarchicalVM` children factory runs on the
+  the children-models factory and mapper of a modeled composite, a `current`
+  selector, and the `onCurrentChanged` callback of a composite (after each
+  change of `current`). A `HierarchicalVM` children factory runs on the
   first read or structural change of `children`, or at `construct()` when
   `eagerChildren` is true. It receives the parent node, so it often needs no
   capture. Unless the subclass constructor itself calls `construct()` or
@@ -284,8 +288,8 @@ ADR-0161).
   only the model it receives. In TypeScript, a `this` capture in a hinter passed
   to `super()` compiles, but it throws a `ReferenceError`, because the hinter
   runs before `super()` returns.
-- `currentSelector` receives the composite in C#, Python, and TypeScript, an
-  array of children in Swift, and a `Vec` of children in Rust.
+- The `current` selector receives the composite in C#, Python, and
+  TypeScript, an array of children in Swift, and a `Vec` of children in Rust.
 
 The TypeScript example below reads a `#private` field from a `HierarchicalVM`
 children factory passed to `super()`. No holder is needed:
@@ -365,7 +369,9 @@ When an assignment to the model is accepted, the `onModelChanged` callback
 runs, if one was passed when the VM was constructed or built. §6.2.3.4 lists
 the spelling in each flavor. It runs after the `model` notification, and after the
 `modeledHint` notification when the hint changed. It receives only the new
-model, not the previous one. See spec/05 §3.2 for the contract.
+model, not the previous one. An assignment made during the `model` notification
+supersedes the outer call, which then does not run the callback. See spec/05 §3.2 for
+the contract.
 
 It does not run for the initial model, for an equal assignment, for an
 assignment after disposal, or for an explicit republish (§6.2.3.5).
@@ -400,6 +406,8 @@ on the flavor:
 - **Rust** has no subclassing. A Rust type wraps a `ComponentVm` and sets
   `on_model_changed` on its builder. The callback receives the new model by
   reference.
+  To compare the previous model, call `replace_model`, which returns it (`None`
+  when the assignment was inert).
 
 The TypeScript example below reads a `#private` field in its callback. The
 field is assigned after `super()` returns, and the callback runs on each later
@@ -418,7 +426,7 @@ class QueryVM extends ComponentVMOf<string> {
   constructor(index: SearchIndex, hub: IMessageHub, dispatcher: IDispatcher) {
     super({
       name: "query",
-      initialModel: "",
+      model: "",
       hub,
       dispatcher,
       // Runs after each accepted assignment, with the new query only. It runs

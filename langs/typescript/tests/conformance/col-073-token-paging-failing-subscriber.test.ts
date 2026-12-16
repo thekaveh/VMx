@@ -112,7 +112,8 @@ describe("COL-073", () => {
     const unhandled = await withUnhandledErrors(() => sut.loadMoreCommand.executeAsync());
 
     expect(names).toEqual([]);
-    expect(resignals).toBe(0);
+    // Only the refresh command's one disposal notification (CMD-025).
+    expect(resignals).toBe(1);
     expect(unhandled).toEqual([]);
   });
 });

@@ -120,6 +120,23 @@ console.log(userVM.isConstructed); // true
 > Dispatching](../primitives/services-messages-dispatching.md) for the
 > `PropertyChangedMessage` schema.
 
+Pass the model to the entry, as in `ComponentVMOf.builder(alice)`, and the compiler infers `M` from it, so `aliceVM.model` keeps its type without a type argument.
+
+<!-- checked-snippet: langs/typescript/tests/unit/builderInference.test.ts#builder-inference -->
+
+```ts
+interface UserModel {
+  name: string;
+  email: string;
+}
+
+const alice: UserModel = { name: "Alice", email: "alice@example.com" };
+const aliceVM = ComponentVMOf.builder(alice)
+  .name("alice-card")
+  .services(hub, dispatcher)
+  .build();
+```
+
 ______________________________________________________________________
 
 ## 3.4.4. Build A `RelayCommand`
@@ -261,6 +278,16 @@ tabs.dispose();
 Dispose the hub last, after every viewmodel that uses it. `MessageHub.dispose()`
 completes the underlying Rx subject. The later sections still use the hub, so
 the full shutdown sequence appears at the end of section 3.4.9.
+
+Register each long-lived command or subscription with `this.own(...)` where the
+view-model creates it. `dispose()` then releases each one once, after `onDispose`, in
+reverse registration order:
+
+```ts
+this.editorModeSub = this.own(editorMode.subscribe(/* ... */));
+```
+
+The helper is described in [Owning Long-Lived Resources](../primitives/viewmodel-families/component-family.md#6236-owning-long-lived-resources).
 
 > See [Lifecycle & Messaging](../architecture/lifecycle-messaging.md) for the
 > transition table, the error of a refused operation, and the callback

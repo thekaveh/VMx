@@ -636,6 +636,68 @@ public class ComponentVMConformanceTests
         reentrantTrace.Should().Equal("hub:model", "local:model", "hub:model", "local:model");
     }
 
+    // ── CVM-017 — A model equality decides whether an assignment is silent ───
+
+    /// <summary>
+    /// CVM-017: with a model equality that compares only Id, a new object with the same Id
+    /// and changed content emits nothing and leaves the model, ModeledHint and callback
+    /// unchanged; a different Id emits one Model notification per channel and runs the
+    /// callback once; the equality receives (current, candidate) (spec/05 §3.4).
+    /// </summary>
+    [Fact, Trait("Conformance", "CVM-017")]
+    public void CVM_017_Model_Equality_Decides_Whether_An_Assignment_Is_Silent()
+    {
+        var hub = new TestHub();
+        var calls = new List<(KeyedModel Current, KeyedModel Candidate)>();
+        var callbacks = new List<KeyedModel>();
+        var original = new KeyedModel(1, "first");
+        var vm = ComponentVM<KeyedModel>.Builder()
+            .Name("keyed")
+            .Services(hub, new TestDispatcher())
+            .Model(original)
+            .ModeledHinter(model => $"hint:{model.Text}")
+            .ModelEquals((current, candidate) =>
+            {
+                calls.Add((current, candidate));
+                return current.Id == candidate.Id;
+            })
+            .OnModelChanged(callbacks.Add)
+            .Build();
+        var hubNotifications = new List<string>();
+        hub.Messages.Subscribe(message =>
+        {
+            if (message is IPropertyChangedMessage<IComponentVM> { SenderObject: var sender } pcm
+                && ReferenceEquals(sender, vm))
+                hubNotifications.Add(pcm.PropertyName);
+        });
+        var localNotifications = new List<string?>();
+        vm.PropertyChanged += (_, args) => localNotifications.Add(args.PropertyName);
+
+        var sameId = new KeyedModel(1, "second");
+        vm.Model = sameId;
+
+        calls.Should().ContainSingle();
+        calls[0].Current.Should().BeSameAs(original);
+        calls[0].Candidate.Should().BeSameAs(sameId);
+        vm.Model.Should().BeSameAs(original);
+        vm.ModeledHint.Should().Be("hint:first");
+        callbacks.Should().BeEmpty();
+        hubNotifications.Should().BeEmpty();
+        localNotifications.Should().BeEmpty();
+
+        var otherId = new KeyedModel(2, "third");
+        vm.Model = otherId;
+
+        calls.Should().HaveCount(2);
+        calls[1].Current.Should().BeSameAs(original);
+        calls[1].Candidate.Should().BeSameAs(otherId);
+        vm.Model.Should().BeSameAs(otherId);
+        vm.ModeledHint.Should().Be("hint:third");
+        callbacks.Should().ContainSingle().Which.Should().BeSameAs(otherId);
+        hubNotifications.Count(name => name == "Model").Should().Be(1);
+        localNotifications.Count(name => name == "Model").Should().Be(1);
+    }
+
     // ── Mock composite for CVM-006 ────────────────────────────────────────────
 
     /// <summary>
@@ -690,6 +752,8 @@ public class ComponentVMConformanceTests
 
         public void RaiseLocalValueNotification() => RaisePropertyChanged(nameof(Value));
     }
+
+    private sealed record KeyedModel(int Id, string Text);
 
     private sealed class ReferenceModel(int value) : IEquatable<ReferenceModel>
     {

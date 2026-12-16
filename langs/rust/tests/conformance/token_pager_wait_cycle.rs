@@ -5,12 +5,13 @@
 //!
 //! The threads are ordered by observed wait registrations, not by sleeps.
 
+use super::support::{eventually, join_by};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle, ThreadId};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
-use vmx::{wait_registered_for_testing, Message, MessageHub, TokenPagedComposition};
+use vmx::{wait_registered_for_testing, Message, MessageHub, TokenPagedComposition, VmxResult};
 
 /// The hang guard of every wait in this file.
 const BOUND: Duration = Duration::from_secs(5);
@@ -30,29 +31,6 @@ enum Call {
     Dispose,
 }
 
-/// Polls `condition` until it holds or the bound passes. Returns whether it
-/// held, so a subscriber never panics inside the library.
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + BOUND;
-    while !condition() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(1));
-    }
-    true
-}
-
-/// Joins `handle`, failing instead of hanging when it does not return by
-/// `deadline`.
-fn join_by<T>(handle: JoinHandle<T>, deadline: Instant, what: &str) -> T {
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not return: deadlock");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap()
-}
-
 /// A thread id that a test publishes once the thread runs.
 #[derive(Clone, Default)]
 struct Slot(Arc<Mutex<Option<ThreadId>>>);
@@ -70,16 +48,16 @@ impl Slot {
 fn drainer_message() -> Message {
     Message::Custom {
         sender_id: DRAINER_SENDER,
-        sender_name: "drainer".to_string(),
+        sender_name: "drainer".into(),
         name: "drain".to_string(),
     }
 }
 
 fn call_from_drainer(pages: &Pages, call: Call) {
     match call {
-        Call::LoadMore => pages.load_more(|_| (vec![2], Some(2))),
-        Call::LoadNext => pages.load_next(),
-        Call::Refresh => pages.refresh(),
+        Call::LoadMore => pages.load_more(|_| Ok((vec![2], Some(2)))).unwrap(),
+        Call::LoadNext => pages.load_next().unwrap(),
+        Call::Refresh => pages.refresh().unwrap(),
         Call::Dispose => pages.dispose(),
     }
 }
@@ -89,7 +67,7 @@ fn call_from_drainer(pages: &Pages, call: Call) {
 /// drain. Returns the pager's items afterwards.
 fn call_from_the_drainer_during_a_commit(call: Call) -> Vec<i32> {
     let hub = MessageHub::new();
-    let pages = Pages::with_loader_and_hub(None, |_| (vec![9], Some(9)), hub.clone());
+    let pages = Pages::with_loader_and_hub(None, |_| Ok((vec![9], Some(9))), hub.clone());
     let deadline = Instant::now() + BOUND * 2;
 
     let a_thread = Slot::default();
@@ -106,7 +84,9 @@ fn call_from_the_drainer_during_a_commit(call: Call) -> Vec<i32> {
             }
             draining.store(true, Ordering::SeqCst);
             // A's commit publishes on this hub, so A waits for this drain.
-            let waits = eventually(|| a_thread.get().is_some_and(wait_registered_for_testing));
+            let waits = eventually(BOUND, || {
+                a_thread.get().is_some_and(wait_registered_for_testing)
+            });
             if waits {
                 call_from_drainer(&pages, call);
             }
@@ -123,9 +103,9 @@ fn call_from_the_drainer_during_a_commit(call: Call) -> Vec<i32> {
         let a_thread = a_thread.clone();
         let draining = Arc::clone(&draining);
         thread::spawn(move || {
-            assert!(eventually(|| draining.load(Ordering::SeqCst)));
+            assert!(eventually(BOUND, || draining.load(Ordering::SeqCst)));
             a_thread.set(thread::current().id());
-            pages.load_more(|_| (vec![1], Some(1)));
+            pages.load_more(|_| Ok((vec![1], Some(1)))).unwrap();
         })
     };
 
@@ -187,9 +167,9 @@ fn refresh_from_a_drainer_whose_commit_wait_closes_a_cycle_returns() {
 /// thread that holds no commit and drains nothing. Its join of the worker waits
 /// for A's commit, with no cycle, so the join blocks. Returns whether B recorded
 /// its wait, and the items after the call.
-fn join_from_a_thread_without_a_cycle(call: fn(&Pages)) -> (bool, Vec<i32>) {
+fn join_from_a_thread_without_a_cycle(call: fn(&Pages) -> VmxResult<()>) -> (bool, Vec<i32>) {
     let hub = MessageHub::new();
-    let pages = Pages::with_loader_and_hub(None, |_| (vec![9], Some(9)), hub.clone());
+    let pages = Pages::with_loader_and_hub(None, |_| Ok((vec![9], Some(9))), hub.clone());
     let pages_id = pages.id();
     let deadline = Instant::now() + BOUND * 2;
 
@@ -202,7 +182,9 @@ fn join_from_a_thread_without_a_cycle(call: fn(&Pages)) -> (bool, Vec<i32>) {
         hub.subscribe(move |message| {
             if message.sender_id() == pages_id && !gated.swap(true, Ordering::SeqCst) {
                 // Hold A's commit until B records its wait for the join.
-                let waited = eventually(|| b_thread.get().is_some_and(wait_registered_for_testing));
+                let waited = eventually(BOUND, || {
+                    b_thread.get().is_some_and(wait_registered_for_testing)
+                });
                 b_waited.store(waited, Ordering::SeqCst);
             }
         })
@@ -210,15 +192,15 @@ fn join_from_a_thread_without_a_cycle(call: fn(&Pages)) -> (bool, Vec<i32>) {
 
     let a = {
         let pages = pages.clone();
-        thread::spawn(move || pages.load_more(|_| (vec![1], Some(1))))
+        thread::spawn(move || pages.load_more(|_| Ok((vec![1], Some(1)))).unwrap())
     };
     let b = {
         let pages = pages.clone();
         let b_thread = b_thread.clone();
         thread::spawn(move || {
-            assert!(eventually(|| !pages.items().is_empty()));
+            assert!(eventually(BOUND, || !pages.items().is_empty()));
             b_thread.set(thread::current().id());
-            call(&pages);
+            call(&pages).unwrap();
             pages.items()
         })
     };
@@ -251,7 +233,7 @@ fn a_refresh_join_without_a_cycle_returns_the_refreshed_items() {
 #[test]
 fn a_load_without_a_cycle_waits_for_the_commit() {
     let hub = MessageHub::new();
-    let pages = Pages::with_loader_and_hub(None, |_| (vec![9], Some(9)), hub.clone());
+    let pages = Pages::with_loader_and_hub(None, |_| Ok((vec![9], Some(9))), hub.clone());
     let pages_id = pages.id();
     let deadline = Instant::now() + BOUND * 2;
 
@@ -264,7 +246,9 @@ fn a_load_without_a_cycle_waits_for_the_commit() {
         hub.subscribe(move |message| {
             if message.sender_id() == pages_id && !gated.swap(true, Ordering::SeqCst) {
                 // Hold A's commit until B records its wait for it.
-                let waited = eventually(|| b_thread.get().is_some_and(wait_registered_for_testing));
+                let waited = eventually(BOUND, || {
+                    b_thread.get().is_some_and(wait_registered_for_testing)
+                });
                 b_waited.store(waited, Ordering::SeqCst);
             }
         })
@@ -272,15 +256,15 @@ fn a_load_without_a_cycle_waits_for_the_commit() {
 
     let a = {
         let pages = pages.clone();
-        thread::spawn(move || pages.load_more(|_| (vec![1], Some(1))))
+        thread::spawn(move || pages.load_more(|_| Ok((vec![1], Some(1)))).unwrap())
     };
     let b = {
         let pages = pages.clone();
         let b_thread = b_thread.clone();
         thread::spawn(move || {
-            assert!(eventually(|| !pages.items().is_empty()));
+            assert!(eventually(BOUND, || !pages.items().is_empty()));
             b_thread.set(thread::current().id());
-            pages.load_more(|_| (vec![2], Some(2)));
+            pages.load_more(|_| Ok((vec![2], Some(2)))).unwrap();
         })
     };
 

@@ -1,3 +1,4 @@
+import Combine
 //
 // ObservableDictionaryTests.swift — conformance tests for ObservableDictionary.
 //
@@ -7,7 +8,7 @@
 // module); this target is CI-verified only (`swift.yml` on macos-15).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 final class ObservableDictionaryTests: XCTestCase {
@@ -20,7 +21,7 @@ final class ObservableDictionaryTests: XCTestCase {
     }
 
     /// COL-022 — the hub add index is captured before a reentrant add.
-    func testCOL022HubAddIndexIsCapturedBeforeAReentrantAdd() {
+    func testCol022HubAddIndexIsCapturedBeforeAReentrantAdd() {
         let hub = MessageHub()
         let sut = ObservableDictionary<String, String, Int>(hub: hub)
         var indices: [String: Int] = [:]
@@ -60,7 +61,8 @@ final class ObservableDictionaryTests: XCTestCase {
             let sut = ObservableDictionary<String, String, Int>(hub: hub)
             let adds = hubAddIndices(hub)
             var nested = false
-            let keyAdded = view == "keys1"
+            let keyAdded =
+                view == "keys1"
                 ? sut.keys1.itemAdded.map { _ in () }.eraseToAnyPublisher()
                 : sut.keys2.itemAdded.map { _ in () }.eraseToAnyPublisher()
             keyAdded.sink {
@@ -102,7 +104,8 @@ final class ObservableDictionaryTests: XCTestCase {
         for view in ["keys1", "keys2"] {
             let sut = ObservableDictionary<String, Int, String>()
             var nested = false
-            let keyAdded = view == "keys1"
+            let keyAdded =
+                view == "keys1"
                 ? sut.keys1.itemAdded.map { _ in () }.eraseToAnyPublisher()
                 : sut.keys2.itemAdded.map { _ in () }.eraseToAnyPublisher()
             keyAdded.sink {
@@ -224,7 +227,8 @@ final class ObservableDictionaryTests: XCTestCase {
             sut.set("b", "y", "kept")
             sut.set("c", "z", "kept")
             var done = false
-            let itemRemoved = view == "keys1"
+            let itemRemoved =
+                view == "keys1"
                 ? sut.keys1.itemRemoved.map { _ in () }.eraseToAnyPublisher()
                 : sut.keys2.itemRemoved.map { _ in () }.eraseToAnyPublisher()
             itemRemoved.sink {
@@ -288,7 +292,7 @@ final class ObservableDictionaryTests: XCTestCase {
     // ── COL-010 ──────────────────────────────────────────────────────────────
 
     /// COL-010 — ObservableDictionary insert sets has() and get() returns value.
-    func testCOL010InsertSetsHasAndGetReturnsValue() {
+    func testCol010InsertSetsHasAndGetReturnsValue() {
         let sut = ObservableDictionary<String, Int, Double>()
         var added: [DictionaryItemAddedEvent<String, Int, Double>] = []
         sut.itemAdded.sink { added.append($0) }.store(in: &cancellables)
@@ -318,10 +322,10 @@ final class ObservableDictionaryTests: XCTestCase {
     // ── COL-011 ──────────────────────────────────────────────────────────────
 
     /// COL-011 — ObservableDictionary remove clears the entry and fires itemRemoved.
-    func testCOL011RemoveClearsEntryAndFiresItemRemoved() {
+    func testCol011RemoveClearsEntryAndFiresItemRemoved() {
         let sut = ObservableDictionary<String, Int, Double>()
         sut.set("alpha", 1, 3.14)
-        sut.set("alpha", 2, 2.72) // same key1, different key2
+        sut.set("alpha", 2, 2.72)  // same key1, different key2
         sut.set("beta", 1, 1.41)  // different key1, same key2
 
         var removed: [DictionaryItemRemovedEvent<String, Int, Double>] = []
@@ -363,7 +367,7 @@ final class ObservableDictionaryTests: XCTestCase {
     // ── COL-012 ──────────────────────────────────────────────────────────────
 
     /// COL-012 — Replacing an entry fires itemReplaced, not added/removed.
-    func testCOL012ReplaceFiresItemReplacedNotAddedOrRemoved() {
+    func testCol012ReplaceFiresItemReplacedNotAddedOrRemoved() {
         let sut = ObservableDictionary<String, Int, Double>()
         sut.set("alpha", 1, 3.14)
 
@@ -396,7 +400,7 @@ final class ObservableDictionaryTests: XCTestCase {
 
     /// COL-013 — keys1/keys2 views reflect distinct keys in first-appearance
     /// order and drop a key when its last entry is removed.
-    func testCOL013KeyViewsReflectDistinctKeysInSync() {
+    func testCol013KeyViewsReflectDistinctKeysInSync() {
         let sut = ObservableDictionary<String, Int, Double>()
 
         var keys1Added: [String] = []
@@ -453,7 +457,7 @@ final class ObservableDictionaryTests: XCTestCase {
     // ── COL-014 ──────────────────────────────────────────────────────────────
 
     /// COL-014 — Enumerating ObservableDictionary yields entries in insertion order.
-    func testCOL014EnumerationYieldsInsertionOrder() {
+    func testCol014EnumerationYieldsInsertionOrder() {
         let sut = ObservableDictionary<String, Int, Double>()
         sut.set("alpha", 1, 1.1)
         sut.set("beta", 2, 2.2)
@@ -487,7 +491,7 @@ final class ObservableDictionaryTests: XCTestCase {
     // ── COL-015 ──────────────────────────────────────────────────────────────
 
     /// COL-015 — clear() resets size to 0 and empties keys1 and keys2 views.
-    func testCOL015ClearResetsSizeAndEmptiesKeyViews() {
+    func testCol015ClearResetsSizeAndEmptiesKeyViews() {
         let sut = ObservableDictionary<String, Int, Double>()
         sut.set("alpha", 1, 1.0)
         sut.set("beta", 2, 2.0)
@@ -534,7 +538,7 @@ final class ObservableDictionaryTests: XCTestCase {
 
     /// COL-022 — mutations publish CollectionChangedMessage to the hub with
     /// keys + value in the payload, after the local granular event.
-    func testCOL022HubPublicationCarriesKeysAndValue() {
+    func testCol022HubPublicationCarriesKeysAndValue() {
         let hub = MessageHub()
         let sut = ObservableDictionary<String, Int, Double>(hub: hub)
 
@@ -590,7 +594,7 @@ final class ObservableDictionaryTests: XCTestCase {
 
         // Clear — publishes a single "reset" message (no items).
         sut.set("beta", 2, 2.72)
-        received.removeAll() // discard the Add above
+        received.removeAll()  // discard the Add above
         sut.clear()
         XCTAssertEqual(received.count, 1)
         XCTAssertEqual(received[0].action, .reset)
@@ -599,17 +603,39 @@ final class ObservableDictionaryTests: XCTestCase {
     }
 
     /// COL-022 — no-hub construction: no errors and no publication on any mutation.
-    func testCOL022NoHubFallbackDoesNotThrow() {
+    func testCol022NoHubFallbackDoesNotThrow() {
         // Construct without a hub — must not trap on any mutation.
         let sut = ObservableDictionary<String, Int, Double>()
         sut.set("x", 1, 1.0)
-        sut.set("x", 1, 2.0) // replace
+        sut.set("x", 1, 2.0)  // replace
         sut.delete("x", 1)
         sut.set("y", 2, 3.0)
         sut.clear()
 
         // Reached here without trapping → null-hub fallback holds.
         XCTAssertEqual(sut.size, 0)
+    }
+
+    /// COL-022 — clear() on an empty dictionary changes nothing: no key-view,
+    /// local or hub notification.
+    func testCol022EmptyClearSendsNothing() {
+        let hub = MessageHub()
+        let sut = ObservableDictionary<String, Int, Double>(hub: hub)
+        var log: [String] = []
+        sut.itemAdded.sink { _ in log.append("local:add") }.store(in: &cancellables)
+        sut.itemRemoved.sink { _ in log.append("local:remove") }.store(in: &cancellables)
+        sut.itemReplaced.sink { _ in log.append("local:replace") }.store(in: &cancellables)
+        sut.reset.sink { _ in log.append("local:reset") }.store(in: &cancellables)
+        sut.keys1.reset.sink { _ in log.append("keys1:reset") }.store(in: &cancellables)
+        sut.keys2.reset.sink { _ in log.append("keys2:reset") }.store(in: &cancellables)
+        hub.messages
+            .compactMap { $0 as? CollectionChangedMessage<DictionaryEntry<String, Int, Double>> }
+            .sink { _ in log.append("hub") }
+            .store(in: &cancellables)
+
+        sut.clear()
+
+        XCTAssertEqual(log, [])
     }
 
     /// add(_:_:_:) strict-inserts and throws duplicateKey on an existing pair

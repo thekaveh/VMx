@@ -30,6 +30,7 @@ from vmx.lifecycle.exceptions import StatusTransitionError
 from vmx.lifecycle.status import ConstructionStatus
 from vmx.lifecycle.transition_validator import is_legal
 from vmx.messages.construction_status_changed import ConstructionStatusChangedMessage
+from vmx.messages.protocols import Message
 from vmx.services.dispatcher import RxDispatcher
 from vmx.services.message_hub import MessageHub
 
@@ -37,7 +38,7 @@ from vmx.services.message_hub import MessageHub
 def _build_vm(
     on_construct: Callable[[], None] | None = None,
     on_destruct: Callable[[], None] | None = None,
-) -> object:
+) -> ComponentVM:
     builder = ComponentVMBuilder().name("life-vm").with_null_services()
     if on_construct is not None:
         builder = builder.on_construct(on_construct)
@@ -69,27 +70,27 @@ def _drive_transition(
         cell: list[object] = []
         vm = _build_vm(on_construct=lambda: captured.update(error=_invoke(cell[0], op)))
         cell.append(vm)
-        vm.construct()  # type: ignore[attr-defined]
-        return captured["error"], vm.status  # type: ignore[attr-defined]
+        vm.construct()
+        return captured["error"], vm.status
 
     if frm is ConstructionStatus.DESTRUCTING:
         cell = []
         vm = _build_vm(on_destruct=lambda: captured.update(error=_invoke(cell[0], op)))
         cell.append(vm)
-        vm.construct()  # type: ignore[attr-defined]
-        vm.destruct()  # type: ignore[attr-defined]
-        return captured["error"], vm.status  # type: ignore[attr-defined]
+        vm.construct()
+        vm.destruct()
+        return captured["error"], vm.status
 
     vm = _build_vm()
     if frm is ConstructionStatus.CONSTRUCTED:
-        vm.construct()  # type: ignore[attr-defined]
+        vm.construct()
     elif frm is ConstructionStatus.DISPOSED:
-        vm.dispose()  # type: ignore[attr-defined]
+        vm.dispose()
     # DESTRUCTED is the freshly-built state.
-    return _invoke(vm, op), vm.status  # type: ignore[attr-defined]
+    return _invoke(vm, op), vm.status
 
 
-def _hub() -> MessageHub[object]:
+def _hub() -> MessageHub:
     return MessageHub()
 
 
@@ -97,7 +98,7 @@ def _dispatcher() -> RxDispatcher:
     return RxDispatcher.immediate()
 
 
-def _build_hub_vm(name: str = "vm1") -> tuple[ComponentVM, MessageHub[object]]:
+def _build_hub_vm(name: str = "vm1") -> tuple[ComponentVM, MessageHub]:
     """Build a ComponentVM wired to a real hub + immediate dispatcher.
 
     Unlike ``_build_vm`` (null services), this exposes the hub so a test can
@@ -108,7 +109,7 @@ def _build_hub_vm(name: str = "vm1") -> tuple[ComponentVM, MessageHub[object]]:
     return vm, hub
 
 
-def _status_messages(hub: MessageHub[object]) -> list[ConstructionStatusChangedMessage]:
+def _status_messages(hub: MessageHub) -> list[ConstructionStatusChangedMessage]:
     """Subscribe to *hub* and accumulate ConstructionStatusChangedMessages in order."""
     collected: list[ConstructionStatusChangedMessage] = []
     hub.messages.subscribe(
@@ -125,9 +126,9 @@ def _status_messages(hub: MessageHub[object]) -> list[ConstructionStatusChangedM
 @pytest.mark.conformance("LIFE-005")
 def test_LIFE_005_construct_from_disposed_raises() -> None:
     vm = _build_vm()
-    vm.dispose()  # type: ignore[attr-defined]
+    vm.dispose()
     with pytest.raises(StatusTransitionError) as exc_info:
-        vm.construct()  # type: ignore[attr-defined]
+        vm.construct()
     assert "Disposed" in str(exc_info.value)
     assert "construct" in str(exc_info.value)
 
@@ -140,9 +141,9 @@ def test_LIFE_005_construct_from_disposed_raises() -> None:
 @pytest.mark.conformance("LIFE-006")
 def test_LIFE_006_destruct_from_disposed_raises() -> None:
     vm = _build_vm()
-    vm.dispose()  # type: ignore[attr-defined]
+    vm.dispose()
     with pytest.raises(StatusTransitionError) as exc_info:
-        vm.destruct()  # type: ignore[attr-defined]
+        vm.destruct()
     assert "Disposed" in str(exc_info.value)
     assert "destruct" in str(exc_info.value)
 
@@ -554,7 +555,7 @@ def test_LIFE_014_base_exception_rolls_back_every_hook_boundary() -> None:
     assert reconstruct_construct.status is ConstructionStatus.DESTRUCTED
 
 
-class _StatusPublicationFaultHub(MessageHub[object]):
+class _StatusPublicationFaultHub(MessageHub):
     def __init__(self) -> None:
         super().__init__()
         self._target: ConstructionStatus | None = None
@@ -565,7 +566,7 @@ class _StatusPublicationFaultHub(MessageHub[object]):
         self._target = status
         self._failure = failure
 
-    def send(self, message: object) -> None:
+    def send(self, message: Message) -> None:
         if isinstance(message, ConstructionStatusChangedMessage) and message.status is self._target:
             failure = self._failure
             self._target = None
@@ -660,7 +661,7 @@ def test_construct_publication_failure_faults_joined_waiter_with_same_error() ->
 
 
 def test_dispose_during_status_publication_suppresses_later_lifecycle_hooks() -> None:
-    hub: MessageHub[object] = MessageHub()
+    hub: MessageHub = MessageHub()
     construct_calls = 0
 
     def on_construct() -> None:

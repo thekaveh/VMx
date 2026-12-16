@@ -99,6 +99,7 @@ class StatusBarVM(ComponentVM):
 
     # ── Lifecycle override ─────────────────────────────────────────────────
     def _on_dispose(self) -> None:
+        # kept in the hook: subscriptions release before their subjects complete.
         for sub in self._subs:
             sub.dispose()
         self._note_count_text.dispose()

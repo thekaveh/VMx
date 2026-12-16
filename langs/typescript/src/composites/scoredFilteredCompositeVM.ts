@@ -9,7 +9,7 @@ import {
 } from "./filteredCompositeVM.js";
 
 export interface ScoredFilteredCompositeOptions<VM extends ComponentVMBase>
-  extends Omit<FilteredCompositeOptions<VM>, "predicate"> {
+  extends Omit<FilteredCompositeOptions<VM>, "predicate" | "comparer"> {
   readonly scorer: (vm: VM) => number | null;
 }
 
@@ -37,11 +37,16 @@ export class ScoredFilteredCompositeVM<VM extends ComponentVMBase> extends Filte
     }
   }
 
+  /** Descending score, then the comparer, then source order. */
   protected override orderedVisible(): VM[] {
+    const comparer = this.comparer;
     return [...this.source]
       .map((vm, index) => ({ vm, index, score: this.#scorer(vm) }))
       .filter((entry): entry is { vm: VM; index: number; score: number } => entry.score !== null)
-      .sort((a, b) => b.score - a.score || a.index - b.index)
+      .sort(
+        (a, b) =>
+          b.score - a.score || (comparer?.(a.vm, b.vm) ?? 0) || a.index - b.index,
+      )
       .map((entry) => entry.vm);
   }
 

@@ -1,3 +1,4 @@
+import Combine
 //
 // CapabilityActionsVM — projects a focused VM's capability surface into
 // a flat [ActionVM] list for the action bar.
@@ -19,7 +20,6 @@
 // `_notifyPropertyChanged` are `public` on `ComponentVMBase`.
 //
 import Foundation
-import Combine
 import VMx
 
 /// Projects a focused VM's capability protocols into a flat `[ActionVM]` list.
@@ -73,123 +73,134 @@ public final class CapabilityActionsVM: ComponentVMBase {
         // ── Selection ──────────────────────────────────────────────────────
 
         if let sel = focused as? Selectable {
-            actions.append(ActionVM(
-                label: "Select",
-                command: RelayCommand.builder()
-                    .predicate({ sel.canSelect() })
-                    .task({ sel.select() })
-                    .build()
-            ))
+            actions.append(
+                ActionVM(
+                    label: "Select",
+                    command: RelayCommand.builder()
+                        .predicate({ sel.canSelect() })
+                        .task({ sel.select() })
+                        .build()
+                ))
         }
         if let des = focused as? Deselectable {
-            actions.append(ActionVM(
-                label: "Deselect",
-                command: RelayCommand.builder()
-                    .predicate({ des.canDeselect() })
-                    .task({ des.deselect() })
-                    .build()
-            ))
+            actions.append(
+                ActionVM(
+                    label: "Deselect",
+                    command: RelayCommand.builder()
+                        .predicate({ des.canDeselect() })
+                        .task({ des.deselect() })
+                        .build()
+                ))
         }
         if let sst = focused as? SelectionTogglable {
-            actions.append(ActionVM(
-                label: "Toggle Selection",
-                command: RelayCommand.builder()
-                    .predicate({ sst.canToggleSelection() })
-                    .task({ sst.toggleSelection() })
-                    .build()
-            ))
+            actions.append(
+                ActionVM(
+                    label: "Toggle Selection",
+                    command: RelayCommand.builder()
+                        .predicate({ sst.canToggleSelection() })
+                        .task({ sst.toggleSelection() })
+                        .build()
+                ))
         }
 
         // ── Expansion ──────────────────────────────────────────────────────
 
         if let exp = focused as? Expandable {
-            actions.append(ActionVM(
-                label: "Expand",
-                command: RelayCommand.builder()
-                    .predicate({ exp.canExpand() })
-                    .task({ exp.expand() })
-                    .build()
-            ))
+            actions.append(
+                ActionVM(
+                    label: "Expand",
+                    command: RelayCommand.builder()
+                        .predicate({ exp.canExpand() })
+                        .task({ exp.expand() })
+                        .build()
+                ))
         }
         if let col = focused as? Collapsible {
-            actions.append(ActionVM(
-                label: "Collapse",
-                command: RelayCommand.builder()
-                    .predicate({ col.canCollapse() })
-                    .task({ col.collapse() })
-                    .build()
-            ))
+            actions.append(
+                ActionVM(
+                    label: "Collapse",
+                    command: RelayCommand.builder()
+                        .predicate({ col.canCollapse() })
+                        .task({ col.collapse() })
+                        .build()
+                ))
         }
         if let exTog = focused as? ExpansionTogglable {
-            actions.append(ActionVM(
-                label: "Toggle Expansion",
-                command: RelayCommand.builder()
-                    .predicate({ exTog.canToggleExpansion() })
-                    .task({ exTog.toggleExpansion() })
-                    .build()
-            ))
+            actions.append(
+                ActionVM(
+                    label: "Toggle Expansion",
+                    command: RelayCommand.builder()
+                        .predicate({ exTog.canToggleExpansion() })
+                        .task({ exTog.toggleExpansion() })
+                        .build()
+                ))
         }
 
         // ── Dialog ─────────────────────────────────────────────────────────
 
         if let cls = focused as? Closable {
-            actions.append(ActionVM(
-                label: "Close",
-                command: RelayCommand.builder()
-                    .predicate({ cls.canClose() })
-                    .task({ cls.close() })
-                    .build()
-            ))
+            actions.append(
+                ActionVM(
+                    label: "Close",
+                    command: RelayCommand.builder()
+                        .predicate({ cls.canClose() })
+                        .task({ cls.close() })
+                        .build()
+                ))
         }
         if let apr = focused as? Approvable {
-            actions.append(ActionVM(
-                label: "Approve",
-                command: RelayCommand.builder()
-                    .predicate({ apr.canApprove() })
-                    .task({ apr.approve() })
-                    .build()
-            ))
+            actions.append(
+                ActionVM(
+                    label: "Approve",
+                    command: RelayCommand.builder()
+                        .predicate({ apr.canApprove() })
+                        .task({ apr.approve() })
+                        .build()
+                ))
         }
         if let cnc = focused as? Cancelable {
-            actions.append(ActionVM(
-                label: "Cancel",
-                command: RelayCommand.builder()
-                    .predicate({ cnc.canCancel() })
-                    .task({ cnc.cancel() })
-                    .build()
-            ))
+            actions.append(
+                ActionVM(
+                    label: "Cancel",
+                    command: RelayCommand.builder()
+                        .predicate({ cnc.canCancel() })
+                        .task({ cnc.cancel() })
+                        .build()
+                ))
         }
 
         // ── CRUD ───────────────────────────────────────────────────────────
 
         if let nc = focused as? NewCreatable {
-            actions.append(ActionVM(
-                label: "New",
-                command: RelayCommand.builder()
-                    .predicate({ nc.canCreateNew() })
-                    .task({ nc.createNew() })
-                    .build()
-            ))
+            actions.append(
+                ActionVM(
+                    label: "New",
+                    command: RelayCommand.builder()
+                        .predicate({ nc.canCreateNew() })
+                        .task({ nc.createNew() })
+                        .build()
+                ))
         }
 
         // Save / Delete reuse NoteVM's own commands directly (scenario §6.2).
         // This preserves the confirmation decorator and notification post.
         if let noteSelf = focused as? NoteVM {
             // NoteVM conforms to Savable<NoteVM> and Deletable<NoteVM>.
-            actions.append(ActionVM(label: "Save",   command: noteSelf.saveCommand))
+            actions.append(ActionVM(label: "Save", command: noteSelf.saveCommand))
             actions.append(ActionVM(label: "Delete", command: noteSelf.deleteCommand))
         }
 
         // ── Lifecycle ──────────────────────────────────────────────────────
 
         if let rec = focused as? Reconstructable {
-            actions.append(ActionVM(
-                label: "Reconstruct",
-                command: RelayCommand.builder()
-                    .predicate({ rec.canReconstruct() })
-                    .task({ try? rec.reconstruct() })
-                    .build()
-            ))
+            actions.append(
+                ActionVM(
+                    label: "Reconstruct",
+                    command: RelayCommand.builder()
+                        .predicate({ rec.canReconstruct() })
+                        .task({ try? rec.reconstruct() })
+                        .build()
+                ))
         }
 
         return actions
@@ -229,13 +240,16 @@ public final class CapabilityActionsVM: ComponentVMBase {
             .task(addNoteAction)
             .triggers(subject.map { _ in () }.eraseToAnyPublisher())
             .build()
+
+        own { [actions] in actions.dispose() }
+        own { [addNoteCommand] in addNoteCommand.dispose() }
     }
 
     // ── Lifecycle overrides ────────────────────────────────────────────────
 
     public override func _onDispose() {
-        actions.dispose()
-        addNoteCommand.dispose()
+        // kept in the hook: completes the focus subject that backs the derived actions
+        // before their owned release runs.
         _focusSubject.send(completion: .finished)
         super._onDispose()
     }
@@ -263,23 +277,42 @@ public final class CapabilityActionsVM: ComponentVMBase {
         fileprivate init() {}
 
         public func name(_ value: String) -> CapabilityActionsVMBuilder {
-            var c = self; c._name = value; return c
+            var c = self
+            c._name = value
+            return c
         }
         public func hint(_ value: String) -> CapabilityActionsVMBuilder {
-            var c = self; c._hint = value; return c
+            var c = self
+            c._hint = value
+            return c
         }
-        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher) -> CapabilityActionsVMBuilder {
-            var c = self; c._hub = hub; c._dispatcher = dispatcher; return c
+        public func services(hub: MessageHubProtocol, dispatcher: Dispatcher)
+            -> CapabilityActionsVMBuilder
+        {
+            var c = self
+            c._hub = hub
+            c._dispatcher = dispatcher
+            return c
         }
         /// Injects the getter that returns the currently-focused VM (or `nil`).
-        public func focusedGetter(_ getter: @escaping () -> AnyObject?) -> CapabilityActionsVMBuilder {
-            var c = self; c._focusedGetter = getter; return c
+        public func focusedGetter(_ getter: @escaping () -> AnyObject?)
+            -> CapabilityActionsVMBuilder
+        {
+            var c = self
+            c._focusedGetter = getter
+            return c
         }
-        public func addNoteAction(_ action: @escaping () async throws -> Void) -> CapabilityActionsVMBuilder {
-            var c = self; c._addNoteAction = action; return c
+        public func addNoteAction(_ action: @escaping () async throws -> Void)
+            -> CapabilityActionsVMBuilder
+        {
+            var c = self
+            c._addNoteAction = action
+            return c
         }
         public func canAddNote(_ predicate: @escaping () -> Bool) -> CapabilityActionsVMBuilder {
-            var c = self; c._canAddNote = predicate; return c
+            var c = self
+            c._canAddNote = predicate
+            return c
         }
 
         /// Validates required fields and constructs a `CapabilityActionsVM`.
@@ -288,8 +321,12 @@ public final class CapabilityActionsVM: ComponentVMBase {
         public func build() throws -> CapabilityActionsVM {
             guard let name = _name else { throw BuilderValidationError(missingField: "name") }
             guard let hub = _hub else { throw BuilderValidationError(missingField: "hub") }
-            guard let dispatcher = _dispatcher else { throw BuilderValidationError(missingField: "dispatcher") }
-            guard let getter = _focusedGetter else { throw BuilderValidationError(missingField: "focusedGetter") }
+            guard let dispatcher = _dispatcher else {
+                throw BuilderValidationError(missingField: "dispatcher")
+            }
+            guard let getter = _focusedGetter else {
+                throw BuilderValidationError(missingField: "focusedGetter")
+            }
             return CapabilityActionsVM(
                 name: name, hint: _hint,
                 hub: hub, dispatcher: dispatcher,

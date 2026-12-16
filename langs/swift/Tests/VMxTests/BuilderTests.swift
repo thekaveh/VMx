@@ -5,6 +5,7 @@
 // RelayCommandTests).
 //
 import XCTest
+
 @testable import VMx
 
 final class BuilderTests: XCTestCase {
@@ -116,47 +117,52 @@ final class BuilderTests: XCTestCase {
     /// and defaults.
     func testBld006OptionsFactoriesMatchBuilderSemantics() throws {
         let hub = MessageHub()
-        let dispatcher = ImmediateDispatcher.INSTANCE
+        let dispatcher = ImmediateDispatcher.shared
 
-        let component = try ComponentVM.create(ComponentVMOptions(
-            name: "component",
-            hint: "h",
-            hub: hub,
-            dispatcher: dispatcher
-        ))
+        let component = try ComponentVM.create(
+            ComponentVMOptions(
+                name: "component",
+                hint: "h",
+                hub: hub,
+                dispatcher: dispatcher
+            ))
         XCTAssertEqual(component.name, "component")
         XCTAssertEqual(component.hint, "h")
         XCTAssertEqual(component.type, .component)
 
-        let modeled = try ComponentVMOf<String>.create(ComponentVMOfOptions(
-            name: "modeled",
-            model: "m",
-            hub: hub,
-            dispatcher: dispatcher
-        ))
+        let modeled = try ComponentVMOf<String>.create(
+            ComponentVMOfOptions(
+                name: "modeled",
+                model: "m",
+                hub: hub,
+                dispatcher: dispatcher
+            ))
         XCTAssertEqual(modeled.model, "m")
 
-        let child = try ComponentVM.create(ComponentVMOptions(
-            name: "child",
-            hub: hub,
-            dispatcher: dispatcher
-        ))
-        let composite = try CompositeVM<ComponentVM>.create(CompositeVMOptions(
-            name: "composite",
-            hub: hub,
-            dispatcher: dispatcher,
-            children: { [child] }
-        ))
+        let child = try ComponentVM.create(
+            ComponentVMOptions(
+                name: "child",
+                hub: hub,
+                dispatcher: dispatcher
+            ))
+        let composite = try CompositeVM<ComponentVM>.create(
+            CompositeVMOptions(
+                name: "composite",
+                hub: hub,
+                dispatcher: dispatcher,
+                children: { [child] }
+            ))
         try composite.construct()
         XCTAssertEqual(composite.status, .constructed)
         XCTAssertEqual(composite.count, 1)
 
-        let group = try GroupVM<ComponentVM>.create(GroupVMOptions(
-            name: "group",
-            hub: hub,
-            dispatcher: dispatcher,
-            children: { [] }
-        ))
+        let group = try GroupVM<ComponentVM>.create(
+            GroupVMOptions(
+                name: "group",
+                hub: hub,
+                dispatcher: dispatcher,
+                children: { [] }
+            ))
         XCTAssertEqual(group.type, .group)
 
         XCTAssertThrowsError(
@@ -171,13 +177,31 @@ final class BuilderTests: XCTestCase {
 
         let partialFactories: [() throws -> Any] = [
             { try ComponentVM.create(ComponentVMOptions(name: "partial", hub: hub)) },
-            { try ComponentVMOf<String>.create(ComponentVMOfOptions(name: "partial", model: "m", hub: hub)) },
-            { try CompositeVM<ComponentVM>.create(CompositeVMOptions(name: "partial", hub: hub, children: { [] })) },
-            { try GroupVM<ComponentVM>.create(GroupVMOptions(name: "partial", hub: hub, children: { [] })) },
+            {
+                try ComponentVMOf<String>.create(
+                    ComponentVMOfOptions(name: "partial", model: "m", hub: hub))
+            },
+            {
+                try CompositeVM<ComponentVM>.create(
+                    CompositeVMOptions(name: "partial", hub: hub, children: { [] }))
+            },
+            {
+                try GroupVM<ComponentVM>.create(
+                    GroupVMOptions(name: "partial", hub: hub, children: { [] }))
+            },
             { try ComponentVM.create(ComponentVMOptions(name: "partial", dispatcher: dispatcher)) },
-            { try ComponentVMOf<String>.create(ComponentVMOfOptions(name: "partial", model: "m", dispatcher: dispatcher)) },
-            { try CompositeVM<ComponentVM>.create(CompositeVMOptions(name: "partial", dispatcher: dispatcher, children: { [] })) },
-            { try GroupVM<ComponentVM>.create(GroupVMOptions(name: "partial", dispatcher: dispatcher, children: { [] })) },
+            {
+                try ComponentVMOf<String>.create(
+                    ComponentVMOfOptions(name: "partial", model: "m", dispatcher: dispatcher))
+            },
+            {
+                try CompositeVM<ComponentVM>.create(
+                    CompositeVMOptions(name: "partial", dispatcher: dispatcher, children: { [] }))
+            },
+            {
+                try GroupVM<ComponentVM>.create(
+                    GroupVMOptions(name: "partial", dispatcher: dispatcher, children: { [] }))
+            },
         ]
         for factory in partialFactories {
             XCTAssertThrowsError(try factory()) { error in
@@ -198,7 +222,7 @@ final class BuilderTests: XCTestCase {
     /// composite and modeled composite builders returns a new builder, the
     /// original keeps the `.insertion` default, and the options field
     /// (default `.insertion`) reaches the built VM (ADR-0161).
-    func testDestructOrderSetterAndOptionsField() throws {
+    func testBld001DestructOrderSetterAndOptionsField() throws {
         let group = GroupVM<ComponentVM>.builder()
             .name("g").withNullServices().children { [] }
         let reversedGroup = group.destructOrder(.reverse)
@@ -223,23 +247,35 @@ final class BuilderTests: XCTestCase {
         XCTAssertEqual(try modeled.build().destructOrder, .insertion)
         XCTAssertEqual(try reversedModeled.build().destructOrder, .reverse)
 
-        let hub = NullMessageHub.INSTANCE
-        let dispatcher = NullDispatcher.INSTANCE
+        let hub = NullMessageHub.shared
+        let dispatcher = NullDispatcher.shared
         XCTAssertEqual(GroupVMOptions<ComponentVM>().destructOrder, .insertion)
         XCTAssertEqual(CompositeVMOptions<ComponentVM>().destructOrder, .insertion)
-        XCTAssertEqual(try GroupVM<ComponentVM>.create(GroupVMOptions(
-            name: "g", hub: hub, dispatcher: dispatcher, children: { [] }
-        )).destructOrder, .insertion)
-        XCTAssertEqual(try GroupVM<ComponentVM>.create(GroupVMOptions(
-            name: "g", hub: hub, dispatcher: dispatcher, children: { [] },
-            destructOrder: .reverse
-        )).destructOrder, .reverse)
-        XCTAssertEqual(try CompositeVM<ComponentVM>.create(CompositeVMOptions(
-            name: "p", hub: hub, dispatcher: dispatcher, children: { [] }
-        )).destructOrder, .insertion)
-        XCTAssertEqual(try CompositeVM<ComponentVM>.create(CompositeVMOptions(
-            name: "p", hub: hub, dispatcher: dispatcher, children: { [] },
-            destructOrder: .reverse
-        )).destructOrder, .reverse)
+        XCTAssertEqual(
+            try GroupVM<ComponentVM>.create(
+                GroupVMOptions(
+                    name: "g", hub: hub, dispatcher: dispatcher, children: { [] }
+                )
+            ).destructOrder, .insertion)
+        XCTAssertEqual(
+            try GroupVM<ComponentVM>.create(
+                GroupVMOptions(
+                    name: "g", hub: hub, dispatcher: dispatcher, children: { [] },
+                    destructOrder: .reverse
+                )
+            ).destructOrder, .reverse)
+        XCTAssertEqual(
+            try CompositeVM<ComponentVM>.create(
+                CompositeVMOptions(
+                    name: "p", hub: hub, dispatcher: dispatcher, children: { [] }
+                )
+            ).destructOrder, .insertion)
+        XCTAssertEqual(
+            try CompositeVM<ComponentVM>.create(
+                CompositeVMOptions(
+                    name: "p", hub: hub, dispatcher: dispatcher, children: { [] },
+                    destructOrder: .reverse
+                )
+            ).destructOrder, .reverse)
     }
 }

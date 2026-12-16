@@ -53,6 +53,15 @@ export class ConfirmationDecoratorCommand implements ICommand {
   }
 
   /**
+   * Why the confirmation decorator is blocked (spec 04 §8.3, ADR-0331): its
+   * inner command's reason. Null when disposed, before the inner command is read.
+   */
+  blockedReason(): string | null {
+    if (this.#disposed) return null;
+    return this.#inner.blockedReason?.() ?? null;
+  }
+
+  /**
    * Fire-and-forget: starts the confirm flow and returns before it resolves.
    * Once confirmed, the inner command runs through its own `execute()`, so an
    * asynchronous inner keeps its failures on its own error channel and this

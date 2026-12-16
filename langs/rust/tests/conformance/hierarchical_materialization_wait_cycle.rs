@@ -5,9 +5,10 @@
 //!
 //! The threads are ordered by observed wait registrations, not by sleeps.
 
+use super::support::{eventually, join_by};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle, ThreadId};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use vmx::{wait_registered_for_testing, HierarchicalVm, Message, MessageHub};
@@ -16,29 +17,6 @@ use vmx::{wait_registered_for_testing, HierarchicalVm, Message, MessageHub};
 const BOUND: Duration = Duration::from_secs(5);
 
 type Node = HierarchicalVm<String>;
-
-/// Polls `condition` until it holds or the bound passes. Returns whether it
-/// held, so a factory or subscriber never panics inside the library.
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + BOUND;
-    while !condition() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(1));
-    }
-    true
-}
-
-/// Joins `handle`, failing instead of hanging when it does not return by
-/// `deadline`.
-fn join_by<T>(handle: JoinHandle<T>, deadline: Instant, what: &str) -> T {
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not return: deadlock");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap()
-}
 
 /// A thread id that a test publishes once the thread runs.
 #[derive(Clone, Default)]
@@ -57,7 +35,7 @@ impl Slot {
 fn custom(sender_id: usize) -> Message {
     Message::Custom {
         sender_id,
-        sender_name: "materialization".to_string(),
+        sender_name: "materialization".into(),
         name: "drain".to_string(),
     }
 }
@@ -98,7 +76,9 @@ fn try_children_from_a_drainer_whose_materialization_wait_closes_a_cycle_is_refu
                 return;
             }
             draining.store(true, Ordering::SeqCst);
-            let b_waits = eventually(|| b_thread.get().is_some_and(wait_registered_for_testing));
+            let b_waits = eventually(BOUND, || {
+                b_thread.get().is_some_and(wait_registered_for_testing)
+            });
             let refused = b_waits && root.try_children().is_err();
             *a_result.lock().unwrap() = Some(refused);
         })
@@ -117,7 +97,7 @@ fn try_children_from_a_drainer_whose_materialization_wait_closes_a_cycle_is_refu
         let b_thread = b_thread.clone();
         let draining = Arc::clone(&draining);
         thread::spawn(move || {
-            assert!(eventually(|| draining.load(Ordering::SeqCst)));
+            assert!(eventually(BOUND, || draining.load(Ordering::SeqCst)));
             b_thread.set(thread::current().id());
             root.try_children().is_ok()
         })
@@ -152,7 +132,9 @@ fn try_children_without_a_cycle_waits_for_the_materialization() {
             move |_| {
                 factory_running.store(true, Ordering::SeqCst);
                 // Hold B's materialization until A records its wait for it.
-                let waited = eventually(|| a_thread.get().is_some_and(wait_registered_for_testing));
+                let waited = eventually(BOUND, || {
+                    a_thread.get().is_some_and(wait_registered_for_testing)
+                });
                 a_waited.store(waited, Ordering::SeqCst);
                 Vec::new()
             },
@@ -171,7 +153,7 @@ fn try_children_without_a_cycle_waits_for_the_materialization() {
         let a_thread = a_thread.clone();
         let factory_running = Arc::clone(&factory_running);
         thread::spawn(move || {
-            assert!(eventually(|| factory_running.load(Ordering::SeqCst)));
+            assert!(eventually(BOUND, || factory_running.load(Ordering::SeqCst)));
             a_thread.set(thread::current().id());
             root.try_children().is_ok()
         })

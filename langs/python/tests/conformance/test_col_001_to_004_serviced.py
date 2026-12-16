@@ -6,6 +6,7 @@ Per spec/21-collections.md §2 and ADR-0024.
 from __future__ import annotations
 
 import threading
+from typing import cast
 
 import pytest
 
@@ -49,7 +50,7 @@ def test_COL_001_publishes_to_hub_after_local_event_on_add() -> None:
         call_order.append("hub")
 
     sut.on_collection_changed.subscribe(on_local)
-    hub.messages.subscribe(on_hub)  # type: ignore[arg-type]
+    hub.messages.subscribe(lambda m: on_hub(cast(CollectionChangedMessage[str], m)))
 
     sut.append("alpha")
 
@@ -91,7 +92,7 @@ def test_COL_002_publishes_on_remove_and_replace() -> None:
     local_events: list[CollectionChangedMessage[str]] = []
     hub_messages: list[CollectionChangedMessage[str]] = []
     sut.on_collection_changed.subscribe(local_events.append)
-    hub.messages.subscribe(hub_messages.append)  # type: ignore[arg-type]
+    hub.messages.subscribe(lambda m: hub_messages.append(cast(CollectionChangedMessage[str], m)))
 
     # ── Remove ────────────────────────────────────────────────────────────────
     sut.remove("a")
@@ -175,7 +176,7 @@ def test_COL_004_fires_on_caller_thread_no_marshal() -> None:
     caller_tid = threading.current_thread().ident
     captured_tid: list[int | None] = []
 
-    hub.messages.subscribe(lambda _: captured_tid.append(threading.current_thread().ident))  # type: ignore[arg-type]
+    hub.messages.subscribe(lambda _: captured_tid.append(threading.current_thread().ident))
 
     sut.append(42)
 

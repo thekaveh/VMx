@@ -1,10 +1,11 @@
+import Combine
 //
 // Command truth-table fixture conformance test.
 //
 // Claimed IDs: CMD-007 (command truth-table matches fixture).
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 // Decodable model for command-truthtable.json
@@ -53,12 +54,15 @@ final class RelayCommandTruthTableTests: XCTestCase {
             let canExec = cmd.canExecute()
             cmd.execute()
 
-            XCTAssertEqual(canExec, row.can_execute,
-                           "\(row.id): can_execute expected \(row.can_execute)")
-            XCTAssertEqual(taskInvoked > 0, row.execute_invokes_task,
-                           "\(row.id): execute_invokes_task expected \(row.execute_invokes_task)")
-            XCTAssertEqual(canExecuteChangedFired > 0, row.can_execute_changed_fires,
-                           "\(row.id): can_execute_changed_fires expected \(row.can_execute_changed_fires)")
+            XCTAssertEqual(
+                canExec, row.can_execute,
+                "\(row.id): can_execute expected \(row.can_execute)")
+            XCTAssertEqual(
+                taskInvoked > 0, row.execute_invokes_task,
+                "\(row.id): execute_invokes_task expected \(row.execute_invokes_task)")
+            XCTAssertEqual(
+                canExecuteChangedFired > 0, row.can_execute_changed_fires,
+                "\(row.id): can_execute_changed_fires expected \(row.can_execute_changed_fires)")
 
             cancellable.cancel()
         }

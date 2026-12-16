@@ -1,3 +1,4 @@
+import Combine
 //
 // DelayedTaskCancelReleaseTests.swift — a cancelled delayed action releases its
 // captures before its due time (SW-3, issue #2324).
@@ -6,7 +7,7 @@
 // are released, never whether the action runs.
 //
 import XCTest
-import Combine
+
 @testable import VMx
 
 private final class CaptureBox {}

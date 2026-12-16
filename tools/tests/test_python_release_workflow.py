@@ -26,7 +26,7 @@ def test_python_release_jobs_use_the_tracked_lockfile() -> None:
     )
 
     assert "langs/python/uv.lock" in python_jobs
-    assert "uv sync --locked --all-extras" in "\n".join(run_commands(python_jobs))
+    assert "uv sync --locked --all-groups" in "\n".join(run_commands(python_jobs))
     assert "uv.lock is gitignored" not in python_jobs
 
 
@@ -69,7 +69,7 @@ def test_python_ci_and_release_test_the_extracted_sdist() -> None:
 
     for workflow in (ci, release):
         assert "tar -xzf" in workflow
-        assert 'uv sync --project "$sdist_root" --locked --all-extras' in workflow
+        assert 'uv sync --project "$sdist_root" --locked --all-groups' in workflow
         assert (
             'uv run --project "$sdist_root" python tools/check-python-interpreter.py '
             '--venv "$sdist_root/.venv" -- -m pytest "$sdist_root/tests/conformance" -q' in workflow
@@ -94,20 +94,23 @@ def test_python_ci_and_release_verify_exact_archives_and_ci_smokes_wheel() -> No
 def test_conformance_job_uses_the_tracked_python_lockfile() -> None:
     workflow = _workflow("conformance.yml")
 
-    assert "uv --project langs/python sync --locked --all-extras" in workflow
-    assert "uv --project langs/python run --locked --extra tools" in workflow
+    assert "uv --project langs/python sync --locked --all-groups" in workflow
+    assert "uv --project langs/python run --locked --no-default-groups --group tools" in workflow
 
 
 def test_python_ci_and_release_cover_314_and_audit_runtime_dependencies() -> None:
     ci = _workflow("python.yml")
     release = _workflow("release.yml")
+    # The pull-request audit of every uv lock runs in security-audit.yml (#1831).
+    security = _workflow("security-audit.yml")
 
     assert 'python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]' in ci
     assert 'python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]' in release
-    assert "uv export --locked --no-dev --no-emit-project" in ci
+    assert "uv export --project . --locked --no-dev --no-emit-project --no-emit-local" in security
     assert (
         "uvx --from pip-audit==2.10.1 python "
-        '"$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --tool-context -- -m pip_audit' in ci
+        '"$GITHUB_WORKSPACE/tools/check-python-interpreter.py" --tool-context -- -m pip_audit'
+        in security
     )
     assert (
         "uvx --from pip-audit==2.10.1 python "
@@ -124,8 +127,8 @@ def test_release_metadata_is_validated_before_python_publication() -> None:
     publish = workflow.index("pypa/gh-action-pypi-publish@", publish_job)
 
     assert "needs: [python-build, release-metadata]" in workflow
-    assert "uv --project langs/python sync --locked --extra tools" in workflow
-    assert "uv --project langs/python run --locked --extra tools" in workflow
+    assert "uv --project langs/python sync --locked --no-default-groups --group tools" in workflow
+    assert "uv --project langs/python run --locked --no-default-groups --group tools" in workflow
     assert (
         'tools/check-version-consistency.py\n          --release-tag "$GITHUB_REF_NAME"' in workflow
     )
@@ -153,6 +156,8 @@ def test_every_uv_setup_selects_python() -> None:
             for setup in re.findall(r"uses: astral-sh/setup-uv@.*?(?=\n      -|\Z)", job, re.S):
                 assert (
                     'python-version: "3.12"' in setup
+                    or 'python-version: "3.14t"' in setup  # #1867: the advisory free-threaded job
+                    or 'python-version: "3.10"' in setup  # #2576: the example floor job
                     or "python-version: ${{ matrix.python-version }}" in setup
                 )
 
@@ -174,6 +179,7 @@ def test_both_matrices_capture_identity_and_exercise_mismatch_with_cache_evidenc
             "ruff check src tests",
             "ruff format --check src tests",
             "mypy --strict src/vmx",
+            "mypy --config-file mypy-tests.ini tests",
             "pytest",
         ):
             assert f"--venv .venv -- -m {module}" in job
@@ -250,7 +256,7 @@ def test_matrix_shapes_and_quality_gates_remain_intact() -> None:
     assert "runs-on: ubuntu-latest" in release
     for job in (ci, release):
         assert "python-version: ${{ matrix.python-version }}" in job
-        assert "uv sync --locked --all-extras" in job
+        assert "uv sync --locked --all-groups" in job
         assert 'version: "0.11.28"' in job
         assert "continue-on-error" not in job
     assert "-m pytest --cov=vmx --cov-report=xml -v" in ci

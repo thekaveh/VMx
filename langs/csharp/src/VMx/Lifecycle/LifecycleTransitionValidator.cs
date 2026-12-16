@@ -8,7 +8,7 @@ namespace VMx.Lifecycle;
 /// declared in spec/fixtures/lifecycle-transitions.json. The fixture is
 /// embedded into the assembly so end users do not need a runtime file.
 /// </summary>
-public static class LifecycleTransitionValidator
+public static partial class LifecycleTransitionValidator
 {
     private const string EmbeddedResourceName = "VMx.Lifecycle.lifecycle-transitions.json";
 
@@ -56,7 +56,7 @@ public static class LifecycleTransitionValidator
             ?? throw new InvalidOperationException(
                 $"Embedded resource not found: {EmbeddedResourceName}. " +
                 "Ensure spec/fixtures/lifecycle-transitions.json is embedded via the csproj.");
-        var table = JsonSerializer.Deserialize<TransitionTable>(stream, Options)!;
+        var table = JsonSerializer.Deserialize(stream, LifecycleJsonContext.Default.TransitionTable)!;
         // Build the (from, via) → row index once, under the Lazy's
         // ExecutionAndPublication lock, so every later Find is an O(1) lookup
         // with no per-row enum→string allocation (VMX-073).
@@ -64,12 +64,16 @@ public static class LifecycleTransitionValidator
         return table;
     }
 
-    private static readonly JsonSerializerOptions Options = new()
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
+    // Source-generated metadata (#1713): no reflection-based serializer. The
+    // options match the reflection-based options this replaced.
+    [JsonSourceGenerationOptions(
+        PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
         AllowTrailingCommas = true,
-        ReadCommentHandling = JsonCommentHandling.Skip,
-    };
+        ReadCommentHandling = JsonCommentHandling.Skip)]
+    [JsonSerializable(typeof(TransitionTable))]
+    private sealed partial class LifecycleJsonContext : JsonSerializerContext
+    {
+    }
 
     private static ConstructionStatus ParseStatus(string name) =>
 #if NETSTANDARD2_0

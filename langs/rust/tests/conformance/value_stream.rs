@@ -1,19 +1,9 @@
+use super::support::wait_until;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Barrier, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use vmx::ValueStream;
-
-fn wait_until(mut predicate: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while !predicate() {
-        assert!(
-            Instant::now() < deadline,
-            "condition did not become true before the deadline"
-        );
-        std::thread::yield_now();
-    }
-}
 
 #[test]
 fn value_stream_replays_current_value_and_completes_late_subscribers() {
@@ -227,7 +217,7 @@ fn foreign_send_returns_only_after_its_queued_value_is_delivered() {
         second_stream.send(2);
         returned_tx.send(()).unwrap();
     });
-    wait_until(|| stream.value() == 2);
+    wait_until(Duration::from_secs(1), || stream.value() == 2);
     let returned_before_delivery = returned_rx.recv_timeout(Duration::from_millis(50)).is_ok();
 
     release_tx.send(()).unwrap();
@@ -261,7 +251,7 @@ fn replay_subscriber_does_not_receive_an_accepted_in_flight_value_twice() {
 
     let second_stream = stream.clone();
     let second_sender = std::thread::spawn(move || second_stream.send(2));
-    wait_until(|| stream.value() == 2);
+    wait_until(Duration::from_secs(1), || stream.value() == 2);
 
     let observed = Arc::new(Mutex::new(Vec::new()));
     let values = observed.clone();
@@ -311,7 +301,7 @@ fn foreign_dispose_returns_only_after_terminal_callbacks_finish() {
         returned_tx.send(()).unwrap();
     });
     let terminal_seen = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    wait_until(|| {
+    wait_until(Duration::from_secs(1), || {
         let observed = terminal_seen.clone();
         let late = stream.subscribe_with_completion(
             |_| {},

@@ -25,7 +25,8 @@ def child(name: str, *, on_construct: object = None) -> ComponentVM:
 
 def composite(*children: ComponentVM, auto_construct: bool = False) -> CompositeVM[ComponentVM]:
     return (
-        CompositeVM.builder()
+        CompositeVM[ComponentVM]
+        .builder()
         .name("composite")
         .services(NULL_MESSAGE_HUB, NULL_DISPATCHER)
         .children(lambda: children)
@@ -36,7 +37,7 @@ def composite(*children: ComponentVM, auto_construct: bool = False) -> Composite
 
 def group(*children: ComponentVM) -> GroupVM[ComponentVM]:
     return (
-        GroupVMBuilder()
+        GroupVMBuilder[ComponentVM]()
         .name("group")
         .services(NULL_MESSAGE_HUB, NULL_DISPATCHER)
         .children(lambda: children)

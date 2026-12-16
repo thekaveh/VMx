@@ -365,13 +365,13 @@ describe("recording every sender recipe", () => {
     const services = createTestServices();
     const first = new ComponentVMOf({
       name: "first",
-      initialModel: 1,
+      model: 1,
       hub: services.hub,
       dispatcher: services.dispatcher,
     });
     const second = new ComponentVMOf({
       name: "second",
-      initialModel: 1,
+      model: 1,
       hub: services.hub,
       dispatcher: services.dispatcher,
     });

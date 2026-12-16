@@ -15,12 +15,13 @@
 //!
 //! The threads are ordered by observed wait registrations, not by sleeps.
 
+use super::support::{eventually, join_by};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::thread::{self, JoinHandle, ThreadId};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
-use vmx::{wait_registered_for_testing, Command, FormVm, Message, MessageHub, VmxResult};
+use vmx::{wait_registered_for_testing, FormVm, Message, MessageHub, VmxResult};
 
 /// The hang guard of every wait in this file.
 const BOUND: Duration = Duration::from_secs(10);
@@ -83,29 +84,6 @@ impl Slot {
     fn get(&self) -> Option<ThreadId> {
         *self.0.lock().unwrap()
     }
-}
-
-/// Polls `condition` until it holds or the bound passes. Returns whether it
-/// held, so a sink or subscriber never panics inside the library.
-fn eventually(condition: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + BOUND;
-    while !condition() {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        thread::sleep(Duration::from_millis(1));
-    }
-    true
-}
-
-/// Joins `handle`, failing instead of hanging when it does not return by
-/// `deadline`.
-fn join_by<T>(handle: JoinHandle<T>, deadline: Instant, what: &str) -> T {
-    while !handle.is_finished() {
-        assert!(Instant::now() < deadline, "{what} did not return: deadlock");
-        thread::sleep(Duration::from_millis(1));
-    }
-    handle.join().unwrap()
 }
 
 fn custom(name: &str) -> Message {
@@ -214,7 +192,7 @@ fn run(sink: Sink, call: Call, order: Order) -> Outcome {
             if order == Order::FormWaitFirst && call != Call::ReadIsDirty {
                 let y = y_slot.get();
                 ordered.store(
-                    eventually(|| y.is_some_and(wait_registered_for_testing)),
+                    eventually(BOUND, || y.is_some_and(wait_registered_for_testing)),
                     Ordering::SeqCst,
                 );
             }
@@ -227,11 +205,12 @@ fn run(sink: Sink, call: Call, order: Order) -> Outcome {
     };
     let x_sink = Arc::new(x_sink);
     let mut keep = Vec::new();
+    let mut keep_errors = Vec::new();
     let mut keep_approval = None;
     match sink {
         Sink::UpdateErrorsChanged | Sink::ResetErrorsChanged => {
             let x_sink = Arc::clone(&x_sink);
-            keep.push(form.errors_changed().subscribe(move |_| x_sink()));
+            keep_errors.push(form.error_map_changes().subscribe(move |_| x_sink()));
         }
         Sink::OnApproved | Sink::OnApprovedSetsModel => {
             let x_sink = Arc::clone(&x_sink);
@@ -254,7 +233,7 @@ fn run(sink: Sink, call: Call, order: Order) -> Outcome {
     }
     let approval_subscription = keep_approval.unwrap_or_else(|| form.subscribe_approved(|_| {}));
     let completed = Arc::new(AtomicBool::new(false));
-    keep.push(form.errors_changed().subscribe_with_completion(|_| {}, {
+    keep_errors.push(form.error_map_changes().subscribe_with_completion(|_| {}, {
         let completed = Arc::clone(&completed);
         move || completed.store(true, Ordering::SeqCst)
     }));
@@ -287,7 +266,7 @@ fn run(sink: Sink, call: Call, order: Order) -> Outcome {
             if order == Order::SendFirst && call != Call::ReadIsDirty {
                 let x = x_slot.get();
                 ordered.store(
-                    eventually(|| x.is_some_and(wait_registered_for_testing)),
+                    eventually(BOUND, || x.is_some_and(wait_registered_for_testing)),
                     Ordering::SeqCst,
                 );
             }
@@ -364,6 +343,7 @@ fn run(sink: Sink, call: Call, order: Order) -> Outcome {
         y_approve: y_approve.lock().unwrap().take(),
     };
     drop(keep);
+    drop(keep_errors);
     outcome
 }
 
@@ -534,7 +514,7 @@ fn a_refused_update_that_panics_at_replay_reaches_the_publishers_update() {
     let (y_draining_tx, y_draining) = mpsc::channel::<()>();
     let (release_y, release_y_rx) = mpsc::channel::<()>();
     let release_y = Mutex::new(Some(release_y));
-    let _x_sink = form.errors_changed().subscribe({
+    let _x_sink = form.error_map_changes().subscribe({
         let (h, x_slot) = (h.clone(), x_slot.clone());
         move |_| {
             if x_slot.get() == Some(thread::current().id()) {
@@ -560,7 +540,7 @@ fn a_refused_update_that_panics_at_replay_reaches_the_publishers_update() {
             y_draining_tx.send(()).unwrap();
             let _ = release_y_rx.lock().unwrap().recv_timeout(BOUND);
             let x = x_slot.get();
-            eventually(|| x.is_some_and(wait_registered_for_testing));
+            eventually(BOUND, || x.is_some_and(wait_registered_for_testing));
             form.set_model(Y_MODEL);
             armed.store(true, Ordering::SeqCst);
         }

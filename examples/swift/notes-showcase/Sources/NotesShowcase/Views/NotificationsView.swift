@@ -1,3 +1,5 @@
+import Combine
+import NotesShowcaseCore
 //
 // NotificationsView — toast overlay for the bounded notification list.
 //
@@ -6,9 +8,7 @@
 // current `bound.vm.visible` snapshot. Mirrors C# Avalonia NotificationsView.
 //
 import SwiftUI
-import Combine
 import VMx
-import NotesShowcaseCore
 
 struct NotificationsView: View {
     @StateObject private var bound: BindableVM<NotificationsVM>

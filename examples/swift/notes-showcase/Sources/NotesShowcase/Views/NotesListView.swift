@@ -1,3 +1,5 @@
+import Combine
+import NotesShowcaseCore
 //
 // NotesListView — centre-pane paged, searchable, filterable note list.
 //
@@ -11,9 +13,7 @@
 // Mirrors the C# Avalonia NotesListView.
 //
 import SwiftUI
-import Combine
 import VMx
-import NotesShowcaseCore
 
 struct NotesListView: View {
     @StateObject private var bound: BindableVM<NotesViewVM>
@@ -26,31 +26,45 @@ struct NotesListView: View {
     @EnvironmentObject private var theme: ThemeAdapter
 
     init(vm: NotesViewVM) {
-        _bound        = StateObject(wrappedValue: BindableVM(vm))
+        _bound = StateObject(wrappedValue: BindableVM(vm))
         _firstPageCmd = StateObject(wrappedValue: BindableCommand(vm.moveToFirstPageCommand))
-        _prevPageCmd  = StateObject(wrappedValue: BindableCommand(vm.moveToPreviousPageCommand))
-        _nextPageCmd  = StateObject(wrappedValue: BindableCommand(vm.moveToNextPageCommand))
-        _lastPageCmd  = StateObject(wrappedValue: BindableCommand(vm.moveToLastPageCommand))
-        _isEmpty      = StateObject(wrappedValue: BindableDerived(vm.isEmptyDerived))
-        _pageLabel    = StateObject(wrappedValue: BindableDerived(vm.pageLabelDerived))
+        _prevPageCmd = StateObject(wrappedValue: BindableCommand(vm.moveToPreviousPageCommand))
+        _nextPageCmd = StateObject(wrappedValue: BindableCommand(vm.moveToNextPageCommand))
+        _lastPageCmd = StateObject(wrappedValue: BindableCommand(vm.moveToLastPageCommand))
+        _isEmpty = StateObject(wrappedValue: BindableDerived(vm.isEmptyDerived))
+        _pageLabel = StateObject(wrappedValue: BindableDerived(vm.pageLabelDerived))
     }
 
     var body: some View {
         VStack(spacing: 0) {
             // ── Search bar ────────────────────────────────────────────────
-            TextField("Search…", text: Binding(
-                get: { bound.vm.searchTerm },
-                set: { bound.vm.searchTerm = $0 }
-            ))
+            TextField(
+                "Search…",
+                text: Binding(
+                    get: { bound.vm.searchTerm },
+                    set: { bound.vm.searchTerm = $0 }
+                )
+            )
             .textFieldStyle(.roundedBorder)
             .padding(EdgeInsets(top: 8, leading: 12, bottom: 4, trailing: 12))
 
             // ── Starred-only toggle ───────────────────────────────────────
-            Toggle("Starred only", isOn: Binding(
-                get: { bound.vm.showStarredOnly },
-                set: { bound.vm.showStarredOnly = $0 }
-            ))
+            Toggle(
+                "Starred only",
+                isOn: Binding(
+                    get: { bound.vm.showStarredOnly },
+                    set: { bound.vm.showStarredOnly = $0 }
+                )
+            )
             .padding(EdgeInsets(top: 4, leading: 12, bottom: 6, trailing: 12))
+
+            // ── Load status (empty unless a notes load is running or failed) ──
+            if !bound.vm.notesStatusText.isEmpty {
+                Text(bound.vm.notesStatusText)
+                    .font(.caption)
+                    .foregroundColor(theme.textDim)
+                    .padding(EdgeInsets(top: 0, leading: 12, bottom: 6, trailing: 12))
+            }
 
             Divider()
 
@@ -76,7 +90,8 @@ struct NotesListView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(noteVM.title)
-                            .accessibilityAddTraits(noteVM === bound.vm.current ? [.isSelected] : [])
+                            .accessibilityAddTraits(
+                                noteVM === bound.vm.current ? [.isSelected] : [])
                         }
                     }
                 }

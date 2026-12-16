@@ -5,6 +5,7 @@ Per spec/05-component-vm.md, spec/13-tree-utilities.md, ADR-0015, ADR-0159.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import pytest
@@ -213,3 +214,71 @@ def test_EXP_008_helper_dispose_makes_commands_inert() -> None:
         command.execute()
     assert late.is_expanded is False
     assert late.expand_command is late.expand_command
+
+
+@pytest.mark.conformance("EXP-009")
+def test_EXP_009_failing_change_subscriber_does_not_stop_triggers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    s = ExpandableState()
+
+    def fail(_value: bool) -> None:
+        raise RuntimeError("consumer fails")
+
+    s.is_expanded_changed.subscribe(on_next=fail)
+    late: list[bool] = []
+    s.is_expanded_changed.subscribe(on_next=late.append)
+    command = s.expand_command
+    signals: list[None] = []
+    command.can_execute_changed.subscribe(on_next=lambda _: signals.append(None))
+
+    with caplog.at_level(logging.ERROR, logger="vmx.capabilities.expandable_state"):
+        s.expand()
+        s.collapse()
+
+    assert s.is_expanded is False
+    assert late == [True, False]
+    assert len(signals) == 2
+    errors = [r for r in caplog.records if r.name == "vmx.capabilities.expandable_state"]
+    assert len(errors) == 2
+
+
+# ---------------------------------------------------------------------------
+# EXP-010 — set_expanded sets the expansion to a given value
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("EXP-010")
+def test_EXP_010_set_expanded_sets_value_and_skips_current_value() -> None:
+    # Given a collapsed helper, a change subscriber and an expand-command subscriber.
+    e = ExpandableState()
+    observed: list[bool] = []
+    e.is_expanded_changed.subscribe(on_next=observed.append)
+    expand_signals = _count_changes(e.expand_command)
+
+    # When SetExpanded(true) is called twice.
+    e.set_expanded(True)
+    e.set_expanded(True)  # current value: nothing emitted, nothing raised
+    # Then IsExpanded is true, one true is observed, and CanExecuteChanged fired once.
+    assert e.is_expanded is True
+    assert observed == [True]
+    assert len(expand_signals) == 1
+
+    # When SetExpanded(false) is called twice.
+    e.set_expanded(False)
+    e.set_expanded(False)  # current value: nothing emitted, nothing raised
+    # Then IsExpanded is false and one more value, false, is observed.
+    assert e.is_expanded is False
+    assert observed == [True, False]
+    assert len(expand_signals) == 2
+
+    # When the helper is disposed and SetExpanded(true) is called. Dispose itself
+    # tears the command down, so the signals are counted after it and the call is
+    # what must add nothing.
+    e.dispose()
+    signals_after_dispose = len(expand_signals)
+    e.set_expanded(True)
+    # Then IsExpanded stays false and no new value is observed.
+    assert e.is_expanded is False
+    assert observed == [True, False]
+    assert len(expand_signals) == signals_after_dispose

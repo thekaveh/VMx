@@ -403,3 +403,252 @@ describe("COL-031", () => {
     expect(seen).toContain("items");
   });
 });
+
+describe("COL-077", () => {
+  it("a token pager never disposes the items it holds or drops", async () => {
+    const a1 = ComponentVM.builder().name("a1").withNullServices().build();
+    const a2 = ComponentVM.builder().name("a2").withNullServices().build();
+    const b1 = ComponentVM.builder().name("b1").withNullServices().build();
+    const b2 = ComponentVM.builder().name("b2").withNullServices().build();
+    const pages = [
+      { items: [a1, a2], nextToken: "next" },
+      { items: [b1, b2], nextToken: null },
+    ];
+    const sut = new TokenPagedComposition<ComponentVM, string>(
+      () => Promise.resolve(pages.shift() ?? { items: [], nextToken: null }),
+      { autoConstructOnAdd: true },
+    );
+    await sut.loadMoreCommand.executeAsync();
+    await sut.refreshCommand.executeAsync();
+
+    expect(a1.status).toBe(ConstructionStatus.Constructed);
+    expect(a2.status).toBe(ConstructionStatus.Constructed);
+    sut.dispose();
+    sut.dispose();
+    expect([a1, a2, b1, b2].map((vm) => vm.status)).toEqual([
+      ConstructionStatus.Constructed,
+      ConstructionStatus.Constructed,
+      ConstructionStatus.Constructed,
+      ConstructionStatus.Constructed,
+    ]);
+  });
+});
+
+describe("COL-078", () => {
+  it("a load of an empty page publishes no reset", async () => {
+    const sut = new TokenPagedComposition<number, string>(() =>
+      Promise.resolve({ items: [], nextToken: null }),
+    );
+    const events: string[] = [];
+    sut.collectionChanged.subscribe((event) => events.push(event.action));
+    sut.propertyChanged.subscribe((name) => events.push(name));
+
+    await sut.loadMoreCommand.executeAsync();
+
+    expect(events).toEqual(["items", "currentToken", "hasMore"]);
+    expect(sut.hasMore).toBe(false);
+  });
+});
+
+describe("COL-079", () => {
+  it("cleanupItem runs once for each displaced and each held item", async () => {
+    type Named = { readonly name: string };
+    const a1: Named = { name: "a1" };
+    const a2: Named = { name: "a2" };
+    const b1: Named = { name: "b1" };
+    const b2: Named = { name: "b2" };
+    const pages = [
+      { items: [a1, a2], nextToken: "next" },
+      { items: [b1, b2], nextToken: null },
+    ];
+    const events: string[] = [];
+    const sut = new TokenPagedComposition<Named, string>(
+      () => Promise.resolve(pages.shift() ?? { items: [], nextToken: null }),
+      { cleanupItem: (item) => { events.push(`cleanup:${item.name}`); } },
+    );
+    sut.collectionChanged.subscribe((event) => events.push(event.action));
+    sut.propertyChanged.subscribe((name) => events.push(name));
+    await sut.loadMoreCommand.executeAsync();
+    events.splice(0);
+
+    await sut.refreshCommand.executeAsync();
+    expect(events).toEqual(["reset", "items", "currentToken", "hasMore", "cleanup:a1", "cleanup:a2"]);
+
+    events.splice(0);
+    sut.dispose();
+    expect(events).toEqual(["cleanup:b1", "cleanup:b2"]);
+    sut.dispose();
+    expect(events).toEqual(["cleanup:b1", "cleanup:b2"]);
+  });
+
+  it("without cleanupItem the pager releases nothing and never disposes an item", async () => {
+    type Named = { readonly name: string; dispose(): void };
+    let disposed = 0;
+    const named = (name: string): Named => ({ name, dispose: () => { disposed += 1; } });
+    const a1 = named("a1");
+    const b1 = named("b1");
+    const pages = [
+      { items: [a1], nextToken: "next" },
+      { items: [b1], nextToken: null },
+    ];
+    const sut = new TokenPagedComposition<Named, string>(() =>
+      Promise.resolve(pages.shift() ?? { items: [], nextToken: null }),
+    );
+    await sut.loadMoreCommand.executeAsync();
+    await sut.refreshCommand.executeAsync();
+    sut.dispose();
+
+    expect(sut.items[0]).toBe(b1);
+    expect(disposed).toBe(0);
+  });
+});
+
+describe("COL-080", () => {
+  it("a kept refresh page is released once and the accumulator does not change", async () => {
+    type Named = { readonly name: string };
+    const a1: Named = { name: "a1" };
+    const a2: Named = { name: "a2" };
+    const kept1: Named = { name: "a1" };
+    const kept2: Named = { name: "a2" };
+    const pages = [
+      { items: [a1, a2], nextToken: "next" },
+      { items: [kept1, kept2], nextToken: "after" },
+    ];
+    const released: Named[] = [];
+    const sut = new TokenPagedComposition<Named, string>(
+      () => Promise.resolve(pages.shift() ?? { items: [], nextToken: null }),
+      {
+        pagesEqual: (left, right) =>
+          left.length === right.length && left.every((item, index) => item.name === right[index]?.name),
+        cleanupItem: (item) => { released.push(item); },
+      },
+    );
+    await sut.loadMoreCommand.executeAsync();
+    await sut.refreshCommand.executeAsync();
+
+    expect(released).toHaveLength(2);
+    expect(released[0]).toBe(kept1);
+    expect(released[1]).toBe(kept2);
+    expect(sut.items[0]).toBe(a1);
+    expect(sut.items[1]).toBe(a2);
+    expect(sut.currentToken).toBe("after");
+  });
+
+  it("a load page that completes after a later refresh started is released once", async () => {
+    type Named = { readonly name: string };
+    const head: Named = { name: "head" };
+    const stale: Named = { name: "stale" };
+    const fresh: Named = { name: "fresh" };
+    const calls: Array<string | null> = [];
+    let releaseStale!: (page: { items: Named[]; nextToken: string | null }) => void;
+    const released: Named[] = [];
+    const sut = new TokenPagedComposition<Named, string>(
+      (token) => {
+        calls.push(token);
+        if (token === null && calls.length === 1) {
+          return Promise.resolve({ items: [head], nextToken: "next" });
+        }
+        if (token === "next") {
+          return new Promise((resolve) => { releaseStale = resolve; });
+        }
+        return Promise.resolve({ items: [fresh], nextToken: null });
+      },
+      { cleanupItem: (item) => { released.push(item); } },
+    );
+    await sut.loadMoreCommand.executeAsync();
+
+    const load = sut.loadMoreCommand.executeAsync();
+    await sut.refreshCommand.executeAsync();
+    releaseStale({ items: [stale], nextToken: "later" });
+    await load;
+
+    expect(released).toEqual([head, stale]);
+    expect(released[0]).toBe(head);
+    expect(released[1]).toBe(stale);
+    expect(sut.items[0]).toBe(fresh);
+  });
+
+  it("a page that completes after dispose is released once", async () => {
+    type Named = { readonly name: string };
+    const late: Named = { name: "late" };
+    let resolvePage!: (page: { items: Named[]; nextToken: string | null }) => void;
+    const released: Named[] = [];
+    const sut = new TokenPagedComposition<Named, string>(
+      () => new Promise((resolve) => { resolvePage = resolve; }),
+      { cleanupItem: (item) => { released.push(item); } },
+    );
+
+    const load = sut.loadMoreCommand.executeAsync();
+    sut.dispose();
+    resolvePage({ items: [late], nextToken: "next" });
+    await load;
+    sut.dispose();
+
+    expect(released).toHaveLength(1);
+    expect(released[0]).toBe(late);
+    expect(sut.items).toEqual([]);
+  });
+
+  it("an auto-construct page whose second construct fails is released after the rollback", async () => {
+    const constructFails = (): void => {
+      throw new Error("construct failed");
+    };
+    const first = ComponentVM.builder().name("first").withNullServices().build();
+    const second = ComponentVM.builder()
+      .name("second")
+      .withNullServices()
+      .onConstruct(constructFails)
+      .build();
+    const third = ComponentVM.builder().name("third").withNullServices().build();
+    const statusAtRelease: ConstructionStatus[] = [];
+    const sut = new TokenPagedComposition<ComponentVM, string>(
+      () => Promise.resolve({ items: [first, second, third], nextToken: "next" }),
+      {
+        autoConstructOnAdd: true,
+        cleanupItem: (item) => { statusAtRelease.push(item.status); },
+      },
+    );
+
+    await expect(sut.loadMoreCommand.executeAsync()).rejects.toThrow("construct failed");
+
+    expect(statusAtRelease).toEqual([
+      ConstructionStatus.Destructed,
+      ConstructionStatus.Destructed,
+      ConstructionStatus.Destructed,
+    ]);
+    expect(sut.items).toEqual([]);
+  });
+});
+
+describe("COL-081", () => {
+  it("a failing cleanupItem skips no later cleanup", async () => {
+    type Named = { readonly name: string };
+    const a1: Named = { name: "a1" };
+    const a2: Named = { name: "a2" };
+    const b1: Named = { name: "b1" };
+    const b2: Named = { name: "b2" };
+    const pages = [
+      { items: [a1, a2], nextToken: "next" },
+      { items: [b1, b2], nextToken: null },
+    ];
+    const events: string[] = [];
+    const sut = new TokenPagedComposition<Named, string>(
+      () => Promise.resolve(pages.shift() ?? { items: [], nextToken: null }),
+      {
+        cleanupItem: (item) => {
+          events.push(`cleanup:${item.name}`);
+          if (item.name === "a1") throw new Error("cleanup failed");
+        },
+      },
+    );
+    sut.collectionChanged.subscribe((event) => events.push(event.action));
+    sut.propertyChanged.subscribe((name) => events.push(name));
+    await sut.loadMoreCommand.executeAsync();
+    events.splice(0);
+
+    await expect(sut.refreshCommand.executeAsync()).resolves.toBeUndefined();
+
+    expect(events).toEqual(["reset", "items", "currentToken", "hasMore", "cleanup:a1", "cleanup:a2"]);
+    expect(sut.items.map((item) => item.name)).toEqual(["b1", "b2"]);
+  });
+});

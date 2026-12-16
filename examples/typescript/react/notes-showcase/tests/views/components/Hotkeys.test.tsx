@@ -193,4 +193,71 @@ describe("Notes Workspace keyboard shortcuts", () => {
 
     expect(rootNotebooks(tree)).toBe(before);
   });
+
+  it("AltGr+N types its character and runs no new note (#2435)", async () => {
+    const { workspace, dialog } = buildWorkspace();
+    await workspace.constructAsync();
+    render(<App workspace={workspace} dialog={dialog} />);
+
+    const notesList = await screen.findByRole("listbox", { name: /notes/i });
+    const button = screen.getByRole("button", { name: "+ Note" }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+
+    // Windows, US-International layout: AltGr reports Ctrl and Alt together.
+    const notCancelled = fireEvent.keyDown(window, {
+      key: "ñ",
+      code: "KeyN",
+      ctrlKey: true,
+      altKey: true,
+      modifierAltGraph: true,
+    });
+    await settle();
+
+    expect(notCancelled).toBe(true);
+    expect(untitledRows(notesList)).toBe(0);
+  });
+
+  it("Shift+AltGr+N types its character and runs no new notebook (#2435)", async () => {
+    const { workspace, dialog } = buildWorkspace();
+    await workspace.constructAsync();
+    render(<App workspace={workspace} dialog={dialog} />);
+
+    const tree = await screen.findByRole("tree", { name: /notebooks/i });
+    const button = screen.getByRole("button", { name: "+ Notebook" }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    const before = rootNotebooks(tree);
+
+    const notCancelled = fireEvent.keyDown(window, {
+      key: "Ñ",
+      code: "KeyN",
+      ctrlKey: true,
+      altKey: true,
+      shiftKey: true,
+      modifierAltGraph: true,
+    });
+    await settle();
+
+    expect(notCancelled).toBe(true);
+    expect(rootNotebooks(tree)).toBe(before);
+  });
+
+  it("Cmd+Option+N runs new note when the browser reports Option as AltGraph", async () => {
+    const { workspace, dialog } = buildWorkspace();
+    await workspace.constructAsync();
+    render(<App workspace={workspace} dialog={dialog} />);
+
+    const notesList = await screen.findByRole("listbox", { name: /notes/i });
+    const button = screen.getByRole("button", { name: "+ Note" }) as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+
+    fireEvent.keyDown(window, {
+      key: "˜",
+      code: "KeyN",
+      metaKey: true,
+      altKey: true,
+      modifierAltGraph: true,
+    });
+
+    await waitFor(() => expect(untitledRows(notesList)).toBe(1));
+  });
 });

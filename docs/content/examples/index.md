@@ -7,13 +7,13 @@ Workspace portfolio.
 ## 8.1.1. Start Here
 
 - [Example Diagram Gallery](example-diagram-gallery.md) for one generated VMx
-  architecture diagram per committed example app, except the NiceGUI page.
+  architecture diagram per committed example app, except the NiceGUI page and the Swift console demo.
 - [Notes Workspace](notes-workspace.md) for the full stable four-flavor scenario.
 - [VM Layer Map](notes-workspace-vm-layer.md) when you want the component-to-VM
   mapping first.
 - [Rust TUI Notes Showcase](rust-tui-notes-showcase.md) for the Rust-native
   full MVVM terminal example.
-- [Smaller Examples](smaller-examples.md) for the C#, Python, TypeScript, and
+- [Smaller Examples](smaller-examples.md) for the C#, Python, TypeScript, Swift, and
   Rust console demos, plus the WPF, tkinter, inspector, and NiceGUI demos.
 
 ## 8.1.2. Portfolio
@@ -23,7 +23,7 @@ Workspace portfolio.
 | C#         | Console `HelloVMx`, WPF Todo                         | Avalonia flagship                           |
 | Python     | Console `hello_vmx`, tkinter Todo, Textual Inspector | Textual flagship, NiceGUI host over its VMs |
 | TypeScript | Console `hello-vmx`                                  | React flagship                              |
-| Swift      | none beyond the flagship                             | SwiftUI flagship                            |
+| Swift      | Console `hello-vmx`                                  | SwiftUI flagship                            |
 | Rust       | Console `hello-vmx`                                  | Reduced Ratatui companion                   |
 
 ## 8.1.3. Reading Strategy

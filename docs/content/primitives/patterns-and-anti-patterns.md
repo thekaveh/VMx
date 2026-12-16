@@ -560,7 +560,7 @@ each child. Where a VM must send nothing, use the null hub.
 | C#         | `NullMessageHub.Instance` |
 | Python     | `NullMessageHub()`        |
 | TypeScript | `NullMessageHub.INSTANCE` |
-| Swift      | `NullMessageHub.INSTANCE` |
+| Swift      | `NullMessageHub.shared`   |
 | Rust       | `NullMessageHub::hub()`   |
 
 A private hub is correct when the tree is deliberately isolated: its messages
@@ -723,6 +723,19 @@ const visible = new FilteredCompositeVM(tabs, {
   predicate: (tab) => tab.name !== "settings",
 });
 ```
+
+Map Home and End to `moveToFirstVisible()` and `moveToLastVisible()`. Set
+`wrap` to `true` for a menu whose arrows wrap at the ends.
+
+The view can also order its visible items. Each flavor takes an optional comparer
+at construction (Rust sets it after `new`) and through a setter: `SetComparer` in
+C#, `set_key` in Python, `setComparer` in TypeScript, `setOrder` in Swift and
+`set_order` in Rust. The comparer orders the items that pass the predicate, and
+equal items keep source order. On a scored view, the order is descending score,
+then the comparer, then source order. Setting or clearing the comparer recomputes
+the view and publishes one collection `Reset` and one `Changed`. Ordering runs
+after the filter and before the pager, so a pager pages the sorted items (spec 06
+§9, ADR-0306).
 
 ## 6.10.18. AsyncResourceVM With A Retained Previous Value
 

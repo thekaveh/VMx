@@ -1,7 +1,7 @@
 import Combine
 import Foundation
-import XCTest
 @preconcurrency @testable import VMx
+import XCTest
 
 private enum ResetTestError: Error { case failed }
 
@@ -51,7 +51,10 @@ final class FormVMResetOnApprovedTests: XCTestCase {
         let form = try FormVM<String>.builder()
             .initial("initial")
             .persister { model in order.append("persist:\(model)") }
-            .resetOnApproved { model in order.append("reset:\(model)"); return "reset" }
+            .resetOnApproved { model in
+                order.append("reset:\(model)")
+                return "reset"
+            }
             .build()
         var approved: [String] = []
         var cancellables = Set<AnyCancellable>()
@@ -108,7 +111,10 @@ final class FormVMResetOnApprovedTests: XCTestCase {
             .initial(ResetModel(value: "initial", nested: ResetBox([])))
             .persister { _ in }
             .strict(true)
-            .snapshotter { model in calls += 1; return ResetModel(value: model.value, nested: ResetBox(model.nested.values)) }
+            .snapshotter { model in
+                calls += 1
+                return ResetModel(value: model.value, nested: ResetBox(model.nested.values))
+            }
             .validator("value") { $0.value.isEmpty ? "required" : nil }
             .resetOnApproved { _ in ResetModel(value: "", nested: ResetBox([1])) }
             .build()
@@ -148,8 +154,9 @@ final class FormVMResetOnApprovedTests: XCTestCase {
         XCTAssertEqual(direct.model, "saved")
         XCTAssertEqual(direct.snapshot, "initial")
         XCTAssertEqual(directApproved, 0, "onApproved must not fire on reset failure")
-        XCTAssertEqual(directApproveErrors, 0,
-                       "the awaiter receives e; approveErrors stays silent")
+        XCTAssertEqual(
+            directApproveErrors, 0,
+            "the awaiter receives e; approveErrors stays silent")
 
         let command = try FormVM<String>.builder().initial("initial")
             .persister { _ in }
@@ -159,7 +166,10 @@ final class FormVMResetOnApprovedTests: XCTestCase {
         let observed = expectation(description: "approveErrors")
         var errors = 0
         var cancellables = Set<AnyCancellable>()
-        command.approveErrors.sink { _ in errors += 1; observed.fulfill() }.store(in: &cancellables)
+        command.approveErrors.sink { _ in
+            errors += 1
+            observed.fulfill()
+        }.store(in: &cancellables)
         command.approveCommand.execute()
         await fulfillment(of: [observed], timeout: hangGuard)
         XCTAssertEqual(errors, 1)
@@ -168,16 +178,25 @@ final class FormVMResetOnApprovedTests: XCTestCase {
     /// FORM-027 — reset is skipped for invalid, failed, cancelled, and denied flows.
     func testForm027_resetSkippedWithoutSuccessfulApproval() async throws {
         var calls = 0
-        let reset: (String) throws -> String = { model in calls += 1; return model }
+        let reset: (String) throws -> String = { model in
+            calls += 1
+            return model
+        }
         let invalid = try FormVM<String>.builder().initial("").persister { _ in }
             .validator("value") { $0.isEmpty ? "required" : nil }.resetOnApproved(reset).build()
         try await invalid.approveAsync()
         let failed = try FormVM<String>.builder().initial("initial")
             .persister { _ in throw ResetTestError.failed }.resetOnApproved(reset).build()
-        do { try await failed.approveAsync(); XCTFail("expected failure") } catch ResetTestError.failed {}
+        do {
+            try await failed.approveAsync()
+            XCTFail("expected failure")
+        } catch ResetTestError.failed {}
         let cancelled = try FormVM<String>.builder().initial("initial")
             .persister { _ in throw CancellationError() }.resetOnApproved(reset).build()
-        do { try await cancelled.approveAsync(); XCTFail("expected cancellation") } catch is CancellationError {}
+        do {
+            try await cancelled.approveAsync()
+            XCTFail("expected cancellation")
+        } catch is CancellationError {}
         let denied = try FormVM<String>.builder().initial("initial").persister { _ in }
             .resetOnApproved(reset).build()
         denied.setModel("edited")
@@ -192,7 +211,10 @@ final class FormVMResetOnApprovedTests: XCTestCase {
         var resets = 0
         let form = try FormVM<String>.builder().initial("initial")
             .persister { _ in await gate.wait() }
-            .resetOnApproved { model in resets += 1; return model }.build()
+            .resetOnApproved { model in
+                resets += 1
+                return model
+            }.build()
         form.setModel("saved")
         let approval = Task { try await form.approveAsync() }
         await fulfillment(of: [started], timeout: hangGuard)
@@ -212,8 +234,14 @@ final class FormVMResetOnApprovedTests: XCTestCase {
         var persistInputs: [String] = []
         var approvedPayloads: [String] = []
         let form = try FormVM<String>.builder().initial("initial")
-            .persister { model in persistInputs.append(model); await gate.wait() }
-            .resetOnApproved { model in resetInputs.append(model); return "reset:\(model)" }.build()
+            .persister { model in
+                persistInputs.append(model)
+                await gate.wait()
+            }
+            .resetOnApproved { model in
+                resetInputs.append(model)
+                return "reset:\(model)"
+            }.build()
         var cancellables = Set<AnyCancellable>()
         form.onApproved.sink { approvedPayloads.append($0) }.store(in: &cancellables)
         form.setModel("saved")
@@ -270,8 +298,8 @@ final class FormVMResetOnApprovedTests: XCTestCase {
         var stateAfterMutation: String?
         var cancellables = Set<AnyCancellable>()
         form.onApproved.sink { _ in
-            observedPristineBeforeMutation = form.model == "reset:saved" &&
-                form.snapshot == "reset:saved" && !form.isDirty
+            observedPristineBeforeMutation =
+                form.model == "reset:saved" && form.snapshot == "reset:saved" && !form.isDirty
             form.setModel("reentrant")
             stateAfterMutation = form.model
         }.store(in: &cancellables)
@@ -376,10 +404,12 @@ final class FormVMResetOnApprovedTests: XCTestCase {
         form = FormVM(
             initial: "initial",
             persister: { _ in },
-            validators: ["value": { value in
-                if value == "next" { form.dispose() }
-                return nil
-            }]
+            validators: [
+                "value": { value in
+                    if value == "next" { form.dispose() }
+                    return nil
+                }
+            ]
         )
 
         form.setModel("next")
@@ -395,10 +425,12 @@ final class FormVMResetOnApprovedTests: XCTestCase {
         form = FormVM(
             initial: "initial",
             persister: { _ in },
-            validators: ["value": { value in
-                if value == "next" { XCTAssertEqual(form.model, "initial") }
-                return nil
-            }]
+            validators: [
+                "value": { value in
+                    if value == "next" { XCTAssertEqual(form.model, "initial") }
+                    return nil
+                }
+            ]
         )
 
         form.setModel("next")

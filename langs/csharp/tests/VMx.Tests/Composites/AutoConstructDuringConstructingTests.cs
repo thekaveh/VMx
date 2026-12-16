@@ -1,5 +1,3 @@
-using System.Reactive.Concurrency;
-using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using FluentAssertions;
 using VMx.Components;
@@ -24,72 +22,6 @@ namespace VMx.Tests.Composites;
 /// </summary>
 public class AutoConstructDuringConstructingTests
 {
-    /// <summary>Queues background work so a test decides when each item runs.</summary>
-    private sealed class QueueDispatcher : IDispatcher, IScheduler
-    {
-        private readonly object _gate = new();
-        private readonly List<Action> _work = new();
-
-        public List<Exception> Errors { get; } = new();
-        public IScheduler Foreground => ImmediateScheduler.Instance;
-        public IScheduler Background => this;
-        public DateTimeOffset Now => DateTimeOffset.UtcNow;
-
-        public IDisposable Schedule<TState>(TState state, Func<IScheduler, TState, IDisposable> action)
-        {
-            lock (_gate) _work.Add(() => action(this, state));
-            return Disposable.Empty;
-        }
-
-        public IDisposable Schedule<TState>(
-            TState state, TimeSpan dueTime, Func<IScheduler, TState, IDisposable> action)
-            => Schedule(state, action);
-
-        public IDisposable Schedule<TState>(
-            TState state, DateTimeOffset dueTime, Func<IScheduler, TState, IDisposable> action)
-            => Schedule(state, action);
-
-        public void RunFirst() => Run(first: true);
-
-        /// <summary>
-        /// Runs the first queued item once one is queued: a child turns
-        /// <c>Constructing</c> before its background work is scheduled.
-        /// </summary>
-        public void RunFirstWhenQueued(TimeSpan bound)
-        {
-            SpinWait.SpinUntil(() => { lock (_gate) return _work.Count > 0; }, bound)
-                .Should().BeTrue("background work is queued");
-            RunFirst();
-        }
-
-        public void RunLast() => Run(first: false);
-
-        public void RunAll()
-        {
-            while (true)
-            {
-                lock (_gate)
-                {
-                    if (_work.Count == 0) return;
-                }
-                RunFirst();
-            }
-        }
-
-        private void Run(bool first)
-        {
-            Action work;
-            lock (_gate)
-            {
-                var index = first ? 0 : _work.Count - 1;
-                work = _work[index];
-                _work.RemoveAt(index);
-            }
-            try { work(); }
-            catch (Exception error) { lock (_gate) Errors.Add(error); }
-        }
-    }
-
     private sealed record Setup(
         QueueDispatcher Dispatcher,
         TestHub Hub,
@@ -101,7 +33,7 @@ public class AutoConstructDuringConstructingTests
     private static Setup Create(string kind, bool autoConstruct = true)
     {
         var hub = new TestHub();
-        var dispatcher = new QueueDispatcher();
+        var dispatcher = new QueueDispatcher(collectErrors: true);
         var first = ComponentVM.Builder().Name("first").Services(hub, dispatcher).Background(true).Build();
         if (kind == "composite")
         {
@@ -467,7 +399,7 @@ public class AutoConstructDuringConstructingTests
     public void Abandoned_Walk_Never_Takes_Or_Clears_The_Next_Walks_Records(string kind)
     {
         var hub = new TestHub();
-        var dispatcher = new QueueDispatcher();
+        var dispatcher = new QueueDispatcher(collectErrors: true);
         var first = ComponentVM.Builder().Name("first").Services(hub, dispatcher).Background(true).Build();
         var second = ComponentVM.Builder().Name("second").Services(hub, dispatcher).Background(true).Build();
         Setup setup;

@@ -73,14 +73,25 @@ class ModeledCrudCommands(Generic[M, VM]):
         self._inner_relays = (create, update, delete)
         self._disposed = False
 
+        def _bind(confirm: Callable[[], Awaitable[bool]]) -> Callable[[], Awaitable[bool]]:
+            # The prompt names the item current when it opens. A selection change while
+            # the prompt is open completes the command without running the action
+            # (spec/06 §7, ADR-0283).
+            async def bound() -> bool:
+                target = current()
+                approved = await confirm()
+                return approved and target is not None and current() is target
+
+            return bound
+
         self.create_new_command = create
         self.update_current_command = (
-            ConfirmationDecoratorCommand(update, confirm=confirm_update)
+            ConfirmationDecoratorCommand(update, confirm=_bind(confirm_update))
             if confirm_update is not None
             else update
         )
         self.delete_current_command = (
-            ConfirmationDecoratorCommand(delete, confirm=confirm_delete)
+            ConfirmationDecoratorCommand(delete, confirm=_bind(confirm_delete))
             if confirm_delete is not None
             else delete
         )

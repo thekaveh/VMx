@@ -31,11 +31,7 @@ public sealed class BindableVmTests
             Starred: starred,
             CreatedAt: DateTimeOffset.UtcNow,
             UpdatedAt: DateTimeOffset.UtcNow);
-        var vm = NoteVM.Builder()
-            .Name("note")
-            .Services(hub, dispatcher)
-            .Model(model)
-            .Build();
+        var vm = new NoteVM(name: "note", model: model, hub: hub, dispatcher: dispatcher);
         vm.Construct();
         return (vm, hub);
     }
@@ -70,12 +66,12 @@ public sealed class BindableVmTests
     {
         var (vm1, hub) = BuildNoteVm(title: "VM1");
         var dispatcher = new RxDispatcher(ImmediateScheduler.Instance, ImmediateScheduler.Instance);
-        var vm2 = NoteVM.Builder()
-            .Name("other")
-            .Services(hub, dispatcher)
-            .Model(new NoteModel("n2", "nb", "T", Array.Empty<string>(), "", false,
-                DateTimeOffset.UtcNow, DateTimeOffset.UtcNow))
-            .Build();
+        var vm2 = new NoteVM(
+            name: "other",
+            model: new NoteModel("n2", "nb", "T", Array.Empty<string>(), "", false,
+                DateTimeOffset.UtcNow, DateTimeOffset.UtcNow),
+            hub: hub,
+            dispatcher: dispatcher);
         vm2.Construct();
 
         using var bindable = new BindableVm(vm1, hub);

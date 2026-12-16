@@ -4,13 +4,16 @@ import json
 import os
 import subprocess
 import sys
+import sysconfig
 import venv
 from pathlib import Path
 
+import check_python_interpreter as cpi
 import pytest
 
 HELPER = Path(__file__).resolve().parents[1] / "check-python-interpreter.py"
-VERSION = f"{sys.version_info.major}.{sys.version_info.minor}"
+FREE_THREADED = sysconfig.get_config_var("Py_GIL_DISABLED") == 1
+VERSION = f"{sys.version_info.major}.{sys.version_info.minor}{'t' if FREE_THREADED else ''}"
 
 
 @pytest.fixture(autouse=True)
@@ -264,6 +267,48 @@ def test_accepts_python3_launcher_within_the_venv(interpreter: tuple[Path, Path]
     )
     assert result.returncode == 0, result.stderr
     assert str(launcher) in result.stderr
+
+
+@pytest.mark.parametrize(
+    "flag, suffix",
+    [(1, "t"), (0, ""), (None, "")],
+)
+def test_version_tag_marks_only_the_free_threaded_build(
+    monkeypatch: pytest.MonkeyPatch, flag: int | None, suffix: str
+) -> None:
+    # #1867: a free-threaded interpreter asserts as 3.14t, a GIL build as 3.14.
+    monkeypatch.setattr(
+        cpi.sysconfig,
+        "get_config_var",
+        lambda name: flag if name == "Py_GIL_DISABLED" else None,
+    )
+    assert cpi.version_tag() == f"{sys.version_info.major}.{sys.version_info.minor}{suffix}"
+
+
+def test_free_threaded_suffix_must_match_the_build(interpreter: tuple[Path, Path]) -> None:
+    # The wrong suffix for this build is a version mismatch before the child runs.
+    wrong = VERSION[:-1] if FREE_THREADED else f"{VERSION}t"
+    root, python = interpreter
+    result = subprocess.run(
+        [
+            str(python),
+            str(HELPER),
+            "--expected-version",
+            wrong,
+            "--venv",
+            str(root),
+            "--",
+            "-c",
+            "print('CHILD RAN')",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert result.returncode != 0
+    assert "version mismatch" in result.stderr
+    assert "CHILD RAN" not in result.stdout
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX directory symlinks")
