@@ -10,13 +10,119 @@ namespace VMx.Tests.Commands;
 
 /// <summary>
 /// VMX-012: the fluent command decorators return <see cref="ICommand"/>, which
-/// hides that every decorator is also <see cref="IDisposable"/> and stays rooted
-/// to its inner command's <c>CanExecuteChanged</c> event until disposed. The
-/// <c>track</c> sink lets a caller collect every chained intermediate and tear
-/// the whole chain down in one call.
+/// hides that every decorator is also <see cref="IDisposable"/>. A decorator
+/// attaches to its inner command's <c>CanExecuteChanged</c> event only while its
+/// own event has a handler (ADR-0355). The <c>track</c> sink lets a caller collect
+/// every chained intermediate and tear the whole chain down in one call.
 /// </summary>
 public class FluentCommandDisposalTests
 {
+    /// <summary>An inner command that counts its handlers and can raise its event.</summary>
+    private sealed class CountingCommand : ICommand
+    {
+        private readonly List<EventHandler> _handlers = new();
+
+        public event EventHandler? CanExecuteChanged
+        {
+            add
+            {
+                if (value is not null) _handlers.Add(value);
+            }
+            remove
+            {
+                if (value is not null) _handlers.Remove(value);
+            }
+        }
+
+        public int HandlerCount => _handlers.Count;
+
+        public bool CanExecute(object? parameter) => true;
+
+        public void Execute(object? parameter)
+        {
+        }
+
+        public void Raise()
+        {
+            foreach (var handler in _handlers.ToArray()) handler(this, EventArgs.Empty);
+        }
+    }
+
+    [Fact]
+    public void Wrappers_Do_Not_Attach_Until_Observed()
+    {
+        var cases = new (string Name, Func<ICommand, ICommand> Create)[]
+        {
+            ("Confirm", c => c.Confirm(() => Task.FromResult(true))),
+            ("WrapWith", c => c.WrapWith(pre: () => { })),
+            ("PrecedeWith", c => c.PrecedeWith(RelayCommand.Builder().Build())),
+            ("SucceedWith", c => c.SucceedWith(RelayCommand.Builder().Build())),
+        };
+        foreach (var (name, create) in cases)
+        {
+            var inner = new CountingCommand();
+            var wrapper = create(inner);
+            inner.HandlerCount.Should().Be(0, name);
+
+            EventHandler handler = (_, _) => { };
+            wrapper.CanExecuteChanged += handler;
+            inner.HandlerCount.Should().Be(1, name);
+
+            wrapper.CanExecuteChanged -= handler;
+            inner.HandlerCount.Should().Be(0, name);
+            ((IDisposable)wrapper).Dispose();
+        }
+    }
+
+    [Fact]
+    public void Chain_Attaches_Only_While_The_Outer_Wrapper_Is_Observed()
+    {
+        var inner = new CountingCommand();
+        var outer = inner.Confirm(() => Task.FromResult(true)).WrapWith();
+        inner.HandlerCount.Should().Be(0);
+
+        var notified = 0;
+        EventHandler handler = (_, _) => notified++;
+        outer.CanExecuteChanged += handler;
+        inner.HandlerCount.Should().Be(1);
+
+        inner.Raise();
+        notified.Should().Be(1);
+
+        outer.CanExecuteChanged -= handler;
+        ((IDisposable)outer).Dispose();
+    }
+
+    [Fact]
+    public void Dispose_Detaches_And_Notifies_Once()
+    {
+        var inner = new CountingCommand();
+        var wrapper = inner.WrapWith();
+        var notified = 0;
+        EventHandler handler = (_, _) => notified++;
+        wrapper.CanExecuteChanged += handler;
+        inner.HandlerCount.Should().Be(1);
+
+        ((IDisposable)wrapper).Dispose();
+        ((IDisposable)wrapper).Dispose();
+
+        inner.HandlerCount.Should().Be(0);
+        notified.Should().Be(1);
+
+        wrapper.CanExecuteChanged += (_, _) => { };
+        inner.HandlerCount.Should().Be(0);
+    }
+
+    [Fact]
+    public void Failed_Chain_Leaves_No_Handler_On_The_Inner()
+    {
+        var inner = new CountingCommand();
+        Action act = () => inner.Confirm(() => Task.FromResult(true)).PrecedeWith(null!);
+
+        act.Should().Throw<ArgumentException>();
+        inner.HandlerCount.Should().Be(0);
+    }
+
     [Fact]
     public void Decorators_Are_Disposable_Even_Though_Returned_As_ICommand()
     {

@@ -35,6 +35,17 @@ inertness. They do not own VM lifecycle.
 
 The fluent helpers apply to any command, so each one's result chains further.
 
+The caller owns each wrapper that a fluent helper returns. Disposing a wrapper makes it
+inert and never disposes its inner command. A wrapper attaches to its inner command only
+while it is observed, so an undisposed wrapper is collectable. To dispose a whole chain
+at once, pass a `track` collection that the component owns, such as a
+`CompositeDisposable` registered with `Own`:
+
+```csharp
+var chain = Own(new CompositeDisposable());
+DeleteCommand = delete.Confirm(confirm, chain).SucceedWith(refresh, chain);
+```
+
 `AsyncRelayCommand` is also a base command in every flavor (`IAsyncCommand :
 ICommand`). It can be stored wherever a command is expected and wrapped by the
 composite and decorator commands. Through that base surface, `Execute` starts
@@ -328,6 +339,8 @@ function summaryResource(api: NotesApi, id: string, hub: IMessageHub, dispatcher
   error channels.
 - Re-implementing pre/post/confirm composition manually instead of using the
   decorator and fluent surfaces.
+- Forgetting to dispose a wrapper that a control still observes: it stays alive while
+  the control holds its handler.
 - Clearing a busy flag in a `DecoratorCommand` post-action around an async command.
   The post-action runs when the work starts. Bind the async command's
   `IsExecuting`, or release resources in a `try`/`finally` inside the async task.

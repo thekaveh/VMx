@@ -26,7 +26,7 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IReasonedCommand, I
 {
     private readonly ICommand _inner;
     private readonly Func<Task<bool>> _confirm;
-    private readonly EventHandler _innerHandler;
+    private readonly ForwardedChangeEvent _changes;
     private readonly Subject<Exception> _errors = new();
     private readonly object _errorGate = new();
     // Read together with other state under _errorGate; see ADR-0068.
@@ -37,13 +37,15 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IReasonedCommand, I
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         _confirm = confirm ?? throw new ArgumentNullException(nameof(confirm));
-        _innerHandler = (sender, args) =>
-            FanOut.Raise(CanExecuteChanged, handler => handler(this, args))?.Throw();
-        _inner.CanExecuteChanged += _innerHandler;
+        _changes = new ForwardedChangeEvent(this, new ICommand[] { _inner });
     }
 
     /// <inheritdoc/>
-    public event EventHandler? CanExecuteChanged;
+    public event EventHandler? CanExecuteChanged
+    {
+        add => _changes.Add(value);
+        remove => _changes.Remove(value);
+    }
 
     /// <summary>
     /// Observable that surfaces an error from the fire-and-forget <see cref="Execute"/>
@@ -193,16 +195,17 @@ public sealed class ConfirmationDecoratorCommand : ICommand, IReasonedCommand, I
     /// </summary>
     public void Dispose()
     {
+        EventHandler? handlers;
         lock (_errorGate)
         {
             if (_disposed) return;
             _disposed = true;
-            _inner.CanExecuteChanged -= _innerHandler;
+            handlers = _changes.Close();
         }
 
         // One change notification for this decorator's handlers (spec §8.4).
         ExceptionDispatchInfo? firstError =
-            FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty));
+            FanOut.Raise(handlers, handler => handler(this, EventArgs.Empty));
         FirstFailure.Capture(ref firstError, _errors.OnCompleted);
         FirstFailure.Capture(ref firstError, _errors.Dispose);
         firstError?.Throw();

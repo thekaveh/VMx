@@ -465,6 +465,14 @@ releases them at disposal; a wrapper that exposes a merged or delegated inner
 stream leaves that stream to the inner commands. In Rust, clones of a wrapper
 share its disposal state.
 
+An undisposed wrapper does not stay reachable through its inner commands (spec
+v3.30, ADR-0355). In C#, Python and TypeScript, a wrapper subscribes to its inner
+change streams only while its own change stream has a subscriber, and it releases
+them when its last subscriber leaves. A Swift wrapper holds its inner subscriptions
+without a strong reference to itself, and a Rust wrapper releases them when its
+last clone is dropped. Disposal stays the only way to make a wrapper inert and to
+send its disposal notification.
+
 Disposing a live wrapper MUST send exactly one `CanExecuteChanged`
 notification to the wrapper's own subscribers (spec v3.30, ADR-0222). The
 wrapper is already inert when it notifies, so a subscriber reads
@@ -490,6 +498,14 @@ Swift as free functions that take the command first; Rust as methods of the
 `CommandExt` trait, implemented for every cloneable `Command` (ADR-0146). The
 exception is `WithParameter` (§9.5), which takes a parameterized command, so its
 receiver is the flavor's parameterized command type (ADR-0329).
+
+The caller owns each wrapper that a fluent helper returns, as it owns one built with
+the §8 constructor; disposing it never disposes its inner command (§8.4). The C#
+helpers take an optional `track` collection that receives each wrapper they create,
+so one `Dispose` call disposes a whole chain. A C# component VM passes a
+`CompositeDisposable` that it registered with `Own`. `WithParameter` returns a relay
+command (§9.5), which holds its trigger subscription to `cmd` until the caller
+disposes it.
 
 ### 9.1 `Confirm(confirm)`
 

@@ -15,7 +15,7 @@ public sealed class DecoratorCommand : ICommand, IReasonedCommand, IDisposable
     private readonly Action? _preExecute;
     private readonly Action? _postExecute;
     private readonly Func<bool>? _extraPredicate;
-    private readonly EventHandler _innerHandler;
+    private readonly ForwardedChangeEvent _changes;
     private int _disposed;
 
     /// <summary>Creates a new <see cref="DecoratorCommand"/>.</summary>
@@ -29,13 +29,15 @@ public sealed class DecoratorCommand : ICommand, IReasonedCommand, IDisposable
         _preExecute = preExecute;
         _postExecute = postExecute;
         _extraPredicate = extraPredicate;
-        _innerHandler = (sender, args) =>
-            FanOut.Raise(CanExecuteChanged, handler => handler(this, args))?.Throw();
-        _inner.CanExecuteChanged += _innerHandler;
+        _changes = new ForwardedChangeEvent(this, new ICommand[] { _inner });
     }
 
     /// <inheritdoc/>
-    public event EventHandler? CanExecuteChanged;
+    public event EventHandler? CanExecuteChanged
+    {
+        add => _changes.Add(value);
+        remove => _changes.Remove(value);
+    }
 
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
@@ -104,7 +106,6 @@ public sealed class DecoratorCommand : ICommand, IReasonedCommand, IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        _inner.CanExecuteChanged -= _innerHandler;
-        FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty))?.Throw();
+        FanOut.Raise(_changes.Close(), handler => handler(this, EventArgs.Empty))?.Throw();
     }
 }

@@ -410,6 +410,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Fixed
 
+- Command wrappers attach to their inner command only while their own `CanExecuteChanged` has a handler, so an undisposed wrapper from `Confirm`, `PrecedeWith`, `SucceedWith` or `WrapWith` no longer leaks (ADR-0355, #371). No version bump: no public API changes.
+
 - The lifecycle table loads through a source-generated context. Before, the
   first `Construct()` in a trimmed or NativeAOT app threw (#1713).
 

@@ -1,6 +1,6 @@
 # ADR 0134 — Disposed command wrappers are inert
 
-- **Status:** Accepted (Decision rule 7 extended by ADR-0222; error precedence extended by ADR-0354)
+- **Status:** Accepted (Decision rule 7 extended by ADR-0222; error precedence extended by ADR-0354; attachment extended by ADR-0355)
 - **Date:** 2026-09-30
 - **Spec version:** 3.24.0
 
