@@ -1096,6 +1096,124 @@ let summary = DerivedProperty::from_three(
 );
 ```
 
+### 6.5.5.5. Reducer-Style Updates And Effects
+
+Hub messages name the changed property only; they carry no action and no old
+value. VMx ships no reducer type or store adapter (ADR-0389). For explicit
+transitions, keep the state in one immutable model, change it only through a
+pure reducer, and run I/O in effects whose results come back as actions:
+
+<!-- checked-snippet: langs/typescript/tests/unit/reducerRecipe.test.ts#reducer -->
+
+```typescript
+interface NoteState {
+  readonly text: string;
+  readonly savedText: string;
+  /** The id of the save in flight, or null. */
+  readonly saving: number | null;
+  readonly nextRequest: number;
+  readonly error: string | null;
+}
+
+type NoteAction =
+  | { readonly type: "edit"; readonly text: string }
+  | { readonly type: "save" }
+  | { readonly type: "saved"; readonly request: number; readonly text: string }
+  | { readonly type: "saveFailed"; readonly request: number; readonly error: string };
+
+type NoteEffect = { readonly type: "save"; readonly request: number; readonly text: string };
+
+/** Pure: no I/O, no clock, and `state` is never changed. */
+function reduceNote(state: NoteState, action: NoteAction): [NoteState, readonly NoteEffect[]] {
+  switch (action.type) {
+    case "edit":
+      return action.text === state.text ? [state, []] : [{ ...state, text: action.text }, []];
+    case "save": {
+      if (state.saving !== null) return [state, []];
+      const request = state.nextRequest;
+      const effect: NoteEffect = { type: "save", request, text: state.text };
+      return [{ ...state, saving: request, nextRequest: request + 1, error: null }, [effect]];
+    }
+    case "saved":
+      // A result for another request is stale and changes nothing.
+      if (action.request !== state.saving) return [state, []];
+      return [{ ...state, saving: null, savedText: action.text }, []];
+    case "saveFailed":
+      if (action.request !== state.saving) return [state, []];
+      return [{ ...state, saving: null, error: action.error }, []];
+  }
+}
+
+/** Applies actions in order. The model publishes once per changed state. */
+class ReducerVM<S, A, E> extends ComponentVMOf<S> {
+  readonly #reduce: (state: S, action: A) => [S, readonly E[]];
+  readonly #run: (effect: E, dispatch: (action: A) => void) => void;
+  readonly #queue: A[] = [];
+  #draining = false;
+
+  constructor(options: {
+    readonly name: string;
+    readonly initial: S;
+    readonly reduce: (state: S, action: A) => [S, readonly E[]];
+    /** Starts an effect. Its result comes back as an action. */
+    readonly run: (effect: E, dispatch: (action: A) => void) => void;
+    readonly hub: IMessageHub;
+    readonly dispatcher: IDispatcher;
+  }) {
+    super({ ...options, model: options.initial });
+    this.#reduce = options.reduce;
+    this.#run = options.run;
+  }
+
+  dispatch(action: A): void {
+    if (this.status === ConstructionStatus.Disposed) return; // late results end here
+    this.#queue.push(action);
+    if (this.#draining) return; // a dispatch from a subscriber waits its turn
+    this.#draining = true;
+    try {
+      for (let next = this.#queue.shift(); next !== undefined; next = this.#queue.shift()) {
+        // A throwing reducer leaves the state as it was and drops the queue.
+        const [state, effects] = this.#reduce(this.model, next);
+        this.model = state; // ComponentVMOf publishes only when state !== model
+        for (const effect of effects) this.#run(effect, (result) => this.dispatch(result));
+      }
+    } catch (error) {
+      this.#queue.length = 0;
+      throw error;
+    } finally {
+      this.#draining = false;
+    }
+  }
+}
+```
+
+<!-- checked-snippet: langs/typescript/tests/unit/reducerRecipe.test.ts#reducer-use -->
+
+```typescript
+const note = new ReducerVM({
+  name: "note",
+  initial: initialNote,
+  reduce: reduceNote,
+  // The effect runner owns I/O. Its result is an action with the request id.
+  run: (effect, dispatch) => run(effect, dispatch),
+  hub,
+  dispatcher: NullDispatcher.INSTANCE,
+});
+```
+
+- **Order.** Actions apply one at a time, in dispatch order. A dispatch from a
+  subscriber or an effect waits in the queue.
+- **Atomic.** A reducer that throws leaves the state unchanged, drops the
+  queued actions and rethrows to the caller.
+- **One publication per change.** A reducer that returns the same state object
+  publishes nothing; `model` publishes only when the reference changes.
+- **Stale and late results.** Each effect carries a request id, and a result
+  for another id changes nothing. A result after disposal is dropped.
+- **No implicit history.** VMx records nothing and offers no undo. Keep
+  history as explicit actions in the application.
+
+This recipe runs as `langs/typescript/tests/unit/reducerRecipe.test.ts`.
+
 ## 6.5.6. Cross-Language Surface
 
 | Helper                    | Key surface                                                            |
