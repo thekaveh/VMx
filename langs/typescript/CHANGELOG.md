@@ -269,6 +269,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
+
 - The conformance subpath uses a validator compiled at build time; `ajv` is no longer a runtime dependency (ADR-0349, #1720).
 
 - The bundle targets ES2022: class private fields are native, with no `WeakMap` helpers. Public class fields keep assignment semantics (`useDefineForClassFields: false`). The Node floor stays 20.5.0 (#1885).

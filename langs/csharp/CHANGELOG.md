@@ -243,6 +243,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Changed
 
+- `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
+
 - Container membership checks use an identity index (#2503).
 
 - Internal: `NotifyPropertyChanged` no longer allocates a closure and two delegates per property change. It passes its state to the `FirstFailure.Capture` state overload through `static` lambdas. The hub message and local event keep their order, payloads and first-error rethrow (#2501).

@@ -69,8 +69,9 @@ completion occur at most once.
 A disposed wrapper also admits no inner work that has not started yet. A
 composite runs no later child after one of its children disposes it. A
 decorator disposed by its predicate or pre-action skips the inner command, but
-once the pre-action has run, its post-action still runs exactly once. A
-confirmation that resolves after disposal, whether it confirms, declines, or
+once the pre-action has run, its post-action still runs exactly once. When both
+the inner command and the post-action fail, the inner failure reaches the caller.
+A confirmation that resolves after disposal, whether it confirms, declines, or
 fails, runs nothing and emits nothing on `errors`. Wrappers never dispose their
 inner commands, which stay owned by their creator (ADR-0134).
 
@@ -327,6 +328,9 @@ function summaryResource(api: NotesApi, id: string, hub: IMessageHub, dispatcher
   error channels.
 - Re-implementing pre/post/confirm composition manually instead of using the
   decorator and fluent surfaces.
+- Clearing a busy flag in a `DecoratorCommand` post-action around an async command.
+  The post-action runs when the work starts. Bind the async command's
+  `IsExecuting`, or release resources in a `try`/`finally` inside the async task.
 
 ## 6.3.8. Related Primitives
 
