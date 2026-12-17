@@ -506,7 +506,111 @@ With this override, a new strict form is clean, `ApproveCommand` cannot
 execute, and an equal-content `SetModel` publishes no `Model` message. A
 changed element still makes the form dirty.
 
-## 6.2.9.2.8. Common Pitfalls
+## 6.2.9.2.8. Recipes
+
+Each recipe composes shipped primitives around a form. VMx adds no API
+for it; the ADR named in the recipe records why. The code is TypeScript
+unless marked; every flavor ships the same primitives under its own
+names. `make docs-check` keeps each code block equal to its test file.
+
+### 6.2.9.2.8.1. An Asynchronous Field Check
+
+FormVM validators are synchronous
+([ADR-0363](../../../../../spec/ADRs/0363-formvm-async-field-check-is-a-recipe.md)).
+A remote check lives beside the form: an `AsyncResourceVM` runs it, a
+`DelayedTask` starts it 300 ms after the last edit, and `submitCommand`
+needs a valid form and a check of the current name. A result names the
+value it checked, so a late result never enables submit. A failed check
+is not a field error. With `resetOnApproved`, also schedule a check from
+`onApproved`: the reset publishes no model message.
+
+<!-- checked-snippet: langs/typescript/tests/unit/forms/asyncFieldCheckRecipe.test.ts#async-field-check -->
+
+```typescript
+class SignupVM extends ComponentVMBase {
+  readonly form: FormVM<Signup>;
+  readonly nameCheck: AsyncResourceVM<NameCheck>;
+  readonly submitCommand: RelayCommand;
+  readonly #debounce: DelayedTask;
+
+  constructor(
+    api: SignupApi,
+    hub: IMessageHub,
+    dispatcher: IDispatcher,
+    scheduler: SchedulerLike,
+  ) {
+    super({ name: "signup", hub, dispatcher });
+    this.form = this.own(
+      new FormVM<Signup>({
+        initial: { name: "" },
+        persister: (model) => api.save(model),
+        hub,
+        validators: { name: (m) => (m.name.trim() === "" ? "Required" : null) },
+      }),
+    );
+    this.nameCheck = this.own(
+      new AsyncResourceVM<NameCheck>({
+        name: "name-check",
+        hub,
+        dispatcher,
+        // The result names the input it checked.
+        loader: async (signal) => {
+          const name = this.form.model.name;
+          return { name, taken: await api.isTaken(name, signal) };
+        },
+      }),
+    );
+    this.#debounce = this.own(new DelayedTask(scheduler));
+    // An accepted edit and a deny each publish one "model" message.
+    const modelChanges = hub.messages.pipe(
+      filter(
+        (message) =>
+          message instanceof PropertyChangedMessage &&
+          message.sender === this.form &&
+          message.propertyName === "model",
+      ),
+    );
+    this.own(modelChanges.subscribe(() => this.#scheduleCheck()));
+    this.submitCommand = this.own(
+      RelayCommand.builder()
+        .task(() => this.form.approveCommand.execute())
+        .predicate(
+          () => this.form.approveCommand.canExecute() && this.nameError === null,
+        )
+        .triggers(this.form.approveCommand.canExecuteChanged)
+        .triggers(this.nameCheck.propertyChanged)
+        .triggers(modelChanges)
+        .build(),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  /** `null` only when a check of the current name says it is free. */
+  get nameError(): string | null {
+    const { state } = this.nameCheck;
+    if (state.status === AsyncResourceStatus.Error) return "Could not check the name";
+    if (
+      state.status !== AsyncResourceStatus.Ready ||
+      state.value.name !== this.form.model.name
+    ) {
+      return "Checking";
+    }
+    return state.value.taken ? "Name taken" : null;
+  }
+
+  #scheduleCheck(): void {
+    this.nameCheck.cancel();
+    this.#debounce.schedule(300, () => {
+      void this.nameCheck.refresh();
+    });
+  }
+}
+```
+
+## 6.2.9.2.9. Common Pitfalls
 
 - Treating `FormVM` as a drop-in `ComponentVM` subclass. It is a distinct
   workflow primitive.
@@ -530,7 +634,7 @@ changed element still makes the form dirty.
   `setModel` calls. VMx rejects those calls after disposal; retain only
   cancellation that still owns application resources.
 
-## 6.2.9.2.9. Related Primitives
+## 6.2.9.2.10. Related Primitives
 
 - Alternatives: [`ComponentVM<M>`](../component-family.md) when edits apply at
   once, with no approve or deny step.
