@@ -1244,3 +1244,5 @@ v3.30.0 also records that the Swift flavor ships no Observation bridge product; 
 v3.30.0 also records that VMx ships no Svelte adapter package; the checked recipe stays the supported binding (ADR-0378, #395). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no Solid adapter package; the checked recipe, with fixed inputs, stays the supported binding (ADR-0379, #396). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no Angular adapter package or recipe until an Angular consumer exists (ADR-0380, #397). No conformance ID is added.
