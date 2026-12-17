@@ -18,6 +18,8 @@ the 3.25.0 to 3.31.0 sections of `langs/swift/CHANGELOG.md`.
 
 ### Added
 
+Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
+
 - `ManualDispatcher` reports `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount`, as the Rust `ManualDispatcher` does (#1670).
 
 - `CVM-017` tests the existing model equality.

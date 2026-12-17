@@ -16,6 +16,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Added
 
+Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
+
 - `CVM-017` tests the existing model equality.
 
 - `HierarchicalVm::materialized_subtree()` returns the node and its materialized descendants in pre-order, as a new list on each call. It calls no children factory, constructs no node and publishes no message, and a disposed descendant stays in the list. `is_children_materialized()` is unchanged apart from its doc comment, which now states that it reports whether a node holds a child cache. The `HIER-050` and `HIER-051` conformance tests cover both reads (spec/18 §4.1, ADR-0337).

@@ -736,3 +736,108 @@ fn failing_value_changed_subscriber_stops_neither_two_source_property_nor_others
     assert_eq!(*a_values.lock().unwrap(), vec![12, 30]);
     assert_eq!(*b_values.lock().unwrap(), vec![12, 30]);
 }
+
+/// DPROP-015 — a panicking transform stops one recompute, and the property recovers
+#[test]
+fn panicking_transform_stops_one_recompute_and_recovers() {
+    let source = ValueStream::new(1);
+    let property = DerivedProperty::from_one(source.clone(), |value: i32| {
+        if value == 2 {
+            panic!("bad input");
+        }
+        value * 10
+    });
+    let values = Arc::new(Mutex::new(Vec::new()));
+    let seen = values.clone();
+    let _subscription = property
+        .value_changes()
+        .subscribe(move |value| seen.lock().unwrap().push(value));
+
+    source.send(2);
+    assert_eq!(property.value(), 10);
+    assert!(values.lock().unwrap().is_empty());
+
+    source.send(3);
+    assert_eq!(property.value(), 30);
+    assert_eq!(*values.lock().unwrap(), vec![30]);
+    property.dispose();
+}
+
+/// DPROP-015 — a panicking first computation reaches the caller, and no property is created
+#[test]
+fn panicking_first_computation_panics_out_of_the_factory() {
+    let source = ValueStream::new(2);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        DerivedProperty::from_one(source.clone(), |value: i32| {
+            if value == 2 {
+                panic!("bad input");
+            }
+            value * 10
+        })
+    }));
+    assert!(result.is_err());
+}
+
+/// DPROP-016 — a completing source keeps the last value; ValueChanged completes only at dispose
+#[test]
+fn completing_source_keeps_the_last_value_until_dispose() {
+    let source = ValueStream::new(1);
+    let property = DerivedProperty::from_one(source.clone(), |value| value * 10);
+    let completed = Arc::new(Mutex::new(false));
+    let flag = completed.clone();
+    let _subscription = property
+        .value_changes()
+        .subscribe_with_completion(|_| {}, move || *flag.lock().unwrap() = true);
+
+    source.dispose();
+    assert_eq!(property.value(), 10);
+    assert!(!*completed.lock().unwrap());
+
+    property.dispose();
+    assert!(*completed.lock().unwrap());
+}
+
+/// DPROP-017 — equality follows PartialEq: NaN is republished, and -0 equals 0
+#[test]
+fn nan_is_republished_and_negative_zero_equals_zero() {
+    let source = ValueStream::new(1.0_f64);
+    let property = DerivedProperty::from_one(source.clone(), |value| value);
+    let values = Arc::new(Mutex::new(Vec::new()));
+    let seen = values.clone();
+    let _subscription = property
+        .value_changes()
+        .subscribe(move |value| seen.lock().unwrap().push(value));
+
+    for value in [f64::NAN, f64::NAN, 0.0, -0.0] {
+        source.send(value);
+    }
+
+    let published = values.lock().unwrap().clone();
+    assert_eq!(published.len(), 3);
+    assert!(published[0].is_nan() && published[1].is_nan());
+    assert_eq!(published[2], 0.0);
+    property.dispose();
+}
+
+/// DPROP-017 — a value-equal new instance is not republished
+#[test]
+fn value_equal_new_instance_is_not_republished() {
+    #[derive(Clone, Debug, PartialEq)]
+    struct Point {
+        x: i32,
+    }
+
+    let source = ValueStream::new(Point { x: 0 });
+    let property = DerivedProperty::from_one(source.clone(), |value: Point| value);
+    let values = Arc::new(Mutex::new(Vec::new()));
+    let seen = values.clone();
+    let _subscription = property
+        .value_changes()
+        .subscribe(move |value: Point| seen.lock().unwrap().push(value));
+
+    source.send(Point { x: 1 });
+    source.send(Point { x: 1 });
+
+    assert_eq!(*values.lock().unwrap(), vec![Point { x: 1 }]);
+    property.dispose();
+}

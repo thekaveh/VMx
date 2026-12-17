@@ -2019,6 +2019,48 @@ computed value at construction without an emission
 
 ______________________________________________________________________
 
+### DPROP-015 — A failing transform stops one recompute, and the property recovers
+
+**Given** a `DerivedProperty` from one source whose transform fails for input `2`
+**When** the source emits `1`, then `2`
+**Then** `Value` is the value for `1`, `ValueChanged` published nothing, and the failure
+did not reach the code that emitted `2`
+**When** the source emits `3`
+**Then** `Value` is the value for `3`, and `ValueChanged` published it once
+**And** a failing first computation leaves no value until a later computation succeeds,
+and that first value is stored without a `ValueChanged` emission. Rust asserts that a
+panicking first computation panics out of the factory. Swift asserts that its sources have
+the failure type `Never`.
+
+> Spec: `15-derived-properties.md` §4.2, ADR-0358.
+
+______________________________________________________________________
+
+### DPROP-016 — A failing or completing source keeps the last value
+
+**Given** a `DerivedProperty` from one source, after the source emitted `1`
+**When** the source fails (C#, Python, TypeScript), or completes (all five flavors)
+**Then** `Value` keeps the value for `1`, and `ValueChanged` has not completed
+**When** `Dispose()` is called
+**Then** `ValueChanged` completes
+**And** the failure does not reach the code that failed the source.
+
+> Spec: `15-derived-properties.md` §4.2, ADR-0358.
+
+______________________________________________________________________
+
+### DPROP-017 — Equality follows the flavor's comparison
+
+**Given** an identity `DerivedProperty` whose source emits `1`, `NaN`, `NaN`, `0`, `-0`
+**When** each value is emitted
+**Then** the published values are `NaN`, `0` in C#, `NaN`, `NaN`, `0` in Python, Swift and
+Rust, and `NaN`, `0`, `-0` in TypeScript
+**And** a second instance equal by value is published in TypeScript only.
+
+> Spec: `15-derived-properties.md` §6, ADR-0358.
+
+______________________________________________________________________
+
 ## 18. Command decorators (`CMDD-NNN`) — spec v2.0
 
 Each CMDD-NNN test verifies the behavior of the three decorators of

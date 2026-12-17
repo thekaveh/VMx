@@ -3,7 +3,8 @@
  *
  * See spec/15-derived-properties.md and ADR-0011.
  */
-import { combineLatest, map, Observable, Subject, Subscription } from "rxjs";
+import { combineLatest, Observable, OperatorFunction, Subject, Subscription } from "rxjs";
+import { reportUnhandled } from "../services/reportUnhandled.js";
 
 /**
  * Registry key of the internal state seam that VMx's own adapters (for
@@ -13,6 +14,31 @@ import { combineLatest, map, Observable, Subject, Subscription } from "rxjs";
  * so a 3.x core must keep it, or installed adapters break.
  */
 const OBSERVE_STATE: symbol = Symbol.for("@thekaveh/vmx:DerivedProperty.observeState");
+
+/**
+ * Maps like rxjs `map`, but a throwing transform is reported through
+ * `reportUnhandled` and that one value is dropped (spec/15 §4.2). The source
+ * stays subscribed, so the next value recomputes.
+ */
+function guardedMap<T, R>(project: (value: T) => R): OperatorFunction<T, R> {
+  return (source) =>
+    new Observable<R>((subscriber) =>
+      source.subscribe({
+        next(value) {
+          let result: R;
+          try {
+            result = project(value);
+          } catch (error) {
+            reportUnhandled(error);
+            return;
+          }
+          subscriber.next(result);
+        },
+        error: (error: unknown) => subscriber.error(error),
+        complete: () => subscriber.complete(),
+      }),
+    );
+}
 
 export class DerivedProperty<TValue> {
   #value: TValue | undefined;
@@ -32,7 +58,8 @@ export class DerivedProperty<TValue> {
   ) {
     this.#canSet = canSet;
     this.#setAction = setAction;
-    this.#subscription = derivedStream.subscribe((v) => {
+    this.#subscription = derivedStream.subscribe({
+      next: (v) => {
       if (!this.#hasValue) {
         this.#value = v;
         this.#hasValue = true;
@@ -44,6 +71,9 @@ export class DerivedProperty<TValue> {
       this.#value = v;
       this.#changes.next(v);
       this.#states.next();
+      },
+      // A failing source ends that source; the last value stays (spec/15 §4.2).
+      error: (error: unknown) => reportUnhandled(error),
     });
   }
 
@@ -107,7 +137,7 @@ export function fromOne<T1, TValue>(
   opts?: DerivedFromSourcesOptions<TValue>,
 ): DerivedProperty<TValue> {
   return new DerivedProperty<TValue>(
-    s1.pipe(map((v1) => transform(v1))),
+    s1.pipe(guardedMap((v1) => transform(v1))),
     opts?.canSet ?? null,
     opts?.setAction ?? null,
   );
@@ -121,7 +151,7 @@ export function fromTwo<T1, T2, TValue>(
   opts?: DerivedFromSourcesOptions<TValue>,
 ): DerivedProperty<TValue> {
   return new DerivedProperty<TValue>(
-    combineLatest([s1, s2]).pipe(map(([v1, v2]) => transform(v1, v2))),
+    combineLatest([s1, s2]).pipe(guardedMap(([v1, v2]) => transform(v1, v2))),
     opts?.canSet ?? null,
     opts?.setAction ?? null,
   );
@@ -137,7 +167,7 @@ export function fromThree<T1, T2, T3, TValue>(
 ): DerivedProperty<TValue> {
   return new DerivedProperty<TValue>(
     combineLatest([s1, s2, s3]).pipe(
-      map(([v1, v2, v3]) => transform(v1, v2, v3)),
+      guardedMap(([v1, v2, v3]) => transform(v1, v2, v3)),
     ),
     opts?.canSet ?? null,
     opts?.setAction ?? null,
@@ -155,7 +185,7 @@ export function fromFour<T1, T2, T3, T4, TValue>(
 ): DerivedProperty<TValue> {
   return new DerivedProperty<TValue>(
     combineLatest([s1, s2, s3, s4]).pipe(
-      map(([v1, v2, v3, v4]) => transform(v1, v2, v3, v4)),
+      guardedMap(([v1, v2, v3, v4]) => transform(v1, v2, v3, v4)),
     ),
     opts?.canSet ?? null,
     opts?.setAction ?? null,
@@ -174,7 +204,7 @@ export function fromFive<T1, T2, T3, T4, T5, TValue>(
 ): DerivedProperty<TValue> {
   return new DerivedProperty<TValue>(
     combineLatest([s1, s2, s3, s4, s5]).pipe(
-      map(([v1, v2, v3, v4, v5]) => transform(v1, v2, v3, v4, v5)),
+      guardedMap(([v1, v2, v3, v4, v5]) => transform(v1, v2, v3, v4, v5)),
     ),
     opts?.canSet ?? null,
     opts?.setAction ?? null,
@@ -196,9 +226,9 @@ export function fromSources<TValue>(
   if (sources.length === 1) {
     const [first] = sources;
     if (!first) throw new Error("Source observable is undefined");
-    stream = first.pipe(map((v) => transform(v)));
+    stream = first.pipe(guardedMap((v) => transform(v)));
   } else {
-    stream = combineLatest(sources).pipe(map((arr) => transform(...arr)));
+    stream = combineLatest(sources).pipe(guardedMap((arr) => transform(...arr)));
   }
   return new DerivedProperty<TValue>(
     stream,

@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
+
 - `vmx.testing`: `ManualDispatcher`, `create_test_services()`, and property and collection change recorders (ADR-0351, #367).
 
 - `messages_of(hub, message_type)` in `vmx.messages` and `vmx`: the hub messages of one class as a typed `Observable` (spec 03 §7.5, informative, ADR-0347, #1582).
@@ -359,6 +361,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 - View-model constructors take the builder's option names: `model`, `children`, `current`, `child_model_to_child_view_model` and `component_1` to `component_6` (ADR-0325, #1593). The old keywords `initial_model`, `children_factory`, `current_selector`, `child_model_to_child_vm` and `factory1` to `factory6` still work and raise `DeprecationWarning`; the major release after the one that ships this warning removes them.
 
 ### Fixed
+
+`DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374). No version bump: no public API changes.
 
 - A `CompositeVMOf` population that the attach step refuses before any child construct starts now disposes its unowned candidates (#2299, ADR-0286, `COMP-058`).
 

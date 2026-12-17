@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import operator
+from dataclasses import dataclass
 from functools import reduce
 from typing import Any
 
@@ -417,3 +418,137 @@ def test_DPROP_013_failing_value_changed_subscriber_is_isolated(
         for r in logged
     )
     dp.dispose()
+
+
+# ---------------------------------------------------------------------------
+# DPROP-015 — A failing transform stops one recompute, and the property recovers
+# (spec/15 §4.2, spec/03 §3.6 rule 4, ADR-0358)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("DPROP-015")
+def test_DPROP_015_failing_transform_stops_one_recompute_and_recovers(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    source: Subject[int] = Subject()
+
+    def transform(value: int) -> int:
+        if value == 2:
+            raise ValueError("bad input")
+        return value * 10
+
+    dp = from_one(source, transform)
+    changes: list[int] = []
+    dp.value_changed.subscribe(changes.append)
+
+    with caplog.at_level(logging.ERROR):
+        source.on_next(1)
+        source.on_next(2)
+    assert dp.value == 10
+    assert changes == []
+    assert any(r.exc_info is not None for r in caplog.records)
+
+    source.on_next(3)
+    assert dp.value == 30
+    assert changes == [30]
+
+
+@pytest.mark.conformance("DPROP-015")
+def test_DPROP_015_failing_first_computation_leaves_no_value_until_a_later_one_succeeds(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    first: BehaviorSubject[int] = BehaviorSubject(2)
+    second: BehaviorSubject[int] = BehaviorSubject(0)
+
+    def transform(head: int, tail: int) -> int:
+        if head == 2:
+            raise ValueError("bad input")
+        return head * 10 + tail
+
+    with caplog.at_level(logging.ERROR):
+        dp = from_two(first, second, transform)
+    with pytest.raises(RuntimeError):
+        _ = dp.value
+
+    changes: list[int] = []
+    dp.value_changed.subscribe(changes.append)
+    first.on_next(1)
+    assert dp.value == 10
+    assert changes == []
+
+
+# ---------------------------------------------------------------------------
+# DPROP-016 — A failing or completing source keeps the last value
+# (spec/15 §4.2, spec/03 §3.6 rule 4, ADR-0358)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("DPROP-016")
+def test_DPROP_016_failing_source_keeps_the_last_value_and_stays_reported(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    source: Subject[int] = Subject()
+    dp = from_one(source, lambda v: v * 10)
+    completed: list[bool] = []
+    dp.value_changed.subscribe(on_completed=lambda: completed.append(True))
+    source.on_next(1)
+
+    with caplog.at_level(logging.ERROR):
+        source.on_error(RuntimeError("source failed"))
+    assert dp.value == 10
+    assert completed == []
+    assert any(r.exc_info is not None for r in caplog.records)
+
+    dp.dispose()
+    assert completed == [True]
+
+
+@pytest.mark.conformance("DPROP-016")
+def test_DPROP_016_completing_source_keeps_the_last_value_until_dispose() -> None:
+    source: Subject[int] = Subject()
+    dp = from_one(source, lambda v: v * 10)
+    completed: list[bool] = []
+    dp.value_changed.subscribe(on_completed=lambda: completed.append(True))
+    source.on_next(1)
+
+    source.on_completed()
+    assert dp.value == 10
+    assert completed == []
+
+    dp.dispose()
+    assert completed == [True]
+
+
+# ---------------------------------------------------------------------------
+# DPROP-017 — Equality follows the flavor's comparison (spec/15 §6, ADR-0358)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.conformance("DPROP-017")
+def test_DPROP_017_nan_republishes_and_negative_zero_equals_zero() -> None:
+    source: Subject[float] = Subject()
+    dp = from_one(source, lambda v: v)
+    changes: list[float] = []
+    dp.value_changed.subscribe(changes.append)
+
+    for value in (1.0, float("nan"), float("nan"), 0.0, -0.0):
+        source.on_next(value)
+
+    assert [repr(v) for v in changes] == ["nan", "nan", "0.0"]
+
+
+@pytest.mark.conformance("DPROP-017")
+def test_DPROP_017_value_equal_new_instance_is_not_republished() -> None:
+    @dataclass(frozen=True)
+    class Point:
+        x: int
+
+    source: Subject[Point] = Subject()
+    dp = from_one(source, lambda v: v)
+    changes: list[Point] = []
+    dp.value_changed.subscribe(changes.append)
+
+    source.on_next(Point(1))
+    source.on_next(Point(1))
+
+    assert changes == []

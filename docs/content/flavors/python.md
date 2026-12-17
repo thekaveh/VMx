@@ -185,6 +185,7 @@ filter can rely on:
 - The message text is not a stable interface. Match on `vmx_channel`, not on the text.
 
 The channel names are `MessageHub.messages`, `DerivedProperty.value_changed`,
+`DerivedProperty.transform`, `DerivedProperty.source`,
 `SearchableState.filtered`, `SearchableState.filter`, `RelayCommand.can_execute_changed`,
 `AsyncRelayCommand.can_execute_changed`, `AsyncRelayCommand.execution_start`,
 `AsyncResourceVM.loading`, `FormVM.approve_admission`, `DelayedTask.action`,

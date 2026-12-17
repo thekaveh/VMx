@@ -1200,3 +1200,5 @@ v3.30.0 also makes C# command wrappers attach to their inner commands only while
 v3.30.0 also records that VMx adds no decorator gate helper; a relay command with triggers gates a borrowed command on an input outside the reactive graph (ADR-0356, #372).
 
 v3.30.0 also records that VMx adds no typed tuple or record helper for DerivedProperty; more than five typed sources use the combine-latest recipe (ADR-0357, #373).
+
+v3.30.0 also makes a failing `DerivedProperty` transform or source keep the last value and stay subscribed, with the failure on the stream-fed route, and adds the comparer recipe; no factory takes a comparer (ADR-0358, #374, `DPROP-015`, `DPROP-016` and `DPROP-017`).

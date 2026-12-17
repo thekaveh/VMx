@@ -391,6 +391,11 @@ derived properties with their initial value, so it has no unseeded state.
 The [Disposal Contract](disposal-contract.md) inventories which helpers expose
 disposal, which last values remain readable, and which streams complete.
 
+A failing transform or source stops only that recompute. The property keeps its last value
+and stays subscribed, and the failure is reported on the stream-fed route (chapter 15 §4.2,
+ADR-0358). To compare values by another relation, drop equal values before the factory with
+the library's distinct-until-changed, as chapter 15 §6 describes.
+
 ### 6.5.5.1. Publishing A Derived Value
 
 A `DerivedProperty` is self-contained and sends nothing on the hub (ADR-0011).
