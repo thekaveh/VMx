@@ -14,6 +14,9 @@
   (ADR-0217)
 - Hub delivery and notification replay: see
   [Callback-Safe Transition Ordering](../architecture/lifecycle-messaging.md#542-callback-safe-transition-ordering)
+- Macros: none. The package has no macro target and no `swift-syntax`
+  dependency ([ADR-0383](../../../spec/ADRs/0383-no-swift-macros-for-now.md)
+  records why and what would reopen the question).
 
 ## 7.5.2. What To Reach For
 
