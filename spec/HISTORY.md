@@ -1246,3 +1246,5 @@ v3.30.0 also records that VMx ships no Svelte adapter package; the checked recip
 v3.30.0 also records that VMx ships no Solid adapter package; the checked recipe, with fixed inputs, stays the supported binding (ADR-0379, #396). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no Angular adapter package or recipe until an Angular consumer exists (ADR-0380, #397). No conformance ID is added.
+
+v3.30.0 also records that the C# flavor ships no host dispatcher package; `RxDispatcher.CreateForCurrentContext()` on the UI thread is the WPF, Avalonia and MAUI view-model dispatcher (ADR-0381, #398). No conformance ID is added.
