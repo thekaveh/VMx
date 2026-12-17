@@ -1258,3 +1258,5 @@ v3.30.0 also records that the Rust flavor ships no executor bridge; the `Dispatc
 v3.30.0 also records Python host-loop ownership: `RxDispatcher.asyncio(loop)` is the borrowed-loop API, the shared fallback loop lives for the process, and thread-free hosts await the async entry points on a loop they own (ADR-0385, #402). No conformance ID is added.
 
 v3.30.0 also records that navigation stays an application concern: VMx adds no navigation type or router package, and the `DiscriminatorVM` page documents routes and leave guards (ADR-0386, #403). No conformance ID is added.
+
+v3.30.0 also records that URL state binding stays outside VMx packages until two consumer pilots converge on one transport contract (ADR-0387, #404). No conformance ID is added.
