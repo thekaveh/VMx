@@ -3,7 +3,7 @@
 This page pairs each misuse with the shipped primitive that replaces it.
 Entries 1 to 12 are anti-patterns. Each gives the code shape, the cost with a
 citation, the replacement in every flavor and a corrected snippet. Entries 13 to
-19 are patterns: each gives when to use the shape and a snippet. A snippet
+20 are patterns: each gives when to use the shape and a snippet. A snippet
 marked `checked-snippet` is compared with a tested source by `make docs-check`.
 Code shapes are illustrations and are not checked.
 
@@ -820,4 +820,80 @@ matrix maps each flavor version to the spec version it implements
 expect(__version__).toMatch(/^\d+\.\d+\.\d+$/);
 expect(__minSpecVersion__).toMatch(/^\d+\.\d+\.\d+$/);
 expect(ComponentVMBase).toBeTypeOf("function");
+```
+
+## 6.10.20. An Optimistic Change With A Checked Rollback
+
+**Use it when** a view must show a change before the server confirms it.
+Apply the change at once, then send it. On failure, roll back only when no
+later change replaced the value: a revision counter that advances with
+every change tells. The error still reaches the command's error stream.
+VMx ships no optimistic-mutation adapter, and `FormVM` approval keeps
+saving first
+([ADR-0369](../../../spec/ADRs/0369-optimistic-change-is-a-recipe.md)).
+
+<!-- checked-snippet: langs/typescript/tests/unit/optimisticChangeRecipe.test.ts#optimistic-change -->
+
+```typescript
+class NoteRowVM extends ComponentVMBase {
+  readonly toggleStarCommand: AsyncRelayCommand;
+  readonly #id: string;
+  readonly #api: NotesApi;
+  #starred: boolean;
+  #revision = 0; // advances with every change of `starred`
+
+  constructor(
+    id: string,
+    starred: boolean,
+    api: NotesApi,
+    hub: IMessageHub,
+    dispatcher: IDispatcher,
+  ) {
+    super({ name: `note-row:${id}`, hub, dispatcher });
+    this.#id = id;
+    this.#api = api;
+    this.#starred = starred;
+    this.toggleStarCommand = this.own(
+      AsyncRelayCommand.builder()
+        .task(() => this.#toggleStar())
+        .build(),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  get starred(): boolean {
+    return this.#starred;
+  }
+
+  /** A value pushed by the server replaces any optimistic value. */
+  applyServerValue(starred: boolean): void {
+    this.#set(starred);
+  }
+
+  async #toggleStar(): Promise<void> {
+    const previous = this.#starred;
+    const mine = this.#set(!previous); // show the change at once
+    try {
+      await this.#api.setStarred(this.#id, !previous);
+    } catch (error) {
+      // Roll back only when no later change replaced this one.
+      if (this.#revision === mine && this.status !== ConstructionStatus.Disposed) {
+        this.#set(previous);
+      }
+      throw error; // reaches toggleStarCommand.errors
+    }
+  }
+
+  #set(starred: boolean): number {
+    this.#revision += 1;
+    if (starred !== this.#starred) {
+      this.#starred = starred;
+      this._notifyPropertyChanged("starred");
+    }
+    return this.#revision;
+  }
+}
 ```
