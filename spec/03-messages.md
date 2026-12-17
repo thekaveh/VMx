@@ -294,7 +294,7 @@ These rules do not fix the order among the subscribers of one delivery. Only
 `AggregateChangeStream` fixes it (chapter 21 §9.5). They do not cover other
 `PropertyChanged` handlers, except the token-paging handlers named above.
 They do not cover `AggregateChangeStream` subscriber failures (chapter 21
-§9.5), or a failing `DerivedProperty` transform or source.
+§9.5). A failing `DerivedProperty` transform or source follows chapter 15 §4.2.
 
 ### 3.7 Sender-keyed route (spec v3.30)
 

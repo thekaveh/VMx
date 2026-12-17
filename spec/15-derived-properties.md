@@ -118,8 +118,27 @@ updates `Value` and reaches every subscriber. Delivery is stream-fed, so the
 failure never reaches the code that made the source emit. Swift `ValueChanged`
 has the failure type `Never`, and its subscribers cannot fail.
 
-A throwing transform or a failing source is a separate case that this rule
-does not define (#374).
+A failing transform or source follows §4.2.
+
+### 4.2 Failing transform or source (spec v3.30, ADR-0358)
+
+A transform that fails (throws, raises or panics) stops that recompute only. `Value`
+keeps its current value and instance, `ValueChanged` publishes nothing, and the property
+stays subscribed to its sources, so the next source value recomputes as usual. The failure
+takes the stream-fed route of chapter 03 §3.6: it never reaches the code that made the
+source emit. C# discards it, Python logs it, TypeScript reports it through rxjs
+`config.onUnhandledError`, and Rust catches the panic.
+
+When the first computation fails, the property has no value, as before its sources emit.
+The next computation that succeeds stores the first value without a `ValueChanged`
+emission (`DPROP-009`). A Rust factory computes the first value inside the call, so a
+panic there reaches the caller and no property is created.
+
+A failing source ends that source, and in a property with several sources it ends every
+later recompute. The property keeps its last value, the failure takes the same route, and
+`ValueChanged` stays open until `Dispose()`. A source that completes changes nothing.
+Swift sources have the failure type `Never` and Swift transforms cannot throw; a Rust
+`ValueStream` carries no error.
 
 ## 5. Write-back
 
@@ -162,6 +181,19 @@ If equal, no `ValueChanged` emission is published and `Value` retains its
 current instance (an equal-valued recompute is a no-op — the prior instance is
 kept, not replaced). The semantics match the existing `PROP-002` rule for VM
 properties, where setting a property to an equal value is likewise a no-op.
+
+No factory takes a comparer (ADR-0358). To compare by another relation, drop equal values
+before the factory with the reactive library's distinct-until-changed and a comparer (C#
+`DistinctUntilChanged(comparer)`, Python `ops.distinct_until_changed(comparer=...)`,
+TypeScript `distinctUntilChanged(comparator)`, Swift `removeDuplicates(by:)`), and pass
+that stream to a one-source factory with an identity transform. The property never sees a
+value that the comparer drops.
+
+| Case                        | C#          | Python         | TypeScript          | Swift            | Rust             |
+| --------------------------- | ----------- | -------------- | ------------------- | ---------------- | ---------------- |
+| `NaN` after `NaN`           | no          | emits          | no                  | emits            | emits            |
+| `-0` after `0`              | no          | no             | emits               | no               | no               |
+| new instance equal by value | no (record) | no (dataclass) | emits (`Object.is`) | no (`Equatable`) | no (`PartialEq`) |
 
 ## 7. Fixture
 
@@ -216,4 +248,7 @@ of each ID.
 | `DPROP-012`              | §7 fixture                                                                 |
 | `DPROP-013`              | §4.1 failing `ValueChanged` subscribers                                    |
 | `DPROP-014`              | §2.1 value before the first value                                          |
+| `DPROP-015`              | §4.2 failing transform                                                     |
+| `DPROP-016`              | §4.2 failing or completing source                                          |
+| `DPROP-017`              | §6 equality                                                                |
 | `DISP-005`               | §4 repeated disposal                                                       |
