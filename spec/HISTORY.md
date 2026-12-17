@@ -1208,3 +1208,5 @@ v3.30.0 also records that VMx adds no builder diagnostics API and that a reusabl
 v3.30.0 also records that async commands get no admission-policy API: drop stays the only rule, results restart through AsyncResourceVM, and queue-latest is a recipe (ADR-0360, #376).
 
 v3.30.0 also records that a confirmation that must run once at a time is asked inside an AsyncRelayCommand task, and that ConfirmationDecoratorCommand is unchanged (ADR-0361, #377).
+
+v3.30.0 also adds a value-or accessor to async resource states (chapter 23 §2, ADR-0362, `ARES-020`): C# `ValueOr`, Python `value_or` and TypeScript `asyncResourceValueOr`. Swift and Rust keep their optional accessors. No map, match or combine helper is added.
