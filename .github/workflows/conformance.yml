@@ -157,3 +157,31 @@ jobs:
         # each catalog entry. The coverage check above reads only test markers,
         # so a dropped table row or a malformed ID heading would otherwise pass.
         run: uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/check-conformance-catalog.py
+
+  # Advisory: the differential pilot (ADR-0352). Not in any needs list and not a required check.
+  differential:
+    timeout-minutes: 20
+    name: "differential pilot"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.11.28"
+          python-version: "3.12"
+      - name: Set up Python
+        run: uv python install 3.12
+      - name: Sync Python dependencies
+        run: uv --project langs/python sync --locked --all-extras
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Install TypeScript dependencies
+        working-directory: langs/typescript
+        run: node "${{ github.workspace }}/tools/ci-retry.mjs" --retry-on=npm-network npm ci
+      - name: Build TypeScript
+        working-directory: langs/typescript
+        run: npm run build
+      - name: Run the differential pilot
+        run: uv --project langs/python run python tools/check-python-interpreter.py --venv langs/python/.venv -- tools/differential-pilot.py pilot --seed 1 --count 200 --budget-seconds 120

@@ -1,0 +1,8 @@
+[
+  {"domain": "lifecycle", "flavor": "both", "raw": "StatusTransitionError", "class": "illegal_transition", "cite": "spec/fixtures/lifecycle-transitions.json"},
+  {"domain": "lifecycle", "flavor": "both", "raw": "HookFailure", "class": "hook_failure", "cite": "spec/02-lifecycle.md"},
+  {"domain": "collection", "flavor": "python", "raw": "IndexError", "class": "bounds", "cite": "spec/ADRs/0096-serviced-collection-parity.md"},
+  {"domain": "collection", "flavor": "typescript", "raw": "RangeError", "class": "bounds", "cite": "spec/ADRs/0096-serviced-collection-parity.md"},
+  {"domain": "collection", "flavor": "python", "raw": "ValueError", "class": "missing", "cite": "spec/ADRs/0096-serviced-collection-parity.md"},
+  {"domain": "collection", "flavor": "typescript", "raw": "return:false", "class": "missing", "cite": "spec/ADRs/0096-serviced-collection-parity.md"}
+]
