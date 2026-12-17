@@ -215,6 +215,57 @@ changes.dispose();
 services.dispose();
 ```
 
+### 7.4.7.1. Finding Unowned View-Models
+
+A view-model that was constructed and never disposed, and that no owner holds,
+keeps its subscriptions and pending work alive. VMx ships no ownership
+diagnostics (ADR-0390), but a test can find such view-models. The hub already
+carries every status change, and `walk` lists what a root holds:
+
+<!-- checked-snippet: langs/typescript/tests/unit/unownedViewModelsRecipe.test.ts#unowned-view-models -->
+
+```typescript
+/** Tracks the view-models on `hub` that were constructed and are not disposed. */
+function trackLiveViewModels(hub: IMessageHub): { readonly live: ReadonlySet<object>; dispose(): void } {
+  const live = new Set<object>();
+  const subscription = hub.messages.subscribe((message) => {
+    if (!isConstructionStatusChanged(message)) return;
+    if (message.status === ConstructionStatus.Constructed) live.add(message.sender);
+    if (message.status === ConstructionStatus.Disposed) live.delete(message.sender);
+  });
+  return { live, dispose: () => subscription.unsubscribe() };
+}
+
+/** The live view-models that a walk from `root` does not reach. */
+function unowned(live: ReadonlySet<object>, root: ComponentVMBase): object[] {
+  const owned = new Set<object>(walk(root));
+  return [...live].filter((vm) => !owned.has(vm));
+}
+```
+
+<!-- checked-snippet: langs/typescript/tests/unit/unownedViewModelsRecipe.test.ts#unowned-view-models-use -->
+
+```typescript
+const tracker = trackLiveViewModels(hub);
+const root = new CompositeVM<ComponentVMOf<string>>({ name: "workspace", hub, dispatcher });
+root.add(new ComponentVMOf({ name: "note", model: "a", hub, dispatcher }));
+const stray = new ComponentVMOf({ name: "stray", model: "b", hub, dispatcher });
+root.construct();
+stray.construct(); // nobody owns it, and nobody will dispose it
+
+expect(unowned(tracker.live, root)).toEqual([stray]);
+tracker.dispose();
+```
+
+- **One hub.** The tracker sees view-models on the hub it watches. Watch each
+  hub of the application.
+- **Ownership is yours.** `walk` visits container children only. A view-model
+  that a component holds through `own()` is not a child; add it to the owned
+  set yourself.
+- **Start early.** Create the tracker before the view-models are constructed.
+
+This recipe runs as `langs/typescript/tests/unit/unownedViewModelsRecipe.test.ts`.
+
 ## 7.4.8. DevTools Observability
 
 The `@thekaveh/vmx/devtools` subpath keeps optional observability out of the

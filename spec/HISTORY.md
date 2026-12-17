@@ -1264,3 +1264,5 @@ v3.30.0 also records that URL state binding stays outside VMx packages until two
 v3.30.0 also records that VMx ships no statechart package; XState binds to a view-model through a checked TypeScript recipe (ADR-0388, #405). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no reducer type or store adapter; reducer-style view-models with effects are a checked TypeScript recipe on `ComponentVMOf` (ADR-0389, #406). No conformance ID is added.
+
+v3.30.0 also records that VMx adds no cross-flavor view-model diagnostics; a test finds unowned view-models by comparing the hub's live set with a walk from the roots (ADR-0390, #407). No conformance ID is added.
