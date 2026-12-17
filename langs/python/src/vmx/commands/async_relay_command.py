@@ -306,7 +306,10 @@ class AsyncRelayCommand:
         """Fire-and-forget. Admits the run before it returns, then schedules it.
 
         The run goes to the running event loop, or to the VMx background loop
-        when no loop runs. It does not go through :meth:`execute_async`, so an
+        when no loop runs. That loop is the daemon thread ``vmx-asyncio-runner``,
+        which VMx starts on first use and never closes. A host that forbids
+        worker threads awaits :meth:`execute_async` on a loop it owns instead.
+        ``execute()`` does not go through :meth:`execute_async`, so an
         override of that method does not run for ``execute()``.
 
         A faulting task is routed to the :attr:`errors` channel instead of being

@@ -85,7 +85,12 @@ class ConfirmationDecoratorCommand:
         return inner.blocked_reason(parameter) if isinstance(inner, ReasonedCommand) else None
 
     def execute(self, parameter: Any = None) -> None:
-        """Fire-and-forget. Schedules the confirm flow on the current event loop.
+        """Fire-and-forget. Schedules the confirm flow on the running event loop.
+
+        When no loop runs, the flow goes to the VMx background loop, the daemon
+        thread ``vmx-asyncio-runner``, which VMx starts on first use and never
+        closes. A host that forbids worker threads awaits :meth:`execute_async`
+        on a loop it owns instead.
 
         Once confirmed, the inner command is invoked through its own ``execute()``,
         so an asynchronous inner runs as the inner's own fire-and-forget call and

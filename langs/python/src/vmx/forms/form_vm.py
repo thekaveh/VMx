@@ -379,7 +379,11 @@ class FormVM(_DisposalScope, Generic[TM]):
     def approve_command(self) -> RelayCommand:
         """Invokes the persister; on success advances ``snapshot`` and fires ``on_approved``.
 
-        Disabled while an approval is in flight (spec/20 §5.3).
+        Disabled while an approval is in flight (spec/20 §5.3). Its ``execute()``
+        runs the persister on the running event loop, or on the VMx background
+        loop (daemon thread ``vmx-asyncio-runner``) when no loop runs. A host
+        that forbids worker threads awaits :meth:`approve_async` on a loop it
+        owns instead.
         """
         return self._approve_command
 
