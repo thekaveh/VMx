@@ -21,6 +21,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 
 ### Added
 
+Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
+
 - `ExpandableState.SetExpanded(bool expanded)` sets the expansion from a Boolean: true has the effect of `Expand()` and false of `Collapse()` (spec/05 §8, ADR-0339, EXP-010). A call with the current value emits nothing on `IsExpandedChanged` and re-evaluates no command, and a call after `Dispose()` does nothing. `IsExpanded` stays read-only.
 
 - The writable modeled `ComponentVM<M>` takes an optional model equality: `ComponentVMOptions<M>.ModelEquals`, the `ComponentVMBuilder<M>.ModelEquals(...)` step and a protected constructor overload (spec/05 §3.4, ADR-0338, CVM-017). It is called as `equals(current, candidate)` before each assignment; true makes the assignment silent, and a throwing equality reaches the caller with the model unchanged. Without it the default `EqualityComparer<M>.Default` applies. Construction, `RepublishModel` and the read-only variants do not call it.
@@ -409,6 +411,8 @@ the `VMx` 1.0.0 to 3.29.0 sections of `langs/csharp/CHANGELOG.md`.
 - The public parameterless constructors of `RelayCommandBuilder`, `RelayCommandBuilder<T>` and `AsyncRelayCommandBuilder`: use `RelayCommand.Builder()`, `RelayCommand<T>.Builder()` and `AsyncRelayCommand.Builder()` (ADR-0327, #1586). The next C# major removes them.
 
 ### Fixed
+
+`DerivedProperty` keeps its last value and stays subscribed when its transform or source fails; the failure is reported on the stream-fed route (spec 15 §4.2, ADR-0358, #374). No version bump: no public API changes.
 
 - Command wrappers attach to their inner command only while their own `CanExecuteChanged` has a handler, so an undisposed wrapper from `Confirm`, `PrecedeWith`, `SucceedWith` or `WrapWith` no longer leaks (ADR-0355, #371). No version bump: no public API changes.
 

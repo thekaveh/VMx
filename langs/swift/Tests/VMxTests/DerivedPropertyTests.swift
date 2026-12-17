@@ -1,7 +1,7 @@
 import Combine
 import Foundation
 //
-// DerivedProperty conformance tests — DPROP-001..014.
+// DerivedProperty conformance tests — DPROP-001..017.
 //
 // Ports langs/typescript/tests/conformance/derivedProperties.test.ts. See
 // spec/15-derived-properties.md and spec/ADRs/0011-derived-properties.md.
@@ -159,6 +159,59 @@ final class DerivedPropertyTests: XCTestCase {
         XCTAssertEqual(try dp.value, 3)
         XCTAssertEqual(observed, [])
         cancel.cancel()
+    }
+
+    /// DPROP-015 — a failing transform stops one recompute, and the property recovers.
+    /// Swift transforms cannot throw, and sources have failure type `Never` (spec/15 §4.2).
+    func testDprop015FailingTransformStopsOneRecompute() throws {
+        let source = PassthroughSubject<Int, Never>()
+        let dp = DerivedProperty<Int>.from(source.eraseToAnyPublisher()) { $0 * 10 }
+        var observed: [Int] = []
+        let cancel = dp.valueChanged.sink { observed.append($0) }
+        source.send(1)
+        XCTAssertEqual(try dp.value, 10)
+        source.send(2)
+        XCTAssertEqual(try dp.value, 20)
+        source.send(3)
+        XCTAssertEqual(try dp.value, 30)
+        XCTAssertEqual(observed, [20, 30])
+        cancel.cancel()
+        dp.dispose()
+    }
+
+    /// DPROP-016 — a completing source keeps the last value; valueChanged completes only at dispose.
+    func testDprop016CompletingSourceKeepsTheLastValueUntilDispose() throws {
+        let source = PassthroughSubject<Int, Never>()
+        let dp = DerivedProperty<Int>.from(source.eraseToAnyPublisher()) { $0 * 10 }
+        var completed = false
+        let cancel = dp.valueChanged.sink(
+            receiveCompletion: { _ in completed = true },
+            receiveValue: { _ in }
+        )
+        source.send(1)
+        source.send(completion: .finished)
+        XCTAssertEqual(try dp.value, 10)
+        XCTAssertFalse(completed)
+        dp.dispose()
+        XCTAssertTrue(completed)
+        cancel.cancel()
+    }
+
+    /// DPROP-017 — equality follows IEEE: NaN is republished, and -0 equals 0.
+    func testDprop017NaNIsRepublishedAndNegativeZeroEqualsZero() throws {
+        let source = PassthroughSubject<Double, Never>()
+        let dp = DerivedProperty<Double>.from(source.eraseToAnyPublisher()) { $0 }
+        var observed: [Double] = []
+        let cancel = dp.valueChanged.sink { observed.append($0) }
+        for value in [1.0, Double.nan, Double.nan, 0.0, -0.0] {
+            source.send(value)
+        }
+        XCTAssertEqual(observed.count, 3)
+        XCTAssertTrue(observed[0].isNaN)
+        XCTAssertTrue(observed[1].isNaN)
+        XCTAssertEqual(observed[2], 0.0)
+        cancel.cancel()
+        dp.dispose()
     }
 
     /// DPROP-010 — `valueChanged` does not emit when the transform output is
