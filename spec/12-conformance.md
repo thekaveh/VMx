@@ -2299,6 +2299,21 @@ return `"a"` and `"b"`
 is called on `B`
 **Then** the composite's `CanExecute()` is `true` and its `BlockedReason()` is null
 
+### CMDD-023 — A decorator keeps the inner failure when its post-action also fails
+
+Per spec/04-commands.md §8.4 and ADR-0354.
+
+**Given** a `DecoratorCommand` with a pre-action and a post-action
+**When** it executes, its inner command throws error A, and its post-action throws error B
+**Then** the post-action runs exactly once
+**And** the caller receives error A
+**When** instead only the post-action throws error B
+**Then** the caller receives error B
+(Rust: a panic plays the role of a throw, and the caller's `catch_unwind` receives
+the inner panic payload. Swift: neither the inner command nor the post-action can
+throw (ADR-0184); the Swift test asserts that the post-action runs exactly once,
+after the inner command.)
+
 ______________________________________________________________________
 
 ## 19. Notification sub-package (`NOTIF-NNN`) — spec v2.0 / v2.1
