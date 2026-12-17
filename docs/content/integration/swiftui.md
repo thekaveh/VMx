@@ -35,6 +35,11 @@ stacks, lazy lists). Choose an ownership policy instead:
   [Notes Workspace](../../../examples/swift/notes-showcase/) keeps its
   `WorkspaceVM` for the window's lifetime. The view only observes it.
 
+To run a view-model only while some view shows it, call the counter of
+[Views That Share One View-Model](index.md#9111-views-that-share-one-view-model)
+in `.onAppear` and its release in `.onDisappear`. Disposal stays with the
+owner.
+
 ## 9.12.3. Adapter And View
 
 This is the exact code compiled and exercised by

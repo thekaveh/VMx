@@ -275,3 +275,76 @@ registry.
 
 Run `python3 tools/create-starter.py --channel <name>` with the name of the
 template directory. C# and Rust get starters after their packages publish.
+
+## 9.1.11. Views That Share One View-Model
+
+Several views can show one view-model at once, such as a list row and a
+preview pane. VMx ships no activation lease
+([ADR-0376](../../../spec/ADRs/0376-no-activation-lease-api.md)). When the
+view-model should run only while some view shows it, count the views in the
+host adapter:
+
+<!-- checked-snippet: langs/typescript/tests/unit/activationRecipe.test.ts#activation -->
+
+```typescript
+/**
+ * Keeps a view-model constructed while at least one view shows it. It
+ * destructs only a view-model that it constructed, and it never disposes:
+ * the owner does.
+ */
+class Activation {
+  readonly #vm: ComponentVMBase;
+  #leases = 0;
+  #constructedHere = false;
+
+  constructor(vm: ComponentVMBase) {
+    this.#vm = vm;
+  }
+
+  /** Call when a view appears. Returns the call for its disappearance. */
+  acquire(): () => void {
+    if (this.#leases === 0 && !this.#vm.isConstructed) {
+      // A failure, or a disposed view-model, throws here: no lease is taken.
+      this.#vm.construct();
+      this.#constructedHere = true;
+    }
+    this.#leases += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.#leases -= 1;
+      if (this.#leases > 0 || !this.#constructedHere) return;
+      this.#constructedHere = false;
+      if (this.#vm.isConstructed) this.#vm.destruct();
+    };
+  }
+}
+```
+
+<!-- checked-snippet: langs/typescript/tests/unit/activationRecipe.test.ts#activation-use -->
+
+```typescript
+// Two views show one note, for example a list row and a preview pane.
+const releaseRow = activation.acquire(); // constructs
+const releasePreview = activation.acquire();
+releaseRow(); // the preview still shows it: stays constructed
+releasePreview(); // the last view left: destructs
+const releaseAgain = activation.acquire(); // the view returns: constructs again
+```
+
+Call `acquire()` where a view appears (`.onAppear`, `onMounted`, a React
+effect) and the returned release where it disappears.
+
+- **The owner disposes.** The counter constructs and destructs; it never
+  disposes. Disposal stays with the view-model's owner, as in the owned mode of
+  the SwiftUI adapter (§9.12).
+- **Owner-constructed view-models stay constructed.** A child that its parent
+  constructed is never destructed by a view.
+- **Failures reach the host.** A construct failure, or a disposed view-model,
+  throws from `acquire()` and takes no lease.
+- **Release is idempotent.** A second call of one release does nothing.
+- **Commands follow.** Built-in commands such as `reconstructCommand` raise
+  `canExecuteChanged` at each construct and destruct.
+
+This recipe runs as `langs/typescript/tests/unit/activationRecipe.test.ts`.
