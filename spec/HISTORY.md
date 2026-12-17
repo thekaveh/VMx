@@ -1236,3 +1236,5 @@ v3.30.0 also records that VMx ships no streaming resource type; streamed results
 v3.30.0 also records that `TokenPagedComposition` gets no keyed reconciliation; a fetch function that sees repeated records skips loaded keys, as a checked TypeScript recipe shows (ADR-0374, #390). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no windowed-activation package; a host passes its active keys to an application helper that constructs, reuses and disposes view-models, as a checked TypeScript recipe shows (ADR-0375, #391). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no activation lease API; a host adapter counts the views of a view-model to construct and destruct it, as a checked TypeScript recipe shows (ADR-0376, #392). No conformance ID is added.
