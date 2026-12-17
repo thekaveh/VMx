@@ -87,6 +87,7 @@ on:
       - "langs/typescript/tests/unit/windowedActivationRecipe.test.ts"
       - "langs/typescript/tests/unit/activationRecipe.test.ts"
       - "langs/typescript/tests/unit/routeGuardRecipe.test.ts"
+      - "langs/typescript/tests/unit/reducerRecipe.test.ts"
       - "langs/typescript/tests/unit/builderRecipe.test.ts"
       - "langs/typescript/tests/unit/derivedPropertyRecipe.test.ts"
       - "langs/typescript/tests/unit/coalescingHostRefreshRecipe.test.ts"
