@@ -1270,3 +1270,5 @@ v3.30.0 also records that VMx adds no cross-flavor view-model diagnostics; a tes
 v3.30.0 also records that VMx adds no telemetry hooks; applications trace resource loaders and command tasks with wrappers, as a checked TypeScript recipe shows (ADR-0391, #408). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no replay facility; a test replays a reducer-style view-model by folding its reducer over recorded actions (ADR-0392, #409). No conformance ID is added.
+
+v3.30.0 also records that offline and sync presentation stays with the storage engine and the application; an app presents sync state with the connection-state pattern (ADR-0393, #412). No conformance ID is added.
