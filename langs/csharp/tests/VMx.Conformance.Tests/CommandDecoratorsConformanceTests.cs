@@ -7,7 +7,7 @@ using static VMx.Tests.Helpers.Liveness;
 namespace VMx.Conformance.Tests;
 
 /// <summary>
-/// Conformance tests for command decorators, CMDD-001..013, CMDD-018 and CMDD-020.
+/// Conformance tests for command decorators, CMDD-001..013, CMDD-018, CMDD-020 and CMDD-023.
 /// See spec/04-commands.md §Decorators, ADR-0012 and ADR-0195.
 /// </summary>
 public class CommandDecoratorsConformanceTests
@@ -525,6 +525,40 @@ public class CommandDecoratorsConformanceTests
 
         execute.Should().Throw<InvalidOperationException>().Which.Should().BeSameAs(boom);
         log.Should().Equal("pre", "post");
+    }
+
+    // ── CMDD-023 ────────────────────────────────────────────────────────────
+
+    /// <summary>CMDD-023: the inner failure wins when the post-action also
+    /// fails, and the post-action runs once.</summary>
+    [Fact, Trait("Conformance", "CMDD-023")]
+    public void CMDD_023_Inner_Failure_Wins_When_Post_Also_Fails()
+    {
+        var errorA = new InvalidOperationException("A");
+        var posts = 0;
+        var decorator = new DecoratorCommand(
+            RelayCommand.Builder().Task(() => throw errorA).Build(),
+            postExecute: () =>
+            {
+                posts++;
+                throw new InvalidOperationException("B");
+            });
+
+        Assert.Same(errorA, Assert.Throws<InvalidOperationException>(() => decorator.Execute(null)));
+        posts.Should().Be(1);
+    }
+
+    /// <summary>CMDD-023: the post-action's failure propagates when the inner
+    /// command succeeds.</summary>
+    [Fact, Trait("Conformance", "CMDD-023")]
+    public void CMDD_023_Post_Failure_Propagates_When_Inner_Succeeds()
+    {
+        var errorB = new InvalidOperationException("B");
+        var decorator = new DecoratorCommand(
+            RelayCommand.Builder().Task(() => { }).Build(),
+            postExecute: () => throw errorB);
+
+        Assert.Same(errorB, Assert.Throws<InvalidOperationException>(() => decorator.Execute(null)));
     }
 
     // ── CMDD-018 ────────────────────────────────────────────────────────────

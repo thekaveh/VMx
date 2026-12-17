@@ -68,16 +68,24 @@ class DecoratorCommand:
             return
         if self._pre is not None:
             self._pre()
+        inner_error: BaseException | None = None
         try:
             # The pre-action may dispose the decorator: skip the inner command
             # but keep the admitted pre/post pair balanced (spec §8.4).
             if not self._disposed:
                 self._inner.execute(parameter)
-        finally:
-            # post runs whether or not the inner raised, so that a "busy"
-            # flag set in pre_execute always gets cleared.
+        except BaseException as error:
+            inner_error = error
+        # post runs once on every exit path, so that a "busy" flag set in
+        # pre_execute always gets cleared; the inner failure wins (spec §8.4).
+        try:
             if self._post is not None:
                 self._post()
+        except Exception:
+            if inner_error is None:
+                raise
+        if inner_error is not None:
+            raise inner_error
 
     def dispose(self) -> None:
         """Make the decorator inert (spec §8.4, ADR-0134). Idempotent.

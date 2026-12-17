@@ -2222,10 +2222,16 @@ impl<C: Command + Clone> Command for DecoratorCommand<C> {
         } else {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.inner.execute()))
         };
-        if let Some(post) = &self.post {
-            post();
-        }
+        // post runs once on every exit path; a panic from post is caught so the
+        // inner panic wins (spec §8.4).
+        let post_outcome = match &self.post {
+            Some(post) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| post())),
+            None => Ok(()),
+        };
         if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
+        if let Err(panic) = post_outcome {
             std::panic::resume_unwind(panic);
         }
     }

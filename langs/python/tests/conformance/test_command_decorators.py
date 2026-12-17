@@ -605,6 +605,49 @@ def test_CMDD_013_admitted_pair_with_throwing_inner_runs_post_and_reraises() -> 
     assert log == ["pre", "post"]
 
 
+@pytest.mark.conformance("CMDD-023")
+def test_CMDD_023_inner_failure_wins_when_post_also_fails() -> None:
+    log: list[str] = []
+    inner_error = RuntimeError("inner")
+    post_error = RuntimeError("post")
+
+    def _raise_inner() -> None:
+        raise inner_error
+
+    def _raise_post() -> None:
+        log.append("post")
+        raise post_error
+
+    decorator = DecoratorCommand(
+        RelayCommand.builder().task(_raise_inner).build(),
+        post_execute=_raise_post,
+    )
+
+    with pytest.raises(RuntimeError) as raised:
+        decorator.execute()
+
+    assert raised.value is inner_error
+    assert log == ["post"]
+
+
+@pytest.mark.conformance("CMDD-023")
+def test_CMDD_023_post_failure_propagates_when_inner_succeeds() -> None:
+    post_error = RuntimeError("post")
+
+    def _raise_post() -> None:
+        raise post_error
+
+    decorator = DecoratorCommand(
+        RelayCommand.builder().task(lambda: None).build(),
+        post_execute=_raise_post,
+    )
+
+    with pytest.raises(RuntimeError) as raised:
+        decorator.execute()
+
+    assert raised.value is post_error
+
+
 # ---------------------------------------------------------------------------
 # CMDD-018 — execute() never runs the inner command inside its own call
 # (spec/04 §8.3.1, ADR-0195)

@@ -436,4 +436,22 @@ final class CommandWrapperDisposalTests: XCTestCase {
             confirmation.dispose()
         }
     }
+
+    // MARK: - CMDD-023
+
+    /// CMDD-023 — the post-action runs once, after the inner command, for an admitted pair.
+    /// Swift commands cannot throw (ADR-0184), so the error-precedence rule is not
+    /// observable here; this test records the order of the three steps only.
+    func testCmdd023PostRunsOnceAfterTheInnerCommand() {
+        let recorder = Recorder()
+        let decorator = DecoratorCommand(
+            makeCommand(label: "inner", into: recorder),
+            preExecute: { recorder.entries.append("pre") },
+            postExecute: { recorder.entries.append("post") }
+        )
+
+        decorator.execute()
+
+        XCTAssertEqual(recorder.entries, ["pre", "inner", "post"])
+    }
 }
