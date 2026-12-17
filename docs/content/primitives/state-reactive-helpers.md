@@ -516,6 +516,126 @@ owner.own(move || {
 The helper also keeps its `expanded_changed()` hub, which the expansion
 commands use as their trigger.
 
+### 6.5.5.4. Many Typed Sources
+
+The typed factories stop at five sources. `fromSources`, `FromSources` and
+`from_sources` erase each source's type, and Rust needs one type for all sources. For more
+typed sources, combine them with the library's combine-latest, and pass the combined
+stream to a one- or two-source factory (ADR-0357). The derived property's own equality and
+disposal apply unchanged. Rust nests two typed factories and disposes both.
+
+TypeScript:
+
+<!-- checked-snippet: langs/typescript/tests/unit/derivedPropertyRecipe.test.ts#derived-six-sources -->
+
+```ts
+const name = new BehaviorSubject("ada");
+const count = new BehaviorSubject(1);
+const tags = new BehaviorSubject<readonly string[]>(["x"]);
+const pinned = new BehaviorSubject(false);
+const updated = new BehaviorSubject(new Date(0));
+const id = new BehaviorSubject(7n);
+const summary = fromOne(
+  combineLatest({ name, count, tags, pinned, updated, id }),
+  ({ name, count, tags, pinned, updated, id }) =>
+    `${name.toUpperCase()}:${count + 1}:${tags.join(",")}:${pinned}:${updated.getTime()}:${id}`,
+);
+```
+
+Python:
+
+<!-- checked-snippet: langs/python/tests/unit/capabilities/test_derived_property_recipe.py#derived-six-sources -->
+
+```python
+name = BehaviorSubject("ada")
+count = BehaviorSubject(1)
+tags: BehaviorSubject[tuple[str, ...]] = BehaviorSubject(("x",))
+pinned = BehaviorSubject(False)
+updated = BehaviorSubject(dt.datetime(2026, 1, 1))
+ident = BehaviorSubject(7)
+summary = from_two(
+    rx.combine_latest(name, count, tags, pinned),
+    rx.combine_latest(updated, ident),
+    lambda head, tail: (
+        f"{head[0].upper()}:{head[1] + 1}:{','.join(head[2])}:{head[3]}"
+        f":{tail[0].year}:{tail[1]}"
+    ),
+)
+```
+
+C#:
+
+<!-- checked-snippet: langs/csharp/tests/VMx.Tests/DerivedPropertyRecipeTests.cs#derived-six-sources -->
+
+```csharp
+var name = new BehaviorSubject<string>("ada");
+var count = new BehaviorSubject<int>(1);
+var tags = new BehaviorSubject<IReadOnlyList<string>>(new List<string> { "x" });
+var pinned = new BehaviorSubject<bool>(false);
+var updated = new BehaviorSubject<DateTime>(new DateTime(2026, 1, 1));
+var id = new BehaviorSubject<long>(7);
+using var summary = DerivedProperty.From(
+    Observable.CombineLatest(name, count, tags, pinned, updated, id,
+        (n, c, t, p, u, i) => (Name: n, Count: c, Tags: t, Pinned: p, Updated: u, Id: i)),
+    s => $"{s.Name.ToUpperInvariant()}:{s.Count + 1}:{string.Join(",", s.Tags)}:{s.Pinned}:{s.Updated.Year}:{s.Id}");
+```
+
+Swift:
+
+<!-- checked-snippet: langs/swift/Tests/VMxTests/DerivedPropertyRecipeTests.swift#derived-six-sources -->
+
+```swift
+let name = CurrentValueSubject<String, Never>("ada")
+let count = CurrentValueSubject<Int, Never>(1)
+let tags = CurrentValueSubject<[String], Never>(["x"])
+let pinned = CurrentValueSubject<Bool, Never>(false)
+let year = CurrentValueSubject<Int, Never>(2026)
+let id = CurrentValueSubject<Int, Never>(7)
+let summary = DerivedProperty<String>.from(
+    name.combineLatest(count, tags, pinned).eraseToAnyPublisher(),
+    year.combineLatest(id).eraseToAnyPublisher(),
+    { head, tail in
+        "\(head.0.uppercased()):\(head.1 + 1):\(head.2.joined(separator: ",")):\(head.3):\(tail.0):\(tail.1)"
+    }
+)
+```
+
+Rust:
+
+<!-- checked-snippet: langs/rust/tests/derived_property_recipe.rs#derived-six-sources -->
+
+```rust
+let name = ValueStream::new(String::from("ada"));
+let count = ValueStream::new(1_i64);
+let tags = ValueStream::new(Vec::from([String::from("x")]));
+let pinned = ValueStream::new(false);
+let year = ValueStream::new(2026_u32);
+let id = ValueStream::new(7_u32);
+let head = DerivedProperty::from_four(
+    name.clone(),
+    count.clone(),
+    tags.clone(),
+    pinned.clone(),
+    |name, count, tags, pinned| (name, count, tags, pinned),
+);
+let summary = DerivedProperty::from_three(
+    head.value_changes(),
+    year.clone(),
+    id.clone(),
+    |(name, count, tags, pinned), year, id| {
+        format!(
+            "{}:{}:{}:{}:{}:{}",
+            name.to_uppercase(),
+            count + 1,
+            tags.join(","),
+            pinned,
+            year,
+            id
+        )
+    },
+);
+```
+
 ## 6.5.6. Cross-Language Surface
 
 | Helper                    | Key surface                                                            |
