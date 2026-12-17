@@ -1196,3 +1196,5 @@ v3.30.0 also records that VMx adds no typed operation type; native async functio
 v3.30.0 also makes a `DecoratorCommand` keep its inner command's failure when the post-action also fails, and states that the post-action of an asynchronous inner runs when the operation starts (ADR-0354, #370, `CMDD-023`).
 
 v3.30.0 also makes C# command wrappers attach to their inner commands only while observed, so an undisposed wrapper is collectable (ADR-0355, #371).
+
+v3.30.0 also records that VMx adds no decorator gate helper; a relay command with triggers gates a borrowed command on an input outside the reactive graph (ADR-0356, #372).
