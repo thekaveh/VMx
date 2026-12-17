@@ -22,6 +22,9 @@
   property (ADR-0229)
 - Hub delivery: see
   [Callback-Safe Transition Ordering](../architecture/lifecycle-messaging.md#542-callback-safe-transition-ordering)
+- Code generation: none. VMx ships no source generator or analyzer for view
+  models ([ADR-0382](../../../spec/ADRs/0382-no-csharp-source-generator-for-now.md)
+  records why and what would reopen the question).
 
 ## 7.2.2. What To Reach For
 
