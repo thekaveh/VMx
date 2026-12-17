@@ -1220,3 +1220,5 @@ v3.30.0 also records that VMx ships no validation-rule combinators and that rule
 v3.30.0 also records that VMx ships no schema-to-FormVM adapter and that a Standard Schema model validator is a checked recipe (ADR-0366, #382). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no draft persistence adapter and that draft autosave is a checked recipe (ADR-0367, #383). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no undo and redo history service; an editor keeps its own history, shown as a checked recipe. It amends ADR-0051 §2.6 (ADR-0368, #384). No conformance ID is added.
