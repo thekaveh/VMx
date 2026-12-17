@@ -102,7 +102,8 @@ def test_first_error_stops_at_the_first_failing_rule() -> None:
     assert rule(Connection()) == "first"
     assert calls == []
     assert rule(Connection(endpoint="x")) == "second"
-    assert first_error()(Connection()) is None
+    no_rules: Rule[Connection] = first_error()
+    assert no_rules(Connection()) is None
 
 
 def test_when_runs_its_rule_only_while_the_condition_holds() -> None:
