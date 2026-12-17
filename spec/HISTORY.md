@@ -1216,3 +1216,5 @@ v3.30.0 also records that FormVM validation stays synchronous and that an asynch
 v3.30.0 also records that FormVM ships no per-field dirty, touched or draft state and that a field-state recipe covers it (ADR-0364, #380). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no validation-rule combinators and that rule helpers are a checked recipe in TypeScript and Python (ADR-0365, #381). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no schema-to-FormVM adapter and that a Standard Schema model validator is a checked recipe (ADR-0366, #382). No conformance ID is added.
