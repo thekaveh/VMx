@@ -720,6 +720,130 @@ class SettingsEditorVM extends ComponentVMBase {
 }
 ```
 
+### 6.2.9.2.8.3. Validation Rule Helpers
+
+VMx ships no rule combinators
+([ADR-0365](../../../../../spec/ADRs/0365-validation-rule-helpers-are-a-recipe.md)).
+The helpers return plain field validators, so the validation order
+stays. `firstError` stops at the first failing rule, `when` runs a rule
+only while a condition holds, and `required` builds one validator per
+named field.
+
+<!-- checked-snippet: langs/typescript/tests/unit/forms/validationRuleRecipes.test.ts#validation-rules -->
+
+```typescript
+/** The first failing rule wins; the rules after it do not run. */
+function firstError<TM>(...rules: FieldValidator<TM>[]): FieldValidator<TM> {
+  return (model) => {
+    for (const rule of rules) {
+      const error = rule(model);
+      if (error != null) return error;
+    }
+    return null;
+  };
+}
+
+/** Runs `rule` only while `condition` holds. */
+function when<TM>(
+  condition: (model: TM) => boolean,
+  rule: FieldValidator<TM>,
+): FieldValidator<TM> {
+  return (model) => (condition(model) ? rule(model) : null);
+}
+
+/** One "Required" validator for each named text field. */
+function required<TM>(
+  fields: readonly (keyof TM & string)[],
+  message = "Required",
+): Record<string, FieldValidator<TM>> {
+  return Object.fromEntries(
+    fields.map((field): [string, FieldValidator<TM>] => [
+      field,
+      (model) => (String(model[field]).trim() === "" ? message : null),
+    ]),
+  );
+}
+```
+
+A form that uses them:
+
+<!-- checked-snippet: langs/typescript/tests/unit/forms/validationRuleRecipes.test.ts#validation-rules-usage -->
+
+```typescript
+const form = new FormVM<Connection>({
+  initial,
+  persister: save,
+  validators: {
+    ...required<Connection>(["bucket", "region"]),
+    // Fail fast: the URL rule runs only when the field is not empty.
+    endpoint: firstError(
+      (m) => (m.endpoint.trim() === "" ? "Required" : null),
+      (m) => (/^https?:\/\/\S+$/.test(m.endpoint) ? null : "Not a URL"),
+    ),
+    port: when(
+      (m) => m.customPort,
+      (m) => (m.port > 0 && m.port < 65_536 ? null : "Out of range"),
+    ),
+  },
+});
+```
+
+The same helpers in Python:
+
+<!-- checked-snippet: langs/python/tests/unit/forms/test_validation_rule_recipes.py#validation-rules -->
+
+```python
+Rule = Callable[[TM], str | None]
+
+
+def first_error(*rules: Rule[TM]) -> Rule[TM]:
+    """The first failing rule wins; the rules after it do not run."""
+
+    def rule(model: TM) -> str | None:
+        for each in rules:
+            error = each(model)
+            if error is not None:
+                return error
+        return None
+
+    return rule
+
+
+def when(condition: Callable[[TM], bool], rule: Rule[TM]) -> Rule[TM]:
+    """Runs ``rule`` only while ``condition`` holds."""
+    return lambda model: rule(model) if condition(model) else None
+
+
+def required(*fields: str, message: str = "Required") -> dict[str, Rule[Any]]:
+    """One "Required" validator for each named text field."""
+
+    def rule_for(field: str) -> Rule[Any]:
+        return lambda model: message if not str(getattr(model, field)).strip() else None
+
+    return {field: rule_for(field) for field in fields}
+```
+
+<!-- checked-snippet: langs/python/tests/unit/forms/test_validation_rule_recipes.py#validation-rules-usage -->
+
+```python
+form = FormVM(
+    initial=Connection(),
+    persister=_save,
+    validators={
+        **required("bucket", "region"),
+        # Fail fast: the URL rule runs only when the field is not empty.
+        "endpoint": first_error(
+            lambda m: "Required" if not m.endpoint.strip() else None,
+            lambda m: None if m.endpoint.startswith(("http://", "https://")) else "Not a URL",
+        ),
+        "port": when(
+            lambda m: m.custom_port,
+            lambda m: None if 0 < m.port < 65_536 else "Out of range",
+        ),
+    },
+)
+```
+
 ## 6.2.9.2.9. Common Pitfalls
 
 - Treating `FormVM` as a drop-in `ComponentVM` subclass. It is a distinct
