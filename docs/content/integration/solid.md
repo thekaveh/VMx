@@ -90,6 +90,8 @@ keyed `<Show>`.
 
 ## 9.11.4. Fuller Example
 
-There is no Solid Notes-Showcase. The runnable reference is
-`examples/typescript/integration-recipes`. For a packaged adapter, see the
+There is no Solid Notes-Showcase, and VMx ships no Solid package: the checked
+recipe on this page is the supported binding. [ADR-0379](../../../spec/ADRs/0379-no-solid-adapter-package.md)
+records why and which evidence would reopen the question. The runnable reference
+is `examples/typescript/integration-recipes`. For a packaged adapter, see the
 React recipe ([react.md](react.md)).
