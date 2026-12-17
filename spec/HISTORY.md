@@ -1252,3 +1252,5 @@ v3.30.0 also records that the C# flavor ships no host dispatcher package; `RxDis
 v3.30.0 also records that the C# flavor ships no source generator for now; the registered-state helpers come first (ADR-0382, #399). No conformance ID is added.
 
 v3.30.0 also records that the Swift flavor ships no macros for now; the registered-state property wrappers come first (ADR-0383, #400). No conformance ID is added.
+
+v3.30.0 also records that the Rust flavor ships no executor bridge; the `Dispatcher` and `Scheduler` traits are the seams, and the per-run worker threads are a documented limit (ADR-0384, #401). No conformance ID is added.
