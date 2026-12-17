@@ -138,6 +138,20 @@ scheduler, and disposal cancels it. These types use a scheduler by default:
 [Delayed Work By Flavor](../primitives/state-reactive-helpers.md#6532-delayed-work-by-flavor)
 gives the full contract.
 
+### 7.6.3.1. Threads VMx Starts
+
+The crate has no async runtime dependency and ships no executor bridge
+([ADR-0384](../../../spec/ADRs/0384-no-rust-executor-bridge.md)). An application
+that runs its own executor keeps VMx work off library threads with the seams in
+this table. The last two rows have no seam.
+
+| Thread                                | Started by                                                                                                                                                                    | How to avoid it                                                                                                                                                            |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `vmx-foreground` and `vmx-background` | `DefaultDispatcher::new()`                                                                                                                                                    | Pass `NullDispatcher`, `ImmediateDispatcher`, `ManualDispatcher` (the host calls `drain` from its own loop), or the application's own `Dispatcher` type                    |
+| `vmx-timer`                           | The first delayed action on a `SystemScheduler`: the `SearchableState` debounce, `NotificationVm` and `ConfirmationVm` expiry, and a `DelayedTask` built on it                | Pass the application's own `Scheduler` type to `SearchableState::with_scheduler`, `NotificationVm::with_scheduler`, `ConfirmationVm::with_scheduler` or `DelayedTask::new` |
+| Unnamed per-run workers               | `AsyncRelayCommand::execute` and `execute_async`, the continuation of a `ConfirmationDecoratorCommand`, and each `AsyncResourceVm` load, reload, refresh or ensure-loaded run | None. This is a known limit                                                                                                                                                |
+| One unnamed thread on a panic path    | A child start that unwinds from a panic while a container walk waits for it                                                                                                   | None. It starts only while a panic unwinds                                                                                                                                 |
+
 ## 7.6.4. Fixed Aggregates
 
 `AggregateVm1` through `AggregateVm6` expose immutable builders whose required
