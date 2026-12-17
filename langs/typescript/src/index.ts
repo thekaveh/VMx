@@ -113,6 +113,7 @@ export {
   AsyncResourceRetention,
   AsyncResourceStatus,
   AsyncResourceVM,
+  asyncResourceValueOr,
   type AsyncResourceState,
   type AsyncResourceVMOptions,
 } from "./state/asyncResourceVM.js";

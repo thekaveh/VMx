@@ -243,6 +243,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - `DerivedProperty.FromSources`, the N-source factory name that Python, TypeScript, Swift and Rust use (ADR-0327, #1586).
 
+- `AsyncResourceState<T>.ValueOr(fallback)` returns the carried value or the fallback (spec/23 §2, ADR-0362, `ARES-020`, #378).
+
 ### Changed
 
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).

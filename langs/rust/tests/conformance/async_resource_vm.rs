@@ -2162,3 +2162,30 @@ fn async_resource_ares_019_seed_is_an_accepted_value() {
     assert!(built.is_err());
     assert_eq!(released.load(Ordering::SeqCst), 0);
 }
+
+/// ARES-020 — The value-or accessor follows the state shape
+#[test]
+fn async_resource_value_or_follows_the_state_shape() {
+    type State = AsyncResourceState<Option<&'static str>>;
+    let read = |state: State| state.value().cloned().unwrap_or(Some("fallback"));
+    let error = |previous| State::Error {
+        previous,
+        error: VmxError::Other("offline".into()),
+    };
+    assert_eq!(read(State::Idle), Some("fallback"));
+    assert_eq!(read(State::Loading { previous: None }), Some("fallback"));
+    let kept = State::Loading {
+        previous: Some(Some("kept")),
+    };
+    assert_eq!(read(kept), Some("kept"));
+    assert_eq!(
+        read(State::Ready {
+            value: Some("ready")
+        }),
+        Some("ready")
+    );
+    assert_eq!(read(State::Ready { value: None }), None);
+    assert_eq!(read(error(None)), Some("fallback"));
+    assert_eq!(read(error(Some(Some("kept")))), Some("kept"));
+    assert_eq!(read(error(Some(None))), None);
+}

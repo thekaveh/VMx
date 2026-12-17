@@ -1742,4 +1742,23 @@ public sealed class AsyncResourceVMConformanceTests
         vm.ReloadCommand.CanExecute(null).Should().Be(status != AsyncResourceStatus.Idle);
         vm.CancelCommand.CanExecute(null).Should().Be(status == AsyncResourceStatus.Loading);
     }
+
+    [Fact, Trait("Conformance", "ARES-020")]
+    public void ARES_020_Value_Or_Follows_The_State_Shape()
+    {
+        var failure = new InvalidOperationException("offline");
+        var cases = new (AsyncResourceState<string?> State, string? Expected)[]
+        {
+            (AsyncResourceState<string?>.Idle(), "fallback"),
+            (AsyncResourceState<string?>.Loading(), "fallback"),
+            (AsyncResourceState<string?>.Loading("kept"), "kept"),
+            (AsyncResourceState<string?>.Ready("ready"), "ready"),
+            (AsyncResourceState<string?>.Ready(null), null),
+            (AsyncResourceState<string?>.Failed(failure), "fallback"),
+            (AsyncResourceState<string?>.Failed("kept", failure), "kept"),
+            (AsyncResourceState<string?>.Failed(null, failure), null),
+        };
+        foreach (var (state, expected) in cases)
+            state.ValueOr("fallback").Should().Be(expected);
+    }
 }

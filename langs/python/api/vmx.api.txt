@@ -162,25 +162,31 @@ module vmx
     def __init__(self, error: 'BaseException') -> None
     attribute error: BaseException
     member status = 'Error'
+    def value_or(self, fallback: 'D') -> 'T | D'
   class AsyncResourceErrorWithValue(typing.Generic[~T])
     def __init__(self, value: 'T', error: 'BaseException') -> None
     attribute error: BaseException
     member status = 'Error'
     attribute value: T
+    def value_or(self, fallback: 'D') -> 'T | D'
   class AsyncResourceIdle(typing.Generic[~T])
     def __init__(self) -> None
     member status = 'Idle'
+    def value_or(self, fallback: 'D') -> 'T | D'
   class AsyncResourceLoading(typing.Generic[~T])
     def __init__(self) -> None
     member status = 'Loading'
+    def value_or(self, fallback: 'D') -> 'T | D'
   class AsyncResourceLoadingWithValue(typing.Generic[~T])
     def __init__(self, value: 'T') -> None
     member status = 'Loading'
     attribute value: T
+    def value_or(self, fallback: 'D') -> 'T | D'
   class AsyncResourceReady(typing.Generic[~T])
     def __init__(self, value: 'T') -> None
     member status = 'Ready'
     attribute value: T
+    def value_or(self, fallback: 'D') -> 'T | D'
   class AsyncResourceRetention(str, Enum)
     member DISCARD_PREVIOUS = 'DiscardPrevious'
     member RETAIN_PREVIOUS = 'RetainPrevious'
