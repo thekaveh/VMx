@@ -318,6 +318,69 @@ state reconstruction are out of scope. See the
 [TypeScript getting-started guide](../getting-started/typescript.md#349-observe-a-hub-safely)
 for a complete example.
 
+### 7.4.8.1. Tracing Loads And Commands
+
+DevTools events carry a sequence number and a timestamp, not the start and end
+of an operation. VMx ships no telemetry hooks (ADR-0391). Trace the work you
+hand to VMx instead: wrap a resource loader or a command task, and end one span
+per call:
+
+<!-- checked-snippet: langs/typescript/tests/unit/tracedLoaderRecipe.test.ts#traced-loader -->
+
+```typescript
+type Outcome = "ok" | "cancelled" | "error";
+
+/** The application's tracer: an OpenTelemetry span, a log line, a metric. */
+type StartSpan = (name: string) => { end(outcome: Outcome, error?: unknown): void };
+
+/**
+ * Reports one outcome per call. A rejection named "AbortError", or any end
+ * after the signal aborted, is a cancellation, as spec 23 §7 classifies it.
+ */
+function traced<T>(
+  name: string,
+  startSpan: StartSpan,
+  work: (signal: AbortSignal) => Promise<T>,
+): (signal: AbortSignal) => Promise<T> {
+  return async (signal) => {
+    const span = startSpan(name);
+    try {
+      const value = await work(signal);
+      span.end(signal.aborted ? "cancelled" : "ok");
+      return value;
+    } catch (error) {
+      const aborted = signal.aborted || (error as { name?: unknown } | null)?.name === "AbortError";
+      span.end(aborted ? "cancelled" : "error", error);
+      throw error;
+    }
+  };
+}
+```
+
+<!-- checked-snippet: langs/typescript/tests/unit/tracedLoaderRecipe.test.ts#traced-loader-use -->
+
+```typescript
+const resource = new AsyncResourceVM({
+  name: "metrics",
+  hub,
+  dispatcher,
+  loader: traced("metrics.load", startSpan, (signal) => api.fetch(signal)),
+});
+const refresh = AsyncRelayCommand.builder()
+  .task(traced("metrics.refresh", startSpan, (signal) => resource.refresh(signal)))
+  .build();
+```
+
+- **One end per call.** Each call ends its span once: `ok`, `cancelled` or
+  `error`. A timeout error is an `error`, as spec 23 §7 classifies it.
+- **Nesting.** The refresh span starts before its load span and ends after
+  it. Pass parent context the way your tracer does, for example the
+  active OpenTelemetry context.
+- **What a span carries is yours.** The wrapper sees a name, the signal and
+  the error. Redact before you export.
+
+This recipe runs as `langs/typescript/tests/unit/tracedLoaderRecipe.test.ts`.
+
 ## 7.4.9. Compiler Options For Subclasses
 
 A subclass getter can redefine a member that `ComponentVMBase` owns, such as
