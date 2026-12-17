@@ -318,6 +318,8 @@ state reconstruction are out of scope. See the
 [TypeScript getting-started guide](../getting-started/typescript.md#349-observe-a-hub-safely)
 for a complete example.
 
+To replay a session in a test, record the actions of a reducer-style view-model and fold its reducer over them ([Replaying A Recorded Session](../primitives/state-reactive-helpers.md#6556-replaying-a-recorded-session)).
+
 ### 7.4.8.1. Tracing Loads And Commands
 
 DevTools events carry a sequence number and a timestamp, not the start and end

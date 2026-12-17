@@ -1214,6 +1214,49 @@ const note = new ReducerVM({
 
 This recipe runs as `langs/typescript/tests/unit/reducerRecipe.test.ts`.
 
+### 6.5.5.6. Replaying A Recorded Session
+
+VMx ships no replay facility, and the DevTools bridge ignores incoming
+messages (ADR-0392). State that changes only through a pure reducer
+(§6.5.5.4) replays without help. Record the actions the reducer accepts,
+effect results included:
+
+<!-- checked-snippet: langs/typescript/tests/unit/reducerRecipe.test.ts#replay-record -->
+
+```typescript
+// Record every action the reducer accepts, effect results included.
+const recorded: NoteAction[] = [];
+const recording = (state: NoteState, action: NoteAction): [NoteState, readonly NoteEffect[]] => {
+  const result = reduceNote(state, action);
+  recorded.push(action); // not reached when the reducer throws
+  return result;
+};
+```
+
+Pass `recording` as the view-model's `reduce`. To replay, fold the pure
+reducer over the recording:
+
+<!-- checked-snippet: langs/typescript/tests/unit/reducerRecipe.test.ts#replay -->
+
+```typescript
+// Replay folds the pure reducer over the recording. No effect runs, and the
+// recorded results are actions, so no request is sent again.
+const replay = (count: number): NoteState =>
+  recorded.slice(0, count).reduce((state, action) => reduceNote(state, action)[0], initialNote);
+```
+
+- **No live work.** Replay runs no effect and executes no command. A recorded
+  effect result is an action, so no request is sent again.
+- **Any point.** `replay(n)` gives the state after the first `n` actions.
+- **Determinism is the reducer's.** Read no clock and no random source in the
+  reducer; pass such values inside actions.
+- **Bounded and redacted by the application.** Keep the last N actions, or
+  drop fields before you store a recording.
+- **Games.** A lockstep game records its orders below the view-models and
+  replays its simulation; commands only push orders.
+
+This recipe runs as `langs/typescript/tests/unit/reducerRecipe.test.ts`.
+
 ## 6.5.6. Cross-Language Surface
 
 | Helper                    | Key surface                                                            |
