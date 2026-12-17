@@ -610,6 +610,116 @@ class SignupVM extends ComponentVMBase {
 }
 ```
 
+### 6.2.9.2.8.2. Field Dirty, Touched And Draft State
+
+`FormVM` has one whole-model `isDirty`; field state belongs to the
+view-model that owns the form
+([ADR-0364](../../../../../spec/ADRs/0364-formvm-field-state-is-a-recipe.md)).
+A field is dirty when its value differs from the same field of
+`snapshot`. Only the view marks a field touched, when the user leaves it.
+A text draft keeps input that does not parse on screen with its error,
+and only a parsed value reaches the model. The validator keys name all
+three. An approve or a deny ends the edit session. If other code writes a
+drafted field, reseed its text the same way.
+
+<!-- checked-snippet: langs/typescript/tests/unit/forms/fieldStateRecipe.test.ts#field-state -->
+
+```typescript
+// One key space: a validator key also names the field's dirty and touched state.
+const fields = {
+  title: (m: Settings) => m.title,
+  limit: (m: Settings) => m.limit,
+};
+type Field = keyof typeof fields;
+
+class SettingsEditorVM extends ComponentVMBase {
+  readonly form: FormVM<Settings>;
+  readonly #touched = new Set<Field>();
+  #limitText: string;
+  #limitParseError: string | null = null;
+
+  constructor(
+    initial: Settings,
+    save: (model: Settings) => Promise<void>,
+    hub: IMessageHub,
+    dispatcher: IDispatcher,
+  ) {
+    super({ name: "settings-editor", hub, dispatcher });
+    this.form = this.own(
+      new FormVM<Settings>({
+        initial,
+        persister: save,
+        hub,
+        validators: {
+          title: (m) => (m.title.trim() === "" ? "Required" : null),
+          limit: (m) => (m.limit < 1 ? "At least 1" : null),
+        },
+      }),
+    );
+    this.#limitText = String(initial.limit);
+    // An approve or a deny ends the edit session.
+    this.own(this.form.onApproved.subscribe(() => this.#endSession()));
+    this.own(
+      hub.messages
+        .pipe(filter((m) => m instanceof FormRevertedMessage && m.sender === this.form))
+        .subscribe(() => this.#endSession()),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  /** The field differs from the snapshot, whoever changed it. */
+  isDirty(field: Field): boolean {
+    const select = fields[field];
+    return !Object.is(select(this.form.model), select(this.form.snapshot));
+  }
+
+  /** Only `touch` marks a field; a programmatic `setModel` never does. */
+  isTouched(field: Field): boolean {
+    return this.#touched.has(field);
+  }
+
+  /** The view calls this when the user leaves a field. */
+  touch(field: Field): void {
+    if (this.#touched.has(field)) return;
+    this.#touched.add(field);
+    this._raisePropertyChanged("touched");
+  }
+
+  // A text draft keeps input that does not parse. Only a parsed value
+  // reaches the model, so FormVM validates domain values only.
+  get limitText(): string {
+    return this.#limitText;
+  }
+
+  set limitText(text: string) {
+    this.#limitText = text;
+    const value = Number(text);
+    this.#limitParseError =
+      text.trim() === "" || !Number.isInteger(value) ? "Enter a whole number" : null;
+    if (this.#limitParseError === null) {
+      this.form.setModel({ ...this.form.model, limit: value });
+    }
+    this._raisePropertyChanged("limitText");
+  }
+
+  /** The parse error first, then the form's error for the same key. */
+  get limitError(): string | null {
+    return this.#limitParseError ?? this.form.fieldError("limit") ?? null;
+  }
+
+  #endSession(): void {
+    this.#touched.clear();
+    this.#limitText = String(this.form.model.limit);
+    this.#limitParseError = null;
+    this._raisePropertyChanged("touched");
+    this._raisePropertyChanged("limitText");
+  }
+}
+```
+
 ## 6.2.9.2.9. Common Pitfalls
 
 - Treating `FormVM` as a drop-in `ComponentVM` subclass. It is a distinct
