@@ -1260,3 +1260,5 @@ v3.30.0 also records Python host-loop ownership: `RxDispatcher.asyncio(loop)` is
 v3.30.0 also records that navigation stays an application concern: VMx adds no navigation type or router package, and the `DiscriminatorVM` page documents routes and leave guards (ADR-0386, #403). No conformance ID is added.
 
 v3.30.0 also records that URL state binding stays outside VMx packages until two consumer pilots converge on one transport contract (ADR-0387, #404). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no statechart package; XState binds to a view-model through a checked TypeScript recipe (ADR-0388, #405). No conformance ID is added.
