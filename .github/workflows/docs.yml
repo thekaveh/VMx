@@ -79,6 +79,7 @@ on:
       - "langs/typescript/tests/unit/forms/draftAutosaveRecipe.test.ts"
       - "langs/typescript/tests/unit/forms/undoHistoryRecipe.test.ts"
       - "langs/typescript/tests/unit/optimisticChangeRecipe.test.ts"
+      - "langs/typescript/tests/unit/sharedRequestRecipe.test.ts"
       - "langs/typescript/tests/unit/builderRecipe.test.ts"
       - "langs/typescript/tests/unit/derivedPropertyRecipe.test.ts"
       - "langs/typescript/tests/unit/coalescingHostRefreshRecipe.test.ts"

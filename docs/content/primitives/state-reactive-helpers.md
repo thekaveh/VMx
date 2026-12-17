@@ -437,6 +437,106 @@ export class NoteVM extends ComponentVMBase {
 }
 ```
 
+### 6.5.3.6. Sharing One In-Flight Request
+
+An `AsyncResourceVM` owns one loader and at most one operation (spec 23 §1).
+VMx ships no request-sharing helper
+([ADR-0371](../../../spec/ADRs/0371-no-shared-request-helper.md)). When two
+view-models load the same key at once, share the request inside their loaders.
+Each caller passes its own signal; the shared fetch stops only when every
+caller has left:
+
+<!-- checked-snippet: langs/typescript/tests/unit/sharedRequestRecipe.test.ts#shared-request -->
+
+```typescript
+/**
+ * Runs one fetch per key at a time. Each caller passes its own signal, and the
+ * fetch is aborted only when every caller has left. A settled fetch is
+ * forgotten at once, so this is not a cache.
+ */
+class SharedRequests<K, V> {
+  readonly #fetch: (key: K, signal: AbortSignal) => Promise<V>;
+  readonly #flights = new Map<
+    K,
+    { readonly result: Promise<V>; readonly controller: AbortController; callers: number }
+  >();
+
+  constructor(fetch: (key: K, signal: AbortSignal) => Promise<V>) {
+    this.#fetch = fetch;
+  }
+
+  request(key: K, signal: AbortSignal): Promise<V> {
+    if (signal.aborted) return Promise.reject(callerLeft());
+    let flight = this.#flights.get(key);
+    if (flight === undefined) {
+      const controller = new AbortController();
+      const started = { result: this.#fetch(key, controller.signal), controller, callers: 0 };
+      const forget = (): void => {
+        if (this.#flights.get(key) === started) this.#flights.delete(key);
+      };
+      started.result.then(forget, forget);
+      this.#flights.set(key, started);
+      flight = started;
+    }
+    const joined = flight;
+    joined.callers += 1;
+    let leave = (): void => {};
+    const left = new Promise<never>((_resolve, reject) => {
+      leave = () => {
+        joined.callers -= 1;
+        if (joined.callers === 0) {
+          // The last caller left: forget the flight and abort its fetch.
+          if (this.#flights.get(key) === joined) this.#flights.delete(key);
+          joined.controller.abort();
+        }
+        reject(callerLeft());
+      };
+    });
+    signal.addEventListener("abort", leave, { once: true });
+    return Promise.race([joined.result, left]).finally(() => {
+      signal.removeEventListener("abort", leave);
+    });
+  }
+}
+
+/** The loader's own cancellation signal (spec 23 §7). */
+const callerLeft = (): Error => new DOMException("The caller left the request.", "AbortError");
+```
+
+A caller that leaves ends its loader with an `AbortError`, so that resource
+restores its stable state (spec 23 §7). The other callers keep loading:
+
+<!-- checked-snippet: langs/typescript/tests/unit/sharedRequestRecipe.test.ts#shared-request-use -->
+
+```typescript
+const profiles = new SharedRequests(fetch);
+// Two resources, one request. Share only values that need no cleanup:
+// both resources receive the same object.
+const header = new AsyncResourceVM({
+  name: "header",
+  hub,
+  dispatcher,
+  loader: (signal) => profiles.request(userId, signal),
+});
+const sidebar = new AsyncResourceVM({
+  name: "sidebar",
+  hub,
+  dispatcher,
+  loader: (signal) => profiles.request(userId, signal),
+});
+```
+
+- **Values that need cleanup.** Every caller receives the same value, so do
+  not share a value that `cleanupValue` releases (spec 23 §9). Share the data
+  and build one owned resource per loader.
+- **Not a cache.** A settled request is forgotten at once.
+- **Abandoned work.** An entry lives only while a caller waits. A fetch that
+  ignores the signal still runs, but nobody receives its result.
+- **Scope.** Create one `SharedRequests` per account or document, never a
+  process-wide global.
+
+This recipe runs as `langs/typescript/tests/unit/sharedRequestRecipe.test.ts`.
+
 ## 6.5.4. Reactive Search Sources
 
 `SearchableState<TItem>` always keeps its existing lazy item supplier. Add the
