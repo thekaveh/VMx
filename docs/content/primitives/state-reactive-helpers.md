@@ -343,6 +343,100 @@ shown. A reset from Idle, or after disposal, publishes nothing.
 | Swift      | `reset()` |
 | Rust       | `reset()` |
 
+### 6.5.3.5. A Query Cache Behind The Loader
+
+`AsyncResourceVM` owns no cache. An application that already uses a query
+cache, such as TanStack Query, calls it from the loader; VMx ships no
+adapter ([ADR-0370](../../../spec/ADRs/0370-query-cache-behind-the-loader.md)).
+The cache decides freshness, retries and request sharing, and the resource
+shows the state and keeps latest-start-wins.
+
+- The loader returns `client.fetchQuery(...)`. A fresh cached value needs no
+  request, and two resources with one key share one request.
+- The value belongs to the cache, so pass no `cleanupValue`.
+- The loader does not pass the resource's abort signal to the shared
+  request. Cancelling one resource restores its state and leaves the
+  request running for the others.
+- A cache subscription reloads a started resource when its key is
+  invalidated. The view-model owns the subscription, so disposal ends it.
+
+The integration-recipes fixture runs this code against a pinned
+`@tanstack/query-core`:
+
+<!-- checked-snippet: examples/typescript/integration-recipes/src/tanstack-query/noteVM.ts -->
+
+```typescript
+import { hashKey, type QueryClient } from "@tanstack/query-core";
+import {
+  AsyncResourceStatus,
+  AsyncResourceVM,
+  ComponentVMBase,
+  ViewModelType,
+  type IDispatcher,
+  type IMessageHub,
+} from "@thekaveh/vmx";
+
+export interface Note {
+  readonly id: string;
+  readonly title: string;
+}
+
+export interface NotesApi {
+  fetchNote(id: string, signal: AbortSignal): Promise<Note>;
+}
+
+/**
+ * The loader reads through a shared TanStack Query cache. The cache decides
+ * freshness, retries and request sharing; the resource shows the state.
+ */
+export class NoteVM extends ComponentVMBase {
+  readonly resource: AsyncResourceVM<Note>;
+
+  constructor(
+    client: QueryClient,
+    api: NotesApi,
+    id: string,
+    hub: IMessageHub,
+    dispatcher: IDispatcher,
+  ) {
+    super({ name: `note:${id}`, hub, dispatcher });
+    const queryKey = ["note", id];
+    this.resource = this.own(
+      new AsyncResourceVM<Note>({
+        name: `note:${id}:resource`,
+        hub,
+        dispatcher,
+        // The value belongs to the cache, so the resource has no cleanupValue.
+        loader: () =>
+          client.fetchQuery({
+            queryKey,
+            queryFn: ({ signal }) => api.fetchNote(id, signal),
+            staleTime: 30_000,
+          }),
+      }),
+    );
+    // An invalidation of this key reloads a resource that has started.
+    const hash = hashKey(queryKey);
+    this.own(
+      client.getQueryCache().subscribe((event) => {
+        if (
+          event.type === "updated" &&
+          event.action.type === "invalidate" &&
+          event.query.queryHash === hash &&
+          this.resource.state.status !== AsyncResourceStatus.Idle
+        ) {
+          void this.resource.reload();
+        }
+      }),
+    );
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+}
+```
+
 ## 6.5.4. Reactive Search Sources
 
 `SearchableState<TItem>` always keeps its existing lazy item supplier. Add the
