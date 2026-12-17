@@ -667,6 +667,118 @@ const metrics = new AsyncResourceVM({
 
 This recipe runs as `langs/typescript/tests/unit/retryLoaderRecipe.test.ts`.
 
+### 6.5.3.8. Streamed Results
+
+`AsyncResourceVM` presents one value (spec 23). VMx ships no streaming
+resource ([ADR-0373](../../../spec/ADRs/0373-no-streaming-resource-type.md)).
+A source that yields many items, such as a log tail or generated text, binds
+to a `ComponentVMOf` whose model is an immutable snapshot:
+
+<!-- checked-snippet: langs/typescript/tests/unit/streamedResultsRecipe.test.ts#streamed-results -->
+
+```typescript
+type StreamStatus = "idle" | "streaming" | "stopped" | "done" | "failed";
+
+interface StreamState<T> {
+  readonly status: StreamStatus;
+  readonly items: readonly T[];
+  readonly error?: unknown;
+}
+
+interface StreamOptions<T> {
+  readonly source: (signal: AbortSignal) => AsyncIterable<T>;
+  /** The newest items kept; older ones are released. */
+  readonly maxItems: number;
+  /** Releases an owned item that leaves the view-model. */
+  readonly release?: (item: T) => void;
+  readonly hub: IMessageHub;
+  readonly dispatcher: IDispatcher;
+}
+
+/** Shows one stream at a time. Stop keeps what arrived; reset clears it. */
+class StreamedResultsVM<T> extends ComponentVMOf<StreamState<T>> {
+  readonly #options: StreamOptions<T>;
+  #run: AbortController | null = null;
+
+  constructor(name: string, options: StreamOptions<T>) {
+    super({ name, model: { status: "idle", items: [] }, ...options });
+    this.#options = options;
+  }
+
+  /** Starts a new stream. It ends the previous one and clears its items. */
+  async start(): Promise<void> {
+    const run = this.#begin();
+    this.#replace({ status: "streaming", items: [] });
+    try {
+      for await (const item of this.#options.source(run.signal)) {
+        if (this.#run !== run) {
+          this.#options.release?.(item); // late: stop, reset or a newer start won
+          return;
+        }
+        const items = [...this.model.items, item];
+        const dropped = items.splice(0, Math.max(0, items.length - this.#options.maxItems));
+        this.model = { status: "streaming", items };
+        dropped.forEach((old) => this.#options.release?.(old));
+      }
+      if (this.#run === run) this.model = { status: "done", items: this.model.items };
+    } catch (error) {
+      if (this.#run === run) this.model = { status: "failed", items: this.model.items, error };
+    } finally {
+      if (this.#run === run) this.#run = null;
+    }
+  }
+
+  /** Ends the stream and keeps the items that arrived. */
+  stop(): void {
+    if (this.#run === null) return;
+    this.#begin(); // ends the current run
+    this.#run = null;
+    this.model = { status: "stopped", items: this.model.items };
+  }
+
+  /** Ends the stream and clears its items, as a change of context does. */
+  reset(): void {
+    this.#begin();
+    this.#run = null;
+    this.#replace({ status: "idle", items: [] });
+  }
+
+  protected override _onDispose(): void {
+    this.reset();
+    super._onDispose();
+  }
+
+  #begin(): AbortController {
+    this.#run?.abort();
+    this.#run = new AbortController();
+    return this.#run;
+  }
+
+  #replace(next: StreamState<T>): void {
+    const old = this.model.items;
+    this.model = next;
+    old.forEach((item) => this.#options.release?.(item));
+  }
+}
+```
+
+- **Stop keeps, reset clears.** `stop()` ends the stream and keeps what
+  arrived. `reset()` and a new `start()` clear it, as a change of context
+  does. A cancelled `AsyncResourceVM` load returns to Idle instead (spec 23
+  §7), which is why a stream does not use it. This `reset()` is the
+  view-model's own method. `AsyncResourceVM.reset()` (spec 23 §4) is a
+  separate intent that returns a resource to Idle.
+- **Bounded.** The view-model keeps the newest `maxItems` items and releases
+  the rest.
+- **One stream at a time.** Each start, stop or reset aborts the previous
+  run's signal. An item that a superseded source still yields is released and
+  never shown.
+- **Partial failure.** A failure keeps the items that arrived, with the error.
+- **Owned items.** `release` runs once for each item that leaves the
+  view-model, including at disposal.
+
+This recipe runs as `langs/typescript/tests/unit/streamedResultsRecipe.test.ts`.
+
 ## 6.5.4. Reactive Search Sources
 
 `SearchableState<TItem>` always keeps its existing lazy item supplier. Add the
