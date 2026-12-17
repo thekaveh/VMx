@@ -17,6 +17,7 @@ from vmx import (
     TreeStructureChangedMessage,
 )
 from vmx.messages.protocols import Message
+from vmx.testing import record_property_changes
 
 from notes_showcase.models.in_memory_repository import InMemoryNoteRepository
 from notes_showcase.models.notebook_model import NotebookModel
@@ -101,24 +102,17 @@ async def test_current_setter_is_two_way_and_emits_property_changed() -> None:
     vm = _build()
     vm.construct()
     await vm.populate()
-    observed: list[str] = []
-    vm.hub.messages.subscribe(
-        on_next=lambda m: (
-            observed.append(cast(PropertyChangedMessage[object], m).property_name)
-            if isinstance(m, PropertyChangedMessage)
-            else None
-        )
-    )
+    recorder = record_property_changes(vm.hub)
 
     first = vm.roots[0]
     vm.current = first
     assert vm.current is first
-    assert "current" in observed
+    assert "current" in recorder.property_names
 
     # Setting the same again is a no-op.
-    observed.clear()
+    recorder.clear()
     vm.current = first
-    assert "current" not in observed
+    assert "current" not in recorder.property_names
 
     # Clearing to None.
     vm.current = None

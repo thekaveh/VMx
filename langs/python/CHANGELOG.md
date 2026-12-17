@@ -18,6 +18,8 @@ release-tag check of `tools/check-version-consistency.py` rejects a tag that kee
 
 ### Added
 
+- `vmx.testing`: `ManualDispatcher`, `create_test_services()`, and property and collection change recorders (ADR-0351, #367).
+
 - `messages_of(hub, message_type)` in `vmx.messages` and `vmx`: the hub messages of one class as a typed `Observable` (spec 03 §7.5, informative, ADR-0347, #1582).
 
 - `ComponentVMBase`, the public name of the component base class, exported from `vmx` and `vmx.components`; `_ComponentVMBase` stays importable from `vmx.components.base`. The API baseline records the nine supported subclass members as `protected` (#1578).

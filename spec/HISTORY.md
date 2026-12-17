@@ -1186,3 +1186,5 @@ v3.30.0 also records the release-prep decisions for the Rust package (ADR-0246):
 the packaged `vmx-rs` README and CHANGELOG are corrected before the
 `rust-v0.37.0` tag. These are release-process records, and they add no behavior
 and no conformance ID.
+
+v3.30.0 also records that Python ships a `vmx.testing` module and that C#, Swift and Rust have no testkit until two consumers need one (ADR-0351, #367).
