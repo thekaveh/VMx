@@ -1230,3 +1230,5 @@ v3.30.0 also records that VMx ships no query-cache adapter and that a TanStack Q
 v3.30.0 also records that VMx ships no request-sharing helper; loaders share an in-flight request with per-caller cancellation, as a checked TypeScript recipe shows (ADR-0371, #387). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no retry or timeout wrapper; a loader that is safe to repeat retries with DelayedTask on the injected scheduler, as a checked TypeScript recipe shows (ADR-0372, #388). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no streaming resource type; streamed results bind to a component view-model, where Stop keeps the partial result, as a checked TypeScript recipe shows (ADR-0373, #389). No conformance ID is added.
