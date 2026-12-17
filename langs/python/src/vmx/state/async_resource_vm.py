@@ -29,6 +29,7 @@ _logger = logging.getLogger(__name__)
 
 
 T = TypeVar("T")
+D = TypeVar("D")
 
 
 class AsyncResourceStatus(str, Enum):
@@ -49,12 +50,20 @@ class AsyncResourceIdle(Generic[T]):
         default=AsyncResourceStatus.IDLE, init=False
     )
 
+    def value_or(self, fallback: D) -> T | D:
+        """Return ``fallback``: this state carries no value."""
+        return fallback
+
 
 @dataclasses.dataclass(frozen=True)
 class AsyncResourceLoading(Generic[T]):
     status: Literal[AsyncResourceStatus.LOADING] = dataclasses.field(
         default=AsyncResourceStatus.LOADING, init=False
     )
+
+    def value_or(self, fallback: D) -> T | D:
+        """Return ``fallback``: this state carries no value."""
+        return fallback
 
 
 @dataclasses.dataclass(frozen=True)
@@ -64,6 +73,10 @@ class AsyncResourceLoadingWithValue(Generic[T]):
         default=AsyncResourceStatus.LOADING, init=False
     )
 
+    def value_or(self, fallback: D) -> T | D:
+        """Return the carried value, even when it is ``None``."""
+        return self.value
+
 
 @dataclasses.dataclass(frozen=True)
 class AsyncResourceReady(Generic[T]):
@@ -71,6 +84,10 @@ class AsyncResourceReady(Generic[T]):
     status: Literal[AsyncResourceStatus.READY] = dataclasses.field(
         default=AsyncResourceStatus.READY, init=False
     )
+
+    def value_or(self, fallback: D) -> T | D:
+        """Return the carried value, even when it is ``None``."""
+        return self.value
 
 
 @dataclasses.dataclass(frozen=True)
@@ -80,6 +97,10 @@ class AsyncResourceError(Generic[T]):
         default=AsyncResourceStatus.ERROR, init=False
     )
 
+    def value_or(self, fallback: D) -> T | D:
+        """Return ``fallback``: this state carries no value."""
+        return fallback
+
 
 @dataclasses.dataclass(frozen=True)
 class AsyncResourceErrorWithValue(Generic[T]):
@@ -88,6 +109,10 @@ class AsyncResourceErrorWithValue(Generic[T]):
     status: Literal[AsyncResourceStatus.ERROR] = dataclasses.field(
         default=AsyncResourceStatus.ERROR, init=False
     )
+
+    def value_or(self, fallback: D) -> T | D:
+        """Return the carried value, even when it is ``None``."""
+        return self.value
 
 
 AsyncResourceState: TypeAlias = (

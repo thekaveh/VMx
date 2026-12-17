@@ -24,6 +24,7 @@ AsyncResourceState<T>:
     Status : AsyncResourceStatus
     Value  : T?          // present only as allowed below
     Error  : HostError?  // present only for Error
+    ValueOr(fallback : T) -> T
 ```
 
 The status discriminates the legal shape:
@@ -39,6 +40,14 @@ State snapshots are immutable. `State` (`state` outside C#) is the canonical
 binding property. Every effective visible transition publishes exactly one
 ordinary component property-change pair for that property. There is no second
 resource event or mutable status/value/error channel.
+
+`ValueOr(fallback)` returns the value when the snapshot carries one (`Ready`, or a retained value
+in `Loading` or `Error`) and `fallback` otherwise. Presence follows the snapshot's shape, not the
+value: a carried value that is the host's null value is returned. It is a pure function of one
+snapshot and publishes nothing. C# spells it `ValueOr` and Python `value_or`. TypeScript states are
+plain frozen objects, so TypeScript provides the function `asyncResourceValueOr(state, fallback)`.
+Swift (`value ?? fallback`) and Rust (`value()` with `Option` methods) already decide presence by
+shape and add no member.
 
 ## 3. Construction and loader mapping
 
@@ -285,3 +294,4 @@ this chapter, and chapter 12 states the behavior of each ID.
 | `ARES-014`, `ARES-015`             | §4 intents and commands                                                   |
 | `ARES-016`, `ARES-017`             | §4 reset intent, §5 transitions, §6 latest-start-wins, §9 value ownership |
 | `ARES-018`, `ARES-019`             | §3 construction, §8 previous-value policy, §9 optional value ownership    |
+| `ARES-020`                         | §2 value-or accessor                                                      |

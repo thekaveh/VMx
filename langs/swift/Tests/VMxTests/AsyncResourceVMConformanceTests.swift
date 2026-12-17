@@ -1678,4 +1678,25 @@ final class AsyncResourceVMConformanceTests: XCTestCase {
         disposedVM.dispose()
         XCTAssertEqual(disposedCleaned.values, [20])
     }
+
+    /// ARES-020 — the value-or accessor follows the state shape, including a
+    /// carried nil.
+    func testAres020ValueOrFollowsTheStateShape() {
+        let fallback: String? = "fallback"
+        let failure = AsyncResourceTestError.failed
+        let cases: [(AsyncResourceState<String?>, String?)] = [
+            (.idle, "fallback"),
+            (.loading(previous: nil), "fallback"),
+            (.loading(previous: .some("kept")), "kept"),
+            (.ready("ready"), "ready"),
+            (.ready(nil), nil),
+            (.error(previous: nil, cause: failure), "fallback"),
+            (.error(previous: .some("kept"), cause: failure), "kept"),
+            (.error(previous: .some(nil), cause: failure), nil),
+        ]
+        for (state, expected) in cases {
+            XCTAssertEqual(state.value ?? fallback, expected)
+        }
+    }
+
 }

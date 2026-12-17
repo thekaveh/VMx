@@ -53,6 +53,9 @@ public sealed class AsyncResourceState<T>
     /// <summary>Gets the current loader failure in <see cref="AsyncResourceStatus.Error"/>.</summary>
     public Exception? Error { get; }
 
+    /// <summary>Returns <see cref="Value"/> when <see cref="HasValue"/> is true; otherwise <paramref name="fallback"/>.</summary>
+    public T ValueOr(T fallback) => HasValue ? Value! : fallback;
+
     internal static AsyncResourceState<T> Idle() =>
         new(AsyncResourceStatus.Idle, false, default, null);
 

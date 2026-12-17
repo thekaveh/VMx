@@ -7062,6 +7062,16 @@ cancel restores `Idle`
 `Ready(v)`, or the VM is disposed one or more times
 **Then** `v` is cleaned exactly once
 
+### ARES-020 — The value-or accessor follows the state shape
+
+**Given** a state of each legal shape: `Idle`, `Loading` without and with a
+retained value, `Ready`, and `Error` without and with a retained value
+**When** the value-or accessor reads it with a fallback
+**Then** it returns the carried value for `Ready` and for a retained value, and
+the fallback for the other shapes
+**And** a carried value that is the host's null value is returned, not the
+fallback
+
 ______________________________________________________________________
 
 ## 33. Delayed work (`DLY-NNN`) — spec v3.30

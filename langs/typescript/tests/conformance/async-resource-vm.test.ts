@@ -2,14 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   AsyncResourceRetention,
   AsyncResourceStatus,
+  asyncResourceValueOr,
   AsyncResourceVM,
+  ConstructionStatus,
+  ConstructionStatusChangedMessage,
   MessageHub,
   NullDispatcher,
   PropertyChangedMessage,
-  ConstructionStatus,
-  ConstructionStatusChangedMessage,
-  type IMessage,
   type AsyncResourceState,
+  type IMessage,
 } from "../../src/index.js";
 
 interface Deferred<T> {
@@ -1825,4 +1826,23 @@ describe("AsyncResourceVM conformance", () => {
       expect(cleaned).toEqual([]);
     });
   });
+  describe("ARES-020", () => {
+    it("value-or follows the state shape, including a carried undefined", () => {
+      const failure = new Error("offline");
+      const cases: [AsyncResourceState<string | undefined>, string | undefined][] = [
+        [{ status: AsyncResourceStatus.Idle }, "fallback"],
+        [{ status: AsyncResourceStatus.Loading }, "fallback"],
+        [{ status: AsyncResourceStatus.Loading, value: "kept" }, "kept"],
+        [{ status: AsyncResourceStatus.Ready, value: "ready" }, "ready"],
+        [{ status: AsyncResourceStatus.Ready, value: undefined }, undefined],
+        [{ status: AsyncResourceStatus.Error, error: failure }, "fallback"],
+        [{ status: AsyncResourceStatus.Error, error: failure, value: "kept" }, "kept"],
+        [{ status: AsyncResourceStatus.Error, error: failure, value: undefined }, undefined],
+      ];
+      for (const [state, expected] of cases) {
+        expect(asyncResourceValueOr(state, "fallback")).toBe(expected);
+      }
+    });
+  });
+
 });

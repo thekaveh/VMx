@@ -13,10 +13,12 @@ from vmx import (
     AsyncRelayCommand,
     AsyncResourceError,
     AsyncResourceErrorWithValue,
+    AsyncResourceIdle,
     AsyncResourceLoading,
     AsyncResourceLoadingWithValue,
     AsyncResourceReady,
     AsyncResourceRetention,
+    AsyncResourceState,
     AsyncResourceStatus,
     AsyncResourceVM,
     ConstructionStatus,
@@ -2064,3 +2066,20 @@ def test_ares_019_failed_construction_does_not_clean_the_seed(
         _seeded_vm(loader, 1, cleanup=cleaned.append)
 
     assert cleaned == []
+
+
+@pytest.mark.conformance("ARES-020")
+def test_ares_020_value_or_follows_the_state_shape() -> None:
+    failure = RuntimeError("offline")
+    states: list[tuple[AsyncResourceState[str | None], str | None]] = [
+        (AsyncResourceIdle(), "fallback"),
+        (AsyncResourceLoading(), "fallback"),
+        (AsyncResourceLoadingWithValue("kept"), "kept"),
+        (AsyncResourceReady("ready"), "ready"),
+        (AsyncResourceReady(None), None),
+        (AsyncResourceError(failure), "fallback"),
+        (AsyncResourceErrorWithValue("kept", failure), "kept"),
+        (AsyncResourceErrorWithValue(None, failure), None),
+    ]
+    for state, expected in states:
+        assert state.value_or("fallback") == expected, state

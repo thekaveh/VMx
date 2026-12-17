@@ -194,6 +194,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - `ExpandableState::set_expanded(expanded)` sets the expansion from a `bool`: `true` behaves as `expand()` and `false` as `collapse()`. A call with the current value changes nothing, and a call after `dispose()` does nothing. The `EXP-010` conformance test covers it (spec/05 §8, ADR-0339).
 
+- `ARES-020` conformance test for the value-or accessor (ADR-0362, #378). No source change.
+
 ### Changed
 
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).

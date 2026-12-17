@@ -160,6 +160,25 @@ if (profile.state.status === AsyncResourceStatus.Ready) {
 profile.dispose();
 ```
 
+To read the value with a fallback, call the value accessor. It returns the value when the state
+carries one (`Ready`, or a retained value in `Loading` or `Error`) and the fallback otherwise.
+Presence follows the state's shape, so a carried `null`, `None` or `undefined` is returned, not
+replaced (ADR-0362, `ARES-020`).
+
+| Flavor     | Value or fallback                            |
+| ---------- | -------------------------------------------- |
+| C#         | `state.ValueOr(fallback)`                    |
+| Python     | `state.value_or(fallback)`                   |
+| TypeScript | `asyncResourceValueOr(state, fallback)`      |
+| Swift      | `state.value ?? fallback`                    |
+| Rust       | `state.value().cloned().unwrap_or(fallback)` |
+
+The accessor is a pure function of one snapshot. Bind the `state` property and call the accessor
+where you render. A getter that only wraps it is never announced by its own name, because the
+resource announces changes on `state` only (spec 23 §2). VMx has no map, match or combine helper
+for states: branch on the status with the language's `switch` or `match` when each state renders
+differently.
+
 Use `PagedComposition` or `TokenPagedComposition` when the domain is a page or
 cursor sequence; a failed token-page fetch is reported differently (see
 [Token-Paged Fetch Failures](builders-collections-tree-utilities.md#6711-token-paged-fetch-failures)).

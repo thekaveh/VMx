@@ -269,6 +269,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - `@thekaveh/vmx/fixtures/*` exports the four spec fixtures, for example the command truth table that `adaptCommandTruthTableFixture` adapts (#1885).
 
+- `asyncResourceValueOr(state, fallback)` returns the carried value or the fallback (spec/23 §2, ADR-0362, `ARES-020`, #378).
+
 ### Changed
 
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).

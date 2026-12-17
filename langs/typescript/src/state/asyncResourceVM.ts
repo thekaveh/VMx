@@ -30,6 +30,18 @@ export type AsyncResourceState<T> =
   | Readonly<{ status: AsyncResourceStatus.Ready; value: T }>
   | Readonly<{ status: AsyncResourceStatus.Error; error: unknown; value?: T }>;
 
+/**
+ * Returns the value that `state` carries (`Ready`, or a retained value in
+ * `Loading` or `Error`), or `fallback` when it carries none. Presence follows
+ * the state's shape: a carried `undefined` or `null` is returned (spec 23 §2).
+ */
+export function asyncResourceValueOr<T, D = T>(
+  state: AsyncResourceState<T>,
+  fallback: D,
+): T | D {
+  return "value" in state ? state.value : fallback;
+}
+
 type StableAsyncResourceState<T> = Exclude<
   AsyncResourceState<T>,
   Readonly<{ status: AsyncResourceStatus.Loading; value?: T }>

@@ -244,6 +244,8 @@ Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources,
 
 - Python view-models support the `with` statement. `ComponentVM`, `ComponentVMOf`, `CompositeVM`, `GroupVM`, the aggregates, `HierarchicalVM`, `AsyncResourceVM`, the forwarding VMs, `NotificationVM`, `ConfirmationVM` and `FormVM` gain `__enter__` and `__exit__`. Entering returns the view-model and does not construct it. Leaving the block on any path, including an exception or `asyncio.CancelledError`, calls `dispose()`, and the exception is not suppressed (ADR-0346).
 
+- `value_or(fallback)` on each async resource state class returns the carried value or the fallback (spec/23 §2, ADR-0362, `ARES-020`, #378).
+
 ### Changed
 
 - `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
