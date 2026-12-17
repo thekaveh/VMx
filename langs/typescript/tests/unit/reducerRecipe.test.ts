@@ -1,6 +1,6 @@
 /**
- * Executable form of the reducer recipe in
- * docs/content/primitives/state-reactive-helpers.md (#406). No conformance ID.
+ * Executable form of the reducer and replay recipes in
+ * docs/content/primitives/state-reactive-helpers.md (#406, #409). No conformance ID.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -166,5 +166,41 @@ describe("reducer recipe", () => {
     const [second, late] = pending[1]!;
     late({ type: "saved", request: second.request, text: second.text });
     expect(note.model.saving).toBe(1);
+  });
+
+  it("replays a recorded session to the same state", () => {
+    const pending: [NoteEffect, (a: NoteAction) => void][] = [];
+    // docs-snippet:start replay-record
+    // Record every action the reducer accepts, effect results included.
+    const recorded: NoteAction[] = [];
+    const recording = (state: NoteState, action: NoteAction): [NoteState, readonly NoteEffect[]] => {
+      const result = reduceNote(state, action);
+      recorded.push(action); // not reached when the reducer throws
+      return result;
+    };
+    // docs-snippet:end replay-record
+    const note = new ReducerVM({
+      name: "note",
+      initial: initialNote,
+      reduce: recording,
+      run: (effect, dispatch) => void pending.push([effect, dispatch]),
+      hub: new MessageHub(),
+      dispatcher: NullDispatcher.INSTANCE,
+    });
+    note.dispatch({ type: "edit", text: "draft" });
+    note.dispatch({ type: "save" });
+    (pending[0]!)[1]({ type: "saveFailed", request: 0, error: "offline" });
+    note.dispatch({ type: "save" });
+    (pending[1]!)[1]({ type: "saved", request: 1, text: "draft" });
+    // docs-snippet:start replay
+    // Replay folds the pure reducer over the recording. No effect runs, and the
+    // recorded results are actions, so no request is sent again.
+    const replay = (count: number): NoteState =>
+      recorded.slice(0, count).reduce((state, action) => reduceNote(state, action)[0], initialNote);
+    // docs-snippet:end replay
+    expect(recorded).toHaveLength(5);
+    expect(replay(recorded.length)).toEqual(note.model);
+    expect(replay(3)).toMatchObject({ saving: null, error: "offline" });
+    expect(pending).toHaveLength(2);
   });
 });
