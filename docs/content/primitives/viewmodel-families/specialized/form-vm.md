@@ -844,6 +844,63 @@ form = FormVM(
 )
 ```
 
+### 6.2.9.2.8.4. Validators From A Standard Schema
+
+VMx ships no schema adapter
+([ADR-0366](../../../../../spec/ADRs/0366-schema-validator-is-a-recipe.md)).
+A schema library that implements Standard Schema v1 becomes a model
+validator in about 25 lines, with no dependency: the recipe declares the
+part of the interface it reads. An issue path becomes a dotted key such as
+`address.city` or `tags.1`; an issue without a path has the key `""`; the
+first issue for a key wins. FormVM validators are synchronous, so the
+validator throws for a schema that returns a `Promise`, and the form is
+not built. Labels, units and other field metadata stay in the application.
+
+<!-- checked-snippet: langs/typescript/tests/unit/forms/standardSchemaRecipe.test.ts#standard-schema -->
+
+```typescript
+// The part of the Standard Schema v1 interface that the adapter reads.
+interface StandardIssue {
+  readonly message: string;
+  readonly path?: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }> | undefined;
+}
+type StandardResult =
+  | { readonly value: unknown; readonly issues?: undefined }
+  | { readonly issues: ReadonlyArray<StandardIssue> };
+interface StandardSchemaV1 {
+  readonly "~standard": {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (value: unknown) => StandardResult | Promise<StandardResult>;
+  };
+}
+
+/**
+ * A model validator from a schema. A key is the issue path joined with
+ * dots ("address.city", "tags.1"); an issue without a path has the key "".
+ * The first issue for a key wins.
+ */
+function schemaValidator<TM>(schema: StandardSchemaV1): ModelValidator<TM> {
+  return (model) => {
+    const result = schema["~standard"].validate(model);
+    if (result instanceof Promise) {
+      throw new Error("FormVM validators are synchronous; this schema is asynchronous");
+    }
+    const errors = new Map<string, string>();
+    for (const issue of result.issues ?? []) {
+      const key = (issue.path ?? [])
+        .map((segment) => String(typeof segment === "object" ? segment.key : segment))
+        .join(".");
+      if (!errors.has(key)) errors.set(key, issue.message);
+    }
+    return Object.fromEntries(errors);
+  };
+}
+```
+
+Pass it as the model validator:
+`new FormVM<Contact>({ initial, persister, modelValidator: schemaValidator(contactSchema) })`.
+
 ## 6.2.9.2.9. Common Pitfalls
 
 - Treating `FormVM` as a drop-in `ComponentVM` subclass. It is a distinct
