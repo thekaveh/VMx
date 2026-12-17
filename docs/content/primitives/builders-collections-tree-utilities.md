@@ -52,6 +52,49 @@ one. In C#, where a null reference compiles, the constructor also calls
 pattern. VMx has no builder base class and no factory setter on the library
 builders (ADR-0326).
 
+### 6.7.2.1. Reusable Builder Recipes
+
+Builders have no `validate()` or `tryBuild()` (ADR-0359). `build()` reports the first missing
+required field, in the order of chapter 10 §3. Catch `BuilderValidationError` (C#
+`BuilderValidationException`), or match `Err(VmxError::BuilderValidation(..))` in Rust.
+
+To share configuration, write a function that takes a builder and returns a builder.
+Builders are immutable, so every call starts from its own builder, two builds never share a
+view-model, and a setter called after the recipe replaces the recipe's value.
+
+TypeScript:
+
+<!-- checked-snippet: langs/typescript/tests/unit/builderRecipe.test.ts#builder-recipe -->
+
+```typescript
+const panel = (builder: ComponentVMBuilder): ComponentVMBuilder =>
+  builder.services(hub, dispatcher).hint("panel");
+
+const first = panel(ComponentVM.builder().name("first")).build();
+const second = panel(ComponentVM.builder().name("second")).hint("local").build();
+```
+
+Python:
+
+<!-- checked-snippet: langs/python/tests/unit/components/test_builder_recipe.py#builder-recipe -->
+
+```python
+def panel(builder: ComponentVMBuilder) -> ComponentVMBuilder:
+    return builder.services(hub, dispatcher).hint("panel")
+
+first = panel(ComponentVM.builder().name("first")).build()
+second = panel(ComponentVM.builder().name("second")).hint("local").build()
+```
+
+In C#, write `static ComponentVMBuilder Panel(ComponentVMBuilder builder) => builder.Services(hub, dispatcher).Hint("panel");`.
+In Swift, write `func panel(_ builder: ComponentVMBuilder) -> ComponentVMBuilder`.
+In Rust, write a function that takes the builder by value and returns the builder that its
+`services` call returns, because Rust builders are consumed by `build(self)`.
+
+A recipe should set only optional fields and services. Leave `name` and the model to the
+call site, so each view-model keeps its own identity. Recipes apply to the library builders.
+A view-model subclass uses its own constructor, not a builder (ADR-0326).
+
 ## 6.7.3. Lifecycle And Messaging
 
 The main operational rules:
