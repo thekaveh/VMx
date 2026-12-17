@@ -279,6 +279,44 @@ Disposing `removeSelected` does not dispose `removeTag`. The C# and Python
 wrappers also pass the parameter they receive to each inner command
 (ADR-0009).
 
+### 6.3.6.1. Passing Results Between Async Steps
+
+Commands return no value. To use one step's result in the next, await the steps inside one async task (ADR-0353).
+
+<!-- checked-snippet: langs/typescript/tests/unit/asyncResultsRecipe.test.ts#results-in-a-command -->
+
+```typescript
+function saveAndSummarize(api: NotesApi, draft: () => Draft, show: (summary: string) => void) {
+  return AsyncRelayCommand.builder()
+    .task(async (signal) => {
+      const saved = await api.save(draft(), signal);
+      const note = await api.read(saved.id, signal);
+      show(toSummary(note));
+    })
+    .build();
+}
+```
+
+A loader composes the same way:
+
+<!-- checked-snippet: langs/typescript/tests/unit/asyncResultsRecipe.test.ts#results-in-a-loader -->
+
+```typescript
+function summaryResource(api: NotesApi, id: string, hub: IMessageHub, dispatcher: IDispatcher) {
+  return new AsyncResourceVM<string>({
+    name: "summary",
+    hub,
+    dispatcher,
+    loader: async (signal) => toSummary(await api.read(id, signal)),
+  });
+}
+```
+
+- A failure rejects the awaited `executeAsync` once. A fire-and-forget `execute` reports it once on `errors`.
+- A loader failure becomes `Error` state once (spec 23 §7).
+- C#, Python and Swift use `await` the same way.
+- Rust composes `AsyncValue` with `map` and `and_then`.
+
 ## 6.3.7. Common Pitfalls
 
 - Depending on mutable state in `CanExecute` without a trigger that raises
