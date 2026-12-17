@@ -69,6 +69,7 @@ on:
       - "langs/typescript/tests/unit/builderInference.test.ts"
       - "langs/typescript/tests/unit/asyncResourceRecipes.test.ts"
       - "langs/typescript/tests/unit/asyncResultsRecipe.test.ts"
+      - "langs/typescript/tests/unit/commandAdmissionRecipes.test.ts"
       - "langs/typescript/tests/unit/builderRecipe.test.ts"
       - "langs/typescript/tests/unit/derivedPropertyRecipe.test.ts"
       - "langs/typescript/tests/unit/coalescingHostRefreshRecipe.test.ts"

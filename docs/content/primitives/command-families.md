@@ -352,6 +352,78 @@ function summaryResource(api: NotesApi, id: string, hub: IMessageHub, dispatcher
 - C#, Python and Swift use `await` the same way.
 - Rust composes `AsyncValue` with `map` and `and_then`.
 
+### 6.3.6.2. Overlapping Runs
+
+An `AsyncRelayCommand` admits one run at a time. A start while a run is in flight is a
+no-op and sends no notification (spec 04 §10.2). Commands have no other admission policy
+(ADR-0360). Choose by what the run is for.
+
+**An external effect** (save, approve, send): keep the command as it is. A dropped start
+cannot repeat an effect, and a cancellation cannot undo an effect that the running call
+already committed.
+
+**A result to show** (search results, a preview): use an `AsyncResourceVM` (docs §6.5.3).
+Each admitted start cancels the previous loader, and only the newest result is published
+(spec 23 §6). To restart on demand, call `refresh()` (spec 23 §4):
+
+<!-- checked-snippet: langs/typescript/tests/unit/commandAdmissionRecipes.test.ts#restart-latest -->
+
+```typescript
+const results = new AsyncResourceVM<string>({
+  name: "results",
+  hub,
+  dispatcher,
+  // The loader reads its input when it starts.
+  loader: (signal) => api.search(query, signal),
+});
+// Each run cancels the previous one; only the newest result is published.
+const searchNow = RelayCommand.builder()
+  .task(() => {
+    void results.refresh();
+  })
+  .build();
+```
+
+The loader reads its input when it starts, so each restart uses the newest input. Nothing
+waits in a queue, so no input is held between runs.
+
+**One more run after the current one** (save the newest draft once the current save ends):
+keep one command and a flag. The completion notification starts one more run when a request
+came in during a run:
+
+<!-- checked-snippet: langs/typescript/tests/unit/commandAdmissionRecipes.test.ts#coalesce-latest -->
+
+```typescript
+let again = false;
+const save = AsyncRelayCommand.builder()
+  .task(async (signal) => {
+    again = false; // clear before reading, so a later request runs again
+    await api.persist(draft, signal);
+  })
+  .build();
+// The completion notification starts one more run if a request came in.
+const rerun = save.canExecuteChanged.subscribe(() => {
+  if (again) save.execute();
+});
+const requestSave = (): void => {
+  again = true;
+  save.execute(); // a no-op while a run is in flight
+};
+const cancelSave = (): void => {
+  again = false;
+  save.cancel();
+};
+```
+
+The run clears the flag before it reads the draft, so a request at any time during a run
+causes exactly one more run, which reads the newest draft. `cancelSave` drops a waiting
+request. The owner unsubscribes `rerun` when it disposes `save`. In C#, Swift and Rust the
+completion notification runs on the thread where the task ends, so keep the flag in an atomic
+or lock-protected Boolean.
+
+VMx has no first-in-first-out queue and no bounded parallel runs. For independent items, give
+each item its own command, for example in a per-item view-model.
+
 ## 6.3.7. Common Pitfalls
 
 - Depending on mutable state in `CanExecute` without a trigger that raises
