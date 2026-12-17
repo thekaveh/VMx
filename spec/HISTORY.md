@@ -1228,3 +1228,5 @@ v3.30.0 also records that VMx ships no optimistic-mutation adapter and that a re
 v3.30.0 also records that VMx ships no query-cache adapter and that a TanStack Query cache behind an AsyncResourceVM loader is a checked recipe (ADR-0370, #386). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no request-sharing helper; loaders share an in-flight request with per-caller cancellation, as a checked TypeScript recipe shows (ADR-0371, #387). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no retry or timeout wrapper; a loader that is safe to repeat retries with DelayedTask on the injected scheduler, as a checked TypeScript recipe shows (ADR-0372, #388). No conformance ID is added.
