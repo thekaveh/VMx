@@ -1232,3 +1232,5 @@ v3.30.0 also records that VMx ships no request-sharing helper; loaders share an 
 v3.30.0 also records that VMx ships no retry or timeout wrapper; a loader that is safe to repeat retries with DelayedTask on the injected scheduler, as a checked TypeScript recipe shows (ADR-0372, #388). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no streaming resource type; streamed results bind to a component view-model, where Stop keeps the partial result, as a checked TypeScript recipe shows (ADR-0373, #389). No conformance ID is added.
+
+v3.30.0 also records that `TokenPagedComposition` gets no keyed reconciliation; a fetch function that sees repeated records skips loaded keys, as a checked TypeScript recipe shows (ADR-0374, #390). No conformance ID is added.
