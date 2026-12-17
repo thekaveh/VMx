@@ -601,7 +601,10 @@ new admissions, cancel resource work, and drain it while that loop can still
 run before closing the loop. Once a loop is closed, VMx cannot finish pending
 tasks, deliver callbacks discarded by closure, or force coroutine `finally`
 blocks. The shared daemon loop used by the no-loop command fallback is VMx
-infrastructure; applications do not close it.
+infrastructure. VMx starts it, as the daemon thread `vmx-asyncio-runner`, on the
+first fire-and-forget call made with no running loop. It lives for the rest of
+the process: neither VMx nor the application stops or closes it, and work still
+pending on it when the interpreter exits is dropped.
 
 The tracked
 [`langs/python/tests/unit/state/test_async_resource_threading.py`](../../../langs/python/tests/unit/state/test_async_resource_threading.py)
@@ -666,6 +669,37 @@ assert cancelled.wait(3)
 report.dispose()
 hub.dispose()
 ```
+
+### 6.6.9.2. Hosts That Forbid Worker Threads
+
+Some hosts, such as Blender, do not support Python threads and run add-on code
+with no running event loop. In such a host, `AsyncRelayCommand.execute()`,
+`ConfirmationDecoratorCommand.execute()`, and `FormVM.approve_command.execute()`
+would start the shared `vmx-asyncio-runner` thread. Call the awaitable forms
+instead (`execute_async()`, `approve_async()`, and `AsyncResourceVM.load()` or
+`reload()`) on an event loop that the host creates, steps from its own timer,
+and closes:
+
+<!-- checked-snippet: langs/python/tests/unit/services/test_host_loop_ownership.py#host-stepped-loop -->
+
+```python
+loop = asyncio.new_event_loop()  # created, stepped and closed by the host
+
+def step_vmx_loop() -> None:
+    """Run the callbacks that are ready, then return to the host."""
+    loop.call_soon(loop.stop)
+    loop.run_forever()
+
+task = loop.create_task(save_command.execute_async())
+# The host calls step_vmx_loop() from its own timer, on its own thread.
+```
+
+The awaited work runs on the host thread, and no thread starts. A failure
+raises from the awaited task: read `task.exception()` once `task.done()` is
+true. Before the host closes the loop, it cancels the tasks it created and
+keeps stepping until `asyncio.all_tasks(loop)` is empty.
+[`test_host_loop_ownership.py`](../../../langs/python/tests/unit/services/test_host_loop_ownership.py)
+runs these steps.
 
 ## 6.6.10. Common Pitfalls
 
