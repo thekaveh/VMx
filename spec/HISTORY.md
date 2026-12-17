@@ -1240,3 +1240,5 @@ v3.30.0 also records that VMx ships no windowed-activation package; a host passe
 v3.30.0 also records that VMx ships no activation lease API; a host adapter counts the views of a view-model to construct and destruct it, as a checked TypeScript recipe shows (ADR-0376, #392). No conformance ID is added.
 
 v3.30.0 also records that the Swift flavor ships no Observation bridge product; apps that use Observation bind with the `ObservableObject` adapter recipe (ADR-0377, #393). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no Svelte adapter package; the checked recipe stays the supported binding (ADR-0378, #395). No conformance ID is added.
