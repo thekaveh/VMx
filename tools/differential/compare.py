@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from differential.normalize import cite_for, normalize
+from .normalize import cite_for, normalize
 
 
 def _mismatch(

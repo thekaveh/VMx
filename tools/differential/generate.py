@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from differential.oracle import collection_apply
-from differential.rng import SplitMix64
+from .oracle import collection_apply
+from .rng import SplitMix64
 
 ITEMS = ("a", "b", "c", "d")
 LIFECYCLE_OPS = ("construct", "destruct", "reconstruct")

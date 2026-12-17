@@ -37,7 +37,7 @@ class _Hook:
     """One-shot slot: the first hook call of a step takes the pending action."""
 
     def __init__(self) -> None:
-        self.pending: tuple[str, str | None] | None = None
+        self.pending: tuple[str, str] | None = None
         self.inner_raw: str | None = None
         self.vm: Any = None
 
@@ -78,7 +78,7 @@ def _lifecycle_trace(trace: dict[str, Any]) -> dict[str, Any]:
     for step in trace["steps"]:
         seen.clear()
         if "hook" in step:
-            hook.pending = ("throw", None)
+            hook.pending = ("throw", "")
         elif "inner" in step:
             hook.pending = ("inner", step["inner"])
         else:
@@ -121,7 +121,7 @@ def _collection_trace(trace: dict[str, Any]) -> dict[str, Any]:
             )
 
     subscription = coll.on_collection_changed.subscribe(on_message)
-    ops: dict[str, Callable[[dict[str, Any]], None]] = {
+    ops: dict[str, Callable[[dict[str, Any]], object]] = {
         "add": lambda s: coll.append(s["item"]),
         "remove": lambda s: coll.remove(s["item"]),
         "remove_at": lambda s: coll.remove_at(s["index"]),
