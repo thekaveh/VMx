@@ -2,7 +2,7 @@
   "name": "vmx-integration-recipes",
   "private": true,
   "version": "0.0.0",
-  "description": "Executes the Vue, Solid and Svelte integration recipes from docs/content/integration against pinned host versions.",
+  "description": "Executes the Vue, Solid and Svelte integration recipes from docs/content/integration, and the TanStack Query loader recipe, against pinned host versions.",
   "type": "module",
   "scripts": {
     "test": "vitest run",
@@ -10,6 +10,7 @@
     "check:deps": "npm ls --all --omit=optional"
   },
   "dependencies": {
+    "@tanstack/query-core": "5.108.0",
     "@thekaveh/vmx": "file:../../../langs/typescript",
     "rxjs": "^7.8.1",
     "solid-js": "1.9.19",
