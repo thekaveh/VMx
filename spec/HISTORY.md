@@ -1198,3 +1198,5 @@ v3.30.0 also makes a `DecoratorCommand` keep its inner command's failure when th
 v3.30.0 also makes C# command wrappers attach to their inner commands only while observed, so an undisposed wrapper is collectable (ADR-0355, #371).
 
 v3.30.0 also records that VMx adds no decorator gate helper; a relay command with triggers gates a borrowed command on an input outside the reactive graph (ADR-0356, #372).
+
+v3.30.0 also records that VMx adds no typed tuple or record helper for DerivedProperty; more than five typed sources use the combine-latest recipe (ADR-0357, #373).
