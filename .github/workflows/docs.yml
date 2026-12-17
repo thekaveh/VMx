@@ -76,6 +76,7 @@ on:
       - "langs/typescript/tests/unit/forms/fieldStateRecipe.test.ts"
       - "langs/typescript/tests/unit/forms/validationRuleRecipes.test.ts"
       - "langs/typescript/tests/unit/forms/standardSchemaRecipe.test.ts"
+      - "langs/typescript/tests/unit/forms/draftAutosaveRecipe.test.ts"
       - "langs/typescript/tests/unit/builderRecipe.test.ts"
       - "langs/typescript/tests/unit/derivedPropertyRecipe.test.ts"
       - "langs/typescript/tests/unit/coalescingHostRefreshRecipe.test.ts"
