@@ -108,7 +108,111 @@ ADR-0085 records the design. `COL-032..039` prove the capability split, both
 directions, no-op and invalid bounds, invariant preservation, batch behavior,
 and auto-construction interaction in all five flavors.
 
-## 6.9.9. Related Primitives
+ADR-0375 records that VMx ships no windowed-activation package (§6.9.9).
+
+## 6.9.9. Windowed Activation For Large Lists
+
+VMx has no virtualization in core (ADR-0005) and ships no windowed-activation
+package ([ADR-0375](../../../spec/ADRs/0375-no-windowed-activation-package.md)).
+The host already knows what is visible: its list virtualizer gives a range, and
+a game's culling gives a set of entities. Keep a constructed view-model only for
+those keys:
+
+<!-- checked-snippet: langs/typescript/tests/unit/windowedActivationRecipe.test.ts#windowed-activation -->
+
+```typescript
+/**
+ * Keeps one constructed view-model per active key. The host passes the keys
+ * it shows: the visible range plus overscan, or the culled set of a map, plus
+ * any pinned key such as the selection. A released view-model is destructed
+ * and kept for reuse; it is disposed only when the spare pool is full.
+ */
+class WindowedActivation<K, M> {
+  readonly #active = new Map<K, ComponentVMOf<M>>();
+  readonly #spare: ComponentVMOf<M>[] = [];
+  readonly #create: (model: M) => ComponentVMOf<M>;
+  readonly #modelOf: (key: K) => M;
+  readonly #maxSpare: number;
+
+  constructor(options: {
+    readonly create: (model: M) => ComponentVMOf<M>;
+    readonly modelOf: (key: K) => M;
+    readonly maxSpare: number;
+  }) {
+    this.#create = options.create;
+    this.#modelOf = options.modelOf;
+    this.#maxSpare = options.maxSpare;
+  }
+
+  /** The view-model of an active key, if it has one. */
+  get(key: K): ComponentVMOf<M> | undefined {
+    return this.#active.get(key);
+  }
+
+  get activeCount(): number {
+    return this.#active.size;
+  }
+
+  /** Makes exactly `keys` active. A key that stays active keeps its view-model. */
+  show(keys: Iterable<K>): void {
+    const next = new Set(keys);
+    for (const [key, vm] of [...this.#active]) {
+      if (next.has(key)) continue;
+      this.#active.delete(key);
+      vm.destruct();
+      if (this.#spare.length < this.#maxSpare) this.#spare.push(vm);
+      else vm.dispose();
+    }
+    for (const key of next) {
+      if (this.#active.has(key)) continue;
+      const model = this.#modelOf(key);
+      const reused = this.#spare.pop();
+      const vm = reused ?? this.#create(model);
+      try {
+        if (reused !== undefined) vm.model = model;
+        vm.construct();
+      } catch (error) {
+        vm.dispose();
+        throw error;
+      }
+      this.#active.set(key, vm);
+    }
+  }
+
+  dispose(): void {
+    for (const vm of this.#active.values()) vm.dispose();
+    for (const vm of this.#spare) vm.dispose();
+    this.#active.clear();
+    this.#spare.length = 0;
+  }
+}
+```
+
+<!-- checked-snippet: langs/typescript/tests/unit/windowedActivationRecipe.test.ts#windowed-activation-use -->
+
+```typescript
+const rowsInView = new WindowedActivation<number, Row>({
+  // A list of 1,000 rows: only the rows in view have a view-model.
+  create: (row) => new ComponentVMOf({ name: `row-${row.id}`, model: row, hub, dispatcher: NullDispatcher.INSTANCE }),
+  modelOf: (id) => rows[id]!,
+  maxSpare: 4,
+});
+```
+
+- **Active keys come from the host.** Pass the visible keys plus overscan. Add
+  pinned keys, such as the selection, so they stay active off screen.
+- **Stable keys.** A key that stays active keeps its view-model. When the host
+  reuses a slot for a new item, put a generation in the key (slot plus creation
+  tick), or the new item receives the old view-model.
+- **Reuse instead of churn.** A released view-model is destructed and kept in a
+  small spare pool; the next new key sets its `model` and constructs it.
+  Destruct is reversible; only a full pool disposes.
+- **One owner per set.** Each view (list, minimap, side panel) keeps its own
+  `WindowedActivation`. A view-model is never shared between two sets.
+
+This recipe runs as `langs/typescript/tests/unit/windowedActivationRecipe.test.ts`.
+
+## 6.9.10. Related Primitives
 
 - [Composite Family](viewmodel-families/composite-family.md)
 - [Group Family](viewmodel-families/group-family.md)
