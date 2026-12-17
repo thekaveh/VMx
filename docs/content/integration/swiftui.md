@@ -198,3 +198,14 @@ primitive. This adapter forwards the VM-local `propertyChanged` stream into
 `objectWillChange`. The Avalonia ([avalonia.md](avalonia.md)) and Textual
 ([textual.md](textual.md)) recipes also forward VM-local notifications. React
 uses the packaged `@thekaveh/vmx-react` adapter ([react.md](react.md)).
+
+## 9.12.7. Apps That Use Observation
+
+Apple's Observation framework (`@Observable`) starts at iOS 17, macOS 14,
+tvOS 17 and watchOS 10, above the VMx floors of iOS 16, macOS 13, tvOS 16 and
+watchOS 9. VMx ships no Observation bridge. An app whose own models use
+`@Observable` binds a VMx view model with the adapter on this page: hold it in
+`@StateObject` (owned) or `@ObservedObject` (borrowed). SwiftUI accepts both
+kinds of model in one view tree.
+[ADR-0377](../../../spec/ADRs/0377-no-swift-observation-bridge-product.md)
+records why and which evidence would change it.

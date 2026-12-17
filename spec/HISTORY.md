@@ -1238,3 +1238,5 @@ v3.30.0 also records that `TokenPagedComposition` gets no keyed reconciliation; 
 v3.30.0 also records that VMx ships no windowed-activation package; a host passes its active keys to an application helper that constructs, reuses and disposes view-models, as a checked TypeScript recipe shows (ADR-0375, #391). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no activation lease API; a host adapter counts the views of a view-model to construct and destruct it, as a checked TypeScript recipe shows (ADR-0376, #392). No conformance ID is added.
+
+v3.30.0 also records that the Swift flavor ships no Observation bridge product; apps that use Observation bind with the `ObservableObject` adapter recipe (ADR-0377, #393). No conformance ID is added.
