@@ -1254,3 +1254,5 @@ v3.30.0 also records that the C# flavor ships no source generator for now; the r
 v3.30.0 also records that the Swift flavor ships no macros for now; the registered-state property wrappers come first (ADR-0383, #400). No conformance ID is added.
 
 v3.30.0 also records that the Rust flavor ships no executor bridge; the `Dispatcher` and `Scheduler` traits are the seams, and the per-run worker threads are a documented limit (ADR-0384, #401). No conformance ID is added.
+
+v3.30.0 also records Python host-loop ownership: `RxDispatcher.asyncio(loop)` is the borrowed-loop API, the shared fallback loop lives for the process, and thread-free hosts await the async entry points on a loop they own (ADR-0385, #402). No conformance ID is added.
