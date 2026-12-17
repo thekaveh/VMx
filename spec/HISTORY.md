@@ -1202,3 +1202,5 @@ v3.30.0 also records that VMx adds no decorator gate helper; a relay command wit
 v3.30.0 also records that VMx adds no typed tuple or record helper for DerivedProperty; more than five typed sources use the combine-latest recipe (ADR-0357, #373).
 
 v3.30.0 also makes a failing `DerivedProperty` transform or source keep the last value and stay subscribed, with the failure on the stream-fed route, and adds the comparer recipe; no factory takes a comparer (ADR-0358, #374, `DPROP-015`, `DPROP-016` and `DPROP-017`).
+
+v3.30.0 also records that VMx adds no builder diagnostics API and that a reusable builder recipe is a plain function (ADR-0359, #375).
