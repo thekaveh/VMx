@@ -1224,3 +1224,5 @@ v3.30.0 also records that VMx ships no draft persistence adapter and that draft 
 v3.30.0 also records that VMx ships no undo and redo history service; an editor keeps its own history, shown as a checked recipe. It amends ADR-0051 §2.6 (ADR-0368, #384). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no optimistic-mutation adapter and that a revision-checked rollback is a checked pattern (ADR-0369, #385). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no query-cache adapter and that a TanStack Query cache behind an AsyncResourceVM loader is a checked recipe (ADR-0370, #386). No conformance ID is added.
