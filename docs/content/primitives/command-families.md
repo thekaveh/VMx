@@ -211,6 +211,29 @@ decorators forward inner `CanExecuteChanged` notifications but do not expose a
 synthetic raise method. Retain the owning relay reference when decorating a
 command that needs imperative invalidation.
 
+To gate a command you did not build on an input outside the reactive graph, such as a
+host flag with a change stream, do not wrap it with `wrapWith`: the decorator raises only
+when its inner command raises. Build a relay command whose predicate reads the input and
+the inner command, whose task runs the inner command, and whose triggers merge the inner
+command's change stream with the input's stream (ADR-0356). Disposing the relay releases
+both subscriptions and leaves the inner command to its owner. A Boolean `DerivedProperty`
+works the same way through its change stream.
+
+```typescript
+const gated = RelayCommand.builder()
+  .predicate(() => host.isOnline && save.canExecute())
+  .task(() => save.execute())
+  .triggers(merge(save.canExecuteChanged, onlineChanged))
+  .build();
+```
+
+The trigger call differs by flavor. C# passes an `IObservable<Unit>` to `Triggers`, and it
+turns the inner event into a stream with `Observable.FromEventPattern`. Python passes
+`rx.merge(save.can_execute_changed, online_changed)` to `triggers`. Swift passes
+`save.canExecuteChanged.merge(with: onlineChanged).eraseToAnyPublisher()` to `triggers`.
+Rust calls `trigger` twice, once with `save.can_execute_changed()` and once with the host
+hub's stream.
+
 ### 6.3.5.1. Blocked Reason
 
 A relay or async command can say why it is blocked. The builder's
