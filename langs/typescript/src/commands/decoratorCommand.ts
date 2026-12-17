@@ -56,15 +56,22 @@ export class DecoratorCommand implements ICommand {
   execute(): void {
     if (!this.canExecute()) return;
     if (this.#pre) this.#pre();
+    let innerFailure: { readonly error: unknown } | null = null;
     try {
       // The pre-action may dispose the decorator: skip the inner command, but
       // keep the admitted pre/post pair balanced (spec §8.4, ADR-0134).
       if (!this.#isDisposed()) this.#inner.execute();
-    } finally {
-      // post runs whether or not the inner threw, so that a "busy" flag set
-      // in preExecute always gets cleared.
-      if (this.#post) this.#post();
+    } catch (error) {
+      innerFailure = { error };
     }
+    // post runs once on every exit path, so that a "busy" flag set in
+    // preExecute always gets cleared; the inner failure wins (spec §8.4).
+    try {
+      if (this.#post) this.#post();
+    } catch (postError) {
+      if (innerFailure === null) throw postError;
+    }
+    if (innerFailure !== null) throw innerFailure.error;
   }
 
   /**

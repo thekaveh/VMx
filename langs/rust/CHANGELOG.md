@@ -194,6 +194,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Changed
 
+- `DecoratorCommand` now propagates the inner command's failure when the post-action also fails (spec 04 §8.4, `CMDD-023`).
+
 - Container membership checks use an identity index (#2503).
 
 - (breaking) A property change allocates no name strings in Rust (ADR-0322, #2501). The sender name is shared: `sender_name` is `Arc<str>` (was `String`) on `PropertyChangedMessage`, `CollectionChangedMessage`, `ConstructionStatusChangedMessage`, `TreeStructureChangedMessage`, `FormRevertedMessage` and `Message::Custom`, so every message from one view model shares one `Arc`. `property_name` is `Cow<'static, str>` (was `String`) on `PropertyChangedMessage` and `CollectionChangedMessage`. `notify_property_changed` takes `impl Into<Cow<'static, str>>` (was `impl Into<String>`) on the view models and aggregates. The source breaks: `message.sender_name == "x"` no longer compiles (use `&*message.sender_name == "x"`); a `notify_property_changed` argument that is a non-`'static` `&str` no longer compiles (pass a `String`); and binding `sender_name` as a `String` no longer compiles (use `.to_string()`). Building a message with `"x".into()` or `"x".to_string()` still compiles, and `.name()` still returns `String`. A literal property name is borrowed, so it allocates nothing.

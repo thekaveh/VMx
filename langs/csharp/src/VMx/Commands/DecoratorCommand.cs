@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Windows.Input;
 using VMx.Internal;
 
@@ -69,18 +70,28 @@ public sealed class DecoratorCommand : ICommand, IReasonedCommand, IDisposable
     {
         if (!CanExecute(parameter)) return;
         _preExecute?.Invoke();
+        ExceptionDispatchInfo? innerFailure = null;
         try
         {
             // The pre-action may dispose the decorator: skip the inner command but
             // keep the admitted pre/post pair balanced (spec §8.4, ADR-0134).
             if (!IsDisposed) _inner.Execute(parameter);
         }
-        finally
+        catch (Exception ex)
         {
-            // postExecute runs whether or not the inner threw, so that a
-            // "busy" flag set in preExecute always gets cleared.
+            innerFailure = ExceptionDispatchInfo.Capture(ex);
+        }
+        // postExecute runs once on every exit path, so that a "busy" flag set in
+        // preExecute always gets cleared; the inner failure wins (spec §8.4).
+        try
+        {
             _postExecute?.Invoke();
         }
+        catch (Exception) when (innerFailure is not null)
+        {
+            // Discarded: the inner failure propagates instead.
+        }
+        innerFailure?.Throw();
     }
 
     /// <summary>

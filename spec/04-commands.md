@@ -270,14 +270,23 @@ Wraps a single inner command, layering pre/post actions and an extra can-execute
 gate.
 
 - `CanExecute` returns `inner.CanExecute() && (extraPredicate?.Invoke() ?? true)`.
+
 - `Execute`:
+
   1. If `CanExecute` returns `false`, returns immediately (no pre/post invoked).
   1. Invokes the optional pre-execution action.
   1. Invokes `inner.Execute()`.
   1. Invokes the optional post-execution action. Once the pre-execution action has
      run, this step runs exactly once on every exit path, including when
      `inner.Execute()` throws (§8.4).
+
+  For an asynchronous inner command, `inner.Execute()` returns once the operation
+  has started, so the post-execution action runs before the operation completes.
+  `DecoratorCommand` does not wait for an asynchronous inner command; bind the
+  inner command's `IsExecuting` (§10.2) for busy state (ADR-0354).
+
 - `CanExecuteChanged` fires when `inner.CanExecuteChanged` fires.
+
 - `BlockedReason()` returns null when the decorator is disposed (§8.4). Otherwise
   it returns the inner command's `BlockedReason()`, or null when the inner command
   gives none. The extra predicate adds no reason (ADR-0331). C# and Python pass
@@ -434,7 +443,10 @@ observed:
   pre-execution action has run, its post-execution action still runs exactly
   once on every exit path, including when disposal skips the inner command, so
   an admitted pre/post pair stays balanced (ADR-0062 §2.5). Exceptions from an
-  admitted pair propagate unchanged. Swift `Command.execute()` cannot throw, so
+  admitted pair propagate unchanged, except that when the inner command throws and
+  the post-execution action then throws, the inner command's exception propagates
+  and the post-execution action's exception is discarded, as chapter 02 §7
+  preserves the first failure (ADR-0354). Swift `Command.execute()` cannot throw, so
   in Swift the inner command adds no throwing exit path (ADR-0184).
 - A confirmation that resolves after disposal, whether `true`, `false`, or
   faulted, invokes no inner command and emits nothing on `errors`, which
@@ -678,30 +690,30 @@ Chapter 12 §6 holds the `CMD` IDs, §18 the `CMDD` IDs, and §30 the `DISP` IDs
 The table maps each ID to the rules of this chapter, and chapter 12 states the
 behavior of each ID.
 
-| IDs                                | Rules                                                                 |
-| ---------------------------------- | --------------------------------------------------------------------- |
-| `CMD-001`..`CMD-003`               | §1 command contract, §2 predicate semantics                           |
-| `CMD-004`                          | §4 triggers                                                           |
-| `CMD-005`                          | §5 `RelayCommand<T>`                                                  |
-| `CMD-006`                          | §3 task semantics                                                     |
-| `CMD-007`                          | §7 fixture (`fixtures/command-truthtable.json`)                       |
-| `CMD-008`..`CMD-011`               | §9 fluent composition                                                 |
-| `CMD-012`                          | §10 async command cancellation (ADR-0056)                             |
-| `CMD-013`                          | §5 relay command disposal (ADR-0068)                                  |
-| `CMD-014`..`CMD-019`               | §4.3 imperative re-evaluation (ADR-0086)                              |
-| `CMD-020`                          | §10.4 task faults (ADR-0195)                                          |
-| `CMD-021`                          | §4 failing `CanExecuteChanged` handlers (ADR-0191)                    |
-| `CMD-022`                          | §10.2 in-flight state until the body ends (ADR-0267)                  |
-| `CMD-023`                          | §10.2 a failing start observer does not cancel the run (ADR-0276)     |
-| `CMD-024`                          | §2 raising predicate (ADR-0293)                                       |
-| `CMD-025`                          | §5 and §10.2 disposal notification (ADR-0311)                         |
-| `CMD-026`                          | §9.5 `WithParameter` (ADR-0329)                                       |
-| `CMD-027`, `CMD-028`               | §5.1 blocked reason (ADR-0330)                                        |
-| `CMDD-001`..`CMDD-003`, `CMDD-020` | §8.1 `CompositeCommand` (ADR-0269)                                    |
-| `CMDD-004`..`CMDD-006`             | §8.2 `DecoratorCommand`                                               |
-| `CMDD-007`..`CMDD-009`             | §8.3 `ConfirmationDecoratorCommand`                                   |
-| `CMDD-010`, `CMDD-018`             | §8.3.1 async gating and the `errors` channel (ADR-0049, ADR-0195)     |
-| `CMDD-011`..`CMDD-013`, `CMDD-019` | §8.4 wrapper disposal (ADR-0134, ADR-0222)                            |
-| `CMDD-014`..`CMDD-017`             | §8.3.2 asynchronous inner commands (ADR-0145)                         |
-| `CMDD-021`, `CMDD-022`             | §8.1 to §8.3 blocked reason (ADR-0331)                                |
-| `DISP-002`                         | §5 and §10 repeated disposal of an in-flight async command (ADR-0084) |
+| IDs                                            | Rules                                                                 |
+| ---------------------------------------------- | --------------------------------------------------------------------- |
+| `CMD-001`..`CMD-003`                           | §1 command contract, §2 predicate semantics                           |
+| `CMD-004`                                      | §4 triggers                                                           |
+| `CMD-005`                                      | §5 `RelayCommand<T>`                                                  |
+| `CMD-006`                                      | §3 task semantics                                                     |
+| `CMD-007`                                      | §7 fixture (`fixtures/command-truthtable.json`)                       |
+| `CMD-008`..`CMD-011`                           | §9 fluent composition                                                 |
+| `CMD-012`                                      | §10 async command cancellation (ADR-0056)                             |
+| `CMD-013`                                      | §5 relay command disposal (ADR-0068)                                  |
+| `CMD-014`..`CMD-019`                           | §4.3 imperative re-evaluation (ADR-0086)                              |
+| `CMD-020`                                      | §10.4 task faults (ADR-0195)                                          |
+| `CMD-021`                                      | §4 failing `CanExecuteChanged` handlers (ADR-0191)                    |
+| `CMD-022`                                      | §10.2 in-flight state until the body ends (ADR-0267)                  |
+| `CMD-023`                                      | §10.2 a failing start observer does not cancel the run (ADR-0276)     |
+| `CMD-024`                                      | §2 raising predicate (ADR-0293)                                       |
+| `CMD-025`                                      | §5 and §10.2 disposal notification (ADR-0311)                         |
+| `CMD-026`                                      | §9.5 `WithParameter` (ADR-0329)                                       |
+| `CMD-027`, `CMD-028`                           | §5.1 blocked reason (ADR-0330)                                        |
+| `CMDD-001`..`CMDD-003`, `CMDD-020`             | §8.1 `CompositeCommand` (ADR-0269)                                    |
+| `CMDD-004`..`CMDD-006`                         | §8.2 `DecoratorCommand`                                               |
+| `CMDD-007`..`CMDD-009`                         | §8.3 `ConfirmationDecoratorCommand`                                   |
+| `CMDD-010`, `CMDD-018`                         | §8.3.1 async gating and the `errors` channel (ADR-0049, ADR-0195)     |
+| `CMDD-011`..`CMDD-013`, `CMDD-019`, `CMDD-023` | §8.4 wrapper disposal (ADR-0134, ADR-0222, ADR-0354)                  |
+| `CMDD-014`..`CMDD-017`                         | §8.3.2 asynchronous inner commands (ADR-0145)                         |
+| `CMDD-021`, `CMDD-022`                         | §8.1 to §8.3 blocked reason (ADR-0331)                                |
+| `DISP-002`                                     | §5 and §10 repeated disposal of an in-flight async command (ADR-0084) |

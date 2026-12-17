@@ -350,6 +350,41 @@ describe("CMDD-012", () => {
   );
 });
 
+describe("CMDD-023", () => {
+  it("the inner failure wins when the post-action also fails, and post runs once", () => {
+    const innerError = new Error("inner");
+    const postError = new Error("post");
+    const log: string[] = [];
+    const decorator = new DecoratorCommand(
+      RelayCommand.builder()
+        .task(() => {
+          throw innerError;
+        })
+        .build(),
+      {
+        postExecute: () => {
+          log.push("post");
+          throw postError;
+        },
+      },
+    );
+
+    expect(() => decorator.execute()).toThrow(innerError);
+    expect(log).toEqual(["post"]);
+  });
+
+  it("the post-action's failure propagates when the inner command succeeds", () => {
+    const postError = new Error("post");
+    const decorator = new DecoratorCommand(RelayCommand.builder().task(() => {}).build(), {
+      postExecute: () => {
+        throw postError;
+      },
+    });
+
+    expect(() => decorator.execute()).toThrow(postError);
+  });
+});
+
 describe("CMDD-013", () => {
   it("a composite runs no later child after an earlier child disposes it", () => {
     const log: string[] = [];
