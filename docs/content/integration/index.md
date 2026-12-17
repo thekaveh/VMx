@@ -32,6 +32,13 @@ Each recipe summarizes the same adapter problem:
 - [Svelte](svelte.md)
 - [SolidJS](solid.md)
 
+Angular has no recipe page. Angular code can subscribe to the RxJS observables
+that VMx exposes: `vm.hub.messages`, a VM's `propertyChanged`,
+`whenPropertyChanged` and `subscribeValue`. Release each subscription when the
+component is destroyed, for example with Angular's `takeUntilDestroyed`.
+[ADR-0380](../../../spec/ADRs/0380-no-angular-adapter-package-or-recipe.md)
+records why VMx ships no Angular package or recipe.
+
 ### 9.1.2.4. Swift
 
 - [SwiftUI](swiftui.md)
