@@ -11,15 +11,16 @@ namespace VMx.Commands;
 /// they add no new behaviour. See spec/04-commands.md §9 and ADR-0027.
 ///
 /// <para>
-/// Every decorator produced here implements <see cref="IDisposable"/> (it
-/// subscribes to its inner command's <c>CanExecuteChanged</c> in its
-/// constructor and detaches only on dispose). The return type is
+/// Each wrapper created here is <see cref="IDisposable"/> and owned by the
+/// caller. A wrapper attaches to its inner command only while its own
+/// <c>CanExecuteChanged</c> has a handler, so an undisposed wrapper does not leak.
+/// Dispose it to make it inert and notify bound controls. The return type is
 /// <see cref="ICommand"/> for ergonomic chaining, which hides that disposability.
-/// To avoid leaking the intermediate decorators in a chain, pass a
+/// <see cref="WithParameter"/> returns a relay command that attaches when it is
+/// built, so dispose it too. To dispose a whole chain in one call, pass a
 /// <c>track</c> collection (e.g. a
-/// <see cref="System.Reactive.Disposables.CompositeDisposable"/>): each created
-/// decorator registers itself, so disposing the collection tears down the whole
-/// chain in one call.
+/// <see cref="System.Reactive.Disposables.CompositeDisposable"/>) that registers
+/// each wrapper it receives.
 /// </para>
 /// </summary>
 public static class FluentCommandExtensions

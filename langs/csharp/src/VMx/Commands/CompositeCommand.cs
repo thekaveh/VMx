@@ -16,7 +16,7 @@ namespace VMx.Commands;
 public sealed class CompositeCommand : ICommand, IReasonedCommand, IDisposable
 {
     private readonly ICommand[] _inner;
-    private readonly List<EventHandler> _innerHandlers = new();
+    private readonly ForwardedChangeEvent _changes;
     private int _disposed;
 
     /// <summary>Creates a new <see cref="CompositeCommand"/> over the given inner commands.</summary>
@@ -35,17 +35,15 @@ public sealed class CompositeCommand : ICommand, IReasonedCommand, IDisposable
         if (Array.IndexOf(commands, null) >= 0)
             throw new ArgumentException("Inner commands must not be null.", nameof(inner));
         _inner = commands;
-        foreach (var c in _inner)
-        {
-            EventHandler handler = (sender, args) =>
-                FanOut.Raise(CanExecuteChanged, h => h(this, args))?.Throw();
-            _innerHandlers.Add(handler);
-            c.CanExecuteChanged += handler;
-        }
+        _changes = new ForwardedChangeEvent(this, _inner);
     }
 
     /// <inheritdoc/>
-    public event EventHandler? CanExecuteChanged;
+    public event EventHandler? CanExecuteChanged
+    {
+        add => _changes.Add(value);
+        remove => _changes.Remove(value);
+    }
 
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
@@ -104,8 +102,6 @@ public sealed class CompositeCommand : ICommand, IReasonedCommand, IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-        for (var i = 0; i < _inner.Length; i++)
-            _inner[i].CanExecuteChanged -= _innerHandlers[i];
-        FanOut.Raise(CanExecuteChanged, handler => handler(this, EventArgs.Empty))?.Throw();
+        FanOut.Raise(_changes.Close(), handler => handler(this, EventArgs.Empty))?.Throw();
     }
 }
