@@ -424,6 +424,61 @@ or lock-protected Boolean.
 VMx has no first-in-first-out queue and no bounded parallel runs. For independent items, give
 each item its own command, for example in a per-item view-model.
 
+### 6.3.6.3. Confirming Async Work
+
+`ConfirmationDecoratorCommand` asks once per call. It keeps no in-flight state and takes no
+cancellation, so two quick calls can open two prompts (spec 04 §8.3.2). When a confirmed action
+must run once at a time or be cancellable, ask inside the task of an `AsyncRelayCommand`
+instead (ADR-0361):
+
+<!-- checked-snippet: langs/typescript/tests/unit/confirmInAsyncCommandRecipe.test.ts#confirm-in-task -->
+
+```typescript
+const deleteNote = AsyncRelayCommand.builder()
+  .predicate(() => note.canDelete)
+  .task(async (signal) => {
+    const confirmed = await dialogs.confirm("Delete this note?");
+    // Cancelled, disposed, or no longer allowed while the prompt was open.
+    if (!confirmed || signal.aborted || !note.canDelete) return;
+    await api.deleteNote(signal);
+  })
+  .build();
+```
+
+The command is in flight from the start of the prompt, so a second call opens no second prompt
+(spec 04 §10.2). After the prompt, the task checks the answer, its signal (`cancel()` and
+disposal abort it), and the host predicate. It reads `note.canDelete`, not
+`deleteNote.canExecute()`, which is false while the command runs. A fault rejects the awaited
+`executeAsync()` once; a fire-and-forget `execute()` reports it on `errors`. Code cannot close a
+plain `confirm` prompt: after a cancel the prompt stays open, the command stays in flight until
+the user answers, and then it starts nothing.
+
+In the other flavors, check the task's cancellation at the same point: C#
+`token.IsCancellationRequested`, Swift `Task.isCancelled`, Rust `token.is_cancelled()`. In
+Python, `cancel()` raises `CancelledError` inside the awaited prompt, so the code after it does
+not run.
+
+When the host presents VM-backed modals (`IModalDialogService`, spec 19 §3), close the prompt on
+cancel by disposing the modal from the signal:
+
+<!-- checked-snippet: langs/typescript/tests/unit/confirmInAsyncCommandRecipe.test.ts#confirm-closable -->
+
+```typescript
+const deleteNote = AsyncRelayCommand.builder()
+  .task(async (signal) => {
+    const modal = new ModalVM<boolean>(false);
+    // A cancel or dispose closes the prompt with its cancellation result.
+    signal.addEventListener("abort", () => modal.dispose(), { once: true });
+    if (!(await host.present(modal)) || signal.aborted) return;
+    await api.deleteNote(signal);
+  })
+  .build();
+```
+
+Disposing the modal resolves it with its cancellation result, `false`, so the task returns. The
+command never disposes the dialog service. Keep `ConfirmationDecoratorCommand` for a command you
+did not build when one prompt per call is acceptable.
+
 ## 6.3.7. Common Pitfalls
 
 - Depending on mutable state in `CanExecute` without a trigger that raises
