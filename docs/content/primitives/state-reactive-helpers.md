@@ -537,6 +537,136 @@ const sidebar = new AsyncResourceVM({
 
 This recipe runs as `langs/typescript/tests/unit/sharedRequestRecipe.test.ts`.
 
+### 6.5.3.7. Retry With Backoff And Timeouts
+
+`Reload` from `Error` is retry (spec 23 §7). VMx ships no automatic retry or
+timeout wrapper
+([ADR-0372](../../../spec/ADRs/0372-no-retry-or-timeout-wrapper.md)). A loader
+that is safe to repeat, such as a read, can retry inside itself. Wait with
+`DelayedTask` on the injected scheduler, so tests use virtual time
+(§6.5.3.2):
+
+<!-- checked-snippet: langs/typescript/tests/unit/retryLoaderRecipe.test.ts#retry-loader -->
+
+```typescript
+/** Waits on the injected scheduler. An abort ends the wait at once. */
+function delay(ms: number, scheduler: SchedulerLike, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const task = new DelayedTask(scheduler);
+    const stop = (): void => {
+      task.dispose();
+      reject(new DOMException("The wait was aborted.", "AbortError"));
+    };
+    if (signal.aborted) {
+      stop();
+      return;
+    }
+    signal.addEventListener("abort", stop, { once: true });
+    task.schedule(ms, () => {
+      signal.removeEventListener("abort", stop);
+      task.dispose();
+      resolve();
+    });
+  });
+}
+
+interface RetryPolicy {
+  /** Attempts in total, the first one included. */
+  readonly attempts: number;
+  /** The wait, in milliseconds, after failed attempt `attempt`. */
+  readonly delayMs: (attempt: number) => number;
+  /** Retry only errors that the operation declares transient. */
+  readonly retryIf: (error: unknown) => boolean;
+  readonly scheduler: SchedulerLike;
+}
+
+/** Wraps a loader that is safe to repeat. Cancellation is never retried. */
+function withRetry<T>(
+  load: (signal: AbortSignal) => Promise<T>,
+  policy: RetryPolicy,
+): (signal: AbortSignal) => Promise<T> {
+  return async (signal) => {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await load(signal);
+      } catch (error) {
+        if (signal.aborted || attempt >= policy.attempts || !policy.retryIf(error)) throw error;
+      }
+      await delay(policy.delayMs(attempt), policy.scheduler, signal);
+    }
+  };
+}
+
+/**
+ * Fails with a "TimeoutError", which spec 23 §7 installs as Error. A value
+ * that arrives after the timeout goes to `cleanup`, if the value is owned.
+ */
+function withTimeout<T>(
+  load: (signal: AbortSignal) => Promise<T>,
+  ms: number,
+  scheduler: SchedulerLike,
+  cleanup?: (lateValue: T) => void,
+): (signal: AbortSignal) => Promise<T> {
+  return (signal) => {
+    const inner = new AbortController();
+    const forward = (): void => inner.abort(signal.reason);
+    const timer = new DelayedTask(scheduler);
+    if (signal.aborted) forward();
+    else signal.addEventListener("abort", forward, { once: true });
+    let timedOut = false;
+    return new Promise<T>((resolve, reject) => {
+      timer.schedule(ms, () => {
+        timedOut = true;
+        const timeout = new DOMException(`No result after ${ms} ms.`, "TimeoutError");
+        inner.abort(timeout);
+        reject(timeout);
+      });
+      load(inner.signal).then((value) => {
+        if (timedOut) cleanup?.(value);
+        else resolve(value);
+      }, reject);
+    }).finally(() => {
+      timer.dispose();
+      signal.removeEventListener("abort", forward);
+    });
+  };
+}
+```
+
+The resource sees one load and stays Loading until the last attempt ends.
+Inject the random source of the jitter, so a test can fix it:
+
+<!-- checked-snippet: langs/typescript/tests/unit/retryLoaderRecipe.test.ts#retry-loader-use -->
+
+```typescript
+const metrics = new AsyncResourceVM({
+  name: "metrics",
+  hub: new MessageHub(),
+  dispatcher: NullDispatcher.INSTANCE,
+  loader: withRetry((signal) => fetch(signal), {
+    attempts: 3,
+    // 1 s, then 2 s, each with up to 50 % jitter from an injected source.
+    delayMs: (attempt) => 1_000 * 2 ** (attempt - 1) * (1 + random() / 2),
+    retryIf: (error) => error instanceof Transient,
+    scheduler,
+  }),
+});
+```
+
+- **Off by default.** A loader without `withRetry` makes one attempt.
+- **Cancellation is never retried.** `cancel()`, a newer load and disposal
+  abort the signal; a pending wait ends at once and no attempt follows.
+- **Total deadline.** `withTimeout(withRetry(load, policy), ms, scheduler)`
+  bounds all attempts. For a limit per attempt, wrap the other way and let
+  `retryIf` accept the `TimeoutError`.
+- **A timeout is an error.** `TimeoutError` installs Error (spec 23 §7). A
+  value that arrives after the timeout never reaches the resource; pass the
+  last argument of `withTimeout` to release owned values.
+- **Later retries.** Nothing retries while nobody loads. To try again later,
+  schedule a `reload()` as the polling recipe in §6.5.3.1 does.
+
+This recipe runs as `langs/typescript/tests/unit/retryLoaderRecipe.test.ts`.
+
 ## 6.5.4. Reactive Search Sources
 
 `SearchableState<TItem>` always keeps its existing lazy item supplier. Add the
