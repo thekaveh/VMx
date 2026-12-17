@@ -1212,3 +1212,5 @@ v3.30.0 also records that a confirmation that must run once at a time is asked i
 v3.30.0 also adds a value-or accessor to async resource states (chapter 23 §2, ADR-0362, `ARES-020`): C# `ValueOr`, Python `value_or` and TypeScript `asyncResourceValueOr`. Swift and Rust keep their optional accessors. No map, match or combine helper is added.
 
 v3.30.0 also records that FormVM validation stays synchronous and that an asynchronous field check is a checked recipe (ADR-0363, #379). No conformance ID is added.
+
+v3.30.0 also records that FormVM ships no per-field dirty, touched or draft state and that a field-state recipe covers it (ADR-0364, #380). No conformance ID is added.
