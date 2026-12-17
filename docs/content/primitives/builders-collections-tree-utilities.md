@@ -541,7 +541,74 @@ supersedes an older load or refresh that is in progress. Unlike
 fetch function returns `VmxResult`; an `Err` takes the same route, and `refresh()`
 and `load_next()` return it.
 
-## 6.7.12. Change Set
+## 6.7.12. Overlapping Token Pages
+
+`TokenPagedComposition` appends every page it loads, and a refresh keeps the
+accumulator only when the first page is unchanged (spec 21 §6.2). VMx ships no
+keyed reconciliation
+([ADR-0374](../../../spec/ADRs/0374-no-keyed-token-page-reconciliation.md)).
+When a backend can return a record again on a later page, skip loaded keys in
+the fetch function, before any view-model exists:
+
+<!-- checked-snippet: langs/typescript/tests/unit/keyedTokenPagesRecipe.test.ts#keyed-pages -->
+
+```typescript
+interface ModelPage<M, Token> {
+  readonly models: readonly M[];
+  readonly nextToken: Token | null;
+}
+
+/**
+ * Builds a view-model only for a model whose key is new. A load skips keys
+ * that the loaded items already hold. A refresh (token null) is a new first
+ * page, so it skips only keys repeated inside that page.
+ */
+function skipLoadedKeys<M, VM, Token, K>(options: {
+  readonly fetch: (token: Token | null) => Promise<ModelPage<M, Token>>;
+  readonly keyOf: (model: M) => K;
+  readonly loadedKeys: () => Iterable<K>;
+  readonly create: (model: M) => VM;
+}): (token: Token | null) => Promise<TokenPage<VM, Token>> {
+  return async (token) => {
+    const page = await options.fetch(token);
+    const seen = new Set<K>(token === null ? [] : options.loadedKeys());
+    const items: VM[] = [];
+    for (const model of page.models) {
+      const key = options.keyOf(model);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push(options.create(model));
+    }
+    return { items, nextToken: page.nextToken };
+  };
+}
+```
+
+<!-- checked-snippet: langs/typescript/tests/unit/keyedTokenPagesRecipe.test.ts#keyed-pages-use -->
+
+```typescript
+const pager: TokenPagedComposition<ComponentVMOf<Note>, string> = new TokenPagedComposition(
+  skipLoadedKeys({
+    fetch: (token: string | null) => api.search(token),
+    keyOf: (note: Note) => note.id,
+    loadedKeys: () => pager.items.map((vm) => vm.model.id),
+    create: (note: Note) => new ComponentVMOf({ name: `note-${note.id}`, model: note, hub, dispatcher }),
+  }),
+);
+```
+
+- **The first copy wins.** A load skips a key that the loaded items hold, and
+  a page skips a key it repeats. Run `refreshCommand` to show edits.
+- **No view-model for a skipped record.** `create` runs only for kept models.
+  The composition does not own its items; the caller does.
+- **Bounded cost.** Each load reads the keys of the current items once. No
+  key history is kept.
+- **Deletions.** A later page cannot remove an item. A refresh whose first
+  page differs replaces the whole accumulator.
+
+This recipe runs as `langs/typescript/tests/unit/keyedTokenPagesRecipe.test.ts`.
+
+## 6.7.13. Change Set
 
 `ChangeSet<TKey>` collects keyed change marks between two takes. Its three mark
 methods record that a key was added, changed or removed, and `take` returns the
@@ -562,7 +629,7 @@ A `none` result removes the key from the set. For a user interface, schedule one
 flush per emission of `pending` with `DelayedTask` on the scheduler
 ([spec/11 §6.3](../../../spec/11-threading.md#63-delayedtask)).
 
-## 6.7.13. Selection Set
+## 6.7.14. Selection Set
 
 `SelectionSet<TKey>` holds the keys a user has selected, in selection order,
 beside a `Current` item ([ADR-0324](../../../spec/ADRs/0324-selection-set.md),
@@ -596,7 +663,7 @@ builder's `Triggers`. In Rust, call the command's `trigger_can_execute_changed()
 from a `changed()` subscriber. Control groups are a dictionary from group number
 to `SelectionSet`, kept by the host.
 
-## 6.7.14. Example
+## 6.7.15. Example
 
 Representative traversal contract:
 
@@ -615,7 +682,7 @@ Representative traversal contract:
 On the collection side, the Notes Workspace note lists and notifications layers
 are practical references for observable-list and paging composition.
 
-## 6.7.15. Common Pitfalls
+## 6.7.16. Common Pitfalls
 
 - Mutating a builder and expecting in-place changes. Builder setters return new
   instances.
@@ -637,8 +704,10 @@ are practical references for observable-list and paging composition.
   [whole-list replacement](#679-observablelist-whole-list-refresh) instead.
 - Rewriting custom tree walkers when the built-in helpers already express the
   intended traversal semantics.
+- Expecting `TokenPagedComposition` to drop a record that a later page
+  repeats. Skip loaded keys in the fetch function (§6.7.12).
 
-## 6.7.16. Related Primitives
+## 6.7.17. Related Primitives
 
 - [Composite Family](viewmodel-families/composite-family.md)
 - [Hierarchical Family](viewmodel-families/hierarchical-family.md)
