@@ -112,7 +112,45 @@ spreading active-mode booleans across unrelated properties.
     }
     ```
 
-## 6.2.9.3.6. Common Pitfalls
+## 6.2.9.3.6. Routes And Leave Guards
+
+The host router owns history, URLs and back handling. A `DiscriminatorVM`
+holds the active route key. The app's route table owns the view-models of its
+routes; the discriminator owns none.
+
+A router event calls `leaveTo`. A view-model asks for navigation with an
+application request message (see
+[Application Request Messages](../../services-messages-dispatching.md#6631-application-request-messages)),
+and the host router handles it.
+
+<!-- checked-snippet: langs/typescript/tests/unit/routeGuardRecipe.test.ts#route-leave-guard -->
+
+```typescript
+// The app keeps its route table. The discriminator holds the active route key.
+async function leaveTo<TKey>(
+  route: DiscriminatorVM<TKey>,
+  next: TKey,
+  form: { readonly isDirty: boolean },
+  dialogs: IDialogService,
+): Promise<boolean> {
+  if (route.isActive(next)) return true;
+  if (form.isDirty && !(await dialogs.confirm("Discard unsaved changes?"))) {
+    return false; // Denied: the active key and the router stay as they are.
+  }
+  route.setActiveKey(next);
+  return route.isActive(next); // False when the route was disposed meanwhile.
+}
+```
+
+The router writes the URL only after `leaveTo` returns `true`. A denial leaves
+both the key and the URL unchanged. A leave is a non-modal set, so it abandons
+saved modal frames; call `modalClose()` first when they must be restored.
+
+VMx ships no router adapter or navigation stack. The
+[navigation decision](../../../../../spec/ADRs/0386-navigation-stays-an-application-concern.md)
+records why.
+
+## 6.2.9.3.7. Common Pitfalls
 
 - Using a discriminator as a container. It coordinates keys; it does not own
   child VMs.
@@ -125,7 +163,7 @@ spreading active-mode booleans across unrelated properties.
 - Treating a non-modal set as a modal close. It deliberately abandons every
   saved frame; use `ModalClose()` when restoration is intended.
 
-## 6.2.9.3.7. Related Primitives
+## 6.2.9.3.8. Related Primitives
 
 - Alternatives: [`CompositeVM`](../composite-family.md) when the panes are child
   view-models with one current child; [`ModalVM`](modal-vm.md) for a modal with a
