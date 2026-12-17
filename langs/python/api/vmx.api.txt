@@ -1538,6 +1538,40 @@ module vmx.state
   AsyncResourceVM = vmx.AsyncResourceVM
   DiscriminatorVM = vmx.DiscriminatorVM
 
+module vmx.testing
+  class CollectionChangeRecorder(object)
+    def __enter__(self) -> 'CollectionChangeRecorder'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', traceback: 'TracebackType | None') -> 'None'
+    def __init__(self, hub: 'MessageHubProto[Any]', *, sender: 'object | None' = None, actions: 'Collection[str] | None' = None) -> 'None'
+    property actions [get] -> list[str]
+    def clear(self) -> 'None'
+    def dispose(self) -> 'None'
+    property records [get] -> list[CollectionChangedMessage[Any]]
+  class ManualDispatcher(object)
+    def __init__(self) -> 'None'
+    property background [get] -> SchedulerBase
+    def dispose(self) -> 'None'
+    def flush_all(self) -> 'None'
+    def flush_background(self) -> 'None'
+    def flush_foreground(self) -> 'None'
+    property foreground [get] -> SchedulerBase
+  class PropertyChangeRecorder(object)
+    def __enter__(self) -> 'PropertyChangeRecorder'
+    def __exit__(self, exc_type: 'type[BaseException] | None', exc: 'BaseException | None', traceback: 'TracebackType | None') -> 'None'
+    def __init__(self, hub: 'MessageHubProto[Any]', *, sender: 'object | None' = None, property_name: 'str | None' = None) -> 'None'
+    def clear(self) -> 'None'
+    def dispose(self) -> 'None'
+    property property_names [get] -> list[str]
+    property records [get] -> list[PropertyChangedMessage[Any]]
+  class TestServices(object)
+    def __init__(self, hub: 'MessageHub[Message]', dispatcher: 'Dispatcher') -> 'None'
+    property dispatcher [get] -> Dispatcher
+    def dispose(self) -> 'None'
+    property hub [get] -> MessageHub[Message]
+  def create_test_services() -> 'TestServices'
+  def record_collection_changes(hub: 'MessageHubProto[Any]', *, sender: 'object | None' = None, actions: 'Collection[str] | None' = None) -> 'CollectionChangeRecorder'
+  def record_property_changes(hub: 'MessageHubProto[Any]', *, sender: 'object | None' = None, property_name: 'str | None' = None) -> 'PropertyChangeRecorder'
+
 module vmx.tree
   find = vmx.find
   walk = vmx.walk
