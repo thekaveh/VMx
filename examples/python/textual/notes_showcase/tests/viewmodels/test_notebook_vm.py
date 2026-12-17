@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import cast
-
 from reactivex.scheduler import ImmediateScheduler
 from vmx import (
     ICollapsible,
@@ -12,11 +10,11 @@ from vmx import (
     IReconstructable,
     ISelectable,
     MessageHub,
-    PropertyChangedMessage,
     RxDispatcher,
 )
 from vmx.capabilities import IClosable, INewCreatable
 from vmx.messages.protocols import Message
+from vmx.testing import record_property_changes
 
 from notes_showcase.models.notebook_model import NotebookModel
 from notes_showcase.viewmodels.notebook_vm import NotebookVM
@@ -57,18 +55,11 @@ def test_capability_set_is_exactly_the_five_declared_interfaces() -> None:
 def test_toggle_expansion_emits_is_expanded_property_changed_message() -> None:
     vm = _build()
     vm.construct()
-    observed: list[str] = []
-    vm.hub.messages.subscribe(
-        on_next=lambda m: (
-            observed.append(cast(PropertyChangedMessage[object], m).property_name)
-            if isinstance(m, PropertyChangedMessage)
-            else None
-        )
-    )
+    recorder = record_property_changes(vm.hub)
 
     vm.toggle_expansion()
 
-    assert "is_expanded" in observed
+    assert "is_expanded" in recorder.property_names
     assert vm.is_expanded is True
 
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timezone
-from typing import Any, cast
+from typing import Any
 
 import pytest
 from reactivex.scheduler import ImmediateScheduler
@@ -16,11 +16,11 @@ from vmx import (
     ISavable,
     ISelectable,
     MessageHub,
-    PropertyChangedMessage,
     RxDispatcher,
 )
 from vmx.capabilities import IExpandable
 from vmx.messages.protocols import Message
+from vmx.testing import record_property_changes
 
 from notes_showcase.models.note_model import NoteModel
 from notes_showcase.viewmodels.note_vm import NoteVM
@@ -60,20 +60,13 @@ def test_capability_set_is_exactly_the_five_declared_interfaces() -> None:
 def test_setting_model_emits_title_and_starred_messages_when_changed() -> None:
     vm = _build()
     vm.construct()
-    observed: list[str] = []
-    vm.hub.messages.subscribe(
-        on_next=lambda m: (
-            observed.append(cast(PropertyChangedMessage[object], m).property_name)
-            if isinstance(m, PropertyChangedMessage)
-            else None
-        )
-    )
+    recorder = record_property_changes(vm.hub)
 
     vm.model = _model(title="Updated", starred=True)
 
-    assert "model" in observed
-    assert "title" in observed
-    assert "starred" in observed
+    assert "model" in recorder.property_names
+    assert "title" in recorder.property_names
+    assert "starred" in recorder.property_names
 
 
 def test_close_command_invokes_on_close_callback() -> None:
