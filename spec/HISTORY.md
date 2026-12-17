@@ -1250,3 +1250,5 @@ v3.30.0 also records that VMx ships no Angular adapter package or recipe until a
 v3.30.0 also records that the C# flavor ships no host dispatcher package; `RxDispatcher.CreateForCurrentContext()` on the UI thread is the WPF, Avalonia and MAUI view-model dispatcher (ADR-0381, #398). No conformance ID is added.
 
 v3.30.0 also records that the C# flavor ships no source generator for now; the registered-state helpers come first (ADR-0382, #399). No conformance ID is added.
+
+v3.30.0 also records that the Swift flavor ships no macros for now; the registered-state property wrappers come first (ADR-0383, #400). No conformance ID is added.
