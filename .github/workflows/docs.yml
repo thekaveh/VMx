@@ -82,6 +82,7 @@ on:
       - "langs/typescript/tests/unit/sharedRequestRecipe.test.ts"
       - "langs/typescript/tests/unit/retryLoaderRecipe.test.ts"
       - "langs/typescript/tests/unit/streamedResultsRecipe.test.ts"
+      - "langs/typescript/tests/unit/keyedTokenPagesRecipe.test.ts"
       - "langs/typescript/tests/unit/builderRecipe.test.ts"
       - "langs/typescript/tests/unit/derivedPropertyRecipe.test.ts"
       - "langs/typescript/tests/unit/coalescingHostRefreshRecipe.test.ts"
