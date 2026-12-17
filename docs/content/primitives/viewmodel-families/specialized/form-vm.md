@@ -901,6 +901,114 @@ function schemaValidator<TM>(schema: StandardSchemaV1): ModelValidator<TM> {
 Pass it as the model validator:
 `new FormVM<Contact>({ initial, persister, modelValidator: schemaValidator(contactSchema) })`.
 
+### 6.2.9.2.8.5. Draft Autosave And Restore
+
+VMx ships no draft store; storage and serialization belong to the
+application
+([ADR-0367](../../../../../spec/ADRs/0367-draft-autosave-is-a-recipe.md)).
+The view-model writes a draft 750 ms after the last edit and at least
+every 5 s, with two `DelayedTask`s. The store refuses a revision that is
+not newer, so a slow write never replaces a newer draft. A clean form
+keeps no draft. Call `flush()` before closing: disposal drops a pending
+write.
+
+<!-- checked-snippet: langs/typescript/tests/unit/forms/draftAutosaveRecipe.test.ts#draft-autosave -->
+
+```typescript
+interface Draft<TM> {
+  readonly key: string;
+  readonly revision: number;
+  readonly model: TM;
+}
+
+/** The application's store. It refuses a revision that is not newer. */
+interface DraftStore<TM> {
+  read(key: string): Promise<Draft<TM> | undefined>;
+  write(draft: Draft<TM>): Promise<boolean>;
+  /** Removes the draft when its revision is at most `revision`. */
+  remove(key: string, revision: number): Promise<void>;
+}
+
+class NoteDraftVM extends ComponentVMBase {
+  readonly form: FormVM<Note>;
+  readonly #key: string;
+  readonly #store: DraftStore<Note>;
+  readonly #quiet: DelayedTask;
+  readonly #maxWait: DelayedTask;
+  #revision = 0;
+
+  constructor(
+    key: string,
+    initial: Note,
+    save: (model: Note) => Promise<void>,
+    store: DraftStore<Note>,
+    hub: IMessageHub,
+    dispatcher: IDispatcher,
+    scheduler: SchedulerLike,
+  ) {
+    super({ name: `note-draft:${key}`, hub, dispatcher });
+    this.#key = key;
+    this.#store = store;
+    this.form = this.own(new FormVM<Note>({ initial, persister: save, hub }));
+    this.#quiet = this.own(new DelayedTask(scheduler));
+    this.#maxWait = this.own(new DelayedTask(scheduler));
+    const edits = hub.messages.pipe(
+      filter(
+        (m) =>
+          m instanceof PropertyChangedMessage &&
+          m.sender === this.form &&
+          m.propertyName === "model",
+      ),
+    );
+    this.own(edits.subscribe(() => this.#sync(true)));
+    this.own(this.form.onApproved.subscribe(() => this.#sync(false)));
+  }
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  /** Puts a stored draft into the form. Returns false when there is none. */
+  async restore(): Promise<boolean> {
+    const draft = await this.#store.read(this.#key);
+    if (draft === undefined || this.status === ConstructionStatus.Disposed) return false;
+    this.#revision = Math.max(this.#revision, draft.revision);
+    this.form.setModel(draft.model);
+    return true;
+  }
+
+  /** Writes a pending draft now, for example before the application closes. */
+  async flush(): Promise<void> {
+    if (this.#quiet.isPending || this.#maxWait.isPending) await this.#write();
+  }
+
+  #sync(edited: boolean): void {
+    if (!this.form.isDirty) {
+      // Approved, denied or edited back: a clean form keeps no draft.
+      this.#cancel();
+      void this.#store.remove(this.#key, this.#revision);
+      return;
+    }
+    if (!edited) return; // an edit made during the save stays pending
+    this.#revision += 1;
+    // Write 750 ms after the last edit, and at least every 5 s while edits go on.
+    this.#quiet.schedule(750, () => void this.#write());
+    if (!this.#maxWait.isPending) this.#maxWait.schedule(5_000, () => void this.#write());
+  }
+
+  async #write(): Promise<void> {
+    this.#cancel();
+    const draft = { key: this.#key, revision: this.#revision, model: this.form.model };
+    await this.#store.write(draft);
+  }
+
+  #cancel(): void {
+    this.#quiet.cancel();
+    this.#maxWait.cancel();
+  }
+}
+```
+
 ## 6.2.9.2.9. Common Pitfalls
 
 - Treating `FormVM` as a drop-in `ComponentVM` subclass. It is a distinct

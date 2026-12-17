@@ -1218,3 +1218,5 @@ v3.30.0 also records that FormVM ships no per-field dirty, touched or draft stat
 v3.30.0 also records that VMx ships no validation-rule combinators and that rule helpers are a checked recipe in TypeScript and Python (ADR-0365, #381). No conformance ID is added.
 
 v3.30.0 also records that VMx ships no schema-to-FormVM adapter and that a Standard Schema model validator is a checked recipe (ADR-0366, #382). No conformance ID is added.
+
+v3.30.0 also records that VMx ships no draft persistence adapter and that draft autosave is a checked recipe (ADR-0367, #383). No conformance ID is added.
