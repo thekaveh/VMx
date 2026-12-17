@@ -60,10 +60,11 @@ delegate or `IFormPersister<TM>` collaborator (§2) — this seam *is* the frame
 persistence integration point. Per `00-overview.md` §2, navigation routing,
 persistence, and serialization are explicitly out of scope as framework
 concerns; a flagship owning its own `INoteRepository` is by design, not a gap. A
-generalized `IRepository<T>` port and a command-level **undo/redo** stack (the
-inverse of the fire-only commands of chapter 04) are likewise recorded as
-**deferred future work** in ADR-0051: both would be new opt-in sub-packages, not
-clarifications, and neither is introduced here.
+generalized `IRepository<T>` port is likewise recorded as **deferred future
+work** in ADR-0051: it would be a new opt-in sub-package, not a clarification,
+and is not introduced here. VMx ships no command-level **undo/redo** stack
+(ADR-0368): the commands of chapter 04 stay fire-only, and an editor keeps its
+own history of models.
 
 ## 2. Shape
 
