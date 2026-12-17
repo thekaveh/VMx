@@ -1256,3 +1256,5 @@ v3.30.0 also records that the Swift flavor ships no macros for now; the register
 v3.30.0 also records that the Rust flavor ships no executor bridge; the `Dispatcher` and `Scheduler` traits are the seams, and the per-run worker threads are a documented limit (ADR-0384, #401). No conformance ID is added.
 
 v3.30.0 also records Python host-loop ownership: `RxDispatcher.asyncio(loop)` is the borrowed-loop API, the shared fallback loop lives for the process, and thread-free hosts await the async entry points on a loop they own (ADR-0385, #402). No conformance ID is added.
+
+v3.30.0 also records that navigation stays an application concern: VMx adds no navigation type or router package, and the `DiscriminatorVM` page documents routes and leave guards (ADR-0386, #403). No conformance ID is added.
