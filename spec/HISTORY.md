@@ -1206,3 +1206,5 @@ v3.30.0 also makes a failing `DerivedProperty` transform or source keep the last
 v3.30.0 also records that VMx adds no builder diagnostics API and that a reusable builder recipe is a plain function (ADR-0359, #375).
 
 v3.30.0 also records that async commands get no admission-policy API: drop stays the only rule, results restart through AsyncResourceVM, and queue-latest is a recipe (ADR-0360, #376).
+
+v3.30.0 also records that a confirmation that must run once at a time is asked inside an AsyncRelayCommand task, and that ConfirmationDecoratorCommand is unchanged (ADR-0361, #377).
