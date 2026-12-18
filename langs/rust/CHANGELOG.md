@@ -16,6 +16,8 @@ moves past 0.36.0 because 0.37.0 removes public API
 
 ### Added
 
+Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+
 Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
 
 Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
@@ -312,6 +314,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
   a `VirtualTimeScheduler` instead (ADR-0219, #1265).
 
 ### Fixed
+
+A fixed aggregate slot refuses a view model that another view model registered with `own_member`, with `VmxError::InconsistentParent`, before it changes any slot. A refused population, a panicking slot factory, and a refused or panicking `ModeledCompositeVm` projection no longer dispose such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
 `own_member` returns `VmxError::InconsistentParent` for a view model that has a composite, group or aggregate parent, or that another view model registered, and `VmxError::OwnershipCycle` for an owner above the registering view model, so an ancestor member no longer forms a strong reference cycle; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 

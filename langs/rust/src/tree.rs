@@ -258,10 +258,6 @@ pub(crate) fn member_owners() -> &'static Mutex<HashMap<usize, MemberOwner>> {
 }
 
 /// Whether another component registered `member_id` with `own_member`.
-#[allow(
-    dead_code,
-    reason = "the aggregate slot preflight of #2588 reads the owner link"
-)]
 pub(crate) fn has_member_owner(member_id: usize) -> bool {
     lock(member_owners()).contains_key(&member_id)
 }

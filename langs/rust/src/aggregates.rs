@@ -4,12 +4,12 @@
 
 use super::{
     begin_membership_transaction, begin_ownership_claim, catch_unwind, finish_with_first_error,
-    finish_with_first_failure, lock, ownership_claim_active, resume_unwind, retain_first_error,
-    retain_first_failure, Arc, AssertUnwindSafe, AtomicBool, ComponentCore, ConstructionStatus,
-    Dispatcher, FirstFailure, HashSet, LifecycleOperation, MembershipDisposeDisposition,
-    MembershipTransactionControl, MessageHub, Mutex, NullDispatcher, OnceLock, Ordering,
-    OwnershipClaim, ParentHandle, ParentRegistration, PropertyChangedStream, RelayCommand,
-    TreeNode, TreeNodeRef, ViewModelType, VmNode, VmxError, VmxResult,
+    finish_with_first_failure, has_member_owner, lock, ownership_claim_active, resume_unwind,
+    retain_first_error, retain_first_failure, Arc, AssertUnwindSafe, AtomicBool, ComponentCore,
+    ConstructionStatus, Dispatcher, FirstFailure, HashSet, LifecycleOperation,
+    MembershipDisposeDisposition, MembershipTransactionControl, MessageHub, Mutex, NullDispatcher,
+    OnceLock, Ordering, OwnershipClaim, ParentHandle, ParentRegistration, PropertyChangedStream,
+    RelayCommand, TreeNode, TreeNodeRef, ViewModelType, VmNode, VmxError, VmxResult,
 };
 use crate::components::ComponentCommands;
 
@@ -67,7 +67,10 @@ fn validate_fixed_aggregate_child<T: VmNode>(
         return Err(VmxError::DuplicateChild);
     }
     let claim = begin_ownership_claim(child.id())?;
-    if child.parent_handle().is_some() || child.parent_id().is_some() {
+    if child.parent_handle().is_some()
+        || child.parent_id().is_some()
+        || has_member_owner(child.id())
+    {
         return Err(VmxError::InconsistentParent);
     }
     claims.push(claim);
@@ -108,6 +111,9 @@ fn validate_fixed_aggregate_candidate<T: VmNode>(
         None => Ok(()),
     };
     result?;
+    if has_member_owner(child.id()) {
+        return Err(VmxError::InconsistentParent);
+    }
     claims.push(claim);
     Ok(())
 }
@@ -214,9 +220,10 @@ impl<'a> FixedPopulationPreflight<'a> {
 
 /// Disposes the candidates of a refused population that nobody owns
 /// (spec/08 §2, ADR-0224). A candidate that has a parent, that another
-/// ownership transaction holds, or that is an owner on the ancestor chain of
-/// `owner` belongs to someone else and is skipped. Each canonical identity is
-/// disposed once.
+/// component registered as its member (ADR-0407), that another ownership
+/// transaction holds, or that is an owner on the ancestor chain of `owner`
+/// belongs to someone else and is skipped. Each canonical identity is disposed
+/// once.
 ///
 /// The cleanup is best-effort. Its checks take no lock across the disposal,
 /// so another thread that starts to claim a candidate after the checks can
@@ -231,6 +238,7 @@ pub(crate) fn dispose_unowned_candidates(
         if !seen.insert(candidate.id)
             || (candidate.has_parent)()
             || ownership_claim_active(candidate.id)
+            || has_member_owner(candidate.id)
             || owns_on_chain(owner, candidate.id)
         {
             continue;
