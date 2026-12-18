@@ -433,6 +433,12 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
   construct the VMs are not affected. ADR-0225 records this decision and its
   version consequence: the change ships in this major release.
 
+- **BREAKING:** `ReadonlyComponentVMOfBuilder` no longer has `modelEquals(_:)` or
+  `onModelChanged(_:)`. Their closures ran only on an internal model change,
+  so a consumer could set them with no effect (they shipped from 2.6.0 to
+  3.24.0). `Equatable` models still use `==` to suppress equal assignments.
+  Remove the calls. (#1598)
+
 - `CMD-021` disposal step and `NOTIF-023` conformance tests (#1847).
 
 - `DISP-015` conformance tests (#1839).
