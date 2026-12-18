@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
 
+Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Changed` subscriber, which does not stop the others (ADR-0398, #2783).
+
 - `npm run check:size` and per-entry gzip size budgets (`size-budgets.json`), checked in CI (#1720).
 
 - `asCapability(obj, name)` and `CapabilityMap` give a typed check over the capability marker: it returns the interface of a capability that `obj` declared with `declareCapabilities`, or `undefined`, so a consumer needs no local shape or cast. `hasCapability` is unchanged (ADR-0345).
