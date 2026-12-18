@@ -193,7 +193,8 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
             throw new InvalidOperationException("Current must be null or a visible item.");
         if (ReferenceEquals(_current, item)) return;
         _current = item;
-        Changed?.Invoke(this, EventArgs.Empty);
+        // Every Changed handler runs; then the first failure is rethrown (spec/03 §3.6, #2784).
+        FanOut.Raise(Changed, handler => handler(this, EventArgs.Empty))?.Throw();
     }
 
     /// <summary>
@@ -295,8 +296,13 @@ public class FilteredCompositeVM<VM> : IReadOnlyCollection<VM>, INotifyCollectio
         {
             _current = _visible.FirstOrDefault();
         }
-        CollectionChanged?.Invoke(this, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
-        Changed?.Invoke(this, EventArgs.Empty);
+        // Every Reset handler and then every Changed handler runs, even after one throws; the
+        // first failure is rethrown after both steps (spec/06 §9, spec/03 §3.6, #2784). A Reset
+        // handler can dispose the view, so Changed is skipped then.
+        var resetError = FanOut.Raise(CollectionChanged,
+            handler => handler(this, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset)));
+        var changedError = _disposed ? null : FanOut.Raise(Changed, handler => handler(this, EventArgs.Empty));
+        (resetError ?? changedError)?.Throw();
     }
 
     private int VisibleIndexOf(VM item) =>
