@@ -1357,3 +1357,36 @@ fn composite_reports_a_reason_only_when_every_child_is_blocked() {
     assert!(composite.can_execute());
     assert_eq!(composite.blocked_reason(), None);
 }
+
+/// CMDD-022 — a child reason read that disposes the composite ends the read.
+#[test]
+fn composite_reads_no_later_child_reason_after_a_child_reason_disposes_it() {
+    let slot = Arc::new(Mutex::new(std::sync::Weak::<CompositeCommand>::new()));
+    let later_reads = Arc::new(AtomicUsize::new(0));
+    let first = RelayCommand::noop()
+        .with_can_execute(|| false)
+        .with_blocked_reason({
+            let slot = Arc::clone(&slot);
+            move || {
+                let composite = slot.lock().unwrap().upgrade();
+                if let Some(composite) = composite {
+                    composite.dispose();
+                }
+                None
+            }
+        });
+    let second = RelayCommand::noop()
+        .with_can_execute(|| false)
+        .with_blocked_reason({
+            let later_reads = Arc::clone(&later_reads);
+            move || {
+                later_reads.fetch_add(1, Ordering::SeqCst);
+                Some("b".to_string())
+            }
+        });
+    let composite = Arc::new(CompositeCommand::from_commands(vec![first, second]));
+    *slot.lock().unwrap() = Arc::downgrade(&composite);
+
+    assert_eq!(composite.blocked_reason(), None);
+    assert_eq!(later_reads.load(Ordering::SeqCst), 0);
+}
