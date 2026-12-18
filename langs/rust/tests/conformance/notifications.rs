@@ -2076,3 +2076,28 @@ fn notif_026_no_expiry_notification_vm_never_auto_dismisses() {
         "NOTIF-026: opacity keeps 1.0 after disposal"
     );
 }
+
+/// NOTIF-027 — a post from synchronous code needs no event loop or async runtime.
+#[test]
+fn notif_027_post_from_synchronous_code_needs_no_async_runtime() {
+    let hub = NotificationHub::new();
+    let latest = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = latest.clone();
+    let _subscription = hub
+        .pending_stream()
+        .subscribe(move |pending| *observed.lock().unwrap() = pending);
+
+    let notification = hub.post(NotificationType::Notification, "info");
+
+    assert!(
+        latest.lock().unwrap().contains(&notification),
+        "NOTIF-027: the latest Pending value holds the notification when post returns"
+    );
+    assert!(hub.pending().contains(&notification));
+    let null_waiter = NullNotificationHub::new().post_notification(notification);
+    assert_eq!(
+        null_waiter.wait(),
+        NotificationReaction::Approve,
+        "NOTIF-027: the null hub post returns an approved waiter"
+    );
+}

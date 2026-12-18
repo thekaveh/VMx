@@ -30,6 +30,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 - `UTIL-006` conformance test: `walk`, `find` and `walkExpanded` read the children of a view-model that is not a container from `TreeChildrenProviding`, its tree-children hook, and a view-model without one is a leaf (ADR-0402, #1612).
 
+Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
+
 - `ManualDispatcher` reports `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount`, as the Rust `ManualDispatcher` does (#1670).
 
 - `CVM-017` tests the existing model equality.
