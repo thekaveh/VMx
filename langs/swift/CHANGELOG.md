@@ -34,6 +34,8 @@ Conformance test `COL-098` for a failing `ChangeSet.Pending` or `SelectionSet.Ch
 
 Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-0406, #1857).
 
+- `ComponentVMBase.backgroundErrors` reports a failed background construct or destruct hook (ADR-0409, spec/11 §2, #2593). With `background: true`, the VM rolls back on the foreground as before, then sends the hook error on this publisher, once; before, the error was discarded. The publisher is hot and finishes on disposal, so a failure whose rollback runs after `dispose()` is not sent. A container does not forward a child's error. `ForwardingComponentVM` and `ForwardingCompositeVM` return the wrapped VM's publisher. The member is new, so a subclass that declares a member of that name must rename it.
+
 - `ManualDispatcher` reports `queuedCount`, `foregroundQueuedCount` and `backgroundQueuedCount`, as the Rust `ManualDispatcher` does (#1670).
 
 - `CVM-017` tests the existing model equality.

@@ -182,6 +182,9 @@ open class ComponentVMBase {
 
     private let propertyChangedSubject = VMxConcurrentSubject<String, Never>()
     private let statusTriggerSubject = PassthroughSubject<Void, Never>()
+    /// Carries the error of a failed background construct or destruct hook,
+    /// after the foreground rollback (ADR-0409).
+    private let backgroundErrorsSubject = PassthroughSubject<Error, Never>()
     /// Fires when IsCurrent or the Parent link changes (ADR-0242). It is a
     /// `VMxConcurrentSubject` because a composite thread sends it (ADR-0174).
     private let selectionTriggerSubject = VMxConcurrentSubject<Void, Never>()
@@ -471,6 +474,23 @@ open class ComponentVMBase {
         propertyChangedSubject.eraseToAnyPublisher()
     }
 
+    // ── backgroundErrors publisher ──────────────────────────────────────
+
+    /// Emits the error of a failed background construct or destruct hook
+    /// (`background: true`), once per failure (ADR-0409, spec/11 §2).
+    ///
+    /// `construct()` and `destruct()` return before a background hook runs,
+    /// so no caller can catch its error. The VM rolls back to its prior
+    /// settled state on the foreground (spec/02 §2.5), then sends the error
+    /// here. The publisher is hot: a subscriber receives only the failures
+    /// that happen after it subscribes. A container does not forward a
+    /// child's error; subscribe to the child. The publisher finishes when
+    /// the VM is disposed, so a failure whose rollback runs after `dispose()`
+    /// is not sent.
+    public var backgroundErrors: AnyPublisher<Error, Never> {
+        backgroundErrorsSubject.eraseToAnyPublisher()
+    }
+
     /// Publishes only on the in-process property-changed surface. Subclasses
     /// normally call `_notifyPropertyChanged` for assigned mutable state.
     /// `public` so consumer subclasses in another module can fire it (Swift has
@@ -758,7 +778,8 @@ open class ComponentVMBase {
     }
 
     /// Runs a background lifecycle hook and marshals its terminal status
-    /// (deferred until pending children settle) back to the foreground.
+    /// (deferred until pending children settle) back to the foreground. A
+    /// hook error goes to `backgroundErrors` after the rollback (ADR-0409).
     private func _runBackgroundHook(
         generation: UInt64,
         status: ConstructionStatus,
@@ -767,23 +788,26 @@ open class ComponentVMBase {
         _ hook: (ComponentVMBase) throws -> Void
     ) {
         guard let lease = _claimHook(generation, status: status) else { return }
-        var failed = false
+        var failure: Error?
         do {
             try hook(self)
         } catch {
             _abandonChildTransition()
-            failed = true
+            failure = error
         }
         _finishHook(lease)
-        let finish: (ConstructionStatus) -> Void = { [weak self] terminal in
+        let finish: (ConstructionStatus) -> Void = { [weak self, failure] terminal in
             self?.dispatcher.scheduleForeground { [weak self] in
                 self?._completeTransition(terminal, generation: generation)
+                if let failure = failure {
+                    self?.backgroundErrorsSubject.send(failure)
+                }
             }
         }
-        if !failed, let deferral = _takeLifecycleDeferral() {
+        if failure == nil, let deferral = _takeLifecycleDeferral() {
             deferral.onSettle { succeeded in finish(succeeded ? success : rollback) }
         } else {
-            finish(failed ? rollback : success)
+            finish(failure != nil ? rollback : success)
         }
     }
 
@@ -1872,6 +1896,7 @@ open class ComponentVMBase {
 
         if shouldComplete {
             statusTriggerSubject.send(completion: .finished)
+            backgroundErrorsSubject.send(completion: .finished)
             selectionTriggerSubject.send(completion: .finished)
             if shouldCompleteProperties {
                 propertyChangedSubject.send(completion: .finished)
