@@ -1260,7 +1260,7 @@ This recipe runs as `langs/typescript/tests/unit/reducerRecipe.test.ts`.
 ### 6.5.5.7. Recomputing When An Input Is Not A Stream
 
 A `DerivedProperty` recomputes only when a source emits; it has no recompute
-method (ADR-0415). When an input is a plain value, add a refresh source and
+method (ADR-0414). When an input is a plain value, add a refresh source and
 push to it after the value changes:
 
 <!-- checked-snippet: langs/typescript/tests/unit/propertyMessageRecipes.test.ts#derived-refresh -->

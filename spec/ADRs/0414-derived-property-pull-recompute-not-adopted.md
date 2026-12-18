@@ -1,4 +1,4 @@
-# ADR 0415 — DerivedProperty pull recompute and model alias not adopted
+# ADR 0414 — DerivedProperty pull recompute and model alias not adopted
 
 - **Status:** Accepted
 - **Date:** 2026-12-18
