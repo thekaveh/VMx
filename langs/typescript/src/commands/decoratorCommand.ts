@@ -46,11 +46,13 @@ export class DecoratorCommand implements ICommand {
 
   /**
    * Why the decorator is blocked (spec 04 §8.2, ADR-0331): its inner command's
-   * reason. Null when disposed, before the inner command is read.
+   * reason. Null when disposed, before the inner command is read, and null
+   * when the inner reason read disposes the decorator (spec 04 §8.4).
    */
   blockedReason(): string | null {
     if (this.#disposed) return null;
-    return this.#inner.blockedReason?.() ?? null;
+    const reason = this.#inner.blockedReason?.() ?? null;
+    return this.#isDisposed() ? null : reason;
   }
 
   execute(): void {

@@ -39,6 +39,7 @@ export class CompositeCommand implements ICommand {
       // A child's reason function may dispose the composite (spec 04 §8.4).
       if (this.#isDisposed()) return null;
       const reason = c.blockedReason?.() ?? null;
+      if (this.#isDisposed()) return null;
       if (reason !== null) return reason;
     }
     return null;
