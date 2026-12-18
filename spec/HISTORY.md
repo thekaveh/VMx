@@ -1288,3 +1288,5 @@ v3.30.0 also records that a tree node can also be one composite's child and its 
 v3.30.0 also states one child rule for the tree walks: a view-model that is not a container or `HierarchicalVM` contributes children only through its flavor's tree-children hook, Swift gains the public `TreeChildrenProviding` protocol, and the aggregate accessor `components()` is not a hook. Python reads `components()` only from VMx aggregates; TypeScript keeps that route until 4.0 (ADR-0402, ADR-0009 §2.47, #1612, `UTIL-006`).
 
 v3.30.0 also makes member registration refuse a view-model that has a container parent or another owner, and an owner above the registering view-model; a repeat keeps one registration (ADR-0403, #1961, `LIFE-025`).
+
+v3.30.0 also makes the Python `HierarchicalVMBuilder.build()` require `vm_factory`, as C#, TypeScript and Swift do (chapter 18 §2.1, ADR-0404, #1592, `HIER-015`). Before, it fell back to `HierarchicalVM`.
