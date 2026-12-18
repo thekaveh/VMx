@@ -357,3 +357,86 @@ effect) and the returned release where it disappears.
   `canExecuteChanged` at each construct and destruct.
 
 This recipe runs as `langs/typescript/tests/unit/activationRecipe.test.ts`.
+
+## 9.1.12. Focus Requests
+
+A view-model sometimes needs its host to move focus, for example to the field
+that failed validation. VMx ships no intent type for this. A focus request is
+an app-owned object with fixed rules, shown here as a recipe that a test runs.
+
+The rules:
+
+- At most one pending request per owner. A newer request replaces an untaken one.
+- A request names a semantic key, never a view element.
+- The matching mounted target takes the request once.
+- A fallback owner takes a request that no target took, after the targets.
+- A detaching view clears the request. Owner disposal drops it and completes the stream.
+- Persistent state, such as validation errors, stays queryable state. Never replay it as a request.
+
+<!-- checked-snippet: langs/typescript/tests/unit/focusRequestRecipe.test.ts#focus-request -->
+
+```typescript
+// App code, not a VMx type. One pending request; a target takes it once.
+class FocusRequests<TKey> {
+  #pending: TKey | null = null;
+  readonly #requested = new Subject<void>();
+
+  get pending(): TKey | null { return this.#pending; }
+  get requested(): Observable<void> { return this.#requested.asObservable(); }
+
+  request(key: TKey): void {
+    this.#pending = key; // A newer request replaces an untaken one.
+    this.#requested.next();
+  }
+
+  consume(key: TKey): boolean { // The matching target takes it once.
+    if (this.#pending === null || this.#pending !== key) return false;
+    this.#pending = null;
+    return true;
+  }
+
+  consumeAny(): TKey | null { // The fallback owner takes what is left.
+    const key = this.#pending;
+    this.#pending = null;
+    return key;
+  }
+
+  clear(): void { this.#pending = null; } // The view detached.
+
+  dispose(): void {
+    this.#pending = null;
+    this.#requested.complete();
+  }
+}
+```
+
+<!-- checked-snippet: langs/typescript/tests/unit/focusRequestRecipe.test.ts#focus-request-owner -->
+
+```typescript
+class NoteEditorVM extends ComponentVMBase {
+  readonly focus = this.own(new FocusRequests<"title" | "body">());
+
+  get type(): ViewModelType {
+    return ViewModelType.Component;
+  }
+
+  rejectApproval(): void {
+    this.focus.request("title");
+  }
+}
+```
+
+On the host side, in React: each field subscribes to `requested` in an effect
+and calls `element.focus()` when `consume(its key)` returns `true`. The form
+container subscribes in its own effect, which React runs after its children's
+effects, and calls `consumeAny()`. On unmount, the container calls `clear()`.
+That ordering is an inference from React's effect order, so check it in your
+own host.
+
+Announcements bind an `aria-live` region to persistent state, such as the
+error summary. File pickers and downloads run inside the user's event handler,
+not through a request: the browser requires transient activation for them. The
+ADR, `spec/ADRs/0394-focus-requests-are-an-app-owned-recipe.md`, says why VMx
+ships no intent type.
+
+This recipe runs as `langs/typescript/tests/unit/focusRequestRecipe.test.ts`.

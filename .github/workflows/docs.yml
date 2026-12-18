@@ -90,6 +90,7 @@ on:
       - "langs/typescript/tests/unit/reducerRecipe.test.ts"
       - "langs/typescript/tests/unit/unownedViewModelsRecipe.test.ts"
       - "langs/typescript/tests/unit/tracedLoaderRecipe.test.ts"
+      - "langs/typescript/tests/unit/focusRequestRecipe.test.ts"
       - "langs/typescript/tests/unit/builderRecipe.test.ts"
       - "langs/typescript/tests/unit/derivedPropertyRecipe.test.ts"
       - "langs/typescript/tests/unit/coalescingHostRefreshRecipe.test.ts"
