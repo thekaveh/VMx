@@ -487,8 +487,8 @@ ADR-0259 closes the Rust item (#1853). The node forwards the baseline members
 to its inner component. Its `reconstruct` and the reconstruct command run the
 eager child cascade of chapter 18 §3. The `VmNode` implementation forwards
 the current flag. The regression tests are in
-`langs/rust/tests/conformance/hierarchical.rs`. The trait signatures of
-`Destructable` and `Reconstructable` are unchanged (#1840).
+`langs/rust/tests/conformance/hierarchical.rs`. ADR-0400 later changed the
+trait signatures of `Destructable` and `Reconstructable` (#1840).
 
 ## 12.16. Closed: Modeled Composite Surface
 
@@ -527,3 +527,22 @@ model message carries. The regression tests are in
 ## 12.18. Resolved: NotificationVm Change Stream And Tick
 
 **Resolved (#2579).** `NotificationVm` and `ConfirmationVm` have `lifespan_ms()`, `property_changes()` and `with_tick_interval()`. The regression tests are in `langs/rust/tests/conformance/notifications.rs`.
+
+## 12.19. Resolved: Lifecycle Trait Results
+
+**Resolved (ADR-0400, #1840).** `Constructable::construct`,
+`Destructable::destruct` and `Reconstructable::reconstruct` return
+`VmxResult<()>`, as the C#, Python, TypeScript and Swift capabilities raise.
+The blanket implementations return the `VmNode` result. The blanket
+`reconstruct` returns `InvalidLifecycleTransition` with operation
+`"reconstruct"` when `can_reconstruct()` is false, returns the destruct error,
+and returns the construct error when the destruct settled at once. When a
+background destruct settles later, it returns `Ok(())`; the construct runs in
+the settle callback, and its error goes to the node's background failure
+stream, the stream behind `background_errors()`, as the inherent `reconstruct()`
+does. The regression tests are `lifecycle_capabilities_return_the_transition_result`
+in `langs/rust/tests/conformance/capabilities.rs`,
+`reconstructable_trait_refuses_outside_constructed` in
+`langs/rust/tests/conformance/background_child_settle.rs`, and
+`reconstructable_trait_sends_a_deferred_construct_error_to_background_errors`
+in `langs/rust/tests/conformance/reconstruct_settle.rs`.
