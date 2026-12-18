@@ -431,11 +431,14 @@ open class CompositeVM<Child: ComponentVMBase>:
             stageLocked: { _ = self.pendingAdmissions.insert(ObjectIdentifier($0)) },
             unstageLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
             admitLocked: { _ = self.pendingAdmissions.remove(ObjectIdentifier($0)) },
-            publish: { _ in
+            publish: { appendedIndex in
                 // Emit AFTER the child is appended, parent is wired, and (if
-                // autoConstructOnAdd) the child has been constructed.
+                // autoConstructOnAdd) the child has been constructed. The
+                // membership transaction refuses nested structural calls from
+                // the append to here (#1915), so the child is still last and the
+                // search from the end costs O(1) (#2743).
                 let index = membershipGate.withLock {
-                    children.firstIndex(where: { $0 === child }) ?? Swift.max(children.count - 1, 0)
+                    children.lastIndex(where: { $0 === child }) ?? appendedIndex
                 }
                 emit(.added(child, at: index))
             }
@@ -807,10 +810,17 @@ open class CompositeVM<Child: ComponentVMBase>:
                 }
             },
             publish: { start in
-                for child in candidates {
-                    if let index = membershipGate.withLock({
-                        children.firstIndex(where: { $0 === child })
-                    }), index >= start {
+                // The candidates were appended in order from `start`, so each is
+                // normally at `start + offset`; the scan is the fallback (#2743).
+                for (offset, child) in candidates.enumerated() {
+                    let found: Int? = membershipGate.withLock {
+                        let expected = start + offset
+                        if expected < children.count && children[expected] === child {
+                            return expected
+                        }
+                        return children.firstIndex(where: { $0 === child })
+                    }
+                    if let index = found, index >= start {
                         emit(.added(child, at: index))
                     }
                 }
