@@ -97,7 +97,9 @@ open class ComponentVMBase {
         parentLinkLock.withLock { forwardingOwnerStorage }
     }
     var _memberOwner: ComponentVMBase? { parentLinkLock.withLock { memberOwnerStorage } }
-    func _setMemberOwner(_ owner: ComponentVMBase?) { parentLinkLock.withLock { memberOwnerStorage = owner } }
+    func _setMemberOwner(_ owner: ComponentVMBase?) {
+        parentLinkLock.withLock { memberOwnerStorage = owner }
+    }
 
     /// Makes `parent` both the selection parent and the ownership parent, as
     /// one step under the link lock.
@@ -1353,12 +1355,18 @@ open class ComponentVMBase {
     func ownMemberRefusal(_ member: ComponentVMBase) -> String? {
         let owner = _ownershipIdentity
         let identity = member._ownershipIdentity
-        if identity === owner { return "ownMember: a view-model cannot register itself as its own member" }
+        if identity === owner {
+            return "ownMember: a view-model cannot register itself as its own member"
+        }
         var visited = Set<ObjectIdentifier>()
         var cursor: ComponentVMBase? = owner
         while let current = cursor, visited.insert(ObjectIdentifier(current)).inserted {
-            cursor = current._transferOwnershipParent?.ownershipOwner._ownershipIdentity ?? current._memberOwner
-            if cursor === identity { return "ownMember: member registration would create an ownership cycle" }
+            cursor =
+                current._transferOwnershipParent?.ownershipOwner._ownershipIdentity
+                ?? current._memberOwner
+            if cursor === identity {
+                return "ownMember: member registration would create an ownership cycle"
+            }
         }
         let registeredBy = identity._memberOwner
         if registeredBy === owner { return nil }
