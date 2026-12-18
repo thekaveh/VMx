@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+Conformance test `AGG-009` for an aggregate slot that refuses a registered member (ADR-0407, #2588).
+
 Conformance test `LIFE-025` for member registration refusals (ADR-0403, #2587).
 
 Conformance tests `DPROP-015` to `DPROP-017` for failing transforms and sources, and for equality (ADR-0358, #374).
@@ -435,6 +437,8 @@ Conformance test `NOTIF-027` for a notification post from synchronous code (ADR-
 - The tree walks' `components()` route for view-models that are not VMx aggregates: `walk`, `walkExpanded` and `find` still read a `components()` function from a view-model that has no `[Symbol.iterator]`. Use `[Symbol.iterator]` to list a view-model's children; `@thekaveh/vmx` 4.0 removes the route (ADR-0009 §2.47, ADR-0402, #1612, #2788).
 
 ### Fixed
+
+A fixed aggregate slot refuses a view-model that another view-model registered with `ownMember`, with the `Error` of an owned component, before it changes any slot. A failed population, and a refused or failing `CompositeVMOf` projection, no longer disposes such a member: the candidate cleanup skips it (spec 08 §2, ADR-0407, `AGG-009`, #2588).
 
 `ownMember` refuses a view-model that has a composite, group or aggregate parent, or that another view-model registered, and an owner above the registering view-model, with an `Error`; a refused call registers nothing. Each member records its owner until the owner takes its members for disposal (spec 02 §7.1, ADR-0403, `LIFE-025`, #2587).
 

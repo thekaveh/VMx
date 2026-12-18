@@ -1,13 +1,15 @@
 import type { ComponentVMBase, IOwningParentVM } from "./componentVMBase.js";
+import { memberOwnerOf } from "./memberOwners.js";
 
 /**
  * @internal Disposes the candidates that a failed population built and nobody
  * owns (#1324). A population fails when a later factory or projector throws,
  * or when its preflight refuses it before the commit.
  *
- * A candidate that has a parent, that another ownership transaction holds, or
- * that is an owner on the ancestor chain of `parent`, belongs to someone else
- * and is skipped. Each canonical identity is disposed once. The disposal is
+ * A candidate that has a parent, that another view-model registered as its
+ * member (ADR-0407), that another ownership transaction holds, or that is an
+ * owner on the ancestor chain of `parent`, belongs to someone else and is
+ * skipped. Each canonical identity is disposed once. The disposal is
  * best-effort: the population's own failure is the one that propagates.
  *
  * The checks and the disposal run in one synchronous step. Another
@@ -25,6 +27,7 @@ export function disposeUnownedCandidates(
     if (seen.has(identity)) continue;
     seen.add(identity);
     if (candidate._parent !== null || identity._ownershipInProgress) continue;
+    if (memberOwnerOf(identity) !== null) continue;
     if (ownsOnChain(parent, identity)) continue;
     try {
       candidate.dispose();
