@@ -1310,3 +1310,5 @@ v3.30.0 also records that root view-model builders keep an explicit dispatcher; 
 v3.30.0 also records that TypeScript 4.0 declares `ICommandOf<in T>` and `RelayCommandOf<in T>`, and that 3.x keeps its declarations (ADR-0413, #1985). No behavior changes in this release on account of it.
 
 v3.30.0 also records that `DerivedProperty` keeps a push-only contract, with no pull recompute and no `model` alias; a refresh source covers inputs that are not streams (ADR-0414, #142). No conformance ID is added.
+
+v3.30.0 also records that the `DiscriminatorVM` modal stack stays key-only; a consumer keeps per-modal data in its own frame array (ADR-0415, #143). No conformance ID is added.
