@@ -1,15 +1,3 @@
-/**
- * ForwardingCompositeVM<VM> — forwarding decorator for CompositeVMBase<VM>.
- *
- * Delegates every member — including collection surface, current, and selection
- * methods — to the wrapped composite by default.
- *
- * The decorator is a `ComponentVMBase`, so it can join a `CompositeVM` or a
- * `GroupVM`. It shares one ownership identity with the wrapped composite, and
- * `own()` registers resources on the wrapped composite (ADR-0213).
- *
- * See spec/09-forwarding.md §ForwardingCompositeVM.
- */
 import type { Observable, Subscription } from "rxjs";
 import type { ConstructionStatus } from "../lifecycle/status.js";
 import type { ViewModelType } from "../components/types.js";
@@ -23,6 +11,18 @@ import { NullDispatcher } from "../services/nullDispatcher.js";
 import { forwardingParentOf, setForwardingParent } from "./forwardingParents.js";
 import { ForwardingVMBase } from "./forwardingVMBase.js";
 
+/**
+ * ForwardingCompositeVM<VM> — forwarding decorator for CompositeVMBase<VM>.
+ *
+ * Delegates every member — including collection surface, current, and selection
+ * methods — to the wrapped composite by default.
+ *
+ * The decorator is a `ComponentVMBase`, so it can join a `CompositeVM` or a
+ * `GroupVM`. It shares one ownership identity with the wrapped composite, and
+ * `own()` registers resources on the wrapped composite (ADR-0213).
+ *
+ * See spec/09-forwarding.md §ForwardingCompositeVM.
+ */
 export class ForwardingCompositeVM<VM extends ComponentVMBase> extends ForwardingVMBase {
   protected readonly _wrapped: CompositeVMBase<VM>;
 

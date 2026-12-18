@@ -1,12 +1,12 @@
+import { merge, NEVER, Subject, type Observable } from "rxjs";
+import { withDisposalSignal } from "./disposalSignal.js";
+import type { ICommand } from "./types.js";
+
 /**
  * CompositeCommand — aggregates N inner commands.
  *
  * See spec/04-commands.md §Decorators and ADR-0012.
  */
-import { merge, NEVER, Subject, type Observable } from "rxjs";
-import { withDisposalSignal } from "./disposalSignal.js";
-import type { ICommand } from "./types.js";
-
 export class CompositeCommand implements ICommand {
   readonly #inner: readonly ICommand[];
   readonly canExecuteChanged: Observable<void>;

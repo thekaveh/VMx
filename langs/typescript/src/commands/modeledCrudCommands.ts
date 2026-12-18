@@ -1,8 +1,3 @@
-/**
- * ModeledCrudCommands — Create / UpdateCurrent / DeleteCurrent helper.
- *
- * See spec/06-composite-vm.md §Modeled CRUD commands and ADR-0016.
- */
 import type { Observable } from "rxjs";
 
 import {
@@ -39,6 +34,11 @@ export interface ModeledCrudCommandsOptions<M, VM> {
   _model?: M;
 }
 
+/**
+ * ModeledCrudCommands — Create / UpdateCurrent / DeleteCurrent helper.
+ *
+ * See spec/06-composite-vm.md §Modeled CRUD commands and ADR-0016.
+ */
 export class ModeledCrudCommands<M, VM> {
   readonly createNewCommand: ICommand;
   readonly updateCurrentCommand: ICommand;

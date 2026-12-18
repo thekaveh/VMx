@@ -1,10 +1,10 @@
+import type { IMessage } from "./types.js";
+
 /**
  * FormRevertedMessage — emitted when a FormVM reverts its Model to Snapshot.
  *
  * See spec/20-form-vm.md §8 — Hub messages.
  */
-import type { IMessage } from "./types.js";
-
 export class FormRevertedMessage implements IMessage {
   readonly sender: object;
   readonly senderName: string;

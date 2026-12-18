@@ -1,8 +1,3 @@
-/**
- * SearchableState — debounced filter helper implementing ISearchable.
- *
- * See spec/06-composite-vm.md §Search / filter and ADR-0014.
- */
 import {
   asyncScheduler,
   BehaviorSubject,
@@ -29,6 +24,11 @@ export interface SearchableStateOptions<T> {
   sourceChanges?: Observable<unknown>;
 }
 
+/**
+ * SearchableState — debounced filter helper implementing ISearchable.
+ *
+ * See spec/06-composite-vm.md §Search / filter and ADR-0014.
+ */
 export class SearchableState<T> implements ISearchable {
   readonly #items: () => Iterable<T>;
   readonly #predicate: (item: T, term: string) => boolean;

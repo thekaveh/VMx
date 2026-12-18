@@ -1,10 +1,10 @@
+import type { ITypedMessage } from "./types.js";
+
 /**
  * PropertyChangedMessage — emitted when a VM property changes value.
  *
  * See spec/03-messages.md §PropertyChangedMessage.
  */
-import type { ITypedMessage } from "./types.js";
-
 export class PropertyChangedMessage<TSender>
   implements ITypedMessage<TSender>
 {
